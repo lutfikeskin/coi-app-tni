@@ -5,8 +5,9 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any, Mapping
+from typing import Any
 
 from core.application.dto.extraction_review import (
     DUPLICATE_OUTCOME_LABELS,
@@ -35,8 +36,8 @@ from core.application.policy_review import PolicyReviewPreview
 from core.coverage_ontology import COVERAGE_REGISTRY
 from modules.extraction.validation import (
     SystemReviewResult,
-    derive_system_review_from_payload,
     derive_system_review_disposition,
+    derive_system_review_from_payload,
 )
 
 _STRIP_PAYLOAD_KEYS = frozenset(
@@ -81,7 +82,6 @@ REVIEW_POLICY_OVERRIDE_FIELDS: tuple[tuple[str, str, str], ...] = (
     ("insured_city", "City", "text"),
     ("insured_state_code", "State code", "text"),
     ("insured_zip", "ZIP code", "text"),
-
 )
 
 ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS = frozenset(
@@ -104,10 +104,15 @@ def sanitize_extraction_payload(data: Mapping[str, Any] | None) -> dict[str, Any
     for key, value in data.items():
         if key in _STRIP_PAYLOAD_KEYS:
             continue
-        if isinstance(key, str) and key.startswith("_") and key not in {
-            "_extraction_run_id",
-            "_source_document_sha256",
-        }:
+        if (
+            isinstance(key, str)
+            and key.startswith("_")
+            and key
+            not in {
+                "_extraction_run_id",
+                "_source_document_sha256",
+            }
+        ):
             continue
         cleaned[key] = value
     return cleaned
@@ -119,13 +124,14 @@ def normalize_policy_overrides(
     """Validate and normalize form overrides; reject unknown keys."""
     if not overrides:
         return {}
-    unknown = sorted(str(key) for key in overrides if str(key) not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS)
+    unknown = sorted(
+        str(key) for key in overrides if str(key) not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
+    )
     if unknown:
         raise ApplicationValidationError(
             "One or more review fields are not editable.",
             field_errors=tuple(
-                FieldError(name, "This field cannot be edited on web review.")
-                for name in unknown
+                FieldError(name, "This field cannot be edited on web review.") for name in unknown
             ),
         )
     cleaned: dict[str, str] = {}
@@ -160,10 +166,9 @@ def apply_policy_overrides(
         merged["policy"] = policy
     for key, value in overrides.items():
         policy[key] = value
-        if key == "naic_number":
-            # Keep legacy alias in sync when present in extraction payloads.
-            if "naic" in policy or value:
-                policy["naic"] = value
+        # Keep legacy alias in sync when present in extraction payloads.
+        if key == "naic_number" and ("naic" in policy or value):
+            policy["naic"] = value
     return merged
 
 
@@ -292,7 +297,9 @@ def parse_review_collection_overrides(
     flags: Mapping[str, bool],
 ) -> ReviewCollectionOverrides:
     """Parse collection form fields using shared policy_collection_edits validators."""
-    kinds = tuple(kind for kind in ("vehicles", "drivers", "coverages", "interests") if flags.get(kind))
+    kinds = tuple(
+        kind for kind in ("vehicles", "drivers", "coverages", "interests") if flags.get(kind)
+    )
     parsed = parse_named_collections(items, kinds=kinds) if kinds else {}
     vehicles = parsed.get("vehicles")
     drivers = parsed.get("drivers")
@@ -358,18 +365,29 @@ def resolve_review_edits(
         merged["coverages"] = copy.deepcopy(collections.coverages)
         merged["_coverage_edits_resolved"] = True
     # Editors replace domain fields, not source annotations they cannot edit.
-    for name, replacement, identity, annotations in (
-        ("vehicles", collections.vehicles, lambda row: normalize_vin(row.get("vin")),
-         ("covered_auto_symbols", "radius_of_operation", "business_use_class")),
-        ("coverages", collections.coverages, coverage_identity, ("hnoa_basis", "hnoa_attached_to", "is_stacked")),
+    for name, replacement, identity, source_fields in (
+        (
+            "vehicles",
+            collections.vehicles,
+            lambda row: normalize_vin(row.get("vin")),
+            ("covered_auto_symbols", "radius_of_operation", "business_use_class"),
+        ),
+        (
+            "coverages",
+            collections.coverages,
+            coverage_identity,
+            ("hnoa_basis", "hnoa_attached_to", "is_stacked"),
+        ),
     ):
         if replacement is None:
             continue
         for row in merged[name]:
             key = identity(row)
-            originals = [source for source in payload.get(name, []) if key and identity(source) == key]
+            originals = [
+                source for source in payload.get(name, []) if key and identity(source) == key
+            ]
             if len(originals) == 1:
-                for annotation in annotations:
+                for annotation in source_fields:
                     if annotation in originals[0]:
                         row.setdefault(annotation, copy.deepcopy(originals[0][annotation]))
     if collections.interests is not None:
@@ -463,7 +481,9 @@ def _html_date_field(value: Any) -> tuple[str, str]:
     return (raw, "text")
 
 
-def _field_confidence_level(key: str, data: Mapping[str, Any], policy: Mapping[str, Any]) -> str | None:
+def _field_confidence_level(
+    key: str, data: Mapping[str, Any], policy: Mapping[str, Any]
+) -> str | None:
     """Return "high"/"medium"/"low", or None ("not scored")."""
     for source in (
         data.get("field_confidences") if isinstance(data, Mapping) else None,
@@ -616,7 +636,9 @@ _ENDORSEMENT_FIELD_KEYS = (
 
 
 def is_endorsement_payload(data: Mapping[str, Any]) -> bool:
-    return bool(isinstance(data, Mapping) and data.get("policy_data_source") == "endorsement_summary")
+    return bool(
+        isinstance(data, Mapping) and data.get("policy_data_source") == "endorsement_summary"
+    )
 
 
 def _endorsement_fields(data: Mapping[str, Any]) -> tuple[ExtractionReviewField, ...]:
@@ -712,11 +734,7 @@ def merge_collection_overrides_for_save(
 
 
 def _confidence_map(data: dict[str, Any], policy: dict[str, Any]) -> dict[str, Any]:
-    conf = (
-        data.get("field_confidences")
-        or policy.get("field_confidences")
-        or {}
-    )
+    conf = data.get("field_confidences") or policy.get("field_confidences") or {}
     return conf if isinstance(conf, dict) else {}
 
 
@@ -844,7 +862,9 @@ def _classification_summary(data: dict[str, Any]) -> str:
     return " · ".join(parts) if parts else "—"
 
 
-def _duplicate_summary(preview: PolicyReviewPreview | None) -> ExtractionReviewDuplicateSummary | None:
+def _duplicate_summary(
+    preview: PolicyReviewPreview | None,
+) -> ExtractionReviewDuplicateSummary | None:
     if preview is None:
         return None
     info = preview.duplicate_info if isinstance(preview.duplicate_info, dict) else {}
@@ -864,7 +884,9 @@ def _duplicate_summary(preview: PolicyReviewPreview | None) -> ExtractionReviewD
         is_changed = bool(preview.diff_preview.get("is_changed"))
     status = str(info.get("status") or "unknown")
     message = str(info.get("message") or info.get("reason") or info.get("status") or "").strip()
-    existing_policy = info.get("existing_policy") if isinstance(info.get("existing_policy"), dict) else {}
+    existing_policy = (
+        info.get("existing_policy") if isinstance(info.get("existing_policy"), dict) else {}
+    )
     existing_number = str(
         (existing_policy or {}).get("policy_number") or info.get("existing_policy_number") or ""
     ).strip()
@@ -876,9 +898,7 @@ def _duplicate_summary(preview: PolicyReviewPreview | None) -> ExtractionReviewD
     if status == "exact_policy_match" and is_changed:
         outcome = "Existing policy found with differences"
     is_noop = (
-        status == "exact_policy_match"
-        and not is_changed
-        and bool(preview.has_existing_policy)
+        status == "exact_policy_match" and not is_changed and bool(preview.has_existing_policy)
     )
     return ExtractionReviewDuplicateSummary(
         status=status,
@@ -925,6 +945,7 @@ def build_diff_rows(
         history_minimal_value,
         review_collection_changes,
     )
+
     rows: list[ExtractionReviewDiffRow] = []
     for change in changes[:80]:
         if not isinstance(change, dict):
@@ -938,9 +959,16 @@ def build_diff_rows(
         new_value = change.get("new_value")
         if field in {"vehicles", "coverages"}:
             for label, before, after in review_collection_changes(field, old_value, new_value):
-                rows.append(ExtractionReviewDiffRow(field=field, label=label,
-                    database_value=before, extracted_value=after, edited_value=after,
-                    change_kind=_diff_change_kind(before, after)))
+                rows.append(
+                    ExtractionReviewDiffRow(
+                        field=field,
+                        label=label,
+                        database_value=before,
+                        extracted_value=after,
+                        edited_value=after,
+                        change_kind=_diff_change_kind(before, after),
+                    )
+                )
             continue
         formatted = format_review_diff_pair(field, old_value, new_value)
         if formatted is None and field not in edited:
@@ -1042,7 +1070,7 @@ def build_related_policy_summaries(
                 relationship_label=RELATIONSHIP_TYPE_LABELS.get(
                     rel_type, rel_type.replace("_", " ").title()
                 ),
-                score_percent=f"{int(round(score * 100))}%",
+                score_percent=f"{round(score * 100)}%",
             )
         )
     return tuple(rows)
@@ -1128,7 +1156,9 @@ def build_extraction_review_read(
         )
 
     cleaned = sanitize_extraction_payload(data)
-    original_cleaned = sanitize_extraction_payload(original_data) if original_data is not None else cleaned
+    original_cleaned = (
+        sanitize_extraction_payload(original_data) if original_data is not None else cleaned
+    )
     policy = cleaned.get("policy") if isinstance(cleaned.get("policy"), dict) else {}
     coverages, coverage_truncated = _collection_rows(
         cleaned.get("coverages"),
@@ -1184,7 +1214,11 @@ def build_extraction_review_read(
         extractable = bool(extractable)
 
     can_skip = allow_skip and not disposed
-    save_blocker = (preview.diff_preview or {}).get("save_blocker", "") if preview and preview.has_existing_policy else ""
+    save_blocker = (
+        (preview.diff_preview or {}).get("save_blocker", "")
+        if preview and preview.has_existing_policy
+        else ""
+    )
     can_save = not disposed and extractable is not False and not save_blocker
     is_endorsement = is_endorsement_payload(cleaned)
     can_edit_scalars = can_save and not is_endorsement

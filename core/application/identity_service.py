@@ -19,6 +19,7 @@ from core.application.errors import (
 )
 from core.application.policy_service_support import record_policy_event
 from core.audit import AuditActor, AuditService
+from core.customer_resolver import CustomerResolver
 from core.database import (
     Account,
     AccountAssignmentDecision,
@@ -30,7 +31,6 @@ from core.database import (
     PolicyMaster,
 )
 from core.insured_entity import infer_entity_type_for_insured_name, is_organization_name
-from core.customer_resolver import CustomerResolver
 from core.telemetry import TelemetryService
 
 DEFAULT_TENANT_ID = 1
@@ -69,7 +69,7 @@ class ReviewIdentityDecision:
         )
 
     @classmethod
-    def from_payload(cls, payload: dict | None) -> "ReviewIdentityDecision":
+    def from_payload(cls, payload: dict | None) -> ReviewIdentityDecision:
         data = payload if isinstance(payload, dict) else {}
         raw_confirm = data.get("_review_confirm_customer_id")
         confirm_id = None
@@ -112,7 +112,9 @@ class IdentityService:
     ) -> tuple[bool, str | None]:
         """Apply one explicit review identity choice. Names never prove identity."""
         create_name = (create_customer_name or "").strip()
-        selected = sum((confirm_customer_id is not None, bool(deny_customer_match), bool(create_name)))
+        selected = sum(
+            (confirm_customer_id is not None, bool(deny_customer_match), bool(create_name))
+        )
         if selected == 0:
             return True, None
         if selected > 1:
@@ -125,9 +127,7 @@ class IdentityService:
         policy_block = payload.get("policy") or {}
         insured_name = (policy.insured_name or policy_block.get("insured_name") or "").strip()
         policy_type = (
-            policy.policy_type
-            or (payload.get("classification") or {}).get("policy_type")
-            or ""
+            policy.policy_type or (payload.get("classification") or {}).get("policy_type") or ""
         ).strip()
         is_commercial = bool(policy_type and policy_type != "personal_auto")
         resolver = CustomerResolver(self.session)
@@ -138,7 +138,10 @@ class IdentityService:
 
         if create_name:
             if is_organization_name(create_name):
-                return False, "New servicing customer must be a person/contact, not a business name."
+                return (
+                    False,
+                    "New servicing customer must be a person/contact, not a business name.",
+                )
             customer = resolver.create_customer(
                 full_name=create_name,
                 entity_name=create_name,
@@ -192,8 +195,15 @@ class IdentityService:
             raise ValueError("Choose either an existing account or create a separate account.")
         if creating_person and (not first_name or not last_name):
             raise ValueError("New servicing customer requires first and last name.")
-        if not creating_person and customer_id is None and account_id is None and not create_separate_account:
-            raise ValueError("Select a servicing customer, a commercial account, or an explicit create action.")
+        if (
+            not creating_person
+            and customer_id is None
+            and account_id is None
+            and not create_separate_account
+        ):
+            raise ValueError(
+                "Select a servicing customer, a commercial account, or an explicit create action."
+            )
 
         policy = self.session.get(Policy, policy_id)
         if policy is None:
@@ -209,8 +219,10 @@ class IdentityService:
             if create_separate_account
             else "explicit_assignment"
         )
-        fingerprint_account_id = None if create_separate_account else (
-            account_id if account_id is not None else policy.account_id
+        fingerprint_account_id = (
+            None
+            if create_separate_account
+            else (account_id if account_id is not None else policy.account_id)
         )
         fingerprint = self._assignment_fingerprint(
             policy_id=policy.id,
@@ -222,15 +234,19 @@ class IdentityService:
             create_last_name=last_name.lower(),
             create_separate_account=create_separate_account,
         )
-        existing = self.session.query(AccountAssignmentDecision).filter_by(
-            tenant_id=tenant_id, idempotency_key=idempotency_key
-        ).one_or_none()
+        existing = (
+            self.session.query(AccountAssignmentDecision)
+            .filter_by(tenant_id=tenant_id, idempotency_key=idempotency_key)
+            .one_or_none()
+        )
         if existing is not None:
             if existing.request_fingerprint != fingerprint:
                 raise ValueError("Idempotency key was already used for a different assignment.")
             return existing
         if int(policy.version) != int(expected_version):
-            raise StaleVersionError("This policy changed after you opened it. Reload and try again.")
+            raise StaleVersionError(
+                "This policy changed after you opened it. Reload and try again."
+            )
 
         resolved_account_id = (
             None
@@ -238,26 +254,41 @@ class IdentityService:
             else (account_id if account_id is not None else policy.account_id)
         )
         customer = self.session.get(Customer, customer_id) if customer_id is not None else None
-        account = self.session.get(Account, resolved_account_id) if resolved_account_id is not None else None
+        account = (
+            self.session.get(Account, resolved_account_id)
+            if resolved_account_id is not None
+            else None
+        )
         if customer_id is not None and (
-            customer is None or customer.party is None or customer.party.party_type != "person"
-            or customer.party.status != "active" or int(customer.party.tenant_id) != tenant_id
+            customer is None
+            or customer.party is None
+            or customer.party.party_type != "person"
+            or customer.party.status != "active"
+            or int(customer.party.tenant_id) != tenant_id
         ):
             raise ValueError("Selected servicing customer must be an active person in this tenant.")
         if resolved_account_id is not None:
-            active_named_insured = self.session.query(AccountPartyRole).join(Party).filter(
-                AccountPartyRole.account_id == resolved_account_id,
-                AccountPartyRole.tenant_id == tenant_id,
-                AccountPartyRole.role_code == "named_insured",
-                AccountPartyRole.ended_at.is_(None),
-                Party.party_type == "organization",
-                Party.status == "active",
-                Party.tenant_id == tenant_id,
-            ).first()
+            active_named_insured = (
+                self.session.query(AccountPartyRole)
+                .join(Party)
+                .filter(
+                    AccountPartyRole.account_id == resolved_account_id,
+                    AccountPartyRole.tenant_id == tenant_id,
+                    AccountPartyRole.role_code == "named_insured",
+                    AccountPartyRole.ended_at.is_(None),
+                    Party.party_type == "organization",
+                    Party.status == "active",
+                    Party.tenant_id == tenant_id,
+                )
+                .first()
+            )
             if (
-                account is None or account.status != "active" or account.account_type != "commercial"
+                account is None
+                or account.status != "active"
+                or account.account_type != "commercial"
                 or int(account.tenant_id) != tenant_id
-                or active_named_insured is None or int(active_named_insured.party.tenant_id) != tenant_id
+                or active_named_insured is None
+                or int(active_named_insured.party.tenant_id) != tenant_id
             ):
                 raise ValueError("Selected commercial account is not active named-insured account.")
         if policy.policy_master_id is not None:
@@ -280,7 +311,12 @@ class IdentityService:
             ):
                 raise ValueError("Selected account conflicts with policy master.")
 
-        prior = self.session.query(AccountAssignmentDecision).filter_by(policy_id=policy.id).order_by(AccountAssignmentDecision.id.desc()).first()
+        prior = (
+            self.session.query(AccountAssignmentDecision)
+            .filter_by(policy_id=policy.id)
+            .order_by(AccountAssignmentDecision.id.desc())
+            .first()
+        )
         decision = AccountAssignmentDecision(
             tenant_id=tenant_id,
             policy_id=policy.id,
@@ -323,21 +359,29 @@ class IdentityService:
                 if customer is not None and account is not None:
                     party_id = customer.party_id
                     if party_id is None:
-                        raise ValueError("Selected servicing customer must be an active person in this tenant.")
-                    contact_role = self.session.query(AccountPartyRole).filter_by(
-                        tenant_id=tenant_id, account_id=account.id, party_id=party_id,
-                        role_code="servicing_contact", ended_at=None,
-                    ).one_or_none()
+                        raise ValueError(
+                            "Selected servicing customer must be an active person in this tenant."
+                        )
+                    contact_role = (
+                        self.session.query(AccountPartyRole)
+                        .filter_by(
+                            tenant_id=tenant_id,
+                            account_id=account.id,
+                            party_id=party_id,
+                            role_code="servicing_contact",
+                            ended_at=None,
+                        )
+                        .one_or_none()
+                    )
                     if contact_role is None:
                         contact_role = AccountPartyRole(
-                            tenant_id=tenant_id, account_id=account.id, party_id=party_id,
+                            tenant_id=tenant_id,
+                            account_id=account.id,
+                            party_id=party_id,
                             role_code="servicing_contact",
                         )
                         self.session.add(contact_role)
-                if (
-                    policy.policy_master_id is not None
-                    and resolved_account_id is not None
-                ):
+                if policy.policy_master_id is not None and resolved_account_id is not None:
                     if policy.policy_master.account_id is None:
                         claimed = self.session.execute(
                             update(PolicyMaster)
@@ -373,16 +417,20 @@ class IdentityService:
                     commit=False,
                 )
         except IntegrityError:
-            raced = self.session.query(AccountAssignmentDecision).filter_by(
-                tenant_id=tenant_id, idempotency_key=idempotency_key
-            ).one_or_none()
+            raced = (
+                self.session.query(AccountAssignmentDecision)
+                .filter_by(tenant_id=tenant_id, idempotency_key=idempotency_key)
+                .one_or_none()
+            )
             if raced is None:
                 raise
             if raced.request_fingerprint != fingerprint:
                 raise ValueError("Idempotency key was already used for a different assignment.")
             return raced
         except StaleDataError as exc:
-            raise StaleVersionError("This policy changed after you opened it. Reload and try again.") from exc
+            raise StaleVersionError(
+                "This policy changed after you opened it. Reload and try again."
+            ) from exc
         return decision
 
     def bulk_resolve_customer_assignment(
@@ -397,7 +445,6 @@ class IdentityService:
         """Apply the same customer/account assignment to multiple policies."""
         if not policy_ids:
             return []
-        actor_id = getattr(self.actor, "user_id", None)
         results = []
         for pid in policy_ids:
             policy = self.session.get(Policy, pid)
@@ -453,7 +500,9 @@ class IdentityService:
             "create_last_name": create_last_name,
             "create_separate_account": bool(create_separate_account),
         }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
 
     def _create_assignment_person(
         self,
@@ -468,7 +517,9 @@ class IdentityService:
             raise ValueError("New servicing customer requires first and last name.")
         full_name = f"{first} {last}"
         if is_organization_name(full_name):
-            raise ValueError("New servicing customer must be a person/contact, not a business name.")
+            raise ValueError(
+                "New servicing customer must be a person/contact, not a business name."
+            )
         customer = Customer(full_name=full_name)
         self.session.add(customer)
         self.session.flush()
@@ -492,7 +543,9 @@ class IdentityService:
     ) -> Account:
         named_insured = (policy.insured_name or policy.business_name or "").strip()
         if not named_insured:
-            raise ValueError("Creating a separate account requires named insured text on the policy.")
+            raise ValueError(
+                "Creating a separate account requires named insured text on the policy."
+            )
         party = Party(
             tenant_id=tenant_id,
             party_type="organization",
@@ -547,12 +600,16 @@ class IdentityService:
 
         policy_block = extraction_result.get("policy") or {}
         classification = extraction_result.get("classification") or {}
-        insured_name = (policy.insured_name or policy_block.get("insured_name") or customer.full_name or "").strip()
+        insured_name = (
+            policy.insured_name or policy_block.get("insured_name") or customer.full_name or ""
+        ).strip()
         business_name = (policy.business_name or policy_block.get("business_name") or "").strip()
         policy_type = (policy.policy_type or classification.get("policy_type") or "").strip()
 
         party_type = self._infer_party_type(customer, insured_name, business_name, policy_type)
-        account_type = "commercial" if policy_type and policy_type != "personal_auto" else "personal"
+        account_type = (
+            "commercial" if policy_type and policy_type != "personal_auto" else "personal"
+        )
         if party_type == "organization":
             account_type = "commercial"
 
@@ -734,9 +791,7 @@ class IdentityService:
         if not clean:
             return
         exists = (
-            self.session.query(PartyAlias)
-            .filter_by(party_id=party_id, alias_text=clean)
-            .first()
+            self.session.query(PartyAlias).filter_by(party_id=party_id, alias_text=clean).first()
         )
         if exists:
             return

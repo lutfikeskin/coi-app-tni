@@ -4,9 +4,7 @@ from core.document_taxonomy import DOCUMENT_TYPES
 
 # Extractable taxonomy goals currently served by Commercial Auto.
 COMMERCIAL_AUTO_SUPPORTED_DOCUMENT_TYPES = frozenset(
-    doc_type
-    for doc_type, meta in DOCUMENT_TYPES.items()
-    if meta.get("extractable") is not False
+    doc_type for doc_type, meta in DOCUMENT_TYPES.items() if meta.get("extractable") is not False
 )
 
 
@@ -30,6 +28,4 @@ def matches_commercial_auto_policy_text(text: str) -> bool:
         return False
     if "motor carrier" in text:
         return True
-    if "cargo" in text:
-        return True
-    return False
+    return "cargo" in text

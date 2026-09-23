@@ -91,7 +91,6 @@ def present_audit_results(
     per_page: int = 100,
 ) -> AuditView:
     total_pages = max(1, (total + per_page - 1) // per_page)
-    page = min(filters.page, total_pages)
     shown = tuple(
         AuditRow(
             timestamp=row.timestamp.strftime("%b %d, %Y · %I:%M:%S %p"),
@@ -131,8 +130,12 @@ def present_audit_results(
         total_pages=total_pages,
         start_item=start_item,
         end_item=end_item,
-        previous_href=_href("/admin/audit-log", filters, page=filters.page - 1) if filters.page > 1 else None,
-        next_href=_href("/admin/audit-log", filters, page=filters.page + 1) if filters.page < total_pages else None,
+        previous_href=_href("/admin/audit-log", filters, page=filters.page - 1)
+        if filters.page > 1
+        else None,
+        next_href=_href("/admin/audit-log", filters, page=filters.page + 1)
+        if filters.page < total_pages
+        else None,
         export_href=_href("/admin/audit-log/export", filters, page=1),
         applied_summary="; ".join(active) if active else "No filters applied",
     )

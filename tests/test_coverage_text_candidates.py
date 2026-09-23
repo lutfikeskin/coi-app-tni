@@ -38,9 +38,7 @@ def test_progressive_um_uim_lines_yield_csl_candidates():
         ]
     )
 
-    candidates = extract_coverage_text_candidates(
-        processor, "commercial_auto", VALID_VEHICLE
-    )
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE)
 
     um = _candidate_by_code(candidates, "UM_CSL")
     uim = _candidate_by_code(candidates, "UIM_CSL")
@@ -68,9 +66,7 @@ def test_progressive_rental_per_day_beats_max_amount():
         ]
     )
 
-    candidates = extract_coverage_text_candidates(
-        processor, "commercial_auto", VALID_VEHICLE
-    )
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE)
 
     rental = _candidate_by_code(candidates, "RENTAL")
     assert rental["limits"] == {"per_occurrence": 40}
@@ -95,9 +91,7 @@ def test_sole_vehicle_schedule_yields_comp_coll_deductible_candidates():
         ]
     )
 
-    candidates = extract_coverage_text_candidates(
-        processor, "commercial_auto", VALID_VEHICLE
-    )
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE)
 
     comp = _candidate_by_code(candidates, "COMP")
     coll = _candidate_by_code(candidates, "COLL")
@@ -113,9 +107,7 @@ def test_multiple_vehicle_physical_damage_candidates_are_suggestions():
     processor = StubPdfProcessor(["Comp/Glass\nDeductible\n$1,000/$0"])
     vehicles = [{"vin": "W1Y40BHY3NT108525"}, {"vin": "1FTFW1E50LFA00001"}]
 
-    candidates = extract_coverage_text_candidates(
-        processor, "commercial_auto", vehicles
-    )
+    candidates = extract_coverage_text_candidates(processor, "commercial_auto", vehicles)
 
     comp = _candidate_by_code(candidates, "COMP")
     assert comp["vehicle_vin"] is None
@@ -123,9 +115,9 @@ def test_multiple_vehicle_physical_damage_candidates_are_suggestions():
 
 
 def test_trailer_premium_does_not_become_a_vehicle_deductible():
-    processor = StubPdfProcessor([
-        'Comprehensive\nCollision\n$2,152.50\n"Included"\n$2,152.50\n$75,000.00'
-    ])
+    processor = StubPdfProcessor(
+        ['Comprehensive\nCollision\n$2,152.50\n"Included"\n$2,152.50\n$75,000.00']
+    )
     assert extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE) == []
 
 
@@ -286,9 +278,7 @@ def test_rental_replacement_matches_vehicle_scoped_row_without_duplicate(current
     assert final["coverages"][0]["vehicle_vin"] == "W1Y40BHY3NT108525"
     assert final["coverages"][0]["limits"] == {"per_occurrence": 40}
     assert final["coverages"][0]["limit_descriptor"] == "$40 per day; maximum $1,200"
-    assert final["extraction_audit"]["coverage_text_candidates"][0]["reason"] == (
-        "replaced_limit"
-    )
+    assert final["extraction_audit"]["coverage_text_candidates"][0]["reason"] == ("replaced_limit")
 
 
 def test_rental_replacement_skips_ambiguous_existing_rows():
@@ -339,7 +329,9 @@ def test_rental_text_fills_descriptor_only_row_with_daily_and_cap():
     processor = StubPdfProcessor(["Rental Limit $40 per day Max $1,200"])
     candidates = extract_coverage_text_candidates(processor, "commercial_auto", VALID_VEHICLE)
     rental = _candidate_by_code(candidates, "RENTAL")
-    final = {"coverages": [{"coverage_code": "RENTAL", "limits": {}, "limit_descriptor": "$40 per day"}]}
+    final = {
+        "coverages": [{"coverage_code": "RENTAL", "limits": {}, "limit_descriptor": "$40 per day"}]
+    }
 
     apply_coverage_text_candidates(final, [rental], "commercial_auto")
 
@@ -347,9 +339,13 @@ def test_rental_text_fills_descriptor_only_row_with_daily_and_cap():
     assert final["coverages"][0]["limit_descriptor"] == "$40 per day; maximum $1,200"
 
 
-@pytest.mark.parametrize("vehicles", [VALID_VEHICLE, VALID_VEHICLE + [{"vin": "1FTFW1E50LFA00001"}]])
+@pytest.mark.parametrize(
+    "vehicles", [VALID_VEHICLE, VALID_VEHICLE + [{"vin": "1FTFW1E50LFA00001"}]]
+)
 def test_rental_cap_is_not_taken_from_next_vehicle_schedule(vehicles):
-    processor = StubPdfProcessor(["Rental Limit $40 per day\nVIN: 1FTFW1E50LFA00001\nRental Max $3,000"])
+    processor = StubPdfProcessor(
+        ["Rental Limit $40 per day\nVIN: 1FTFW1E50LFA00001\nRental Max $3,000"]
+    )
     candidates = extract_coverage_text_candidates(processor, "commercial_auto", vehicles)
     rental = _candidate_by_code(candidates, "RENTAL")
     assert rental["limits"] == {"per_occurrence": 40}

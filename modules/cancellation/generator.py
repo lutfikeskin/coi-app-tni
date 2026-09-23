@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import re
 from datetime import date, datetime
@@ -36,9 +37,13 @@ CANCELLATION_REQUEST_FIELD = "F[0].P1[0].CancelNonRenew_CancellationRequestIndic
 DISTRIBUTION_NAME_FIELD = "F[0].P1[0].CancelNonRenew_Distribution_FullName_A[0]"
 DISTRIBUTION_ADDRESS_FIELD = "F[0].P1[0].CancelNonRenew_DistributionMailingAddress_LineOne_A[0]"
 DISTRIBUTION_CITY_FIELD = "F[0].P1[0].CancelNonRenew_DistributionMailingAddress_CityName_A[0]"
-DISTRIBUTION_STATE_FIELD = "F[0].P1[0].CancelNonRenew_DistributionMailingAddress_StateOrProvinceCode_A[0]"
+DISTRIBUTION_STATE_FIELD = (
+    "F[0].P1[0].CancelNonRenew_DistributionMailingAddress_StateOrProvinceCode_A[0]"
+)
 DISTRIBUTION_ZIP_FIELD = "F[0].P1[0].CancelNonRenew_DistributionMailingAddress_PostalCode_A[0]"
-DISTRIBUTION_INSURED_INDICATOR_FIELD = "F[0].P1[0].CancelNonRenew_Distribution_InsuredIndicator_A[0]"
+DISTRIBUTION_INSURED_INDICATOR_FIELD = (
+    "F[0].P1[0].CancelNonRenew_Distribution_InsuredIndicator_A[0]"
+)
 
 CHECKED_STATE = "/1"
 DEFAULT_POLICY_TYPE_LABEL = "Commercial"
@@ -158,10 +163,8 @@ class CancellationGenerator:
                             str(default_appearance).replace("/ArialMT", "/Helvetica")
                         )
         writer.update_page_form_field_values(writer.pages[0], fields)
-        try:
+        with contextlib.suppress(Exception):
             writer.set_need_appearances_writer(True)
-        except Exception:
-            pass
         output = io.BytesIO()
         writer.write(output)
         return flatten_filled_pdf(output.getvalue())

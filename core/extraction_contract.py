@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-
 ROUTING_MODEL = "gemini-3.5-flash-lite"
 EXTRACTION_MODEL = "gemini-3.5-flash-lite"
 EXTRACTION_CONTRACT_VERSION = "2026.09.03.1"
@@ -25,6 +24,12 @@ def static_carrier_hints_digest() -> str:
 
 def extraction_contract_fingerprint() -> str:
     payload = "|".join(
-        (EXTRACTION_CONTRACT_VERSION, ROUTING_MODEL, EXTRACTION_MODEL, THINKING_LEVEL, static_carrier_hints_digest())
+        (
+            EXTRACTION_CONTRACT_VERSION,
+            ROUTING_MODEL,
+            EXTRACTION_MODEL,
+            THINKING_LEVEL,
+            static_carrier_hints_digest(),
+        )
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]

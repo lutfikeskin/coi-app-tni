@@ -1,12 +1,14 @@
-from sqlalchemy import or_
 import re
+from typing import ClassVar
+
+from sqlalchemy import or_
 
 from core.database import Account, Customer, CustomerEntity, Party, Policy
 from core.insured_entity import infer_entity_type_for_insured_name, is_organization_name
 
 
 class CustomerResolver:
-    COMPANY_TOKENS = {
+    COMPANY_TOKENS: ClassVar[set[str]] = {
         "llc",
         "inc",
         "corp",
@@ -30,8 +32,15 @@ class CustomerResolver:
         # Unbridged legacy customers belong only to the default tenant.
         return self.session.query(Customer).filter(
             or_(Customer.party_id.is_(None), Customer.party.has(Party.tenant_id == self.tenant_id)),
-            or_(Customer.account_id.is_(None), Customer.account.has(Account.tenant_id == self.tenant_id)),
-            or_(self.tenant_id == 1, Customer.party_id.is_not(None), Customer.account_id.is_not(None)),
+            or_(
+                Customer.account_id.is_(None),
+                Customer.account.has(Account.tenant_id == self.tenant_id),
+            ),
+            or_(
+                self.tenant_id == 1,
+                Customer.party_id.is_not(None),
+                Customer.account_id.is_not(None),
+            ),
         )
 
     def resolve(self, extraction_result: dict) -> dict:
@@ -72,18 +81,34 @@ class CustomerResolver:
     def _resolve_commercial(self, insured_name: str, extraction_result: dict) -> dict:
         # Reuse an operator-confirmed policy/contact link in this tenant.
         # A name match suggests a contact; it never assigns ownership.
-        business = (extraction_result.get("policy", {}).get("business_name") or insured_name).strip()
+        business = (
+            extraction_result.get("policy", {}).get("business_name") or insured_name
+        ).strip()
         contacts = (
-            self._customers().join(Policy, Policy.customer_id == Customer.id)
+            self._customers()
+            .join(Policy, Policy.customer_id == Customer.id)
             .join(Account, Policy.account_id == Account.id)
-            .filter(Account.tenant_id == self.tenant_id, or_(
-                Policy.insured_name.ilike(insured_name), Policy.business_name.ilike(business),
-            )).distinct().limit(2).all()
+            .filter(
+                Account.tenant_id == self.tenant_id,
+                or_(
+                    Policy.insured_name.ilike(insured_name),
+                    Policy.business_name.ilike(business),
+                ),
+            )
+            .distinct()
+            .limit(2)
+            .all()
         )
         if len(contacts) == 1:
-            return self._matched(contacts[0], "suggested", "This business already has a policy linked to this customer. Confirm to use the same customer.")
+            return self._matched(
+                contacts[0],
+                "suggested",
+                "This business already has a policy linked to this customer. Confirm to use the same customer.",
+            )
         if len(contacts) > 1:
-            return self._no_match("This business has policies linked to different customers. Select the appropriate customer.")
+            return self._no_match(
+                "This business has policies linked to different customers. Select the appropriate customer."
+            )
         entity_match = (
             self._customers()
             .join(CustomerEntity)
@@ -91,7 +116,9 @@ class CustomerResolver:
             .first()
         )
         if entity_match:
-            return self._matched(entity_match, "suggested", f"Known business entity: '{insured_name}'")
+            return self._matched(
+                entity_match, "suggested", f"Known business entity: '{insured_name}'"
+            )
 
         embedded_owner = self.extract_embedded_owner_name(insured_name)
         if embedded_owner:
@@ -133,11 +160,13 @@ class CustomerResolver:
         """
         if not insured_name:
             return None
-        match = re.search(r"\b(?:d\s*/\s*b\s*/\s*a|dba|doing business as)\b", insured_name, flags=re.IGNORECASE)
+        match = re.search(
+            r"\b(?:d\s*/\s*b\s*/\s*a|dba|doing business as)\b", insured_name, flags=re.IGNORECASE
+        )
         if not match:
             return None
         owner = " ".join(insured_name[: match.start()].split()).strip(" ,-/")
-        entity = " ".join(insured_name[match.end():].split()).strip(" ,-/") or insured_name.strip()
+        entity = " ".join(insured_name[match.end() :].split()).strip(" ,-/") or insured_name.strip()
         if not cls._looks_like_person_name(owner):
             return None
         return {
@@ -154,9 +183,7 @@ class CustomerResolver:
         normalized = [re.sub(r"[^A-Za-z'-]", "", t).lower() for t in tokens]
         if any(not t for t in normalized):
             return False
-        if any(t in cls.COMPANY_TOKENS for t in normalized):
-            return False
-        return True
+        return not any(t in cls.COMPANY_TOKENS for t in normalized)
 
     def _fuzzy_name_match(self, name: str, entity_type=None):
         tokens = [token for token in name.lower().split() if len(token) > 2]
@@ -164,8 +191,10 @@ class CustomerResolver:
             return None
         last_name = tokens[-1]
 
-        query = self._customers().join(CustomerEntity).filter(
-            CustomerEntity.entity_name.ilike(f"%{last_name}%")
+        query = (
+            self._customers()
+            .join(CustomerEntity)
+            .filter(CustomerEntity.entity_name.ilike(f"%{last_name}%"))
         )
         if entity_type:
             query = query.filter(CustomerEntity.entity_type == entity_type)
@@ -179,20 +208,24 @@ class CustomerResolver:
         for candidate in candidates:
             for entity in candidate.entities:
                 entity_tokens = (entity.entity_name or "").lower().split()
-                matches = sum(1 for token in tokens if any(token in entity_token for entity_token in entity_tokens))
+                matches = sum(
+                    1
+                    for token in tokens
+                    if any(token in entity_token for entity_token in entity_tokens)
+                )
                 score = matches / len(tokens)
                 if score > best_score and score >= 0.6:
                     best_score = score
                     best = {
                         "customer": candidate,
-                        "reason": f"Name token match ({int(score*100)}%): '{name}' ~ '{entity.entity_name}'",
+                        "reason": f"Name token match ({int(score * 100)}%): '{name}' ~ '{entity.entity_name}'",
                     }
         return best
 
     def create_customer(
         self,
         full_name: str,
-        entity_name: str = None,
+        entity_name: str | None = None,
         entity_type: str = "personal",
     ) -> Customer:
         customer = Customer(full_name=full_name)
@@ -216,7 +249,9 @@ class CustomerResolver:
                 CustomerEntity(
                     customer_id=customer.id,
                     entity_name=entity_name,
-                    entity_type=entity_type if entity_type in {"business", "organization", "dba"} else normalized_type,
+                    entity_type=entity_type
+                    if entity_type in {"business", "organization", "dba"}
+                    else normalized_type,
                     is_primary=False,
                     source="extraction",
                 )
@@ -291,10 +326,14 @@ class CustomerResolver:
     ):
         if not entity_name:
             return
-        exists = self.session.query(CustomerEntity).filter_by(
-            customer_id=customer.id,
-            entity_name=entity_name,
-        ).first()
+        exists = (
+            self.session.query(CustomerEntity)
+            .filter_by(
+                customer_id=customer.id,
+                entity_name=entity_name,
+            )
+            .first()
+        )
         if not exists:
             self.session.add(
                 CustomerEntity(

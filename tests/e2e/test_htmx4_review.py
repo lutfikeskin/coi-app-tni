@@ -18,23 +18,22 @@ def clean_review_draft(admin_page, e2e_env, e2e_seed):
     admin_page.close()
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
     from core.application.artifact_storage_fs import FileSystemArtifactStore
     from core.application.extraction_jobs import ExtractionJobService
 
-    engine = create_engine(e2e_env['database_url'])
-    store = FileSystemArtifactStore(str(e2e_env['artifact_dir']))
+    engine = create_engine(e2e_env["database_url"])
+    store = FileSystemArtifactStore(str(e2e_env["artifact_dir"]))
     with Session(engine) as session:
-        ExtractionJobService(session, store).discard_review_draft(
-            e2e_seed.review_job_uuid
-        )
+        ExtractionJobService(session, store).discard_review_draft(e2e_seed.review_job_uuid)
         session.commit()
     engine.dispose()
     # Runtime deletion is asynchronous; finish deletion of this test job's
     # synthetic drafts so the next test can start at its original version.
-    draft_dir = e2e_env['artifact_dir'] / 'extractions' / e2e_seed.review_job_uuid
-    for draft in draft_dir.glob('review_draft_v*.json'):
-        if re.fullmatch(r'review_draft_v\d+\.json', draft.name):
-            store.delete(draft.relative_to(e2e_env['artifact_dir']).as_posix())
+    draft_dir = e2e_env["artifact_dir"] / "extractions" / e2e_seed.review_job_uuid
+    for draft in draft_dir.glob("review_draft_v*.json"):
+        if re.fullmatch(r"review_draft_v\d+\.json", draft.name):
+            store.delete(draft.relative_to(e2e_env["artifact_dir"]).as_posix())
 
 
 def _review_url(base_url, seed) -> str:
@@ -48,7 +47,6 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
     form = admin_page.locator("#process-policies-review-form")
     first = form.locator('input[name="insured_name"]')
     second = form.locator('input[name="carrier_name"]')
-    iframe = admin_page.locator("#review-pdf-viewer iframe")
     expect(second).to_be_visible()
     admin_page.evaluate(
         "document.querySelector('#review-pdf-viewer iframe').dataset.identity = 'htmx4-proof'"
@@ -79,17 +77,14 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
 
     admin_page.wait_for_timeout(1_500)
     assert len(requests) > 1
-    expect(admin_page.locator('input[name="insured_name"]')).to_have_value(
-        "Delayed first value"
-    )
-    expect(admin_page.locator('input[name="carrier_name"]')).to_have_value(
-        "Newer carrier value"
-    )
+    expect(admin_page.locator('input[name="insured_name"]')).to_have_value("Delayed first value")
+    expect(admin_page.locator('input[name="carrier_name"]')).to_have_value("Newer carrier value")
     assert int(requests[1]["expected_draft_version"]) > initial_version
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
-    assert admin_page.locator("#review-pdf-viewer iframe").get_attribute(
-        "data-identity"
-    ) == "htmx4-proof"
+    assert (
+        admin_page.locator("#review-pdf-viewer iframe").get_attribute("data-identity")
+        == "htmx4-proof"
+    )
 
     second.focus()
     second.evaluate("element => element.setSelectionRange(5, 5)")
@@ -99,15 +94,14 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
         "!document.querySelector('#process-policies-review-form').classList.contains('htmx-request')"
     )
     assert second.evaluate("element => element.selectionStart") == 6
-    admin_page.screenshot(path=str(tmp_path / 'htmx4-review.png'), full_page=True)
-    assert admin_page.locator("#review-pdf-viewer iframe").get_attribute(
-        "data-identity"
-    ) == "htmx4-proof"
+    admin_page.screenshot(path=str(tmp_path / "htmx4-review.png"), full_page=True)
+    assert (
+        admin_page.locator("#review-pdf-viewer iframe").get_attribute("data-identity")
+        == "htmx4-proof"
+    )
 
 
-def test_server_422_preserves_current_values_without_retry_loop(
-    admin_page, base_url, e2e_seed
-):
+def test_server_422_preserves_current_values_without_retry_loop(admin_page, base_url, e2e_seed):
     admin_page.goto(_review_url(base_url, e2e_seed))
     field = admin_page.locator('input[name="insured_name"]')
     attempts = 0
@@ -124,9 +118,9 @@ def test_server_422_preserves_current_values_without_retry_loop(
     admin_page.route(re.compile(r".*/review/draft$"), return_real_validation)
     field.fill("Value retained after validation")
     field.press("Tab")
-    expect(
-        admin_page.get_by_text("One or more review fields are not editable.")
-    ).to_be_visible(timeout=10_000)
+    expect(admin_page.get_by_text("One or more review fields are not editable.")).to_be_visible(
+        timeout=10_000
+    )
     expect(admin_page.locator('input[name="insured_name"]')).to_have_value(
         "Value retained after validation"
     )
@@ -149,18 +143,16 @@ def test_csrf_rejection_preserves_review_and_dirty_state(admin_page, base_url, e
     field = admin_page.locator('input[name="insured_name"]')
     field.fill("Unsaved after CSRF rejection")
     field.press("Tab")
-    expect(admin_page.locator('.global-errors')).not_to_be_empty()
+    expect(admin_page.locator(".global-errors")).not_to_be_empty()
     expect(field).to_have_value("Unsaved after CSRF rejection")
     prompts = []
-    admin_page.on('dialog', lambda dialog: (prompts.append(dialog.message), dialog.dismiss()))
+    admin_page.on("dialog", lambda dialog: (prompts.append(dialog.message), dialog.dismiss()))
     admin_page.locator('a[aria-label="Database"]:visible').first.click()
     expect(admin_page).to_have_url(_review_url(base_url, e2e_seed))
     assert prompts
 
 
-def test_unrelated_htmx_swap_does_not_clear_dirty_review_baseline(
-    admin_page, base_url, e2e_seed
-):
+def test_unrelated_htmx_swap_does_not_clear_dirty_review_baseline(admin_page, base_url, e2e_seed):
     admin_page.goto(_review_url(base_url, e2e_seed))
     field = admin_page.locator('input[name="insured_name"]')
     original = field.input_value()

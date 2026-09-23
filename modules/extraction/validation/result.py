@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 # M9 emits only these two severities. Keeping the set fixed makes the summary
 # shape stable without allowing a finding to add arbitrary persisted keys.
@@ -145,7 +146,7 @@ def ordered_findings(
     findings: Iterable[ValidationFinding],
 ) -> tuple[ValidationFinding, ...]:
     """Return findings in a stable order independent of input iteration order."""
-    return tuple(sorted(tuple(findings), key=_finding_sort_key))
+    return tuple(sorted(findings, key=_finding_sort_key))
 
 
 def serialize_findings(
@@ -202,8 +203,7 @@ def summarize_findings(
         "total_count": len(ordered),
         "severity_counts": severity_counts,
         "reason_code_counts": {
-            code: reason_code_counts[code]
-            for code in sorted(reason_code_counts)
+            code: reason_code_counts[code] for code in sorted(reason_code_counts)
         },
         "field_paths": bounded_paths,
         "entity_keys": bounded_entities,
@@ -254,9 +254,9 @@ def build_validation_metadata(
 def _bounded_reason_codes(values: Iterable[Any]) -> tuple[str, ...]:
     """Whitelist, deduplicate, and order codes without echoing unknown input."""
     present = {str(value) for value in values if str(value) in REVIEW_REASON_CODE_SET}
-    return tuple(
-        code for code in REVIEW_REASON_CODE_ORDER if code in present
-    )[:MAX_REVIEW_REASON_CODES]
+    return tuple(code for code in REVIEW_REASON_CODE_ORDER if code in present)[
+        :MAX_REVIEW_REASON_CODES
+    ]
 
 
 def _metadata_reason_code(code: str) -> SystemReviewResult:
@@ -332,13 +332,13 @@ def _valid_validation_metadata(metadata: Any) -> tuple[bool, int, int, tuple[str
                 return False, 0, 0, ()
             observed_severity[severity] += 1
             observed_codes[code] = observed_codes.get(code, 0) + 1
-        if any(
-            observed_severity[key] != int(severity_counts[key])
-            for key in SEVERITIES
-        ) or any(
-            observed_codes.get(code, 0) != int(count)
-            for code, count in reason_counts.items()
-        ) or any(code not in reason_counts for code in observed_codes):
+        if (
+            any(observed_severity[key] != int(severity_counts[key]) for key in SEVERITIES)
+            or any(
+                observed_codes.get(code, 0) != int(count) for code, count in reason_counts.items()
+            )
+            or any(code not in reason_counts for code in observed_codes)
+        ):
             return False, 0, 0, ()
 
     return (
@@ -392,19 +392,13 @@ def derive_system_review_disposition(
     if validation_metadata is None:
         return _metadata_reason_code(VALIDATION_METADATA_UNAVAILABLE_REASON_CODE)
 
-    valid, errors, warnings, reason_codes = _valid_validation_metadata(
-        validation_metadata
-    )
+    valid, errors, warnings, reason_codes = _valid_validation_metadata(validation_metadata)
     if not valid:
         return _metadata_reason_code(VALIDATION_METADATA_MALFORMED_REASON_CODE)
     if errors:
-        return SystemReviewResult(
-            "BLOCK", SYSTEM_REVIEW_PRIORITIES["BLOCK"], reason_codes
-        )
+        return SystemReviewResult("BLOCK", SYSTEM_REVIEW_PRIORITIES["BLOCK"], reason_codes)
     if warnings:
-        return SystemReviewResult(
-            "REVIEW", SYSTEM_REVIEW_PRIORITIES["REVIEW"], reason_codes
-        )
+        return SystemReviewResult("REVIEW", SYSTEM_REVIEW_PRIORITIES["REVIEW"], reason_codes)
     return SystemReviewResult("PASS", SYSTEM_REVIEW_PRIORITIES["PASS"], ())
 
 
@@ -412,9 +406,7 @@ def derive_system_review_from_payload(payload: Mapping[str, Any] | None) -> Syst
     """Resolve disposition from an artifact payload without inspecting confidence."""
     if not isinstance(payload, Mapping):
         return _metadata_reason_code(VALIDATION_METADATA_UNAVAILABLE_REASON_CODE)
-    return derive_system_review_disposition(
-        payload.get("extractable"), payload.get("validation")
-    )
+    return derive_system_review_disposition(payload.get("extractable"), payload.get("validation"))
 
 
 def system_review_from_summary(summary: Mapping[str, Any] | None) -> SystemReviewResult | None:
@@ -434,9 +426,11 @@ def system_review_from_summary(summary: Mapping[str, Any] | None) -> SystemRevie
     ):
         return None
     codes = tuple(str(code) for code in raw_codes)
-    if len(codes) > MAX_REVIEW_REASON_CODES or any(
-        code not in REVIEW_REASON_CODE_SET for code in codes
-    ) or len(set(codes)) != len(codes):
+    if (
+        len(codes) > MAX_REVIEW_REASON_CODES
+        or any(code not in REVIEW_REASON_CODE_SET for code in codes)
+        or len(set(codes)) != len(codes)
+    ):
         return None
     if tuple(code for code in REVIEW_REASON_CODE_ORDER if code in set(codes)) != codes:
         return None
@@ -457,9 +451,7 @@ def derive_review_disposition(*args, **kwargs) -> SystemReviewResult:
             extractable = args[1]
         if len(args) > 2:
             raise TypeError("too many positional arguments")
-        return derive_system_review_disposition(
-            extractable, metadata, **kwargs
-        )
+        return derive_system_review_disposition(extractable, metadata, **kwargs)
     return derive_system_review_disposition(*args, **kwargs)
 
 
@@ -476,11 +468,12 @@ __all__ = [
     "SEVERITIES",
     "SYSTEM_REASON_CODE_ORDER",
     "SYSTEM_REVIEW_PRIORITIES",
-    "SystemReviewDisposition",
-    "SystemReviewResult",
     "VALIDATION_METADATA_MALFORMED_REASON_CODE",
     "VALIDATION_METADATA_UNAVAILABLE_REASON_CODE",
     "VALIDATION_REASON_CODE_ORDER",
+    "ReviewDispositionResult",
+    "SystemReviewDisposition",
+    "SystemReviewResult",
     "ValidationFinding",
     "ValidationResult",
     "build_validation_metadata",
@@ -488,7 +481,6 @@ __all__ = [
     "derive_system_review",
     "derive_system_review_disposition",
     "derive_system_review_from_payload",
-    "ReviewDispositionResult",
     "ordered_findings",
     "serialize_findings",
     "summarize_findings",

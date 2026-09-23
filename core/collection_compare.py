@@ -8,7 +8,6 @@ from typing import Any
 from core.coverage_normalization import coerce_limit_int
 from utils.text_utils import normalize_string
 
-
 _TEXTUAL_NULLS = frozenset({"", "<na>", "n/a", "na", "nan", "none", "null"})
 
 
@@ -21,7 +20,7 @@ def is_nullish(value: Any) -> bool:
     if isinstance(value, float):
         return math.isnan(value)
     try:
-        comparison = value != value
+        comparison = value != value  # noqa: PLR0124 - NaN check for non-float scalars
     except Exception:  # pragma: no cover - defensive for third-party scalar types
         return False
     try:
@@ -161,14 +160,22 @@ def coverage_record_from_row(coverage: Any) -> dict[str, Any]:
         "family": _display_value(getter("family")),
         "type": _display_value(_first_present(getter("type"), getter("display_name"))),
         "vehicle_vin": _display_value(vehicle_vin),
-        "per_person": _display_value(_first_present(getter("per_person"), limits.get("per_person"))),
-        "per_accident": _display_value(_first_present(getter("per_accident"), limits.get("per_accident"))),
-        "per_occurrence": _display_value(_first_present(getter("per_occurrence"), limits.get("per_occurrence"))),
+        "per_person": _display_value(
+            _first_present(getter("per_person"), limits.get("per_person"))
+        ),
+        "per_accident": _display_value(
+            _first_present(getter("per_accident"), limits.get("per_accident"))
+        ),
+        "per_occurrence": _display_value(
+            _first_present(getter("per_occurrence"), limits.get("per_occurrence"))
+        ),
         "combined_single_limit": _display_value(
             _first_present(getter("combined_single_limit"), limits.get("combined_single_limit"))
         ),
         "aggregate": _display_value(_first_present(getter("aggregate"), limits.get("aggregate"))),
-        "deductible": _display_value(_first_present(getter("deductible"), limits.get("deductible"))),
+        "deductible": _display_value(
+            _first_present(getter("deductible"), limits.get("deductible"))
+        ),
         "limit_descriptor": _display_value(getter("limit_descriptor")),
     }
 
@@ -237,9 +244,15 @@ def additional_interest_compare_sig(interest: Any) -> tuple[str, str, str]:
 def policy_collection_payload(policy: Any) -> dict[str, list[dict[str, Any]]]:
     """Snapshot every persisted collection for truthful review diff display."""
     return {
-        "vehicles": [vehicle_record_from_row(row) for row in (getattr(policy, "vehicles", None) or [])],
-        "drivers": [driver_record_from_row(row) for row in (getattr(policy, "drivers", None) or [])],
-        "coverages": [coverage_record_from_row(row) for row in (getattr(policy, "coverages", None) or [])],
+        "vehicles": [
+            vehicle_record_from_row(row) for row in (getattr(policy, "vehicles", None) or [])
+        ],
+        "drivers": [
+            driver_record_from_row(row) for row in (getattr(policy, "drivers", None) or [])
+        ],
+        "coverages": [
+            coverage_record_from_row(row) for row in (getattr(policy, "coverages", None) or [])
+        ],
         "additional_interests": [
             additional_interest_record_from_row(row)
             for row in (getattr(policy, "additional_interests", None) or [])

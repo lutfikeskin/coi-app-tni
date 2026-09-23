@@ -2,33 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from typing import Any, Mapping
+from typing import Any
 
 from utils.naic_utils import resolve_naic_number
 
-from .contract import (
-    CanonicalPolicyContent,
-    CanonicalPolicyDraft,
-    CanonicalPolicySnapshot,
-    DRAFT_VERSION,
-    SNAPSHOT_VERSION,
-    SUPPORTED_DRAFT_VERSIONS,
-    SUPPORTED_SNAPSHOT_VERSIONS,
-    SourceProvenance,
-)
-from .serialize import (
-    _content_from_parts,
-    _coverage_from_record,
-    _driver_from_record,
-    _interest_from_record,
-    _named_insured_from_policy,
-    _premium_from_record,
-    _term_from_policy,
-    _vehicle_from_record,
-    content_to_dict,
-    source_provenance,
-)
 from ._support import (
     CanonicalPolicyError,
     _attr,
@@ -36,6 +15,22 @@ from ._support import (
     _records,
     _require_tenant_id,
 )
+from .contract import (
+    DRAFT_VERSION,
+    SNAPSHOT_VERSION,
+    SUPPORTED_DRAFT_VERSIONS,
+    SUPPORTED_SNAPSHOT_VERSIONS,
+    CanonicalPolicyContent,
+    CanonicalPolicyDraft,
+    CanonicalPolicySnapshot,
+    SourceProvenance,
+)
+from .serialize import (
+    _content_from_parts,
+    content_to_dict,
+    source_provenance,
+)
+
 
 def draft_from_normalized_payload(
     payload: Mapping[str, Any],
@@ -90,7 +85,9 @@ def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyC
         vehicles=_records(data.get("vehicles"), name="vehicles"),
         drivers=_records(data.get("drivers"), name="drivers"),
         coverages=_records(data.get("coverages"), name="coverages"),
-        additional_interests=_records(data.get("additional_interests"), name="additional_interests"),
+        additional_interests=_records(
+            data.get("additional_interests"), name="additional_interests"
+        ),
         product_extensions=data.get("product_extensions"),
         policy_number=policy.get("policy_number"),
     )

@@ -23,7 +23,7 @@ def resolve_database_url(db_name: str = "insurance_data.db") -> str:
 
 
 def is_postgres_url(url: str) -> bool:
-    return url.startswith("postgresql") or url.startswith("postgres+")
+    return url.startswith(("postgresql", "postgres+"))
 
 
 def build_postgres_url(

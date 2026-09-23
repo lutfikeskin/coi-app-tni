@@ -12,59 +12,66 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
-from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
-from core.platform.production import validate_production_environment
 from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
 from core.application.prepared_backup_store import PreparedBackupStore
+from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.config import RuntimeSettings
+from core.platform.production import validate_production_environment
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
 from web.middleware.security import install_security_middleware
-from web.routes.audit import router as audit_router
-from web.routes.auth import router as auth_router
-from web.routes.bitrix import router as bitrix_router
-from web.routes.database import router as database_router
-from web.routes.database_customers import router as database_customers_router
-from web.routes.database_reports import router as database_reports_router
-from web.routes.gmail import router as gmail_router
-from web.routes.health import router as health_router
-from web.routes.cancellation import router as cancellation_router
-from web.routes.coi import router as coi_router
-from web.routes.evaluation_corpus import router as evaluation_corpus_router
-from web.routes.no_loss import router as no_loss_router
-from web.routes.process_policies import router as process_policies_router
-from web.routes.shell import router as shell_router
-from web.routes.settings import router as settings_router
-from web.routes.telemetry import router as telemetry_router
-from web.security.rate_limit import RateLimiter, build_rate_limiter
-from web.settings import WebSettings
-from web.shell_cache import ShellStatusCache
 from web.request_timing import (
     begin_request_timing,
     end_request_timing,
     install_engine_query_timing,
 )
+from web.routes.audit import router as audit_router
+from web.routes.auth import router as auth_router
+from web.routes.bitrix import router as bitrix_router
+from web.routes.cancellation import router as cancellation_router
+from web.routes.coi import router as coi_router
+from web.routes.database import router as database_router
+from web.routes.database_customers import router as database_customers_router
+from web.routes.database_reports import router as database_reports_router
+from web.routes.evaluation_corpus import router as evaluation_corpus_router
+from web.routes.gmail import router as gmail_router
+from web.routes.health import router as health_router
+from web.routes.no_loss import router as no_loss_router
+from web.routes.process_policies import router as process_policies_router
+from web.routes.settings import router as settings_router
+from web.routes.shell import router as shell_router
+from web.routes.telemetry import router as telemetry_router
+from web.security.rate_limit import RateLimiter, build_rate_limiter
+from web.settings import WebSettings
+from web.shell_cache import ShellStatusCache
 
 
 def _build_artifact_store(settings: WebSettings):
-    return build_artifact_store(ArtifactStorageSettings(
-        **{name: getattr(settings, name) for name in ArtifactStorageSettings.__dataclass_fields__}
-    ))
+    return build_artifact_store(
+        ArtifactStorageSettings(
+            **{
+                name: getattr(settings, name)
+                for name in ArtifactStorageSettings.__dataclass_fields__
+            }
+        )
+    )
 
 
 def _build_runtime(settings: WebSettings) -> AppRuntime:
     # Validate the effective settings too: callers may construct WebSettings directly.
     startup_env = dict(os.environ)
-    startup_env.update({
-        "APP_ENV": settings.environment,
-        "REDIS_URL": settings.redis_url,
-        "WEB_S3_BUCKET": settings.s3_bucket,
-        "WEB_S3_ENDPOINT_URL": settings.s3_endpoint_url,
-        "WEB_S3_ACCESS_KEY": settings.s3_access_key,
-        "WEB_S3_SECRET_KEY": settings.s3_secret_key,
-    })
+    startup_env.update(
+        {
+            "APP_ENV": settings.environment,
+            "REDIS_URL": settings.redis_url,
+            "WEB_S3_BUCKET": settings.s3_bucket,
+            "WEB_S3_ENDPOINT_URL": settings.s3_endpoint_url,
+            "WEB_S3_ACCESS_KEY": settings.s3_access_key,
+            "WEB_S3_SECRET_KEY": settings.s3_secret_key,
+        }
+    )
     validate_production_environment(startup_env, role="web")
     artifact_store = _build_artifact_store(settings)
     scanner = build_malware_scanner(environment=settings.environment)
@@ -121,7 +128,7 @@ class _StaticAssetRevalidateMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
         path = request.url.path
-        if path.startswith("/static/css/") or path.startswith("/static/js/"):
+        if path.startswith(("/static/css/", "/static/js/")):
             settings: WebSettings = request.app.state.web_settings
             if settings.is_production:
                 # Short TTL avoids sticky stale UI after deploy without per-navigation DB round-trips.
@@ -160,12 +167,13 @@ def create_app(
             response = await call_next(request)
             application_ms = (time.perf_counter() - started) * 1000
             response.headers["Server-Timing"] = (
-                f'app;dur={application_ms:.1f}, db;dur={timing.database_ms:.1f};'
+                f"app;dur={application_ms:.1f}, db;dur={timing.database_ms:.1f};"
                 f'desc="{timing.query_count} queries"'
             )
             return response
         finally:
             end_request_timing(token)
+
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
     app.include_router(audit_router)
     app.include_router(auth_router)

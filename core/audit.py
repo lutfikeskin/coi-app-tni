@@ -1,21 +1,22 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, Mapping
+from typing import Any
 
 from sqlalchemy import and_
 
 from core.database import AuditEvent
 from core.logger import logger
 from core.telemetry import redact_payload, redact_value
-
 
 DEFAULT_AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
 _FIELD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")
@@ -108,7 +109,9 @@ def sanitize_audit_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] |
             continue
         if key == "changed_fields":
             fields = value if isinstance(value, (list, tuple, set)) else []
-            safe[key] = [str(field) for field in fields if _FIELD_NAME_RE.fullmatch(str(field))][:100]
+            safe[key] = [str(field) for field in fields if _FIELD_NAME_RE.fullmatch(str(field))][
+                :100
+            ]
             continue
         if key == "reason":
             safe[key] = redact_value(value, key="message")
@@ -195,10 +198,8 @@ class AuditService:
                 self.session.refresh(event)
         except Exception as exc:
             if commit:
-                try:
+                with contextlib.suppress(Exception):
                     self.session.rollback()
-                except Exception:
-                    pass
             logger.warning(f"Audit event write failed: {exc}")
             return None
         return event
@@ -219,10 +220,18 @@ class AuditService:
         q = self.session.query(AuditEvent)
         filters = []
         if start_date:
-            start = datetime.combine(start_date, datetime.min.time()) if isinstance(start_date, date) and not isinstance(start_date, datetime) else start_date
+            start = (
+                datetime.combine(start_date, datetime.min.time())
+                if isinstance(start_date, date) and not isinstance(start_date, datetime)
+                else start_date
+            )
             filters.append(AuditEvent.timestamp >= start)
         if end_date:
-            end = datetime.combine(end_date + timedelta(days=1), datetime.min.time()) if isinstance(end_date, date) and not isinstance(end_date, datetime) else end_date
+            end = (
+                datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+                if isinstance(end_date, date) and not isinstance(end_date, datetime)
+                else end_date
+            )
             filters.append(AuditEvent.timestamp < end)
         if actor_email:
             filters.append(AuditEvent.actor_email == actor_email.strip().lower())
@@ -239,7 +248,12 @@ class AuditService:
         total = q.count()
         size = min(max(int(per_page), 1), 500)
         page_num = max(int(page), 1)
-        rows = q.order_by(AuditEvent.timestamp.desc(), AuditEvent.id.desc()).offset((page_num - 1) * size).limit(size).all()
+        rows = (
+            q.order_by(AuditEvent.timestamp.desc(), AuditEvent.id.desc())
+            .offset((page_num - 1) * size)
+            .limit(size)
+            .all()
+        )
         return rows, total
 
     def export_sanitized(self, **filters: Any) -> bytes:
@@ -248,10 +262,22 @@ class AuditService:
         filters["page"] = 1
         filters["per_page"] = 500
         output = io.StringIO()
-        writer = csv.DictWriter(output, fieldnames=[
-            "event_uuid", "timestamp", "actor_email", "actor_role", "action", "category",
-            "outcome", "correlation_id", "object_type", "object_id", "metadata",
-        ])
+        writer = csv.DictWriter(
+            output,
+            fieldnames=[
+                "event_uuid",
+                "timestamp",
+                "actor_email",
+                "actor_role",
+                "action",
+                "category",
+                "outcome",
+                "correlation_id",
+                "object_type",
+                "object_id",
+                "metadata",
+            ],
+        )
         writer.writeheader()
         page = 1
         while True:
@@ -260,19 +286,21 @@ class AuditService:
             if not rows:
                 break
             for row in rows:
-                writer.writerow({
-                    "event_uuid": row.event_uuid,
-                    "timestamp": row.timestamp.isoformat(),
-                    "actor_email": row.actor_email or "system",
-                    "actor_role": row.actor_role or "",
-                    "action": row.action,
-                    "category": row.category,
-                    "outcome": row.outcome,
-                    "correlation_id": row.correlation_id or "",
-                    "object_type": row.object_type or "",
-                    "object_id": row.object_id or "",
-                    "metadata": json.dumps(row.metadata_json or {}, sort_keys=True),
-                })
+                writer.writerow(
+                    {
+                        "event_uuid": row.event_uuid,
+                        "timestamp": row.timestamp.isoformat(),
+                        "actor_email": row.actor_email or "system",
+                        "actor_role": row.actor_role or "",
+                        "action": row.action,
+                        "category": row.category,
+                        "outcome": row.outcome,
+                        "correlation_id": row.correlation_id or "",
+                        "object_type": row.object_type or "",
+                        "object_id": row.object_id or "",
+                        "metadata": json.dumps(row.metadata_json or {}, sort_keys=True),
+                    }
+                )
             if len(rows) < filters["per_page"]:
                 break
             page += 1

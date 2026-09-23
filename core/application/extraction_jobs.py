@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
 import os
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Callable, Mapping
 from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
+from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.dto.extraction_review import (
     TERMINAL_REVIEW_DISPOSITIONS,
     ExtractionReviewRead,
@@ -27,15 +29,6 @@ from core.application.dto.operations import (
     JobSnapshot,
     JobStatus,
 )
-from core.application.evaluation_corpus import (
-    EVALUATION_CORPUS_PURPOSE,
-    CorpusIntake,
-    corpus_repo_root,
-    corpus_slug_from_summary,
-    intake_from_corpus_metadata,
-    validate_corpus_intake,
-    write_corpus_case,
-)
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -44,6 +37,14 @@ from core.application.errors import (
     ResourceNotFoundError,
     StaleVersionError,
     UnsupportedMediaError,
+)
+from core.application.evaluation_corpus import (
+    EVALUATION_CORPUS_PURPOSE,
+    CorpusIntake,
+    corpus_repo_root,
+    corpus_slug_from_summary,
+    intake_from_corpus_metadata,
+    write_corpus_case,
 )
 from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
@@ -58,8 +59,7 @@ from core.application.extraction_review import (
     raise_collection_validation_error,
     sanitize_extraction_payload,
 )
-from core.customer_resolver import CustomerResolver
-from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+from core.application.identity_service import ReviewIdentityDecision
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
 from core.application.malware_scan import (
     MalwareScanner,
@@ -72,15 +72,15 @@ from core.application.pdf_upload import (
     store_quarantine_pdf,
     validate_pdf_structure,
 )
-from core.application.identity_service import ReviewIdentityDecision
-from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
+from core.customer_resolver import CustomerResolver
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
+from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 from modules.extraction.validation import (
     SystemReviewResult,
@@ -88,7 +88,6 @@ from modules.extraction.validation import (
     derive_system_review_from_payload,
     system_review_from_summary,
 )
-
 
 EXTRACTION_PROCESS_PDF_JOB_TYPE = "extraction.process_pdf"
 SUPPORTED_EXTRACTION_JOB_TYPES = frozenset({EXTRACTION_PROCESS_PDF_JOB_TYPE})
@@ -103,9 +102,7 @@ SUPPORTED_POLICY_TYPE_OVERRIDES: tuple[str, ...] = tuple(
     if policy_type != "unknown"
 )
 SUPPORTED_DOCUMENT_TYPE_OVERRIDES: tuple[str, ...] = tuple(
-    doc_type
-    for doc_type, meta in DOCUMENT_TYPES.items()
-    if meta.get("extractable") is not False
+    doc_type for doc_type, meta in DOCUMENT_TYPES.items() if meta.get("extractable") is not False
 )
 
 
@@ -248,10 +245,8 @@ class ExtractionJobService:
                 corpus_intake=intake,
             )
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 self.artifact_store.delete(upload.storage_key)
-            except Exception:
-                pass
             raise
 
     def _create_job_with_source_artifact(
@@ -300,10 +295,8 @@ class ExtractionJobService:
             audit_category="extraction",
         )
         if not created:
-            try:
+            with contextlib.suppress(Exception):
                 self.artifact_store.delete(upload.storage_key)
-            except Exception:
-                pass
             return CreatedJob(snapshot=self.operations.snapshot(job), created=False)
 
         artifact_uuid = str(uuid4())
@@ -436,9 +429,13 @@ class ExtractionJobService:
         collection_overrides: ReviewCollectionOverrides | None = None,
     ) -> dict:
         from core.application.extraction_review import resolve_review_edits
+
         return resolve_review_edits(
-            payload, policy_overrides,
-            collection_overrides if collection_overrides is not None and not collection_overrides.has_errors else None,
+            payload,
+            policy_overrides,
+            collection_overrides
+            if collection_overrides is not None and not collection_overrides.has_errors
+            else None,
         )
 
     def _corpus_review(
@@ -457,9 +454,7 @@ class ExtractionJobService:
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
-        has_source_document = (
-            source is not None and source.status == ArtifactStatus.READY.value
-        )
+        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
         document_href = (
             f"/admin/evaluation-corpus/jobs/{job.job_uuid}/document"
             if has_source_document
@@ -507,7 +502,10 @@ class ExtractionJobService:
             )
         except ApplicationValidationError as exc:
             edited = apply_policy_overrides(payload, policy_overrides or {})
-            policy_field_errors = {**(policy_field_errors or {}), **{error.field: error.message for error in exc.field_errors}}
+            policy_field_errors = {
+                **(policy_field_errors or {}),
+                **{error.field: error.message for error in exc.field_errors},
+            }
         system_review = self._system_review_for(summary, original)
         return build_extraction_review_read(
             job_uuid=str(job.job_uuid),
@@ -523,7 +521,9 @@ class ExtractionJobService:
             document_href=document_href,
             allow_skip=False,
             **collection_editor_kwargs(collection_overrides),
-            collection_editor_error=(collection_overrides.collection_error or "") if collection_overrides else "",
+            collection_editor_error=(collection_overrides.collection_error or "")
+            if collection_overrides
+            else "",
         )
 
     def save_corpus_case_for_job(
@@ -578,9 +578,7 @@ class ExtractionJobService:
                 field_errors=(FieldError("tier", "Only private holdouts can be saved here."),),
             )
         saved_slug = (
-            corpus_slug_from_summary(summary, intake)
-            if summary.get("corpus_saved")
-            else None
+            corpus_slug_from_summary(summary, intake) if summary.get("corpus_saved") else None
         )
         destination = write_corpus_case(
             intake,
@@ -613,18 +611,14 @@ class ExtractionJobService:
         jobs = self.operations.list_for_actor(
             job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 50)
         )
-        operational = [
-            job for job in jobs if self._job_purpose(job) != EVALUATION_CORPUS_PURPOSE
-        ]
+        operational = [job for job in jobs if self._job_purpose(job) != EVALUATION_CORPUS_PURPOSE]
         return [self._job_detail(job) for job in operational[:limit]]
 
     def list_corpus_jobs(self, *, limit: int = 50) -> list[ExtractionJobDetail]:
         jobs = self.operations.list_for_actor(
             job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 80)
         )
-        corpus = [
-            job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE
-        ]
+        corpus = [job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE]
         return [self._job_detail(job) for job in corpus[:limit]]
 
     def cancel_job(self, job_uuid: str) -> JobSnapshot:
@@ -833,8 +827,7 @@ class ExtractionJobService:
                 (job.request_json or {}).get("display_filename")
                 or (source.filename if source is not None else "")
             ),
-            has_review_payload=result is not None
-            and result.status == ArtifactStatus.READY.value,
+            has_review_payload=result is not None and result.status == ArtifactStatus.READY.value,
             can_retry=not retry_unavailable_reason,
             retry_unavailable_reason=retry_unavailable_reason,
             purpose=self._job_purpose(job),
@@ -865,9 +858,7 @@ class ExtractionJobService:
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
-        has_source_document = (
-            source is not None and source.status == ArtifactStatus.READY.value
-        )
+        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
         document_href = (
             f"/policies/process/jobs/{job.job_uuid}/document" if has_source_document else None
         )
@@ -879,9 +870,7 @@ class ExtractionJobService:
         review_policy_id = summary.get("policy_id")
         system_review = self._system_review_for(summary)
         try:
-            review_policy_id_int = (
-                int(review_policy_id) if review_policy_id is not None else None
-            )
+            review_policy_id_int = int(review_policy_id) if review_policy_id is not None else None
         except (TypeError, ValueError):
             review_policy_id_int = None
         save_key = str(uuid4())
@@ -958,9 +947,7 @@ class ExtractionJobService:
         content_type = str(source.content_type or "application/pdf")
         return content, filename, content_type
 
-    def oldest_pending_review_job_uuid(
-        self, *, exclude_job_uuid: str | None = None
-    ) -> str | None:
+    def oldest_pending_review_job_uuid(self, *, exclude_job_uuid: str | None = None) -> str | None:
         """Return the oldest still-outstanding review job for Save & Next, if any."""
         actor_user_id = self.actor.user_id if self.actor else None
         candidates = (
@@ -1038,14 +1025,27 @@ class ExtractionJobService:
         prior_draft = self._load_review_draft_payload(job) or {}
         prior_overrides = prior_draft.get("policy_overrides") or {}
         if set(prior_overrides).intersection(FLAT_LIMIT_POLICY_KEYS):
-            if not replace_legacy_limit_edits or collection_overrides is None or collection_overrides.coverages is None:
-                raise ApplicationValidationError("Re-enter the old limit edits in Coverages and save the revised draft.")
+            if (
+                not replace_legacy_limit_edits
+                or collection_overrides is None
+                or collection_overrides.coverages is None
+            ):
+                raise ApplicationValidationError(
+                    "Re-enter the old limit edits in Coverages and save the revised draft."
+                )
             raise_collection_validation_error(collection_overrides)
-            overrides = {**{key: value for key, value in prior_overrides.items()
-                            if key not in FLAT_LIMIT_POLICY_KEYS}, **overrides}
+            overrides = {
+                **{
+                    key: value
+                    for key, value in prior_overrides.items()
+                    if key not in FLAT_LIMIT_POLICY_KEYS
+                },
+                **overrides,
+            }
             overrides = normalize_policy_overrides(overrides)
             collection_overrides = merge_collection_overrides_for_save(
-                collection_overrides_from_draft_payload(prior_draft), collection_overrides,
+                collection_overrides_from_draft_payload(prior_draft),
+                collection_overrides,
             )
             policy_overrides = overrides
         if policy_overrides is None and isinstance(prior_draft.get("policy_overrides"), dict):
@@ -1095,9 +1095,7 @@ class ExtractionJobService:
             interest_drafts = list(prior_draft.get("interest_drafts") or [])
 
         prior_match = (
-            prior_draft.get("match_meta")
-            if isinstance(prior_draft.get("match_meta"), dict)
-            else {}
+            prior_draft.get("match_meta") if isinstance(prior_draft.get("match_meta"), dict) else {}
         )
         next_match = dict(prior_match)
         if match_meta is not None:
@@ -1183,7 +1181,9 @@ class ExtractionJobService:
     ) -> ReviewDispositionResult:
         key = self._require_idempotency_key(idempotency_key)
         job = self._require_succeeded_job(job_uuid)
-        existing = self._replay_or_conflict_disposition(job, key, expected_actions=("saved", "noop_acknowledged"))
+        existing = self._replay_or_conflict_disposition(
+            job, key, expected_actions=("saved", "noop_acknowledged")
+        )
         if existing is not None:
             self._schedule_expired_artifact_cleanup(job)
             return existing
@@ -1204,6 +1204,7 @@ class ExtractionJobService:
         draft = self._load_review_draft_payload(job)
         from core.application.coi_summary_save import prepare_single_policy_extraction
         from core.application.extraction_review import resolve_review_edits
+
         artifact = prepare_single_policy_extraction(artifact)
         original = copy.deepcopy(artifact)
         merged_policy: dict[str, str] = {}
@@ -1211,9 +1212,7 @@ class ExtractionJobService:
             draft_policy = draft.get("policy_overrides")
             if isinstance(draft_policy, dict):
                 merged_policy.update(
-                    normalize_policy_overrides(
-                        {str(k): v for k, v in draft_policy.items()}
-                    )
+                    normalize_policy_overrides({str(k): v for k, v in draft_policy.items()})
                 )
         form_policy = normalize_policy_overrides(policy_overrides)
         merged_policy.update(form_policy)
@@ -1239,16 +1238,24 @@ class ExtractionJobService:
             except (TypeError, ValueError):
                 confirm_id = None
         deny = deny_customer_match or bool(match_meta.get("deny_customer_match"))
-        owner = (commercial_owner_name or str(match_meta.get("commercial_owner_name") or "")).strip()
-        create_name = (create_customer_name or str(match_meta.get("create_customer_name") or "")).strip()
+        owner = (
+            commercial_owner_name or str(match_meta.get("commercial_owner_name") or "")
+        ).strip()
+        create_name = (
+            create_customer_name or str(match_meta.get("create_customer_name") or "")
+        ).strip()
         if create_name:
             name_parts = create_name.split()
             if len(name_parts) < 2:
                 raise ApplicationValidationError(
                     "New servicing customer requires first and last name.",
                     field_errors=(
-                        FieldError("new_customer_first_name", "First name and last name are required."),
-                        FieldError("new_customer_last_name", "First name and last name are required."),
+                        FieldError(
+                            "new_customer_first_name", "First name and last name are required."
+                        ),
+                        FieldError(
+                            "new_customer_last_name", "First name and last name are required."
+                        ),
                     ),
                 )
             create_name = " ".join(name_parts)
@@ -1269,9 +1276,21 @@ class ExtractionJobService:
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
 
-        if (preview.has_existing_policy and preview.diff_preview
-            and preview.diff_preview.get("is_changed") and not confirm_existing_update):
-            raise ApplicationValidationError("Review the differences and confirm the existing-policy update before saving.", field_errors=[FieldError("confirm_existing_update", "Required before an existing policy can be updated.")])
+        if (
+            preview.has_existing_policy
+            and preview.diff_preview
+            and preview.diff_preview.get("is_changed")
+            and not confirm_existing_update
+        ):
+            raise ApplicationValidationError(
+                "Review the differences and confirm the existing-policy update before saving.",
+                field_errors=[
+                    FieldError(
+                        "confirm_existing_update",
+                        "Required before an existing policy can be updated.",
+                    )
+                ],
+            )
 
         if related_policy_id and relationship_type:
             success, message = review.save_with_relationship(
@@ -1375,11 +1394,11 @@ class ExtractionJobService:
 
     def _after_noop_match_recorded(self, job: Job, reviewed: Mapping[str, object]) -> None:
         """Failure-injection seam; caller UnitOfWork owns no-op persistence."""
-        return None
+        return
 
     def _after_policy_review_saved(self, job: Job, reviewed: Mapping[str, object]) -> None:
         """Failure-injection seam after policy write and before disposition."""
-        return None
+        return
 
     def _execute_review_skip(
         self,
@@ -1464,9 +1483,7 @@ class ExtractionJobService:
                 if artifact_id is not None:
                     try:
                         with UnitOfWork(engine) as cleanup_uow:
-                            JobOperationsService(
-                                cleanup_uow.session
-                            ).record_artifact_delete_error(
+                            JobOperationsService(cleanup_uow.session).record_artifact_delete_error(
                                 artifact_id,
                                 error_code="store_delete_failed",
                             )
@@ -1480,9 +1497,7 @@ class ExtractionJobService:
             if artifact_id is not None:
                 try:
                     with UnitOfWork(engine) as cleanup_uow:
-                        JobOperationsService(cleanup_uow.session).mark_artifact_deleted(
-                            artifact_id
-                        )
+                        JobOperationsService(cleanup_uow.session).mark_artifact_deleted(artifact_id)
                         cleanup_uow.commit()
                 except Exception:
                     logger.exception(
@@ -1584,24 +1599,35 @@ class ExtractionJobService:
     ) -> ExtractionReviewRead:
         summary = dict(job.result_summary_json or {})
         draft = (
-            None
-            if disposition_str or skip_server_draft
-            else self._load_review_draft_payload(job)
+            None if disposition_str or skip_server_draft else self._load_review_draft_payload(job)
         )
         from core.application.coi_summary_save import prepare_single_policy_extraction
         from core.application.extraction_review import resolve_review_edits
+
         legacy_draft = draft if draft is not None else self._load_review_draft_payload(job)
-        legacy_limit_edits = {key: str(value) if value is not None else ""
-                              for key, value in ((legacy_draft or {}).get("policy_overrides") or {}).items()
-                              if key in FLAT_LIMIT_POLICY_KEYS} if not disposition_str else {}
+        legacy_limit_edits = (
+            {
+                key: str(value) if value is not None else ""
+                for key, value in ((legacy_draft or {}).get("policy_overrides") or {}).items()
+                if key in FLAT_LIMIT_POLICY_KEYS
+            }
+            if not disposition_str
+            else {}
+        )
         try:
             payload = prepare_single_policy_extraction(payload)
         except ApplicationValidationError as exc:
             return build_extraction_review_read(
-                job_uuid=str(job.job_uuid), data=payload, preview=None, available=False,
-                unavailable_reason=exc.detail, display_filename=display_filename,
-                extraction_run_id=extraction_run_id, review_disposition=disposition_str,
-                save_idempotency_key=save_key, skip_idempotency_key=skip_key,
+                job_uuid=str(job.job_uuid),
+                data=payload,
+                preview=None,
+                available=False,
+                unavailable_reason=exc.detail,
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                review_disposition=disposition_str,
+                save_idempotency_key=save_key,
+                skip_idempotency_key=skip_key,
                 allow_skip=job.status == JobStatus.SUCCEEDED.value,
             )
         draft_version = 0
@@ -1625,8 +1651,13 @@ class ExtractionJobService:
 
         if draft is not None:
             has_draft = draft_version > 0
-            match_meta = draft.get("match_meta") if isinstance(draft.get("match_meta"), dict) else {}
-            if draft_confirm_customer_id is None and match_meta.get("confirm_customer_id") is not None:
+            match_meta = (
+                draft.get("match_meta") if isinstance(draft.get("match_meta"), dict) else {}
+            )
+            if (
+                draft_confirm_customer_id is None
+                and match_meta.get("confirm_customer_id") is not None
+            ):
                 try:
                     draft_confirm_customer_id = int(match_meta["confirm_customer_id"])
                 except (TypeError, ValueError):
@@ -1642,28 +1673,44 @@ class ExtractionJobService:
             has_draft = False
 
         review_svc = PolicyReviewService(self.session, actor=self.actor)
-        final_policy_overrides = {key: value for key, value in ((draft or {}).get("policy_overrides") or {}).items()
-                                  if key not in FLAT_LIMIT_POLICY_KEYS}
+        final_policy_overrides = {
+            key: value
+            for key, value in ((draft or {}).get("policy_overrides") or {}).items()
+            if key not in FLAT_LIMIT_POLICY_KEYS
+        }
         final_policy_overrides.update(submitted_policy_overrides or {})
         preview = None
         try:
             hydrated = resolve_review_edits(payload, final_policy_overrides, final_collections)
             preview = review_svc.preview(hydrated)
             if preview.has_existing_policy:
-                hydrated["additional_interests"] = preview.prepared_candidate["additional_interests"]
+                hydrated["additional_interests"] = preview.prepared_candidate[
+                    "additional_interests"
+                ]
             from core.application.policy_normalization import validate_extraction_candidate
-            validation = validate_extraction_candidate(preview.prepared_candidate, raise_on_error=False)
+
+            validation = validate_extraction_candidate(
+                preview.prepared_candidate, raise_on_error=False
+            )
             if validation is not None:
-                fresh_review = derive_system_review_disposition(hydrated.get("extractable"), validation)
+                fresh_review = derive_system_review_disposition(
+                    hydrated.get("extractable"), validation
+                )
                 source_review = system_review or self._system_review_for(summary, payload)
                 # Canonical facts omit some source warning signals. Keep
                 # those reviewable; fresh errors always block, and repaired
                 # source errors no longer veto the corrected candidate.
-                system_review = (source_review if source_review.disposition == "REVIEW"
-                                 and fresh_review.disposition == "PASS" else fresh_review)
+                system_review = (
+                    source_review
+                    if source_review.disposition == "REVIEW" and fresh_review.disposition == "PASS"
+                    else fresh_review
+                )
                 # Save errors use canonical row order; rebuild those paths for the editor.
-                policy_field_errors = {path: message for path, message in (policy_field_errors or {}).items()
-                                       if not re.match(r"(vehicles|coverages)\[", path)}
+                policy_field_errors = {
+                    path: message
+                    for path, message in (policy_field_errors or {}).items()
+                    if not re.match(r"(vehicles|coverages)\[", path)
+                }
                 for item in validation.findings:
                     if item.severity != "ERROR":
                         continue
@@ -1674,16 +1721,29 @@ class ExtractionJobService:
                         source_row = preview.prepared_candidate[kind][int(index)]
                         keys = ("vin",) if kind == "vehicles" else ("coverage_code", "vehicle_vin")
                         for row_index, row in enumerate(hydrated.get(kind) or []):
-                            if all(str(row.get(key) or "").strip().upper() == str(source_row.get(key) or "").strip().upper() for key in keys):
+                            if all(
+                                str(row.get(key) or "").strip().upper()
+                                == str(source_row.get(key) or "").strip().upper()
+                                for key in keys
+                            ):
                                 policy_field_errors[f"{kind}.{row_index}.{field}"] = item.message
                     else:
                         policy_field_errors[path] = item.message
         except ApplicationValidationError as exc:
             hydrated = apply_policy_overrides(payload, final_policy_overrides)
-            policy_field_errors = {**(policy_field_errors or {}), **{error.field: error.message for error in exc.field_errors}}
+            policy_field_errors = {
+                **(policy_field_errors or {}),
+                **{error.field: error.message for error in exc.field_errors},
+            }
             collection_editor_error = collection_editor_error or exc.detail
-        run = self.session.get(ExtractionRun, extraction_run_id) if extraction_run_id is not None else None
-        resolved = CustomerResolver(self.session, tenant_id=run.tenant_id if run else 1).resolve(hydrated)
+        run = (
+            self.session.get(ExtractionRun, extraction_run_id)
+            if extraction_run_id is not None
+            else None
+        )
+        resolved = CustomerResolver(self.session, tenant_id=run.tenant_id if run else 1).resolve(
+            hydrated
+        )
         customer_match = build_customer_match_summary(
             resolved,
             confirmed_customer_id=draft_confirm_customer_id,
@@ -1725,10 +1785,14 @@ class ExtractionJobService:
             related_policies=related,
             selected_duplicate_action=draft_duplicate_action,
         )
-        return replace(read,
-                       interest_editor=None if preview and preview.has_existing_policy else read.interest_editor,
-                       legacy_limit_edits=legacy_limit_edits,
-                       can_save=read.can_save and not legacy_limit_edits)
+        return replace(
+            read,
+            interest_editor=None
+            if preview and preview.has_existing_policy
+            else read.interest_editor,
+            legacy_limit_edits=legacy_limit_edits,
+            can_save=read.can_save and not legacy_limit_edits,
+        )
 
     def build_review_with_submitted_values(
         self,
@@ -1747,9 +1811,7 @@ class ExtractionJobService:
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
-        has_source_document = (
-            source is not None and source.status == ArtifactStatus.READY.value
-        )
+        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
         document_href = (
             f"/policies/process/jobs/{job.job_uuid}/document" if has_source_document else None
         )
@@ -1760,9 +1822,7 @@ class ExtractionJobService:
         disposition_str = str(disposition) if disposition else None
         review_policy_id = summary.get("policy_id")
         try:
-            review_policy_id_int = (
-                int(review_policy_id) if review_policy_id is not None else None
-            )
+            review_policy_id_int = int(review_policy_id) if review_policy_id is not None else None
         except (TypeError, ValueError):
             review_policy_id_int = None
         loaded = self._load_result_payload(job)
@@ -1796,9 +1856,7 @@ class ExtractionJobService:
             submitted_policy_overrides=form_policy,
         )
 
-    def _load_result_payload(
-        self, job: Job
-    ) -> tuple[dict | None, str | None] | None:
+    def _load_result_payload(self, job: Job) -> tuple[dict | None, str | None] | None:
         result = self.operations.result_artifact_for_job(job)
         if result is None or result.status != ArtifactStatus.READY.value:
             return None
@@ -1883,10 +1941,8 @@ class ExtractionJobService:
             summary_artifact_uuid = str(existing.artifact_uuid)
 
         if previous_key and previous_key != storage_key:
-            try:
+            with contextlib.suppress(Exception):
                 self.artifact_store.delete(previous_key)
-            except Exception:
-                pass
 
         summary = dict(job.result_summary_json or {})
         summary["review_draft_version"] = int(version)
@@ -1916,10 +1972,8 @@ class ExtractionJobService:
         summary = dict(job.result_summary_json or {})
         run_id = enriched.get("_extraction_run_id") or summary.get("extraction_run_id")
         if run_id is not None and "_extraction_run_id" not in enriched:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 enriched["_extraction_run_id"] = int(run_id)
-            except (TypeError, ValueError):
-                pass
         source_sha = enriched.get("_source_document_sha256") or (
             (job.request_json or {}).get("document_sha256")
         )
@@ -2048,9 +2102,7 @@ class ExtractionJobExecutor:
         try:
             content = self.artifact_store.get(storage_key)
             stage = "malware_scan"
-            self._promote_or_reject(
-                artifact_id, storage_key, content, source_sha=source_sha
-            )
+            self._promote_or_reject(artifact_id, storage_key, content, source_sha=source_sha)
             stage = "validate_pdf"
             validate_pdf_structure(content, max_pages=self.max_pages)
             stage = "provider_configuration"
@@ -2059,9 +2111,7 @@ class ExtractionJobExecutor:
                 # extraction-run or usage records are created. The promoted source
                 # artifact stays READY so the existing retry flow can reuse it.
                 with UnitOfWork(self.engine) as uow:
-                    operations = JobOperationsService(
-                        uow.session, actor=actor, now=self._now
-                    )
+                    operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                     operations.mark_failed(
                         claim,
                         error_code="extraction_api_key_missing",
@@ -2094,8 +2144,7 @@ class ExtractionJobExecutor:
                     str(request_payload.get("requested_policy_type") or "").strip() or None
                 ),
                 user_document_type=(
-                    str(request_payload.get("requested_document_type") or "").strip()
-                    or None
+                    str(request_payload.get("requested_document_type") or "").strip() or None
                 ),
                 correlation_id=correlation_id,
             )
@@ -2126,9 +2175,7 @@ class ExtractionJobExecutor:
                     return False
 
                 payload = data if isinstance(data, dict) else {}
-                result_bytes = json.dumps(payload, ensure_ascii=True, default=str).encode(
-                    "utf-8"
-                )
+                result_bytes = json.dumps(payload, ensure_ascii=True, default=str).encode("utf-8")
                 result_storage_key = f"extractions/{job_uuid}/result.json"
                 stored = self.artifact_store.put(
                     result_storage_key,
@@ -2158,9 +2205,7 @@ class ExtractionJobExecutor:
                     "extraction_run_id": int(run.id) if run is not None else None,
                     "outcome": "succeeded",
                     "document_type": payload.get("document_type"),
-                    "source": (
-                        (usage or {}).get("source") if isinstance(usage, dict) else None
-                    ),
+                    "source": ((usage or {}).get("source") if isinstance(usage, dict) else None),
                     "result_artifact_uuid": result_artifact_uuid,
                     # M10 metadata is additive and intentionally excludes the
                     # payload, findings, messages, and model confidence.
@@ -2206,10 +2251,8 @@ class ExtractionJobExecutor:
                 exception_class=type(exc).__name__,
             )
             if result_storage_key is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self.artifact_store.delete(result_storage_key)
-                except Exception:
-                    pass
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):

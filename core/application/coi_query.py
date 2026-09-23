@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from core.application.audit_telemetry_support import record_audit
 from core.application.coi_coverage_overrides import (
@@ -17,6 +17,7 @@ from core.application.coi_coverage_overrides import (
     default_gl_limits_choice,
     has_meaningful_limit,
 )
+from core.application.coi_workflow import COIWorkflowService
 from core.application.dto.coi import (
     COI_DESC_FONT_DEFAULT,
     COI_DESC_FONT_SIZES,
@@ -31,7 +32,6 @@ from core.application.dto.coi import (
     CoiVehicleOption,
 )
 from core.application.dto.policies import DriverSummary, PolicySearchQuery
-from core.application.coi_workflow import COIWorkflowService
 from core.application.errors import ApplicationValidationError, FieldError
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
@@ -45,7 +45,6 @@ from modules.coi.holders import (
 )
 from utils.naic_utils import resolve_naic_number
 from utils.vehicle_utils import get_vehicle_model_for_display
-
 
 DEFAULT_COI_TYPE = "Additional Insured"
 
@@ -301,11 +300,14 @@ class CoiQueryService:
         )
         comp_ded = _money_display(payload.get("comp_deductible"))
         coll_ded = _money_display(payload.get("coll_deductible"))
-        naic_number = resolve_naic_number(
-            explicit_naic=getattr(policy, "naic_number", None),
-            carrier_name=getattr(policy, "carrier_name", None),
-            underwriter_name=getattr(policy, "underwriter_name", None),
-        ) or ""
+        naic_number = (
+            resolve_naic_number(
+                explicit_naic=getattr(policy, "naic_number", None),
+                carrier_name=getattr(policy, "carrier_name", None),
+                underwriter_name=getattr(policy, "underwriter_name", None),
+            )
+            or ""
+        )
         holder_record = holder_record or {}
         return CoiComposeDefaults(
             has_general_liability=has_gl,
@@ -396,7 +398,9 @@ class CoiQueryService:
             for _key, payload_key, label, fallback in GL_CUSTOM_FIELD_SPECS
         )
 
-        font_size = desc_font_size if desc_font_size in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
+        font_size = (
+            desc_font_size if desc_font_size in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
+        )
         if reset_description or not description_dirty:
             desc = (
                 workflow.default_description(policy, cleaned_type, selected_objs, holder_name)
@@ -489,9 +493,7 @@ class CoiQueryService:
                 DriverSummary(
                     full_name=str(driver.full_name or "Unnamed driver"),
                     is_excluded=bool(driver.is_excluded),
-                    license_number=(
-                        str(driver.license_number) if driver.license_number else None
-                    ),
+                    license_number=(str(driver.license_number) if driver.license_number else None),
                 )
                 for driver in (getattr(policy, "drivers", None) or [])
             ),
@@ -588,13 +590,15 @@ class CoiQueryService:
     ) -> tuple[str, ...]:
         canonical = {name.casefold(): name for name in companies}
         return tuple(
-            canonical[name.casefold()]
-            for name in selected_names
-            if name.casefold() in canonical
+            canonical[name.casefold()] for name in selected_names if name.casefold() in canonical
         )
 
     def _load_companies(self, *, policy_id: int | None = None) -> dict[str, dict[str, str]]:
-        tenant_id = self.tenant_id if policy_id is None else self.portfolio.query.get_policy_tenant_id(policy_id)
+        tenant_id = (
+            self.tenant_id
+            if policy_id is None
+            else self.portfolio.query.get_policy_tenant_id(policy_id)
+        )
         return load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
 
     def _holder_record(
@@ -624,14 +628,27 @@ class CoiQueryService:
         policy_id: int | None = None,
     ) -> CoiHolderOption:
         name = (name or "").strip()
-        tenant_id = self.tenant_id if policy_id is None else self.portfolio.query.get_policy_tenant_id(policy_id)
+        tenant_id = (
+            self.tenant_id
+            if policy_id is None
+            else self.portfolio.query.get_policy_tenant_id(policy_id)
+        )
         companies = load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
         if not name or self._holder_record(name, companies=companies) is not None:
             raise ApplicationValidationError(
-                "Holder name is required." if not name else "A holder with this name already exists.",
+                "Holder name is required."
+                if not name
+                else "A holder with this name already exists.",
                 field_errors=(FieldError("name", "Enter a unique holder name."),),
             )
-        saved = dict(name=name, address=address.strip(), city=city.strip(), state=state.strip(), zip=zip_code.strip(), email=email.strip())
+        saved = {
+            "name": name,
+            "address": address.strip(),
+            "city": city.strip(),
+            "state": state.strip(),
+            "zip": zip_code.strip(),
+            "email": email.strip(),
+        }
         try:
             with self.session.begin_nested():
                 self.session.add(CoiHolder(tenant_id=tenant_id, name_key=name.casefold(), **saved))

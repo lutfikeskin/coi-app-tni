@@ -112,7 +112,8 @@ def test_promotion_rejects_symlink_before_writing(tmp_path, monkeypatch):
     # Test our rejection policy, not the OS permission to create a symlink.
     original_is_symlink = Path.is_symlink
     monkeypatch.setattr(
-        Path, "is_symlink",
+        Path,
+        "is_symlink",
         lambda path: path == extracted or original_is_symlink(path),
     )
     with pytest.raises(PromotionError, match="symlink"):
@@ -154,7 +155,7 @@ def test_replace_requires_complete_exact_target(tmp_path):
 
 
 def test_promotion_rejects_relative_and_repository_source_paths(tmp_path):
-    bundle = _bundle(tmp_path)
+    _bundle(tmp_path)
     with pytest.raises(PromotionError, match="absolute path"):
         promote_bundle(
             bundle_path="reviewed-bundle",

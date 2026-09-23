@@ -3,23 +3,15 @@
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Mapping
 from datetime import date, datetime
-import hashlib
-import json
 from typing import Any, cast
 
 import pandas as pd
-from sqlalchemy import update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from core.application.errors import (
-    ApplicationValidationError,
-    ConflictError,
-    StaleVersionError,
-)
 from core.application.canonical_policy_writer import (
     CHANGE_KIND_COI_INTEREST_ADDED,
     CHANGE_KIND_ISSUANCE,
@@ -30,9 +22,17 @@ from core.application.canonical_policy_writer import (
     UnsuccessfulProjectionError,
 )
 from core.application.coi_summary_save import (
-    prepare_single_policy_extraction,
     flatten_reviewed_coi_summary,
+    prepare_single_policy_extraction,
 )
+from core.application.document_provenance import DocumentProvenanceService
+from core.application.errors import (
+    ApplicationValidationError,
+    ConflictError,
+    StaleVersionError,
+)
+from core.application.extraction_runs import ExtractionRunService
+from core.application.identity_service import IdentityService, ReviewIdentityDecision
 from core.application.policy_collection_sync import sync_policy_collections_from_dict
 from core.application.policy_drafts import (
     ApplyPolicyDraftCommand,
@@ -41,12 +41,13 @@ from core.application.policy_drafts import (
     write_savepoint,
 )
 from core.application.policy_factory import (
-    prepare_extraction_candidate,
     create_policy_from_dict,
     normalize_policy_data,
+    prepare_extraction_candidate,
 )
-from core.application.policy_query import PolicyQueryService
+from core.application.policy_lifecycle import PolicyLifecycleService
 from core.application.policy_normalization import validate_extraction_candidate
+from core.application.policy_query import PolicyQueryService
 from core.application.policy_service_support import (
     CRITICAL_CONFIDENCE_FIELDS,
     RECOMMENDED_FOR_COI,
@@ -59,12 +60,8 @@ from core.application.policy_service_support import (
     delete_orphan_customer_if_safe,
     record_policy_event,
 )
-from core.audit import AuditActor, AuditService
-from core.application.document_provenance import DocumentProvenanceService
-from core.application.extraction_runs import ExtractionRunService
-from core.application.identity_service import IdentityService, ReviewIdentityDecision
-from core.application.policy_lifecycle import PolicyLifecycleService
 from core.application.policy_transactions import PolicyTransactionService
+from core.audit import AuditActor, AuditService
 from core.canonical_policy import (
     SOURCE_KIND_DOCUMENT,
     SOURCE_KIND_IMPORT,
@@ -77,20 +74,15 @@ from core.canonical_policy import (
 from core.collection_compare import additional_interest_compare_sig
 from core.customer_resolver import CustomerResolver
 from core.database import (
-    AdditionalInterest,
-    Account,
     AccountAssignmentDecision,
-    AccountPartyRole,
     COIEmailOperation,
     Customer,
     Document,
     ExtractionRun,
     Party,
-    PartyAlias,
     Policy,
     PolicyEndorsement,
     PolicyRelationship,
-    PolicyMaster,
     PolicyTerm,
 )
 from core.history_service import HistoryService
@@ -293,15 +285,21 @@ class PolicyPersistenceService:
                 create_customer_name=decision.create_customer_name,
                 extraction_result=extraction_result,
             )
-        existing_customer = self.session.get(Customer, policy.customer_id) if policy.customer_id else None
+        existing_customer = (
+            self.session.get(Customer, policy.customer_id) if policy.customer_id else None
+        )
         existing_party = (
             self.session.get(Party, existing_customer.party_id)
             if existing_customer is not None and existing_customer.party_id
             else None
         )
-        if is_commercial and existing_customer is not None and (
-            is_organization_name(existing_customer.full_name or "")
-            or (existing_party is not None and existing_party.party_type != "person")
+        if (
+            is_commercial
+            and existing_customer is not None
+            and (
+                is_organization_name(existing_customer.full_name or "")
+                or (existing_party is not None and existing_party.party_type != "person")
+            )
         ):
             return (
                 False,
@@ -430,7 +428,8 @@ class PolicyPersistenceService:
         )
         existing = (
             duplicate_result.get("_policy_object")
-            if duplicate_result.get("status") in {"exact_policy_match", "exact_number_carrier_conflict"}
+            if duplicate_result.get("status")
+            in {"exact_policy_match", "exact_number_carrier_conflict"}
             else None
         )
         duplicate_action = extraction_result.get("_duplicate_action") or "update_existing"
@@ -456,9 +455,14 @@ class PolicyPersistenceService:
                     "latest policy revision is required before updating the projection"
                 )
 
-        if (prepared_preview is not None
+        if (
+            prepared_preview is not None
             and prepared_preview.get("prepared_policy_id") == (existing.id if existing else None)
-            and (existing is None or prepared_preview.get("prepared_policy_version") == existing.version)):
+            and (
+                existing is None
+                or prepared_preview.get("prepared_policy_version") == existing.version
+            )
+        ):
             canonical_payload = prepared_preview["prepared_candidate"]
         else:
             canonical_payload = prepare_extraction_candidate(extraction_result, existing)
@@ -475,11 +479,7 @@ class PolicyPersistenceService:
                 source_system="extraction",
                 review_identity=review_identity,
             )
-            if (
-                result.success
-                and result.no_change
-                and existing.customer_id != customer_before
-            ):
+            if result.success and result.no_change and existing.customer_id != customer_before:
                 return True, "Updated customer assignment without policy changes."
             return self._result_tuple_from_canonical(result, updated=True)
 
@@ -548,7 +548,9 @@ class PolicyPersistenceService:
             extraction_result = flatten_reviewed_coi_summary(extraction_result)
         else:
             extraction_result = prepare_single_policy_extraction(extraction_result)
-        extraction_result["_related_policy_candidates"] = self._queries.find_related_policies(extraction_result)
+        extraction_result["_related_policy_candidates"] = self._queries.find_related_policies(
+            extraction_result
+        )
         return self._save_single_extraction_payload(
             extraction_result,
             review_identity=review_identity,
@@ -840,12 +842,11 @@ class PolicyPersistenceService:
 
         for policy_data in lifecycle_mappings:
             has_status_change = (
-                ("status" in policy_data and policy_data["status"] != policy.status)
-                or (
-                    "policy_status" in policy_data
-                    and str(policy_data["policy_status"] or "").casefold()
-                    != str(policy.policy_status or "").casefold()
-                )
+                "status" in policy_data and policy_data["status"] != policy.status
+            ) or (
+                "policy_status" in policy_data
+                and str(policy_data["policy_status"] or "").casefold()
+                != str(policy.policy_status or "").casefold()
             )
             if has_status_change:
                 raise ApplicationValidationError(
@@ -867,9 +868,7 @@ class PolicyPersistenceService:
                 "This policy changed after you opened it. Reload and try again."
             )
         database_version = (
-            self.session.query(Policy.version)
-            .filter(Policy.id == policy.id)
-            .scalar()
+            self.session.query(Policy.version).filter(Policy.id == policy.id).scalar()
         )
         if database_version is None:
             raise StaleVersionError("This policy no longer exists. Reload and try again.")
@@ -882,11 +881,12 @@ class PolicyPersistenceService:
         # from a legacy policy. The deployment-time M5 backfill is the only
         # supported way to create that baseline.
         if policy.policy_term_id is None:
-            raise ConflictError(
-                "latest policy revision is required before updating the projection"
-            )
+            raise ConflictError("latest policy revision is required before updating the projection")
 
-        if any(k in updated_data for k in ("policy", "vehicles", "drivers", "coverages", "additional_interests")):
+        if any(
+            k in updated_data
+            for k in ("policy", "vehicles", "drivers", "coverages", "additional_interests")
+        ):
             final_payload = dict(updated_data)
         else:
             final_payload = {"policy": dict(updated_data)}
@@ -894,13 +894,13 @@ class PolicyPersistenceService:
         policy_block = final_payload.setdefault("policy", {})
         normalize_policy_naic_fields(policy_block, policy)
         if "premium" in policy_block:
-            policy_block["premium_amount"], policy_block["premium_currency"] = parse_premium_parts(policy_block["premium"])
+            policy_block["premium_amount"], policy_block["premium_currency"] = parse_premium_parts(
+                policy_block["premium"]
+            )
 
         term = self.session.get(PolicyTerm, policy.policy_term_id)
         if term is None:
-            raise ConflictError(
-                "latest policy revision is required before updating the projection"
-            )
+            raise ConflictError("latest policy revision is required before updating the projection")
         sidecar = self._manual_sidecar_from_policy(policy, overlay=final_payload)
         canonical_payload = self._build_full_canonical_payload_from_policy(
             policy,
@@ -1009,9 +1009,13 @@ class PolicyPersistenceService:
         policy_number = policy.policy_number
         policy_id = int(policy.id)
         if expected_version is not None and int(policy.version) != expected_version:
-            raise StaleVersionError("This policy changed after deletion was opened. Reload and try again.")
+            raise StaleVersionError(
+                "This policy changed after deletion was opened. Reload and try again."
+            )
         if self.session.query(Policy).filter(Policy.replaced_by_policy_id == policy_id).count():
-            raise StaleVersionError("Another policy identifies this policy as its replacement. Remove that link first.")
+            raise StaleVersionError(
+                "Another policy identifies this policy as its replacement. Remove that link first."
+            )
         try:
             for model in (Document, ExtractionRun, COIEmailOperation):
                 self.session.query(model).filter(model.policy_id == policy_id).update(
@@ -1088,7 +1092,10 @@ class PolicyPersistenceService:
             correlation_id=correlation_id,
         )
         normalized_sidecar = dict(sidecar)
-        normalized_sidecar["policy"] = {**(sidecar.get("policy") or {}), **(canonical_payload.get("policy") or {})}
+        normalized_sidecar["policy"] = {
+            **(sidecar.get("policy") or {}),
+            **(canonical_payload.get("policy") or {}),
+        }
         sidecar = self._operational_sidecar(
             normalized_sidecar,
             allow_assignments=source_system != "extraction",
@@ -1180,9 +1187,7 @@ class PolicyPersistenceService:
         raw_policy = payload.get("policy") or {}
         sidecar_policy: dict[str, Any] = {}
         if self._FORMATTING_EXCEPTION in raw_policy:
-            sidecar_policy[self._FORMATTING_EXCEPTION] = raw_policy[
-                self._FORMATTING_EXCEPTION
-            ]
+            sidecar_policy[self._FORMATTING_EXCEPTION] = raw_policy[self._FORMATTING_EXCEPTION]
         for key in self._OPERATIONAL_POLICY_KEYS:
             if key in {"customer_id", "account_id"} and not allow_assignments:
                 continue
@@ -1362,9 +1367,7 @@ class PolicyPersistenceService:
             self.session
         ).preview_changes(policy, dict(payload))
         changed_fields = [
-            str(change.get("field"))
-            for change in preview_changes
-            if change.get("field")
+            str(change.get("field")) for change in preview_changes if change.get("field")
         ]
         changed_fields.extend(
             name
@@ -1410,15 +1413,14 @@ class PolicyPersistenceService:
         if "policy_status" in policy_block:
             policy.policy_status = str(policy_block["policy_status"]).casefold()
 
-        if (
-            source == "manual_edit"
-            and "premium" in policy_block
-            and policy.premium
-        ):
+        if source == "manual_edit" and "premium" in policy_block and policy.premium:
             policy.premium_source = PREMIUM_SOURCE_MANUAL
-        if source == "bitrix_premium_import" and "premium" in policy_block:
-            if "premium_source" not in policy_block:
-                policy.premium_source = PREMIUM_SOURCE_BITRIX
+        if (
+            source == "bitrix_premium_import"
+            and "premium" in policy_block
+            and "premium_source" not in policy_block
+        ):
+            policy.premium_source = PREMIUM_SOURCE_BITRIX
 
         policy.version = current_version + 1
 
@@ -1437,10 +1439,19 @@ class PolicyPersistenceService:
         if source == "extraction" and "extraction_extras" in payload:
             previous = json.loads(policy.extraction_extras or "{}")
             incoming = json.loads(payload.get("extraction_extras") or "{}")
-            for namespace in ("policy_data_source", "compliance", "audits", "extraction_audit",
-                              "policy_ontology", "vehicles_ontology", "coverages_ontology"):
+            for namespace in (
+                "policy_data_source",
+                "compliance",
+                "audits",
+                "extraction_audit",
+                "policy_ontology",
+                "vehicles_ontology",
+                "coverages_ontology",
+            ):
                 previous.pop(namespace, None)
-            incoming.pop("product_extensions", None)  # Only the canonical payload owns this namespace.
+            incoming.pop(
+                "product_extensions", None
+            )  # Only the canonical payload owns this namespace.
             previous.update(incoming)
             policy.extraction_extras = json.dumps(previous, sort_keys=True)
         if "product_extensions" in payload:
@@ -1487,9 +1498,7 @@ class PolicyPersistenceService:
             document=document,
         )
 
-    def _flatten_payload_to_policy_dict(
-        self, payload: Mapping[str, Any]
-    ) -> dict[str, Any]:
+    def _flatten_payload_to_policy_dict(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         flat = dict(payload.get("policy") or {})
         for key in self._CANONICAL_COLLECTION_KEYS:
             flat[key] = list(payload.get(key, []))

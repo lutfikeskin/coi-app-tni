@@ -6,12 +6,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from modules.extraction.provider import (
-    OpaqueCacheReference,
-    OpaqueDocumentReference,
-    StructuredGenerationResult,
-    TokenUsage,
-)
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.products.commercial_auto.verification import (
     MAX_VERIFICATION_TARGETS,
@@ -21,8 +15,13 @@ from modules.extraction.products.commercial_auto.verification import (
     eligible_verification_targets,
     parse_and_apply_targeted_verification,
 )
+from modules.extraction.provider import (
+    OpaqueCacheReference,
+    OpaqueDocumentReference,
+    StructuredGenerationResult,
+    TokenUsage,
+)
 from modules.extraction.validation import ValidationFinding, ValidationResult
-
 
 VALID_VIN = "1HGCM82633A004352"
 
@@ -46,8 +45,12 @@ def test_eligibility_is_allowlisted_ordered_and_capped():
             ValidationFinding("WARNING", "DUPLICATE_VIN", "vehicles[0].vin", "vehicle[0]", "safe"),
             ValidationFinding("ERROR", "INVALID_NAIC", "policy.naic_number", "policy[0]", "safe"),
             ValidationFinding("ERROR", "INVALID_VIN", "vehicles[0].vin", "vehicle[0]", "safe"),
-            ValidationFinding("ERROR", "MISSING_POLICY_NUMBER", "policy.policy_number", "policy[0]", "safe"),
-            ValidationFinding("ERROR", "INVALID_VIN", "coverages[0].vehicle_vin", "coverage[0]", "safe"),
+            ValidationFinding(
+                "ERROR", "MISSING_POLICY_NUMBER", "policy.policy_number", "policy[0]", "safe"
+            ),
+            ValidationFinding(
+                "ERROR", "INVALID_VIN", "coverages[0].vehicle_vin", "coverage[0]", "safe"
+            ),
         )
     )
     targets = eligible_verification_targets(payload, findings)
@@ -82,7 +85,10 @@ def test_request_is_neutral_bounded_and_keeps_context_opaque():
     assert request.correlation_id == "corr-verify"
     assert request.response_schema["type"] == "ARRAY"
     assert tuple(request.response_schema["items"]["required"]) == (
-        "target_id", "resolution", "document_value", "page_number"
+        "target_id",
+        "resolution",
+        "document_value",
+        "page_number",
     )
     assert request.metadata["target_count"] == 1
     assert "google" not in type(request).__module__
@@ -110,7 +116,10 @@ def test_valid_corrections_are_atomic_and_metadata_has_no_values():
     assert result.payload["vehicles"][0]["vin"] == VALID_VIN
     assert result.payload["policy"]["naic_number"] == "12345"
     assert payload == original
-    assert all(value not in str(result.corrections) for value in ("bad-vin", "bad-naic", VALID_VIN, "12345"))
+    assert all(
+        value not in str(result.corrections)
+        for value in ("bad-vin", "bad-naic", VALID_VIN, "12345")
+    )
 
 
 def test_malformed_or_unusable_output_never_mutates_payload():
@@ -119,9 +128,11 @@ def test_malformed_or_unusable_output_never_mutates_payload():
     cases = (
         "not-json",
         "[]",
-        '[{"target_id":"unknown","resolution":"CORRECTED","document_value":"%s","page_number":1}]' % VALID_VIN,
+        '[{"target_id":"unknown","resolution":"CORRECTED","document_value":"%s","page_number":1}]'
+        % VALID_VIN,
         '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"not-a-vin","page_number":1}]',
-        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"%s","page_number":9}]' % VALID_VIN,
+        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"%s","page_number":9}]'
+        % VALID_VIN,
     )
     for text in cases:
         original = deepcopy(payload)
@@ -132,7 +143,8 @@ def test_malformed_or_unusable_output_never_mutates_payload():
         assert payload == original
 
     accepted = parse_and_apply_targeted_verification(
-        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"%s","page_number":1}]' % VALID_VIN,
+        '[{"target_id":"target-0","resolution":"CORRECTED","document_value":"%s","page_number":1}]'
+        % VALID_VIN,
         payload,
         targets,
         page_count=2,
@@ -160,13 +172,15 @@ def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenan
             "target_count": 1,
             "corrected_count": 1,
             "verifier": {
-                "corrections": [{
-                    "target_id": "target-0",
-                    "field_path": "vehicles[0].vin",
-                    "validation_code": "INVALID_VIN",
-                    "source_stage": "targeted_verification",
-                    "page_number": 2,
-                }]
+                "corrections": [
+                    {
+                        "target_id": "target-0",
+                        "field_path": "vehicles[0].vin",
+                        "validation_code": "INVALID_VIN",
+                        "source_stage": "targeted_verification",
+                        "page_number": 2,
+                    }
+                ]
             },
         }
     }
@@ -176,13 +190,15 @@ def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenan
     assert cached["verification"]["used_in_current_run"] is False
     assert cached["verification"]["call_count"] == 0
     assert cached["verification"]["usage"]["cost"] == 0.0
-    assert cached["verification"]["verifier"]["prior_corrections"] == [{
-        "target_id": "target-0",
-        "field_path": "vehicles[0].vin",
-        "validation_code": "INVALID_VIN",
-        "source_stage": "targeted_verification",
-        "page_number": 2,
-    }]
+    assert cached["verification"]["verifier"]["prior_corrections"] == [
+        {
+            "target_id": "target-0",
+            "field_path": "vehicles[0].vin",
+            "validation_code": "INVALID_VIN",
+            "source_stage": "targeted_verification",
+            "page_number": 2,
+        }
+    ]
     assert cached["verification"]["prior_run"]["status"] == "corrected"
 
 
@@ -218,7 +234,10 @@ def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=
         patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
         patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
         patch("modules.extraction.pipeline.get_product_profile", return_value=profile),
-        patch("modules.extraction.pipeline.build_carrier_context", return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[])),
+        patch(
+            "modules.extraction.pipeline.build_carrier_context",
+            return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
+        ),
         patch(
             "modules.extraction.pipeline.invoke_extraction",
             return_value=initial_response or StructuredGenerationResult(text="{}"),
@@ -248,7 +267,9 @@ class _CountingCommercialAutoProfile:
         return self._profile.validate_result(final_result, context, processor)
 
     verification_targets = COMMERCIAL_AUTO_PROFILE.verification_targets
-    build_targeted_verification_request = COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
+    build_targeted_verification_request = (
+        COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
+    )
     apply_targeted_verification = COMMERCIAL_AUTO_PROFILE.apply_targeted_verification
     verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
 
@@ -338,13 +359,22 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
     assert data["verification"]["used_in_current_run"] is True
     assert data["verification"]["call_count"] == 1
     assert data["verification"]["corrected_count"] == 2
-    assert [row["status"] for row in data["verification"]["target_results"]] == ["CORRECTED", "CORRECTED"]
+    assert [row["status"] for row in data["verification"]["target_results"]] == [
+        "CORRECTED",
+        "CORRECTED",
+    ]
     assert data["verification"]["usage"]["latency_ms"] == 17
     transport.generate_structured.assert_called_once()
-    assert transport.generate_structured.call_args.args[0].request_type == TARGETED_VERIFICATION_REQUEST_TYPE
+    assert (
+        transport.generate_structured.call_args.args[0].request_type
+        == TARGETED_VERIFICATION_REQUEST_TYPE
+    )
     from core.database import ExtractionRun
+
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
-    assert len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
+    assert (
+        len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
+    )
     assert saved.quality_flags_json["system_review_disposition"] == "PASS"
     assert saved.quality_flags_json["system_reason_codes"] == []
     assert saved.quality_flags_json["verification"]["corrected_count"] == 2
@@ -410,13 +440,9 @@ def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_s
         "INVALID_VIN",
         "INVALID_NAIC",
     ]
-    assert len(
-        [
-            step
-            for step in saved.steps_json
-            if step["name"] == "deterministic_validation"
-        ]
-    ) == 2
+    assert (
+        len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
+    )
 
 
 def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
@@ -460,14 +486,10 @@ def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
 
     pricing = UsageService.PRICING[EXTRACTION_MODEL]
     expected_initial_cost = (
-        80 * pricing["input"]
-        + 20 * pricing["cached_input"]
-        + 10 * pricing["output"]
+        80 * pricing["input"] + 20 * pricing["cached_input"] + 10 * pricing["output"]
     )
     expected_verifier_cost = (
-        8 * pricing["input"]
-        + 2 * pricing["cached_input"]
-        + 5 * pricing["output"]
+        8 * pricing["input"] + 2 * pricing["cached_input"] + 5 * pricing["output"]
     )
     expected_total_cost = expected_initial_cost + expected_verifier_cost
 
@@ -536,9 +558,10 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     transport.retries_for.return_value = 0
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
-    with patch(
-        "modules.extraction.pipeline.ExtractionCache", return_value=cache
-    ), patch("modules.extraction.pipeline.PdfProcessor", return_value=processor):
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+    ):
         data, usage, error = pipeline.run(b"%PDF-cache-hit", force_refresh=False)
 
     assert error is None
@@ -581,7 +604,9 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
             return COMMERCIAL_AUTO_PROFILE.validate_result(final_result, context, processor)
 
         verification_targets = COMMERCIAL_AUTO_PROFILE.verification_targets
-        build_targeted_verification_request = COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
+        build_targeted_verification_request = (
+            COMMERCIAL_AUTO_PROFILE.build_targeted_verification_request
+        )
         apply_targeted_verification = COMMERCIAL_AUTO_PROFILE.apply_targeted_verification
         verification_metadata = COMMERCIAL_AUTO_PROFILE.verification_metadata
 
@@ -594,7 +619,9 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     pipeline._provider = transport
     pipeline.run_service = MagicMock()
     pipeline.usage_service = MagicMock()
-    context = ExtractionContext(file_bytes=b"", file_hash="m11-provider-failure", correlation_id="corr-provider-failure")
+    context = ExtractionContext(
+        file_bytes=b"", file_hash="m11-provider-failure", correlation_id="corr-provider-failure"
+    )
     payload = _payload()
     original = deepcopy(payload)
     initial = profile.validate_result(payload, context, None)
@@ -677,43 +704,98 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
 
 def test_coverage_verification_replaces_only_target_rows_and_checks_vehicle_identity():
     import json
+
     from core.coverage_normalization import enrich_coverage_from_registry
 
     other_vin = "1HGCM82633A004353"
-    rows = [enrich_coverage_from_registry({"coverage_code": "COMP", "limits": {},
-            "deductible": 500, "vehicle_vin": vin, "source_annotation": "schedule"})
-            for vin in (VALID_VIN, other_vin)]
-    payload = {"policy": {}, "vehicles": [{"vin": VALID_VIN}, {"vin": other_vin}], "coverages": rows}
+    rows = [
+        enrich_coverage_from_registry(
+            {
+                "coverage_code": "COMP",
+                "limits": {},
+                "deductible": 500,
+                "vehicle_vin": vin,
+                "source_annotation": "schedule",
+            }
+        )
+        for vin in (VALID_VIN, other_vin)
+    ]
+    payload = {
+        "policy": {},
+        "vehicles": [{"vin": VALID_VIN}, {"vin": other_vin}],
+        "coverages": rows,
+    }
     targets = eligible_verification_targets(payload, ValidationResult())
     assert len(targets) == 1
-    replacement = {"target_id": targets[0].target_id, "resolution": "CORRECTED",
-                   "document_value": None, "page_number": 1, "coverage_rows": [rows[1]]}
-    result = parse_and_apply_targeted_verification(json.dumps([replacement]), payload, targets, page_count=2)
+    replacement = {
+        "target_id": targets[0].target_id,
+        "resolution": "CORRECTED",
+        "document_value": None,
+        "page_number": 1,
+        "coverage_rows": [rows[1]],
+    }
+    result = parse_and_apply_targeted_verification(
+        json.dumps([replacement]), payload, targets, page_count=2
+    )
     assert result.accepted
     assert result.payload["coverages"] == [rows[1]]
     assert payload["coverages"] == rows
-    for field, value in (("deductible", -500), ("vehicle_vin", "1HGCM82633A004354"), ("coverage_code", "GAP")):
+    for field, value in (
+        ("deductible", -500),
+        ("vehicle_vin", "1HGCM82633A004354"),
+        ("coverage_code", "GAP"),
+    ):
         invalid = deepcopy(replacement)
         invalid["coverage_rows"][0][field] = value
-        rejected = parse_and_apply_targeted_verification(json.dumps([invalid]), payload, targets, page_count=2)
+        rejected = parse_and_apply_targeted_verification(
+            json.dumps([invalid]), payload, targets, page_count=2
+        )
         assert not rejected.accepted
         assert rejected.payload == payload
 
 
 def test_state_form_verification_uses_registry_and_keeps_rejection_provenance():
     import json
+
     from core.coverage_normalization import enrich_coverage_from_registry
 
-    payload = {"policy": {}, "vehicles": [], "coverages": [enrich_coverage_from_registry({
-        "coverage_code": "UM_BI", "limits": {}, "limit_descriptor": "See State Forms"})],
-        "extraction_audit": {"rejected_coverages": [{"coverage_code": "UM_CSL", "reason": "Forbidden limit keys"}]}}
+    payload = {
+        "policy": {},
+        "vehicles": [],
+        "coverages": [
+            enrich_coverage_from_registry(
+                {"coverage_code": "UM_BI", "limits": {}, "limit_descriptor": "See State Forms"}
+            )
+        ],
+        "extraction_audit": {
+            "rejected_coverages": [{"coverage_code": "UM_CSL", "reason": "Forbidden limit keys"}]
+        },
+    }
     targets = eligible_verification_targets(payload, ValidationResult())
     assert len(targets) == 1
-    result = parse_and_apply_targeted_verification(json.dumps([{
-        "target_id": targets[0].target_id, "resolution": "CORRECTED", "document_value": None,
-        "page_number": 18, "coverage_rows": [{"coverage_code": "UM_CSL",
-        "limits": {"combined_single_limit": 85000}, "deductible": None, "vehicle_vin": None}]
-    }]), payload, targets, page_count=23)
+    result = parse_and_apply_targeted_verification(
+        json.dumps(
+            [
+                {
+                    "target_id": targets[0].target_id,
+                    "resolution": "CORRECTED",
+                    "document_value": None,
+                    "page_number": 18,
+                    "coverage_rows": [
+                        {
+                            "coverage_code": "UM_CSL",
+                            "limits": {"combined_single_limit": 85000},
+                            "deductible": None,
+                            "vehicle_vin": None,
+                        }
+                    ],
+                }
+            ]
+        ),
+        payload,
+        targets,
+        page_count=23,
+    )
     assert result.accepted
     assert result.payload["coverages"][0]["limits"] == {"combined_single_limit": 85000}
     assert result.payload["extraction_audit"]["rejected_coverages"][0]["resolved_by_verification"]
@@ -723,16 +805,40 @@ def test_state_form_verification_uses_registry_and_keeps_rejection_provenance():
 
 def test_verifier_consolidates_identical_policy_rows_but_rejects_conflicting_amounts():
     import json
-    row = {"coverage_code": "NTL", "limits": {"per_occurrence": 1000000}, "deductible": None, "vehicle_vin": None}
-    payload = {"vehicles": [{"vin": VALID_VIN}], "policy": {}, "coverages": [row, {**row, "vehicle_vin": VALID_VIN}]}
+
+    row = {
+        "coverage_code": "NTL",
+        "limits": {"per_occurrence": 1000000},
+        "deductible": None,
+        "vehicle_vin": None,
+    }
+    payload = {
+        "vehicles": [{"vin": VALID_VIN}],
+        "policy": {},
+        "coverages": [row, {**row, "vehicle_vin": VALID_VIN}],
+    }
     targets = eligible_verification_targets(payload, ValidationResult())
-    response = [{"target_id": targets[0].target_id, "resolution": "CORRECTED", "document_value": None,
-                 "page_number": 1, "coverage_rows": deepcopy(payload["coverages"])}]
-    result = parse_and_apply_targeted_verification(json.dumps(response), payload, targets, page_count=2)
+    response = [
+        {
+            "target_id": targets[0].target_id,
+            "resolution": "CORRECTED",
+            "document_value": None,
+            "page_number": 1,
+            "coverage_rows": deepcopy(payload["coverages"]),
+        }
+    ]
+    result = parse_and_apply_targeted_verification(
+        json.dumps(response), payload, targets, page_count=2
+    )
     assert result.accepted and len(result.payload["coverages"]) == 1
     assert result.payload["coverages"][0]["vehicle_vin"] is None
     response[0]["coverage_rows"][1]["limits"] = {"per_occurrence": 500000}
-    rejected = parse_and_apply_targeted_verification(json.dumps(response), payload, targets, page_count=2)
+    rejected = parse_and_apply_targeted_verification(
+        json.dumps(response), payload, targets, page_count=2
+    )
     assert not rejected.accepted and rejected.payload == payload
-    partial = {"vehicles": [], "coverages": [{"coverage_code": "UM_BI", "limits": {"per_accident": 85000}}]}
+    partial = {
+        "vehicles": [],
+        "coverages": [{"coverage_code": "UM_BI", "limits": {"per_accident": 85000}}],
+    }
     assert len(eligible_verification_targets(partial, ValidationResult())) == 1

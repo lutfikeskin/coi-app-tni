@@ -4,27 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from typing import Any, Mapping
+from typing import Any
 
-from .contract import (
-    CanonicalAdditionalInterest,
-    CanonicalCoverage,
-    CanonicalDriver,
-    CanonicalNamedInsured,
-    CanonicalPolicyContent,
-    CanonicalPolicyDraft,
-    CanonicalPolicyIdentity,
-    CanonicalPolicySnapshot,
-    CanonicalPolicyTerm,
-    CanonicalPremium,
-    CanonicalVehicle,
-    DRAFT_VERSION,
-    SNAPSHOT_VERSION,
-    SUPPORTED_DRAFT_VERSIONS,
-    SUPPORTED_SNAPSHOT_VERSIONS,
-    SourceProvenance,
-)
 from ._support import (
     CanonicalPolicyError,
     _attr,
@@ -45,10 +28,28 @@ from ._support import (
     _optional_id,
     _records,
     _require_tenant_id,
-    _require_usable_policy_number,
     _sorted_collection,
     parse_canonical_json,
 )
+from .contract import (
+    DRAFT_VERSION,
+    SNAPSHOT_VERSION,
+    SUPPORTED_DRAFT_VERSIONS,
+    SUPPORTED_SNAPSHOT_VERSIONS,
+    CanonicalAdditionalInterest,
+    CanonicalCoverage,
+    CanonicalDriver,
+    CanonicalNamedInsured,
+    CanonicalPolicyContent,
+    CanonicalPolicyDraft,
+    CanonicalPolicyIdentity,
+    CanonicalPolicySnapshot,
+    CanonicalPolicyTerm,
+    CanonicalPremium,
+    CanonicalVehicle,
+    SourceProvenance,
+)
+
 
 def source_provenance(
     value: SourceProvenance | Mapping[str, Any] | None,
@@ -59,9 +60,7 @@ def source_provenance(
     if not data:
         raise CanonicalPolicyError("source provenance is required")
     occurred_at = data.get("occurred_at")
-    if isinstance(occurred_at, datetime):
-        occurred_at_text = occurred_at.isoformat()
-    elif isinstance(occurred_at, date):
+    if isinstance(occurred_at, (datetime, date)):
         occurred_at_text = occurred_at.isoformat()
     else:
         occurred_at_text = _normalize_text(occurred_at)
@@ -73,9 +72,7 @@ def source_provenance(
         correlation_id=_normalize_text(data.get("correlation_id")),
         document_id=_optional_id(data.get("document_id"), name="document_id"),
         document_type=_normalize_text(data.get("document_type")),
-        extraction_run_id=_optional_id(
-            data.get("extraction_run_id"), name="extraction_run_id"
-        ),
+        extraction_run_id=_optional_id(data.get("extraction_run_id"), name="extraction_run_id"),
         source_document_sha256=_normalize_sha256(data.get("source_document_sha256")),
     )
 
@@ -95,16 +92,15 @@ def provenance_to_dict(source: SourceProvenance) -> dict[str, Any]:
 
 
 def _vehicle_from_record(record: Any) -> CanonicalVehicle:
-    data = record if isinstance(record, CanonicalVehicle) else record
     return CanonicalVehicle(
-        year=_normalize_int(_attr(data, "year")),
-        make=_normalize_text(_attr(data, "make")),
-        model=_normalize_text(_attr(data, "model")),
-        vin=_normalize_vin(_attr(data, "vin")),
-        gvw=_normalize_int(_attr(data, "gvw")),
-        vehicle_type=_normalize_text(_attr(data, "vehicle_type")),
-        chassis=_normalize_text(_attr(data, "chassis")),
-        body=_normalize_text(_attr(data, "body")),
+        year=_normalize_int(_attr(record, "year")),
+        make=_normalize_text(_attr(record, "make")),
+        model=_normalize_text(_attr(record, "model")),
+        vin=_normalize_vin(_attr(record, "vin")),
+        gvw=_normalize_int(_attr(record, "gvw")),
+        vehicle_type=_normalize_text(_attr(record, "vehicle_type")),
+        chassis=_normalize_text(_attr(record, "chassis")),
+        body=_normalize_text(_attr(record, "body")),
     )
 
 
@@ -213,9 +209,7 @@ def _named_insured_from_policy(policy: Any) -> CanonicalNamedInsured:
 
 
 def _premium_from_record(record: Any) -> CanonicalPremium:
-    display = _normalize_text(
-        _first_present(_attr(record, "display"), _attr(record, "premium"))
-    )
+    display = _normalize_text(_first_present(_attr(record, "display"), _attr(record, "premium")))
     amount, currency = _normalize_premium(
         amount=_attr(record, "amount", "premium_amount"),
         currency=_attr(record, "currency", "premium_currency"),
@@ -248,12 +242,9 @@ def _content_from_parts(
         vehicles=vehicle_records,
         drivers=tuple(_driver_from_record(item) for item in drivers),
         coverages=tuple(
-            _coverage_from_record(item, vehicle_vin_by_id=vehicle_vin_by_id)
-            for item in coverages
+            _coverage_from_record(item, vehicle_vin_by_id=vehicle_vin_by_id) for item in coverages
         ),
-        additional_interests=tuple(
-            _interest_from_record(item) for item in additional_interests
-        ),
+        additional_interests=tuple(_interest_from_record(item) for item in additional_interests),
         product_extensions=_normalize_product_extensions(product_extensions),
     )
 
@@ -289,9 +280,7 @@ def _identity_from_dict(data: Mapping[str, Any]) -> CanonicalPolicyIdentity:
         naic_number=_normalize_text(data.get("naic_number")),
         account_type=_normalize_text(data.get("account_type")),
         state=_normalize_text(data.get("state")),
-        financial_responsibility_name=_normalize_text(
-            data.get("financial_responsibility_name")
-        ),
+        financial_responsibility_name=_normalize_text(data.get("financial_responsibility_name")),
     )
 
 
@@ -316,12 +305,10 @@ def _content_from_dict(data: Mapping[str, Any]) -> CanonicalPolicyContent:
         ),
         premium=_premium_from_record(premium),
         vehicles=tuple(
-            _vehicle_from_record(item)
-            for item in _records(data.get("vehicles"), name="vehicles")
+            _vehicle_from_record(item) for item in _records(data.get("vehicles"), name="vehicles")
         ),
         drivers=tuple(
-            _driver_from_record(item)
-            for item in _records(data.get("drivers"), name="drivers")
+            _driver_from_record(item) for item in _records(data.get("drivers"), name="drivers")
         ),
         coverages=tuple(
             _coverage_from_record(item)
@@ -329,9 +316,7 @@ def _content_from_dict(data: Mapping[str, Any]) -> CanonicalPolicyContent:
         ),
         additional_interests=tuple(
             _interest_from_record(item)
-            for item in _records(
-                data.get("additional_interests"), name="additional_interests"
-            )
+            for item in _records(data.get("additional_interests"), name="additional_interests")
         ),
         product_extensions=_normalize_product_extensions(data.get("product_extensions")),
     )
@@ -404,7 +389,6 @@ def snapshot_from_json(text: str) -> CanonicalPolicySnapshot:
     return snapshot_from_dict(parsed)
 
 
-
 def is_canonical_noop(
     existing: CanonicalPolicySnapshot,
     candidate: CanonicalPolicySnapshot,
@@ -422,9 +406,7 @@ def is_canonical_noop(
     if existing.version not in SUPPORTED_SNAPSHOT_VERSIONS:
         raise CanonicalPolicyError(f"unsupported snapshot version: {existing.version!r}")
     if candidate.version not in SUPPORTED_SNAPSHOT_VERSIONS:
-        raise CanonicalPolicyError(
-            f"unsupported snapshot version: {candidate.version!r}"
-        )
+        raise CanonicalPolicyError(f"unsupported snapshot version: {candidate.version!r}")
     if existing.version != candidate.version:
         return False
     if existing.tenant_id != candidate.tenant_id:
@@ -434,9 +416,7 @@ def is_canonical_noop(
     return canonical_snapshot_bytes(existing) == canonical_snapshot_bytes(candidate)
 
 
-def stored_snapshot_is_canonical_noop(
-    stored: Any, candidate: CanonicalPolicySnapshot
-) -> bool:
+def stored_snapshot_is_canonical_noop(stored: Any, candidate: CanonicalPolicySnapshot) -> bool:
     """Return True when persisted snapshot content matches candidate content bytes.
 
     ``PolicyRevision.canonical_snapshot`` stores content-only JSON (the same
@@ -456,7 +436,5 @@ def stored_snapshot_is_canonical_noop(
     except (TypeError, ValueError):
         return False
     if candidate.version not in SUPPORTED_SNAPSHOT_VERSIONS:
-        raise CanonicalPolicyError(
-            f"unsupported snapshot version: {candidate.version!r}"
-        )
+        raise CanonicalPolicyError(f"unsupported snapshot version: {candidate.version!r}")
     return stored_bytes == canonical_snapshot_bytes(candidate)

@@ -1,15 +1,23 @@
 from __future__ import annotations
 
-import core.history_model  # noqa: F401 - register PolicyHistory mapping
 import pytest
 
+import core.history_model  # noqa: F401 - register PolicyHistory mapping
 from core.application.errors import StaleVersionError
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.portfolio import PortfolioService
-from core.database import AppEvent, AuditEvent, Policy, PolicyRevision, PolicyTransaction, Vehicle, init_db
-from tests.baseline_fixtures import seed_policy_master_term_and_baseline
+from core.database import (
+    AppEvent,
+    AuditEvent,
+    Policy,
+    PolicyRevision,
+    PolicyTransaction,
+    Vehicle,
+    init_db,
+)
 from core.history_model import PolicyHistory
 from core.platform.unit_of_work import UnitOfWork
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
 def _create_policy(engine, *, policy_number: str = "VERSION-1") -> int:
@@ -60,14 +68,30 @@ def test_policy_update_with_expected_version_increments_once(tmp_path):
         assert policy.insured_name == "Updated Fleet LLC"
         assert policy.version == 2
         assert verification.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
-        assert verification.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
-        assert verification.session.query(PolicyTransaction).filter_by(policy_term_id=policy.policy_term_id).count() == 0
-        assert verification.session.query(AuditEvent).filter_by(
-            action="policy.manual_updated", object_id=str(policy_id)
-        ).count() == 1
-        assert verification.session.query(AppEvent).filter_by(
-            event_name="policy_manual_updated", object_id=str(policy_id)
-        ).count() == 1
+        assert (
+            verification.session.query(PolicyRevision)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 2
+        )
+        assert (
+            verification.session.query(PolicyTransaction)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 0
+        )
+        assert (
+            verification.session.query(AuditEvent)
+            .filter_by(action="policy.manual_updated", object_id=str(policy_id))
+            .count()
+            == 1
+        )
+        assert (
+            verification.session.query(AppEvent)
+            .filter_by(event_name="policy_manual_updated", object_id=str(policy_id))
+            .count()
+            == 1
+        )
 
 
 def test_stale_policy_update_rolls_back_losing_writer(tmp_path):
@@ -105,7 +129,12 @@ def test_stale_policy_update_rolls_back_losing_writer(tmp_path):
         assert policy.insured_name == "Winning Fleet LLC"
         assert policy.version == 2
         assert verification.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
-        assert verification.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
+        assert (
+            verification.session.query(PolicyRevision)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 2
+        )
 
 
 def test_stale_policy_delete_translates_sqlalchemy_conflict(tmp_path):
@@ -157,14 +186,13 @@ def test_bulk_policy_delete_rolls_back_when_any_policy_is_blocked(tmp_path):
         uow.session.add(replacement)
         uow.commit()
 
-    with pytest.raises(StaleVersionError):
-        with UnitOfWork(engine) as uow:
-            policies = [
-                uow.session.get(Policy, first_id),
-                uow.session.get(Policy, blocked_id),
-            ]
-            assert all(policy is not None for policy in policies)
-            PortfolioService(uow.session).delete_policies(policies)
+    with pytest.raises(StaleVersionError), UnitOfWork(engine) as uow:
+        policies = [
+            uow.session.get(Policy, first_id),
+            uow.session.get(Policy, blocked_id),
+        ]
+        assert all(policy is not None for policy in policies)
+        PortfolioService(uow.session).delete_policies(policies)
 
     with UnitOfWork(engine) as verification:
         assert verification.session.get(Policy, first_id) is not None
@@ -193,11 +221,24 @@ def test_policy_noop_preserves_version_and_history(tmp_path):
         assert policy is not None
         assert policy.version == 1
         assert verification.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
-        assert verification.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 1
-        assert verification.session.query(PolicyTransaction).filter_by(policy_term_id=policy.policy_term_id).count() == 0
-        assert verification.session.query(AuditEvent).filter_by(
-            action="policy.manual_update_noop", object_id=str(policy_id)
-        ).count() == 1
+        assert (
+            verification.session.query(PolicyRevision)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 1
+        )
+        assert (
+            verification.session.query(PolicyTransaction)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 0
+        )
+        assert (
+            verification.session.query(AuditEvent)
+            .filter_by(action="policy.manual_update_noop", object_id=str(policy_id))
+            .count()
+            == 1
+        )
 
 
 def test_policy_update_rolls_back_all_staged_changes_on_late_failure(tmp_path, monkeypatch):
@@ -245,11 +286,27 @@ def test_policy_update_rolls_back_all_staged_changes_on_late_failure(tmp_path, m
         assert policy.version == 1
         assert [(vehicle.make, vehicle.model) for vehicle in policy.vehicles] == [("Ford", "F150")]
         assert verification.session.query(PolicyHistory).filter_by(policy_id=policy_id).count() == 0
-        assert verification.session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 1
-        assert verification.session.query(PolicyTransaction).filter_by(policy_term_id=policy.policy_term_id).count() == 0
-        assert verification.session.query(AuditEvent).filter_by(
-            action="policy.manual_updated", object_id=str(policy_id)
-        ).count() == 0
-        assert verification.session.query(AppEvent).filter_by(
-            event_name="policy_manual_updated", object_id=str(policy_id)
-        ).count() == 0
+        assert (
+            verification.session.query(PolicyRevision)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 1
+        )
+        assert (
+            verification.session.query(PolicyTransaction)
+            .filter_by(policy_term_id=policy.policy_term_id)
+            .count()
+            == 0
+        )
+        assert (
+            verification.session.query(AuditEvent)
+            .filter_by(action="policy.manual_updated", object_id=str(policy_id))
+            .count()
+            == 0
+        )
+        assert (
+            verification.session.query(AppEvent)
+            .filter_by(event_name="policy_manual_updated", object_id=str(policy_id))
+            .count()
+            == 0
+        )

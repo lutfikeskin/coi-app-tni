@@ -18,12 +18,8 @@ from sqlalchemy import MetaData, create_engine, event, inspect, text
 
 from core.database import Base
 
-
 MIGRATION_PATH = (
-    Path(__file__).parents[1]
-    / "alembic"
-    / "versions"
-    / "p1q2r3s4t5u6_add_revision_provenance.py"
+    Path(__file__).parents[1] / "alembic" / "versions" / "p1q2r3s4t5u6_add_revision_provenance.py"
 )
 
 M4_TABLES = ("policy_revision_changes", "document_links")
@@ -125,7 +121,9 @@ def _metadata_without_m4_objects():
                 table.indexes.discard(index)
 
     revisions.indexes = {
-        index for index in revisions.indexes if not index.name.startswith("ix_policy_revisions_source")
+        index
+        for index in revisions.indexes
+        if not index.name.startswith("ix_policy_revisions_source")
     }
     return metadata
 
@@ -329,9 +327,7 @@ def test_orm_schema_matches_migrated_schema(tmp_path):
 
         for table in ("policy_revisions", "policy_revision_changes", "document_links"):
             orm_columns = {c["name"] for c in orm_inspector.get_columns(table)}
-            migrated_columns = {
-                c["name"] for c in migrated_inspector.get_columns(table)
-            }
+            migrated_columns = {c["name"] for c in migrated_inspector.get_columns(table)}
             assert orm_columns == migrated_columns
 
             orm_names = _unique_and_index_names(orm_inspector, table)
@@ -362,13 +358,9 @@ def test_upgrade_is_idempotent_and_downgrade_restores_m3_shape(tmp_path):
         inspector = inspect(engine)
         for table in M4_TABLES:
             assert inspector.has_table(table)
-        for index_name in M4_UNIQUE_INDEXES:
-            assert index_name in _unique_and_index_names(
-                inspector, M4_UNIQUE_INDEXES[index_name]
-            )
-        revision_columns = {
-            c["name"] for c in inspector.get_columns("policy_revisions")
-        }
+        for index_name, table_name in M4_UNIQUE_INDEXES.items():
+            assert index_name in _unique_and_index_names(inspector, table_name)
+        revision_columns = {c["name"] for c in inspector.get_columns("policy_revisions")}
         assert M4_REVISION_COLUMNS <= revision_columns
 
         _run_migration_step(engine, migration, "downgrade")
@@ -376,18 +368,12 @@ def test_upgrade_is_idempotent_and_downgrade_restores_m3_shape(tmp_path):
         inspector = inspect(engine)
         for table in M4_TABLES:
             assert not inspector.has_table(table)
-        revision_columns = {
-            c["name"] for c in inspector.get_columns("policy_revisions")
-        }
+        revision_columns = {c["name"] for c in inspector.get_columns("policy_revisions")}
         assert revision_columns == M3_REVISION_COLUMNS
         assert M3_REVISION_CHECKS <= _check_names(inspector, "policy_revisions")
-        assert M3_REVISION_UNIQUES <= _unique_and_index_names(
-            inspector, "policy_revisions"
-        )
-        for index_name in M4_UNIQUE_INDEXES:
-            assert index_name not in _unique_and_index_names(
-                inspector, M4_UNIQUE_INDEXES[index_name]
-            )
+        assert M3_REVISION_UNIQUES <= _unique_and_index_names(inspector, "policy_revisions")
+        for index_name, table_name in M4_UNIQUE_INDEXES.items():
+            assert index_name not in _unique_and_index_names(inspector, table_name)
         assert TERM_INDEX in _unique_and_index_names(inspector, "policy_terms")
 
         # The M3 self-FK must survive both rewrites with identical shape.
@@ -422,9 +408,7 @@ def test_upgrade_is_idempotent_and_downgrade_restores_m3_shape(tmp_path):
 def test_predecessor_chain_survives_batch_rewrite(migrated_engine):
     engine, _migration_module = migrated_engine
     term_id = _add_term(engine, tenant_id=7)
-    predecessor_id = _insert_revision(
-        engine, tenant_id=7, term_id=term_id, revision_number=1
-    )
+    predecessor_id = _insert_revision(engine, tenant_id=7, term_id=term_id, revision_number=1)
 
     # A successor is accepted after the batch rewrite of policy_revisions.
     successor_id = _insert_revision(
@@ -650,16 +634,12 @@ def test_leaf_revision_deletion_cascades_change_and_link(foreign_key_engine):
     )
 
     with foreign_key_engine.begin() as connection:
-        connection.execute(
-            text("DELETE FROM policy_revisions WHERE id = :id"), {"id": revision_id}
-        )
+        connection.execute(text("DELETE FROM policy_revisions WHERE id = :id"), {"id": revision_id})
     with foreign_key_engine.connect() as connection:
         changes = connection.execute(
             text("SELECT count(*) FROM policy_revision_changes")
         ).scalar_one()
-        links = connection.execute(
-            text("SELECT count(*) FROM document_links")
-        ).scalar_one()
+        links = connection.execute(text("SELECT count(*) FROM document_links")).scalar_one()
     assert changes == 0
     assert links == 0
 
@@ -679,14 +659,10 @@ def test_source_document_and_run_deletion_restricted_while_referenced(foreign_ke
 
     with pytest.raises(Exception):  # noqa: B017 - sqlite IntegrityError
         with foreign_key_engine.begin() as connection:
-            connection.execute(
-                text("DELETE FROM documents WHERE id = :id"), {"id": document_id}
-            )
+            connection.execute(text("DELETE FROM documents WHERE id = :id"), {"id": document_id})
     with pytest.raises(Exception):  # noqa: B017 - sqlite IntegrityError
         with foreign_key_engine.begin() as connection:
-            connection.execute(
-                text("DELETE FROM extraction_runs WHERE id = :id"), {"id": run_id}
-            )
+            connection.execute(text("DELETE FROM extraction_runs WHERE id = :id"), {"id": run_id})
 
 
 def test_non_source_link_role_rejected(foreign_key_engine):
@@ -766,12 +742,10 @@ def _make_partial_compatibility_schema(engine) -> None:
             "ALTER TABLE policy_revisions ADD COLUMN source_document_id INTEGER"
         )
         connection.exec_driver_sql(
-            "ALTER TABLE policy_revisions "
-            "ADD COLUMN source_extraction_run_id INTEGER"
+            "ALTER TABLE policy_revisions ADD COLUMN source_extraction_run_id INTEGER"
         )
         connection.exec_driver_sql(
-            "CREATE UNIQUE INDEX uq_policy_revisions_tenant_id "
-            "ON policy_revisions (tenant_id, id)"
+            "CREATE UNIQUE INDEX uq_policy_revisions_tenant_id ON policy_revisions (tenant_id, id)"
         )
         connection.exec_driver_sql(
             "CREATE INDEX ix_policy_revisions_source_document "
@@ -791,9 +765,7 @@ def test_populated_chain_upgrade_with_fk_enforcement_preserves_data(tmp_path):
     try:
         _metadata_without_m4_objects().create_all(engine)
         term_id = _add_term(engine, tenant_id=7)
-        first = _insert_m3_revision(
-            engine, tenant_id=7, term_id=term_id, revision_number=1
-        )
+        first = _insert_m3_revision(engine, tenant_id=7, term_id=term_id, revision_number=1)
         second = _insert_m3_revision(
             engine,
             tenant_id=7,
@@ -821,16 +793,12 @@ def test_populated_chain_upgrade_with_fk_enforcement_preserves_data(tmp_path):
         assert not _foreign_key_check_violations(engine)
 
         inspector = inspect(engine)
-        fk_names = {
-            fk["name"] for fk in inspector.get_foreign_keys("policy_revisions")
-        }
+        fk_names = {fk["name"] for fk in inspector.get_foreign_keys("policy_revisions")}
         assert {
             "fk_policy_revisions_source_document",
             "fk_policy_revisions_source_extraction_run",
         } <= fk_names
-        check_names = {
-            c["name"] for c in inspector.get_check_constraints("policy_revisions")
-        }
+        check_names = {c["name"] for c in inspector.get_check_constraints("policy_revisions")}
         assert "ck_policy_revisions_source_run_implies_document" in check_names
 
         # The M3 self-FK still holds successors and restricts deletions.
@@ -859,9 +827,7 @@ def test_populated_downgrade_and_reupgrade_with_fk_enforcement(tmp_path):
         _metadata_without_m4_objects().create_all(engine)
         term_id = _add_term(engine, tenant_id=7)
         document_id = _add_document(engine, tenant_id=7, term_id=term_id)
-        first = _insert_m3_revision(
-            engine, tenant_id=7, term_id=term_id, revision_number=1
-        )
+        first = _insert_m3_revision(engine, tenant_id=7, term_id=term_id, revision_number=1)
         second = _insert_m3_revision(
             engine,
             tenant_id=7,
@@ -890,9 +856,7 @@ def test_populated_downgrade_and_reupgrade_with_fk_enforcement(tmp_path):
         inspector = inspect(engine)
         for table in ("document_links", "policy_revision_changes"):
             assert not inspector.has_table(table)
-        revision_columns = {
-            c["name"] for c in inspector.get_columns("policy_revisions")
-        }
+        revision_columns = {c["name"] for c in inspector.get_columns("policy_revisions")}
         assert revision_columns == M3_REVISION_COLUMNS
         with engine.connect() as connection:
             remaining = connection.execute(
@@ -904,13 +868,9 @@ def test_populated_downgrade_and_reupgrade_with_fk_enforcement(tmp_path):
         # Re-upgrading the downgraded database restores full M4 parity.
         _run_migration_step(engine, migration, "upgrade")
         inspector = inspect(engine)
-        revision_columns = {
-            c["name"] for c in inspector.get_columns("policy_revisions")
-        }
+        revision_columns = {c["name"] for c in inspector.get_columns("policy_revisions")}
         assert M4_REVISION_COLUMNS <= revision_columns
-        fk_names = {
-            fk["name"] for fk in inspector.get_foreign_keys("policy_revisions")
-        }
+        fk_names = {fk["name"] for fk in inspector.get_foreign_keys("policy_revisions")}
         assert {
             "fk_policy_revisions_source_document",
             "fk_policy_revisions_source_extraction_run",
@@ -931,20 +891,14 @@ def test_partial_compatibility_schema_is_repaired_by_upgrade(tmp_path):
         _run_migration_step(engine, migration, "upgrade")
 
         inspector = inspect(engine)
-        fk_names = {
-            fk["name"] for fk in inspector.get_foreign_keys("policy_revisions")
-        }
+        fk_names = {fk["name"] for fk in inspector.get_foreign_keys("policy_revisions")}
         assert {
             "fk_policy_revisions_source_document",
             "fk_policy_revisions_source_extraction_run",
         } <= fk_names
-        check_names = {
-            c["name"] for c in inspector.get_check_constraints("policy_revisions")
-        }
+        check_names = {c["name"] for c in inspector.get_check_constraints("policy_revisions")}
         assert "ck_policy_revisions_source_run_implies_document" in check_names
-        index_names = {
-            i["name"] for i in inspector.get_indexes("policy_revisions")
-        }
+        index_names = {i["name"] for i in inspector.get_indexes("policy_revisions")}
         assert {
             "ix_policy_revisions_source_document",
             "ix_policy_revisions_source_run",

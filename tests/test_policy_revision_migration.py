@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -12,22 +11,15 @@ from alembic.operations import Operations
 from sqlalchemy import MetaData, create_engine, event, inspect, text
 from sqlalchemy.orm import class_mapper
 
-from core.database import Base, PolicyRevision, PolicyTerm
+from core.database import Base, PolicyRevision
 from tests.test_policy_revision_provenance_migration import _run_migration_step
 
-
 MIGRATION_PATH = (
-    Path(__file__).parents[1]
-    / "alembic"
-    / "versions"
-    / "o0p1q2r3s4t5_add_policy_revisions.py"
+    Path(__file__).parents[1] / "alembic" / "versions" / "o0p1q2r3s4t5_add_policy_revisions.py"
 )
 
 PROVENANCE_MIGRATION_PATH = (
-    Path(__file__).parents[1]
-    / "alembic"
-    / "versions"
-    / "p1q2r3s4t5u6_add_revision_provenance.py"
+    Path(__file__).parents[1] / "alembic" / "versions" / "p1q2r3s4t5u6_add_revision_provenance.py"
 )
 
 EXPECTED_COLUMNS = {
@@ -211,18 +203,14 @@ def test_orm_schema_matches_migration(tmp_path):
             }
 
         orm_names = _unique_and_index_names(orm_inspector, "policy_revisions")
-        migrated_names = _unique_and_index_names(
-            migrated_inspector, "policy_revisions"
-        )
+        migrated_names = _unique_and_index_names(migrated_inspector, "policy_revisions")
         expected_identifiers = EXPECTED_UNIQUE | EXPECTED_INDEXES
         assert expected_identifiers <= orm_names
         assert expected_identifiers <= migrated_names
         assert orm_names == migrated_names
 
         assert TERM_INDEX in _unique_and_index_names(orm_inspector, "policy_terms")
-        assert TERM_INDEX in _unique_and_index_names(
-            migrated_inspector, "policy_terms"
-        )
+        assert TERM_INDEX in _unique_and_index_names(migrated_inspector, "policy_terms")
     finally:
         orm_engine.dispose()
 
@@ -257,21 +245,15 @@ def test_cross_tenant_term_reference_rejected(foreign_key_engine):
     term_id = _add_term(foreign_key_engine, tenant_id=7)
 
     with pytest.raises(Exception):  # noqa: B017 - sqlite IntegrityError
-        _insert_revision(
-            foreign_key_engine, tenant_id=8, term_id=term_id, revision_number=1
-        )
+        _insert_revision(foreign_key_engine, tenant_id=8, term_id=term_id, revision_number=1)
 
 
 def test_duplicate_revision_number_rejected(foreign_key_engine):
     term_id = _add_term(foreign_key_engine, tenant_id=7)
-    _insert_revision(
-        foreign_key_engine, tenant_id=7, term_id=term_id, revision_number=1
-    )
+    _insert_revision(foreign_key_engine, tenant_id=7, term_id=term_id, revision_number=1)
 
     with pytest.raises(Exception):  # noqa: B017 - sqlite IntegrityError
-        _insert_revision(
-            foreign_key_engine, tenant_id=7, term_id=term_id, revision_number=1
-        )
+        _insert_revision(foreign_key_engine, tenant_id=7, term_id=term_id, revision_number=1)
 
 
 def test_cross_term_predecessor_rejected(foreign_key_engine):
@@ -307,10 +289,7 @@ def test_same_term_predecessor_accepted(foreign_key_engine):
 
     with foreign_key_engine.connect() as connection:
         row = connection.execute(
-            text(
-                "SELECT previous_revision_id FROM policy_revisions "
-                "WHERE id = :id"
-            ),
+            text("SELECT previous_revision_id FROM policy_revisions WHERE id = :id"),
             {"id": successor_id},
         ).one()
     assert row.previous_revision_id == predecessor_id
@@ -333,15 +312,11 @@ def test_hash_check_constraint_enforced(foreign_key_engine):
 
 def test_deleting_parent_term_is_restricted(foreign_key_engine):
     term_id = _add_term(foreign_key_engine, tenant_id=7)
-    _insert_revision(
-        foreign_key_engine, tenant_id=7, term_id=term_id, revision_number=1
-    )
+    _insert_revision(foreign_key_engine, tenant_id=7, term_id=term_id, revision_number=1)
 
     with pytest.raises(Exception):  # noqa: B017 - sqlite IntegrityError
         with foreign_key_engine.begin() as connection:
-            connection.execute(
-                text("DELETE FROM policy_terms WHERE id = :id"), {"id": term_id}
-            )
+            connection.execute(text("DELETE FROM policy_terms WHERE id = :id"), {"id": term_id})
 
 
 def test_deleting_predecessor_revision_is_restricted(foreign_key_engine):
@@ -391,10 +366,7 @@ def test_init_db_adds_term_index_to_existing_sqlite_files(tmp_path):
 
 def test_orm_relationship_uses_composite_tenant_join():
     relationship = class_mapper(PolicyRevision).relationships["policy_term"]
-    pairs = {
-        (str(local), str(remote))
-        for local, remote in relationship.local_remote_pairs
-    }
+    pairs = {(str(local), str(remote)) for local, remote in relationship.local_remote_pairs}
     assert pairs == {
         ("policy_revisions.tenant_id", "policy_terms.tenant_id"),
         ("policy_revisions.policy_term_id", "policy_terms.id"),

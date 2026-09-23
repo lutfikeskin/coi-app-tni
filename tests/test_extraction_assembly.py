@@ -1,10 +1,9 @@
 import pytest
+from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
 
 from modules.extraction.extraction_assembly import assemble_extraction_result
 from modules.extraction.extraction_types import ExtractionContext
 from modules.extraction.legacy_repairs import apply_legacy_repairs
-
-from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
 
 
 class StubPdfProcessor:
@@ -27,9 +26,18 @@ class StubPdfProcessor:
 def test_explicit_csl_amount_selects_motorist_csl_code(code):
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
     ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
-    ctx.extracted_data = {"policy": {}, "vehicles": [], "drivers": [], "coverages": [
-        {"coverage_code": code, "limit_structure": "csl", "limits": {"combined_single_limit": 50000}}
-    ]}
+    ctx.extracted_data = {
+        "policy": {},
+        "vehicles": [],
+        "drivers": [],
+        "coverages": [
+            {
+                "coverage_code": code,
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 50000},
+            }
+        ],
+    }
     result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
     assert result["coverages"][0]["coverage_code"] == code.replace("_BI", "_CSL")
     assert result["coverages"][0]["limits"] == {"combined_single_limit": 50000}
@@ -214,8 +222,7 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
     assert limits["gl_general_aggregate"] == "$2,000,000"
     assert limits["gl_products_completed_operations_aggregate"] == "$2,000,000"
     audit_fields = [
-        row["field"]
-        for row in result["extraction_audit"]["general_liability_text_limits"]
+        row["field"] for row in result["extraction_audit"]["general_liability_text_limits"]
     ]
     assert audit_fields == [
         "gl_occurrence_limit",
@@ -225,8 +232,8 @@ def test_coi_summary_memo_gets_gl_flat_repairs_without_coverage_rows():
 
 
 def test_coi_summary_single_policy_enriches_memo_comp_coll_and_synthesizes_flats():
-    from test_memo_coverage_repairs import KIMPHO_VEHICLE_PAGE
     from fixtures.memo_cgl_collapsed_text import KIMPHO_MEMO_CGL_COLLAPSED_PAGE
+    from test_memo_coverage_repairs import KIMPHO_VEHICLE_PAGE
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
     ctx.classification = {
@@ -361,7 +368,7 @@ def test_memo_recovers_vehicle_deductibles_and_reefer(policy_type):
     vehicles = [{"vin": f"1HGCM82633A{index:06d}"} for index in range(10)]
     cargo = "CARGO COVERAGE\nMotor Truck Cargo Coverage\nWith Refrigeration\n$100k/$1000 deductible\n$100k/$2,500"
     schedule = "\n".join(
-        f'{vehicle["vin"]} Comprehensive deductible $500 Collision deductible $1,000'
+        f"{vehicle['vin']} Comprehensive deductible $500 Collision deductible $1,000"
         for vehicle in vehicles
     )
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="test")
@@ -380,7 +387,8 @@ def test_memo_recovers_vehicle_deductibles_and_reefer(policy_type):
     assert len(physical) == 20
     assert {(row["coverage_code"], row["vehicle_vin"], row["deductible"]) for row in physical} == {
         (code, vehicle["vin"], deductible)
-        for vehicle in vehicles for code, deductible in (("COMP", 500), ("COLL", 1000))
+        for vehicle in vehicles
+        for code, deductible in (("COMP", 500), ("COLL", 1000))
     }
     reefer = next(row for row in result["coverages"] if row["coverage_code"] == "CARGO_REEFER")
     assert reefer["limits"]["per_occurrence"] == 100000
@@ -388,17 +396,29 @@ def test_memo_recovers_vehicle_deductibles_and_reefer(policy_type):
     assert result["classification"]["policy_type"] == policy_type
 
 
-@pytest.mark.parametrize("limits, accepted", [
-    ({"per_person": 8000}, True), ({"aggregate": 8000}, False), ({"per_person": -1}, True),
-])
+@pytest.mark.parametrize(
+    "limits, accepted",
+    [
+        ({"per_person": 8000}, True),
+        ({"aggregate": 8000}, False),
+        ({"per_person": -1}, True),
+    ],
+)
 def test_assembly_corrects_pip_structure_only_for_permitted_limits(limits, accepted):
     from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="test")
     ctx.classification = {"policy_type": "commercial_auto", "document_type": "declarations_page"}
-    ctx.extracted_data = {"coverages": [{
-        "coverage_code": "PIP", "limit_structure": "split", "limits": limits, "deductible": 0,
-    }]}
+    ctx.extracted_data = {
+        "coverages": [
+            {
+                "coverage_code": "PIP",
+                "limit_structure": "split",
+                "limits": limits,
+                "deductible": 0,
+            }
+        ]
+    }
 
     result = assemble_extraction_result(ctx, StubPdfProcessor([]))
 
@@ -410,7 +430,11 @@ def test_assembly_corrects_pip_structure_only_for_permitted_limits(limits, accep
         assert row["limits"] == limits
         assert row["deductible"] == 0
         assert result["extraction_audit"]["ontology_notes"]
-        invalid_limits = [finding for finding in validate_commercial_auto(result) if finding.code == "INVALID_LIMIT"]
+        invalid_limits = [
+            finding
+            for finding in validate_commercial_auto(result)
+            if finding.code == "INVALID_LIMIT"
+        ]
         assert bool(invalid_limits) is (limits["per_person"] < 0)
     else:
         assert result["extraction_audit"]["rejected_coverages"]
@@ -562,9 +586,13 @@ def test_coi_summary_gl_repairs_match_policy_number_row_only():
 
 def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conflicts():
     from core.coverage_normalization import normalize_extracted_coverages
+
     for original, expected in ((None, 50), (1500, 50), (50, 50), (75, 75)):
-        row = {"coverage_code": "RENTAL", "limits": {"per_occurrence": original},
-               "limit_descriptor": "$50 per day Max $1500"}
+        row = {
+            "coverage_code": "RENTAL",
+            "limits": {"per_occurrence": original},
+            "limit_descriptor": "$50 per day Max $1500",
+        }
         result = normalize_extracted_coverages([row])[0]
         assert result["limits"]["per_occurrence"] == expected
         assert result["limit_descriptor"] == "$50 per day Max $1500"
@@ -572,12 +600,19 @@ def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conf
 
 
 def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading():
-    from modules.extraction.extraction_response import normalize_coi_result
     from core.coverage_normalization import apply_alias_resolution
-    raw = {"coverages": [
-        {"coverage_code": None, "display_name": "AUTOMOBILE LIABILITY", "limits": {}},
-        {"coverage_code": None, "display_name": "NON-TRUCK LIABILITY", "limits": {"per_occurrence": 500000}},
-    ]}
+    from modules.extraction.extraction_response import normalize_coi_result
+
+    raw = {
+        "coverages": [
+            {"coverage_code": None, "display_name": "AUTOMOBILE LIABILITY", "limits": {}},
+            {
+                "coverage_code": None,
+                "display_name": "NON-TRUCK LIABILITY",
+                "limits": {"per_occurrence": 500000},
+            },
+        ]
+    }
     normalized = normalize_coi_result(raw, {})
     rows = apply_alias_resolution(normalized["coverages"])
     assert len(rows) == 1
@@ -588,6 +623,7 @@ def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading
 
 def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
     from core.coverage_normalization import normalize_extracted_coverages
+
     rows = [
         {"coverage_code": "COLL_WAIVER", "limits": {}, "deductible": 500},
         {"coverage_code": "UM_PD", "limits": {"per_accident": 3500}, "deductible": 100},
@@ -604,8 +640,13 @@ def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
 def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separator):
     from modules.extraction.memo_cargo_reefer import extract_memo_cargo_reefer_limits
 
-    lines = ["CARGO COVERAGE", "Motor Truck Cargo Coverage", "- With Refrigeration",
-             "$100k/$1000 deductible", "$100k/$2,500"]
+    lines = [
+        "CARGO COVERAGE",
+        "Motor Truck Cargo Coverage",
+        "- With Refrigeration",
+        "$100k/$1000 deductible",
+        "$100k/$2,500",
+    ]
     result = extract_memo_cargo_reefer_limits(StubPdfProcessor([separator.join(lines)]))
     assert result["reefer_limit"] == "$100,000"
     assert result["reefer_deductible"] == "$2,500"

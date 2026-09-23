@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
-
 import hashlib
 from dataclasses import replace
 from urllib.parse import urlencode
@@ -38,6 +36,8 @@ from core.application.extraction_review import (
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
+from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+from web.htmx import HTMX_VARY_HEADERS, is_htmx_request, wants_partial_page
 from web.pdfjs import pdfjs_available
 from web.presenters.evaluation_corpus import (
     present_corpus_intake,
@@ -46,7 +46,6 @@ from web.presenters.evaluation_corpus import (
     present_corpus_review,
 )
 from web.routes.shell import build_shell_context
-from web.htmx import HTMX_VARY_HEADERS, is_htmx_request, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["evaluation-corpus"])
@@ -65,7 +64,7 @@ _COLLECTION_MARKERS = frozenset(
 
 
 def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
-    combined = f"{request_key}:{file_sha256.lower()}".encode("utf-8")
+    combined = f"{request_key}:{file_sha256.lower()}".encode()
     return hashlib.sha256(combined).hexdigest()
 
 
@@ -91,9 +90,7 @@ async def _read_upload_limited(upload: UploadFile, *, max_bytes: int) -> tuple[b
     if total == 0:
         raise UnsupportedMediaError("Only PDF documents are accepted.")
     if not magic_checked:
-        validate_pdf_magic_and_type(
-            head=b"".join(parts)[:8], content_type=upload.content_type
-        )
+        validate_pdf_magic_and_type(head=b"".join(parts)[:8], content_type=upload.content_type)
     return b"".join(parts), digest.hexdigest()
 
 
@@ -177,9 +174,7 @@ async def evaluation_corpus_upload(
     state: str = Form(""),
     covers_variants: str = Form(""),
     known_issues: str = Form(""),
-    context: RequestContext = Depends(
-        require_http_capability(Capability.EVALUATION_CORPUS_WRITE)
-    ),
+    context: RequestContext = Depends(require_http_capability(Capability.EVALUATION_CORPUS_WRITE)),
 ):
     settings = request.app.state.web_settings
     if not settings.extraction_jobs_enabled:
@@ -263,15 +258,13 @@ async def evaluation_corpus_upload(
     query = {"uploaded": str(succeeded)}
     if errors:
         query["upload_errors"] = str(errors)
-    return RedirectResponse(
-        f"/admin/evaluation-corpus?{urlencode(query)}", status_code=303
-    )
+    return RedirectResponse(f"/admin/evaluation-corpus?{urlencode(query)}", status_code=303)
 
 
 def _policy_overrides_from_form(form) -> dict[str, str]:
     reserved = _FORM_RESERVED | _COLLECTION_MARKERS
     overrides: dict[str, str] = {}
-    for key in form.keys():
+    for key in form:
         name = str(key)
         if name in reserved or name.startswith(_COLLECTION_PREFIXES):
             continue
@@ -331,9 +324,7 @@ def _corpus_review_page(
     collections=None,
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        )
+        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
         detail = service.corpus_detail(job_uuid)
         if detail is None:
             raise ResourceNotFoundError("Evaluation corpus job was not found.")
@@ -384,9 +375,7 @@ def evaluation_corpus_job_page(
     context: RequestContext = Depends(require_http_capability(Capability.TELEMETRY_READ)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        )
+        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
         detail = service.corpus_detail(job_uuid)
         review = service.get_corpus_review_for_job(job_uuid) if detail is not None else None
     if detail is None:
@@ -456,9 +445,7 @@ async def evaluation_corpus_expected_json(
     overrides = _policy_overrides_from_form(form)
     collections = _collection_overrides_from_form(form)
     with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        )
+        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
         detail = service.corpus_detail(job_uuid)
         if detail is None:
             raise ResourceNotFoundError("Evaluation corpus job was not found.")
@@ -479,9 +466,7 @@ async def evaluation_corpus_expected_json(
 async def evaluation_corpus_save(
     job_uuid: str,
     request: Request,
-    context: RequestContext = Depends(
-        require_http_capability(Capability.EVALUATION_CORPUS_WRITE)
-    ),
+    context: RequestContext = Depends(require_http_capability(Capability.EVALUATION_CORPUS_WRITE)),
 ):
     form = await request.form()
     overrides = _policy_overrides_from_form(form)
@@ -497,6 +482,4 @@ async def evaluation_corpus_save(
             replace=replace,
         )
         uow.commit()
-    return RedirectResponse(
-        f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1", status_code=303
-    )
+    return RedirectResponse(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1", status_code=303)

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Callable
 from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactStore
@@ -25,7 +26,6 @@ from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor, AuditService
 from core.database import AppUser, Job
 from core.platform.unit_of_work import UnitOfWork
-
 
 EXPIRING_POLICIES_JOB_TYPE = "database.expiring_policies"
 CUSTOMER_DIRECTORY_JOB_TYPE = "database.customer_directory"
@@ -129,9 +129,7 @@ class ReportJobService:
         report_format: str,
         idempotency_key: str,
     ) -> CreatedJob:
-        request = SearchResultsReportRequest(
-            search_term=search_term, report_format=report_format
-        )
+        request = SearchResultsReportRequest(search_term=search_term, report_format=report_format)
         key = idempotency_key.strip()
         if not key or len(key) > 128:
             raise ValueError("A valid idempotency key is required.")
@@ -293,10 +291,8 @@ class ReportJobExecutor:
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):
-                    try:
+                    with contextlib.suppress(Exception):
                         self.artifact_store.delete(storage_key)
-                    except Exception:
-                        pass
                     operations.complete_cancelled(claim)
                     uow.commit()
                     return True
@@ -326,10 +322,8 @@ class ReportJobExecutor:
             return True
         except Exception:
             if stored is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self.artifact_store.delete(storage_key)
-                except Exception:
-                    pass
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):

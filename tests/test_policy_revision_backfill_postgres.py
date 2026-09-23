@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from alembic import command
 from alembic.config import Config
 
+from alembic import command
+from core.application.policy_revision_backfill import PolicyRevisionBackfillService
 from core.database import (
     DocumentLink,
     Policy,
@@ -20,7 +21,6 @@ from core.database import (
     PolicyRevisionChange,
     PolicyTerm,
 )
-from core.application.policy_revision_backfill import PolicyRevisionBackfillService
 
 pytestmark = pytest.mark.postgres
 
@@ -66,7 +66,7 @@ def _seed_policy(session):
 
 def test_backfill_apply_and_rerun_on_postgres(pg_session):
     session = pg_session
-    policy = _seed_policy(session)
+    _seed_policy(session)
 
     first = PolicyRevisionBackfillService(session).run(apply=True)
 
@@ -92,7 +92,7 @@ def test_backfill_conflicting_state_aborts_and_rolls_back_on_postgres(pg_session
     leaves the transaction closed, and preserves every prior row."""
 
     session = pg_session
-    policy = _seed_policy(session)
+    _seed_policy(session)
 
     first = PolicyRevisionBackfillService(session).run(apply=True)
     assert first.status == "completed"

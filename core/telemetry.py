@@ -6,13 +6,15 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timedelta
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator
+from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func
 
 from core.logger import logger
+
 from .database import AppEvent
 
 SENSITIVE_KEYS = {
@@ -125,9 +127,12 @@ def redact_value(value: Any, key: str | None = None) -> Any:
         return VIN_RE.sub("[VIN]", text)
 
     # Mask obvious long identifier-like strings even if the key is not known.
-    if len(text) >= 12 and re.fullmatch(r"[A-Za-z0-9\-_/ ]+", text):
-        if sum(ch.isdigit() for ch in text) >= 4:
-            return _mask_text(text, keep_tail=4)
+    if (
+        len(text) >= 12
+        and re.fullmatch(r"[A-Za-z0-9\-_/ ]+", text)
+        and sum(ch.isdigit() for ch in text) >= 4
+    ):
+        return _mask_text(text, keep_tail=4)
 
     return text
 
@@ -327,7 +332,7 @@ class TelemetryService:
         self,
         metric_name: str,
         *,
-        value: int | float = 1,
+        value: float = 1,
         category: str | None = None,
         correlation_id: str | None = None,
         object_type: str | None = None,

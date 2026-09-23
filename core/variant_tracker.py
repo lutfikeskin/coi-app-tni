@@ -34,7 +34,7 @@ class VariantTracker:
             with open(VARIANT_DB_PATH, encoding="utf-8") as handle:
                 loaded = json.load(handle)
                 if not isinstance(loaded, dict):
-                    raise ValueError("variant db root must be an object")
+                    raise TypeError("variant db root must be an object")
                 loaded.setdefault("known_variants", {})
                 loaded.setdefault("candidates", [])
                 return loaded
@@ -46,7 +46,9 @@ class VariantTracker:
         try:
             with FileLock(self._lock_file, timeout=5):
                 directory = os.path.dirname(VARIANT_DB_PATH) or "."
-                fd, tmp_path = tempfile.mkstemp(prefix=".tmp_variant_", suffix=".json", dir=directory)
+                fd, tmp_path = tempfile.mkstemp(
+                    prefix=".tmp_variant_", suffix=".json", dir=directory
+                )
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8") as handle:
                         json.dump(self.db, handle, indent=2)
@@ -156,7 +158,11 @@ class VariantTracker:
         try:
             candidates = self.db.get("candidates", [])
             match = next(
-                (candidate for candidate in candidates if candidate.get("variant_key") == variant_key),
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.get("variant_key") == variant_key
+                ),
                 None,
             )
             if not match:

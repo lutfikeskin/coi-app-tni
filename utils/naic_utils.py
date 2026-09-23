@@ -12,7 +12,7 @@ NAIC_MAPPINGS = {
     "PROGRESSIVE PREFERRED INS CO": "37834",
     "PROGRESSIVE MAX INS CO": "24279",
     "PROGRESSIVE COUNTY MUTUAL INS CO": "29203",
-    "PROGRESSIVE HALCYON INS CO": "16322", 
+    "PROGRESSIVE HALCYON INS CO": "16322",
     "PROGRESSIVE GULF INS CO": "42412",
     "PROGRESSIVE NORTHWESTERN INS CO": "42919",
     "PROGRESSIVE CLASSIC INS CO": "42994",
@@ -40,12 +40,11 @@ NAIC_MAPPINGS = {
     "DRIVE NEW JERSEY INSURANCE CO": "12299",
     "PROGRESSIVE FREEDOM INS CO": "12302",
     "PROGRESSIVE GARDEN STATE INS CO": "12301",
-    
     "GEICO": "37923",
-    "GOVERNMENT EMPLOYEES INSURANCE COMPANY": "22063", # General GEICO NAIC just in case
+    "GOVERNMENT EMPLOYEES INSURANCE COMPANY": "22063",  # General GEICO NAIC just in case
     "GEICO GENERAL INSURANCE COMPANY": "35882",
     "GEICO INDEMNITY COMPANY": "22055",
-    "GEICO CASUALTY COMPANY": "41491"
+    "GEICO CASUALTY COMPANY": "41491",
 }
 
 
@@ -116,7 +115,7 @@ def normalize_policy_naic_fields(policy_data: dict, existing_policy=None) -> Non
     if existing_policy is not None and not insurer_keys.intersection(policy_data):
         return
 
-    explicit_naic = policy_data["naic_number"] if "naic_number" in policy_data else None
+    explicit_naic = policy_data.get("naic_number")
     policy_data["naic_number"] = resolve_naic_number(
         explicit_naic=explicit_naic,
         carrier_name=policy_data.get(

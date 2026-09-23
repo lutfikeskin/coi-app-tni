@@ -58,9 +58,7 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
                         "signal_id": f"{code.lower()}:{page_index}:{len(signals)}",
                         "expected_codes": [code],
                         "label": code,
-                        "matched_text": _compact_match_text(
-                            text, match.start(), match.end()
-                        ),
+                        "matched_text": _compact_match_text(text, match.start(), match.end()),
                         "page_index": page_index,
                         "confidence": "medium",
                         "requires_limit": bool(entry.get("requires_limit")),
@@ -86,9 +84,7 @@ def _row_satisfies_expected_code(row: dict, expected_code: str) -> bool:
     code = row.get("coverage_code")
     if code == expected_code:
         return True
-    if expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL":
-        return True
-    return False
+    return bool(expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL")
 
 
 def audit_coverage_signal_gaps(
@@ -124,9 +120,7 @@ def audit_coverage_signal_gaps(
                 }
             )
             continue
-        if signal.get("requires_limit") and not any(
-            _has_any_limit(row) for row in matching_rows
-        ):
+        if signal.get("requires_limit") and not any(_has_any_limit(row) for row in matching_rows):
             warnings.append(
                 {
                     "severity": "warning",

@@ -65,9 +65,7 @@ def db_session(engine):
     session.close()
 
 
-def _make_master_and_term(
-    session, *, tenant_id: int = TENANT, term_tenant_id: int | None = None
-):
+def _make_master_and_term(session, *, tenant_id: int = TENANT, term_tenant_id: int | None = None):
     master = PolicyMaster(
         tenant_id=tenant_id,
         carrier_name="Carrier",
@@ -123,9 +121,7 @@ def _add_children(session, policy):
         )
     )
     session.add(
-        AdditionalInterest(
-            policy_id=policy.id, name="Bank Interest", interest_type="Loss Payee"
-        )
+        AdditionalInterest(policy_id=policy.id, name="Bank Interest", interest_type="Loss Payee")
     )
     session.flush()
 
@@ -155,9 +151,7 @@ def _seed_operator(db_session):
 
     user = db_session.get(AppUser, _ACTOR.user_id)
     if user is None:
-        db_session.add(
-            AppUser(id=_ACTOR.user_id, email=_ACTOR.email, role="admin")
-        )
+        db_session.add(AppUser(id=_ACTOR.user_id, email=_ACTOR.email, role="admin"))
         db_session.flush()
 
 
@@ -181,7 +175,7 @@ def _seed_baseline_revision(session, master, term, policy, *, change_kind=None):
 
 def test_dry_run_reports_would_create_and_persists_nothing(db_session):
     master, term = _make_master_and_term(db_session)
-    policy = _make_policy(db_session, master, term)
+    _make_policy(db_session, master, term)
 
     report = PolicyRevisionBackfillService(db_session).run(apply=False)
 
@@ -342,7 +336,9 @@ def test_snapshot_hash_fidelity_against_independent_projection(db_session):
     revision = db_session.query(PolicyRevision).one()
     assert revision.content_hash == canonical_snapshot_hash(detached)
     assert canonical_snapshot_bytes(detached) == json.dumps(
-        revision.canonical_snapshot, sort_keys=True, separators=(",", ":"),
+        revision.canonical_snapshot,
+        sort_keys=True,
+        separators=(",", ":"),
         ensure_ascii=False,
     ).encode("utf-8")
 
@@ -375,9 +371,7 @@ def test_conflicting_existing_state_aborts_and_rolls_back_everything(db_session)
     assert existing[0].change_kind == "initial"
     # ...and the clean sibling term received nothing (all-or-nothing).
     assert (
-        db_session.query(PolicyRevision)
-        .filter(PolicyRevision.policy_term_id == term_b.id)
-        .count()
+        db_session.query(PolicyRevision).filter(PolicyRevision.policy_term_id == term_b.id).count()
         == 0
     )
 
@@ -485,9 +479,7 @@ def test_database_failure_mid_apply_rolls_back_all_terms(db_session):
         def __call__(self):
             calls["count"] += 1
             if calls["count"] == 2:
-                raise OperationalError(
-                    "SELECT 1", {}, Exception("simulated deadlock")
-                )
+                raise OperationalError("SELECT 1", {}, Exception("simulated deadlock"))
             return PolicyRevisionService(db_session)
 
     report = PolicyRevisionBackfillService(
@@ -577,9 +569,7 @@ def test_non_positive_or_mismatched_tenants_aborts_without_defaults(db_session):
 # ----------------------------------------------------------------------
 
 
-def test_snapshot_adapter_receives_explicit_collection_tuples(
-    db_session, monkeypatch
-):
+def test_snapshot_adapter_receives_explicit_collection_tuples(db_session, monkeypatch):
     master, term = _make_master_and_term(db_session)
     policy = _make_policy(db_session, master, term)
     _add_children(db_session, policy)
@@ -591,9 +581,7 @@ def test_snapshot_adapter_receives_explicit_collection_tuples(
         captured.update(kwargs)
         return real_adapter(*args, **kwargs)
 
-    monkeypatch.setattr(
-        backfill_module, "snapshot_from_policy_projection", spy
-    )
+    monkeypatch.setattr(backfill_module, "snapshot_from_policy_projection", spy)
 
     report = PolicyRevisionBackfillService(db_session).run(apply=False)
 
@@ -612,9 +600,7 @@ def test_load_failure_is_aggregate_safe_and_rolls_back(db_session, monkeypatch):
     _make_policy(db_session, master, term, number="MMM-10")
 
     def exploding_load(self):
-        raise RuntimeError(
-            "conn failed postgresql://ops:hunter2@db.internal/x POLICY-NUMBER-LEAK"
-        )
+        raise RuntimeError("conn failed postgresql://ops:hunter2@db.internal/x POLICY-NUMBER-LEAK")
 
     monkeypatch.setattr(PolicyRevisionBackfillService, "_load_policies", exploding_load)
 
@@ -781,8 +767,7 @@ def test_cli_parser_error_does_not_echo_secret_bearing_arguments(capsys):
     from scripts.backfill_policy_revisions import EXIT_ENVIRONMENT, main
 
     leaked = (
-        "postgresql+psycopg2://cli-ops-user:hunter2-cli-secret@"
-        "db.internal.example/prod-leak-db"
+        "postgresql+psycopg2://cli-ops-user:hunter2-cli-secret@db.internal.example/prod-leak-db"
     )
 
     exit_code = main([leaked, "--not-a-real-flag"])
