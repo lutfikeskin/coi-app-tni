@@ -14,15 +14,17 @@ from core.gmail_service import (
     GmailDraftError,
     GmailOAuthConfig,
     build_authorization_url,
-    build_gmail_service,
     build_gmail_draft_compose_url,
+    build_gmail_service,
     clear_gmail_draft_session_state,
     consume_oauth_state,
     create_draft_body,
     create_gmail_draft,
     create_oauth_state,
     ensure_gmail_credentials,
+    exchange_code_for_credentials,
     extract_draft_message_id,
+    verify_google_identity,
 )
 
 
@@ -122,6 +124,103 @@ def test_build_authorization_url_force_consent(monkeypatch):
     assert captured["authorization_kwargs"]["prompt"] == "consent"
     assert captured["authorization_kwargs"]["access_type"] == "offline"
     assert "https://www.googleapis.com/auth/gmail.compose" in GMAIL_CONNECT_SCOPES
+
+
+def _scope_changed_flow_factory(monkeypatch, granted_scopes):
+    """Fake Flow whose fetch_token raises oauthlib's scope-changed Warning."""
+    from types import SimpleNamespace
+
+    from google_auth_oauthlib.flow import Flow
+
+    class DummyFlow:
+        def __init__(self, scopes):
+            self.redirect_uri = None
+            self.oauth2session = SimpleNamespace(scope=list(scopes), token=None)
+
+        def fetch_token(self, code):
+            warning = Warning("Scope has changed")
+            warning.token = {"access_token": "access-1", "refresh_token": "refresh-1"}
+            warning.new_scope = list(granted_scopes)
+            raise warning
+
+        @property
+        def credentials(self):
+            token = self.oauth2session.token
+            assert token is not None, "fetch_token must succeed before credentials"
+            return SimpleNamespace(
+                token=token["access_token"],
+                refresh_token=token["refresh_token"],
+                token_uri="https://oauth2.googleapis.com/token",
+                client_id="client-id",
+                client_secret="client-secret",
+                scopes=self.oauth2session.scope,
+                id_token=None,
+            )
+
+    def fake_from_client_config(config, scopes, **kwargs):
+        return DummyFlow(scopes)
+
+    monkeypatch.setattr(Flow, "from_client_config", fake_from_client_config)
+
+
+def test_exchange_code_accepts_google_scope_aliases(monkeypatch):
+    # Google returns the short aliases alongside the full userinfo URLs.
+    _scope_changed_flow_factory(
+        monkeypatch,
+        ["email", "profile", "openid", *GMAIL_CONNECT_SCOPES],
+    )
+
+    info = exchange_code_for_credentials(
+        config=GmailOAuthConfig(
+            client_id="client-id",
+            client_secret="client-secret",
+            redirect_uri="https://app.example/gmail/callback",
+        ),
+        code="code-1",
+        state="state-1",
+        scopes=GMAIL_CONNECT_SCOPES,
+    )
+
+    assert info["token"] == "access-1"
+    assert info["refresh_token"] == "refresh-1"
+    assert "https://www.googleapis.com/auth/gmail.compose" in info["scopes"]
+
+
+def test_verify_google_identity_tolerates_clock_skew(monkeypatch):
+    # A host clock a second behind Google makes a fresh id_token "used too
+    # early" unless verification allows some skew.
+    from google.oauth2 import id_token
+
+    captured = {}
+
+    def fake_verify(token, request, audience, **kwargs):
+        captured.update(kwargs)
+        return {"email": "Operator@Example.com", "sub": "sub-1", "iss": "accounts.google.com"}
+
+    monkeypatch.setattr(id_token, "verify_oauth2_token", fake_verify)
+
+    identity = verify_google_identity({"id_token": "jwt"}, client_id="client-id")
+
+    assert captured["clock_skew_in_seconds"] >= 1
+    assert identity["email"] == "operator@example.com"
+    assert identity["sub"] == "sub-1"
+
+
+def test_exchange_code_rejects_missing_requested_scope(monkeypatch):
+    # The user unticked Gmail on Google's consent screen.
+    _scope_changed_flow_factory(monkeypatch, ["email", "profile", "openid", *GOOGLE_LOGIN_SCOPES])
+
+    with pytest.raises(GmailDraftError, match="did not grant every permission"):
+        exchange_code_for_credentials(
+            config=GmailOAuthConfig(
+                client_id="client-id",
+                client_secret="client-secret",
+                redirect_uri="https://app.example/gmail/callback",
+            ),
+            code="code-1",
+            state="state-1",
+            scopes=GMAIL_CONNECT_SCOPES,
+        )
 
 
 def test_oauth_state_replay_is_rejected(mock_db_session):
@@ -321,7 +420,7 @@ def test_create_draft_body_allows_blank_recipient():
     message = BytesParser(policy=policy.default).parsebytes(message_bytes)
 
     assert str(message["To"] or "") == ""
-    assert list(message.iter_attachments())[0].get_filename() == "COI.pdf"
+    assert next(iter(message.iter_attachments())).get_filename() == "COI.pdf"
 
 
 def test_build_gmail_service_uses_authorized_http(monkeypatch):
@@ -366,7 +465,9 @@ def test_create_gmail_draft_marks_transient_create_ambiguous_without_retry(monke
         "build_gmail_service",
         lambda credentials: builds.append(credentials) or service,
     )
-    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials)
+    monkeypatch.setattr(
+        gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials
+    )
     with pytest.raises(GmailDraftAmbiguousError):
         create_gmail_draft(
             credentials_info={"token": "token"},
@@ -472,9 +573,7 @@ def test_create_gmail_draft_non_retryable_http_error(monkeypatch):
     service = MagicMock()
     drafts = service.users.return_value.drafts.return_value
     drafts.list.return_value.execute.return_value = {"drafts": []}
-    drafts.create.return_value.execute.side_effect = (
-        HttpError(_Response(), b"forbidden")
-    )
+    drafts.create.return_value.execute.side_effect = HttpError(_Response(), b"forbidden")
     builds = []
 
     monkeypatch.setattr(
@@ -482,7 +581,9 @@ def test_create_gmail_draft_non_retryable_http_error(monkeypatch):
         "build_gmail_service",
         lambda credentials: builds.append(credentials) or service,
     )
-    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials)
+    monkeypatch.setattr(
+        gmail_service_module, "ensure_gmail_credentials", lambda credentials: credentials
+    )
     with pytest.raises(GmailDraftError, match="draft creation failed"):
         create_gmail_draft(
             credentials_info={"token": "token"},

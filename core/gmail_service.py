@@ -4,11 +4,12 @@ import base64
 import errno
 import socket
 import ssl
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email import policy as email_policy
 from email.message import EmailMessage
-from typing import Any, MutableMapping
+from typing import Any
 from urllib.parse import quote
 
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ GOOGLE_IDENTITY_SCOPES = (
 GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 GOOGLE_LOGIN_SCOPES = GOOGLE_IDENTITY_SCOPES
 GMAIL_CONNECT_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
+GOOGLE_ID_TOKEN_CLOCK_SKEW_SECONDS = 60
 GMAIL_OAUTH_PURPOSE = "gmail_compose"
 GOOGLE_LOGIN_PURPOSE = "google_login"
 
@@ -62,10 +64,7 @@ def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
         raise GmailDraftError("Gmail account email is missing.")
     encoded_email = quote(safe_email, safe="@")
     encoded_id = quote(safe_id, safe="")
-    return (
-        "https://mail.google.com/mail/"
-        f"?authuser={encoded_email}#inbox?compose={encoded_id}"
-    )
+    return f"https://mail.google.com/mail/?authuser={encoded_email}#inbox?compose={encoded_id}"
 
 
 def invalidate_gmail_service_cache(session_state: MutableMapping[str, Any]) -> None:
@@ -206,10 +205,10 @@ def build_authorization_url(
         state=state,
     )
     flow.redirect_uri = config.redirect_uri
-    authorization_kwargs = dict(
-        access_type="offline",
-        include_granted_scopes="true",
-    )
+    authorization_kwargs = {
+        "access_type": "offline",
+        "include_granted_scopes": "true",
+    }
     if force_consent:
         authorization_kwargs["prompt"] = "consent"
     authorization_url, generated_state = flow.authorization_url(**authorization_kwargs)
@@ -234,7 +233,22 @@ def exchange_code_for_credentials(
         autogenerate_code_verifier=False,
     )
     flow.redirect_uri = config.redirect_uri
-    flow.fetch_token(code=code)
+    try:
+        flow.fetch_token(code=code)
+    except Warning as exc:
+        # oauthlib raises a bare Warning when the granted scope list differs
+        # from the requested one. Google echoes `openid email profile` back as
+        # both the short aliases and the full userinfo URLs, so the lists never
+        # match even when every requested scope was granted. Keep the token in
+        # that case; anything actually missing still fails.
+        token = getattr(exc, "token", None)
+        granted = set(getattr(exc, "new_scope", None) or [])
+        requested = set(flow.oauth2session.scope or [])
+        if token is None or not requested.issubset(granted):
+            raise GmailDraftError(
+                "Google did not grant every permission needed for Gmail drafts."
+            ) from exc
+        flow.oauth2session.token = token
     return credentials_to_dict(flow.credentials)
 
 
@@ -246,10 +260,14 @@ def verify_google_identity(credentials_info: dict[str, Any], *, client_id: str) 
     if not raw_id_token:
         raise GmailDraftError("Google login did not return an identity token.")
 
+    # google-auth allows no clock skew by default, so a host clock a second
+    # behind Google rejects a fresh token as "used too early". Match the
+    # leeway the OIDC login path already grants.
     claims = id_token.verify_oauth2_token(
         raw_id_token,
         requests.Request(),
         client_id,
+        clock_skew_in_seconds=GOOGLE_ID_TOKEN_CLOCK_SKEW_SECONDS,
     )
     email = str(claims.get("email") or "").strip().lower()
     if not email:

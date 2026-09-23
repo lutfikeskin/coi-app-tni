@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.audit import AuditActor
+from core.logger import logger
 from web.presenters.gmail import load_gmail_status
 from web.security.authorization import require_http_capability
 
@@ -136,7 +137,9 @@ async def gmail_callback(
             f"{safe_gmail_return(result.redirect_after)}?gmail=connected",
             status_code=303,
         )
-    except Exception:
+    except Exception as exc:
+        # Class name only: provider errors can carry tokens or identity values.
+        logger.warning(f"Gmail callback failed: {type(exc).__name__}")
         with runtime.unit_of_work() as uow:
             runtime.auth_workflow(uow.session).record_auth_event(
                 "gmail.connect",
