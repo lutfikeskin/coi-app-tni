@@ -153,7 +153,7 @@ python scripts/check_operational_dependencies.py  # read-only PG/Redis/bucket; -
 
 Markers are defined in `pytest.ini`. `e2e`/`e2e_slow` need Playwright and a live server.
 
-`CLAUDE.md` contains only `@AGENTS.md` so Claude Code loads this file; do not add content there. Claude Code runs Ruff fix + format on edited `.py` files through `.claude/hooks/ruff_hook.py`.
+`CLAUDE.md` contains only `@AGENTS.md` so Claude Code loads this file; do not add content there.
 
 ---
 
