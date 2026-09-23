@@ -1,0 +1,46 @@
+# Ruff lint + format configuration for the whole repo.
+# The project has no pyproject.toml; this file is the single source of truth.
+
+target-version = "py312"
+line-length = 100
+src = ["."]
+
+# Directories that are vendored copies, scratch workspaces, or runtime output.
+# (.gitignore already covers these; exclude keeps enforcement if gitignore
+# handling is bypassed, e.g. --no-respect-gitignore or non-git checkouts.)
+extend-exclude = [
+    ".migration_work",
+    "artifacts",
+    "backups",
+    "data",
+    "logs",
+    "output",
+    "work",
+]
+
+[lint]
+# Ruff 0.16's curated default select is in force; we only subtract rules that
+# conflict with deliberate project design.
+ignore = [
+    # Broad excepts are intentional job-isolation boundaries in workers/jobs.
+    "BLE001",
+    # Naive datetimes are deliberate: SQLite storage with local-time semantics.
+    "DTZ",
+]
+
+[lint.per-file-ignores]
+# Tests use pytest asserts and fixture credentials on purpose.
+"tests/**" = ["S101", "S105", "S106"]
+
+[lint.flake8-bugbear]
+# FastAPI dependency injection runs calls in argument defaults by design.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Header",
+    "fastapi.Form",
+    "fastapi.File",
+    "web.security.authorization.require_http_capability",
+]

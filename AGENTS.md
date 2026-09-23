@@ -355,6 +355,30 @@ The active SQL is a design baseline, not a direct migration script. Reconcile it
 
 ---
 
+## Linting and Formatting
+
+Ruff is the only Python linter and formatter. Its configuration is
+`ruff.toml` at the repo root. The project has no `pyproject.toml`; do not
+add one for tooling. Do not use Black, isort, flake8, or pylint
+(`.pylintrc` is legacy).
+
+```powershell
+.\.venv\Scripts\python.exe -m ruff check .            # lint
+.\.venv\Scripts\python.exe -m ruff check --fix .      # lint + safe autofixes
+.\.venv\Scripts\python.exe -m ruff format .           # format
+.\.venv\Scripts\python.exe -m ruff format --check .   # format check
+.\.venv\Scripts\python.exe -m pre_commit install      # once per clone
+```
+
+- `pre-commit` runs `ruff check --fix` and `ruff format` on staged files.
+- CI runs `ruff check` and `ruff format --check` on the `.py` files a PR
+  changes.
+- Most existing code predates Ruff. Fix issues in files you touch; do not
+  mass-fix untouched code in unrelated changes.
+- Never use a bare `# noqa`; always name the rule code.
+
+---
+
 ## Testing / Verification
 
 Use the repository’s existing testing conventions.
