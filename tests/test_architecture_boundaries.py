@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -30,8 +29,7 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
             elif isinstance(node, ast.ImportFrom):
                 if node.module == "google.genai" or (
-                    node.module == "google"
-                    and any(alias.name == "genai" for alias in node.names)
+                    node.module == "google" and any(alias.name == "genai" for alias in node.names)
                 ):
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
 
@@ -96,8 +94,14 @@ def test_requirements_do_not_include_streamlit():
     offenders = [
         line.strip()
         for line in requirements.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-        and line.split(">", 1)[0].split("=", 1)[0].split("<", 1)[0].strip().lower().startswith("streamlit")
+        if line.strip()
+        and not line.lstrip().startswith("#")
+        and line.split(">", 1)[0]
+        .split("=", 1)[0]
+        .split("<", 1)[0]
+        .strip()
+        .lower()
+        .startswith("streamlit")
     ]
     assert offenders == []
 
@@ -137,7 +141,9 @@ def test_web_routes_and_presenters_do_not_import_identity_or_provider_adapters()
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name in forbidden_modules:
-                        offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}")
+                        offenders.append(
+                            f"{path.relative_to(ROOT)}:{node.lineno}: import {alias.name}"
+                        )
             elif isinstance(node, ast.ImportFrom):
                 module = node.module or ""
                 if module in forbidden_modules:

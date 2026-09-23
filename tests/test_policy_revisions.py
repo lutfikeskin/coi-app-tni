@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType, SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
-from types import MappingProxyType, SimpleNamespace
 
 from core.application.dto.policy_revisions import PolicyRevisionDetail
 from core.application.errors import (
@@ -22,13 +23,12 @@ from core.audit import AuditActor
 from core.canonical_policy import (
     SNAPSHOT_VERSION,
     canonical_snapshot_hash,
-    snapshot_from_draft,
     draft_from_normalized_payload,
+    snapshot_from_draft,
 )
 from core.database import Base, PolicyMaster, PolicyRevision, PolicyTerm, get_session
 from core.platform import AppRuntime, RuntimeSettings
 from core.platform.unit_of_work import UnitOfWork
-
 
 VALID_VIN = "1HGCM82633A004352"
 
@@ -242,9 +242,7 @@ def test_cross_term_explicit_predecessor_rejected(db_session):
     )
     db_session.add(other_master)
     db_session.flush()
-    term_b = PolicyTerm(
-        tenant_id=7, policy_master_id=other_master.id, term_sequence=1
-    )
+    term_b = PolicyTerm(tenant_id=7, policy_master_id=other_master.id, term_sequence=1)
     db_session.add(term_b)
     db_session.flush()
 
@@ -268,11 +266,7 @@ def test_cross_term_explicit_predecessor_rejected(db_session):
 
 
 def _revision_count_for(db_session, term_id: int) -> int:
-    return int(
-        db_session.query(PolicyRevision)
-        .filter_by(policy_term_id=term_id)
-        .count()
-    )
+    return int(db_session.query(PolicyRevision).filter_by(policy_term_id=term_id).count())
 
 
 def test_unknown_or_cross_tenant_term_treated_as_absent(db_session):
@@ -297,9 +291,7 @@ def test_snapshot_tenant_mismatch_rejected(db_session):
         _service(db_session).create_revision(
             tenant_id=7,
             policy_term_id=term.id,
-            snapshot=snapshot_from_draft(
-                draft_from_normalized_payload(other_tenant)
-            ),
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(other_tenant)),
             change_kind="initial",
         )
 
@@ -375,9 +367,7 @@ def test_provenance_only_change_remains_noop(db_session):
         service.create_revision(
             tenant_id=7,
             policy_term_id=term.id,
-            snapshot=snapshot_from_draft(
-                draft_from_normalized_payload(provenance_only)
-            ),
+            snapshot=snapshot_from_draft(draft_from_normalized_payload(provenance_only)),
             change_kind="manual_edit",
         )
     assert _revision_count(db_session) == 1
@@ -425,11 +415,7 @@ def test_hash_collision_on_latest_is_conflict_not_equality(db_session):
     candidate = _snapshot(policy=_policy_facts(insured_name="Different Content"))
     candidate_hash = canonical_snapshot_hash(candidate)
     # Fabricate the collision on the stored latest row.
-    latest = (
-        db_session.query(PolicyRevision)
-        .filter_by(policy_term_id=term.id)
-        .one()
-    )
+    latest = db_session.query(PolicyRevision).filter_by(policy_term_id=term.id).one()
     latest.content_hash = candidate_hash
     db_session.flush()
     count_before = _revision_count(db_session)
@@ -453,18 +439,10 @@ def test_get_revision_is_tenant_scoped(db_session):
         change_kind="initial",
     )
 
-    assert _service(db_session).get_revision(
-        tenant_id=7, revision_id=detail.id
-    ) is not None
+    assert _service(db_session).get_revision(tenant_id=7, revision_id=detail.id) is not None
     # Another tenant cannot distinguish this revision from a missing one.
-    assert (
-        _service(db_session).get_revision(tenant_id=8, revision_id=detail.id)
-        is None
-    )
-    assert (
-        _service(db_session).get_revision(tenant_id=7, revision_id=999999)
-        is None
-    )
+    assert _service(db_session).get_revision(tenant_id=8, revision_id=detail.id) is None
+    assert _service(db_session).get_revision(tenant_id=7, revision_id=999999) is None
 
 
 def test_list_revisions_is_tenant_scoped(db_session):
@@ -481,9 +459,7 @@ def test_list_revisions_is_tenant_scoped(db_session):
     service.create_revision(
         tenant_id=8,
         policy_term_id=_other_term_id(db_session, tenant_id=8),
-        snapshot=snapshot_from_draft(
-            draft_from_normalized_payload(other_tenant_payload)
-        ),
+        snapshot=snapshot_from_draft(draft_from_normalized_payload(other_tenant_payload)),
         change_kind="initial",
     )
 
@@ -517,9 +493,7 @@ def test_caller_commit_persists_flushed_revision(tmp_path):
         )
         uow.session.add(master)
         uow.session.flush()
-        term = PolicyTerm(
-            tenant_id=7, policy_master_id=master.id, term_sequence=1
-        )
+        term = PolicyTerm(tenant_id=7, policy_master_id=master.id, term_sequence=1)
         uow.session.add(term)
         uow.session.flush()
         runtime.policy_revisions(uow.session, actor=_DEFAULT_ACTOR).create_revision(
@@ -598,9 +572,7 @@ def test_no_trusted_actor_records_null_actor(db_session):
     detail = PolicyRevisionService(db_session).create_revision(
         tenant_id=7,
         policy_term_id=term.id,
-        snapshot=snapshot_from_draft(
-            draft_from_normalized_payload(anonymous_payload)
-        ),
+        snapshot=snapshot_from_draft(draft_from_normalized_payload(anonymous_payload)),
         change_kind="backfill",
     )
 
@@ -628,9 +600,7 @@ def test_only_revision_number_constraint_maps_to_conflict():
     )
     assert _is_revision_number_conflict(pg_conflict) is True
 
-    pg_fk = _fake_integrity_error(
-        "foreign key", "fk_policy_revisions_actor_user"
-    )
+    pg_fk = _fake_integrity_error("foreign key", "fk_policy_revisions_actor_user")
     assert _is_revision_number_conflict(pg_fk) is False
 
     sqlite_conflict = _fake_integrity_error(
@@ -641,9 +611,7 @@ def test_only_revision_number_constraint_maps_to_conflict():
     )
     assert _is_revision_number_conflict(sqlite_conflict) is True
 
-    sqlite_fk = _fake_integrity_error(
-        "FOREIGN KEY constraint failed", None
-    )
+    sqlite_fk = _fake_integrity_error("FOREIGN KEY constraint failed", None)
     assert _is_revision_number_conflict(sqlite_fk) is False
 
 
@@ -666,9 +634,7 @@ def test_non_number_integrity_failure_is_not_masked_as_conflict(fk_engine):
             ).create_revision(
                 tenant_id=7,
                 policy_term_id=term.id,
-                snapshot=snapshot_from_draft(
-                    draft_from_normalized_payload(anonymous_payload)
-                ),
+                snapshot=snapshot_from_draft(draft_from_normalized_payload(anonymous_payload)),
                 change_kind="initial",
             )
         # ConflictError does not derive from IntegrityError, so surfacing
@@ -688,11 +654,7 @@ def test_schema_version_mismatch_prevents_noop(db_session):
         change_kind="initial",
     )
     # Same content bytes under a different stored schema version label.
-    latest = (
-        db_session.query(PolicyRevision)
-        .filter_by(policy_term_id=term.id)
-        .one()
-    )
+    latest = db_session.query(PolicyRevision).filter_by(policy_term_id=term.id).one()
     latest.snapshot_schema_version = "legacy-snapshot/v0"
     db_session.flush()
 
@@ -729,11 +691,7 @@ def test_read_snapshot_is_deeply_immutable_and_detached(db_session):
     assert isinstance(snapshot["vehicles"], tuple)
 
     # Mutating the returned value cannot leak into the persistent row.
-    stored = (
-        db_session.query(PolicyRevision)
-        .filter_by(policy_term_id=term.id)
-        .one()
-    )
+    stored = db_session.query(PolicyRevision).filter_by(policy_term_id=term.id).one()
     stored_vin = stored.canonical_snapshot["vehicles"][0]["vin"]
     assert stored_vin == VALID_VIN
 
@@ -753,9 +711,7 @@ def test_caller_rollback_discards_flushed_revision():
             )
             uow.session.add(master)
             uow.session.flush()
-            term = PolicyTerm(
-                tenant_id=7, policy_master_id=master.id, term_sequence=1
-            )
+            term = PolicyTerm(tenant_id=7, policy_master_id=master.id, term_sequence=1)
             uow.session.add(term)
             uow.session.flush()
             runtime.policy_revisions(uow.session, actor=_DEFAULT_ACTOR).create_revision(
@@ -872,9 +828,7 @@ def test_collection_change_is_atomic_path_without_index_diffing(db_session):
     )
     # Reordering an equal collection must not report a change at all.
     reordered = snapshot_from_draft(
-        draft_from_normalized_payload(
-            dict(_payload(), vehicles=list(reversed(base_vehicles)))
-        )
+        draft_from_normalized_payload(dict(_payload(), vehicles=list(reversed(base_vehicles))))
     )
     with pytest.raises(CanonicalNoOpError):
         service.create_revision(
@@ -1050,15 +1004,11 @@ def test_cross_tenant_document_and_run_treated_as_absent(db_session):
     )
     db_session.add(other_master)
     db_session.flush()
-    other_term = PolicyTerm(
-        tenant_id=8, policy_master_id=other_master.id, term_sequence=1
-    )
+    other_term = PolicyTerm(tenant_id=8, policy_master_id=other_master.id, term_sequence=1)
     db_session.add(other_term)
     db_session.flush()
     foreign_document = _make_document(db_session, other_term, tenant_id=8)
-    foreign_run = _make_run(
-        db_session, foreign_document, tenant_id=8, correlation_id="run-8"
-    )
+    foreign_run = _make_run(db_session, foreign_document, tenant_id=8, correlation_id="run-8")
 
     payload = dict(
         _payload(),
@@ -1089,9 +1039,7 @@ def test_document_of_wrong_term_rejected(db_session):
     )
     db_session.add(other_master)
     db_session.flush()
-    term_b = PolicyTerm(
-        tenant_id=7, policy_master_id=other_master.id, term_sequence=1
-    )
+    term_b = PolicyTerm(tenant_id=7, policy_master_id=other_master.id, term_sequence=1)
     db_session.add(term_b)
     db_session.flush()
     # Same tenant, different term.
@@ -1332,9 +1280,7 @@ def test_caller_rollback_discards_revision_change_and_link_together():
             )
             uow.session.add(master)
             uow.session.flush()
-            term = PolicyTerm(
-                tenant_id=7, policy_master_id=master.id, term_sequence=1
-            )
+            term = PolicyTerm(tenant_id=7, policy_master_id=master.id, term_sequence=1)
             uow.session.add(term)
             uow.session.flush()
             document = Document(
@@ -1349,14 +1295,10 @@ def test_caller_rollback_discards_revision_change_and_link_together():
                 _payload(),
                 source=dict(_payload()["source"], document_id=document.id),
             )
-            runtime.policy_revisions(
-                uow.session, actor=_DEFAULT_ACTOR
-            ).create_revision(
+            runtime.policy_revisions(uow.session, actor=_DEFAULT_ACTOR).create_revision(
                 tenant_id=7,
                 policy_term_id=term.id,
-                snapshot=snapshot_from_draft(
-                    draft_from_normalized_payload(payload)
-                ),
+                snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),
                 change_kind="initial",
             )
             uow.rollback()

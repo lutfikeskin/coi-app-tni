@@ -69,9 +69,11 @@ def test_hx_post_triggers_opt_into_error_swap():
     offenders: list[str] = []
     for path in _iter_templates():
         for tag in re.findall(r"<[^>]*hx-post=\"[^\"]+\"[^>]*>", path.read_text(encoding="utf-8")):
-            if 'hx-status:409=' not in tag or 'hx-status:422=' not in tag:
+            if "hx-status:409=" not in tag or "hx-status:422=" not in tag:
                 offenders.append(f"{path.relative_to(REPO)}: {tag[:120]}")
-    assert not offenders, "hx-post without explicit validation status swaps:\n" + "\n".join(offenders[:30])
+    assert not offenders, "hx-post without explicit validation status swaps:\n" + "\n".join(
+        offenders[:30]
+    )
 
 
 def test_no_inline_handlers_or_styles():
@@ -124,9 +126,7 @@ def _media_1100_bodies(css: str) -> list[str]:
 
 def test_no_loss_cancellation_date_is_submittable():
     """Disabled inputs are omitted from HTMX serialize; lock with readonly."""
-    html = (TEMPLATES / "fragments" / "create_no_loss_form.html").read_text(
-        encoding="utf-8"
-    )
+    html = (TEMPLATES / "fragments" / "create_no_loss_form.html").read_text(encoding="utf-8")
     match = re.search(r"<input[^>]*id=\"no-loss-cancellation-date\"[^>]*>", html)
     assert match is not None
     tag = match.group(0)
@@ -150,7 +150,5 @@ def test_page_metric_grid_1100_lives_in_pages_css_not_frozen_shell():
     shell_blocks = _media_1100_bodies(shell)
     pages_blocks = _media_1100_bodies(pages)
     assert not any(".metric-grid" in block for block in shell_blocks)
-    assert any(
-        ".metric-grid" in block and "repeat(3" in block for block in pages_blocks
-    )
+    assert any(".metric-grid" in block and "repeat(3" in block for block in pages_blocks)
     assert any(".expiration-columns" in block for block in pages_blocks)

@@ -23,9 +23,10 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Mapping
+from typing import Literal
 from uuid import uuid4
 
 if __package__ in {None, ""}:
@@ -52,14 +53,10 @@ def _result(name: str, status: _Status, detail: str) -> CheckResult:
 
 def _is_postgres_url(value: str) -> bool:
     lowered = value.strip().lower()
-    return lowered.startswith("postgresql://") or lowered.startswith(
-        ("postgresql+", "postgres+")
-    )
+    return lowered.startswith("postgresql://") or lowered.startswith(("postgresql+", "postgres+"))
 
 
-def _configuration_result(
-    env: Mapping[str, str], *, allow_non_production: bool
-) -> CheckResult:
+def _configuration_result(env: Mapping[str, str], *, allow_non_production: bool) -> CheckResult:
     missing: list[str] = []
     invalid: list[str] = []
     from core.platform.production import application_environment
@@ -89,7 +86,9 @@ def _configuration_result(
 
     if app_env == "production" and not _production_policy_accepts(env):
         return _result("configuration", "FAIL", "production policy rejected configuration")
-    detail = "production settings present" if app_env == "production" else "rehearsal settings present"
+    detail = (
+        "production settings present" if app_env == "production" else "rehearsal settings present"
+    )
     return _result("configuration", "PASS", detail)
 
 
@@ -98,6 +97,7 @@ def _production_policy_accepts(env: Mapping[str, str]) -> bool:
 
     try:
         from core.platform.production import validate_production_environment
+
         validate_production_environment(env)
     except Exception:
         # Do not expose validator details: they may include deployment values.
@@ -161,8 +161,7 @@ def _s3_client(env: Mapping[str, str], timeout: float):
     from botocore.config import Config
 
     kwargs: dict[str, object] = {
-        "region_name": (env.get("WEB_S3_REGION") or "us-east-1").strip()
-        or "us-east-1",
+        "region_name": (env.get("WEB_S3_REGION") or "us-east-1").strip() or "us-east-1",
         "config": Config(
             connect_timeout=timeout,
             read_timeout=timeout,
@@ -253,6 +252,7 @@ def _configure_celery_timeouts(timeout: float) -> None:
     """Bound broker publish and result-backend operations for this process."""
 
     from worker.celery_app import celery_app
+
     transport_options = dict(celery_app.conf.get("broker_transport_options") or {})
     transport_options.update(
         {
@@ -261,12 +261,8 @@ def _configure_celery_timeouts(timeout: float) -> None:
             "retry_policy": {"timeout": timeout, "max_retries": 0},
         }
     )
-    result_options = dict(
-        celery_app.conf.get("result_backend_transport_options") or {}
-    )
-    result_options.update(
-        {"socket_connect_timeout": timeout, "socket_timeout": timeout}
-    )
+    result_options = dict(celery_app.conf.get("result_backend_transport_options") or {})
+    result_options.update({"socket_connect_timeout": timeout, "socket_timeout": timeout})
     celery_app.conf.update(
         broker_connection_timeout=timeout,
         broker_connection_max_retries=0,
@@ -305,9 +301,7 @@ def _skip(name: str, detail: str) -> CheckResult:
 def run_checks(
     env: Mapping[str, str], *, exercise: bool, allow_non_production: bool, timeout: float
 ) -> list[CheckResult]:
-    configuration = _configuration_result(
-        env, allow_non_production=allow_non_production
-    )
+    configuration = _configuration_result(env, allow_non_production=allow_non_production)
     results = [configuration]
     if configuration.status != "PASS":
         results.extend(

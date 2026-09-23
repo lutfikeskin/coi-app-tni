@@ -15,10 +15,14 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from core.database import ApiUsage, AppEvent, AppUser, AuditEvent
 from core.audit import sanitize_audit_metadata
+from core.database import ApiUsage, AppEvent, AppUser, AuditEvent
 from core.db_import import MergeResult, merge_database_from_file, validate_sqlite_db
-from modules.coi.holders import HolderMergeResult, export_coi_holders_bytes, merge_coi_holders_from_bytes
+from modules.coi.holders import (
+    HolderMergeResult,
+    export_coi_holders_bytes,
+    merge_coi_holders_from_bytes,
+)
 
 BACKUP_FORMAT_VERSION = 2
 DEFAULT_DB_PATH = Path("insurance_data.db")
@@ -122,7 +126,9 @@ def export_telemetry_payload(session: Session) -> dict[str, Any]:
         "exported_at": datetime.utcnow().isoformat(),
         "api_usage": [_row_dict(row, API_USAGE_FIELDS) for row in session.query(ApiUsage).all()],
         "app_events": [_row_dict(row, APP_EVENT_FIELDS) for row in session.query(AppEvent).all()],
-        "audit_events": [_row_dict(row, AUDIT_EVENT_FIELDS) for row in session.query(AuditEvent).all()],
+        "audit_events": [
+            _row_dict(row, AUDIT_EVENT_FIELDS) for row in session.query(AuditEvent).all()
+        ],
     }
 
 
@@ -145,7 +151,9 @@ def build_backup_bundle(session: Session, db_path: str | Path = DEFAULT_DB_PATH)
         zf.writestr("manifest.json", json.dumps(manifest, indent=2))
         zf.writestr("insurance_data.db", _sanitized_database_bytes(db_path))
         zf.writestr("coi_holders.json", export_coi_holders_bytes(session=session))
-        zf.writestr("telemetry.json", json.dumps(telemetry_payload, default=_json_default, indent=2))
+        zf.writestr(
+            "telemetry.json", json.dumps(telemetry_payload, default=_json_default, indent=2)
+        )
     return buffer.getvalue()
 
 
@@ -209,9 +217,7 @@ def merge_telemetry_payload(session: Session, payload: dict[str, Any]) -> Teleme
     event_signatures = _existing_signatures(session, AppEvent, APP_EVENT_FIELDS)
     audit_uuids = {value for (value,) in session.query(AuditEvent.event_uuid).all()}
     users_by_email = {
-        user.email.strip().lower(): user.id
-        for user in session.query(AppUser).all()
-        if user.email
+        user.email.strip().lower(): user.id for user in session.query(AppUser).all() if user.email
     }
 
     for idx, raw in enumerate(payload.get("api_usage") or []):
@@ -267,7 +273,9 @@ def merge_telemetry_payload(session: Session, payload: dict[str, Any]) -> Teleme
     return result
 
 
-def import_backup_bundle(target_engine, telemetry_session: Session, data: bytes) -> BackupImportResult:
+def import_backup_bundle(
+    target_engine, telemetry_session: Session, data: bytes
+) -> BackupImportResult:
     """Import unified zip backup into live app data stores."""
     try:
         zf = zipfile.ZipFile(BytesIO(data))
@@ -290,7 +298,9 @@ def import_backup_bundle(target_engine, telemetry_session: Session, data: bytes)
             validate_sqlite_db(db_temp)
             database_result = merge_database_from_file(target_engine, db_temp)
 
-            holders_result = merge_coi_holders_from_bytes(zf.read("coi_holders.json"), session=telemetry_session)
+            holders_result = merge_coi_holders_from_bytes(
+                zf.read("coi_holders.json"), session=telemetry_session
+            )
 
             telemetry_payload = json.loads(zf.read("telemetry.json").decode("utf-8"))
             telemetry_result = merge_telemetry_payload(telemetry_session, telemetry_payload)

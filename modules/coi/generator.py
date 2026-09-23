@@ -1,13 +1,14 @@
 import io
-import textwrap
-import pypdf
 import json
 import os
 from dataclasses import dataclass
+from datetime import date, datetime
 from functools import lru_cache
-from datetime import datetime, date
-from core.logger import logger
+
+import pypdf
+
 from core.display_format import format_limit_for_pdf
+from core.logger import logger
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
     CARGO_LIMIT_LABEL,
@@ -186,7 +187,9 @@ def _apply_other_policy_limit_layout(
 
         for widget in page.widgets():
             wname = widget.field_name or ""
-            if any(_widget_name_matches(wname, suffix) for suffix in OTHER_POLICY_LIMIT_LEFT_SUFFIXES):
+            if any(
+                _widget_name_matches(wname, suffix) for suffix in OTHER_POLICY_LIMIT_LEFT_SUFFIXES
+            ):
                 left_rects.append(widget.rect)
                 left_widgets.append(widget)
             elif _widget_name_matches(wname, OTHER_POLICY_LIMIT_RIGHT_SUFFIX):
@@ -257,9 +260,9 @@ def _fill_template_pdf(template_path: str, fields: dict[str, str]) -> bytes:
     writer = pypdf.PdfWriter()
     writer.add_page(reader.pages[0])
     if "/AcroForm" in reader.trailer["/Root"]:
-        writer.root_object.update({
-            pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]
-        })
+        writer.root_object.update(
+            {pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]}
+        )
         for annotation_ref in writer.pages[0].get("/Annots", []):
             annotation = annotation_ref.get_object()
             appearance_owners = [annotation]
@@ -297,6 +300,7 @@ def _pdf_bytes_for_split_layout_fallback(
             desc = f"{desc}\n{plan.fallback_reefer_description_line}".strip()
         fallback_fields[desc_pdf_field] = desc
     return _fill_template_pdf(template_path, fallback_fields)
+
 
 def _gl_limit_or_default(raw, default: str, clean_limit_fn) -> str:
     cleaned = clean_limit_fn(raw) if raw not in (None, "") else ""
@@ -364,13 +368,10 @@ def _resolve_gl_limits(policy_data: dict, clean_limit_fn) -> dict[str, str]:
             "products_agg": "",
         }
 
-    gl_occ_source = (
-        policy_data.get("gl_occurrence_limit")
-        or policy_data.get("general_liability_limit")
+    gl_occ_source = policy_data.get("gl_occurrence_limit") or policy_data.get(
+        "general_liability_limit"
     )
-    gl_occ = _gl_limit_or_default(
-        gl_occ_source, GL_LIMIT_DEFAULTS["occurrence"], clean_limit_fn
-    )
+    gl_occ = _gl_limit_or_default(gl_occ_source, GL_LIMIT_DEFAULTS["occurrence"], clean_limit_fn)
     gl_agg = _gl_limit_or_default(
         policy_data.get("gl_general_aggregate"),
         GL_LIMIT_DEFAULTS["general_aggregate"],
@@ -424,12 +425,12 @@ class COIGenerator:
 
             page = reader.pages[0]
             writer.add_page(page)
-            
+
             # Preserve AcroForm so PDF fields remain writable.
             if "/AcroForm" in reader.trailer["/Root"]:
-                writer.root_object.update({
-                    pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]
-                })
+                writer.root_object.update(
+                    {pypdf.generic.NameObject("/AcroForm"): reader.trailer["/Root"]["/AcroForm"]}
+                )
                 # The template names /ArialMT without defining that resource.
                 # Use the standard PDF Helvetica core font explicitly so pypdf
                 # creates deterministic appearances instead of warning/falling back.
@@ -446,20 +447,21 @@ class COIGenerator:
                             )
 
             def fmt_date(d):
-                if not d: return ""
+                if not d:
+                    return ""
                 if isinstance(d, (datetime, date)):
                     return d.strftime("%m/%d/%Y")
-                return "" # Return empty string for None/Text to let explicit strings pass if needed, or handle elsewhere
-            
+                return ""  # Return empty string for None/Text to let explicit strings pass if needed, or handle elsewhere
+
             def clean_limit(val):
                 return format_limit_for_pdf(val)
 
-            has_gl = bool(policy_data.get('has_general_liability'))
-            has_auto = bool(policy_data.get('has_auto_liability'))
+            has_gl = bool(policy_data.get("has_general_liability"))
+            has_auto = bool(policy_data.get("has_auto_liability"))
             gl_limits = _resolve_gl_limits(policy_data, clean_limit)
-            
-            cargo_limit = clean_limit(policy_data.get('cargo_limit', ''))
-            cargo_ded = clean_limit(policy_data.get('cargo_deductible', ''))
+
+            cargo_limit = clean_limit(policy_data.get("cargo_limit", ""))
+            cargo_ded = clean_limit(policy_data.get("cargo_deductible", ""))
             want_cargo = policy_data.get("has_cargo")
             if want_cargo is None:
                 has_cargo = bool(cargo_limit)
@@ -489,8 +491,8 @@ class COIGenerator:
                 has_cargo = False
                 has_reefer = False
                 has_comp_coll = True
-                comp_ded = clean_limit(policy_data.get('comp_deductible', ''))
-                coll_ded = clean_limit(policy_data.get('coll_deductible', ''))
+                comp_ded = clean_limit(policy_data.get("comp_deductible", ""))
+                coll_ded = clean_limit(policy_data.get("coll_deductible", ""))
             else:
                 has_comp_coll = False
                 comp_ded = ""
@@ -516,18 +518,18 @@ class COIGenerator:
             cargo_limit_field = other_policy_plan.cargo_limit_field
 
             desc_lines = []
-            
-            if policy_data.get('vehicle_list_str'):
+
+            if policy_data.get("vehicle_list_str"):
                 desc_lines.append(f"Vehicle List: {policy_data.get('vehicle_list_str')}")
-            
-            if policy_data.get('driver_list_str'):
+
+            if policy_data.get("driver_list_str"):
                 desc_lines.append(f"Driver List: {policy_data.get('driver_list_str')}")
-                
+
             # Note: Radius and Holder clause are now handled by the UI pre-fill in app.py
             # and passed via holder_data['description']
-            
-            if holder_data.get('description'):
-                desc_lines.append(holder_data.get('description'))
+
+            if holder_data.get("description"):
+                desc_lines.append(holder_data.get("description"))
 
             # Preserve natural section breaks only; let the PDF field auto-wrap within its bounds
             wrapped_lines = []
@@ -535,58 +537,64 @@ class COIGenerator:
                 wrapped_lines.extend(line.splitlines() or [line])
             full_description = "\n".join(wrapped_lines)
 
-            fields = {
-                "F[0].P1[0].Form_CompletionDate_A[0]": datetime.now().strftime("%m/%d/%Y")
-            }
-            
+            fields = {"F[0].P1[0].Form_CompletionDate_A[0]": datetime.now().strftime("%m/%d/%Y")}
+
             fields["F[0].P1[0].GeneralLiability_InsurerLetterCode_A[0]"] = "A" if has_gl else ""
             fields["F[0].P1[0].Vehicle_InsurerLetterCode_A[0]"] = "A" if has_auto else ""
-            
-            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = "A" if (has_cargo or has_comp_coll) else ""
-            
+
+            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = (
+                "A" if (has_cargo or has_comp_coll) else ""
+            )
+
             insured_block = _layout_insured_block(policy_data)
 
             data_map = {
-                "Insurer_Name_A": policy_data.get('carrier_name', ''),
-                "Insurer_NAIC_A": policy_data.get('naic_number', ''),
-                
-                "PolicyNumber_GL": policy_data.get('policy_number', '') if has_gl else "",
-                "EffectiveDate_GL": fmt_date(policy_data.get('effective_date')) if has_gl else "",
-                "ExpirationDate_GL": fmt_date(policy_data.get('expiration_date')) if has_gl else "",
+                "Insurer_Name_A": policy_data.get("carrier_name", ""),
+                "Insurer_NAIC_A": policy_data.get("naic_number", ""),
+                "PolicyNumber_GL": policy_data.get("policy_number", "") if has_gl else "",
+                "EffectiveDate_GL": fmt_date(policy_data.get("effective_date")) if has_gl else "",
+                "ExpirationDate_GL": fmt_date(policy_data.get("expiration_date")) if has_gl else "",
                 "Limit_GL_Occurrence": gl_limits["occurrence"],
                 "Limit_GL_FireDamage": gl_limits["fire_damage"],
                 "Limit_GL_MedExp": gl_limits["med_exp"],
                 "Limit_GL_PersonalAdv": gl_limits["personal_adv"],
                 "Limit_GL_GeneralAggregate": gl_limits["general_aggregate"],
                 "Limit_GL_ProductsAgg": gl_limits["products_agg"],
-                
-                "PolicyNumber_Auto": policy_data.get('policy_number', '') if has_auto else "",
-                "EffectiveDate_Auto": fmt_date(policy_data.get('effective_date')) if has_auto else "",
-                "ExpirationDate_Auto": fmt_date(policy_data.get('expiration_date')) if has_auto else "",
-                "Limit_Auto_Combined": clean_limit(policy_data.get('liability_limit', '')) if has_auto else "",
-                
+                "PolicyNumber_Auto": policy_data.get("policy_number", "") if has_auto else "",
+                "EffectiveDate_Auto": fmt_date(policy_data.get("effective_date"))
+                if has_auto
+                else "",
+                "ExpirationDate_Auto": fmt_date(policy_data.get("expiration_date"))
+                if has_auto
+                else "",
+                "Limit_Auto_Combined": clean_limit(policy_data.get("liability_limit", ""))
+                if has_auto
+                else "",
                 **insured_block,
-                "Insured_City": policy_data.get('insured_city', ''),
-                "Insured_State": policy_data.get('insured_state_code', ''),
-                "Insured_Zip": policy_data.get('insured_zip', ''),
-                
-                "Holder_Name": holder_data.get('name', ''),
-                "Holder_Address": holder_data.get('address', ''),
-                "Holder_City": holder_data.get('city', ''),
-                "Holder_State": holder_data.get('state', ''),
-                "Holder_Zip": holder_data.get('zip', ''),
+                "Insured_City": policy_data.get("insured_city", ""),
+                "Insured_State": policy_data.get("insured_state_code", ""),
+                "Insured_Zip": policy_data.get("insured_zip", ""),
+                "Holder_Name": holder_data.get("name", ""),
+                "Holder_Address": holder_data.get("address", ""),
+                "Holder_City": holder_data.get("city", ""),
+                "Holder_State": holder_data.get("state", ""),
+                "Holder_Zip": holder_data.get("zip", ""),
                 "Holder_Description": full_description,
-                
                 "Cargo_Box": (
                     _format_cargo_box_label(has_cargo, has_reefer)
                     if has_cargo
                     else ("Comprehensive / Collision" if has_comp_coll else "")
                 ),
                 "Cargo_Limit": cargo_limit_field,
-                "Cargo_Effective": fmt_date(policy_data.get('effective_date')) if (has_cargo or has_comp_coll) else "",
-                "Cargo_Expires": fmt_date(policy_data.get('expiration_date')) if (has_cargo or has_comp_coll) else "",
-                "Cargo_PolicyNumber": policy_data.get('policy_number', '') if (has_cargo or has_comp_coll) else "",
-
+                "Cargo_Effective": fmt_date(policy_data.get("effective_date"))
+                if (has_cargo or has_comp_coll)
+                else "",
+                "Cargo_Expires": fmt_date(policy_data.get("expiration_date"))
+                if (has_cargo or has_comp_coll)
+                else "",
+                "Cargo_PolicyNumber": policy_data.get("policy_number", "")
+                if (has_cargo or has_comp_coll)
+                else "",
                 # ADDL INSD column codes — "N" for Certificate Holder rows, "Y" otherwise.
                 "AddlInsd_GL": addl_y if has_gl else "",
                 "AddlInsd_Auto": addl_y if has_auto else "",
@@ -598,27 +606,32 @@ class COIGenerator:
                 "SubrWvd_Other": "N" if (has_cargo or has_comp_coll) else "",
                 **_gl_acord_indicators(has_gl),
             }
-            
+
             for key, val in data_map.items():
                 pdf_field_name = field_map.get(key)
                 if pdf_field_name:
                     fields[pdf_field_name] = val
-            
+
             writer.update_page_form_field_values(writer.pages[0], fields)
 
             output_buffer = io.BytesIO()
             writer.write(output_buffer)
             filled_pdf_bytes = output_buffer.getvalue()
-            
+
             try:
                 import fitz
+
                 doc = fitz.open("pdf", filled_pdf_bytes)
 
                 desc_field_key = field_map.get("Holder_Description", "")
                 for page in doc:
                     for widget in page.widgets():
                         wname = widget.field_name or ""
-                        if wname == desc_field_key or desc_field_key.endswith(wname) or wname.endswith(desc_field_key):
+                        if (
+                            wname == desc_field_key
+                            or desc_field_key.endswith(wname)
+                            or wname.endswith(desc_field_key)
+                        ):
                             widget.text_fontsize = desc_font_size
                             widget.update()
                             break
@@ -631,7 +644,7 @@ class COIGenerator:
                     )
 
                 doc.bake()
-                
+
                 flattened_buffer = io.BytesIO()
                 doc.save(flattened_buffer)
                 doc.close()
@@ -663,21 +676,22 @@ class COIGenerator:
             logger.error(f"Error generating COI: {e}")
             raise e
 
+
 if __name__ == "__main__":
     gen = COIGenerator()
     dummy_policy = {
-        "policy_number": "TEST-12345", 
-        "effective_date": datetime(2023, 1, 1), 
+        "policy_number": "TEST-12345",
+        "effective_date": datetime(2023, 1, 1),
         "expiration_date": datetime(2024, 1, 1),
         "liability_limit": "1,000,000",
-        "insured_name": "Test Trucking Inc."
+        "insured_name": "Test Trucking Inc.",
     }
     dummy_holder = {
         "name": "Test Holder",
         "address": "123 Main St",
         "city": "Springfield",
         "state": "IL",
-        "zip": "62704"
+        "zip": "62704",
     }
     pdf_bytes = gen.generate_coi(dummy_policy, dummy_holder)
     if pdf_bytes:

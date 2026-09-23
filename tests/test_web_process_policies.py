@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 
 from fastapi.testclient import TestClient
@@ -27,13 +27,13 @@ from core.canonical_policy import (
 )
 from core.database import (
     Account,
-    PolicyRevision,
     AppUser,
     Customer,
     ExtractionRun,
     Party,
     Policy,
     PolicyEndorsement,
+    PolicyRevision,
     PolicyTransaction,
     init_db,
 )
@@ -93,8 +93,8 @@ def _seed_run(engine, *, correlation_id: str = "corr-process-1") -> int:
             routing_model="routing-model",
             extraction_model="extraction-model",
             config_fingerprint="fp-test",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             duration_ms=1500,
             input_tokens=10,
             cached_input_tokens=2,
@@ -150,7 +150,7 @@ def _job_uuids_from_html(html: str) -> list[str]:
 
 
 def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
-    from tests.test_extraction_jobs import _seed_user_and_job, _execute_with_payload
+    from tests.test_extraction_jobs import _execute_with_payload, _seed_user_and_job
 
     db_path = tmp_path / "coi-selection-http.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -161,14 +161,27 @@ def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
     job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="coi-http-create")
     payload = {
         "classification": {"policy_type": "unknown", "document_type": "certificate_of_insurance"},
-        "policy_data_source": "coi_summary", "policy": {},
-        "coi_summary": {"insured": {"name": "HTTP Fleet"}, "policies": [
-            {"policy_number": "HTTP-AUTO", "carrier_name": "Auto Carrier", "policy_type": "commercial_auto",
-             "effective_date": "01/01/2026", "expiration_date": "01/01/2027",
-             "limits": {"liability_limit": "$1,000,000"}},
-            {"policy_number": "HTTP-GL", "carrier_name": "GL Carrier", "policy_type": "general_liability",
-             "limits": {"gl_occurrence_limit": "$2,000,000"}},
-        ]},
+        "policy_data_source": "coi_summary",
+        "policy": {},
+        "coi_summary": {
+            "insured": {"name": "HTTP Fleet"},
+            "policies": [
+                {
+                    "policy_number": "HTTP-AUTO",
+                    "carrier_name": "Auto Carrier",
+                    "policy_type": "commercial_auto",
+                    "effective_date": "01/01/2026",
+                    "expiration_date": "01/01/2027",
+                    "limits": {"liability_limit": "$1,000,000"},
+                },
+                {
+                    "policy_number": "HTTP-GL",
+                    "carrier_name": "GL Carrier",
+                    "policy_type": "general_liability",
+                    "limits": {"gl_occurrence_limit": "$2,000,000"},
+                },
+            ],
+        },
     }
     _execute_with_payload(engine, store, job_uuid, payload)
     path = f"/policies/process/jobs/{job_uuid}"
@@ -178,7 +191,9 @@ def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
         assert page.status_code == 200
         assert 'name="selected_coi_policy_key"' not in page.text
         assert "multiple policies" in page.text
-        response = client.post(f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "coi-http-save"})
+        response = client.post(
+            f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "coi-http-save"}
+        )
         assert response.status_code == 400
         assert response.headers["content-type"].startswith("text/html")
         assert "multiple policies" in response.text
@@ -187,9 +202,14 @@ def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
 
 
 def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, tmp_path):
-    from tests.test_extraction_jobs import _seed_user_and_job, _execute_with_payload, _saveable_payload, _actor
     from core.application.extraction_jobs import ExtractionJobService
     from core.application.job_operations import JobOperationsService
+    from tests.test_extraction_jobs import (
+        _actor,
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
 
     db_path = tmp_path / "old-limit-draft.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -201,47 +221,88 @@ def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, t
     payload = _saveable_payload()
     payload["policy"]["liability_limit"] = "$1,000,000"
     _execute_with_payload(engine, store, job_uuid, payload)
-    old_draft = {"policy_overrides": {"liability_limit": "$2,000,000", "insured_city": "Saved City"},
-                 "collection_flags": {"drivers": True},
-                 "driver_drafts": [{"full_name": "Saved Driver", "license_number": "", "is_excluded": ""}],
-                 "match_meta": {"commercial_owner_name": "Saved Owner"}}
+    old_draft = {
+        "policy_overrides": {"liability_limit": "$2,000,000", "insured_city": "Saved City"},
+        "collection_flags": {"drivers": True},
+        "driver_drafts": [{"full_name": "Saved Driver", "license_number": "", "is_excluded": ""}],
+        "match_meta": {"commercial_owner_name": "Saved Owner"},
+    }
     with UnitOfWork(engine) as uow:
         service = ExtractionJobService(uow.session, store, actor=_actor())
-        service._write_review_draft_artifact(JobOperationsService(uow.session).get(job_uuid), old_draft, version=1)
+        service._write_review_draft_artifact(
+            JobOperationsService(uow.session).get(job_uuid), old_draft, version=1
+        )
         uow.commit()
     path = f"/policies/process/jobs/{job_uuid}"
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         page = client.get(f"{path}/review")
         assert 'name="liability_limit"' not in page.text
-        assert 'data-review-draft-autosave' not in page.text
+        assert "data-review-draft-autosave" not in page.text
         assert "$2,000,000" in page.text and "Save revised draft" in page.text
         assert "Save to the Database" not in page.text
-        base = {"_csrf": session.csrf_token, "expected_draft_version": "1", "coverages_present": "1",
-                "coverages.0.coverage_code": "AUTO_LIAB_CSL", "coverages.0.combined_single_limit": "2000000"}
-        assert client.post(f"{path}/save", data={**base, "idempotency_key": "blocked"}).status_code == 400
+        base = {
+            "_csrf": session.csrf_token,
+            "expected_draft_version": "1",
+            "coverages_present": "1",
+            "coverages.0.coverage_code": "AUTO_LIAB_CSL",
+            "coverages.0.combined_single_limit": "2000000",
+        }
+        assert (
+            client.post(f"{path}/save", data={**base, "idempotency_key": "blocked"}).status_code
+            == 400
+        )
         assert client.post(f"{path}/review/draft", data=base).status_code == 422
         replacement = {**base, "replace_legacy_limit_edits": "1"}
-        assert client.post(f"{path}/review/draft", data={**replacement, "expected_draft_version": "0"}).status_code == 409
-        assert client.post(f"{path}/review/draft", data={**replacement, "coverages.0.combined_single_limit": "1-2m"}).status_code == 422
+        assert (
+            client.post(
+                f"{path}/review/draft", data={**replacement, "expected_draft_version": "0"}
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                f"{path}/review/draft",
+                data={**replacement, "coverages.0.combined_single_limit": "1-2m"},
+            ).status_code
+            == 422
+        )
         with UnitOfWork(engine) as uow:
             service = ExtractionJobService(uow.session, store, actor=_actor())
-            assert service._load_review_draft_payload(JobOperationsService(uow.session).get(job_uuid)) == old_draft
+            assert (
+                service._load_review_draft_payload(JobOperationsService(uow.session).get(job_uuid))
+                == old_draft
+            )
             assert uow.session.query(Policy).count() == 0
         revised = client.post(f"{path}/review/draft", data=replacement)
         assert revised.status_code == 200
-        assert 'data-review-draft-autosave' in revised.text
+        assert "data-review-draft-autosave" in revised.text
         assert "Save to the Database" in revised.text
         assert 'name="liability_limit"' not in revised.text
-        assert client.post(f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "old-form",
-                                                "liability_limit": "3000000"}).status_code == 400
+        assert (
+            client.post(
+                f"{path}/save",
+                data={
+                    "_csrf": session.csrf_token,
+                    "idempotency_key": "old-form",
+                    "liability_limit": "3000000",
+                },
+            ).status_code
+            == 400
+        )
         with UnitOfWork(engine) as uow:
             service = ExtractionJobService(uow.session, store, actor=_actor())
-            draft = service._load_review_draft_payload(JobOperationsService(uow.session).get(job_uuid))
+            draft = service._load_review_draft_payload(
+                JobOperationsService(uow.session).get(job_uuid)
+            )
             assert draft["policy_overrides"] == {"insured_city": "Saved City"}
             assert draft["driver_drafts"] == old_draft["driver_drafts"]
             assert draft["match_meta"] == old_draft["match_meta"]
-        saved = client.post(f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "revised-save"}, follow_redirects=False)
+        saved = client.post(
+            f"{path}/save",
+            data={"_csrf": session.csrf_token, "idempotency_key": "revised-save"},
+            follow_redirects=False,
+        )
         assert saved.status_code == 303
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).one()
@@ -366,15 +427,23 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
         uow.commit()
         parent_id = int(parent.id)
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-endorsement",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -402,7 +471,8 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
         )
 
     monkeypatch.setattr(
-        "core.extraction_service.ExtractionService.process_pdf", _patched,
+        "core.extraction_service.ExtractionService.process_pdf",
+        _patched,
     )
 
     settings = _settings(extraction_jobs_inline_enabled=True)
@@ -422,7 +492,8 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
         if _loc_e.startswith("/policies/process?uploaded="):
             _qe = client.get("/policies/process")
             import re as _re_e
-            _mme = _re_e.search(r'/policies/process/jobs/([a-f0-9\-]+)', _qe.text)
+
+            _mme = _re_e.search(r"/policies/process/jobs/([a-f0-9\-]+)", _qe.text)
             assert _mme, "expected job href"
             job_path = f"/policies/process/jobs/{_mme.group(1)}"
         else:
@@ -520,14 +591,22 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-test",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -665,9 +744,7 @@ def test_queue_status_poll_omits_section_wrapper(monkeypatch, tmp_path):
     assert "process-policies-stepper" not in poll.text
 
 
-def test_queue_status_full_target_replaces_empty_state_and_oob_stepper(
-    monkeypatch, tmp_path
-):
+def test_queue_status_full_target_replaces_empty_state_and_oob_stepper(monkeypatch, tmp_path):
     db_path = tmp_path / "process-queue-full.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -720,7 +797,7 @@ def test_queue_status_full_target_replaces_empty_state_and_oob_stepper(
     assert 'aria-current="step"' in hashed.text
     assert "<strong>Extract</strong>" in hashed.text
     extract_li = re.search(
-        r'<li([^>]*)><span>2</span><div><strong>Extract</strong>',
+        r"<li([^>]*)><span>2</span><div><strong>Extract</strong>",
         hashed.text,
     )
     assert extract_li is not None
@@ -728,14 +805,12 @@ def test_queue_status_full_target_replaces_empty_state_and_oob_stepper(
     assert plain.text == hashed.text
     assert saved_page.status_code == 200
     save_li = re.search(
-        r'<li([^>]*)><span>3</span><div><strong>Save</strong>',
+        r"<li([^>]*)><span>3</span><div><strong>Save</strong>",
         saved_page.text,
     )
     assert save_li is not None
     assert "aria-current" in save_li.group(1)
-    stepper_tag = re.search(
-        r'<ol id="process-policies-stepper"[^>]*>', saved_page.text
-    )
+    stepper_tag = re.search(r'<ol id="process-policies-stepper"[^>]*>', saved_page.text)
     assert stepper_tag is not None
     assert "hx-swap-oob" not in stepper_tag.group(0)
 
@@ -756,7 +831,9 @@ def test_queued_extraction_uses_status_badge_without_queue_progress(monkeypatch,
     with UnitOfWork(engine) as uow:
         user = uow.session.query(AppUser).filter_by(email="operator@example.com").one()
         actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
-        ExtractionJobService(uow.session, InMemoryArtifactStore(), actor=actor).create_process_pdf_job(
+        ExtractionJobService(
+            uow.session, InMemoryArtifactStore(), actor=actor
+        ).create_process_pdf_job(
             content=pdf,
             filename="queued.pdf",
             content_type="application/pdf",
@@ -779,6 +856,7 @@ def test_queued_extraction_uses_status_badge_without_queue_progress(monkeypatch,
         assert '<progress aria-label="Extracting queued.pdf"' not in queue.text
         with UnitOfWork(engine) as uow:
             from core.database import Job
+
             job = uow.session.query(Job).filter_by(idempotency_key="queued-status-1").one()
             job.status = "running"
             uow.commit()
@@ -791,15 +869,23 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-test",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -855,7 +941,8 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         if loc.startswith("/policies/process?uploaded="):
             q = client.get("/policies/process")
             import re as _re2
-            mm = _re2.search(r'/policies/process/jobs/([a-f0-9\-]+)', q.text)
+
+            mm = _re2.search(r"/policies/process/jobs/([a-f0-9\-]+)", q.text)
             assert mm, "expected job href in queue after single upload"
             job_path = f"/policies/process/jobs/{mm.group(1)}"
         else:
@@ -863,7 +950,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
         assert ">Save</button>" in review.text or "Save" in review.text
-        assert 'data-dirty-leave' in review.text
+        assert "data-dirty-leave" in review.text
         assert 'name="insured_name"' in review.text
         save_csrf, save_idem = _csrf_and_idempotency(review.text)
         assert save_idem
@@ -920,7 +1007,8 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         if _loc_j2.startswith("/policies/process?uploaded="):
             _qj2 = client.get("/policies/process")
             import re as _re_j2
-            _mmj2 = _re_j2.search(r'/policies/process/jobs/([a-f0-9\-]+)', _qj2.text)
+
+            _mmj2 = _re_j2.search(r"/policies/process/jobs/([a-f0-9\-]+)", _qj2.text)
             assert _mmj2, "expected job2 href"
             job2 = f"/policies/process/jobs/{_mmj2.group(1)}"
         else:
@@ -945,14 +1033,22 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-ne",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -991,7 +1087,8 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
         if _loc.startswith("/policies/process?uploaded="):
             _q = client.get("/policies/process")
             import re as _re_q
-            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+
+            _mm = _re_q.search(r"/policies/process/jobs/([a-f0-9\-]+)", _q.text)
             assert _mm, "expected job href in queue"
             job_path = f"/policies/process/jobs/{_mm.group(1)}"
         else:
@@ -1075,8 +1172,8 @@ def test_missing_result_bytes_can_be_removed_from_queue(monkeypatch, tmp_path):
                 correlation_id=kwargs["correlation_id"],
                 document_sha256=sha,
                 status="succeeded",
-                started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                started_at=datetime.now(UTC).replace(tzinfo=None),
+                completed_at=datetime.now(UTC).replace(tzinfo=None),
                 steps_json=[],
             )
             kwargs["session"].add(run)
@@ -1207,15 +1304,23 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-edit",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -1274,13 +1379,14 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
         if _loc.startswith("/policies/process?uploaded="):
             _q = client.get("/policies/process")
             import re as _re_q
-            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+
+            _mm = _re_q.search(r"/policies/process/jobs/([a-f0-9\-]+)", _q.text)
             assert _mm, "expected job href in queue"
             job_path = f"/policies/process/jobs/{_mm.group(1)}"
         else:
             job_path = _loc
         review = client.get(f"{job_path}/review")
-        assert 'data-dirty-leave' in review.text
+        assert "data-dirty-leave" in review.text
         assert 'name="insured_name"' in review.text
         assert 'id="review-pdf-viewer" data-pdf-viewer' not in review.text
         assert 'data-pdf-jump="2"' in review.text
@@ -1338,15 +1444,23 @@ def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path)
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-coll",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -1399,7 +1513,8 @@ def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path)
         if _loc.startswith("/policies/process?uploaded="):
             _q = client.get("/policies/process")
             import re as _re_q
-            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+
+            _mm = _re_q.search(r"/policies/process/jobs/([a-f0-9\-]+)", _q.text)
             assert _mm, "expected job href in queue"
             job_path = f"/policies/process/jobs/{_mm.group(1)}"
         else:
@@ -1457,15 +1572,23 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-draft",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -1518,14 +1641,15 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         if _loc.startswith("/policies/process?uploaded="):
             _q = client.get("/policies/process")
             import re as _re_q
-            _mm = _re_q.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q.text)
+
+            _mm = _re_q.search(r"/policies/process/jobs/([a-f0-9\-]+)", _q.text)
             assert _mm, "expected job href in queue"
             job_path = f"/policies/process/jobs/{_mm.group(1)}"
         else:
             job_path = _loc
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
-        assert 'data-review-draft-autosave' in review.text
+        assert "data-review-draft-autosave" in review.text
         assert 'name="expected_draft_version" value="0"' in review.text
 
         bad_csrf = client.post(
@@ -1628,12 +1752,8 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
 
         after = client.get(saved.headers["location"])
         assert after.status_code == 200
-        assert (
-            "Draft Ada" in after.text
-            or "Policy saved" in after.text
-            or "Saved" in after.text
-        )
-        assert 'data-review-draft-autosave' not in after.text
+        assert "Draft Ada" in after.text or "Policy saved" in after.text or "Saved" in after.text
+        assert "data-review-draft-autosave" not in after.text
 
 
 def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_path):
@@ -1641,15 +1761,23 @@ def test_multi_file_upload_creates_jobs_and_populates_queue(monkeypatch, tmp_pat
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         sha = hashlib.sha256(file_bytes).hexdigest()
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-multi",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -1733,8 +1861,8 @@ def test_review_save_advances_to_next_review(monkeypatch, tmp_path):
             correlation_id=correlation_id or "extract-next",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -1811,20 +1939,31 @@ def test_multi_file_upload_skips_invalid_sibling_files(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
-    def _patched(self, file_bytes, api_key, status_callback=None, force_refresh=False,
-                 user_policy_type=None, correlation_id=None, **kwargs):
+    def _patched(
+        self,
+        file_bytes,
+        api_key,
+        status_callback=None,
+        force_refresh=False,
+        user_policy_type=None,
+        correlation_id=None,
+        **kwargs,
+    ):
         run = ExtractionRun(
             correlation_id=correlation_id or "extract-multi-partial",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
         self.session.commit()
         return (
-            {"document_type": "policy", "policy": {"insured_name": "Ok", "policy_number": "WEB-OK-1"}},
+            {
+                "document_type": "policy",
+                "policy": {"insured_name": "Ok", "policy_number": "WEB-OK-1"},
+            },
             {"source": "test"},
             None,
         )
@@ -1992,7 +2131,9 @@ def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
     pdf = _blank_pdf()
     sha = hashlib.sha256(pdf).hexdigest()
 
-    with TestClient(create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())) as client:
+    with TestClient(
+        create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())
+    ) as client:
         client.cookies.set("coi_session", session.raw_token)
         runtime = client.app.state.runtime
         with UnitOfWork(runtime.engine) as uow:
@@ -2038,7 +2179,9 @@ def test_failed_job_can_be_discarded(monkeypatch, tmp_path):
             assert job.error_code == "discarded_by_user"
 
 
-def test_handled_job_without_review_hides_remove_and_rejects_stale_forms_as_html(monkeypatch, tmp_path):
+def test_handled_job_without_review_hides_remove_and_rejects_stale_forms_as_html(
+    monkeypatch, tmp_path
+):
     db_path = tmp_path / "handled-job.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
@@ -2052,8 +2195,11 @@ def test_handled_job_without_review_hides_remove_and_rejects_stale_forms_as_html
             created = ExtractionJobService(
                 uow.session, runtime.artifact_store(), actor=actor
             ).create_process_pdf_job(
-                content=pdf, filename="handled.pdf", content_type="application/pdf",
-                sha256=hashlib.sha256(pdf).hexdigest(), idempotency_key="handled-job",
+                content=pdf,
+                filename="handled.pdf",
+                content_type="application/pdf",
+                sha256=hashlib.sha256(pdf).hexdigest(),
+                idempotency_key="handled-job",
             )
             job_uuid = str(created.snapshot.job_id)
             job = JobOperationsService(uow.session).get(job_uuid)
@@ -2064,7 +2210,11 @@ def test_handled_job_without_review_hides_remove_and_rejects_stale_forms_as_html
         page = client.get(f"/policies/process/jobs/{job_uuid}")
         assert page.status_code == 200
         assert "Remove from queue" not in page.text
-        for endpoint, headers in (("discard", {}), ("save", {}), ("discard", {"HX-Request": "true"})):
+        for endpoint, headers in (
+            ("discard", {}),
+            ("save", {}),
+            ("discard", {"HX-Request": "true"}),
+        ):
             response = client.post(
                 f"/policies/process/jobs/{job_uuid}/{endpoint}",
                 data={"_csrf": session.csrf_token, "abandon": "1"},
@@ -2087,7 +2237,9 @@ def test_cancelled_job_can_be_discarded(monkeypatch, tmp_path):
     pdf = _blank_pdf()
     sha = hashlib.sha256(pdf).hexdigest()
 
-    with TestClient(create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())) as client:
+    with TestClient(
+        create_app(_settings(extraction_jobs_inline_enabled=True), rate_limiter=MemoryRateLimiter())
+    ) as client:
         client.cookies.set("coi_session", session.raw_token)
         runtime = client.app.state.runtime
         with UnitOfWork(runtime.engine) as uow:
@@ -2163,8 +2315,8 @@ def test_failed_job_with_extraction_run_still_shows_failure(monkeypatch, tmp_pat
                 correlation_id=kwargs["correlation_id"],
                 document_sha256=sha,
                 status="failed",
-                started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-                completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                started_at=datetime.now(UTC).replace(tzinfo=None),
+                completed_at=datetime.now(UTC).replace(tzinfo=None),
                 error_class="provider_error",
                 steps_json=[],
             )
@@ -2267,7 +2419,9 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         legacy_customer = Customer(full_name="Ada Lovelace LLC", party_id=legacy_party.id)
         uow.session.add(legacy_customer)
         uow.session.flush()
-        account = Account(tenant_id=1, account_type="commercial", display_name="Existing account", status="active")
+        account = Account(
+            tenant_id=1, account_type="commercial", display_name="Existing account", status="active"
+        )
         uow.session.add(account)
         uow.session.flush()
         account_id, customer_id = account.id, legacy_customer.id
@@ -2319,8 +2473,8 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             correlation_id=correlation_id or "extract-match",
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -2373,7 +2527,8 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
         if _loc2.startswith("/policies/process?uploaded="):
             _q2 = client.get("/policies/process")
             import re as _re_q2
-            _mm2 = _re_q2.search(r'/policies/process/jobs/([a-f0-9\-]+)', _q2.text)
+
+            _mm2 = _re_q2.search(r"/policies/process/jobs/([a-f0-9\-]+)", _q2.text)
             assert _mm2, "expected job href in queue"
             job_path = f"/policies/process/jobs/{_mm2.group(1)}"
         else:
@@ -2450,15 +2605,31 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
 
 
 def test_review_coverage_order_preserves_row_identity_and_errors():
-    from core.application.dto.extraction_review import ExtractionReviewCollectionEditor, ExtractionReviewEditableRow
+    from core.application.dto.extraction_review import (
+        ExtractionReviewCollectionEditor,
+        ExtractionReviewEditableRow,
+    )
     from web.presenters.process_policies import _collection_editor_view
 
     rows = tuple(
-        ExtractionReviewEditableRow(index=index, values={"coverage_code": code, "vehicle_vin": vin}, errors={"deductible": "Check amount"} if index == 0 else {})
-        for index, (code, vin) in enumerate([
-            ("COMP", "VIN-B"), ("UM_CSL", ""), ("UIM_BI", ""), ("AUTO_LIAB_CSL", ""),
-            ("RENTAL", ""), ("COLL", "VIN-A"), ("MEDPAY", ""), ("UIM_PD", ""), ("AUTO_LIAB_BI", "VIN-A"),
-        ])
+        ExtractionReviewEditableRow(
+            index=index,
+            values={"coverage_code": code, "vehicle_vin": vin},
+            errors={"deductible": "Check amount"} if index == 0 else {},
+        )
+        for index, (code, vin) in enumerate(
+            [
+                ("COMP", "VIN-B"),
+                ("UM_CSL", ""),
+                ("UIM_BI", ""),
+                ("AUTO_LIAB_CSL", ""),
+                ("RENTAL", ""),
+                ("COLL", "VIN-A"),
+                ("MEDPAY", ""),
+                ("UIM_PD", ""),
+                ("AUTO_LIAB_BI", "VIN-A"),
+            ]
+        )
     )
     editor = ExtractionReviewCollectionEditor(kind="coverages", rows=rows)
     presented = _collection_editor_view(editor)
@@ -2467,6 +2638,7 @@ def test_review_coverage_order_preserves_row_identity_and_errors():
     assert editor.rows == rows
 
     from types import SimpleNamespace
+
     from web.presenters.database import present_coverage_editor
 
     details = present_coverage_editor(

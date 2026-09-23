@@ -25,21 +25,24 @@ def test_valid_production_roles(production_env, role):
     validate_production_environment(production_env, role=role)
 
 
-@pytest.mark.parametrize("name,value", [
-    ("APP_ENV", "prodution"),
-    ("SERVICE_ROLE", ""),
-    ("SERVICE_ROLE", "other"),
-    ("DATABASE_URL", ""),
-    ("DATABASE_URL", "sqlite:///local.db"),
-    ("DATABASE_URL", "postgresql-pretend://user:secret@db/app"),
-    ("REDIS_URL", ""),
-    ("REDIS_URL", "https://user:secret@redis"),
-    ("REDIS_URL", "redis://user:secret@redis:bad"),
-    ("WEB_S3_BUCKET", ""),
-    ("WEB_S3_ENDPOINT_URL", "http://storage.example.test"),
-    ("WEB_S3_ENDPOINT_URL", "https://user:secret@storage.example.test"),
-    ("WEB_FORWARDED_ALLOW_IPS", ""),
-])
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("APP_ENV", "prodution"),
+        ("SERVICE_ROLE", ""),
+        ("SERVICE_ROLE", "other"),
+        ("DATABASE_URL", ""),
+        ("DATABASE_URL", "sqlite:///local.db"),
+        ("DATABASE_URL", "postgresql-pretend://user:secret@db/app"),
+        ("REDIS_URL", ""),
+        ("REDIS_URL", "https://user:secret@redis"),
+        ("REDIS_URL", "redis://user:secret@redis:bad"),
+        ("WEB_S3_BUCKET", ""),
+        ("WEB_S3_ENDPOINT_URL", "http://storage.example.test"),
+        ("WEB_S3_ENDPOINT_URL", "https://user:secret@storage.example.test"),
+        ("WEB_FORWARDED_ALLOW_IPS", ""),
+    ],
+)
 def test_invalid_config_names_setting_without_leaking_values(production_env, name, value):
     production_env[name] = value
     with pytest.raises(ValueError, match=name) as caught:
@@ -94,7 +97,9 @@ def test_web_rejects_effective_production_settings_before_clients(monkeypatch):
 
     monkeypatch.setenv("SERVICE_ROLE", "web")
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    settings = WebSettings(environment="production", public_origin="https://app.test", allowed_hosts=("app.test",))
+    settings = WebSettings(
+        environment="production", public_origin="https://app.test", allowed_hosts=("app.test",)
+    )
     with pytest.raises(ValueError, match="DATABASE_URL"):
         _build_runtime(settings)
 
@@ -112,7 +117,9 @@ def test_celery_does_not_fall_back_to_local_redis(monkeypatch, production_env):
 def test_production_storage_rejects_filesystem_and_memory(tmp_path):
     for path in ("", str(tmp_path)):
         with pytest.raises(ValueError, match="WEB_S3_BUCKET"):
-            build_artifact_store(ArtifactStorageSettings(environment="production", artifact_dir=path))
+            build_artifact_store(
+                ArtifactStorageSettings(environment="production", artifact_dir=path)
+            )
 
 
 def test_blank_storage_defaults_match_http_settings():
@@ -128,9 +135,9 @@ def test_blank_storage_defaults_match_http_settings():
 @pytest.mark.parametrize("script", ["railway-start.sh", "railway-predeploy.sh"])
 def test_deployment_scripts_require_explicit_environment(script):
     import os
-    from pathlib import Path
     import shutil
     import subprocess
+    from pathlib import Path
 
     shell = shutil.which("bash") or shutil.which("sh")
     if shell is None and Path("C:/Program Files/Git/bin/bash.exe").exists():
@@ -139,6 +146,8 @@ def test_deployment_scripts_require_explicit_environment(script):
         pytest.skip("POSIX shell is unavailable")
     env = dict(os.environ)
     env.pop("APP_ENV", None)
-    result = subprocess.run([shell, "scripts/" + script], env=env, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(
+        [shell, "scripts/" + script], env=env, capture_output=True, text=True, timeout=10
+    )
     assert result.returncode != 0
     assert "Set APP_ENV explicitly" in result.stderr

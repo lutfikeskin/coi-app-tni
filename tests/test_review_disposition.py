@@ -6,22 +6,20 @@ from io import BytesIO
 from uuid import UUID, uuid4
 
 import pytest
-from pypdf import PdfWriter
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
 
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.dto.operations import ExtractionJobDetail, JobSnapshot, JobStatus
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
+from core.application.extraction_review import build_extraction_review_read
 from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import AllowAllMalwareScanner
+from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
 from core.database import AppUser, ExtractionRun, init_db
-from core.application.web_sessions import WebSessionService
 from core.platform.unit_of_work import UnitOfWork
-from web.app import create_app
-from web.security.rate_limit import MemoryRateLimiter
-from web.settings import WebSettings
 from modules.extraction.validation import (
     REVIEW_REASON_CODE_ORDER,
     ValidationFinding,
@@ -31,9 +29,11 @@ from modules.extraction.validation import (
     derive_system_review_from_payload,
     system_review_from_summary,
 )
+from web.app import create_app
 from web.presenters.process_policies import present_process_policies_queue
 from web.presenters.process_policies_decision import present_process_policies_decision
-from core.application.extraction_review import build_extraction_review_read
+from web.security.rate_limit import MemoryRateLimiter
+from web.settings import WebSettings
 
 
 def _metadata(*findings: ValidationFinding) -> dict:
@@ -88,9 +88,7 @@ def _review(job_uuid: str, disposition: str, metadata: dict):
 
 def test_disposition_mapping_precedence_and_confidence_independence():
     error = ValidationFinding("ERROR", "INVALID_VIN", "vehicles[0].vin", "vehicle[0]", "raw")
-    warning = ValidationFinding(
-        "WARNING", "DUPLICATE_VIN", "vehicles[1].vin", "vehicle[1]", "raw"
-    )
+    warning = ValidationFinding("WARNING", "DUPLICATE_VIN", "vehicles[1].vin", "vehicle[1]", "raw")
     metadata = _metadata(warning, error)
 
     result = derive_system_review_disposition(True, metadata)
@@ -106,9 +104,7 @@ def test_disposition_mapping_precedence_and_confidence_independence():
         }
         assert derive_system_review_from_payload(payload) == result
 
-    assert derive_system_review_disposition(False, metadata).reason_codes == (
-        "NON_EXTRACTABLE",
-    )
+    assert derive_system_review_disposition(False, metadata).reason_codes == ("NON_EXTRACTABLE",)
 
 
 def test_missing_malformed_and_unknown_validation_metadata_are_safe_review_fallbacks():
@@ -148,11 +144,16 @@ def test_missing_malformed_and_unknown_validation_metadata_are_safe_review_fallb
 
 
 def test_reason_codes_are_fixed_order_deduplicated_and_bounded():
-    codes = [code for code in REVIEW_REASON_CODE_ORDER if code not in {
-        "NON_EXTRACTABLE",
-        "VALIDATION_METADATA_UNAVAILABLE",
-        "VALIDATION_METADATA_MALFORMED",
-    }]
+    codes = [
+        code
+        for code in REVIEW_REASON_CODE_ORDER
+        if code
+        not in {
+            "NON_EXTRACTABLE",
+            "VALIDATION_METADATA_UNAVAILABLE",
+            "VALIDATION_METADATA_MALFORMED",
+        }
+    ]
     metadata = _metadata(
         *tuple(
             ValidationFinding("WARNING", code, f"field[{index}]", None, "safe")
@@ -202,9 +203,7 @@ def test_queue_orders_dispositions_without_using_confidence():
         (
             "00000000-0000-0000-0000-000000000002",
             "REVIEW",
-            _metadata(
-                ValidationFinding("WARNING", "DUPLICATE_VIN", "x", "x", "safe")
-            ),
+            _metadata(ValidationFinding("WARNING", "DUPLICATE_VIN", "x", "x", "safe")),
         ),
         (
             "00000000-0000-0000-0000-000000000003",
@@ -212,7 +211,10 @@ def test_queue_orders_dispositions_without_using_confidence():
             _metadata(ValidationFinding("ERROR", "INVALID_VIN", "x", "x", "safe")),
         ),
     )
-    details = [_detail(job_uuid, now - timedelta(minutes=index)) for index, (job_uuid, _, _) in enumerate(specs)]
+    details = [
+        _detail(job_uuid, now - timedelta(minutes=index))
+        for index, (job_uuid, _, _) in enumerate(specs)
+    ]
     reviews = {
         job_uuid: _review(job_uuid, disposition, metadata)
         for job_uuid, disposition, metadata in specs
@@ -259,17 +261,29 @@ def test_queue_orders_dispositions_without_using_confidence():
     assert filtered.medium_confidence_count == all_fields.medium_confidence_count == 0
 
 
-@pytest.mark.parametrize("changes", [
-    {"review_disposition": "saved"},
-    {"data": {"extractable": False}},
-    {"data": {"policy_data_source": "endorsement_summary"}},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"review_disposition": "saved"},
+        {"data": {"extractable": False}},
+        {"data": {"policy_data_source": "endorsement_summary"}},
+    ],
+)
 def test_disabled_review_has_no_collection_editors(changes):
-    options = dict(job_uuid=str(uuid4()), display_filename="policy.pdf",
-                   extraction_run_id=None, data={"extractable": True}, preview=None)
+    options = dict(
+        job_uuid=str(uuid4()),
+        display_filename="policy.pdf",
+        extraction_run_id=None,
+        data={"extractable": True},
+        preview=None,
+    )
     review = build_extraction_review_read(**{**options, **changes})
-    assert (review.vehicle_editor, review.driver_editor,
-            review.coverage_editor, review.interest_editor) == (None, None, None, None)
+    assert (
+        review.vehicle_editor,
+        review.driver_editor,
+        review.coverage_editor,
+        review.interest_editor,
+    ) == (None, None, None, None)
 
 
 def test_http_review_presents_safe_disposition_and_preserves_authorization(monkeypatch, tmp_path):
@@ -448,5 +462,7 @@ def test_executor_persists_additive_disposition_and_owner_scope_fallback(tmp_pat
         uow.session.add(other)
         uow.session.flush()
         other_actor = AuditActor(user_id=int(other.id), email=other.email, role=other.role)
-        assert ExtractionJobService(uow.session, store, actor=other_actor).get_review_for_job(job_uuid) is None
-
+        assert (
+            ExtractionJobService(uow.session, store, actor=other_actor).get_review_for_job(job_uuid)
+            is None
+        )

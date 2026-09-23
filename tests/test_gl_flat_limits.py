@@ -1,11 +1,11 @@
-from modules.extraction.gl_flat_limits import (
-    apply_gl_flat_repairs,
-    extract_general_liability_flat_limits,
-)
-
 from fixtures.memo_cgl_collapsed_text import (
     KIMPHO_MEMO_CGL_COLLAPSED_PAGE,
     MEMO_CGL_COLLAPSED_PAGE,
+)
+
+from modules.extraction.gl_flat_limits import (
+    apply_gl_flat_repairs,
+    extract_general_liability_flat_limits,
 )
 
 

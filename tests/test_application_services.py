@@ -7,8 +7,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from sqlalchemy import event
 
-from core.application.admin_service import AdminService
 from core.application import backup_service as backup_service_module
+from core.application.admin_service import AdminService
 from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import (
@@ -16,14 +16,13 @@ from core.application.coi_workflow import (
     COIGenerationOptions,
     COIWorkflowService,
 )
-from core.application.extraction_runs import ExtractionRunService
-from core.application.policy_service_support import compute_completeness_score
 from core.application.context import RequestContext
-from core.application.policy_review import PolicyReviewService
+from core.application.extraction_runs import ExtractionRunService
 from core.application.policy_normalization import ACCOUNT_TYPE_BY_POLICY
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_query import PolicyQueryService
-from tests.baseline_fixtures import seed_policy_master_term_and_baseline
+from core.application.policy_review import PolicyReviewService
+from core.application.policy_service_support import compute_completeness_score
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
@@ -34,22 +33,21 @@ from core.database import (
     AppEvent,
     AppUser,
     AuditEvent,
+    Coverage,
     Customer,
     CustomerEntity,
     DocumentIssuance,
     Driver,
-    Coverage,
     Policy,
     PolicyRevision,
     Vehicle,
     get_session,
     init_db,
 )
-from core.platform.runtime import AppRuntime
-from tests.policy_app import PolicyService
-
-
 from core.history_model import PolicyHistory
+from core.platform.runtime import AppRuntime
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
+from tests.policy_app import PolicyService
 
 
 def test_request_context_from_actor():
@@ -182,9 +180,7 @@ def test_policy_review_preview_detects_existing_policy(mock_db_session):
 
 def test_policy_review_save_reviewed_copies_payload_and_sets_duplicate_action(mock_db_session):
     review = PolicyReviewService(mock_db_session)
-    created = review.save_reviewed(
-        _review_extraction(policy_number="REV-SAVE", premium="$100")
-    )
+    created = review.save_reviewed(_review_extraction(policy_number="REV-SAVE", premium="$100"))
     assert created.success is True
     existing = mock_db_session.query(Policy).filter_by(policy_number="REV-SAVE").one()
     payload = _review_extraction(policy_number="REV-SAVE", premium="$250")
@@ -227,15 +223,20 @@ def test_policy_review_owns_one_central_commit(mock_db_session, monkeypatch):
 def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
     import copy
     import json
+
     from core.application.errors import ApplicationValidationError
     from modules.extraction.extraction_response import clean_coverage_zeros
 
     review = PolicyReviewService(mock_db_session)
     payload = {
         "classification": {"policy_type": "commercial_auto", "document_type": "declarations_page"},
-        "policy": {"policy_number": "FINAL-1", "insured_name": "Test Fleet",
-                   "effective_date": "03/04/2026", "expiration_date": "03/04/2027",
-                   "um_stacked_effective_limit": 1000000},
+        "policy": {
+            "policy_number": "FINAL-1",
+            "insured_name": "Test Fleet",
+            "effective_date": "03/04/2026",
+            "expiration_date": "03/04/2027",
+            "um_stacked_effective_limit": 1000000,
+        },
         "coverages": [{"coverage_code": "COMP", "deductible": 0}],
         "compliance": {"additional_insured": True},
         "extraction_audit": {"ontology_notes": ["reviewed"]},
@@ -297,7 +298,10 @@ def test_policy_review_commit_false_propagates_failure_without_rollback(
     monkeypatch.setattr(
         review.persistence,
         "save_policy_from_extraction",
-        lambda _payload, *, commit, review_identity, prepared_preview: (False, "projection rejected"),
+        lambda _payload, *, commit, review_identity, prepared_preview: (
+            False,
+            "projection rejected",
+        ),
     )
     monkeypatch.setattr(mock_db_session, "rollback", lambda: rollback_calls.append(True))
 
@@ -555,7 +559,7 @@ def test_portfolio_delete_policy_returns_customer_cleanup_shape(mock_db_session)
 def test_coi_workflow_helpers_match_current_coi_contract(mock_db_session):
     service = COIWorkflowService(session=mock_db_session)
 
-    filename = service.safe_coi_pdf_filename('Acme: Logistics/Inc', 'Holder*Name?')
+    filename = service.safe_coi_pdf_filename("Acme: Logistics/Inc", "Holder*Name?")
     assert filename == "COI - Acme Logistics Inc - Holder Name .pdf"
 
     subject = service.email_subject("Acme Logistics")
@@ -635,9 +639,9 @@ def test_coi_workflow_records_generated_interest_idempotently(mock_db_session):
     # The fixture supplies the deployment-time M5 baseline explicitly.
     assert mock_db_session.query(PolicyHistory).count() == 0
     assert mock_db_session.query(PolicyRevision).count() == 2
-    events = mock_db_session.query(AuditEvent).filter_by(
-        action="coi.additional_interest_recorded"
-    ).all()
+    events = (
+        mock_db_session.query(AuditEvent).filter_by(action="coi.additional_interest_recorded").all()
+    )
     assert len(events) == 1
     assert events[0].metadata_json == {
         "coi_type": "Certificate Holder",
@@ -688,9 +692,7 @@ def test_coi_workflow_records_each_certificate_print(mock_db_session):
 def test_coi_workflow_preserves_manual_interests_and_distinguishes_type(mock_db_session):
     policy = Policy(policy_number="COI-INTEREST-2", insured_name="Acme")
     policy.additional_interests.append(
-        AdditionalInterest(
-            name="Manual Bank", address="1 Bank Way", interest_type="Loss Payee"
-        )
+        AdditionalInterest(name="Manual Bank", address="1 Bank Way", interest_type="Loss Payee")
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
@@ -726,15 +728,15 @@ def test_coi_workflow_rejects_invalid_interest_mutations(mock_db_session):
     valid = COIGeneratedInterest(policy_id=policy.id, holder_name="Holder")
 
     with pytest.raises(ValueError, match="database session"):
-        COIWorkflowService(actor=AuditActor(None, "agent@example.com")).record_generated_interest(valid)
+        COIWorkflowService(actor=AuditActor(None, "agent@example.com")).record_generated_interest(
+            valid
+        )
     without_actor = COIWorkflowService(session=mock_db_session).record_generated_interest(valid)
     assert without_actor.created is True
     with pytest.raises(ValueError, match="Holder name"):
         COIWorkflowService(
             session=mock_db_session, actor=AuditActor(None, "agent@example.com")
-        ).record_generated_interest(
-            COIGeneratedInterest(policy_id=policy.id, holder_name="  ")
-        )
+        ).record_generated_interest(COIGeneratedInterest(policy_id=policy.id, holder_name="  "))
     with pytest.raises(ValueError, match="Unsupported"):
         COIWorkflowService(
             session=mock_db_session, actor=AuditActor(None, "agent@example.com")
@@ -951,10 +953,7 @@ def test_admin_service_approves_denies_users_and_records_audit(mock_db_session):
     assert denied.success is True
     assert pending.status == "approved"
     assert denied_candidate.status == "denied"
-    actions = {
-        action
-        for (action,) in mock_db_session.query(AuditEvent.action).all()
-    }
+    actions = {action for (action,) in mock_db_session.query(AuditEvent.action).all()}
     assert {"admin.user_approved", "admin.user_denied"} <= actions
 
 
@@ -1045,7 +1044,9 @@ def test_backup_service_previews_merges_database_bytes_and_cleans_temp(
     assert created_paths
     assert all(not Path(path).exists() for path in created_paths)
     assert mock_db_session.query(AppEvent).filter_by(event_name="admin_database_merge").count() == 1
-    assert mock_db_session.query(AuditEvent).filter_by(action="admin.database_imported").count() == 1
+    assert (
+        mock_db_session.query(AuditEvent).filter_by(action="admin.database_imported").count() == 1
+    )
 
 
 def test_backup_export_audit_uses_fresh_session_after_close(mock_db_session):
@@ -1074,9 +1075,7 @@ def test_backup_export_audit_uses_fresh_session_after_close(mock_db_session):
         actions = {
             row.action
             for row in verify.query(AuditEvent).filter(
-                AuditEvent.action.in_(
-                    ("admin.backup_exported", "admin.holder_exported")
-                )
+                AuditEvent.action.in_(("admin.backup_exported", "admin.holder_exported"))
             )
         }
         assert actions == {"admin.backup_exported", "admin.holder_exported"}
@@ -1149,7 +1148,9 @@ def test_backup_service_unified_import_failure_records_audit_and_telemetry(mock_
         service.import_unified_backup(b"not a zip")
 
     assert mock_db_session.query(AuditEvent).filter_by(action="admin.backup_imported").count() == 1
-    assert mock_db_session.query(AppEvent).filter_by(event_name="admin_app_backup_merge").count() == 1
+    assert (
+        mock_db_session.query(AppEvent).filter_by(event_name="admin_app_backup_merge").count() == 1
+    )
 
 
 def test_telemetry_query_service_builds_dashboard_counts(mock_db_session):

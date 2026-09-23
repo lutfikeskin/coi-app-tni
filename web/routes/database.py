@@ -11,7 +11,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
-from core.database import Policy as PolicyModel
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import (
@@ -29,22 +28,23 @@ from core.application.policy_collection_edits import (
     parse_interest_rows,
     parse_vehicle_rows,
 )
+from core.database import Policy as PolicyModel
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.presenters.database import (
     present_assignment_groups,
     present_coverage_editor,
     present_customer_assignment,
+    present_driver_editor,
+    present_interest_editor,
     present_policy_delete,
     present_policy_delete_link,
     present_policy_detail,
     present_policy_editor,
     present_policy_history,
     present_policy_results,
-    present_driver_editor,
-    present_interest_editor,
     present_vehicle_editor,
 )
 from web.routes.shell import build_shell_context
-from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["policy-database"])
@@ -155,9 +155,7 @@ def needs_customer_assignment_list(
         ) from exc
 
     with request.app.state.runtime.unit_of_work() as uow:
-        portfolio = request.app.state.runtime.portfolio(
-            uow.session, actor=context.actor
-        )
+        portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         result = portfolio.list_needs_customer_assignment(search)
         groups_raw = portfolio.list_needs_customer_assignment_grouped()
     view = present_policy_results(
@@ -174,13 +172,8 @@ def needs_customer_assignment_list(
         if assigned.strip().lower() in {"1", "true", "yes"}
         else None
     )
-    results_url = "/database/needs-customer-assignment" + (
-        f"?page={page}" if page > 1 else ""
-    )
-    if (
-        wants_partial_page(request)
-        and hx_target_id(request) == "database-page-content"
-    ):
+    results_url = "/database/needs-customer-assignment" + (f"?page={page}" if page > 1 else "")
+    if wants_partial_page(request) and hx_target_id(request) == "database-page-content":
         return templates.TemplateResponse(
             request=request,
             name="fragments/database_tab_response.html",
@@ -351,7 +344,9 @@ def needs_customer_assignment_resolve(
         and selected_account_id is None
         and not create_separate
     ):
-        errors["customer_id"] = "Select a servicing customer, a commercial account, or an explicit create action."
+        errors["customer_id"] = (
+            "Select a servicing customer, a commercial account, or an explicit create action."
+        )
 
     tenant_id = context.tenant_id
     if tenant_id is None or int(tenant_id) < 1:
@@ -368,7 +363,9 @@ def needs_customer_assignment_resolve(
                     "The requested policy no longer exists.",
                     error_code="policy.not_found",
                 )
-            reload_tenant = int(tenant_id) if tenant_id is not None and int(tenant_id) >= 1 else None
+            reload_tenant = (
+                int(tenant_id) if tenant_id is not None and int(tenant_id) >= 1 else None
+            )
             customer_candidates = (
                 portfolio.search_assignment_customer_candidates(
                     customer_q, tenant_id=reload_tenant, limit=10
@@ -452,7 +449,9 @@ def needs_customer_assignment_resolve(
     )
 
 
-@router.get("/database/needs-customer-assignment/group/{group_key:path}", response_class=HTMLResponse)
+@router.get(
+    "/database/needs-customer-assignment/group/{group_key:path}", response_class=HTMLResponse
+)
 def needs_customer_assignment_group_detail(
     group_key: str,
     request: Request,
@@ -487,6 +486,7 @@ def needs_customer_assignment_group_detail(
         )
     group_view = present_assignment_groups((target,))[0]
     from web.presenters.database import AssignmentCandidateView  # noqa: local reuse
+
     shell = build_shell_context(request, context)
     shell.update(
         {
@@ -494,7 +494,8 @@ def needs_customer_assignment_group_detail(
             "group": group_view,
             "customer_candidates": tuple(
                 AssignmentCandidateView(
-                    id=c.id, label=c.label,
+                    id=c.id,
+                    label=c.label,
                     secondary=c.secondary or f"Customer #{c.id}",
                     select_value=str(c.id),
                 )
@@ -502,7 +503,8 @@ def needs_customer_assignment_group_detail(
             ),
             "account_candidates": tuple(
                 AssignmentCandidateView(
-                    id=c.id, label=c.label,
+                    id=c.id,
+                    label=c.label,
                     secondary=c.secondary or f"Account #{c.id}",
                     select_value=str(c.id),
                 )
@@ -522,7 +524,9 @@ def needs_customer_assignment_group_detail(
     )
 
 
-@router.post("/database/needs-customer-assignment/group/{group_key:path}", response_class=HTMLResponse)
+@router.post(
+    "/database/needs-customer-assignment/group/{group_key:path}", response_class=HTMLResponse
+)
 def needs_customer_assignment_group_resolve(
     group_key: str,
     request: Request,
@@ -564,7 +568,9 @@ def needs_customer_assignment_group_resolve(
         and selected_account_id is None
         and not create_separate
     ):
-        errors["form"] = "Select a servicing customer, create a new person, or link a commercial account."
+        errors["form"] = (
+            "Select a servicing customer, create a new person, or link a commercial account."
+        )
     if errors:
         return RedirectResponse(
             f"/database/needs-customer-assignment/group/{group_key}?customer_q={customer_q}&account_q={account_q}",
@@ -669,10 +675,7 @@ def policy_list(
             "none": "",
         }
         list_notice = f"Policy {deleted} was deleted.{cleanup_messages.get(cleanup, '')}"
-    if (
-        wants_partial_page(request)
-        and hx_target_id(request) == "database-page-content"
-    ):
+    if wants_partial_page(request) and hx_target_id(request) == "database-page-content":
         return templates.TemplateResponse(
             request=request,
             name="fragments/database_tab_response.html",
@@ -808,9 +811,7 @@ def policy_history(
             error_code="policy.not_found",
         )
     selected_entry_key = None
-    if entry and (
-        entry.startswith("legacy:") or entry.startswith("revision:")
-    ):
+    if entry and (entry.startswith("legacy:") or entry.startswith("revision:")):
         selected_entry_key = entry
     history_view = present_policy_history(
         result,
@@ -944,7 +945,9 @@ async def policy_vehicles_update(
         with request.app.state.runtime.unit_of_work() as uow:
             policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
             if policy is None:
-                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+                raise ResourceNotFoundError(
+                    "The requested policy no longer exists.", error_code="policy.not_found"
+                )
             success, message = request.app.state.runtime.policy_persistence(
                 uow.session,
                 actor=context.actor,
@@ -1058,15 +1061,22 @@ async def policy_drivers_update(
         collection_error = "The policy version is invalid. Reload and try again."
     if errors or collection_error:
         return _render_driver_editor(
-            request, context, detail, rows=drafts, errors=errors,
+            request,
+            context,
+            detail,
+            rows=drafts,
+            errors=errors,
             collection_error=collection_error,
-            message="Correct the driver fields before saving.", status_code=422,
+            message="Correct the driver fields before saving.",
+            status_code=422,
         )
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
             if policy is None:
-                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+                raise ResourceNotFoundError(
+                    "The requested policy no longer exists.", error_code="policy.not_found"
+                )
             success, message = request.app.state.runtime.policy_persistence(
                 uow.session, actor=context.actor
             ).update_driver_collection(
@@ -1078,7 +1088,10 @@ async def policy_drivers_update(
     except StaleVersionError:
         current = _load_policy_detail(request, policy_id)
         return _render_driver_editor(
-            request, context, current, rows=drafts,
+            request,
+            context,
+            current,
+            rows=drafts,
             collection_error="This policy changed after you opened the driver editor.",
             message="Your driver draft was preserved. Review and submit it again.",
             status_code=409,
@@ -1094,8 +1107,15 @@ async def policy_drivers_update(
 
 
 def _render_coverage_editor(
-    request: Request, context: RequestContext, detail, *, rows=None, errors=None,
-    message=None, collection_error=None, status_code: int = 200,
+    request: Request,
+    context: RequestContext,
+    detail,
+    *,
+    rows=None,
+    errors=None,
+    message=None,
+    collection_error=None,
+    status_code: int = 200,
 ):
     editor = present_coverage_editor(
         detail, rows=rows, errors=errors, message=message, collection_error=collection_error
@@ -1103,26 +1123,34 @@ def _render_coverage_editor(
     fragment = {"coverage_editor": editor, "csrf_token": request.state.web_session.csrf_token}
     if wants_fragment_response(request):
         return templates.TemplateResponse(
-            request=request, name="fragments/policy_coverages_editor.html",
-            context=fragment, status_code=status_code,
+            request=request,
+            name="fragments/policy_coverages_editor.html",
+            context=fragment,
+            status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({
-        "page_title": f"Edit coverages · {detail.policy_number}",
-        "detail": present_policy_detail(detail),
-        "coverage_editor": editor,
-        "coverage_edit_mode": True,
-    })
+    shell.update(
+        {
+            "page_title": f"Edit coverages · {detail.policy_number}",
+            "detail": present_policy_detail(detail),
+            "coverage_editor": editor,
+            "coverage_edit_mode": True,
+        }
+    )
     return templates.TemplateResponse(
-        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code,
+        request=request,
+        name="pages/policy_detail.html",
+        context=shell,
+        status_code=status_code,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
 @router.get("/database/policies/{policy_id}/coverages/edit", response_class=HTMLResponse)
 def policy_coverages_edit(
-    policy_id: int, request: Request,
+    policy_id: int,
+    request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     detail = _load_policy_detail(request, policy_id)
@@ -1139,7 +1167,8 @@ def policy_coverages_edit(
 
 @router.post("/database/policies/{policy_id}/coverages", response_class=HTMLResponse)
 async def policy_coverages_update(
-    policy_id: int, request: Request,
+    policy_id: int,
+    request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     form = await request.form()
@@ -1170,15 +1199,22 @@ async def policy_coverages_update(
         collection_error = "The policy version is invalid. Reload and try again."
     if errors or collection_error:
         return _render_coverage_editor(
-            request, context, detail, rows=drafts, errors=errors,
+            request,
+            context,
+            detail,
+            rows=drafts,
+            errors=errors,
             collection_error=collection_error,
-            message="Correct the coverage fields before saving.", status_code=422,
+            message="Correct the coverage fields before saving.",
+            status_code=422,
         )
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
             if policy is None:
-                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+                raise ResourceNotFoundError(
+                    "The requested policy no longer exists.", error_code="policy.not_found"
+                )
             success, message = request.app.state.runtime.policy_persistence(
                 uow.session, actor=context.actor
             ).update_coverage_collection(
@@ -1190,7 +1226,10 @@ async def policy_coverages_update(
     except StaleVersionError:
         current = _load_policy_detail(request, policy_id)
         return _render_coverage_editor(
-            request, context, current, rows=drafts,
+            request,
+            context,
+            current,
+            rows=drafts,
             collection_error="This policy changed after you opened the coverage editor.",
             message="Your coverage draft was preserved. Review and submit it again.",
             status_code=409,
@@ -1198,15 +1237,23 @@ async def policy_coverages_update(
     if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
-            request=request, name="fragments/policy_coverages_read.html",
+            request=request,
+            name="fragments/policy_coverages_read.html",
             context={"detail": present_policy_detail(refreshed), "coverage_notice": message},
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
 
 def _render_interest_editor(
-    request: Request, context: RequestContext, detail, *, rows=None, errors=None,
-    message=None, collection_error=None, status_code: int = 200,
+    request: Request,
+    context: RequestContext,
+    detail,
+    *,
+    rows=None,
+    errors=None,
+    message=None,
+    collection_error=None,
+    status_code: int = 200,
 ):
     editor = present_interest_editor(
         detail, rows=rows, errors=errors, message=message, collection_error=collection_error
@@ -1214,26 +1261,34 @@ def _render_interest_editor(
     fragment = {"interest_editor": editor, "csrf_token": request.state.web_session.csrf_token}
     if wants_fragment_response(request):
         return templates.TemplateResponse(
-            request=request, name="fragments/policy_interests_editor.html",
-            context=fragment, status_code=status_code,
+            request=request,
+            name="fragments/policy_interests_editor.html",
+            context=fragment,
+            status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({
-        "page_title": f"Edit interests · {detail.policy_number}",
-        "detail": present_policy_detail(detail),
-        "interest_editor": editor,
-        "interest_edit_mode": True,
-    })
+    shell.update(
+        {
+            "page_title": f"Edit interests · {detail.policy_number}",
+            "detail": present_policy_detail(detail),
+            "interest_editor": editor,
+            "interest_edit_mode": True,
+        }
+    )
     return templates.TemplateResponse(
-        request=request, name="pages/policy_detail.html", context=shell, status_code=status_code,
+        request=request,
+        name="pages/policy_detail.html",
+        context=shell,
+        status_code=status_code,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
 @router.get("/database/policies/{policy_id}/interests/edit", response_class=HTMLResponse)
 def policy_interests_edit(
-    policy_id: int, request: Request,
+    policy_id: int,
+    request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     return _render_interest_editor(request, context, _load_policy_detail(request, policy_id))
@@ -1241,7 +1296,8 @@ def policy_interests_edit(
 
 @router.post("/database/policies/{policy_id}/interests", response_class=HTMLResponse)
 async def policy_interests_update(
-    policy_id: int, request: Request,
+    policy_id: int,
+    request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     form = await request.form()
@@ -1263,15 +1319,22 @@ async def policy_interests_update(
         collection_error = "The policy version is invalid. Reload and try again."
     if errors or collection_error:
         return _render_interest_editor(
-            request, context, detail, rows=drafts, errors=errors,
+            request,
+            context,
+            detail,
+            rows=drafts,
+            errors=errors,
             collection_error=collection_error,
-            message="Correct the additional-interest fields before saving.", status_code=422,
+            message="Correct the additional-interest fields before saving.",
+            status_code=422,
         )
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             policy = request.app.state.runtime.portfolio(uow.session).get_policy(policy_id)
             if policy is None:
-                raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+                raise ResourceNotFoundError(
+                    "The requested policy no longer exists.", error_code="policy.not_found"
+                )
             success, message = request.app.state.runtime.policy_persistence(
                 uow.session, actor=context.actor
             ).update_additional_interest_collection(
@@ -1283,7 +1346,10 @@ async def policy_interests_update(
     except StaleVersionError:
         current = _load_policy_detail(request, policy_id)
         return _render_interest_editor(
-            request, context, current, rows=drafts,
+            request,
+            context,
+            current,
+            rows=drafts,
             collection_error="This policy changed after you opened the additional-interest editor.",
             message="Your additional-interest draft was preserved. Review and submit it again.",
             status_code=409,
@@ -1291,7 +1357,8 @@ async def policy_interests_update(
     if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
         return templates.TemplateResponse(
-            request=request, name="fragments/policy_interests_read.html",
+            request=request,
+            name="fragments/policy_interests_read.html",
             context={"detail": present_policy_detail(refreshed), "interest_notice": message},
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
@@ -1341,9 +1408,13 @@ def policy_delete_confirmation(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_DELETE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        impact = request.app.state.runtime.portfolio(uow.session).get_policy_deletion_impact(policy_id)
+        impact = request.app.state.runtime.portfolio(uow.session).get_policy_deletion_impact(
+            policy_id
+        )
     if impact is None:
-        raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+        raise ResourceNotFoundError(
+            "The requested policy no longer exists.", error_code="policy.not_found"
+        )
     return _render_policy_delete_confirmation(request, context, impact)
 
 
@@ -1356,9 +1427,13 @@ def policy_delete(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_DELETE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        impact = request.app.state.runtime.portfolio(uow.session).get_policy_deletion_impact(policy_id)
+        impact = request.app.state.runtime.portfolio(uow.session).get_policy_deletion_impact(
+            policy_id
+        )
     if impact is None:
-        raise ResourceNotFoundError("The requested policy no longer exists.", error_code="policy.not_found")
+        raise ResourceNotFoundError(
+            "The requested policy no longer exists.", error_code="policy.not_found"
+        )
     try:
         expected_version = int(version)
         if expected_version < 1:
@@ -1385,7 +1460,9 @@ def policy_delete(
         )
     try:
         with request.app.state.runtime.unit_of_work() as uow:
-            result = request.app.state.runtime.portfolio(uow.session, actor=context.actor).delete_policy_by_id(
+            result = request.app.state.runtime.portfolio(
+                uow.session, actor=context.actor
+            ).delete_policy_by_id(
                 policy_id,
                 expected_version=expected_version,
                 commit=False,
@@ -1398,7 +1475,9 @@ def policy_delete(
             uow.commit()
     except StaleVersionError:
         with request.app.state.runtime.unit_of_work() as uow:
-            current = request.app.state.runtime.portfolio(uow.session).get_policy_deletion_impact(policy_id)
+            current = request.app.state.runtime.portfolio(uow.session).get_policy_deletion_impact(
+                policy_id
+            )
         if current is None:
             raise ResourceNotFoundError(
                 "The requested policy no longer exists.",
@@ -1414,7 +1493,9 @@ def policy_delete(
         )
     except Exception as exc:
         with request.app.state.runtime.unit_of_work() as uow:
-            request.app.state.runtime.portfolio(uow.session, actor=context.actor).record_policy_delete_failure(
+            request.app.state.runtime.portfolio(
+                uow.session, actor=context.actor
+            ).record_policy_delete_failure(
                 type(exc).__name__,
                 commit=False,
             )
@@ -1474,10 +1555,7 @@ def _policy_form_values(**values: str) -> tuple[dict[str, str | None], dict[str,
         errors["expiration_date"] = "Expiration must not be before the effective date."
     if any(ord(character) < 32 for character in cleaned["premium"]):
         errors["premium"] = "Premium contains unsupported characters."
-    payload: dict[str, str | None] = {
-        key: (value or None)
-        for key, value in cleaned.items()
-    }
+    payload: dict[str, str | None] = {key: (value or None) for key, value in cleaned.items()}
     return payload, errors
 
 

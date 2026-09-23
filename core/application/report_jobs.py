@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Callable
 from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactStore
@@ -25,7 +25,6 @@ from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor, AuditService
 from core.database import AppUser, Job
 from core.platform.unit_of_work import UnitOfWork
-
 
 EXPIRING_POLICIES_JOB_TYPE = "database.expiring_policies"
 CUSTOMER_DIRECTORY_JOB_TYPE = "database.customer_directory"
@@ -129,9 +128,7 @@ class ReportJobService:
         report_format: str,
         idempotency_key: str,
     ) -> CreatedJob:
-        request = SearchResultsReportRequest(
-            search_term=search_term, report_format=report_format
-        )
+        request = SearchResultsReportRequest(search_term=search_term, report_format=report_format)
         key = idempotency_key.strip()
         if not key or len(key) > 128:
             raise ValueError("A valid idempotency key is required.")

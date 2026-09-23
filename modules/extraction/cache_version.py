@@ -3,9 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
-from typing import Tuple
 
-from core.logger import logger
 from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
@@ -13,25 +11,26 @@ from core.extraction_contract import (
     THINKING_LEVEL,
     static_carrier_hints_digest,
 )
+from core.logger import logger
 
-from .schemas import (
-    CLASSIFICATION_SCHEMA,
-    COMPLETE_POLICY_SCHEMA,
-    PERSONAL_AUTO_POLICY_SCHEMA,
-    COI_SUMMARY_SCHEMA,
-    ENDORSEMENT_SCHEMA,
-)
+from .products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
+from .products.commercial_auto.prompts import commercial_auto_policy_scope_block
+from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 from .prompts import (
     CLASSIFY_POLICY_PROMPT,
     get_extract_all_prompt,
     get_extract_coi_prompt,
     get_extract_endorsement_prompt,
 )
-from .products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
-from .products.commercial_auto.prompts import commercial_auto_policy_scope_block
-from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+from .schemas import (
+    CLASSIFICATION_SCHEMA,
+    COI_SUMMARY_SCHEMA,
+    COMPLETE_POLICY_SCHEMA,
+    ENDORSEMENT_SCHEMA,
+    PERSONAL_AUTO_POLICY_SCHEMA,
+)
 
-POLICY_TYPE_ENUM: Tuple[str, ...] = tuple(
+POLICY_TYPE_ENUM: tuple[str, ...] = tuple(
     CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
 )
 

@@ -26,7 +26,7 @@ class NavItem:
     capability: Capability
     group: str = "primary"
     icon: str = "grid"
-    children: tuple["NavItem", ...] = ()
+    children: tuple[NavItem, ...] = ()
 
 
 NAV_ITEMS = (
@@ -40,13 +40,31 @@ NAV_ITEMS = (
         icon="document-plus",
         children=(
             NavItem("Create COI", "/coi/create", Capability.COI_COMPOSE, "documents", "document"),
-            NavItem("Create No Loss Statement", "/no-loss/create", Capability.NO_LOSS_COMPOSE, "documents", "document"),
-            NavItem("Create Cancellation", "/cancellation/create", Capability.CANCELLATION_COMPOSE, "documents", "document"),
+            NavItem(
+                "Create No Loss Statement",
+                "/no-loss/create",
+                Capability.NO_LOSS_COMPOSE,
+                "documents",
+                "document",
+            ),
+            NavItem(
+                "Create Cancellation",
+                "/cancellation/create",
+                Capability.CANCELLATION_COMPOSE,
+                "documents",
+                "document",
+            ),
         ),
     ),
     NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
     NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
-    NavItem("Evaluation Corpus", "/admin/evaluation-corpus", Capability.TELEMETRY_READ, "admin", "document"),
+    NavItem(
+        "Evaluation Corpus",
+        "/admin/evaluation-corpus",
+        Capability.TELEMETRY_READ,
+        "admin",
+        "document",
+    ),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
 )
 
@@ -74,14 +92,16 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
                 child for child in item.children if child.capability in context.capabilities
             )
             if child_items:
-                visible.append(NavItem(
-                    item.label,
-                    item.href,
-                    item.capability,
-                    item.group,
-                    item.icon,
-                    child_items,
-                ))
+                visible.append(
+                    NavItem(
+                        item.label,
+                        item.href,
+                        item.capability,
+                        item.group,
+                        item.icon,
+                        child_items,
+                    )
+                )
         elif item.capability in context.capabilities:
             visible.append(item)
     settings_visible = any(
@@ -106,9 +126,7 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         try:
             with request.app.state.runtime.unit_of_work() as uow:
                 if usage_summary is None:
-                    usage_summary = request.app.state.runtime.usage(
-                        uow.session
-                    ).get_today_summary()
+                    usage_summary = request.app.state.runtime.usage(uow.session).get_today_summary()
                     cache.put_usage(usage_summary)
                 if gmail is None:
                     gmail = load_gmail_status(

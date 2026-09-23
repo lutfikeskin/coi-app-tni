@@ -26,9 +26,13 @@ ignore = [
     "BLE001",
     # Naive datetimes are deliberate: SQLite storage with local-time semantics.
     "DTZ",
+    # Long messages are split across lines on purpose inside lists and tuples.
+    "ISC004",
 ]
 
 [lint.per-file-ignores]
+# Package __init__ modules re-export their public (and test-facing) names.
+"**/__init__.py" = ["F401"]
 # Tests use pytest asserts and fixture credentials on purpose.
 "tests/**" = ["S101", "S105", "S106"]
 

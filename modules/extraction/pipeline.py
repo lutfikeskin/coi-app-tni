@@ -1,36 +1,15 @@
 import time
-from typing import Optional
 
-from core.logger import logger
-from core.telemetry import persist_event, new_correlation_id, short_hash
-from core.application.usage_service import UsageService
-from core.application.pdf_upload import validate_pdf_page_count
 from core.application.errors import UnsupportedMediaError
 from core.application.extraction_runs import ExtractionRunService
+from core.application.pdf_upload import validate_pdf_page_count
+from core.application.usage_service import UsageService
+from core.logger import logger
+from core.telemetry import new_correlation_id, persist_event, short_hash
 from core.variant_tracker import VariantTracker
 
-from .knowledge_base import CarrierKnowledgeBase
-from .coverage_registry_minify import get_cached_registry_json
-from .product_profiles import get_product_profile
 from .cache_version import POLICY_TYPE_ENUM
-from .extraction_types import ExtractionContext
-from .extraction_local_cache import (
-    ExtractionCache,
-    extraction_result_cache_scope,
-)
-from .extraction_response import parse_json_response
-from .extraction_assembly import assemble_extraction_result
-from .extraction_postprocess import apply_parsed_extraction
-from .extraction_invoke import invoke_extraction
-from .extraction_hints import build_carrier_context
-from .extraction_outcomes import (
-    cache_hit_outcome,
-    exception_outcome,
-    non_extractable_outcome,
-    parse_error_outcome,
-    success_outcome,
-    unknown_policy_outcome,
-)
+from .coverage_registry_minify import get_cached_registry_json
 from .coverage_signal_audit import (
     audit_coverage_signal_gaps,
     collect_coverage_text_signals,
@@ -43,10 +22,30 @@ from .document_routing import (
     resolve_routing,
     routing_needs_llm_classifier,
 )
-from .provider import ExtractionProvider
+from .extraction_assembly import assemble_extraction_result
 from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerprint
 from .extraction_evidence import build_field_evidence
+from .extraction_hints import build_carrier_context
+from .extraction_invoke import invoke_extraction
+from .extraction_local_cache import (
+    ExtractionCache,
+    extraction_result_cache_scope,
+)
+from .extraction_outcomes import (
+    cache_hit_outcome,
+    exception_outcome,
+    non_extractable_outcome,
+    parse_error_outcome,
+    success_outcome,
+    unknown_policy_outcome,
+)
+from .extraction_postprocess import apply_parsed_extraction
+from .extraction_response import parse_json_response
+from .extraction_types import ExtractionContext
+from .knowledge_base import CarrierKnowledgeBase
 from .pdf_ops import PdfProcessor
+from .product_profiles import get_product_profile
+from .provider import ExtractionProvider
 from .strategy import (
     bounded_strategy_metadata,
     collect_preflight_signals,
@@ -91,10 +90,10 @@ class ExtractionPipeline:
         file_bytes: bytes,
         status_callback=None,
         force_refresh: bool = False,
-        user_policy_type: Optional[str] = None,
-        user_document_type: Optional[str] = None,
-        correlation_id: Optional[str] = None,
-    ) -> tuple[Optional[dict], dict, Optional[str]]:
+        user_policy_type: str | None = None,
+        user_document_type: str | None = None,
+        correlation_id: str | None = None,
+    ) -> tuple[dict | None, dict, str | None]:
         if user_policy_type is not None and user_policy_type not in POLICY_TYPE_ENUM:
             return None, {"source": "error", "cost": 0}, "Invalid policy type"
         if user_document_type is not None:
@@ -109,9 +108,7 @@ class ExtractionPipeline:
             validate_pdf_page_count(page_count)
         except UnsupportedMediaError as exc:
             return None, {"source": "error", "cost": 0}, str(exc)
-        cache_scope = extraction_result_cache_scope(
-            user_policy_type, user_document_type
-        )
+        cache_scope = extraction_result_cache_scope(user_policy_type, user_document_type)
         ctx = ExtractionContext(
             file_bytes=file_bytes,
             file_hash=processor.get_hash(),
@@ -120,9 +117,7 @@ class ExtractionPipeline:
             correlation_id=correlation_id or new_correlation_id("extract"),
         )
         ctx.usage_metadata["correlation_id"] = ctx.correlation_id
-        ctx.usage_metadata["extraction_mode"] = (
-            "manual" if user_policy_type else "auto"
-        )
+        ctx.usage_metadata["extraction_mode"] = "manual" if user_policy_type else "auto"
 
         try:
             run = self.run_service.start_pipeline_run(
@@ -185,9 +180,7 @@ class ExtractionPipeline:
                 ctx,
                 cached_profile,
             )
-            outcome = cache_hit_outcome(
-                self.session, cached_result, ctx, page_count, started_at
-            )
+            outcome = cache_hit_outcome(self.session, cached_result, ctx, page_count, started_at)
             self._finish_run(
                 ctx,
                 "cache_hit",
@@ -214,12 +207,15 @@ class ExtractionPipeline:
                 _provider_context_status(uploaded_file, active_cache),
                 duration_ms=_elapsed_ms(context_started),
             )
-            if routing_needs_llm_classifier(
-                user_policy_type,
-                infer_document_type_hint(processor),
-                infer_policy_type_hint(processor),
-                user_document_type,
-            ) and status_callback:
+            if (
+                routing_needs_llm_classifier(
+                    user_policy_type,
+                    infer_document_type_hint(processor),
+                    infer_policy_type_hint(processor),
+                    user_document_type,
+                )
+                and status_callback
+            ):
                 status_callback(" Classifying Policy Type...")
 
             routing_started = time.perf_counter()
@@ -324,9 +320,7 @@ class ExtractionPipeline:
                 )
                 self._fail_run(ctx, "parse_error", outcome.usage)
                 return outcome.data, outcome.usage, outcome.error
-            self._record_run_step(
-                ctx, "response_parse", "success", duration_ms=parse_duration_ms
-            )
+            self._record_run_step(ctx, "response_parse", "success", duration_ms=parse_duration_ms)
 
             post_started = time.perf_counter()
             post_error = apply_parsed_extraction(
@@ -381,20 +375,16 @@ class ExtractionPipeline:
                         processor,
                         final_policy_type,
                     )
-                    ctx.usage_metadata["coverage_text_signal_count"] = len(
-                        coverage_text_signals
-                    )
+                    ctx.usage_metadata["coverage_text_signal_count"] = len(coverage_text_signals)
                     signal_warnings = audit_coverage_signal_gaps(
                         coverage_text_signals,
                         final_result.get("coverages") or [],
                     )
                     if signal_warnings:
-                        final_result.setdefault("extraction_audit", {})[
-                            "coverage_signal_audit"
-                        ] = signal_warnings
-                final_result["field_evidence"] = build_field_evidence(
-                    processor, final_result
-                )
+                        final_result.setdefault("extraction_audit", {})["coverage_signal_audit"] = (
+                            signal_warnings
+                        )
+                final_result["field_evidence"] = build_field_evidence(processor, final_result)
                 final_result["policy_data_source"] = ctx.usage_metadata.get(
                     "policy_data_source", "full_policy"
                 )
@@ -402,9 +392,7 @@ class ExtractionPipeline:
 
             # Validation must use the profile selected by routing.  The
             # provider payload is evidence, not a new routing decision.
-            initial_validation = self._apply_deterministic_validation(
-                final_result, ctx, profile
-            )
+            initial_validation = self._apply_deterministic_validation(final_result, ctx, profile)
             self._run_targeted_verification(
                 final_result,
                 ctx,
@@ -483,9 +471,7 @@ class ExtractionPipeline:
             duration_ms=_elapsed_ms(cleanup_started),
         )
 
-    def _apply_cached_classification(
-        self, cached_result: dict, ctx: ExtractionContext
-    ) -> None:
+    def _apply_cached_classification(self, cached_result: dict, ctx: ExtractionContext) -> None:
         """Keep cached model evidence while applying the effective selection."""
         cached_classification = cached_result.get("classification")
         if not isinstance(cached_classification, dict):
@@ -525,18 +511,14 @@ class ExtractionPipeline:
         """Preserve prior correction provenance while marking this run provider-free."""
         metadata_fn = getattr(profile, "cached_verification_metadata", None)
         if callable(metadata_fn):
-            cached_result["verification"] = metadata_fn(
-                cached_result.get("verification")
-            )
+            cached_result["verification"] = metadata_fn(cached_result.get("verification"))
 
     def _profile_for_result(self, result: dict, ctx: ExtractionContext):
         """Resolve a product profile for a cached result."""
         classification = result.get("classification") if isinstance(result, dict) else {}
         classification = classification if isinstance(classification, dict) else {}
         policy_type = (
-            ctx.user_selected_policy_type
-            or classification.get("policy_type")
-            or ctx.policy_type
+            ctx.user_selected_policy_type or classification.get("policy_type") or ctx.policy_type
         )
         document_type = classification.get("document_type") or None
         profile = get_product_profile(policy_type, document_type)
@@ -578,22 +560,16 @@ class ExtractionPipeline:
 
     def _retry_count(self, correlation_id: str, before: int = 0) -> int:
         try:
-            cumulative = self._safe_nonnegative_int(
-                self._provider.retries_for(correlation_id)
-            )
+            cumulative = self._safe_nonnegative_int(self._provider.retries_for(correlation_id))
         except Exception:
             cumulative = 0
         try:
-            last_call = self._safe_nonnegative_int(
-                self._provider.last_call_retries()
-            )
+            last_call = self._safe_nonnegative_int(self._provider.last_call_retries())
         except Exception:
             last_call = 0
         return max(0, cumulative - before, last_call)
 
-    def _response_usage_metadata(
-        self, response, *, latency_ms: int, retries: int
-    ) -> dict:
+    def _response_usage_metadata(self, response, *, latency_ms: int, retries: int) -> dict:
         usage = getattr(response, "usage", None)
         input_tokens = self._safe_nonnegative_int(
             getattr(usage, "input_tokens", 0) if usage is not None else 0
@@ -613,9 +589,7 @@ class ExtractionPipeline:
         if not total_tokens:
             total_tokens = input_tokens + output_tokens
         model = str(getattr(response, "model", None) or EXTRACTION_MODEL)
-        pricing = self.usage_service.PRICING.get(
-            model, self.usage_service.PRICING["default"]
-        )
+        pricing = self.usage_service.PRICING.get(model, self.usage_service.PRICING["default"])
         fresh_input = max(0, input_tokens - cached_input_tokens)
         cost = (
             fresh_input * pricing["input"]
@@ -738,16 +712,12 @@ class ExtractionPipeline:
                 try:
                     ctx.usage_metadata["llm_retries"] = max(
                         self._safe_nonnegative_int(ctx.usage_metadata.get("llm_retries")),
-                        self._safe_nonnegative_int(
-                            self._provider.retries_for(ctx.correlation_id)
-                        ),
+                        self._safe_nonnegative_int(self._provider.retries_for(ctx.correlation_id)),
                     )
                 except Exception:
                     pass
 
-        final_validation = self._apply_deterministic_validation(
-            final_result, ctx, profile
-        )
+        final_validation = self._apply_deterministic_validation(final_result, ctx, profile)
         final_result["verification"] = metadata_fn(
             targets,
             used_in_current_run=attempted,
@@ -846,8 +816,7 @@ class ExtractionPipeline:
         validation = result.get("validation") if isinstance(result, dict) else {}
         validation_summary = (
             validation.get("summary")
-            if isinstance(validation, dict)
-            and isinstance(validation.get("summary"), dict)
+            if isinstance(validation, dict) and isinstance(validation.get("summary"), dict)
             else None
         )
         quality_flags = {
@@ -892,15 +861,15 @@ class ExtractionPipeline:
         if not ctx.extraction_run_id:
             return
         try:
-            self.run_service.record_pipeline_step(ctx.extraction_run_id, "completed", "failed", metadata={"error_class": error_class})
+            self.run_service.record_pipeline_step(
+                ctx.extraction_run_id, "completed", "failed", metadata={"error_class": error_class}
+            )
             self.run_service.fail_pipeline_run(ctx.extraction_run_id, error_class, usage)
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")
 
-    def _prepare_provider_context(
-        self, file_bytes, processor, ctx, cache_system, status_callback
-    ):
+    def _prepare_provider_context(self, file_bytes, processor, ctx, cache_system, status_callback):
         if status_callback:
             status_callback(" Checking Context Cache...")
         active_cache = self._provider.get_reusable_cache(ctx.file_hash, cache_system)
@@ -920,13 +889,9 @@ class ExtractionPipeline:
             ) and self._should_attempt_cache(processor):
                 active_cache = self._provider.create_cache(uploaded_file)
                 if active_cache:
-                    self._provider.save_cache_metadata(
-                        ctx.file_hash, cache_system, active_cache
-                    )
+                    self._provider.save_cache_metadata(ctx.file_hash, cache_system, active_cache)
             else:
-                cache_system.mark_non_cacheable(
-                    ctx.file_hash, "document_too_small_for_cache"
-                )
+                cache_system.mark_non_cacheable(ctx.file_hash, "document_too_small_for_cache")
                 logger.info("Skipping cache create (small/non-cacheable document).")
 
         return uploaded_file, active_cache
@@ -936,9 +901,7 @@ class ExtractionPipeline:
             return
         ctx.usage_metadata["llm_retries"] = ctx.usage_metadata.get(
             "llm_retries", 0
-        ) + self._safe_nonnegative_int(
-            self._provider.last_call_retries()
-        )
+        ) + self._safe_nonnegative_int(self._provider.last_call_retries())
         usage = getattr(response, "usage", None)
         if usage is None:
             return
@@ -952,29 +915,26 @@ class ExtractionPipeline:
         if not total_tokens:
             total_tokens = input_tokens + output_tokens
         ctx.usage_metadata["prompt_tokens"] = (
-            self._safe_nonnegative_int(ctx.usage_metadata.get("prompt_tokens"))
-            + input_tokens
+            self._safe_nonnegative_int(ctx.usage_metadata.get("prompt_tokens")) + input_tokens
         )
         ctx.usage_metadata["cached_content_tokens"] = (
             self._safe_nonnegative_int(ctx.usage_metadata.get("cached_content_tokens"))
             + cached_tokens
         )
         ctx.usage_metadata["output_tokens"] = (
-            self._safe_nonnegative_int(ctx.usage_metadata.get("output_tokens"))
-            + output_tokens
+            self._safe_nonnegative_int(ctx.usage_metadata.get("output_tokens")) + output_tokens
         )
         ctx.usage_metadata["total_tokens"] = (
-            self._safe_nonnegative_int(ctx.usage_metadata.get("total_tokens"))
-            + total_tokens
+            self._safe_nonnegative_int(ctx.usage_metadata.get("total_tokens")) + total_tokens
         )
         response_usage = self._response_usage_metadata(
             response,
             latency_ms=getattr(response, "latency_ms", 0),
             retries=0,
         )
-        ctx.usage_metadata["cost"] = float(
-            ctx.usage_metadata.get("cost") or 0.0
-        ) + response_usage["cost"]
+        ctx.usage_metadata["cost"] = (
+            float(ctx.usage_metadata.get("cost") or 0.0) + response_usage["cost"]
+        )
 
     def _track_variant(self, processor: PdfProcessor, ctx: ExtractionContext) -> str:
         try:
@@ -1001,9 +961,9 @@ def process_pdf(
     api_key,
     status_callback=None,
     force_refresh: bool = False,
-    user_policy_type: Optional[str] = None,
-    user_document_type: Optional[str] = None,
-    correlation_id: Optional[str] = None,
+    user_policy_type: str | None = None,
+    user_document_type: str | None = None,
+    correlation_id: str | None = None,
     session=None,
 ):
     """Compatibility entry point; provider composition lives in ``entry.py``."""

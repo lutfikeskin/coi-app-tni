@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from alembic import command
 from alembic.config import Config
 
+from alembic import command
+from core.application.policy_revision_backfill import PolicyRevisionBackfillService
 from core.database import (
     DocumentLink,
     Policy,
@@ -20,7 +21,6 @@ from core.database import (
     PolicyRevisionChange,
     PolicyTerm,
 )
-from core.application.policy_revision_backfill import PolicyRevisionBackfillService
 
 pytestmark = pytest.mark.postgres
 

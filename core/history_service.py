@@ -17,33 +17,33 @@ from .database import Policy
 
 class HistoryService:
     SCALAR_FIELD_MAP = {
-        'carrier_name': 'carrier_name',
-        'underwriter_name': 'underwriter_name',
-        'naic_number': 'naic_number',
-        'effective_date': 'effective_date',
-        'expiration_date': 'expiration_date',
-        'premium': 'premium',
-        'premium_amount': 'premium_amount',
-        'premium_currency': 'premium_currency',
-        'premium_source': 'premium_source',
-        'premium_synced_at': 'premium_synced_at',
-        'premium_match_status': 'premium_match_status',
-        'bitrix_deal_id': 'bitrix_deal_id',
-        'insured_name': 'insured_name',
-        'business_name': 'business_name',
-        'insured_address': 'insured_address',
-        'insured_city': 'insured_city',
-        'insured_state_code': 'insured_state_code',
-        'insured_zip': 'insured_zip',
-        'financial_responsibility_name': 'financial_responsibility_name',
-        'policy_type': 'policy_type',
-        'account_type': 'account_type',
-        'document_type': 'document_type',
-        'classification_confidence': 'classification_confidence',
-        'classification_signals': 'classification_signals',
-        'field_confidences': 'field_confidences',
-        'premium_audit_flag': 'premium_audit_flag',
-        'status': 'status',
+        "carrier_name": "carrier_name",
+        "underwriter_name": "underwriter_name",
+        "naic_number": "naic_number",
+        "effective_date": "effective_date",
+        "expiration_date": "expiration_date",
+        "premium": "premium",
+        "premium_amount": "premium_amount",
+        "premium_currency": "premium_currency",
+        "premium_source": "premium_source",
+        "premium_synced_at": "premium_synced_at",
+        "premium_match_status": "premium_match_status",
+        "bitrix_deal_id": "bitrix_deal_id",
+        "insured_name": "insured_name",
+        "business_name": "business_name",
+        "insured_address": "insured_address",
+        "insured_city": "insured_city",
+        "insured_state_code": "insured_state_code",
+        "insured_zip": "insured_zip",
+        "financial_responsibility_name": "financial_responsibility_name",
+        "policy_type": "policy_type",
+        "account_type": "account_type",
+        "document_type": "document_type",
+        "classification_confidence": "classification_confidence",
+        "classification_signals": "classification_signals",
+        "field_confidences": "field_confidences",
+        "premium_audit_flag": "premium_audit_flag",
+        "status": "status",
     }
 
     def __init__(self, session: Session):
@@ -52,10 +52,10 @@ class HistoryService:
     def _normalize(self, val):
         """Reduces '100,000' and 100000 to same value for comparison."""
         from utils.text_utils import normalize_string
-        
+
         # Special case for currency-like values
-        if isinstance(val, str) and ('$' in val or ',' in val):
-             pass
+        if isinstance(val, str) and ("$" in val or "," in val):
+            pass
 
         return normalize_string(normalize_nullish_value(val))
 
@@ -85,7 +85,7 @@ class HistoryService:
             "vehicles": False,
             "drivers": False,
             "coverages": False,
-            "additional_interests": False
+            "additional_interests": False,
         }
 
     def _vehicle_sig(self, vehicle):
@@ -111,7 +111,7 @@ class HistoryService:
         changes = []
         collection_changes = self._collection_changes_template()
 
-        p_data = new_data.get('policy', {})
+        p_data = new_data.get("policy", {})
 
         for json_key, attr in self.SCALAR_FIELD_MAP.items():
             if json_key in p_data:
@@ -119,58 +119,42 @@ class HistoryService:
                 old_val = getattr(policy, attr)
 
                 if self._normalize(parsed_new) != self._normalize(old_val):
-                    changes.append({
-                        "field": attr,
-                        "old_value": str(old_val),
-                        "new_value": str(parsed_new)
-                    })
+                    changes.append(
+                        {"field": attr, "old_value": str(old_val), "new_value": str(parsed_new)}
+                    )
 
-        if 'vehicles' in new_data:
-            new_vehs = new_data.get('vehicles', [])
+        if "vehicles" in new_data:
+            new_vehs = new_data.get("vehicles", [])
             old_sigs = self._sorted_sigs(policy.vehicles, self._vehicle_sig)
             new_sigs = self._sorted_sigs(new_vehs, self._vehicle_sig)
             if old_sigs != new_sigs:
-                changes.append({
-                    "field": "vehicles",
-                    "old_value": old_sigs,
-                    "new_value": new_sigs
-                })
+                changes.append({"field": "vehicles", "old_value": old_sigs, "new_value": new_sigs})
                 collection_changes["vehicles"] = True
 
-        if 'coverages' in new_data:
-            new_covs = new_data.get('coverages', [])
+        if "coverages" in new_data:
+            new_covs = new_data.get("coverages", [])
             old_sigs = self._sorted_sigs(policy.coverages, self._coverage_sig)
             new_sigs = self._sorted_sigs(new_covs, self._coverage_sig)
             if old_sigs != new_sigs:
-                changes.append({
-                    "field": "coverages",
-                    "old_value": old_sigs,
-                    "new_value": new_sigs
-                })
+                changes.append({"field": "coverages", "old_value": old_sigs, "new_value": new_sigs})
                 collection_changes["coverages"] = True
 
-        if 'drivers' in new_data:
-            new_drvs = new_data.get('drivers', [])
+        if "drivers" in new_data:
+            new_drvs = new_data.get("drivers", [])
             old_sigs = self._sorted_sigs(policy.drivers, self._driver_sig)
             new_sigs = self._sorted_sigs(new_drvs, self._driver_sig)
             if old_sigs != new_sigs:
-                changes.append({
-                    "field": "drivers",
-                    "old_value": old_sigs,
-                    "new_value": new_sigs
-                })
+                changes.append({"field": "drivers", "old_value": old_sigs, "new_value": new_sigs})
                 collection_changes["drivers"] = True
 
-        if 'additional_interests' in new_data:
-            new_ais = new_data.get('additional_interests', [])
+        if "additional_interests" in new_data:
+            new_ais = new_data.get("additional_interests", [])
             old_sigs = self._sorted_sigs(policy.additional_interests, self._additional_interest_sig)
             new_sigs = self._sorted_sigs(new_ais, self._additional_interest_sig)
             if old_sigs != new_sigs:
-                changes.append({
-                    "field": "additional_interests",
-                    "old_value": old_sigs,
-                    "new_value": new_sigs
-                })
+                changes.append(
+                    {"field": "additional_interests", "old_value": old_sigs, "new_value": new_sigs}
+                )
                 collection_changes["additional_interests"] = True
 
         # Limit diffs need both sides of coverage data. Skipping when coverages
@@ -186,9 +170,15 @@ class HistoryService:
             new_extras = new_data.get("extraction_extras") or "{}"
             old_extras = policy.extraction_extras or "{}"
             try:
-                new_parsed = json.loads(new_extras) if isinstance(new_extras, str) else new_extras or {}
-                old_parsed = json.loads(old_extras) if isinstance(old_extras, str) else old_extras or {}
-                if (new_parsed or {}).get("product_extensions") != (old_parsed or {}).get("product_extensions"):
+                new_parsed = (
+                    json.loads(new_extras) if isinstance(new_extras, str) else new_extras or {}
+                )
+                old_parsed = (
+                    json.loads(old_extras) if isinstance(old_extras, str) else old_extras or {}
+                )
+                if (new_parsed or {}).get("product_extensions") != (old_parsed or {}).get(
+                    "product_extensions"
+                ):
                     is_changed = True
             except (json.JSONDecodeError, TypeError):
                 if new_extras != old_extras:

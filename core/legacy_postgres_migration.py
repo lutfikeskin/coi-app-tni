@@ -8,22 +8,23 @@ import os
 import sqlite3
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator
+from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, JSON, LargeBinary, func, select, text
+from sqlalchemy import JSON, Boolean, Date, DateTime, LargeBinary, func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from core.application.document_issuances import (
-    SOURCE_TO_TARGET_TABLES,
-    TARGET_TO_SOURCE_TABLES,
     LEGACY_SOURCE_ONLY_COLUMNS,
     LEGACY_SOURCE_TABLE,
+    SOURCE_TO_TARGET_TABLES,
+    TARGET_TO_SOURCE_TABLES,
     issuance_values_from_legacy_row,
 )
 from core.application.identity_service import DEFAULT_TENANT_ID
@@ -223,9 +224,7 @@ def _table_hash(connection: sqlite3.Connection, table: str) -> str:
     digest = hashlib.sha256()
     for row in connection.execute(f'SELECT * FROM "{table}" ORDER BY "{order}"'):
         values = [row[column] for column in columns]
-        digest.update(
-            json.dumps(values, default=str, separators=(",", ":")).encode("utf-8")
-        )
+        digest.update(json.dumps(values, default=str, separators=(",", ":")).encode("utf-8"))
         digest.update(b"\n")
     return digest.hexdigest()
 
@@ -241,10 +240,7 @@ def inventory_prepared_source(source: PreparedSource) -> dict[str, Any]:
             row
             for row in all_fk_violations
             if str(row[0]) not in SKIPPED_SOURCE_TABLES
-            and not (
-                str(row[0]) == LEGACY_SOURCE_TABLE
-                and str(row[2]) == "additional_interests"
-            )
+            and not (str(row[0]) == LEGACY_SOURCE_TABLE and str(row[2]) == "additional_interests")
         ]
         tables = _source_tables(connection)
         target_tables = set(Base.metadata.tables)
@@ -258,23 +254,15 @@ def inventory_prepared_source(source: PreparedSource) -> dict[str, Any]:
         hashes: dict[str, str] = {}
         ignored_columns: dict[str, list[str]] = {}
         for table in tables:
-            counts[table] = int(
-                connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
-            )
+            counts[table] = int(connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
             hashes[table] = _table_hash(connection, table)
             if table in SKIPPED_SOURCE_TABLES:
                 classifications[table] = "excluded"
                 continue
             target_name = SOURCE_TO_TARGET_TABLES.get(table, table)
-            classifications[table] = (
-                "transformed" if table in TRANSFORMED_TABLES else "imported"
-            )
-            source_columns = {
-                row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')
-            }
-            target_columns = {
-                column.name for column in Base.metadata.tables[target_name].columns
-            }
+            classifications[table] = "transformed" if table in TRANSFORMED_TABLES else "imported"
+            source_columns = {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')}
+            target_columns = {column.name for column in Base.metadata.tables[target_name].columns}
             allowed_extras = (
                 LEGACY_SOURCE_ONLY_COLUMNS if table in SOURCE_TO_TARGET_TABLES else set()
             )
@@ -352,9 +340,7 @@ def _source_rows(connection: sqlite3.Connection, table: str) -> Iterator[dict[st
 def _require_empty_target(connection) -> None:
     populated: list[str] = []
     for table_name in sorted(set(Base.metadata.tables) - LINEAGE_TABLES):
-        count = connection.execute(
-            text(f'SELECT COUNT(*) FROM "{table_name}"')
-        ).scalar_one()
+        count = connection.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar_one()
         if count:
             populated.append(table_name)
     if populated:
@@ -364,10 +350,7 @@ def _require_empty_target(connection) -> None:
 
 
 def _id_set(connection, table_name: str) -> set[int]:
-    return {
-        int(row[0])
-        for row in connection.execute(text(f'SELECT id FROM "{table_name}"'))
-    }
+    return {int(row[0]) for row in connection.execute(text(f'SELECT id FROM "{table_name}"'))}
 
 
 def _copy_source_tables(
@@ -422,9 +405,10 @@ def _copy_source_tables(
             }:
                 exclude_row(name, source_id)
                 continue
-            if name in {"job_outbox", "artifacts"} and int(
-                source_row.get("job_id") or 0
-            ) not in included_job_ids:
+            if (
+                name in {"job_outbox", "artifacts"}
+                and int(source_row.get("job_id") or 0) not in included_job_ids
+            ):
                 exclude_row(name, source_id)
                 continue
             if name == "job_outbox" and status in {"pending", "dispatching"}:
@@ -678,7 +662,11 @@ def _normalize_identity_and_lifecycle(session: Session) -> dict[str, int]:
 
     transaction_service = PolicyTransactionService(session)
     for endorsement in session.query(PolicyEndorsement).order_by(PolicyEndorsement.id):
-        parent = session.get(Policy, endorsement.parent_policy_id) if endorsement.parent_policy_id else None
+        parent = (
+            session.get(Policy, endorsement.parent_policy_id)
+            if endorsement.parent_policy_id
+            else None
+        )
         if parent is None or parent.policy_term_id is None:
             continue
         exists = (
@@ -871,9 +859,9 @@ def migrate_prepared_source(
                 "identity_assignment_backlog": counts.get("policies", 0)
                 and int(
                     target_connection.execute(
-                        select(func.count()).select_from(Policy.__table__).where(
-                            Policy.__table__.c.customer_id.is_(None)
-                        )
+                        select(func.count())
+                        .select_from(Policy.__table__)
+                        .where(Policy.__table__.c.customer_id.is_(None))
                     ).scalar_one()
                 ),
                 "finding_count": 0,
@@ -934,12 +922,16 @@ def reconcile_source(
     target_revision = verify_postgres_schema(target_engine)
     findings: list[dict[str, Any]] = []
     with target_engine.connect() as connection:
-        run_row = connection.execute(
-            select(DataMigrationRun.__table__).where(
-                DataMigrationRun.__table__.c.source_sha256 == source.input_sha256,
-                DataMigrationRun.__table__.c.status == "completed",
+        run_row = (
+            connection.execute(
+                select(DataMigrationRun.__table__).where(
+                    DataMigrationRun.__table__.c.source_sha256 == source.input_sha256,
+                    DataMigrationRun.__table__.c.status == "completed",
+                )
             )
-        ).mappings().one_or_none()
+            .mappings()
+            .one_or_none()
+        )
         if run_row is None:
             findings.append({"code": "completed_migration_run_missing"})
             row_map_count = 0
@@ -969,16 +961,18 @@ def reconcile_source(
                 findings.append({"code": "target_count_drift"})
             if stored_report.get("target_table_hashes") != _target_hashes(connection):
                 findings.append({"code": "target_hash_drift"})
-        fk_rows = connection.execute(
-            text(
-                "SELECT conrelid::regclass::text AS table_name, conname "
-                "FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+        fk_rows = (
+            connection.execute(
+                text(
+                    "SELECT conrelid::regclass::text AS table_name, conname "
+                    "FROM pg_constraint WHERE contype = 'f' AND NOT convalidated"
+                )
             )
-        ).mappings().all()
+            .mappings()
+            .all()
+        )
         for row in fk_rows:
-            findings.append(
-                {"code": "unvalidated_foreign_key", "table": row["table_name"]}
-            )
+            findings.append({"code": "unvalidated_foreign_key", "table": row["table_name"]})
         findings.extend(_sequence_findings(connection))
     report = {
         "read_only": True,

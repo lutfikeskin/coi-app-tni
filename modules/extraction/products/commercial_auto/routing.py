@@ -4,9 +4,7 @@ from core.document_taxonomy import DOCUMENT_TYPES
 
 # Extractable taxonomy goals currently served by Commercial Auto.
 COMMERCIAL_AUTO_SUPPORTED_DOCUMENT_TYPES = frozenset(
-    doc_type
-    for doc_type, meta in DOCUMENT_TYPES.items()
-    if meta.get("extractable") is not False
+    doc_type for doc_type, meta in DOCUMENT_TYPES.items() if meta.get("extractable") is not False
 )
 
 

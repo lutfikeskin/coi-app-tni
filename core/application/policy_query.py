@@ -6,13 +6,12 @@ import calendar
 import json
 import re
 from collections.abc import Iterator, Mapping
-from typing import Any
 from datetime import date, timedelta
+from typing import Any
 
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
-from core.application.errors import ApplicationValidationError, ConflictError, ResourceNotFoundError
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -36,6 +35,7 @@ from core.application.dto.policies import (
     PolicySummary,
     VehicleSummary,
 )
+from core.application.errors import ApplicationValidationError, ConflictError, ResourceNotFoundError
 from core.application.policy_factory import prepare_extraction_candidate
 from core.application.policy_history_mapping import (
     is_synthetic_import_backfill,
@@ -43,7 +43,14 @@ from core.application.policy_history_mapping import (
     revision_to_history_entry,
     validated_revision_paths,
 )
-from core.collection_compare import policy_collection_payload
+from core.application.policy_lifecycle import resolve_policy_status
+from core.application.policy_service_support import (
+    RELATIONSHIP_CANDIDATE_LIMIT,
+    RELATIONSHIP_SCORE_THRESHOLD,
+    preview_orphan_customer_cleanup,
+    score_policy_relationship,
+)
+from core.audit import AuditActor
 from core.canonical_policy import (
     SNAPSHOT_VERSION,
     CanonicalPolicyError,
@@ -51,14 +58,7 @@ from core.canonical_policy import (
     canonical_snapshot_hash,
     snapshot_from_dict,
 )
-from core.application.policy_lifecycle import resolve_policy_status
-from core.application.policy_service_support import (
-    RELATIONSHIP_CANDIDATE_LIMIT,
-    RELATIONSHIP_SCORE_THRESHOLD,
-    score_policy_relationship,
-    preview_orphan_customer_cleanup,
-)
-from core.audit import AuditActor
+from core.collection_compare import policy_collection_payload
 from core.database import (
     Account,
     AccountPartyRole,
@@ -69,17 +69,17 @@ from core.database import (
     CustomerEntity,
     Document,
     Driver,
-    PolicyMaster,
-    PolicyRevision,
-    PolicyRevisionChange,
-    PolicyTerm,
     ExternalPremiumSnapshot,
     ExtractionRun,
     Party,
     PartyAlias,
     Policy,
     PolicyEndorsement,
+    PolicyMaster,
     PolicyRelationship,
+    PolicyRevision,
+    PolicyRevisionChange,
+    PolicyTerm,
     Vehicle,
 )
 from core.duplicate_detection import DuplicateDetectionService
@@ -97,36 +97,34 @@ class PolicyQueryService:
     def get_dashboard_metrics(self):
         vehicle_count = self.session.query(func.count(Vehicle.id)).scalar_subquery()
         status_expression = self._policy_status_expression()
-        total_policies, total_vehicles, active_policies, needs_assignment = (
-            self.session.query(
-                func.count(Policy.id),
-                vehicle_count,
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (status_expression == "active", 1),
-                            else_=0,
-                        )
-                    ),
-                    0,
+        total_policies, total_vehicles, active_policies, needs_assignment = self.session.query(
+            func.count(Policy.id),
+            vehicle_count,
+            func.coalesce(
+                func.sum(
+                    case(
+                        (status_expression == "active", 1),
+                        else_=0,
+                    )
                 ),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                and_(
-                                    Policy.customer_id.is_(None),
-                                    status_expression == "active",
-                                ),
-                                1,
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                Policy.customer_id.is_(None),
+                                status_expression == "active",
                             ),
-                            else_=0,
-                        )
-                    ),
-                    0,
+                            1,
+                        ),
+                        else_=0,
+                    )
                 ),
-            ).one()
-        )
+                0,
+            ),
+        ).one()
 
         all_premiums = self.session.query(Policy.premium).all()
         total_premium = 0.0
@@ -198,10 +196,7 @@ class PolicyQueryService:
                 selectinload(Policy.additional_interests),
             )
         return (
-            q.order_by(Policy.updated_at.desc(), Policy.id.desc())
-            .offset(offset)
-            .limit(limit)
-            .all()
+            q.order_by(Policy.updated_at.desc(), Policy.id.desc()).offset(offset).limit(limit).all()
         )
 
     def iter_policy_search_pages(
@@ -236,21 +231,41 @@ class PolicyQueryService:
         legacy_status = func.lower(
             func.replace(func.replace(func.coalesce(Policy.status, ""), "-", "_"), " ", "_")
         )
-        explicit = ("canceled", "cancelled", "expired", "future", "lapsed", "non_renewed", "nonrenewed", "replaced", "rescinded")
+        explicit = (
+            "canceled",
+            "cancelled",
+            "expired",
+            "future",
+            "lapsed",
+            "non_renewed",
+            "nonrenewed",
+            "replaced",
+            "rescinded",
+        )
         return case(
-            (policy_status.in_(explicit), case((policy_status == "cancelled", "canceled"), (policy_status == "nonrenewed", "non_renewed"), else_=policy_status)),
-            (legacy_status.in_(explicit), case((legacy_status == "cancelled", "canceled"), (legacy_status == "nonrenewed", "non_renewed"), else_=legacy_status)),
+            (
+                policy_status.in_(explicit),
+                case(
+                    (policy_status == "cancelled", "canceled"),
+                    (policy_status == "nonrenewed", "non_renewed"),
+                    else_=policy_status,
+                ),
+            ),
+            (
+                legacy_status.in_(explicit),
+                case(
+                    (legacy_status == "cancelled", "canceled"),
+                    (legacy_status == "nonrenewed", "non_renewed"),
+                    else_=legacy_status,
+                ),
+            ),
             (Policy.effective_date > today, "future"),
             (Policy.expiration_date < today, "expired"),
             else_="active",
         )
 
     def count_policies_by_status(self, status: str) -> int:
-        return (
-            self.session.query(Policy)
-            .filter(self._policy_status_expression() == status)
-            .count()
-        )
+        return self.session.query(Policy).filter(self._policy_status_expression() == status).count()
 
     def count_needs_customer_assignment(self) -> int:
         """Count active policies with no persisted servicing Customer.
@@ -266,9 +281,7 @@ class PolicyQueryService:
             .count()
         )
 
-    def list_needs_customer_assignment(
-        self, query: PolicySearchQuery
-    ) -> PageResult[PolicySummary]:
+    def list_needs_customer_assignment(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         """Return detached active policies structurally known to lack a Customer."""
         policies = (
             self.session.query(Policy)
@@ -278,18 +291,20 @@ class PolicyQueryService:
         )
         total = policies.count()
         page_items = (
-            policies.offset((query.page - 1) * query.page_size)
-            .limit(query.page_size)
-            .all()
+            policies.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
         )
         return PageResult(
             items=tuple(
                 PolicySummary(
                     id=int(policy.id),
                     policy_number=str(policy.policy_number or ""),
-                    insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+                    insured_name=str(
+                        policy.insured_name or policy.business_name or "Unknown insured"
+                    ),
                     carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
-                    underwriter_name=str(policy.underwriter_name) if policy.underwriter_name else None,
+                    underwriter_name=str(policy.underwriter_name)
+                    if policy.underwriter_name
+                    else None,
                     policy_type=str(policy.policy_type) if policy.policy_type else None,
                     effective_date=policy.effective_date,
                     expiration_date=policy.expiration_date,
@@ -346,9 +361,13 @@ class PolicyQueryService:
                         PolicySummary(
                             id=int(p.id),
                             policy_number=str(p.policy_number or ""),
-                            insured_name=str(p.insured_name or p.business_name or "Unknown insured"),
+                            insured_name=str(
+                                p.insured_name or p.business_name or "Unknown insured"
+                            ),
                             carrier_name=str(p.carrier_name) if p.carrier_name else None,
-                            underwriter_name=str(p.underwriter_name) if p.underwriter_name else None,
+                            underwriter_name=str(p.underwriter_name)
+                            if p.underwriter_name
+                            else None,
                             policy_type=str(p.policy_type) if p.policy_type else None,
                             effective_date=p.effective_date,
                             expiration_date=p.expiration_date,
@@ -493,7 +512,9 @@ class PolicyQueryService:
         elif query.sort == "insured_name_asc":
             q = q.order_by(Policy.insured_name.asc(), Policy.id.asc())
         elif query.sort == "expiration_asc":
-            q = q.order_by(Policy.expiration_date.is_(None), Policy.expiration_date.asc(), Policy.id.asc())
+            q = q.order_by(
+                Policy.expiration_date.is_(None), Policy.expiration_date.asc(), Policy.id.asc()
+            )
         else:
             q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
         if search_term:
@@ -505,9 +526,13 @@ class PolicyQueryService:
                 PolicySummary(
                     id=int(policy.id),
                     policy_number=str(policy.policy_number or ""),
-                    insured_name=str(policy.insured_name or policy.business_name or "Unknown insured"),
+                    insured_name=str(
+                        policy.insured_name or policy.business_name or "Unknown insured"
+                    ),
                     carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
-                    underwriter_name=str(policy.underwriter_name) if policy.underwriter_name else None,
+                    underwriter_name=str(policy.underwriter_name)
+                    if policy.underwriter_name
+                    else None,
                     policy_type=str(policy.policy_type) if policy.policy_type else None,
                     effective_date=policy.effective_date,
                     expiration_date=policy.expiration_date,
@@ -606,7 +631,9 @@ class PolicyQueryService:
                     combined_single_limit=coverage.combined_single_limit,
                     aggregate=coverage.aggregate,
                     deductible=coverage.deductible,
-                    descriptor=str(coverage.limit_descriptor) if coverage.limit_descriptor else None,
+                    descriptor=str(coverage.limit_descriptor)
+                    if coverage.limit_descriptor
+                    else None,
                     family=str(coverage.family) if coverage.family else None,
                     vehicle_vin=(
                         str(coverage.vehicle.vin)
@@ -633,9 +660,7 @@ class PolicyQueryService:
                 DriverSummary(
                     full_name=str(driver.full_name or "Unnamed driver"),
                     is_excluded=bool(driver.is_excluded),
-                    license_number=(
-                        str(driver.license_number) if driver.license_number else None
-                    ),
+                    license_number=(str(driver.license_number) if driver.license_number else None),
                 )
                 for driver in policy.drivers
             ),
@@ -654,9 +679,7 @@ class PolicyQueryService:
                 AdditionalInterestSummary(
                     name=str(interest.name or "Unnamed interest"),
                     address=str(interest.address) if interest.address else None,
-                    interest_type=(
-                        str(interest.interest_type) if interest.interest_type else None
-                    ),
+                    interest_type=(str(interest.interest_type) if interest.interest_type else None),
                 )
                 for interest in policy.additional_interests
             ),
@@ -671,12 +694,16 @@ class PolicyQueryService:
             policy.customer_id,
             excluding_policy_id=policy_id,
         )
-        relationships = self.session.query(PolicyRelationship).filter(
-            or_(
-                PolicyRelationship.policy_id == policy_id,
-                PolicyRelationship.related_policy_id == policy_id,
+        relationships = (
+            self.session.query(PolicyRelationship)
+            .filter(
+                or_(
+                    PolicyRelationship.policy_id == policy_id,
+                    PolicyRelationship.related_policy_id == policy_id,
+                )
             )
-        ).count()
+            .count()
+        )
         return PolicyDeletionImpact(
             policy_id=policy_id,
             version=int(policy.version),
@@ -684,15 +711,27 @@ class PolicyQueryService:
             vehicles=self.session.query(Vehicle).filter_by(policy_id=policy_id).count(),
             drivers=self.session.query(Driver).filter_by(policy_id=policy_id).count(),
             coverages=self.session.query(Coverage).filter_by(policy_id=policy_id).count(),
-            additional_interests=self.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count(),
+            additional_interests=self.session.query(AdditionalInterest)
+            .filter_by(policy_id=policy_id)
+            .count(),
             history_entries=self._history_entry_count(policy_id),
-            endorsements=self.session.query(PolicyEndorsement).filter_by(parent_policy_id=policy_id).count(),
+            endorsements=self.session.query(PolicyEndorsement)
+            .filter_by(parent_policy_id=policy_id)
+            .count(),
             relationships=relationships,
-            premium_snapshots=self.session.query(ExternalPremiumSnapshot).filter_by(policy_id=policy_id).count(),
+            premium_snapshots=self.session.query(ExternalPremiumSnapshot)
+            .filter_by(policy_id=policy_id)
+            .count(),
             documents=self.session.query(Document).filter_by(policy_id=policy_id).count(),
-            extraction_runs=self.session.query(ExtractionRun).filter_by(policy_id=policy_id).count(),
-            coi_email_operations=self.session.query(COIEmailOperation).filter_by(policy_id=policy_id).count(),
-            inbound_replacements=self.session.query(Policy).filter(Policy.replaced_by_policy_id == policy_id).count(),
+            extraction_runs=self.session.query(ExtractionRun)
+            .filter_by(policy_id=policy_id)
+            .count(),
+            coi_email_operations=self.session.query(COIEmailOperation)
+            .filter_by(policy_id=policy_id)
+            .count(),
+            inbound_replacements=self.session.query(Policy)
+            .filter(Policy.replaced_by_policy_id == policy_id)
+            .count(),
             customer_cleanup_reason=str(cleanup.get("reason") or "unknown"),
         )
 
@@ -716,9 +755,7 @@ class PolicyQueryService:
             int(term.tenant_id), int(term.id)
         )
         if not has_revisions:
-            return self._list_legacy_policy_history(
-                policy_id, page=page, page_size=page_size
-            )
+            return self._list_legacy_policy_history(policy_id, page=page, page_size=page_size)
 
         assert term is not None
         legacy_count = (
@@ -739,7 +776,12 @@ class PolicyQueryService:
         policy, term, _ = self._resolve_policy_term_for_history(policy_id)
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
-        links = (term, policy.policy_master, policy.account, policy.customer.account if policy.customer else None)
+        links = (
+            term,
+            policy.policy_master,
+            policy.account,
+            policy.customer.account if policy.customer else None,
+        )
         tenants = {link.tenant_id for link in links if link is not None}
         if len(tenants) > 1 or any(type(tenant) is not int or tenant < 1 for tenant in tenants):
             raise ConflictError("Policy ownership has inconsistent tenants.")
@@ -789,12 +831,8 @@ class PolicyQueryService:
             raise ApplicationValidationError(
                 "policy term tenant does not match the policy master tenant"
             )
-        if policy.policy_master_id is None or int(policy.policy_master_id) != int(
-            master.id
-        ):
-            raise ApplicationValidationError(
-                "policy is not linked to the resolved policy master"
-            )
+        if policy.policy_master_id is None or int(policy.policy_master_id) != int(master.id):
+            raise ApplicationValidationError("policy is not linked to the resolved policy master")
 
         return policy, term, master
 
@@ -806,9 +844,7 @@ class PolicyQueryService:
             int(term.tenant_id), int(term.id)
         )
         if not has_revisions:
-            return (
-                self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
-            )
+            return self.session.query(PolicyHistory).filter_by(policy_id=policy_id).count()
         assert term is not None
         legacy_count = (
             self.session.query(func.count(PolicyHistory.id))
@@ -825,14 +861,16 @@ class PolicyQueryService:
                 )
                 .all()
             )
-            visible = sum(
-                1 for row in revisions if not is_synthetic_import_backfill(row)
-            )
+            visible = sum(1 for row in revisions if not is_synthetic_import_backfill(row))
             return legacy_count + visible
-        return self.session.query(PolicyRevision).filter_by(
-            tenant_id=int(term.tenant_id),
-            policy_term_id=int(term.id),
-        ).count()
+        return (
+            self.session.query(PolicyRevision)
+            .filter_by(
+                tenant_id=int(term.tenant_id),
+                policy_term_id=int(term.id),
+            )
+            .count()
+        )
 
     def _term_has_revisions(self, tenant_id: int, policy_term_id: int) -> bool:
         rows = (
@@ -900,16 +938,13 @@ class PolicyQueryService:
         )
         revision_by_id = {int(row.id): row for row in revisions}
         index: list[tuple[str, int, object, int]] = [
-            ("legacy", int(row_id), timestamp, int(row_id))
-            for row_id, timestamp in legacy_keys
+            ("legacy", int(row_id), timestamp, int(row_id)) for row_id, timestamp in legacy_keys
         ]
         for row in revisions:
             if is_synthetic_import_backfill(row):
                 continue
             revision_id = int(row.id)
-            index.append(
-                ("revision", revision_id, row.recorded_at, revision_id)
-            )
+            index.append(("revision", revision_id, row.recorded_at, revision_id))
         index.sort(
             key=lambda item: (
                 item[2] is not None,
@@ -927,13 +962,9 @@ class PolicyQueryService:
         legacy_map: dict[int, PolicyHistoryEntry] = {}
         if legacy_ids:
             legacy_rows = (
-                self.session.query(PolicyHistory)
-                .filter(PolicyHistory.id.in_(legacy_ids))
-                .all()
+                self.session.query(PolicyHistory).filter(PolicyHistory.id.in_(legacy_ids)).all()
             )
-            legacy_map = {
-                int(row.id): legacy_history_row_to_entry(row) for row in legacy_rows
-            }
+            legacy_map = {int(row.id): legacy_history_row_to_entry(row) for row in legacy_rows}
 
         revision_entries = self._history_entries_for_revisions(
             term,
@@ -1066,18 +1097,15 @@ class PolicyQueryService:
                     )
                 previous = None
             else:
-                if (
-                    change.from_revision_id is None
-                    or int(row.previous_revision_id) != int(change.from_revision_id)
+                if change.from_revision_id is None or int(row.previous_revision_id) != int(
+                    change.from_revision_id
                 ):
                     raise ConflictError(
                         f"revision {row.revision_number} predecessor chain is inconsistent"
                     )
                 previous = predecessor_map.get(int(row.previous_revision_id))
                 if previous is None:
-                    raise ConflictError(
-                        f"revision {row.revision_number} predecessor is missing"
-                    )
+                    raise ConflictError(f"revision {row.revision_number} predecessor is missing")
                 if (
                     int(previous.tenant_id) != tenant_id
                     or int(previous.policy_term_id) != policy_term_id
@@ -1124,9 +1152,7 @@ class PolicyQueryService:
 
         revision_number = int(revision.revision_number)
         if int(revision.tenant_id) != tenant_id or int(revision.policy_term_id) != policy_term_id:
-            raise ConflictError(
-                f"revision {revision_number} is outside the validated policy term"
-            )
+            raise ConflictError(f"revision {revision_number} is outside the validated policy term")
         if str(revision.snapshot_schema_version or "") != SNAPSHOT_VERSION:
             raise ConflictError(
                 f"revision {revision_number} has an unsupported snapshot schema version"
@@ -1160,9 +1186,7 @@ class PolicyQueryService:
             ) from exc
 
         if stored_bytes != canonical_bytes:
-            raise ConflictError(
-                f"revision {revision_number} snapshot is not canonical v1 content"
-            )
+            raise ConflictError(f"revision {revision_number} snapshot is not canonical v1 content")
         if str(revision.content_hash or "") != canonical_snapshot_hash(snapshot):
             raise ConflictError(
                 f"revision {revision_number} snapshot content hash does not match stored content_hash"
@@ -1227,7 +1251,9 @@ class PolicyQueryService:
             )
             party_name = None
             if customer.party is not None:
-                party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
+                party_name = (
+                    str(customer.party.display_name or customer.party.legal_name or "") or None
+                )
             items.append(
                 CustomerSummary(
                     id=int(customer.id),
@@ -1325,8 +1351,12 @@ class PolicyQueryService:
             needs_real_name_entry=bool(customer.needs_real_name_entry),
             version=int(customer.version or 1),
             created_at=customer.created_at,
-            account_name=(str(customer.account.display_name) if customer.account is not None else None),
-            account_type=(str(customer.account.account_type) if customer.account is not None else None),
+            account_name=(
+                str(customer.account.display_name) if customer.account is not None else None
+            ),
+            account_type=(
+                str(customer.account.account_type) if customer.account is not None else None
+            ),
             account_status=(str(customer.account.status) if customer.account is not None else None),
             party_name=party_name,
             party_type=(str(customer.party.party_type) if customer.party is not None else None),
@@ -1378,12 +1408,7 @@ class PolicyQueryService:
                 selectinload(Customer.account),
                 selectinload(Customer.party).selectinload(Party.aliases),
             )
-        return (
-            q.order_by(Customer.full_name)
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
+        return q.order_by(Customer.full_name).offset(offset).limit(limit).all()
 
     def iter_customer_pages(
         self,
@@ -1414,7 +1439,9 @@ class PolicyQueryService:
         return self.search_policies(None, limit=10000, offset=0)
 
     def get_policy_by_number(self, policy_number):
-        return DuplicateDetectionService(self.session).find_policy_by_normalized_number(policy_number)
+        return DuplicateDetectionService(self.session).find_policy_by_normalized_number(
+            policy_number
+        )
 
     def get_policy_by_id(self, policy_id):
         return self.session.get(Policy, policy_id)
@@ -1463,35 +1490,56 @@ class PolicyQueryService:
         return self._expiring_policies_query(days).count()
 
     def get_expiring_policies(self, days=30):
-        return self._expiring_policies_query(days).order_by(
-            Policy.expiration_date.asc(),
-            Policy.id.asc(),
-        ).all()
+        return (
+            self._expiring_policies_query(days)
+            .order_by(
+                Policy.expiration_date.asc(),
+                Policy.id.asc(),
+            )
+            .all()
+        )
 
     def check_duplicate(self, policy_number):
         if not policy_number:
             return None
         return self.get_policy_by_number(policy_number)
 
-    def detect_duplicate_for_extraction(self, extraction_result: dict, include_policy: bool = False) -> dict:
-        return DuplicateDetectionService(self.session).analyze_payload(extraction_result).to_dict(
-            include_policy=include_policy
+    def detect_duplicate_for_extraction(
+        self, extraction_result: dict, include_policy: bool = False
+    ) -> dict:
+        return (
+            DuplicateDetectionService(self.session)
+            .analyze_payload(extraction_result)
+            .to_dict(include_policy=include_policy)
         )
 
-    def preview_update_from_extraction(self, existing_policy: Policy, extraction_result: dict) -> dict:
-        from core.canonical_policy.adapters import content_from_normalized_payload
+    def preview_update_from_extraction(
+        self, existing_policy: Policy, extraction_result: dict
+    ) -> dict:
         from core.canonical_policy import content_to_dict
+        from core.canonical_policy.adapters import content_from_normalized_payload
+
         normalized = prepare_extraction_candidate(extraction_result, existing_policy)
         is_changed, changes, collection_changes = HistoryService(self.session).preview_changes(
             existing_policy,
             normalized,
         )
-        latest = (self.session.query(PolicyRevision)
-                  .filter_by(policy_term_id=existing_policy.policy_term_id)
-                  .order_by(PolicyRevision.revision_number.desc()).first()) if existing_policy.policy_term_id else None
+        latest = (
+            (
+                self.session.query(PolicyRevision)
+                .filter_by(policy_term_id=existing_policy.policy_term_id)
+                .order_by(PolicyRevision.revision_number.desc())
+                .first()
+            )
+            if existing_policy.policy_term_id
+            else None
+        )
         if latest is not None:
-            is_changed = (latest.snapshot_schema_version != SNAPSHOT_VERSION
-                          or latest.canonical_snapshot != content_to_dict(content_from_normalized_payload(normalized)))
+            is_changed = (
+                latest.snapshot_schema_version != SNAPSHOT_VERSION
+                or latest.canonical_snapshot
+                != content_to_dict(content_from_normalized_payload(normalized))
+            )
         return {
             "is_changed": is_changed,
             "changes": changes,
@@ -1502,7 +1550,8 @@ class PolicyQueryService:
             "prepared_policy_version": existing_policy.version,
             "save_blocker": (
                 "This policy's history has not been initialized. An administrator must run the existing policy-history backfill before it can be updated."
-                if latest is None else ""
+                if latest is None
+                else ""
             ),
         }
 
@@ -1537,10 +1586,7 @@ class PolicyQueryService:
             )
             .all()
         )
-        monthly = {
-            f"{calendar.month_abbr[month.month]} {month.year}": 0
-            for month in month_starts
-        }
+        monthly = {f"{calendar.month_abbr[month.month]} {month.year}": 0 for month in month_starts}
         for (exp_date,) in expiring:
             if exp_date:
                 label = f"{calendar.month_abbr[exp_date.month]} {exp_date.year}"
@@ -1597,8 +1643,12 @@ class PolicyQueryService:
                             "policy_number": candidate.policy_number,
                             "insured_name": candidate.insured_name,
                             "policy_type": candidate.policy_type,
-                            "effective_date": str(candidate.effective_date) if candidate.effective_date else None,
-                            "expiration_date": str(candidate.expiration_date) if candidate.expiration_date else None,
+                            "effective_date": str(candidate.effective_date)
+                            if candidate.effective_date
+                            else None,
+                            "expiration_date": str(candidate.expiration_date)
+                            if candidate.expiration_date
+                            else None,
                             "policy_status": candidate.policy_status,
                             "carrier_name": candidate.carrier_name,
                             "underwriter_name": candidate.underwriter_name,
@@ -1608,4 +1658,6 @@ class PolicyQueryService:
                     }
                 )
 
-        return sorted(scored, key=lambda item: item["score"], reverse=True)[:RELATIONSHIP_CANDIDATE_LIMIT]
+        return sorted(scored, key=lambda item: item["score"], reverse=True)[
+            :RELATIONSHIP_CANDIDATE_LIMIT
+        ]

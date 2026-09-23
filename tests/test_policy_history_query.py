@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-
 import hashlib
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -27,7 +26,13 @@ def test_policy_history_query_is_detached_ordered_and_paginated(mock_db_session)
                 source="Manual_Edit",
                 event_type="MANUAL_EDIT",
                 policy_version=index + 1,
-                changes=[{"field": "insured_name", "old_value": f"old-{index}", "new_value": f"new-{index}"}],
+                changes=[
+                    {
+                        "field": "insured_name",
+                        "old_value": f"old-{index}",
+                        "new_value": f"new-{index}",
+                    }
+                ],
             )
         )
     mock_db_session.add(
@@ -43,7 +48,9 @@ def test_policy_history_query_is_detached_ordered_and_paginated(mock_db_session)
     mock_db_session.commit()
 
     first = PolicyQueryService(mock_db_session).list_policy_history(policy.id, page=1, page_size=10)
-    second = PolicyQueryService(mock_db_session).list_policy_history(policy.id, page=2, page_size=10)
+    second = PolicyQueryService(mock_db_session).list_policy_history(
+        policy.id, page=2, page_size=10
+    )
 
     assert first is not None and second is not None
     assert first.total_items == 12
@@ -109,9 +116,9 @@ def test_policy_history_query_validates_bounds_and_missing_policy(mock_db_sessio
 from core.application.errors import ApplicationValidationError, ConflictError
 from core.database import (
     PolicyMaster,
-    PolicyTerm,
     PolicyRevision,
     PolicyRevisionChange,
+    PolicyTerm,
 )
 
 
@@ -188,7 +195,12 @@ def _make_revision(
         from_revision_id=previous_id,
         to_revision_id=revision.id,
         changed_paths=paths if paths is not None else ["$"],
-        change_summary_json=json.dumps({"initial": previous_id is None, "changed_path_count": len(paths) if paths is not None else 1}),
+        change_summary_json=json.dumps(
+            {
+                "initial": previous_id is None,
+                "changed_path_count": len(paths) if paths is not None else 1,
+            }
+        ),
     )
     session.add(change)
     session.flush()
@@ -196,7 +208,13 @@ def _make_revision(
 
 
 def test_revision_history_derives_tenant_from_term_master(mock_db_session):
-    master = PolicyMaster(tenant_id=2, carrier_name="Carrier", policy_number_raw="REV-1", policy_number_normalized="rev-1", lob_code="ca")
+    master = PolicyMaster(
+        tenant_id=2,
+        carrier_name="Carrier",
+        policy_number_raw="REV-1",
+        policy_number_normalized="rev-1",
+        lob_code="ca",
+    )
     mock_db_session.add(master)
     mock_db_session.flush()
     term = PolicyTerm(tenant_id=2, policy_master_id=master.id, term_sequence=1)
@@ -206,7 +224,9 @@ def test_revision_history_derives_tenant_from_term_master(mock_db_session):
     mock_db_session.add(policy)
     mock_db_session.flush()
 
-    _make_revision(mock_db_session, term, 1, {"identity": {"carrier_name": "Carrier"}}, None, "issuance", ["$"])
+    _make_revision(
+        mock_db_session, term, 1, {"identity": {"carrier_name": "Carrier"}}, None, "issuance", ["$"]
+    )
     result = PolicyQueryService(mock_db_session).list_policy_history(policy.id)
 
     assert result is not None
@@ -216,7 +236,13 @@ def test_revision_history_derives_tenant_from_term_master(mock_db_session):
 
 
 def test_revision_history_rejects_cross_tenant_master(mock_db_session):
-    master = PolicyMaster(tenant_id=2, carrier_name="Carrier", policy_number_raw="REV-X", policy_number_normalized="rev-x", lob_code="ca")
+    master = PolicyMaster(
+        tenant_id=2,
+        carrier_name="Carrier",
+        policy_number_raw="REV-X",
+        policy_number_normalized="rev-x",
+        lob_code="ca",
+    )
     mock_db_session.add(master)
     mock_db_session.flush()
     term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
@@ -226,13 +252,21 @@ def test_revision_history_rejects_cross_tenant_master(mock_db_session):
     mock_db_session.add(policy)
     mock_db_session.flush()
 
-    _make_revision(mock_db_session, term, 1, {"identity": {"carrier_name": "Carrier"}}, None, "issuance", ["$"])
+    _make_revision(
+        mock_db_session, term, 1, {"identity": {"carrier_name": "Carrier"}}, None, "issuance", ["$"]
+    )
     with pytest.raises(ApplicationValidationError, match="does not match the policy master"):
         PolicyQueryService(mock_db_session).list_policy_history(policy.id)
 
 
 def test_revision_history_paginates_and_resolves_page_boundary_predecessor(mock_db_session):
-    master = PolicyMaster(tenant_id=1, carrier_name="Carrier", policy_number_raw="REV-PAGE", policy_number_normalized="rev-page", lob_code="ca")
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Carrier",
+        policy_number_raw="REV-PAGE",
+        policy_number_normalized="rev-page",
+        lob_code="ca",
+    )
     mock_db_session.add(master)
     mock_db_session.flush()
     term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
@@ -242,9 +276,27 @@ def test_revision_history_paginates_and_resolves_page_boundary_predecessor(mock_
     mock_db_session.add(policy)
     mock_db_session.flush()
 
-    first = _make_revision(mock_db_session, term, 1, {"identity": {"carrier_name": "A"}}, None, "issuance", ["$"])
-    second = _make_revision(mock_db_session, term, 2, {"identity": {"carrier_name": "B"}}, first.id, "manual_edit", ["identity.carrier_name"])
-    third = _make_revision(mock_db_session, term, 3, {"identity": {"carrier_name": "C"}}, second.id, "re_extraction", ["identity.carrier_name"])
+    first = _make_revision(
+        mock_db_session, term, 1, {"identity": {"carrier_name": "A"}}, None, "issuance", ["$"]
+    )
+    second = _make_revision(
+        mock_db_session,
+        term,
+        2,
+        {"identity": {"carrier_name": "B"}},
+        first.id,
+        "manual_edit",
+        ["identity.carrier_name"],
+    )
+    third = _make_revision(
+        mock_db_session,
+        term,
+        3,
+        {"identity": {"carrier_name": "C"}},
+        second.id,
+        "re_extraction",
+        ["identity.carrier_name"],
+    )
     mock_db_session.add(
         PolicyHistory(
             policy_id=policy.id,
@@ -364,7 +416,13 @@ def test_revision_only_history_keeps_import_backfill_when_no_legacy(mock_db_sess
 
 
 def test_revision_history_fails_closed_on_missing_change_row(mock_db_session):
-    master = PolicyMaster(tenant_id=1, carrier_name="Carrier", policy_number_raw="REV-MISSING", policy_number_normalized="rev-missing", lob_code="ca")
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Carrier",
+        policy_number_raw="REV-MISSING",
+        policy_number_normalized="rev-missing",
+        lob_code="ca",
+    )
     mock_db_session.add(master)
     mock_db_session.flush()
     term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
@@ -397,7 +455,13 @@ def test_revision_history_fails_closed_on_missing_change_row(mock_db_session):
 
 
 def test_revision_history_fails_closed_on_predecessor_mismatch(mock_db_session):
-    master = PolicyMaster(tenant_id=1, carrier_name="Carrier", policy_number_raw="REV-CHAIN", policy_number_normalized="rev-chain", lob_code="ca")
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Carrier",
+        policy_number_raw="REV-CHAIN",
+        policy_number_normalized="rev-chain",
+        lob_code="ca",
+    )
     mock_db_session.add(master)
     mock_db_session.flush()
     term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
@@ -407,7 +471,9 @@ def test_revision_history_fails_closed_on_predecessor_mismatch(mock_db_session):
     mock_db_session.add(policy)
     mock_db_session.flush()
 
-    first = _make_revision(mock_db_session, term, 1, {"identity": {"carrier_name": "A"}}, None, "issuance", ["$"])
+    first = _make_revision(
+        mock_db_session, term, 1, {"identity": {"carrier_name": "A"}}, None, "issuance", ["$"]
+    )
     second = PolicyRevision(
         tenant_id=1,
         policy_term_id=term.id,
@@ -479,7 +545,13 @@ def _revision_history_policy(session, policy_number="REV-CORRUPT"):
 
 
 def test_revision_history_fails_closed_on_malformed_snapshot(mock_db_session):
-    master = PolicyMaster(tenant_id=1, carrier_name="Carrier", policy_number_raw="REV-BAD", policy_number_normalized="rev-bad", lob_code="ca")
+    master = PolicyMaster(
+        tenant_id=1,
+        carrier_name="Carrier",
+        policy_number_raw="REV-BAD",
+        policy_number_normalized="rev-bad",
+        lob_code="ca",
+    )
     mock_db_session.add(master)
     mock_db_session.flush()
     term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)

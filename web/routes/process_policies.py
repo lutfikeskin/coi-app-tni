@@ -22,8 +22,8 @@ from core.application.errors import (
     UnsupportedMediaError,
 )
 from core.application.extraction_jobs import (
-    JobReviewSaveCommand,
     SUPPORTED_POLICY_TYPE_OVERRIDES,
+    JobReviewSaveCommand,
 )
 from core.application.extraction_review import (
     ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
@@ -31,13 +31,19 @@ from core.application.extraction_review import (
     parse_manual_entry_form,
     parse_review_collection_overrides,
 )
+from core.application.identity_service import ReviewIdentityDecision
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
-from web.pdfjs import pdfjs_available
-from web.htmx import HTMX_VARY_HEADERS, hx_target_id, is_htmx_request, wants_fragment_response, wants_partial_page
 from web.errors import _application_status
-from core.application.identity_service import ReviewIdentityDecision
+from web.htmx import (
+    HTMX_VARY_HEADERS,
+    hx_target_id,
+    is_htmx_request,
+    wants_fragment_response,
+    wants_partial_page,
+)
+from web.pdfjs import pdfjs_available
 from web.presenters.process_policies import (
     present_process_policies_detail,
     present_process_policies_job,
@@ -153,10 +159,7 @@ def _policy_overrides_from_form(
     unknown: list[str] = []
     for key in form.keys():
         name = str(key)
-        if (
-            ignore_htmx_autosave_internal_keys
-            and name in _HTMX_AUTOSAVE_INTERNAL_KEYS
-        ):
+        if ignore_htmx_autosave_internal_keys and name in _HTMX_AUTOSAVE_INTERNAL_KEYS:
             continue
         if name in reserved or name.startswith(_COLLECTION_PREFIXES):
             continue
@@ -278,15 +281,11 @@ def _upload_view(request: Request):
 
 def _queue_view(request: Request, context: RequestContext):
     with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        )
+        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
         details = service.list_recent_jobs(limit=EXTRACTION_QUEUE_LIMIT)
         reviews = {}
         for detail in details:
-            disposition = str(
-                detail.snapshot.result_summary.get("review_disposition") or ""
-            )
+            disposition = str(detail.snapshot.result_summary.get("review_disposition") or "")
             if (
                 detail.has_review_payload
                 and detail.snapshot.status.value == "succeeded"
@@ -356,12 +355,7 @@ def _job_status_response(
     view = present_process_policies_job(detail, review=review, action_error=action_error)
     # Succeeded jobs with a usable review continue into the workbench instead of
     # stopping on a second Save/Review decision page.
-    if (
-        view.review_href
-        and review is not None
-        and review.available
-        and not action_error
-    ):
+    if view.review_href and review is not None and review.available and not action_error:
         if request.headers.get("HX-Request", "").lower() == "true":
             return Response(
                 status_code=204,
@@ -418,9 +412,7 @@ async def _read_upload_limited(
     if total == 0:
         raise UnsupportedMediaError("Only PDF documents are accepted.")
     if not magic_checked:
-        validate_pdf_magic_and_type(
-            head=b"".join(parts)[:8], content_type=upload.content_type
-        )
+        validate_pdf_magic_and_type(head=b"".join(parts)[:8], content_type=upload.content_type)
     return b"".join(parts), digest.hexdigest()
 
 
@@ -468,7 +460,7 @@ def process_policies_queue_status(
 def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
     """Derive a deterministic per-file key so resubmitting the same batch is a no-op."""
 
-    combined = f"{request_key}:{file_sha256.lower()}".encode("utf-8")
+    combined = f"{request_key}:{file_sha256.lower()}".encode()
     return hashlib.sha256(combined).hexdigest()
 
 
@@ -566,9 +558,9 @@ def process_policies_job_page(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        detail = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).detail(job_uuid)
+        detail = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor).detail(
+            job_uuid
+        )
     if detail is None:
         raise ResourceNotFoundError("Extraction job was not found.")
     return _job_status_response(request, context, detail)
@@ -581,9 +573,9 @@ def process_policies_job_status(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        detail = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).detail(job_uuid)
+        detail = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor).detail(
+            job_uuid
+        )
     if detail is None:
         raise ResourceNotFoundError("Extraction job was not found.")
     return _job_status_response(request, context, detail)
@@ -596,9 +588,9 @@ def process_policies_job_cancel(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).cancel_job(job_uuid)
+        request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor).cancel_job(
+            job_uuid
+        )
         uow.commit()
     return _queue_status_response(request, context)
 
@@ -732,9 +724,7 @@ async def process_policies_job_review_draft(
     expected_version = 0
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
-        overrides = _policy_overrides_from_form(
-            form, ignore_htmx_autosave_internal_keys=True
-        )
+        overrides = _policy_overrides_from_form(form, ignore_htmx_autosave_internal_keys=True)
         collections = _collection_overrides_from_form(form)
         match_meta = _match_meta_from_form(form)
         with request.app.state.runtime.unit_of_work() as uow:
@@ -870,7 +860,10 @@ async def process_policies_job_save(
     create_customer_name = str(match_meta.get("create_customer_name") or "")
     duplicate_action = str(match_meta.get("duplicate_action") or "") or None
     confirm_existing_update = str(form.get("confirm_existing_update") or "").strip().lower() in {
-        "1", "true", "yes", "on"
+        "1",
+        "true",
+        "yes",
+        "on",
     }
     create_documents = str(form.get("create_documents") or "").strip().lower() in {
         "1",
@@ -892,7 +885,9 @@ async def process_policies_job_save(
                     duplicate_action=duplicate_action,
                     confirm_existing_update=confirm_existing_update,
                     review_identity=ReviewIdentityDecision(
-                        confirm_customer_id=int(confirm_customer_id) if confirm_customer_id is not None else None,
+                        confirm_customer_id=int(confirm_customer_id)
+                        if confirm_customer_id is not None
+                        else None,
                         deny_customer_match=deny_customer_match,
                         create_customer_name=create_customer_name,
                     ),
@@ -908,11 +903,20 @@ async def process_policies_job_save(
             review = request.app.state.runtime.extraction_jobs(
                 uow.session, actor=context.actor
             ).build_review_with_submitted_values(
-                job_uuid, policy_overrides=overrides, collection_overrides=collections,
+                job_uuid,
+                policy_overrides=overrides,
+                collection_overrides=collections,
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
-        return _review_page(request, context, job_uuid, review=review,
-                            draft_notice=exc.detail, draft_notice_tone="error", status_code=_application_status(exc))
+        return _review_page(
+            request,
+            context,
+            job_uuid,
+            review=review,
+            draft_notice=exc.detail,
+            draft_notice_tone="error",
+            status_code=_application_status(exc),
+        )
     # "Save and create documents" → go directly to COI creation for the saved policy
     if create_documents:
         if result.policy_id is not None:
@@ -947,9 +951,9 @@ def process_policies_job_skip(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).skip_review(job_uuid, idempotency_key=idempotency_key)
+        request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor).skip_review(
+            job_uuid, idempotency_key=idempotency_key
+        )
         uow.commit()
     if request.headers.get("HX-Request", "").lower() == "true":
         return _queue_status_response(request, context)

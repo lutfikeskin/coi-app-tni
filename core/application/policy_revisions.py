@@ -10,9 +10,10 @@ transaction; the caller's ``UnitOfWork`` owns commit/rollback.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -25,12 +26,12 @@ from core.application.errors import (
     FieldError,
     ResourceNotFoundError,
 )
+from core.audit import AuditActor
 from core.canonical_policy import (
     CanonicalPolicySnapshot,
     canonical_snapshot_hash,
     canonical_snapshot_json,
 )
-from core.audit import AuditActor
 from core.database import (
     Document,
     DocumentLink,
@@ -39,7 +40,6 @@ from core.database import (
     PolicyRevisionChange,
     PolicyTerm,
 )
-
 
 _REVISION_NUMBER_CONSTRAINT = "uq_policy_revisions_revision_number"
 
@@ -71,25 +71,18 @@ def _is_revision_number_conflict(exc: IntegrityError) -> bool:
     revision-number conflict.
     """
 
-    constraint_name = getattr(
-        getattr(exc.orig, "diag", None), "constraint_name", None
-    )
+    constraint_name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
     if constraint_name:
         return _REVISION_NUMBER_CONSTRAINT in str(constraint_name)
     message = str(exc.orig or "").lower()
-    return (
-        "unique constraint failed" in message
-        and "policy_revisions.revision_number" in message
-    )
+    return "unique constraint failed" in message and "policy_revisions.revision_number" in message
 
 
 def _frozen_snapshot(value: Any) -> Any:
     """Return a deeply immutable, detached copy of a stored snapshot."""
 
     if isinstance(value, Mapping):
-        return MappingProxyType(
-            {str(key): _frozen_snapshot(item) for key, item in value.items()}
-        )
+        return MappingProxyType({str(key): _frozen_snapshot(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(_frozen_snapshot(item) for item in value)
     return value
@@ -181,9 +174,7 @@ def _derive_changed_paths(
 def _detail_from_row(row: PolicyRevision, session: Session) -> PolicyRevisionDetail:
     raw_snapshot = row.canonical_snapshot
     if not isinstance(raw_snapshot, Mapping):
-        raise ConflictError(
-            f"revision {row.revision_number} has a malformed canonical snapshot"
-        )
+        raise ConflictError(f"revision {row.revision_number} has a malformed canonical snapshot")
     detached = json.loads(json.dumps(raw_snapshot))
     changes = (
         session.query(PolicyRevisionChange)
@@ -200,18 +191,14 @@ def _detail_from_row(row: PolicyRevision, session: Session) -> PolicyRevisionDet
     change = changes[0]
     changed_paths = _validated_changed_paths(change.changed_paths)
     stored_summary = change.change_summary_json
-    change_summary = _frozen_snapshot(
-        stored_summary if isinstance(stored_summary, Mapping) else {}
-    )
+    change_summary = _frozen_snapshot(stored_summary if isinstance(stored_summary, Mapping) else {})
     return PolicyRevisionDetail(
         id=int(row.id),
         tenant_id=int(row.tenant_id),
         policy_term_id=int(row.policy_term_id),
         revision_number=int(row.revision_number),
         previous_revision_id=(
-            int(row.previous_revision_id)
-            if row.previous_revision_id is not None
-            else None
+            int(row.previous_revision_id) if row.previous_revision_id is not None else None
         ),
         snapshot_schema_version=str(row.snapshot_schema_version or ""),
         canonical_snapshot=_frozen_snapshot(detached),
@@ -225,14 +212,10 @@ def _detail_from_row(row: PolicyRevision, session: Session) -> PolicyRevisionDet
         actor_user_id=row.actor_user_id,
         source_correlation_id=row.source_correlation_id,
         source_document_id=(
-            int(row.source_document_id)
-            if row.source_document_id is not None
-            else None
+            int(row.source_document_id) if row.source_document_id is not None else None
         ),
         source_extraction_run_id=(
-            int(row.source_extraction_run_id)
-            if row.source_extraction_run_id is not None
-            else None
+            int(row.source_extraction_run_id) if row.source_extraction_run_id is not None else None
         ),
         changed_paths=changed_paths,
         change_summary=change_summary,
@@ -284,21 +267,16 @@ class PolicyRevisionService:
                 raise ResourceNotFoundError(
                     "source extraction run not found",
                     field_errors=[
-                        FieldError(
-                            field="source.extraction_run_id", message="not found"
-                        )
+                        FieldError(field="source.extraction_run_id", message="not found")
                     ],
                 )
             if run.document_id is None:
-                raise ApplicationValidationError(
-                    "source extraction run has no linked document"
-                )
+                raise ApplicationValidationError("source extraction run has no linked document")
             if document_id is None:
                 document_id = int(run.document_id)
             elif int(document_id) != int(run.document_id):
                 raise ApplicationValidationError(
-                    "declared source document does not match the extraction "
-                    "run's linked document"
+                    "declared source document does not match the extraction run's linked document"
                 )
 
         document = (
@@ -312,14 +290,9 @@ class PolicyRevisionService:
         if document is None:
             raise ResourceNotFoundError(
                 "source document not found",
-                field_errors=[
-                    FieldError(field="source.document_id", message="not found")
-                ],
+                field_errors=[FieldError(field="source.document_id", message="not found")],
             )
-        if (
-            document.policy_term_id is None
-            or int(document.policy_term_id) != int(policy_term_id)
-        ):
+        if document.policy_term_id is None or int(document.policy_term_id) != int(policy_term_id):
             raise ApplicationValidationError(
                 "source document does not belong to the target policy term"
             )
@@ -332,31 +305,26 @@ class PolicyRevisionService:
         stored_document_hash = str(document.sha256 or "").lower()
         if claimed_hash is not None and claimed_hash != stored_document_hash:
             raise ApplicationValidationError(
-                "declared source document hash does not match the stored "
-                "document"
+                "declared source document hash does not match the stored document"
             )
         if run is not None:
             stored_run_hash = str(run.document_sha256 or "").lower()
             if claimed_hash is not None and claimed_hash != stored_run_hash:
                 raise ApplicationValidationError(
-                    "declared source document hash does not match the "
-                    "extraction run"
+                    "declared source document hash does not match the extraction run"
                 )
             # A resolved run/document pair must carry complete, agreeing
             # stored hashes. An empty stored hash is missing data, not
             # agreement, and cannot become trusted provenance.
             if not stored_run_hash or not stored_document_hash:
                 raise ApplicationValidationError(
-                    "source extraction run and document must both record a "
-                    "non-empty document hash"
+                    "source extraction run and document must both record a non-empty document hash"
                 )
             if stored_run_hash != stored_document_hash:
                 raise ApplicationValidationError(
                     "extraction run hash does not match the stored document"
                 )
-        return int(document_id), (
-            int(extraction_run_id) if extraction_run_id is not None else None
-        )
+        return int(document_id), (int(extraction_run_id) if extraction_run_id is not None else None)
 
     def create_revision(
         self,
@@ -380,16 +348,12 @@ class PolicyRevisionService:
         """
 
         if not isinstance(snapshot, CanonicalPolicySnapshot):
-            raise ApplicationValidationError(
-                "snapshot must be a CanonicalPolicySnapshot"
-            )
+            raise ApplicationValidationError("snapshot must be a CanonicalPolicySnapshot")
         resolved_tenant = int(tenant_id)
         if resolved_tenant < 1:
             raise ApplicationValidationError("tenant_id must be a positive integer")
         if snapshot.tenant_id != resolved_tenant:
-            raise ApplicationValidationError(
-                "snapshot tenant does not match the requested tenant"
-            )
+            raise ApplicationValidationError("snapshot tenant does not match the requested tenant")
         resolved_change_kind = (change_kind or "").strip()
         if not resolved_change_kind:
             raise ApplicationValidationError("change_kind must not be empty")
@@ -409,9 +373,7 @@ class PolicyRevisionService:
         if term is None:
             raise ResourceNotFoundError(
                 "policy term not found",
-                field_errors=[
-                    FieldError(field="policy_term_id", message="not found")
-                ],
+                field_errors=[FieldError(field="policy_term_id", message="not found")],
             )
 
         # Actor attribution comes only from the trusted service actor. A
@@ -419,13 +381,9 @@ class PolicyRevisionService:
         # persisted, so callers cannot forge another user's attribution.
         trusted_actor_id = self.actor.user_id if self.actor is not None else None
         snapshot_actor_id = snapshot.source.actor_user_id
-        if (
-            snapshot_actor_id is not None
-            and snapshot_actor_id != trusted_actor_id
-        ):
+        if snapshot_actor_id is not None and snapshot_actor_id != trusted_actor_id:
             raise ApplicationValidationError(
-                "snapshot source actor does not match the authenticated "
-                "service actor"
+                "snapshot source actor does not match the authenticated service actor"
             )
 
         content_text = canonical_snapshot_json(snapshot)
@@ -446,21 +404,15 @@ class PolicyRevisionService:
             # Hash is only an accelerator; canonical bytes remain authority.
             # Matching is_canonical_noop also requires the same supported
             # snapshot schema version before content may be called a no-op.
-            same_schema_version = (
-                str(latest.snapshot_schema_version or "") == snapshot.version
-            )
+            same_schema_version = str(latest.snapshot_schema_version or "") == snapshot.version
             if same_schema_version and (
-                _canonical_bytes(latest.canonical_snapshot or {})
-                == content_bytes
+                _canonical_bytes(latest.canonical_snapshot or {}) == content_bytes
             ):
                 raise CanonicalNoOpError(
-                    "identical canonical content already recorded as the "
-                    "latest revision"
+                    "identical canonical content already recorded as the latest revision"
                 )
             if same_schema_version:
-                raise ConflictError(
-                    "canonical content hash collides with the latest revision"
-                )
+                raise ConflictError("canonical content hash collides with the latest revision")
 
         if previous_revision_id is not None:
             # Only the current latest revision of this same tenant and term is
@@ -497,9 +449,7 @@ class PolicyRevisionService:
             source=snapshot.source,
         )
         new_content = json.loads(content_text)
-        previous_content = (
-            _content_mapping(latest.canonical_snapshot) if latest else None
-        )
+        previous_content = _content_mapping(latest.canonical_snapshot) if latest else None
         changed_paths = _derive_changed_paths(previous_content, new_content)
         change_summary = {
             "initial": latest is None,

@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from typing import Any, Optional
 import math
 import re
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.logger import logger
 
-_SLASH_LIMIT_RE = re.compile(
-    r"\$?\s*([0-9][0-9,]*(?:\.\d+)?)\s*/\s*\$?\s*([0-9][0-9,]*(?:\.\d+)?)"
-)
+_SLASH_LIMIT_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d+)?)\s*/\s*\$?\s*([0-9][0-9,]*(?:\.\d+)?)")
 
 
 def is_slash_limit_value(value: Any) -> bool:
@@ -20,7 +18,7 @@ def is_slash_limit_value(value: Any) -> bool:
     return bool(_SLASH_LIMIT_RE.search(str(value).strip()))
 
 
-def parse_slash_limits(value: Any) -> tuple[Optional[int], Optional[int]]:
+def parse_slash_limits(value: Any) -> tuple[int | None, int | None]:
     """Parse slash shorthand into (left_amount, right_amount), usually occurrence/aggregate."""
     if value is None:
         return None, None
@@ -30,12 +28,12 @@ def parse_slash_limits(value: Any) -> tuple[Optional[int], Optional[int]]:
     return coerce_limit_int(match.group(1)), coerce_limit_int(match.group(2))
 
 
-def coerce_limit_int(value: Any) -> Optional[int]:
+def coerce_limit_int(value: Any) -> int | None:
     """Public integer coercion for coverage limit amounts."""
     return _to_int(value)
 
 
-def parse_ingestion_amount(value: Any) -> Optional[int]:
+def parse_ingestion_amount(value: Any) -> int | None:
     """Validate one new monetary value before the historical integer coercer."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
@@ -44,14 +42,21 @@ def parse_ingestion_amount(value: Any) -> Optional[int]:
     text = str(value).strip()
     match = re.fullmatch(
         r"\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([kmb]?)",
-        text, re.IGNORECASE,
+        text,
+        re.IGNORECASE,
     )
     if not match:
         raise ValueError("Enter one non-negative monetary amount.")
     try:
-        amount = Decimal(match[1].replace(",", "")) * {
-            "": 1, "k": 1000, "m": 1000000, "b": 1000000000,
-        }[match[2].lower()]
+        amount = (
+            Decimal(match[1].replace(",", ""))
+            * {
+                "": 1,
+                "k": 1000,
+                "m": 1000000,
+                "b": 1000000000,
+            }[match[2].lower()]
+        )
     except InvalidOperation as exc:
         raise ValueError("Enter one non-negative monetary amount.") from exc
     if amount != amount.to_integral_value() or amount > 2_147_483_647:
@@ -59,7 +64,7 @@ def parse_ingestion_amount(value: Any) -> Optional[int]:
     return coerce_limit_int(format(amount, "f"))
 
 
-def _to_int(value: Any) -> Optional[int]:
+def _to_int(value: Any) -> int | None:
     """Best-effort integer coercion for numeric-like coverage values."""
     if value is None:
         return None
@@ -100,7 +105,7 @@ def _normalize_text(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip().lower())
 
 
-def _build_display_from_limits(limits: dict[str, Any]) -> Optional[str]:
+def _build_display_from_limits(limits: dict[str, Any]) -> str | None:
     """Return liability display text from normalized limit fields."""
     pp = _to_int(limits.get("per_person"))
     pa = _to_int(limits.get("per_accident"))
@@ -264,7 +269,20 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
     return resolved
 
 
-POLICY_WIDE_AUTO_CODES = frozenset({"NTL", "AUTO_LIAB_CSL", "AUTO_LIAB_BI", "AUTO_LIAB_PD", "UM_BI", "UM_CSL", "UIM_BI", "UIM_CSL", "MED_PAY", "PIP"})
+POLICY_WIDE_AUTO_CODES = frozenset(
+    {
+        "NTL",
+        "AUTO_LIAB_CSL",
+        "AUTO_LIAB_BI",
+        "AUTO_LIAB_PD",
+        "UM_BI",
+        "UM_CSL",
+        "UIM_BI",
+        "UIM_CSL",
+        "MED_PAY",
+        "PIP",
+    }
+)
 
 
 def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -306,9 +324,10 @@ def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[
 
         if row.get("coverage_code") == "RENTAL":
             from core.coverage_extraction_vocabulary import candidate_patterns_for_code
+
             patterns = candidate_patterns_for_code("RENTAL", "commercial_auto")
-            daily = re.search(patterns["per_day_limit"], desc, re.I)
-            maximum = re.search(patterns["max_amount"], desc, re.I)
+            daily = re.search(patterns["per_day_limit"], desc, re.IGNORECASE)
+            maximum = re.search(patterns["max_amount"], desc, re.IGNORECASE)
             if daily:
                 amount = coerce_limit_int(daily[1])
                 cap = coerce_limit_int(maximum[1]) if maximum else None
@@ -323,7 +342,9 @@ def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[
                     limits["combined_single_limit"] = csl_val
 
         if not any(limits.get(k) for k in ("per_person", "per_accident", "per_occurrence")):
-            split = re.search(r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)(?:\s*/\s*(\d+(?:\.\d+)?))?", d)
+            split = re.search(
+                r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)(?:\s*/\s*(\d+(?:\.\d+)?))?", d
+            )
             if split:
                 pp = _to_int(split.group(1))
                 pa = _to_int(split.group(2))
@@ -377,13 +398,11 @@ def merge_autoliability_split_rows(
             continue
         key = (cov.get("vehicle_vin"), cov.get("hnoa_basis"), cov.get("hnoa_attached_to"))
         if key in bi_keys:
-            notes.append(
-                f"Paired AUTO_LIAB_BI + AUTO_LIAB_PD for vin={key[0] or 'all'}"
-            )
+            notes.append(f"Paired AUTO_LIAB_BI + AUTO_LIAB_PD for vin={key[0] or 'all'}")
     return list(coverages or []), notes
 
 
-def effective_stacked_um_limit(c: dict[str, Any]) -> Optional[int]:
+def effective_stacked_um_limit(c: dict[str, Any]) -> int | None:
     """
     Compute effective UM/UIM stacked limit from one UM/UIM coverage row.
 
@@ -446,4 +465,3 @@ def apply_commercial_auto_audits(
         flags["covered_auto_symbols_detected"] = ",".join(sorted(symbols_seen))
 
     return flags, notes
-

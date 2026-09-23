@@ -1,13 +1,12 @@
-import sys
-import os
-import json
 import argparse
+import json
+import os
+import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from modules.extraction import process_pdf
-from core.database import init_db # Just to ensure DB setup if needed
-from core.logger import logger
+
 
 def generate_golden(pdf_path, output_path=None, api_key=None):
     """
@@ -19,12 +18,12 @@ def generate_golden(pdf_path, output_path=None, api_key=None):
         return
 
     print(f"Processing {pdf_path}...")
-    
+
     with open(pdf_path, "rb") as f:
         file_bytes = f.read()
 
     data, usage, error = process_pdf(file_bytes, api_key=api_key)
-    
+
     if error:
         print(f"Extraction Failed: {error}")
         return
@@ -33,19 +32,22 @@ def generate_golden(pdf_path, output_path=None, api_key=None):
         base_name = os.path.splitext(os.path.basename(pdf_path))[0]
         output_path = os.path.join(os.path.dirname(pdf_path), f"{base_name}.json")
 
-    with open(output_path, "w", encoding='utf-8') as f:
+    with open(output_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4)
 
     print(f"✅ Success! Golden template saved to: {output_path}")
-    print("👉 ACTION REQUIRED: Open this JSON file and manually verify/correct the values to establish ground truth.")
+    print(
+        "👉 ACTION REQUIRED: Open this JSON file and manually verify/correct the values to establish ground truth."
+    )
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate Golden JSON from PDF")
     parser.add_argument("pdf_path", help="Path to the PDF file")
     parser.add_argument("--key", help="Gemini API Key (optional, can read from env)", default=None)
-    
+
     args = parser.parse_args()
-    
+
     api_key = args.key or os.environ.get("GEMINI_API_KEY")
 
     if not api_key:

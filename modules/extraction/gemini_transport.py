@@ -7,13 +7,14 @@ module.  Extraction orchestration receives only the neutral contracts from
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import os
 import tempfile
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from typing import Any
 
 from google import genai
 from google.genai import types
@@ -121,16 +122,17 @@ class GeminiTransport:
                     session.close()
 
     def _usage_service_for(self, session: Any):
-        if isinstance(self.usage_service, UsageService) and session is not self.usage_service.session:
+        if (
+            isinstance(self.usage_service, UsageService)
+            and session is not self.usage_service.session
+        ):
             return UsageService(session)
         return self.usage_service
 
     def _is_over_budget(self) -> bool:
         with self._database_session_scope() as session:
             return bool(
-                self._usage_service_for(session).is_over_budget(
-                    daily_limit=DEFAULT_DAILY_BUDGET
-                )
+                self._usage_service_for(session).is_over_budget(daily_limit=DEFAULT_DAILY_BUDGET)
             )
 
     def _record_usage(self, **kwargs) -> None:
@@ -184,9 +186,7 @@ class GeminiTransport:
             logger.info(f"CACHE CREATED: {cache.name} (TTL: {ttl})")
             return reference
         except Exception as e:
-            logger.warning(
-                f"Failed to create cache: {e}. Falling back to standard upload."
-            )
+            logger.warning(f"Failed to create cache: {e}. Falling back to standard upload.")
             return None
 
     def save_cache_metadata(
@@ -242,10 +242,8 @@ class GeminiTransport:
 
         if expire_time_raw:
             try:
-                expire_time = datetime.fromisoformat(
-                    expire_time_raw.replace("Z", "+00:00")
-                )
-                if datetime.now(timezone.utc) >= expire_time:
+                expire_time = datetime.fromisoformat(expire_time_raw.replace("Z", "+00:00"))
+                if datetime.now(UTC) >= expire_time:
                     return None
             except Exception:
                 pass
@@ -277,9 +275,7 @@ class GeminiTransport:
         config = types.GenerateContentConfig(
             response_mime_type=request.response_mime_type,
             response_schema=self._thaw(request.response_schema),
-            thinking_config=types.ThinkingConfig(
-                thinking_level=request.thinking_level
-            ),
+            thinking_config=types.ThinkingConfig(thinking_level=request.thinking_level),
         )
         # The baseline deliberately forces deterministic generation in the
         # adapter, regardless of any caller-facing request construction.
@@ -300,10 +296,7 @@ class GeminiTransport:
             return None
         return TokenUsage(
             input_tokens=getattr(usage_metadata, "prompt_token_count", 0) or 0,
-            cached_input_tokens=getattr(
-                usage_metadata, "cached_content_token_count", 0
-            )
-            or 0,
+            cached_input_tokens=getattr(usage_metadata, "cached_content_token_count", 0) or 0,
             output_tokens=getattr(usage_metadata, "candidates_token_count", 0) or 0,
             total_tokens=getattr(usage_metadata, "total_token_count", 0) or 0,
         )

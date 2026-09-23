@@ -9,7 +9,7 @@ from core.application.bitrix_sync import (
     BitrixSyncService,
     SyncRunSummary,
 )
-from core.database import IntegrationSyncRun, Policy, create_engine, get_session, Base
+from core.database import Base, IntegrationSyncRun, Policy, create_engine, get_session
 from integrations.bitrix.premium_import import BitrixPremiumRecord
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 

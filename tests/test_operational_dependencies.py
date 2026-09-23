@@ -33,11 +33,27 @@ def test_configuration_requires_production_unless_explicit_rehearsal():
 
 def test_default_run_is_read_only_and_requires_exercise(monkeypatch):
     calls: list[str] = []
-    monkeypatch.setattr(checks, "_check_postgres", lambda url, timeout: calls.append("postgres") or checks._result("postgres", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_redis", lambda url, timeout: calls.append("redis") or checks._result("redis", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_s3_readonly", lambda env, timeout: calls.append("s3_read") or checks._result("s3_read", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_s3_exercise", lambda env, timeout: pytest.fail("S3 mutation must be gated"))
-    monkeypatch.setattr(checks, "_check_celery_exercise", lambda timeout: pytest.fail("dispatch must be gated"))
+    monkeypatch.setattr(
+        checks,
+        "_check_postgres",
+        lambda url, timeout: calls.append("postgres") or checks._result("postgres", "PASS", "ok"),
+    )
+    monkeypatch.setattr(
+        checks,
+        "_check_redis",
+        lambda url, timeout: calls.append("redis") or checks._result("redis", "PASS", "ok"),
+    )
+    monkeypatch.setattr(
+        checks,
+        "_check_s3_readonly",
+        lambda env, timeout: calls.append("s3_read") or checks._result("s3_read", "PASS", "ok"),
+    )
+    monkeypatch.setattr(
+        checks, "_check_s3_exercise", lambda env, timeout: pytest.fail("S3 mutation must be gated")
+    )
+    monkeypatch.setattr(
+        checks, "_check_celery_exercise", lambda timeout: pytest.fail("dispatch must be gated")
+    )
 
     results = checks.run_checks(_env(), exercise=False, allow_non_production=False, timeout=1)
     assert calls == ["postgres", "redis", "s3_read"]
@@ -48,11 +64,29 @@ def test_default_run_is_read_only_and_requires_exercise(monkeypatch):
 
 def test_exercise_runs_s3_and_celery_only_after_read_checks(monkeypatch):
     calls: list[str] = []
-    monkeypatch.setattr(checks, "_check_postgres", lambda url, timeout: checks._result("postgres", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_redis", lambda url, timeout: checks._result("redis", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_s3_readonly", lambda env, timeout: checks._result("s3_read", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_s3_exercise", lambda env, timeout: calls.append("s3_exercise") or checks._result("s3_exercise", "PASS", "ok"))
-    monkeypatch.setattr(checks, "_check_celery_exercise", lambda timeout: calls.append("celery_exercise") or checks._result("celery_exercise", "PASS", "ok"))
+    monkeypatch.setattr(
+        checks, "_check_postgres", lambda url, timeout: checks._result("postgres", "PASS", "ok")
+    )
+    monkeypatch.setattr(
+        checks, "_check_redis", lambda url, timeout: checks._result("redis", "PASS", "ok")
+    )
+    monkeypatch.setattr(
+        checks, "_check_s3_readonly", lambda env, timeout: checks._result("s3_read", "PASS", "ok")
+    )
+    monkeypatch.setattr(
+        checks,
+        "_check_s3_exercise",
+        lambda env, timeout: (
+            calls.append("s3_exercise") or checks._result("s3_exercise", "PASS", "ok")
+        ),
+    )
+    monkeypatch.setattr(
+        checks,
+        "_check_celery_exercise",
+        lambda timeout: (
+            calls.append("celery_exercise") or checks._result("celery_exercise", "PASS", "ok")
+        ),
+    )
 
     results = checks.run_checks(_env(), exercise=True, allow_non_production=False, timeout=1)
     assert calls == ["s3_exercise", "celery_exercise"]
@@ -150,10 +184,15 @@ def test_cli_runs_directly_and_rejects_config_without_exposing_secrets():
     import sys
     from pathlib import Path
 
-    env = dict(os.environ, APP_ENV="production", SERVICE_ROLE="web", DATABASE_URL="invalid-sensitive-value")
+    env = dict(
+        os.environ, APP_ENV="production", SERVICE_ROLE="web", DATABASE_URL="invalid-sensitive-value"
+    )
     result = subprocess.run(
         [sys.executable, str(Path(checks.__file__).resolve())],
-        env=env, capture_output=True, text=True, timeout=15,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
     assert result.returncode == 1
     assert "configuration" in result.stdout

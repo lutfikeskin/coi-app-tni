@@ -112,7 +112,8 @@ def test_promotion_rejects_symlink_before_writing(tmp_path, monkeypatch):
     # Test our rejection policy, not the OS permission to create a symlink.
     original_is_symlink = Path.is_symlink
     monkeypatch.setattr(
-        Path, "is_symlink",
+        Path,
+        "is_symlink",
         lambda path: path == extracted or original_is_symlink(path),
     )
     with pytest.raises(PromotionError, match="symlink"):

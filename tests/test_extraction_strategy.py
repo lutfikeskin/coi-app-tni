@@ -20,13 +20,12 @@ from modules.extraction.strategy import (
     DocumentKindHint,
     ExtractionStrategy,
     PreflightSignals,
+    StrategyDecision,
     bounded_strategy_metadata,
     collect_preflight_signals,
     enforce_one_shot_only,
     select_extraction_strategy,
-    StrategyDecision,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 STRATEGY_PATH = ROOT / "modules" / "extraction" / "strategy.py"
@@ -178,9 +177,7 @@ def test_preflight_signals_use_existing_page_and_text_utilities():
     assert signals.page_count == 5
     assert signals.native_text_available is True
     assert signals.document_kind_hint == DocumentKindHint.MIXED.value
-    assert signals.native_text_char_count == len("declarations page") + len(
-        "schedule of vehicles"
-    )
+    assert signals.native_text_char_count == len("declarations page") + len("schedule of vehicles")
 
 
 def test_blank_pdf_is_scanned_hint_without_storing_text():
@@ -245,20 +242,20 @@ def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
         signals=_signals(),
     )
 
-    with patch("modules.extraction.pipeline.PdfProcessor", return_value=processor):
-        with patch(
+    with (
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch(
             "modules.extraction.pipeline.select_extraction_strategy",
             return_value=deferred,
-        ):
-            with pytest.raises(ValueError, match="TARGETED extraction is deferred"):
-                pipeline.run(b"%PDF-strategy", force_refresh=True)
+        ),
+        pytest.raises(ValueError, match="TARGETED extraction is deferred"),
+    ):
+        pipeline.run(b"%PDF-strategy", force_refresh=True)
 
     transport.upload_document.assert_not_called()
     transport.generate_structured.assert_not_called()
     assert (
-        mock_db_session.query(AppEvent)
-        .filter(AppEvent.event_name == "extraction_started")
-        .count()
+        mock_db_session.query(AppEvent).filter(AppEvent.event_name == "extraction_started").count()
         == 0
     )
 
@@ -333,9 +330,7 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
     assert strategy_steps[0]["metadata"]["extraction_strategy"] == "ONE_SHOT"
 
     started = (
-        mock_db_session.query(AppEvent)
-        .filter(AppEvent.event_name == "extraction_started")
-        .one()
+        mock_db_session.query(AppEvent).filter(AppEvent.event_name == "extraction_started").one()
     )
     assert started.metadata_json["extraction_strategy"] == "ONE_SHOT"
     assert started.metadata_json["mapping_pass_enabled"] is False

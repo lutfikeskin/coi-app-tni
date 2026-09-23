@@ -90,10 +90,14 @@ class UsageService:
         fresh_input = max(0, input_tokens - cached_input_tokens)
         cached_input = min(input_tokens, cached_input_tokens)
 
-        cost = 0.0 if status != "success" else (
-            fresh_input * pricing["input"]
-            + cached_input * pricing.get("cached_input", pricing["input"])
-            + output_tokens * pricing["output"]
+        cost = (
+            0.0
+            if status != "success"
+            else (
+                fresh_input * pricing["input"]
+                + cached_input * pricing.get("cached_input", pricing["input"])
+                + output_tokens * pricing["output"]
+            )
         )
 
         usage = ApiUsage(
@@ -116,9 +120,12 @@ class UsageService:
 
     def get_daily_usage(self):
         today_start = _today_start_utc_naive()
-        total_cost = self.session.query(func.sum(ApiUsage.cost)).filter(
-            ApiUsage.timestamp >= today_start
-        ).scalar() or 0.0
+        total_cost = (
+            self.session.query(func.sum(ApiUsage.cost))
+            .filter(ApiUsage.timestamp >= today_start)
+            .scalar()
+            or 0.0
+        )
         return total_cost
 
     def get_today_summary(self) -> tuple[float, int]:
@@ -133,9 +140,14 @@ class UsageService:
 
     def get_todays_call_count(self) -> int:
         today_start = _today_start_utc_naive()
-        return self.session.query(func.count(ApiUsage.id)).filter(  # pylint: disable=not-callable
-            ApiUsage.timestamp >= today_start
-        ).scalar() or 0
+        return (
+            self.session.query(func.count(ApiUsage.id))
+            .filter(  # pylint: disable=not-callable
+                ApiUsage.timestamp >= today_start
+            )
+            .scalar()
+            or 0
+        )
 
     def is_over_budget(self, daily_limit: float = 1.0):
         return self.get_daily_usage() >= daily_limit
@@ -174,9 +186,13 @@ class UsageService:
     def get_todays_token_stats(self):
         today_start = _today_start_utc_naive()
 
-        result = self.session.query(
-            func.sum(ApiUsage.input_tokens),
-            func.sum(ApiUsage.output_tokens),
-        ).filter(ApiUsage.timestamp >= today_start).first()
+        result = (
+            self.session.query(
+                func.sum(ApiUsage.input_tokens),
+                func.sum(ApiUsage.output_tokens),
+            )
+            .filter(ApiUsage.timestamp >= today_start)
+            .first()
+        )
 
         return (result[0] or 0, result[1] or 0)
