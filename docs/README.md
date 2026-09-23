@@ -18,6 +18,7 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Schema, persistence, audit, provenance, backfills | [`DATABASE.md`](DATABASE.md) |
 | Authentication, authorization, CSRF, secrets, safe errors | [`SECURITY.md`](SECURITY.md) |
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
+| Environment variables and Google OAuth setup for hosting | [`CONFIGURATION.md`](CONFIGURATION.md) |
 | Current pages and workflow behavior | [`page-contracts/README.md`](page-contracts/README.md) |
 
 ## Ownership rules

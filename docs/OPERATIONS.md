@@ -59,6 +59,9 @@ the worker and one scheduler. Inline modes are disabled in production.
 
 ## Production configuration
 
+Every environment variable, its default, and the Google OAuth setup are
+listed in [`CONFIGURATION.md`](CONFIGURATION.md).
+
 Run the side-effect-free validator before starting each production process:
 
 ```powershell
