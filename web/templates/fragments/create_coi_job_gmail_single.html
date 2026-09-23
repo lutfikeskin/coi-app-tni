@@ -84,16 +84,6 @@
   </form>
   {% endif %}
 
-  {% if single.history %}
-  <div class="form-notice" role="status">
-    <h3>Previous drafts for this holder</h3>
-    <ul>
-      {% for row in single.history %}
-      <li>{{ row.recipient_display or "—" }} — {{ row.status_label }}{% if row.status == 'succeeded' and row.provider_url %} · <a href="{{ row.provider_url }}" target="_blank" rel="noopener">Open in Gmail</a>{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endif %}
   {% else %}
   <p class="section-empty" role="status">Gmail drafts are available once this certificate has finished generating.</p>
   {% endif %}

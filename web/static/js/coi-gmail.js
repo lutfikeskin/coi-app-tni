@@ -17,13 +17,15 @@
     ctx.gmailWorkspace = document.getElementById('create-coi-workspace');
     if (ctx.sourceElement.hasAttribute('data-coi-gmail-open')) {
       // Open during the click/submit gesture so slower API responses do not
-      // trigger popup blocking. The source page keeps its form and results.
-      ctx.gmailWindow = window.open('about:blank', '_blank');
-      if (ctx.gmailWindow) {
-        ctx.gmailWindow.opener = null;
-        ctx.gmailWindow.document.title = 'Preparing Gmail draft';
-        ctx.gmailWindow.document.body.textContent = 'Preparing your Gmail draft…';
-      }
+      // trigger popup blocking. Start loading Gmail itself right away: the
+      // draft URL differs from this base only by its hash, so once the draft
+      // exists the compose window opens without a second page load.
+      // The opener link is kept on purpose: nulling it turns the tab into a
+      // plain top-level context, and COOP then severs our handle as soon as
+      // Gmail (cross-origin) loads. Gmail only ever sees window.opener from
+      // a page we navigated it to.
+      const base = document.querySelector('meta[name="coi-gmail-base-url"]')?.content;
+      ctx.gmailWindow = window.open(base || 'about:blank', '_blank');
     }
   });
 

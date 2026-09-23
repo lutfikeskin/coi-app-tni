@@ -317,7 +317,6 @@ class CoiSingleGmailPanelView:
     default_subject: str
     default_body: str
     current: CoiGmailDraftRowView | None
-    history: tuple[CoiGmailDraftRowView, ...]
     show_create_form: bool
     show_recipient_field: bool
     create_button_label: str
@@ -363,11 +362,6 @@ def present_coi_job_gmail(
 ) -> CoiJobGmailView:
     single_view = None
     if single is not None:
-        history = tuple(
-            _present_gmail_row(item)
-            for item in single.history
-            if single.current is None or item.operation_uuid != single.current.operation_uuid
-        )
         current_status = single.current.status if single.current else None
         single_view = CoiSingleGmailPanelView(
             job_uuid=single.job_uuid,
@@ -377,7 +371,6 @@ def present_coi_job_gmail(
             default_subject=single.default_subject,
             default_body=single.default_body,
             current=_present_gmail_row(single.current) if single.current else None,
-            history=history,
             show_create_form=current_status in {None, "failed", "queued", "processing"},
             show_recipient_field=current_status is None,
             create_button_label={

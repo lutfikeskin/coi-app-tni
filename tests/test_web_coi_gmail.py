@@ -450,3 +450,24 @@ def test_gmail_draft_requires_csrf(monkeypatch, tmp_path):
     assert response.status_code == 403
     with UnitOfWork(engine) as uow:
         assert uow.session.query(COIEmailOperation).count() == 0
+
+
+def test_create_page_exposes_gmail_base_url_only_when_connected(monkeypatch, tmp_path):
+    engine, user_id, session, _policy_id = _setup(monkeypatch, tmp_path, "coi-gmail-meta.db")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        disconnected = client.get("/coi/create")
+        _connect_gmail(engine, user_id)
+        client.app.state.shell_status_cache.invalidate_gmail(user_id)
+        connected = client.get("/coi/create")
+
+    assert disconnected.status_code == 200
+    assert 'name="coi-gmail-base-url"' not in disconnected.text
+    assert connected.status_code == 200
+    assert (
+        '<meta name="coi-gmail-base-url" '
+        'content="https://mail.google.com/mail/?authuser=operator%40example.com">'
+    ) in connected.text
+    # Previous-draft history is no longer rendered; the current draft panel is enough.
+    assert "Previous drafts for this holder" not in connected.text
