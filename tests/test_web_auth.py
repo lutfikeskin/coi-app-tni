@@ -4,7 +4,14 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
 
-from core.database import AppUser, AuditEvent, WebAuthAttempt, WebSession, init_db
+from core.database import (
+    AppUser,
+    AuditEvent,
+    GmailOAuthCredential,
+    WebAuthAttempt,
+    WebSession,
+    init_db,
+)
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.google_oidc import GoogleIdentity
@@ -376,3 +383,178 @@ def test_google_login_reports_unconfigured_provider(monkeypatch, tmp_path):
 
     assert response.status_code == 303
     assert response.headers["location"] == "/?error=google_unavailable"
+
+
+def _google_gmail_settings() -> WebSettings:
+    from cryptography.fernet import Fernet
+
+    return WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        google_client_id="google-client-id",
+        google_client_secret="google-client-secret",
+        google_redirect_uri="http://testserver/auth/callback",
+        gmail_redirect_uri="http://testserver/gmail/callback",
+        gmail_token_encryption_key=Fernet.generate_key().decode(),
+    )
+
+
+_GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
+
+
+def _gmail_identity(**overrides) -> GoogleIdentity:
+    values = {
+        "email": "admin@example.com",
+        "name": "Admin User",
+        "subject": "google-subject-1",
+        "issuer": "https://accounts.google.com",
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+        "granted_scopes": ("openid", "email", "profile", _GMAIL_SCOPE),
+    }
+    values.update(overrides)
+    return GoogleIdentity(**values)
+
+
+def _login_through_google(monkeypatch, settings, identity):
+    async def fake_exchange(*args, **kwargs):
+        return identity
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        login = client.get("/auth/login?next=/dashboard", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(
+            f"/auth/callback?code=test-code&state={state}", follow_redirects=False
+        )
+        status = client.get("/gmail/status")
+    return login, callback, status
+
+
+def test_google_login_requests_gmail_consent_when_gmail_is_configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-gmail-login.db"))
+
+    with TestClient(
+        create_app(_google_gmail_settings(), rate_limiter=MemoryRateLimiter())
+    ) as client:
+        response = client.get("/auth/login", follow_redirects=False)
+
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    assert query["scope"] == [f"openid email profile {_GMAIL_SCOPE}"]
+    assert query["access_type"] == ["offline"]
+    assert query["include_granted_scopes"] == ["true"]
+    # Consent is shown by Google only for scopes not yet granted.
+    assert query["prompt"] == ["select_account"]
+
+
+def test_google_callback_stores_gmail_grant_from_login_consent(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-gmail-store.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+
+    _login, callback, status = _login_through_google(
+        monkeypatch, _google_gmail_settings(), _gmail_identity()
+    )
+
+    assert callback.status_code == 303
+    assert "coi_session=" in callback.headers["set-cookie"]
+    assert "Connected as admin@example.com" in status.text
+
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(GmailOAuthCredential).one()
+        assert row.authorized_email == "admin@example.com"
+        assert row.google_subject == "google-subject-1"
+        assert _GMAIL_SCOPE in row.granted_scopes
+        assert b"refresh-1" not in row.encrypted_refresh_token
+        events = uow.session.query(AuditEvent).filter_by(action="gmail.connect").all()
+        assert [event.outcome for event in events] == ["success"]
+
+
+def test_google_callback_without_new_grant_keeps_login_and_existing_state(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-gmail-returning.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+
+    # Returning user: Google repeats the scope but issues no refresh token.
+    _login, callback, status = _login_through_google(
+        monkeypatch, _google_gmail_settings(), _gmail_identity(refresh_token=None)
+    )
+
+    assert callback.status_code == 303
+    assert "Gmail disconnected" in status.text
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(GmailOAuthCredential).count() == 0
+        assert uow.session.query(AuditEvent).filter_by(action="gmail.connect").count() == 0
+
+
+def test_google_callback_declined_gmail_scope_still_signs_in(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-gmail-declined.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+
+    # The user unticked Gmail on the consent screen; Google may then omit the
+    # refresh token too, which must still be recorded as a decline.
+    _login, callback, status = _login_through_google(
+        monkeypatch,
+        _google_gmail_settings(),
+        _gmail_identity(granted_scopes=("openid", "email", "profile"), refresh_token=None),
+    )
+
+    assert callback.status_code == 303
+    assert "coi_session=" in callback.headers["set-cookie"]
+    assert "Gmail disconnected" in status.text
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(GmailOAuthCredential).count() == 0
+        event = uow.session.query(AuditEvent).filter_by(action="gmail.connect").one()
+        assert event.outcome == "failure"
+        assert event.metadata_json["reason_code"] == "scope_not_granted"
+
+
+def test_google_callback_keeps_gmail_grant_for_pending_user(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-gmail-pending.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    monkeypatch.delenv("AUTO_APPROVED_DOMAINS", raising=False)
+
+    # Google issues the refresh token only with this first consent, so a
+    # pending user's grant is kept for when an admin approves the account.
+    _login, callback, _status = _login_through_google(
+        monkeypatch, _google_gmail_settings(), _gmail_identity(email="new@example.net")
+    )
+
+    assert callback.status_code == 202
+    assert "coi_session=" not in callback.headers.get("set-cookie", "")
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(GmailOAuthCredential).one()
+        assert row.authorized_email == "new@example.net"
+        assert uow.session.query(AppUser).one().status == "pending"
+
+
+def test_google_callback_gmail_store_failure_does_not_block_login(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-gmail-store-failure.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+
+    def broken_store(self, **kwargs):
+        raise RuntimeError("encryption unavailable")
+
+    monkeypatch.setattr(
+        "core.application.auth_workflow.AuthWorkflowService.store_login_gmail_authorization",
+        broken_store,
+    )
+    _login, callback, status = _login_through_google(
+        monkeypatch, _google_gmail_settings(), _gmail_identity()
+    )
+
+    assert callback.status_code == 303
+    assert "coi_session=" in callback.headers["set-cookie"]
+    assert "Gmail disconnected" in status.text
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        event = uow.session.query(AuditEvent).filter_by(action="gmail.connect").one()
+        assert event.outcome == "failure"
