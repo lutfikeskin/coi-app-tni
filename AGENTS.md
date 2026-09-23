@@ -135,6 +135,28 @@ python scripts/check_operational_dependencies.py  # read-only PG/Redis/bucket; -
 
 ---
 
+## Code map and quick commands
+
+- `web/`: FastAPI app factory (`web.app:create_app`). `routes/` handle HTTP and return full pages or HTMX fragments; `presenters/` build template view models; `templates/pages` and `templates/fragments` hold Jinja templates; `security/` and `middleware/` handle auth, CSRF, and CSP; `static/` holds vendored HTMX 4, external JS, and CSS.
+- `core/`: domain and application logic (DB/ORM, `canonical_policy/`, coverage ontology and normalization, COI payloads and drafts, customer resolution, audit).
+- `modules/`: product/workflow modules (`extraction/`, `coi/`, `cancellation/`, `no_loss/`, PDF form filling).
+- `integrations/`: external systems (Bitrix, agent).
+- `worker/`: Celery app and tasks for extraction and report jobs; the same jobs run in-process when the `*_JOBS_INLINE` dev flags are set.
+- `alembic/`: migrations. `scripts/`: evaluation and ops tooling. `docs/`: runbooks and `docs/execplans`.
+- Runtime/scratch dirs (`artifacts`, `backups`, `data`, `logs`, `output`, `work`) and local `*.db` files are not source.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/test_x.py -v                  # one file
+.\.venv\Scripts\python.exe -m pytest tests/test_x.py::test_name -v       # one test
+.\.venv\Scripts\python.exe -m pytest -m "not e2e and not e2e_slow"        # skip browser tests
+```
+
+Markers are defined in `pytest.ini`. `e2e`/`e2e_slow` need Playwright and a live server.
+
+`CLAUDE.md` contains only `@AGENTS.md` so Claude Code loads this file; do not add content there. Claude Code runs Ruff fix + format on edited `.py` files through `.claude/hooks/ruff_hook.py`.
+
+---
+
 ## Extraction Architecture Rules
 
 We keep the runtime small and focused: We are very selective about what goes into the core pipeline and how it effects the overall system.

@@ -220,6 +220,8 @@ requests==2.34.2
     #   requests-oauthlib
 requests-oauthlib==2.0.0
     # via google-auth-oauthlib
+ruff==0.16.8
+    # via -r requirements-dev.txt
 s3transfer==0.19.2
     # via boto3
 six==1.17.0

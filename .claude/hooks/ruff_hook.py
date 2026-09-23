@@ -1,12 +1,14 @@
 """PostToolUse hook: format and lint Python files Claude edits with the project's Ruff."""
 
+import importlib.util
 import json
 import subprocess
 import sys
 
 data = json.load(sys.stdin)
 path = (data.get("tool_input") or {}).get("file_path", "")
-if not path.endswith((".py", ".pyi")):
+# Skip non-Python files, and never block edits in an env without Ruff installed.
+if not path.endswith((".py", ".pyi")) or importlib.util.find_spec("ruff") is None:
     sys.exit(0)
 
 # sys.executable is the project venv interpreter, so the pinned Ruff runs.

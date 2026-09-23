@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
 import re
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_GUIDE = ROOT / "AGENTS.md"
@@ -45,12 +44,17 @@ def _local_links(path: Path):
 
 def test_root_agent_guide_is_the_single_policy_authority():
     assert ROOT_GUIDE.exists()
-    assert not (ROOT / "CLAUDE.md").exists()
+    claude_guide = ROOT / "CLAUDE.md"
+    # CLAUDE.md may exist only as a bare import so Claude Code loads AGENTS.md.
+    if claude_guide.exists():
+        assert claude_guide.read_text(encoding="utf-8").strip() == "@AGENTS.md"
 
 
 def test_docs_index_links_to_all_domain_authorities():
     text = DOCS_INDEX.read_text(encoding="utf-8")
-    missing = sorted(link for link in DOMAIN_AUTHORITY_DOCS if link.removeprefix("docs/") not in text)
+    missing = sorted(
+        link for link in DOMAIN_AUTHORITY_DOCS if link.removeprefix("docs/") not in text
+    )
     assert missing == [], f"docs/README.md is missing domain authority links: {missing}"
 
 
@@ -67,11 +71,16 @@ def test_active_documentation_links_resolve():
         ROOT / "docs" / "IDENTIFIER_PROTECTION.md",
         *(ROOT / "docs" / "page-contracts").rglob("*.md"),
     )
-    private_directories = tuple(ROOT / "docs" / name for name in ("execplans", "prompts", "history"))
+    private_directories = tuple(
+        ROOT / "docs" / name for name in ("execplans", "prompts", "history")
+    )
     for path in (ROOT_GUIDE, *public_docs):
-        resolved_links = ((target, (path.parent / target).resolve()) for target in _local_links(path))
+        resolved_links = (
+            (target, (path.parent / target).resolve()) for target in _local_links(path)
+        )
         missing = sorted(
-            target for target, resolved in resolved_links
+            target
+            for target, resolved in resolved_links
             if not resolved.exists()
             or any(resolved.is_relative_to(directory) for directory in private_directories)
             or resolved.name in {"ROADMAP.md", "ROADMAP.local.md"}
