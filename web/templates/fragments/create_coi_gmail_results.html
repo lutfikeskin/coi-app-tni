@@ -1,0 +1,12 @@
+<div id="create-coi-gmail-results" class="coi-job-page" aria-live="polite"{% if draft_provider_url %} data-gmail-draft-url="{{ draft_provider_url }}"{% endif %}>
+  {% if inline_error %}
+  <p class="form-notice notice-error" role="alert">{{ inline_error }}</p>
+  {% elif coi_job_gmail %}
+  <p class="section-empty">Email delivery for {{ coi_job.insured_name }}{% if not coi_job.is_bulk %} · {{ coi_job.holder_name }}{% endif %}</p>
+  {% if coi_job.is_bulk %}
+  {% include "fragments/create_coi_job_gmail_bulk.html" %}
+  {% else %}
+  {% include "fragments/create_coi_job_gmail_single.html" %}
+  {% endif %}
+  {% endif %}
+</div>

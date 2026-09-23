@@ -1,5 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
+<div class="coi-job-page">
 <header class="telemetry-heading">
   <div>
     <p class="page-kicker">Create COI</p>
@@ -10,10 +11,8 @@
 </header>
 {% include "fragments/create_coi_job_status.html" %}
 {% if coi_job.artifact_ready %}
-{% if coi_job.is_bulk %}
-{% include "fragments/create_coi_job_gmail_bulk.html" %}
-{% else %}
-{% include "fragments/create_coi_job_gmail_single.html" %}
+<p id="create-coi-gmail-progress" class="htmx-indicator" role="status">Preparing Gmail drafts…</p>
+{% include "fragments/create_coi_gmail_results.html" %}
 {% endif %}
-{% endif %}
+</div>
 {% endblock %}

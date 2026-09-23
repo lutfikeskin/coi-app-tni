@@ -8,6 +8,9 @@
   <meta name="color-scheme" content="light">
   <title>{{ page_title }} · TNI COI Platform</title>
   <meta name="csrf-token" content="{{ csrf_token }}">
+  {% if gmail is defined and gmail.state == 'connected' and gmail.authorized_email %}
+  <meta name="coi-gmail-base-url" content="https://mail.google.com/mail/?authuser={{ gmail.authorized_email | urlencode }}">
+  {% endif %}
   <meta name="htmx-config" content='{"includeIndicatorCSS": false, "noSwap": [204, 304, "4xx", "5xx"]}'>
   <script src="{{ url_for('static', path='/js/nav-prepaint.js') }}?v={{ asset_version }}"></script>
   <link rel="icon" href="{{ url_for('static', path='/brand/logo.png') }}" type="image/png">
@@ -23,6 +26,7 @@
   <script src="{{ url_for('static', path='/js/dirty-leave.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/pdf-viewer.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/app.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/coi-gmail.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/review-draft-autosave.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/shell.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/navigation.js') }}?v={{ asset_version }}" defer></script>

@@ -31,7 +31,9 @@ _SECURITY_HEADERS = {
     # form POSTs under no-referrer, which breaks CSRF origin checks for Select/etc.
     "Referrer-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-    "Cross-Origin-Opener-Policy": "same-origin",
+    # allow-popups keeps our handle on the Gmail tab that coi-gmail.js opens,
+    # which it needs to hand over the draft URL or close the tab on failure.
+    "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 _SAME_ORIGIN_PDF_CSP = (

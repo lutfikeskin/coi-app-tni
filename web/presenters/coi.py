@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from uuid import uuid4
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from core.application.coi_composition import (
     COI_GENERATE_BULK_ZIP_JOB_TYPE,
@@ -203,7 +203,7 @@ class CreateCoiView:
     auto_download_href: str = ""
     can_draft_email: bool = False
     draft_email_action: str = ""
-    draft_email_label: str = "Draft email"
+    draft_email_label: str = "Gmail Draft"
     draft_email_disabled_reason: str = ""
     draft_recipient: str = ""
     draft_status_message: str = ""
@@ -222,7 +222,7 @@ class CreateCoiGenerationResultView:
     auto_download_href: str = ""
     can_draft_email: bool = False
     draft_email_action: str = ""
-    draft_email_label: str = "Draft email"
+    draft_email_label: str = "Gmail Draft"
     draft_email_disabled_reason: str = "Generate a certificate first, then draft an email."
     draft_recipient: str = ""
     draft_status_message: str = ""
@@ -274,6 +274,7 @@ class CoiGmailDraftRowView:
     operation_uuid: str
     holder_name: str
     recipient_display: str
+    cc_display: str
     status: str
     status_label: str
     error_message: str
@@ -297,6 +298,7 @@ def _present_gmail_row(result) -> CoiGmailDraftRowView:
         operation_uuid=result.operation_uuid,
         holder_name=result.holder_name,
         recipient_display=result.recipient_display,
+        cc_display=result.cc_display,
         status=result.status,
         status_label=_GMAIL_STATUS_LABELS.get(result.status, result.status),
         error_message=result.error_message,
@@ -311,10 +313,10 @@ class CoiSingleGmailPanelView:
     job_uuid: str
     holder_name: str
     default_recipient: str
+    default_cc: str
     default_subject: str
     default_body: str
     current: CoiGmailDraftRowView | None
-    history: tuple[CoiGmailDraftRowView, ...]
     show_create_form: bool
     show_recipient_field: bool
     create_button_label: str
@@ -360,20 +362,15 @@ def present_coi_job_gmail(
 ) -> CoiJobGmailView:
     single_view = None
     if single is not None:
-        history = tuple(
-            _present_gmail_row(item)
-            for item in single.history
-            if single.current is None or item.operation_uuid != single.current.operation_uuid
-        )
         current_status = single.current.status if single.current else None
         single_view = CoiSingleGmailPanelView(
             job_uuid=single.job_uuid,
             holder_name=single.holder_name,
             default_recipient=single.default_recipient,
+            default_cc=single.default_cc,
             default_subject=single.default_subject,
             default_body=single.default_body,
             current=_present_gmail_row(single.current) if single.current else None,
-            history=history,
             show_create_form=current_status in {None, "failed", "queued", "processing"},
             show_recipient_field=current_status is None,
             create_button_label={
@@ -452,8 +449,6 @@ def _page_query(
     query: str = "",
     job_uuid: str = "",
     download: bool = False,
-    draft: bool = False,
-    draft_error: str = "",
 ) -> str:
     params: list[tuple[str, str]] = []
     if policy_id is not None:
@@ -470,11 +465,6 @@ def _page_query(
         params.append(("job", str(job_uuid).strip()))
     if download:
         params.append(("download", "1"))
-    if draft:
-        params.append(("draft", "1"))
-    cleaned_error = (draft_error or "").strip()
-    if cleaned_error:
-        params.append(("draft_error", cleaned_error))
     return urlencode(params)
 
 
@@ -548,7 +538,7 @@ def present_create_coi(
     auto_download_href: str = "",
     can_draft_email: bool = False,
     draft_email_action: str = "",
-    draft_email_label: str = "Draft email",
+    draft_email_label: str = "Gmail Draft",
     draft_email_disabled_reason: str = "",
     draft_recipient: str = "",
     draft_status_message: str = "",
@@ -579,9 +569,7 @@ def present_create_coi(
                     full_name=driver.full_name,
                     status_label=("Excluded driver" if driver.is_excluded else "Listed driver"),
                     license_label=(
-                        f"License {driver.license_number}"
-                        if driver.license_number
-                        else ""
+                        f"License {driver.license_number}" if driver.license_number else ""
                     ),
                 )
                 for driver in policy.drivers
@@ -646,9 +634,7 @@ def present_create_coi(
         compose=compose_view,
         missing_policy=page.missing_policy,
         notice=notice or page.notice or "",
-        page_note=(
-            "Generate a Certificate of Insurance using data from an existing policy."
-        ),
+        page_note=("Generate a Certificate of Insurance using data from an existing policy."),
         search_action="/coi/create",
         select_policy_action="/coi/create/select-policy",
         select_holder_action="/coi/create/select-holder",
@@ -708,14 +694,10 @@ def present_create_coi_generation_result(
     gmail_view: CoiJobGmailView | None,
     *,
     auto_download: bool = False,
-    draft_notice: bool = False,
-    draft_error: str = "",
 ) -> CreateCoiGenerationResultView:
     """Format download/draft notices for a succeeded Create COI job on the create page."""
     empty = CreateCoiGenerationResultView()
     if detail is None or detail.status != "succeeded" or not detail.artifact_ready:
-        if (draft_error or "").strip():
-            return CreateCoiGenerationResultView(generation_error=(draft_error or "").strip())
         return empty
 
     is_bulk = detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
@@ -723,17 +705,6 @@ def present_create_coi_generation_result(
     download_href = f"/coi/create/jobs/{detail.job_uuid}/artifact"
     download_label = "Download ZIP" if is_bulk else "Download PDF"
     success = "Certificate package generated." if is_bulk else "Certificate generated."
-    error = (draft_error or "").strip()
-    if not error and draft_notice and gmail_view and gmail_view.single and gmail_view.single.current:
-        current = gmail_view.single.current
-        if current.status == "succeeded":
-            success = "Gmail draft created."
-        elif current.error_message:
-            error = current.error_message
-            success = ""
-
-    if error:
-        success = ""
 
     can_draft = bool(
         not is_bulk
@@ -759,15 +730,16 @@ def present_create_coi_generation_result(
     return CreateCoiGenerationResultView(
         generated_job_uuid=detail.job_uuid,
         generation_success=success,
-        generation_error=error,
         download_href=download_href,
         download_label=download_label,
-        auto_download_href=download_href if auto_download and not error else "",
+        auto_download_href=download_href if auto_download else "",
         can_draft_email=can_draft,
         draft_email_action=f"/coi/create/jobs/{detail.job_uuid}/gmail-draft",
-        draft_email_label="Draft email",
+        draft_email_label="Gmail Draft",
         draft_email_disabled_reason=disabled_reason,
-        draft_recipient=(gmail_view.single.default_recipient if gmail_view and gmail_view.single else "")
+        draft_recipient=(
+            gmail_view.single.default_recipient if gmail_view and gmail_view.single else ""
+        )
         or "",
         draft_status_message=draft_status,
         draft_provider_url=draft_url,
@@ -782,7 +754,9 @@ def _present_vehicle_option(option: CoiVehicleOption) -> CoiVehicleOptionView:
     )
 
 
-def _present_compose(defaults: CoiComposeDefaults, *, coi_type: str = DEFAULT_WEB_COI_TYPE) -> CoiComposeView:
+def _present_compose(
+    defaults: CoiComposeDefaults, *, coi_type: str = DEFAULT_WEB_COI_TYPE
+) -> CoiComposeView:
     vehicles = tuple(_present_vehicle_option(item) for item in defaults.vehicles)
     gl_custom_fields = tuple(
         CoiGlCustomFieldView(name=item.name, label=item.label, value=item.value)
@@ -838,9 +812,9 @@ def _present_compose(defaults: CoiComposeDefaults, *, coi_type: str = DEFAULT_WE
 
 
 def present_create_coi_job(detail: CoiCompositionJobRead) -> CreateCoiJobView:
-    is_bulk = detail.job_type == "coi.generate_bulk_zip" or (
-        detail.content_type or ""
-    ).startswith("application/zip")
+    is_bulk = detail.job_type == "coi.generate_bulk_zip" or (detail.content_type or "").startswith(
+        "application/zip"
+    )
     back_holders = detail.holder_names or (
         (detail.holder_name,) if detail.holder_name and " holders" not in detail.holder_name else ()
     )
@@ -914,8 +888,6 @@ def create_coi_redirect_url(
     mode: str = "single",
     job_uuid: str = "",
     download: bool = False,
-    draft: bool = False,
-    draft_error: str = "",
 ) -> str:
     names = list(holders or ())
     if holder:
@@ -926,7 +898,5 @@ def create_coi_redirect_url(
         mode=mode,
         job_uuid=job_uuid,
         download=download,
-        draft=draft,
-        draft_error=draft_error,
     )
     return f"/coi/create?{query}" if query else "/coi/create"

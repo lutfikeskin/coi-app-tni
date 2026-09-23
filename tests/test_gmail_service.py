@@ -453,6 +453,81 @@ def test_build_gmail_service_uses_authorized_http(monkeypatch):
     assert captured["static_discovery"] is True
 
 
+def test_create_draft_body_sets_cc_only_when_given():
+    kwargs = {
+        "sender_email": "agent@example.com",
+        "to": "holder@example.com",
+        "subject": "COI",
+        "body_text": "Attached",
+        "attachment_bytes": b"%PDF-1.4 test",
+        "attachment_filename": "COI.pdf",
+    }
+    without_cc = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(create_draft_body(**kwargs)["message"]["raw"].encode("utf-8"))
+    )
+    assert without_cc["Cc"] is None
+
+    with_cc = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(
+            create_draft_body(**kwargs, cc="customer@example.com")["message"]["raw"].encode("utf-8")
+        )
+    )
+    assert with_cc["Cc"] == "customer@example.com"
+
+
+def test_create_gmail_draft_skips_existing_lookup_when_check_disabled(monkeypatch):
+    service = MagicMock()
+    drafts = service.users.return_value.drafts.return_value
+    drafts.create.return_value.execute.return_value = {
+        "id": "draft-new",
+        "message": {"id": "message-new"},
+    }
+    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda value: value)
+
+    result = create_gmail_draft(
+        credentials_info={"token": "token"},
+        sender_email="agent@example.com",
+        to="holder@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="COI.pdf",
+        operation_uuid="11111111-1111-1111-1111-111111111111",
+        check_existing=False,
+        service=service,
+    )
+
+    assert result["id"] == "draft-new"
+    drafts.list.assert_not_called()
+    drafts.create.assert_called_once()
+
+
+def test_create_gmail_draft_checks_existing_by_default(monkeypatch):
+    service = MagicMock()
+    drafts = service.users.return_value.drafts.return_value
+    drafts.list.return_value.execute.return_value = {"drafts": []}
+    drafts.create.return_value.execute.return_value = {
+        "id": "draft-new",
+        "message": {"id": "message-new"},
+    }
+    monkeypatch.setattr(gmail_service_module, "ensure_gmail_credentials", lambda value: value)
+
+    create_gmail_draft(
+        credentials_info={"token": "token"},
+        sender_email="agent@example.com",
+        to="holder@example.com",
+        subject="COI",
+        body_text="Attached",
+        attachment_bytes=b"%PDF-1.4 test",
+        attachment_filename="COI.pdf",
+        operation_uuid="11111111-1111-1111-1111-111111111111",
+        service=service,
+    )
+
+    drafts.list.assert_called_once()
+    drafts.create.assert_called_once()
+
+
 def test_create_gmail_draft_marks_transient_create_ambiguous_without_retry(monkeypatch):
     service = MagicMock()
     drafts = service.users.return_value.drafts.return_value

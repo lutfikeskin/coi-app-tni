@@ -32,6 +32,15 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+@pytest.fixture(autouse=True)
+def _clear_gmail_access_token_cache():
+    from core.gmail_credentials import _ACCESS_TOKENS
+
+    _ACCESS_TOKENS.clear()
+    yield
+    _ACCESS_TOKENS.clear()
+
+
 @pytest.fixture
 def mock_db_session():
     """Creates an in-memory SQLite database for testing."""

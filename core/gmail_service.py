@@ -103,6 +103,7 @@ def create_draft_body(
     *,
     sender_email: str,
     to: str,
+    cc: str = "",
     subject: str,
     body_text: str,
     attachment_bytes: bytes,
@@ -112,6 +113,8 @@ def create_draft_body(
 ) -> dict[str, dict[str, str]]:
     message = EmailMessage(policy=GMAIL_DRAFT_EMAIL_POLICY)
     message["To"] = to
+    if cc:
+        message["Cc"] = cc
     message["From"] = sender_email
     message["Subject"] = subject
     if operation_uuid:
@@ -415,11 +418,13 @@ def create_gmail_draft(
     credentials_info: dict[str, Any],
     sender_email: str,
     to: str,
+    cc: str = "",
     subject: str,
     body_text: str,
     attachment_bytes: bytes,
     attachment_filename: str,
     operation_uuid: str,
+    check_existing: bool = True,
     service=None,
 ) -> dict[str, Any]:
     if len(attachment_bytes) > GMAIL_DRAFT_MAX_ATTACHMENT_BYTES:
@@ -432,6 +437,7 @@ def create_gmail_draft(
     draft_body = create_draft_body(
         sender_email=sender_email,
         to=to,
+        cc=cc,
         subject=subject,
         body_text=body_text,
         attachment_bytes=attachment_bytes,
@@ -441,9 +447,10 @@ def create_gmail_draft(
     )
     active_service = service or build_gmail_service(credentials_info)
     try:
-        existing = find_gmail_draft_by_message_id(active_service, message_id_header)
-        if existing:
-            return existing
+        if check_existing:
+            existing = find_gmail_draft_by_message_id(active_service, message_id_header)
+            if existing:
+                return existing
         return _execute_gmail_draft_create(active_service, draft_body)
     except GmailDraftError:
         raise

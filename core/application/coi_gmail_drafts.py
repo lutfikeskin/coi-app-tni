@@ -14,7 +14,7 @@ import io
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid5
 
 from core.application.coi_composition import (
     COI_GENERATE_BULK_ZIP_JOB_TYPE,
@@ -28,8 +28,11 @@ from core.application.errors import ApplicationValidationError, ResourceNotFound
 from core.coi_draft_operations import (
     COIDraftOperationResult,
     COIDraftOperationService,
+    RecipientValidationResult,
     validate_recipients,
 )
+from core.gmail_credentials import forget_access_token
+from core.gmail_service import GmailDraftError
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,7 @@ class CoiSingleDraftState:
     holder_name: str
     insured_name: str
     default_recipient: str
+    default_cc: str
     default_subject: str
     default_body: str
     current: COIDraftOperationResult | None
@@ -86,7 +90,7 @@ class CoiGmailDraftService:
 
     # -- single-PDF jobs -----------------------------------------------------
 
-    def resolve_single_pdf(self, job_uuid: str) -> tuple[CoiCompositionJobRead, bytes, str]:
+    def _single_job(self, job_uuid: str) -> CoiCompositionJobRead:
         detail = self.composition.job_detail(job_uuid)
         if detail is None:
             raise ResourceNotFoundError("COI generation job was not found.")
@@ -100,11 +104,26 @@ class CoiGmailDraftService:
             )
         if detail.policy_id is None:
             raise ApplicationValidationError("This certificate is not linked to a policy.")
-        content, filename, _content_type, _artifact_uuid = self.composition.load_ready_artifact_bytes(
-            job_uuid,
-            require_pdf=True,
+        return detail
+
+    def resolve_single_pdf(self, job_uuid: str) -> tuple[CoiCompositionJobRead, bytes, str]:
+        detail = self._single_job(job_uuid)
+        content, filename, _content_type, _artifact_uuid = (
+            self.composition.load_ready_artifact_bytes(
+                job_uuid,
+                require_pdf=True,
+            )
         )
         return detail, content, filename
+
+    @staticmethod
+    def _cc_for(to: RecipientValidationResult, cc_text: str) -> str:
+        """Customer CC, only when available, valid, and not already a To address."""
+        cc = validate_recipients(cc_text)
+        if cc.is_blank or cc.invalid_tokens:
+            return ""
+        to_keys = {address.casefold() for address in to.addresses}
+        return ",".join(address for address in cc.addresses if address.casefold() not in to_keys)
 
     def _matching_single_operation(
         self,
@@ -113,25 +132,37 @@ class CoiGmailDraftService:
         holder_name: str,
         attachment_sha256: str,
         ignored_uuid: str | None = None,
+        recipients: tuple[str, ...] | None = None,
+        cc: tuple[str, ...] | None = None,
     ):
-        for op in self.draft_operations.list_operations(
-            policy_id=policy_id, actor_user_id=self.actor_user_id, limit=50
+        recipient_keys = (
+            {email.casefold() for email in recipients} if recipients is not None else None
+        )
+        cc_keys = {email.casefold() for email in cc} if cc is not None else None
+        for op in self.draft_operations.find_single_operations(
+            policy_id=policy_id,
+            actor_user_id=self.actor_user_id,
+            holder_name=holder_name,
+            attachment_sha256=attachment_sha256,
+            limit=50,
         ):
-            if op.batch_uuid is not None:
-                continue
             if ignored_uuid and op.operation_uuid == ignored_uuid:
                 continue
-            if (op.holder_name or "") != (holder_name or ""):
-                continue
-            if op.attachment_sha256 != attachment_sha256:
-                continue
+            if op.status != "ambiguous" and recipient_keys is not None:
+                if {email.casefold() for email in op.recipients_json or []} != recipient_keys:
+                    continue
+                if (
+                    cc_keys is not None
+                    and {email.casefold() for email in op.cc_recipients_json or []} != cc_keys
+                ):
+                    continue
             return op
         return None
 
     def current_single_operation(self, job_uuid: str) -> COIDraftOperationResult | None:
         """Return the operator's existing draft for this job's exact content, if any."""
-        detail, pdf_bytes, _filename = self.resolve_single_pdf(job_uuid)
-        attachment_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+        detail = self._single_job(job_uuid)
+        attachment_sha256 = self.composition.ready_artifact_sha256(job_uuid, require_pdf=True)
         existing = self._matching_single_operation(
             policy_id=detail.policy_id,
             holder_name=detail.holder_name,
@@ -144,7 +175,7 @@ class CoiGmailDraftService:
         job_uuid: str,
         *,
         sender_email: str,
-        recipient_text: str,
+        recipient_text: str | None = None,
         credentials_info: dict,
         account_email: str,
         allow_blank_recipient: bool = False,
@@ -152,22 +183,38 @@ class CoiGmailDraftService:
     ) -> COIDraftOperationResult:
         """Create a new single-COI Gmail draft, or safely resume/retry a matching one.
 
-        Idempotent: replaying this call with the same job/holder/attachment content
-        never creates a second draft operation.
+        Replaying the same attachment and recipients reuses the draft operation.
+        An ambiguous result must be reconciled before another draft is created.
         """
         detail, pdf_bytes, filename = self.resolve_single_pdf(job_uuid)
+        defaults = self.composition.gmail_recipient_defaults(job_uuid)
+        if recipient_text is None:
+            recipient_text = defaults.to_by_holder.get(detail.holder_name, "")
+        recipients = validate_recipients(recipient_text)
+        if recipients.invalid_tokens:
+            raise ApplicationValidationError(
+                "Correct the recipient email addresses before creating a Gmail draft."
+            )
+        if recipients.is_blank and not allow_blank_recipient:
+            raise ApplicationValidationError(
+                "Enter a recipient email or allow a draft without recipients."
+            )
+        cc_text = self._cc_for(recipients, defaults.cc)
         attachment_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
         existing = self._matching_single_operation(
             policy_id=detail.policy_id,
             holder_name=detail.holder_name,
             attachment_sha256=attachment_sha256,
             ignored_uuid=ignored_uuid,
+            recipients=recipients.addresses,
+            cc=tuple(address for address in cc_text.split(",") if address),
         )
 
         if existing is None:
             operation = self.draft_operations.enqueue(
                 sender_email=sender_email,
                 recipient_text=recipient_text,
+                cc_text=cc_text,
                 subject=build_coi_email_subject(detail.insured_name),
                 body_text=build_coi_email_body(detail.insured_name),
                 attachment_bytes=pdf_bytes,
@@ -218,7 +265,7 @@ class CoiGmailDraftService:
         credentials_info: dict,
         account_email: str,
     ) -> COIDraftOperationResult:
-        detail, _pdf_bytes, _filename = self.resolve_single_pdf(job_uuid)
+        detail = self._single_job(job_uuid)
         operation = self.draft_operations.get(operation_uuid)
         if operation is None or operation.policy_id != detail.policy_id:
             raise ResourceNotFoundError("Gmail draft operation was not found.")
@@ -250,6 +297,8 @@ class CoiGmailDraftService:
         event_status = "success" if result.status == "succeeded" else result.status
         if event_status == "failed":
             event_status = "failure"
+        if result.status in {"failed", "ambiguous"}:
+            forget_access_token(self.actor_user_id)
         if result.status == "succeeded" and holder_name:
             self.composition.record_generated_interests_for_job(
                 job_uuid,
@@ -275,8 +324,10 @@ class CoiGmailDraftService:
         )
         return self.draft_operations.snapshot(result)
 
-    def list_single_history(self, job_uuid: str, *, limit: int = 10) -> list[COIDraftOperationResult]:
-        detail, _pdf_bytes, _filename = self.resolve_single_pdf(job_uuid)
+    def list_single_history(
+        self, job_uuid: str, *, limit: int = 10
+    ) -> list[COIDraftOperationResult]:
+        detail = self._single_job(job_uuid)
         return self.draft_operations.list_operation_results(
             policy_id=detail.policy_id,
             actor_user_id=self.actor_user_id,
@@ -285,15 +336,16 @@ class CoiGmailDraftService:
 
     def single_draft_state(self, job_uuid: str) -> CoiSingleDraftState:
         """Detached read model driving the job page's single-COI Gmail panel."""
-        detail, pdf_bytes, _filename = self.resolve_single_pdf(job_uuid)
-        attachment_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
+        detail = self._single_job(job_uuid)
+        attachment_sha256 = self.composition.ready_artifact_sha256(job_uuid, require_pdf=True)
         existing = self._matching_single_operation(
             policy_id=detail.policy_id,
             holder_name=detail.holder_name,
             attachment_sha256=attachment_sha256,
         )
-        holders_library = self.composition.holder_library_for_policy(detail.policy_id)
-        record = holders_library.get(detail.holder_name) or {}
+        defaults = self.composition.gmail_recipient_defaults(job_uuid)
+        recipient_text = defaults.to_by_holder.get(detail.holder_name, "")
+        recipients = validate_recipients(recipient_text)
         history = self.draft_operations.list_operation_results(
             policy_id=detail.policy_id,
             actor_user_id=self.actor_user_id,
@@ -304,7 +356,10 @@ class CoiGmailDraftService:
             policy_id=detail.policy_id,
             holder_name=detail.holder_name,
             insured_name=detail.insured_name,
-            default_recipient=str(record.get("email") or ""),
+            default_recipient=recipient_text
+            if recipients.invalid_tokens
+            else recipients.normalized,
+            default_cc=self._cc_for(recipients, defaults.cc),
             default_subject=build_coi_email_subject(detail.insured_name),
             default_body=build_coi_email_body(detail.insured_name),
             current=self.draft_operations.snapshot(existing) if existing else None,
@@ -313,7 +368,7 @@ class CoiGmailDraftService:
 
     # -- bulk ZIP jobs --------------------------------------------------------
 
-    def _bulk_job_and_entries(self, job_uuid: str) -> tuple[CoiCompositionJobRead, list[tuple[str, bytes, str]]]:
+    def _bulk_job(self, job_uuid: str) -> CoiCompositionJobRead:
         detail = self.composition.job_detail(job_uuid)
         if detail is None:
             raise ResourceNotFoundError("COI generation job was not found.")
@@ -325,9 +380,16 @@ class CoiGmailDraftService:
             )
         if detail.policy_id is None:
             raise ApplicationValidationError("This certificate package is not linked to a policy.")
-        content, _filename, _content_type, _artifact_uuid = self.composition.load_ready_artifact_bytes(
-            job_uuid,
-            require_pdf=False,
+        return detail
+
+    def _bulk_entries(
+        self, job_uuid: str, detail: CoiCompositionJobRead
+    ) -> list[tuple[str, bytes, str]]:
+        content, _filename, _content_type, _artifact_uuid = (
+            self.composition.load_ready_artifact_bytes(
+                job_uuid,
+                require_pdf=False,
+            )
         )
         holder_names = list(detail.holder_names)
         entries: list[tuple[str, bytes, str]] = []
@@ -335,25 +397,40 @@ class CoiGmailDraftService:
             for index, member in enumerate(archive.namelist()):
                 holder_name = holder_names[index] if index < len(holder_names) else member
                 entries.append((holder_name, archive.read(member), member))
-        return detail, entries
+        return entries
 
     def prepare_bulk(self, job_uuid: str, *, sender_email: str) -> CoiBulkDraftPrepareOutcome:
         """Prepare one unconfirmed Gmail draft per holder with a valid saved recipient."""
-        detail, entries = self._bulk_job_and_entries(job_uuid)
-        holders_library = self.composition.holder_library_for_policy(detail.policy_id)
-        batch_uuid = str(uuid4())
+        detail = self._bulk_job(job_uuid)
+        entries = self._bulk_entries(job_uuid, detail)
+        recipient_defaults = self.composition.gmail_recipient_defaults(job_uuid)
+        # Reopening this generated package resumes its batch rather than making
+        # another set of drafts. Discard removes only unconfirmed operations.
+        batch_uuid = str(uuid5(NAMESPACE_URL, f"coi-gmail:{job_uuid}:{self.actor_user_id}"))
+        existing = {
+            row.holder_name
+            for row in self.draft_operations.list_operation_results(
+                policy_id=detail.policy_id,
+                actor_user_id=self.actor_user_id,
+                batch_uuid=batch_uuid,
+                limit=100,
+            )
+        }
         prepared_count = 0
         skipped: list[str] = []
         for holder_name, pdf_bytes, filename in entries:
-            record = holders_library.get(holder_name) or {}
-            email = str(record.get("email") or "")
+            email = recipient_defaults.to_by_holder.get(holder_name, "")
             recipients = validate_recipients(email)
             if recipients.invalid_tokens or recipients.is_blank:
                 skipped.append(holder_name)
                 continue
+            if holder_name in existing:
+                prepared_count += 1
+                continue
             self.draft_operations.prepare(
                 sender_email=sender_email,
                 recipient_text=email,
+                cc_text=self._cc_for(recipients, recipient_defaults.cc),
                 subject=build_coi_email_subject(detail.insured_name),
                 body_text=build_coi_email_body(detail.insured_name),
                 attachment_bytes=pdf_bytes,
@@ -379,7 +456,7 @@ class CoiGmailDraftService:
         account_email: str,
     ) -> list[COIDraftOperationResult]:
         """Queue and process a prepared batch; safe to call again to resume."""
-        detail, _entries = self._bulk_job_and_entries(job_uuid)
+        detail = self._bulk_job(job_uuid)
         self.draft_operations.recover_stale_processing()
         self.draft_operations.queue_prepared_batch(
             batch_uuid=batch_uuid,
@@ -392,13 +469,25 @@ class CoiGmailDraftService:
             batch_uuid=batch_uuid,
             limit=100,
         )
+        for operation in operations:
+            if operation.status == "failed":
+                try:
+                    self.draft_operations.retry_failed(operation.operation_uuid)
+                except ValueError as exc:
+                    raise ApplicationValidationError(str(exc)) from exc
         queued_uuids = [op.operation_uuid for op in operations if op.status == "queued"]
         started_at = datetime.utcnow()
-        self.draft_operations.process_batch(
-            list(reversed(queued_uuids)),
-            credentials_info=credentials_info,
-            account_email=account_email,
-        )
+        if queued_uuids:
+            try:
+                self.draft_operations.process_batch(
+                    list(reversed(queued_uuids)),
+                    credentials_info=credentials_info,
+                    account_email=account_email,
+                )
+            except GmailDraftError:
+                raise ApplicationValidationError(
+                    "Gmail could not be reached. Reconnect Gmail if needed, then resume this batch."
+                ) from None
         duration_ms = int((datetime.utcnow() - started_at).total_seconds() * 1000)
         results = self.draft_operations.list_operation_results(
             policy_id=detail.policy_id,
@@ -406,6 +495,8 @@ class CoiGmailDraftService:
             batch_uuid=batch_uuid,
             limit=100,
         )
+        if any(result.status in {"failed", "ambiguous"} for result in results):
+            forget_access_token(self.actor_user_id)
         self._record_bulk_outcome(
             policy_id=detail.policy_id,
             batch_uuid=batch_uuid,
@@ -415,7 +506,9 @@ class CoiGmailDraftService:
         succeeded_holders = tuple(
             str(row.holder_name).strip()
             for row in results
-            if row.status == "succeeded" and str(getattr(row, "holder_name", "") or "").strip()
+            if row.operation_uuid in queued_uuids
+            and row.status == "succeeded"
+            and str(getattr(row, "holder_name", "") or "").strip()
         )
         if succeeded_holders:
             self.composition.record_generated_interests_for_job(
@@ -430,7 +523,7 @@ class CoiGmailDraftService:
         job_uuid: str,
         batch_uuid: str,
     ) -> tuple[CoiCompositionJobRead, list[COIDraftOperationResult]]:
-        detail, _entries = self._bulk_job_and_entries(job_uuid)
+        detail = self._bulk_job(job_uuid)
         results = self.draft_operations.list_operation_results(
             policy_id=detail.policy_id,
             actor_user_id=self.actor_user_id,
@@ -441,7 +534,7 @@ class CoiGmailDraftService:
 
     def bulk_draft_state(self, job_uuid: str, batch_uuid: str = "") -> CoiBulkDraftState:
         """Detached read model driving the job page's bulk Gmail batch panel."""
-        detail, _entries = self._bulk_job_and_entries(job_uuid)
+        detail = self._bulk_job(job_uuid)
         rows: tuple[COIDraftOperationResult, ...] = ()
         if batch_uuid:
             rows = tuple(
@@ -462,11 +555,11 @@ class CoiGmailDraftService:
             batch_uuid=batch_uuid,
             rows=rows,
             skipped_holders=skipped if batch_uuid else (),
-            prepared=bool(rows),
+            prepared=bool(batch_uuid),
         )
 
     def discard_bulk(self, job_uuid: str, batch_uuid: str) -> int:
-        detail, _entries = self._bulk_job_and_entries(job_uuid)
+        detail = self._bulk_job(job_uuid)
         return self.draft_operations.discard_prepared_batch(
             batch_uuid=batch_uuid,
             policy_id=detail.policy_id,
@@ -487,7 +580,11 @@ class CoiGmailDraftService:
         }
         completed = counts["succeeded"]
         problems = counts["failed"] + counts["ambiguous"]
-        status = "success" if completed and not problems else ("partial_success" if completed else "failure")
+        status = (
+            "success"
+            if completed and not problems
+            else ("partial_success" if completed else "failure")
+        )
         run_id = COIDeliveryService.new_correlation_id("gmail")
         self.delivery.record_bulk_draft_outcome(
             policy_id=policy_id,

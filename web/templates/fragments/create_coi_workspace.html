@@ -87,4 +87,6 @@
       {% with mode=coi.mode %}{% include "fragments/create_coi_preview.html" %}{% endwith %}
     </div>
   </div>
+  <p id="create-coi-gmail-progress" class="htmx-indicator" role="status">Preparing Gmail drafts…</p>
+  <div id="create-coi-gmail-results" class="coi-job-page" aria-live="polite"></div>
 </section>

@@ -1,0 +1,62 @@
+(() => {
+  // htmx:after:swap reassigns ctx.sourceElement to the swap target when the
+  // source element was inside it (job page Gmail forms live in the results
+  // panel), so requests are marked at before:request instead.
+  const isGmailRequest = (ctx) =>
+    ctx.isCoiGmailRequest === true ||
+    ctx.sourceElement?.hasAttribute('data-coi-gmail-request');
+  const closeWaitingTab = (ctx) => {
+    if (ctx.gmailWindow && !ctx.gmailWindow.closed) ctx.gmailWindow.close();
+    ctx.gmailWindow = null;
+  };
+
+  document.addEventListener('htmx:before:request', (event) => {
+    const ctx = event.detail.ctx;
+    if (!isGmailRequest(ctx)) return;
+    ctx.isCoiGmailRequest = true;
+    ctx.gmailWorkspace = document.getElementById('create-coi-workspace');
+    if (ctx.sourceElement.hasAttribute('data-coi-gmail-open')) {
+      // Open during the click/submit gesture so slower API responses do not
+      // trigger popup blocking. Start loading Gmail itself right away: the
+      // draft URL differs from this base only by its hash, so once the draft
+      // exists the compose window opens without a second page load.
+      // The opener link is kept on purpose: nulling it turns the tab into a
+      // plain top-level context, and COOP then severs our handle as soon as
+      // Gmail (cross-origin) loads. Gmail only ever sees window.opener from
+      // a page we navigated it to.
+      const base = document.querySelector('meta[name="coi-gmail-base-url"]')?.content;
+      ctx.gmailWindow = window.open(base || 'about:blank', '_blank');
+    }
+  });
+
+  document.addEventListener('htmx:before:swap', (event) => {
+    const ctx = event.detail.ctx;
+    if (!isGmailRequest(ctx)) return;
+    if (ctx.gmailWorkspace !== document.getElementById('create-coi-workspace')) {
+      event.preventDefault();
+      closeWaitingTab(ctx);
+    }
+  });
+
+  document.addEventListener('htmx:after:swap', (event) => {
+    const ctx = event.detail.ctx;
+    if (!isGmailRequest(ctx)) return;
+    const results = document.getElementById('create-coi-gmail-results');
+    const href = results?.dataset.gmailDraftUrl;
+    if (href && ctx.gmailWindow && !ctx.gmailWindow.closed) {
+      const url = new URL(href);
+      if (url.origin === 'https://mail.google.com' && url.pathname === '/mail/') {
+        ctx.gmailWindow.location.replace(url.href);
+        ctx.gmailWindow = null;
+      }
+    }
+    closeWaitingTab(ctx);
+    results?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  document.addEventListener('htmx:finally:request', (event) => {
+    const ctx = event.detail.ctx;
+    if (!isGmailRequest(ctx)) return;
+    closeWaitingTab(ctx);
+  });
+})();

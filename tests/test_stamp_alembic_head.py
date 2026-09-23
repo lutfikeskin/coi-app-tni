@@ -1,7 +1,8 @@
-from pathlib import Path
+from datetime import date
 
 from sqlalchemy import create_engine
 
+from core.database import Policy, get_session, init_db
 from scripts.stamp_alembic_head_if_current import (
     ENTERPRISE_TABLES,
     schema_matches_head,
@@ -12,8 +13,6 @@ from tests.test_policy_revision_provenance_migration import (
     _migration,
     _run_migration_step,
 )
-from core.database import init_db, get_session, Policy
-from datetime import date
 
 
 def test_schema_matches_head_on_init_db(tmp_path):
@@ -50,7 +49,7 @@ def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
 def test_schema_matches_head_requires_extraction_runs(tmp_path):
     from scripts.stamp_alembic_head_if_current import ALEMBIC_HEAD_REVISION, ENTERPRISE_TABLES
 
-    assert ALEMBIC_HEAD_REVISION == "s4t5u6v7w8x9"
+    assert ALEMBIC_HEAD_REVISION == "t5u6v7w8x9y0"
     assert "extraction_runs" in ENTERPRISE_TABLES
     assert "jobs" in ENTERPRISE_TABLES
     assert "job_outbox" in ENTERPRISE_TABLES

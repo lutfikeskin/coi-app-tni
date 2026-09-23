@@ -7,11 +7,6 @@ from datetime import date, timedelta
 import pytest
 from playwright.sync_api import expect
 from sqlalchemy import create_engine
-
-from core.database import Policy, Vehicle
-from core.platform.unit_of_work import UnitOfWork
-from tests.baseline_fixtures import seed_policy_master_term_and_baseline
-
 from support.assertions import (
     assert_no_console_errors,
     assert_no_csrf_json_error,
@@ -19,6 +14,10 @@ from support.assertions import (
     attach_console_collector,
 )
 from support.seed import POLICY_NUMBER
+
+from core.database import Policy, Vehicle
+from core.platform.unit_of_work import UnitOfWork
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 pytestmark = pytest.mark.e2e
 
@@ -53,7 +52,12 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
                     available: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
         }""")
         assert measurement["text"] <= measurement["available"], (width, measurement)
-        assert admin_page.locator('#policy-details .detail-actions').evaluate("element => getComputedStyle(element).borderBottomWidth") == "0px"
+        assert (
+            admin_page.locator("#policy-details .detail-actions").evaluate(
+                "element => getComputedStyle(element).borderBottomWidth"
+            )
+            == "0px"
+        )
         admin_page.evaluate("window.scrollTo(0, 0)")
         admin_page.screenshot(path=str(tmp_path / f"policy-fields-{width}.png"))
         section = admin_page.locator("#policy-coverages")
@@ -62,8 +66,14 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         row.get_by_role("combobox", name="New coverage type").select_option("COMP")
         row.get_by_role("textbox", name="New coverage Deductible", exact=True).fill("0")
         expect(row.get_by_role("combobox", name="New coverage VIN")).to_be_visible()
-        expect(row.get_by_role("textbox", name="New coverage Deductible", exact=True)).to_have_value("0")
-        for field in (admin_page.locator('#policy-details [name="premium"]'), row.get_by_role("textbox", name="New coverage Deductible", exact=True), admin_page.locator('[name="vehicles.0.make"]')):
+        expect(
+            row.get_by_role("textbox", name="New coverage Deductible", exact=True)
+        ).to_have_value("0")
+        for field in (
+            admin_page.locator('#policy-details [name="premium"]'),
+            row.get_by_role("textbox", name="New coverage Deductible", exact=True),
+            admin_page.locator('[name="vehicles.0.make"]'),
+        ):
             field.scroll_into_view_if_needed()
             field.blur()
             before = field.bounding_box()
@@ -73,13 +83,27 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         section.scroll_into_view_if_needed()
         admin_page.screenshot(path=str(tmp_path / f"coverage-editor-{width}.png"))
         row.get_by_role("button", name="Remove coverage", exact=True).click()
+        expect(section.locator("[data-coverage-row]")).to_have_count(0)
+        section.get_by_role("button", name="Add coverage", exact=True).click()
+        expect(section.locator("[data-coverage-row]")).to_have_count(1)
         section.get_by_role("link", name="Cancel", exact=True).click()
         expect(section.get_by_role("button", name="Save coverages")).to_be_visible()
         expect(section.locator("[data-coverage-row]")).to_have_count(0)
     # Use a revision-backed fixture for writes; the list fixture is legacy history.
     engine = create_engine(e2e_env["database_url"])
     with UnitOfWork(engine) as uow:
-        policy = Policy(policy_number="E2E-INLINE-EDIT", customer_id=e2e_seed.customer_id, insured_name="Inline Edit", premium="$1,000.00", policy_type="commercial_auto", carrier_name="Example Mutual", status="Active", policy_status="active", effective_date=date.today(), expiration_date=date.today() + timedelta(days=365))
+        policy = Policy(
+            policy_number="E2E-INLINE-EDIT",
+            customer_id=e2e_seed.customer_id,
+            insured_name="Inline Edit",
+            premium="$1,000.00",
+            policy_type="commercial_auto",
+            carrier_name="Example Mutual",
+            status="Active",
+            policy_status="active",
+            effective_date=date.today(),
+            expiration_date=date.today() + timedelta(days=365),
+        )
         policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="2" * 17))
         uow.session.add(policy)
         uow.session.flush()
@@ -90,13 +114,20 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
     admin_page.goto(f"{base_url}/database/policies/{policy_id}")
     details = admin_page.locator("#policy-details")
     details.locator('[name="premium"]').fill("$1,234.00")
-    with admin_page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith(f"/database/policies/{policy_id}")) as saved:
+    with admin_page.expect_response(
+        lambda response: (
+            response.request.method == "POST"
+            and response.url.endswith(f"/database/policies/{policy_id}")
+        )
+    ) as saved:
         details.get_by_role("button", name="Save details").click()
     assert saved.value.status == 200, saved.value.text()
     expect(details.locator('[name="premium"]')).to_have_value("$1,234.00")
     # Saving another open section must not conflict with our preceding save.
     vehicles = admin_page.locator("#policy-vehicles")
-    with admin_page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/vehicles")) as saved:
+    with admin_page.expect_response(
+        lambda response: response.request.method == "POST" and response.url.endswith("/vehicles")
+    ) as saved:
         vehicles.get_by_role("button", name="Save vehicles").click()
     assert saved.value.status == 200, saved.value.text()
     expect(vehicles.locator('[name="vehicles.0.make"]')).to_have_value("VOLVO")
@@ -116,10 +147,16 @@ def test_policy_history_timeline_swaps_selected_diff(admin_page, base_url, e2e_s
 
     expect(admin_page).to_have_url(f"{base_url}{older_href}")
     expect(admin_page.locator("#policy-history-detail")).to_contain_text("Carrier")
-    expect(admin_page.locator("#policy-history-detail")).not_to_contain_text("Premium data synchronized successfully.")
+    expect(admin_page.locator("#policy-history-detail")).not_to_contain_text(
+        "Premium data synchronized successfully."
+    )
     expect(admin_page.locator(".history-timeline-item.is-selected")).to_have_count(1)
-    expect(admin_page.locator(".history-timeline-item.is-selected a")).to_have_attribute("aria-current", "true")
-    expect(admin_page.locator(".history-timeline-item.is-selected")).to_contain_text("History version 1")
+    expect(admin_page.locator(".history-timeline-item.is-selected a")).to_have_attribute(
+        "aria-current", "true"
+    )
+    expect(admin_page.locator(".history-timeline-item.is-selected")).to_contain_text(
+        "History version 1"
+    )
     expect(admin_page.locator("h1", has_text="Policy history")).to_be_visible()
 
 
@@ -127,9 +164,12 @@ def test_policy_history_timeline_stacks_on_mobile(admin_page, base_url, e2e_seed
     admin_page.set_viewport_size({"width": 540, "height": 900})
     admin_page.goto(f"{base_url}/database/policies/{e2e_seed.policy_id}/history")
     expect(admin_page.locator(".history-workspace")).to_be_visible()
-    assert admin_page.locator(".history-workspace").evaluate(
-        "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
-    ) == 1
+    assert (
+        admin_page.locator(".history-workspace").evaluate(
+            "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+        )
+        == 1
+    )
 
 
 def test_database_tabs_swap_content_without_reloading_shell(admin_page, base_url):

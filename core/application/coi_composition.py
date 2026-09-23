@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable
 from uuid import uuid4
 
 from sqlalchemy.orm import Session
@@ -33,6 +34,7 @@ from core.application.coi_workflow import (
 from core.application.dto.coi import (
     COI_TYPES,
     CoiCompositionJobRead,
+    CoiGmailRecipients,
     CoiPreviewRead,
     CoiValidationResult,
 )
@@ -50,13 +52,12 @@ from core.telemetry import TelemetryService, new_correlation_id
 from modules.coi import COIGenerator
 from modules.coi.holders import DEFAULT_HOLDERS_PATH, load_coi_holders
 
+logger = logging.getLogger(__name__)
 
 COI_GENERATE_PDF_JOB_TYPE = "coi.generate_pdf"
 COI_GENERATE_BULK_ZIP_JOB_TYPE = "coi.generate_bulk_zip"
 COI_PREVIEW_JOB_TYPE = "coi.preview_pdf"
-COI_COMPOSITION_JOB_TYPES = frozenset(
-    {COI_GENERATE_PDF_JOB_TYPE, COI_GENERATE_BULK_ZIP_JOB_TYPE}
-)
+COI_COMPOSITION_JOB_TYPES = frozenset({COI_GENERATE_PDF_JOB_TYPE, COI_GENERATE_BULK_ZIP_JOB_TYPE})
 DEFAULT_COI_ARTIFACT_TTL = timedelta(minutes=10)
 DEFAULT_COI_PREVIEW_TTL = timedelta(minutes=10)
 DEFAULT_COI_TYPE = "Additional Insured"
@@ -102,7 +103,9 @@ class CoiCompositionService:
         self.holders_path = Path(holders_path) if holders_path is not None else DEFAULT_HOLDERS_PATH
         # Resolved at construction time (not as a signature default) so tests can
         # monkeypatch the module-level COIGenerator before the service is built.
-        self.generator_factory = generator_factory if generator_factory is not None else COIGenerator
+        self.generator_factory = (
+            generator_factory if generator_factory is not None else COIGenerator
+        )
         self._now = now
         self.artifact_ttl = artifact_ttl
         self.worker_id = worker_id
@@ -176,6 +179,7 @@ class CoiCompositionService:
 
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
+            "customer_email": str(policy.customer.primary_email or "") if policy.customer else "",
             "holder_name": str(holder.get("name") or holder_key),
             "holder": self._holder_snapshot(holder),
             "holders": [self._holder_snapshot(holder)],
@@ -183,7 +187,7 @@ class CoiCompositionService:
             "desc_font_size": int(desc_font_size),
             "mode": "single",
             "description": str(holder.get("description") or ""),
-            "vehicle_ids": [int(getattr(v, "id")) for v in selected_vehicles],
+            "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
         return self._create_and_run_job(
@@ -308,13 +312,14 @@ class CoiCompositionService:
 
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
+            "customer_email": str(policy.customer.primary_email or "") if policy.customer else "",
             "holder_names": [str(h.get("name") or "") for h in eligible_holders],
             "holders": [self._holder_snapshot(h) for h in eligible_holders],
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
             "mode": "bulk",
             "description": str(description or "").strip(),
-            "vehicle_ids": [int(getattr(v, "id")) for v in selected_vehicles],
+            "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
         return self._create_and_run_job(
@@ -436,8 +441,11 @@ class CoiCompositionService:
             if stored is not None:
                 try:
                     self.artifact_store.delete(storage_key)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        "Could not delete a partial COI artifact after a failed generation: %s",
+                        type(exc).__name__,
+                    )
             raise ApplicationValidationError("The preview could not be generated.") from None
 
         preview = CoiPreviewRead(
@@ -605,8 +613,8 @@ class CoiCompositionService:
             return holder
         merged = dict(holder)
         for field in self._HOLDER_OVERRIDE_FIELDS:
-            if field in raw and str(raw[field] or "").strip():
-                merged[field] = str(raw[field]).strip()
+            if field in raw and (field == "email" or str(raw[field] or "").strip()):
+                merged[field] = str(raw[field] or "").strip()
         return merged
 
     def _holder_with_description(
@@ -675,9 +683,7 @@ class CoiCompositionService:
         if not holder_names and request.get("holder_name"):
             holder_names = (str(request.get("holder_name")),)
 
-        holder_display = str(
-            summary.get("holder_name") or request.get("holder_name") or ""
-        )
+        holder_display = str(summary.get("holder_name") or request.get("holder_name") or "")
         if not holder_display and holder_names:
             if len(holder_names) == 1:
                 holder_display = holder_names[0]
@@ -691,11 +697,7 @@ class CoiCompositionService:
         return CoiCompositionJobRead(
             job_uuid=str(job.job_uuid),
             status=str(job.status),
-            policy_id=(
-                int(request["policy_id"])
-                if request.get("policy_id") is not None
-                else None
-            ),
+            policy_id=(int(request["policy_id"]) if request.get("policy_id") is not None else None),
             policy_number=str(summary.get("policy_number") or ""),
             insured_name=str(summary.get("insured_name") or ""),
             holder_name=holder_display,
@@ -720,14 +722,8 @@ class CoiCompositionService:
             created_at=job.created_at,
         )
 
-    def load_ready_artifact_bytes(
-        self,
-        job_uuid: str,
-        *,
-        require_pdf: bool = False,
-    ) -> tuple[bytes, str, str, str]:
-        """Return (content, filename, content_type, artifact_uuid) for a ready artifact."""
-
+    def _ready_artifact(self, job_uuid: str, *, require_pdf: bool = False):
+        """Return the visible job's ready, unexpired artifact metadata (no store fetch)."""
         job = self._visible_coi_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("COI artifact was not found.")
@@ -739,6 +735,22 @@ class CoiCompositionService:
         content_type = str(artifact.content_type or "application/octet-stream")
         if require_pdf and not content_type.startswith("application/pdf"):
             raise ResourceNotFoundError("COI artifact was not found.")
+        return artifact
+
+    def ready_artifact_sha256(self, job_uuid: str, *, require_pdf: bool = False) -> str:
+        """Return the ready artifact's recorded sha256 without fetching its bytes."""
+        return str(self._ready_artifact(job_uuid, require_pdf=require_pdf).sha256)
+
+    def load_ready_artifact_bytes(
+        self,
+        job_uuid: str,
+        *,
+        require_pdf: bool = False,
+    ) -> tuple[bytes, str, str, str]:
+        """Return (content, filename, content_type, artifact_uuid) for a ready artifact."""
+
+        artifact = self._ready_artifact(job_uuid, require_pdf=require_pdf)
+        content_type = str(artifact.content_type or "application/octet-stream")
         storage_key = str(artifact.storage_key)
         content = self.artifact_store.get(storage_key)
         expected_size = int(artifact.byte_count)
@@ -818,7 +830,41 @@ class CoiCompositionService:
             "city": str(holder.get("city") or ""),
             "state": str(holder.get("state") or ""),
             "zip": str(holder.get("zip") or ""),
+            "email": str(holder.get("email") or ""),
         }
+
+    def gmail_recipient_defaults(self, job_uuid: str) -> CoiGmailRecipients:
+        """Read delivery addresses captured with the generated certificates.
+
+        Holder emails become To addresses; the customer email becomes CC.
+        Older jobs have no email snapshot; use their policy's holder library and
+        customer as a fallback. Never resolve a holder from another tenant.
+        """
+        job = self._visible_coi_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("COI generation job was not found.")
+        request = dict(job.request_json or {})
+        policy = self.portfolio.get_policy_by_id(request.get("policy_id"))
+        if policy is None:
+            raise ResourceNotFoundError("That policy was not found.")
+        customer_email = request.get("customer_email")
+        if customer_email is None:
+            customer_email = policy.customer.primary_email if policy.customer else ""
+        snapshots = request.get("holders") or [request.get("holder") or {}]
+        library = None
+        to_by_holder: dict[str, str] = {}
+        for holder in snapshots:
+            name = str(holder.get("name") or "")
+            email = holder.get("email")
+            if email is None:
+                if library is None:
+                    library = self.holder_library_for_policy(int(policy.id))
+                email = (library.get(name) or {}).get("email")
+            to_by_holder[name] = str(email or "").strip()
+        return CoiGmailRecipients(
+            to_by_holder=to_by_holder,
+            cc=str(customer_email or "").strip(),
+        )
 
     def _generated_interests_for_job(
         self,
@@ -1102,7 +1148,9 @@ class CoiCompositionService:
                 claim,
                 result_summary={
                     "policy_id": int(policy.id),
-                    "policy_number": str(payload.get("policy_number") or policy.policy_number or ""),
+                    "policy_number": str(
+                        payload.get("policy_number") or policy.policy_number or ""
+                    ),
                     "insured_name": str(payload.get("insured_name") or policy.insured_name or ""),
                     "holder_name": str(holder.get("name") or ""),
                     "holder_names": [str(holder.get("name") or "")],
@@ -1136,16 +1184,19 @@ class CoiCompositionService:
             if stored is not None:
                 try:
                     self.artifact_store.delete(storage_key)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        "Could not delete a partial COI artifact after a failed generation: %s",
+                        type(exc).__name__,
+                    )
             try:
                 self.operations.mark_failed(
                     claim,
                     error_code="coi_generation_failed",
                     safe_error_message="The certificate could not be generated.",
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not mark a failed COI job as failed: %s", type(exc).__name__)
             raise ApplicationValidationError(
                 "The certificate could not be generated.",
             ) from None
@@ -1268,7 +1319,9 @@ class CoiCompositionService:
                 claim,
                 result_summary={
                     "policy_id": int(policy.id),
-                    "policy_number": str(payload.get("policy_number") or policy.policy_number or ""),
+                    "policy_number": str(
+                        payload.get("policy_number") or policy.policy_number or ""
+                    ),
                     "insured_name": insured_name,
                     "holder_name": (
                         holder_names[0]
@@ -1308,16 +1361,19 @@ class CoiCompositionService:
             if stored is not None:
                 try:
                     self.artifact_store.delete(storage_key)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        "Could not delete a partial COI artifact after a failed generation: %s",
+                        type(exc).__name__,
+                    )
             try:
                 self.operations.mark_failed(
                     claim,
                     error_code="coi_bulk_generation_failed",
                     safe_error_message="The bulk certificates could not be generated.",
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not mark a failed COI job as failed: %s", type(exc).__name__)
             raise ApplicationValidationError(
                 "The bulk certificates could not be generated.",
             ) from None

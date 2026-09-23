@@ -1,3 +1,4 @@
+{% from "macros/coi_gmail.html" import gmail_action %}
 <section class="record-section" aria-labelledby="create-coi-job-gmail-heading">
   <div class="section-heading">
     <h2 id="create-coi-job-gmail-heading">Gmail draft</h2>
@@ -21,6 +22,7 @@
   {% if single.current %}
   <dl class="record-grid">
     <div><dt>Recipient</dt><dd>{{ single.current.recipient_display or "—" }}</dd></div>
+    {% if single.current.cc_display %}<div><dt>CC</dt><dd>{{ single.current.cc_display }}</dd></div>{% endif %}
     <div><dt>Status</dt><dd>{{ single.current.status_label }}</dd></div>
   </dl>
 
@@ -43,7 +45,7 @@
   {% endif %}
 
   {% if single.show_reconcile_form %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft/reconcile">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft/reconcile" {{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-draft/reconcile') }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="operation_uuid" value="{{ single.current.operation_uuid }}">
     <button type="submit">Check draft status</button>
@@ -51,22 +53,30 @@
   {% endif %}
 
   {% if single.show_create_form %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form" {{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-draft', true) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="allow_blank_recipient" value="1">
+    <input type="hidden" name="recipient_present" value="1">
     {% if single.show_recipient_field %}
-    <label for="gmail-single-recipient">Recipient email
+    <label for="gmail-single-recipient">Recipient emails
       <input id="gmail-single-recipient" type="text" name="recipient" value="{{ single.default_recipient }}" placeholder="name@example.com">
     </label>
+    <p class="section-empty">The holder email goes to To; the customer email is added to CC when available. You can finish addressing the draft in Gmail.</p>
+    {% if single.default_cc %}<p class="section-empty">CC: {{ single.default_cc }}</p>{% endif %}
     <p class="section-empty">Subject: {{ single.default_subject }}</p>
+    {% else %}
+    <input type="hidden" name="recipient" value="{{ single.current.recipient_display }}">
     {% endif %}
     <button type="submit" class="primary-button">{{ single.create_button_label }}</button>
   </form>
   {% endif %}
 
   {% if single.show_create_another_form %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form">
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-draft" class="stacked-form" {{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-draft', true) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="allow_blank_recipient" value="1">
     <input type="hidden" name="ignored_uuid" value="{{ single.current.operation_uuid }}">
+    <input type="hidden" name="recipient_present" value="1">
     <label for="gmail-single-recipient-again">Recipient email
       <input id="gmail-single-recipient-again" type="text" name="recipient" value="{{ single.default_recipient }}" placeholder="name@example.com">
     </label>
@@ -74,16 +84,6 @@
   </form>
   {% endif %}
 
-  {% if single.history %}
-  <div class="form-notice" role="status">
-    <h3>Previous drafts for this holder</h3>
-    <ul>
-      {% for row in single.history %}
-      <li>{{ row.recipient_display or "—" }} — {{ row.status_label }}</li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endif %}
   {% else %}
   <p class="section-empty" role="status">Gmail drafts are available once this certificate has finished generating.</p>
   {% endif %}

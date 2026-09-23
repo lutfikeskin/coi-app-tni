@@ -8,7 +8,6 @@ from datetime import date, datetime
 from core.application.dto.common import PageResult
 from core.application.dto.policies import DriverSummary, PolicySummary
 
-
 COI_MODES = frozenset({"single", "bulk"})
 COI_TYPES = frozenset({"Certificate Holder", "Additional Insured", "Lienholder"})
 COI_DESC_FONT_SIZES = (6, 7, 8, 9, 10)
@@ -164,6 +163,14 @@ class CoiPreviewRead:
     byte_count: int
     content_type: str = "application/pdf"
     expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class CoiGmailRecipients:
+    """Delivery defaults for a generated COI job: holder To addresses plus customer CC."""
+
+    to_by_holder: dict[str, str]
+    cc: str
 
 
 @dataclass(frozen=True)

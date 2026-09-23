@@ -25,7 +25,6 @@ from core.gmail_service import (
     find_gmail_draft_by_message_id,
 )
 
-
 PDF_RETENTION_DAYS = max(1, int(os.getenv("COI_DRAFT_PDF_RETENTION_DAYS", "30")))
 OPERATION_RETENTION_DAYS = max(
     PDF_RETENTION_DAYS,
@@ -34,7 +33,7 @@ OPERATION_RETENTION_DAYS = max(
 STALE_PROCESSING_MINUTES = 5
 
 _LOCAL_RE = re.compile(r'^[^\s<>(),;:"\[\]\\]{1,64}$', re.UNICODE)
-_DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.I)
+_DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -60,6 +59,7 @@ class COIDraftOperationResult:
     batch_uuid: str | None
     holder_name: str
     recipients: tuple[str, ...]
+    cc: tuple[str, ...]
     status: str
     attempt_count: int
     provider_url: str
@@ -68,6 +68,10 @@ class COIDraftOperationResult:
     @property
     def recipient_display(self) -> str:
         return ", ".join(self.recipients)
+
+    @property
+    def cc_display(self) -> str:
+        return ", ".join(self.cc)
 
 
 def _normalize_address(token: str) -> str | None:
@@ -116,6 +120,7 @@ class COIDraftOperationService:
         *,
         sender_email: str,
         recipient_text: str,
+        cc_text: str = "",
         subject: str,
         body_text: str,
         attachment_bytes: bytes,
@@ -134,6 +139,9 @@ class COIDraftOperationService:
             raise ValueError("Invalid recipient address: " + ", ".join(recipients.invalid_tokens))
         if recipients.is_blank and not allow_blank_recipient:
             raise ValueError("At least one valid recipient email is required.")
+        cc_recipients = validate_recipients(cc_text)
+        if cc_recipients.invalid_tokens:
+            raise ValueError("Invalid CC address: " + ", ".join(cc_recipients.invalid_tokens))
         if not attachment_bytes:
             raise ValueError("A generated COI PDF is required.")
         if len(attachment_bytes) > GMAIL_DRAFT_MAX_ATTACHMENT_BYTES:
@@ -149,6 +157,7 @@ class COIDraftOperationService:
             sender_email=(sender_email or "").strip().lower(),
             holder_name=(holder_name or "").strip() or None,
             recipients_json=list(recipients.addresses),
+            cc_recipients_json=list(cc_recipients.addresses),
             allow_blank_recipient=allow_blank_recipient,
             subject=subject,
             body_text=body_text,
@@ -180,6 +189,7 @@ class COIDraftOperationService:
             batch_uuid=operation.batch_uuid,
             holder_name=operation.holder_name or "",
             recipients=tuple(operation.recipients_json or []),
+            cc=tuple(operation.cc_recipients_json or []),
             status=operation.status,
             attempt_count=operation.attempt_count,
             provider_url=operation.provider_url or "",
@@ -212,6 +222,30 @@ class COIDraftOperationService:
 
     def list_operation_results(self, **kwargs) -> list[COIDraftOperationResult]:
         return [self.snapshot(operation) for operation in self.list_operations(**kwargs)]
+
+    def find_single_operations(
+        self,
+        *,
+        policy_id: int,
+        actor_user_id: int | None,
+        holder_name: str,
+        attachment_sha256: str,
+        limit: int = 20,
+    ) -> list[COIEmailOperation]:
+        """Single-flow draft rows for one attachment, newest first, without PDF bytes."""
+        query = self.session.query(COIEmailOperation).filter(
+            COIEmailOperation.policy_id == policy_id,
+            COIEmailOperation.batch_uuid.is_(None),
+            COIEmailOperation.attachment_sha256 == attachment_sha256,
+        )
+        cleaned_holder = (holder_name or "").strip()
+        if cleaned_holder:
+            query = query.filter(COIEmailOperation.holder_name == cleaned_holder)
+        else:
+            query = query.filter(COIEmailOperation.holder_name.is_(None))
+        if actor_user_id is not None:
+            query = query.filter(COIEmailOperation.actor_user_id == actor_user_id)
+        return query.order_by(COIEmailOperation.created_at.desc()).limit(max(1, limit)).all()
 
     def queue_prepared_batch(
         self,
@@ -326,19 +360,34 @@ class COIDraftOperationService:
             if existing is None:
                 raise ValueError("COI draft operation was not found.")
             return existing
+        sender_email = operation.sender_email
+        to = ",".join(operation.recipients_json or [])
+        cc = ",".join(operation.cc_recipients_json or [])
+        subject = operation.subject
+        body_text = operation.body_text
+        attachment_bytes = operation.attachment_pdf or b""
+        attachment_filename = operation.attachment_filename
+        claimed_uuid = operation.operation_uuid
+        attempt_count = int(operation.attempt_count or 0)
+        # Release the database transaction before the Gmail HTTP call.
+        self.session.commit()
         try:
             draft = create_gmail_draft(
                 credentials_info=credentials_info,
-                sender_email=operation.sender_email,
-                to=",".join(operation.recipients_json or []),
-                subject=operation.subject,
-                body_text=operation.body_text,
-                attachment_bytes=operation.attachment_pdf or b"",
-                attachment_filename=operation.attachment_filename,
-                operation_uuid=operation.operation_uuid,
+                sender_email=sender_email,
+                to=to,
+                cc=cc,
+                subject=subject,
+                body_text=body_text,
+                attachment_bytes=attachment_bytes,
+                attachment_filename=attachment_filename,
+                operation_uuid=claimed_uuid,
+                check_existing=attempt_count > 1,
                 service=gmail_service,
             )
-            return self._mark(operation, status="succeeded", draft=draft, account_email=account_email)
+            return self._mark(
+                operation, status="succeeded", draft=draft, account_email=account_email
+            )
         except GmailDraftAmbiguousError as exc:
             return self._mark(
                 operation,
@@ -389,9 +438,12 @@ class COIDraftOperationService:
             raise ValueError("COI draft operation was not found.")
         if operation.status == "succeeded":
             return operation
+        message_id_header = operation.message_id_header
+        # Release the database transaction before the Gmail HTTP call.
+        self.session.commit()
         active_service = gmail_service or build_gmail_service(credentials_info)
         try:
-            draft = find_gmail_draft_by_message_id(active_service, operation.message_id_header)
+            draft = find_gmail_draft_by_message_id(active_service, message_id_header)
         except Exception as exc:
             operation.error_code = "reconciliation_failed"
             operation.error_message = f"Gmail reconciliation failed: {exc}"
@@ -399,10 +451,14 @@ class COIDraftOperationService:
             self.session.commit()
             return operation
         if draft:
-            return self._mark(operation, status="succeeded", draft=draft, account_email=account_email)
+            return self._mark(
+                operation, status="succeeded", draft=draft, account_email=account_email
+            )
         operation.status = "ambiguous"
         operation.error_code = "draft_not_found"
-        operation.error_message = "No matching Gmail draft was found. Reconcile again before creating a replacement."
+        operation.error_message = (
+            "No matching Gmail draft was found. Reconcile again before creating a replacement."
+        )
         operation.updated_at = datetime.utcnow()
         self.session.commit()
         return operation

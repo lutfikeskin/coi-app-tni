@@ -1,3 +1,4 @@
+{% from "macros/coi_gmail.html" import gmail_action %}
 <section class="coi-card coi-editor-section coi-holder-section" aria-labelledby="create-coi-holder-heading">
   <div class="coi-card-heading">
     <div>
@@ -92,6 +93,7 @@
   <input type="hidden" name="mode" value="{{ coi.mode }}">
 
   {% if coi.mode == 'single' and coi.selected_holder_name %}
+  <input type="hidden" name="holder_email_present" value="1">
   <div class="coi-holder-fields-block" data-coi-reset-root aria-labelledby="create-coi-holder-fields-heading">
     <div class="coi-subsection-heading">
       <h4 id="create-coi-holder-fields-heading">Holder fields (this certificate)</h4>
@@ -175,12 +177,12 @@
   <div class="coi-generate-actions">
     {% if coi.mode == 'bulk' %}
     <button type="submit" form="create-coi-generate-form" name="delivery_action" value="download" class="primary-button" {% if not coi.can_generate %}disabled{% endif %}>{{ coi.generate_label }}</button>
+    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="draft" class="secondary-button" {{ gmail_action(coi.generate_action) }} hx-include="#create-coi-generate-form" hx-vals='{"delivery_action":"draft"}' {% if not coi.can_generate %}disabled{% endif %}>Gmail Drafts</button>
     {% elif coi.can_generate %}
-    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="draft" class="secondary-button">Draft email</button>
+    <button type="submit" form="create-coi-generate-form" name="delivery_action" value="draft" class="secondary-button" {{ gmail_action(coi.generate_action, true) }} hx-include="#create-coi-generate-form" hx-vals='{"delivery_action":"draft"}'>Gmail Draft</button>
     {% elif coi.can_draft_email %}
-    <form hx-boost="false" method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form">
+    <form hx-boost="false" method="post" action="{{ coi.draft_email_action }}" class="coi-draft-email-form" {{ gmail_action(coi.draft_email_action, true) }}>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <input type="hidden" name="return_to" value="create">
       {% if coi.draft_recipient %}
       <input type="hidden" name="recipient" value="{{ coi.draft_recipient }}">
       {% elif coi.compose and coi.compose.holder_email %}
@@ -197,6 +199,9 @@
       disabled
       title="{{ coi.draft_email_disabled_reason or 'Generate a certificate first, then draft an email.' }}"
     >{{ coi.draft_email_label }}</button>
+    {% endif %}
+    {% if coi.can_generate %}
+    <p class="section-empty">Gmail drafts include the certificate and email content. The holder email goes to To; the customer email is added to CC when available. Review and send in Gmail.</p>
     {% endif %}
     {% if not coi.can_generate %}
     <p class="section-empty">Select a certificate holder to enable the PDF preview, download, and email draft.</p>

@@ -117,7 +117,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; base-uri 'none';
 X-Content-Type-Options: nosniff
 Referrer-Policy: same-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
-Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Opener-Policy: same-origin-allow-popups
 Cross-Origin-Resource-Policy: same-origin
 ```
 
