@@ -20,8 +20,8 @@
   {% set bulk = coi_job_gmail.bulk %}
 
   {% if not bulk.prepared %}
-  <p class="section-empty">Prepare one draft per certificate with available holder and customer emails. Review recipients before creating the drafts, then open Gmail to send them.</p>
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/prepare" {% if gmail_inline %}{{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-drafts/prepare') }}{% endif %}>
+  <p class="section-empty">Prepare one draft per certificate with a saved holder email. The customer email is added to CC when available. Review recipients before creating the drafts, then open Gmail to send them.</p>
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/prepare" {{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-drafts/prepare') }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button type="submit" class="primary-button">Prepare Gmail drafts</button>
   </form>
@@ -51,7 +51,7 @@
       {% for row in bulk.rows %}
       <tr>
         <td>{{ row.holder_name }}</td>
-        <td>{{ row.recipient_display or "—" }}</td>
+        <td>{{ row.recipient_display or "—" }}{% if row.cc_display %} · CC: {{ row.cc_display }}{% endif %}</td>
         <td>{{ row.status_label }}{% if row.error_message %} — {{ row.error_message }}{% endif %}</td>
         <td>{% if row.status == 'succeeded' and row.provider_url %}<a href="{{ row.provider_url }}" target="_blank" rel="noopener" aria-label="Open Gmail draft for {{ row.holder_name }}">Open in Gmail</a>{% else %}—{% endif %}</td>
       </tr>
@@ -61,14 +61,14 @@
   {% endif %}
 
   {% if bulk.rows and (not bulk.all_done or bulk.failed_count) %}
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/confirm" {% if gmail_inline %}{{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-drafts/confirm') }}{% endif %}>
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/confirm" {{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-drafts/confirm') }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="batch_uuid" value="{{ bulk.batch_uuid }}">
     <button type="submit" class="primary-button">
       {% if bulk.succeeded_count or bulk.failed_count %}Resume creating drafts{% else %}Create Gmail drafts{% endif %}
     </button>
   </form>
-  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/discard" {% if gmail_inline %}{{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-drafts/discard') }}{% endif %}>
+  <form hx-boost="false" method="post" action="/coi/create/jobs/{{ coi_job_gmail.job_uuid }}/gmail-drafts/discard" {{ gmail_action('/coi/create/jobs/' ~ coi_job_gmail.job_uuid ~ '/gmail-drafts/discard') }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="batch_uuid" value="{{ bulk.batch_uuid }}">
     <button type="submit">Discard unconfirmed batch</button>
@@ -76,7 +76,7 @@
   {% elif bulk.all_done %}
   <p class="form-notice" role="status">All prepared drafts have been processed. Open Gmail to review and send them.</p>
   {% else %}
-  <p class="section-empty" role="status">No drafts were prepared. Add a holder or customer email, or use single mode to create a draft without recipients.</p>
+  <p class="section-empty" role="status">No drafts were prepared. Add a holder email, or use single mode to create a draft without recipients.</p>
   {% endif %}
   {% endif %}
   {% else %}

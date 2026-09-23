@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -16,7 +17,13 @@ from playwright.sync_api import expect
 import core.application.coi_composition as composition_module
 import core.coi_draft_operations as operations_module
 from core.gmail_service import GmailDraftError
-from tests.test_web_coi_gmail import _add_customer, _connect_gmail, _patch_gmail_transport, _settings, _setup
+from tests.test_web_coi_gmail import (
+    _add_customer,
+    _connect_gmail,
+    _patch_gmail_transport,
+    _settings,
+    _setup,
+)
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 
@@ -31,7 +38,9 @@ def _capture(page, name):
         page.locator("#main-content").evaluate("element => { element.scrollTop = 0; }")
         page.screenshot(path=str(path / f"{name}.png"), full_page=True)
         if "bulk" in name:
-            page.locator("#create-coi-gmail-results").screenshot(path=str(path / f"{name}-panel.png"))
+            page.locator("#create-coi-gmail-results").screenshot(
+                path=str(path / f"{name}-panel.png")
+            )
 
 
 def _edit(page, selector, value):
@@ -66,16 +75,30 @@ def gmail_browser_app(monkeypatch, tmp_path, browser):
         port = sock.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
     settings = replace(_settings(), public_origin=origin, allowed_hosts=("127.0.0.1",))
-    server = uvicorn.Server(uvicorn.Config(create_app(settings, rate_limiter=MemoryRateLimiter()), host="127.0.0.1", port=port, log_level="error"))
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(settings, rate_limiter=MemoryRateLimiter()),
+            host="127.0.0.1",
+            port=port,
+            log_level="error",
+        )
+    )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     context = browser.new_context(viewport={"width": 1440, "height": 1100})
     context.add_cookies([{"name": "coi_session", "value": session.raw_token, "url": origin}])
     # Never contact a real Gmail account. The app's real navigation and CSP run;
     # only the destination document and Google API calls are replaced.
-    context.route("https://mail.google.com/**", lambda route: route.fulfill(content_type="text/html", body="<title>Gmail test destination</title><h1>Gmail draft opened</h1>"))
+    context.route(
+        "https://mail.google.com/**",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body="<title>Gmail test destination</title><h1>Gmail draft opened</h1>",
+        ),
+    )
     errors = []
     context.on("weberror", lambda error: errors.append(str(error.error)))
+
     def collect_console(message):
         if message.type != "error":
             return
@@ -114,11 +137,14 @@ def test_gmail_draft_opens_new_tab_and_keeps_edited_certificate(gmail_browser_ap
     with page.context.expect_page() as opened:
         page.get_by_role("button", name="Gmail Draft", exact=True).click()
     gmail = opened.value
-    expect(gmail).to_have_url("https://mail.google.com/mail/?authuser=operator@example.com#inbox?compose=message-1")
+    expect(gmail).to_have_url(
+        "https://mail.google.com/mail/?authuser=operator@example.com#inbox?compose=message-1"
+    )
     expect(gmail.get_by_role("heading", name="Gmail draft opened")).to_be_visible()
     expect(page.locator("#insured-name")).to_have_value("Edited Certificate Company")
     assert page.url.startswith(f"{origin}/coi/create?")
-    assert calls[0]["to"] == "edited-holder@example.com,customer@example.com"
+    assert calls[0]["to"] == "edited-holder@example.com"
+    assert calls[0]["cc"] == "customer@example.com"
     assert calls[0]["attachment_bytes"].startswith(b"%PDF-")
     assert "Edited Certificate Company" in calls[0]["subject"]
     # The source page is unchanged: another click reopens the same draft.
@@ -132,7 +158,9 @@ def test_gmail_draft_opens_new_tab_and_keeps_edited_certificate(gmail_browser_ap
 
 def test_bulk_draft_review_and_links(gmail_browser_app):
     page, origin, policy_id, calls, errors = gmail_browser_app
-    page.goto(f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&holder=Second%20Holder&mode=bulk")
+    page.goto(
+        f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&holder=Second%20Holder&mode=bulk"
+    )
     expect(page.locator("#create-coi-preview-panel iframe")).to_be_visible()
     source_url = page.url
     page.get_by_role("button", name="Gmail Drafts", exact=True).click()
@@ -144,7 +172,12 @@ def test_bulk_draft_review_and_links(gmail_browser_app):
     review.get_by_role("button", name="Create Gmail drafts", exact=True).click()
     links = review.get_by_role("link", name="Open Gmail draft for")
     expect(links).to_have_count(2)
-    expect(review.get_by_role("cell", name="coi@acme.example, customer@example.com", exact=True)).to_be_visible()
+    expect(
+        review.get_by_role("cell", name="coi@acme.example · CC: customer@example.com", exact=True)
+    ).to_be_visible()
+    expect(
+        review.get_by_role("cell", name="second@example.com · CC: customer@example.com", exact=True)
+    ).to_be_visible()
     with page.context.expect_page() as draft:
         links.first.click()
     expect(draft.value.get_by_role("heading", name="Gmail draft opened")).to_be_visible()
@@ -155,13 +188,15 @@ def test_bulk_draft_review_and_links(gmail_browser_app):
     review.set_viewport_size({"width": 390, "height": 844})
     expect(review.locator(".rail")).not_to_be_in_viewport()
     expect(links.first).to_be_visible()
-    assert review.locator(".coi-job-page").evaluate("element => element.scrollWidth <= element.clientWidth")
+    assert review.locator(".coi-job-page").evaluate(
+        "element => element.scrollWidth <= element.clientWidth"
+    )
     _capture(review, "gmail-bulk-mobile")
     assert errors == []
 
 
 def test_gmail_failure_preserves_original_form(gmail_browser_app, monkeypatch):
-    page, origin, policy_id, calls, errors = gmail_browser_app
+    page, origin, policy_id, _calls, errors = gmail_browser_app
 
     def fail(**kwargs):
         raise GmailDraftError("Gmail is temporarily unavailable.")
@@ -180,17 +215,65 @@ def test_gmail_failure_preserves_original_form(gmail_browser_app, monkeypatch):
 
 
 def test_gmail_validation_error_stays_beside_working_form(gmail_browser_app):
-    page, origin, policy_id, calls, errors = gmail_browser_app
+    page, origin, policy_id, calls, _errors = gmail_browser_app
     page.goto(f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
     expect(page.locator("#create-coi-preview-panel iframe")).to_be_visible()
     page.locator("#holder-email-overlay").fill("invalid-address")
     with page.context.expect_page() as opened:
         page.get_by_role("button", name="Gmail Draft", exact=True).click()
-    expect(page.locator("#create-coi-gmail-results")).to_contain_text("Correct the recipient email addresses")
+    expect(page.locator("#create-coi-gmail-results")).to_contain_text(
+        "Correct the recipient email addresses"
+    )
     expect(page.locator("#holder-email-overlay")).to_have_value("invalid-address")
     expect(page.locator("#create-coi-workspace")).to_have_count(1)
     assert opened.value.is_closed()
     assert calls == []
+
+
+def test_job_page_draft_opens_new_tab_and_updates_panel(gmail_browser_app):
+    page, origin, policy_id, calls, errors = gmail_browser_app
+    page.goto(f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
+    expect(page.locator("#create-coi-preview-panel iframe")).to_be_visible()
+    csrf = page.locator('#create-coi-generate-form input[name="_csrf"]').get_attribute("value")
+    idem = page.locator('#create-coi-generate-form input[name="idempotency_key"]').get_attribute(
+        "value"
+    )
+    generated = page.request.post(
+        f"{origin}/coi/create/generate",
+        form={
+            "_csrf": csrf,
+            "policy_id": str(policy_id),
+            "holder": "Acme Logistics",
+            "mode": "single",
+            "coi_type": "Certificate Holder",
+            "idempotency_key": idem,
+        },
+        max_redirects=0,
+    )
+    assert generated.status == 303
+    match = re.search(r"[?&]job=([^&]+)", generated.headers["location"])
+    assert match is not None
+    page.goto(f"{origin}/coi/create/jobs/{match.group(1)}")
+    job_url = page.url
+    with page.context.expect_page() as opened:
+        page.get_by_role("button", name="Create Gmail draft", exact=True).click()
+    gmail = opened.value
+    expect(gmail).to_have_url(
+        "https://mail.google.com/mail/?authuser=operator@example.com#inbox?compose=message-1"
+    )
+    expect(gmail.get_by_role("heading", name="Gmail draft opened")).to_be_visible()
+    link = page.locator("#create-coi-gmail-results").get_by_role(
+        "link", name="Open in Gmail", exact=True
+    )
+    expect(link).to_be_visible()
+    assert link.get_attribute("href") == gmail.url
+    assert page.url == job_url
+    assert len(page.context.pages) == 2
+    assert len(calls) == 1
+    assert calls[0]["to"] == "coi@acme.example"
+    assert calls[0]["cc"] == "customer@example.com"
+    _capture(page, "gmail-job-page")
+    assert errors == []
 
 
 def test_popup_blocker_leaves_open_gmail_link_on_create_page(gmail_browser_app):
@@ -199,7 +282,9 @@ def test_popup_blocker_leaves_open_gmail_link_on_create_page(gmail_browser_app):
     page.goto(f"{origin}/coi/create?policy_id={policy_id}&holder=Acme%20Logistics")
     expect(page.locator("#create-coi-preview-panel iframe")).to_be_visible()
     page.get_by_role("button", name="Gmail Draft", exact=True).click()
-    link = page.locator("#create-coi-gmail-results").get_by_role("link", name="Open in Gmail", exact=True)
+    link = page.locator("#create-coi-gmail-results").get_by_role(
+        "link", name="Open in Gmail", exact=True
+    )
     expect(link).to_be_visible()
     assert link.get_attribute("href").startswith("https://mail.google.com/mail/?authuser=")
     assert len(page.context.pages) == 1

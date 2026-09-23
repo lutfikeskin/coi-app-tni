@@ -25,10 +25,10 @@ from core.database import (
 )
 from core.gmail_service import GMAIL_COMPOSE_SCOPE
 from core.platform.unit_of_work import UnitOfWork
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
-from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 _ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
 
@@ -120,7 +120,9 @@ def _seed_policy(engine) -> int:
             updated_at=datetime(2026, 7, 15, 12, 0),
         )
         policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
-        policy.coverages.append(Coverage(coverage_code="AUTO_LIAB_CSL", combined_single_limit=1000000))
+        policy.coverages.append(
+            Coverage(coverage_code="AUTO_LIAB_CSL", combined_single_limit=1000000)
+        )
         uow.session.add(policy)
         uow.session.flush()
         seed_policy_master_term_and_baseline(uow.session, policy)
@@ -185,9 +187,7 @@ def _patch_gmail_transport(monkeypatch, *, draft_id: str = "draft-1", message_id
 
 
 def _generate_single_coi_job(client, session, policy_id: int) -> str:
-    workspace = client.get(
-        f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single"
-    )
+    workspace = client.get(f"/coi/create?policy_id={policy_id}&holder=Acme%20Logistics&mode=single")
     assert workspace.status_code == 200
     idem = re.search(r'name="idempotency_key" value="([^"]+)"', workspace.text)
     assert idem is not None
@@ -256,9 +256,7 @@ def test_gmail_draft_created_from_succeeded_job(monkeypatch, tmp_path):
 
 
 def test_create_page_draft_button_generates_pdf_and_drafts_email(monkeypatch, tmp_path):
-    engine, user_id, session, policy_id = _setup(
-        monkeypatch, tmp_path, "coi-gmail-direct-draft.db"
-    )
+    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "coi-gmail-direct-draft.db")
     _connect_gmail(engine, user_id)
     _patch_gmail_transport(monkeypatch)
 
@@ -288,22 +286,19 @@ def test_create_page_draft_button_generates_pdf_and_drafts_email(monkeypatch, tm
             follow_redirects=False,
         )
 
-        assert response.status_code == 303
-        assert "draft=1" in response.headers["location"]
-        result = client.get(response.headers["location"])
-        assert result.status_code == 200
-        assert "Gmail draft created" in result.text
-        assert "Download PDF" in result.text
+        assert response.status_code == 200
+        assert "<html" in response.text
+        assert "Draft created" in response.text
+        assert "Open in Gmail" in response.text
+        assert "authuser=operator@example.com#inbox?compose=msg-1" in response.text
+        assert "gmail-draft-open.js" not in response.text
+        assert "Download PDF" in response.text
 
     with UnitOfWork(engine) as uow:
         operations = uow.session.query(COIEmailOperation).filter_by(policy_id=policy_id).all()
         assert len(operations) == 1
         assert operations[0].status == "succeeded"
-        interests = (
-            uow.session.query(AdditionalInterest)
-            .filter_by(policy_id=policy_id)
-            .all()
-        )
+        interests = uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).all()
         assert len(interests) == 1
         assert interests[0].name == "Acme Logistics"
         assert interests[0].interest_type == "Certificate Holder"
@@ -336,7 +331,9 @@ def test_gmail_draft_replay_is_idempotent(monkeypatch, tmp_path):
 
 
 def test_gmail_draft_not_connected_shows_guidance(monkeypatch, tmp_path):
-    engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "coi-gmail-not-connected.db")
+    engine, _user_id, session, policy_id = _setup(
+        monkeypatch, tmp_path, "coi-gmail-not-connected.db"
+    )
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -405,8 +402,8 @@ def test_gmail_draft_provider_failure_does_not_persist_interest(monkeypatch, tmp
         assert uow.session.query(AdditionalInterest).filter_by(policy_id=policy_id).count() == 0
 
 
-def test_gmail_draft_failure_return_to_create_shows_error(monkeypatch, tmp_path):
-    engine, user_id, session, policy_id = _setup(
+def test_gmail_draft_failure_renders_job_page_with_error(monkeypatch, tmp_path):
+    _engine, _user_id, session, policy_id = _setup(
         monkeypatch, tmp_path, "coi-gmail-create-error.db"
     )
 
@@ -419,21 +416,17 @@ def test_gmail_draft_failure_return_to_create_shows_error(monkeypatch, tmp_path)
             data={
                 "_csrf": session.csrf_token,
                 "recipient": "holder@example.com",
-                "return_to": "create",
             },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
-        assert response.status_code == 303
-        location = response.headers["location"]
-        assert "draft_error=" in location
-
-        create_page = client.get(location)
-        assert create_page.status_code == 200
-        assert 'role="alert"' in create_page.text
-        assert "notice-error" in create_page.text
-        assert "Certificate generated" not in create_page.text
-        assert "Download PDF" in create_page.text
+        assert response.status_code == 200
+        assert "<html" in response.text
+        assert 'role="alert"' in response.text
+        assert "notice-error" in response.text
+        assert "data-gmail-draft-url" not in response.text
+        assert "Connect Gmail" in response.text
+        assert "Download PDF" in response.text
 
 
 def test_gmail_draft_requires_csrf(monkeypatch, tmp_path):

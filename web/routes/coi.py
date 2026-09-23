@@ -16,29 +16,26 @@ from core.application.coi_composition import (
     COI_GENERATE_BULK_ZIP_JOB_TYPE,
     MAX_BULK_HOLDERS,
 )
-from core.application.context import RequestContext
 from core.application.coi_coverage_overrides import (
-    GL_LIMITS_DEFAULT,
-    WEB_GL_LIMITS_OPTIONS,
-    CoiCoverageFormInput,
     parse_bool_form,
     parse_coverage_form,
     parse_holder_overrides,
     parse_insured_overrides,
 )
 from core.application.coi_query import normalize_holder_names
+from core.application.context import RequestContext
 from core.application.dto.coi import COI_DESC_FONT_DEFAULT, COI_DESC_FONT_SIZES, CoiPageRead
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
 from core.application.job_operations import JobIdempotencyConflictError
 from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialError
-from web.pdfjs import pdfjs_available
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response
+from web.pdfjs import pdfjs_available
 from web.presenters.coi import (
     DEFAULT_WEB_COI_TYPE,
     create_coi_redirect_url,
+    present_coi_holder_search,
     present_coi_job_gmail,
     present_coi_preview,
-    present_coi_holder_search,
     present_create_coi,
     present_create_coi_generation_result,
     present_create_coi_job,
@@ -83,9 +80,7 @@ def _parse_vehicle_ids(raw: list[str] | None) -> list[int]:
         except (TypeError, ValueError):
             raise ApplicationValidationError(
                 "One or more vehicles are not on this policy.",
-                field_errors=(
-                    FieldError("vehicle_id", "Choose vehicles from this policy only."),
-                ),
+                field_errors=(FieldError("vehicle_id", "Choose vehicles from this policy only."),),
             ) from None
         if value < 1 or value in seen:
             continue
@@ -273,19 +268,14 @@ def _generation_result_for_job(
     *,
     job_uuid: str,
     auto_download: bool,
-    draft_notice: bool = False,
-    draft_error: str = "",
 ) -> dict[str, str | bool]:
     """Load a ready job and format create-page generation/download/draft fields."""
     cleaned = (job_uuid or "").strip()
-    cleaned_error = (draft_error or "").strip()
     if not cleaned:
         result = present_create_coi_generation_result(
             None,
             None,
             auto_download=False,
-            draft_notice=False,
-            draft_error=cleaned_error,
         )
         return asdict(result)
 
@@ -299,8 +289,6 @@ def _generation_result_for_job(
                 detail,
                 None,
                 auto_download=False,
-                draft_notice=False,
-                draft_error=cleaned_error,
             )
             return asdict(result)
         is_bulk = detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
@@ -331,8 +319,6 @@ def _generation_result_for_job(
         detail,
         gmail_view,
         auto_download=auto_download,
-        draft_notice=draft_notice,
-        draft_error=cleaned_error,
     )
     return asdict(result)
 
@@ -401,7 +387,6 @@ def _render_job_page(
             "coi_job": view,
             "coi_job_gmail": gmail_view,
             "pdfjs_available": pdfjs_available(),
-            "gmail_inline": _wants_gmail_fragment(request),
             "draft_provider_url": draft_provider_url,
         }
     )
@@ -409,7 +394,8 @@ def _render_job_page(
         request=request,
         name=(
             "fragments/create_coi_gmail_results.html"
-            if shell["gmail_inline"] else "pages/create_coi_job.html"
+            if _wants_gmail_fragment(request)
+            else "pages/create_coi_job.html"
         ),
         context=shell,
         status_code=status_code,
@@ -455,16 +441,6 @@ def _resolve_gmail_credentials(
     return credentials_info, status.authorized_email or str(user.email), ""
 
 
-def _open_gmail_draft(request: Request, job_uuid: str, provider_url: str):
-    # Keep the form POST same-origin under form-action 'self'. The resulting
-    # document navigates to Gmail using an external, CSP-compatible script.
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/coi_gmail_open.html",
-        context={"provider_url": provider_url, "job_uuid": job_uuid},
-    )
-
-
 def _gmail_validation_error(request: Request, messages):
     return templates.TemplateResponse(
         request=request,
@@ -483,8 +459,6 @@ def _create_coi_page_response(
     query: str,
     job: str,
     download: str,
-    draft: str,
-    draft_error: str,
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     cleaned_mode = _normalize_mode(mode)
@@ -505,8 +479,6 @@ def _create_coi_page_response(
         context,
         job_uuid=job,
         auto_download=parse_bool_form(download),
-        draft_notice=parse_bool_form(draft),
-        draft_error=draft_error,
     )
     return _render_create_coi(
         request,
@@ -526,8 +498,6 @@ def create_coi_page(
     query: str = "",
     job: str = "",
     download: str = "",
-    draft: str = "",
-    draft_error: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     return _create_coi_page_response(
@@ -539,8 +509,6 @@ def create_coi_page(
         query=query,
         job=job,
         download=download,
-        draft=draft,
-        draft_error=draft_error,
     )
 
 
@@ -718,9 +686,11 @@ def create_coi_select_holder(
             "That holder is not in the library.",
             field_errors=(FieldError("holder", "Choose a holder from the library."),),
         )
-    if cleaned_mode == "bulk" and holder_name.casefold() not in {
-        name.casefold() for name in page.selected_holder_names
-    } and holder_name.casefold() not in {name.casefold() for name in current}:
+    if (
+        cleaned_mode == "bulk"
+        and holder_name.casefold() not in {name.casefold() for name in page.selected_holder_names}
+        and holder_name.casefold() not in {name.casefold() for name in current}
+    ):
         # Adding an unknown holder
         raise ApplicationValidationError(
             "That holder is not in the library.",
@@ -773,9 +743,7 @@ def create_coi_add_holder(
         uow.commit()
 
     next_holders = (
-        normalize_holder_names(*current, saved.name)
-        if cleaned_mode == "bulk"
-        else (saved.name,)
+        normalize_holder_names(*current, saved.name) if cleaned_mode == "bulk" else (saved.name,)
     )
     return RedirectResponse(
         create_coi_redirect_url(
@@ -944,7 +912,7 @@ def create_coi_preview(
     holder_city: str = Form(""),
     holder_state: str = Form(""),
     holder_zip: str = Form(""),
-    holder_email: str | None = Form(None),
+    holder_email: str = Form(""),
     holder_email_present: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
@@ -989,8 +957,8 @@ def create_coi_preview(
         holder_zip=holder_zip,
         holder_email=holder_email,
     )
-    if holder_email is not None or holder_email_present:
-        holder_overrides["email"] = (holder_email or "").strip()
+    if holder_email_present:
+        holder_overrides["email"] = holder_email.strip()
     desc = (description or "").strip() or None
     font_size = _parse_desc_font_size(desc_font_size)
 
@@ -1156,10 +1124,9 @@ def create_coi_generate(
     holder_city: str = Form(""),
     holder_state: str = Form(""),
     holder_zip: str = Form(""),
-    holder_email: str | None = Form(None),
+    holder_email: str = Form(""),
     holder_email_present: str = Form(""),
     delivery_action: str = Form(""),
-    open_gmail: bool = Query(False),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
@@ -1207,8 +1174,8 @@ def create_coi_generate(
         holder_zip=holder_zip,
         holder_email=holder_email,
     )
-    if holder_email is not None or holder_email_present:
-        holder_overrides["email"] = (holder_email or "").strip()
+    if holder_email_present:
+        holder_overrides["email"] = holder_email.strip()
     desc = (description or "").strip() or None
     font_size = _parse_desc_font_size(desc_font_size)
     try:
@@ -1296,8 +1263,14 @@ def create_coi_generate(
             notice="Fix the validation errors before generating a certificate.",
             status_code=422,
         )
-    if delivery_action == "download" and outcome.job.status == "succeeded" and not outcome.job.failed_count:
-        return RedirectResponse(url=f"/coi/create/jobs/{outcome.job.job_uuid}/artifact", status_code=303)
+    if (
+        delivery_action == "download"
+        and outcome.job.status == "succeeded"
+        and not outcome.job.failed_count
+    ):
+        return RedirectResponse(
+            url=f"/coi/create/jobs/{outcome.job.job_uuid}/artifact", status_code=303
+        )
     if wants_draft:
         if cleaned_mode == "bulk":
             return prepare_coi_job_gmail_drafts(outcome.job.job_uuid, request, context)
@@ -1324,25 +1297,14 @@ def create_coi_generate(
                 except ApplicationValidationError as exc:
                     gmail_error = str(exc.detail)
             uow.commit()
-        if open_gmail:
-            if _wants_gmail_fragment(request):
-                return _render_job_page(
-                    request, context, outcome.job, gmail_error=gmail_error,
-                    draft_provider_url=(result.provider_url if result and result.status == "succeeded" else ""),
-                )
-            if result is not None and result.status == "succeeded" and result.provider_url:
-                return _open_gmail_draft(request, outcome.job.job_uuid, result.provider_url)
-            return _render_job_page(request, context, outcome.job, gmail_error=gmail_error)
-        return RedirectResponse(
-            create_coi_redirect_url(
-                policy_id=parsed_id,
-                holders=holders,
-                mode=cleaned_mode,
-                job_uuid=outcome.job.job_uuid,
-                draft=not bool(gmail_error),
-                draft_error=gmail_error,
+        return _render_job_page(
+            request,
+            context,
+            outcome.job,
+            gmail_error=gmail_error,
+            draft_provider_url=(
+                result.provider_url if result is not None and result.status == "succeeded" else ""
             ),
-            status_code=303,
         )
 
     return RedirectResponse(
@@ -1442,18 +1404,17 @@ def preview_coi_job_artifact(
 def create_coi_job_gmail_draft(
     job_uuid: str,
     request: Request,
-    recipient: str | None = Form(None),
+    recipient: str = Form(""),
     recipient_present: str = Form(""),
     allow_blank_recipient: str = Form(""),
     ignored_uuid: str = Form(""),
-    return_to: str = Form(""),
-    open_gmail: bool = Query(False),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     """Create (or safely resume/retry) a single-COI Gmail draft. Idempotent per attachment."""
     require_capability(context, Capability.GMAIL_CONNECT)
     gmail_error = ""
     result = None
+    recipient_text = recipient if (recipient_present or recipient) else None
     with request.app.state.runtime.unit_of_work() as uow:
         credentials_info, account_email, gmail_error = _resolve_gmail_credentials(
             request, context, uow.session
@@ -1468,9 +1429,7 @@ def create_coi_job_gmail_draft(
                 result = service.create_or_resume_single(
                     job_uuid,
                     sender_email=context.user_email or "",
-                    recipient_text=(
-                        recipient if recipient is not None else ("" if recipient_present else None)
-                    ),
+                    recipient_text=recipient_text,
                     credentials_info=credentials_info,
                     account_email=account_email,
                     allow_blank_recipient=parse_bool_form(allow_blank_recipient),
@@ -1485,28 +1444,15 @@ def create_coi_job_gmail_draft(
         ).job_detail(job_uuid)
     if detail is None:
         raise ResourceNotFoundError("COI generation job was not found.")
-    if open_gmail and result is not None and result.status == "succeeded" and result.provider_url:
-        if _wants_gmail_fragment(request):
-            return _render_job_page(request, context, detail, draft_provider_url=result.provider_url)
-        return _open_gmail_draft(request, job_uuid, result.provider_url)
-    if _wants_gmail_fragment(request):
-        return _render_job_page(request, context, detail, gmail_error=gmail_error)
-    if (return_to or "").strip().lower() == "create":
-        holders = detail.holder_names or (
-            (detail.holder_name,) if detail.holder_name else ()
-        )
-        return RedirectResponse(
-            create_coi_redirect_url(
-                policy_id=detail.policy_id,
-                holders=holders,
-                mode="bulk" if detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE else "single",
-                job_uuid=detail.job_uuid,
-                draft=not bool(gmail_error),
-                draft_error=gmail_error,
-            ),
-            status_code=303,
-        )
-    return _render_job_page(request, context, detail, gmail_error=gmail_error)
+    return _render_job_page(
+        request,
+        context,
+        detail,
+        gmail_error=gmail_error,
+        draft_provider_url=(
+            result.provider_url if result is not None and result.status == "succeeded" else ""
+        ),
+    )
 
 
 @router.post("/coi/create/jobs/{job_uuid}/gmail-draft/reconcile", response_class=HTMLResponse)
@@ -1614,7 +1560,9 @@ def confirm_coi_job_gmail_drafts(
         ).job_detail(job_uuid)
     if detail is None:
         raise ResourceNotFoundError("COI generation job was not found.")
-    return _render_job_page(request, context, detail, batch_uuid=batch_uuid, gmail_error=gmail_error)
+    return _render_job_page(
+        request, context, detail, batch_uuid=batch_uuid, gmail_error=gmail_error
+    )
 
 
 @router.post("/coi/create/jobs/{job_uuid}/gmail-drafts/discard", response_class=HTMLResponse)
@@ -1634,7 +1582,8 @@ def discard_coi_job_gmail_drafts(
         service.discard_bulk(job_uuid, batch_uuid)
         uow.commit()
         detail = request.app.state.runtime.coi_composition(
-            uow.session, actor=context.actor,
+            uow.session,
+            actor=context.actor,
         ).job_detail(job_uuid)
     if _wants_gmail_fragment(request) and detail is not None:
         return _render_job_page(request, context, detail)

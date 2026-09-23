@@ -4,11 +4,12 @@ import base64
 import errno
 import socket
 import ssl
+from collections.abc import MutableMapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email import policy as email_policy
 from email.message import EmailMessage
-from typing import Any, MutableMapping
+from typing import Any
 from urllib.parse import quote
 
 from sqlalchemy.orm import Session
@@ -62,10 +63,7 @@ def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
         raise GmailDraftError("Gmail account email is missing.")
     encoded_email = quote(safe_email, safe="@")
     encoded_id = quote(safe_id, safe="")
-    return (
-        "https://mail.google.com/mail/"
-        f"?authuser={encoded_email}#inbox?compose={encoded_id}"
-    )
+    return f"https://mail.google.com/mail/?authuser={encoded_email}#inbox?compose={encoded_id}"
 
 
 def invalidate_gmail_service_cache(session_state: MutableMapping[str, Any]) -> None:
@@ -104,6 +102,7 @@ def create_draft_body(
     *,
     sender_email: str,
     to: str,
+    cc: str = "",
     subject: str,
     body_text: str,
     attachment_bytes: bytes,
@@ -113,6 +112,8 @@ def create_draft_body(
 ) -> dict[str, dict[str, str]]:
     message = EmailMessage(policy=GMAIL_DRAFT_EMAIL_POLICY)
     message["To"] = to
+    if cc:
+        message["Cc"] = cc
     message["From"] = sender_email
     message["Subject"] = subject
     if operation_uuid:
@@ -206,10 +207,10 @@ def build_authorization_url(
         state=state,
     )
     flow.redirect_uri = config.redirect_uri
-    authorization_kwargs = dict(
-        access_type="offline",
-        include_granted_scopes="true",
-    )
+    authorization_kwargs = {
+        "access_type": "offline",
+        "include_granted_scopes": "true",
+    }
     if force_consent:
         authorization_kwargs["prompt"] = "consent"
     authorization_url, generated_state = flow.authorization_url(**authorization_kwargs)
@@ -397,11 +398,13 @@ def create_gmail_draft(
     credentials_info: dict[str, Any],
     sender_email: str,
     to: str,
+    cc: str = "",
     subject: str,
     body_text: str,
     attachment_bytes: bytes,
     attachment_filename: str,
     operation_uuid: str,
+    check_existing: bool = True,
     service=None,
 ) -> dict[str, Any]:
     if len(attachment_bytes) > GMAIL_DRAFT_MAX_ATTACHMENT_BYTES:
@@ -414,6 +417,7 @@ def create_gmail_draft(
     draft_body = create_draft_body(
         sender_email=sender_email,
         to=to,
+        cc=cc,
         subject=subject,
         body_text=body_text,
         attachment_bytes=attachment_bytes,
@@ -423,9 +427,10 @@ def create_gmail_draft(
     )
     active_service = service or build_gmail_service(credentials_info)
     try:
-        existing = find_gmail_draft_by_message_id(active_service, message_id_header)
-        if existing:
-            return existing
+        if check_existing:
+            existing = find_gmail_draft_by_message_id(active_service, message_id_header)
+            if existing:
+                return existing
         return _execute_gmail_draft_create(active_service, draft_body)
     except GmailDraftError:
         raise

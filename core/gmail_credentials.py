@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import requests
@@ -20,6 +21,21 @@ from core.gmail_service import (
 )
 
 GOOGLE_TOKEN_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+
+_ACCESS_TOKEN_SKEW = timedelta(minutes=5)
+# (app_user_id, sha256(refresh_token)) -> (access_token, expiry_utc_naive)
+_ACCESS_TOKENS: dict[tuple[int, str], tuple[str, datetime]] = {}
+
+
+def _access_token_key(app_user_id: int, refresh_token: str) -> tuple[int, str]:
+    return (app_user_id, hashlib.sha256(refresh_token.encode("utf-8")).hexdigest())
+
+
+def forget_access_token(app_user_id: int | None) -> None:
+    """Drop cached access tokens for one app user after revocation or failures."""
+    for key in list(_ACCESS_TOKENS):
+        if key[0] == app_user_id:
+            _ACCESS_TOKENS.pop(key, None)
 
 
 class GmailCredentialError(GmailDraftError):
@@ -80,12 +96,8 @@ class GmailCredentialService:
         if row is None:
             return GmailConnectionStatus(False)
         identity_mismatch = (
-            expected_email is not None
-            and row.authorized_email != expected_email.strip().lower()
-        ) or (
-            expected_subject is not None
-            and row.google_subject != expected_subject.strip()
-        )
+            expected_email is not None and row.authorized_email != expected_email.strip().lower()
+        ) or (expected_subject is not None and row.google_subject != expected_subject.strip())
         return GmailConnectionStatus(
             connected=row.invalidated_at is None and not identity_mismatch,
             authorized_email=row.authorized_email,
@@ -128,9 +140,7 @@ class GmailCredentialService:
         row.authorized_email = authorized_email
         row.google_subject = authorized_subject
         row.encrypted_refresh_token = self._fernet.encrypt(refresh_token.encode("utf-8"))
-        row.granted_scopes = sorted(
-            set(credentials_info.get("scopes") or [GMAIL_COMPOSE_SCOPE])
-        )
+        row.granted_scopes = sorted(set(credentials_info.get("scopes") or [GMAIL_COMPOSE_SCOPE]))
         row.updated_at = now
         row.last_refreshed_at = now
         row.invalidated_at = None
@@ -158,14 +168,22 @@ class GmailCredentialService:
             raise GmailAuthorizationRequired(
                 "Reconnect Gmail with the same Google account used to sign into the app."
             )
+        refresh_token = self._decrypt(row)
         credentials_info = {
             "token": None,
-            "refresh_token": self._decrypt(row),
+            "refresh_token": refresh_token,
             "token_uri": "https://oauth2.googleapis.com/token",
             "client_id": self.oauth_config.client_id,
             "client_secret": self.oauth_config.client_secret,
             "scopes": list(row.granted_scopes or [GMAIL_COMPOSE_SCOPE]),
         }
+        cached = _ACCESS_TOKENS.get(_access_token_key(app_user_id, refresh_token))
+        if cached is not None:
+            token, expiry = cached
+            if expiry - _ACCESS_TOKEN_SKEW > datetime.utcnow():
+                return {**credentials_info, "token": token}
+        # End the read transaction before the Google HTTP call.
+        self.session.commit()
         return self.refresh_credentials(app_user_id, credentials_info=credentials_info)
 
     def refresh_credentials(
@@ -194,9 +212,15 @@ class GmailCredentialService:
 
         refreshed = credentials_to_dict(credentials)
         # Google normally omits a new refresh token during refresh. Never erase it.
-        refreshed["refresh_token"] = (
-            refreshed.get("refresh_token") or credentials_info.get("refresh_token")
+        refreshed["refresh_token"] = refreshed.get("refresh_token") or credentials_info.get(
+            "refresh_token"
         )
+        refresh_token = refreshed.get("refresh_token")
+        if credentials.token and credentials.expiry and refresh_token:
+            _ACCESS_TOKENS[_access_token_key(app_user_id, str(refresh_token))] = (
+                credentials.token,
+                credentials.expiry,
+            )
         row = self._row(app_user_id)
         if row is not None:
             row.last_refreshed_at = datetime.utcnow()
@@ -205,6 +229,7 @@ class GmailCredentialService:
         return refreshed
 
     def invalidate(self, app_user_id: int, *, reason: str) -> None:
+        forget_access_token(app_user_id)
         row = self._row(app_user_id)
         if row is None:
             return
@@ -214,6 +239,7 @@ class GmailCredentialService:
         self.session.commit()
 
     def disconnect(self, app_user_id: int) -> bool:
+        forget_access_token(app_user_id)
         row = self._row(app_user_id)
         if row is None:
             return True

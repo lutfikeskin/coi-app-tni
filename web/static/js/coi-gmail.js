@@ -1,5 +1,10 @@
 (() => {
-  const isGmailRequest = (ctx) => ctx.sourceElement?.hasAttribute('data-coi-gmail-request');
+  // htmx:after:swap reassigns ctx.sourceElement to the swap target when the
+  // source element was inside it (job page Gmail forms live in the results
+  // panel), so requests are marked at before:request instead.
+  const isGmailRequest = (ctx) =>
+    ctx.isCoiGmailRequest === true ||
+    ctx.sourceElement?.hasAttribute('data-coi-gmail-request');
   const closeWaitingTab = (ctx) => {
     if (ctx.gmailWindow && !ctx.gmailWindow.closed) ctx.gmailWindow.close();
     ctx.gmailWindow = null;
@@ -8,6 +13,7 @@
   document.addEventListener('htmx:before:request', (event) => {
     const ctx = event.detail.ctx;
     if (!isGmailRequest(ctx)) return;
+    ctx.isCoiGmailRequest = true;
     ctx.gmailWorkspace = document.getElementById('create-coi-workspace');
     if (ctx.sourceElement.hasAttribute('data-coi-gmail-open')) {
       // Open during the click/submit gesture so slower API responses do not
