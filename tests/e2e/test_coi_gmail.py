@@ -172,11 +172,12 @@ def test_bulk_draft_review_and_links(gmail_browser_app):
     review.get_by_role("button", name="Create Gmail drafts", exact=True).click()
     links = review.get_by_role("link", name="Open Gmail draft for")
     expect(links).to_have_count(2)
+    # Recipient cells render To and a CC line below it.
     expect(
-        review.get_by_role("cell", name="coi@acme.example · CC: customer@example.com", exact=True)
+        review.get_by_role("cell", name="coi@acme.example CC: customer@example.com", exact=True)
     ).to_be_visible()
     expect(
-        review.get_by_role("cell", name="second@example.com · CC: customer@example.com", exact=True)
+        review.get_by_role("cell", name="second@example.com CC: customer@example.com", exact=True)
     ).to_be_visible()
     with page.context.expect_page() as draft:
         links.first.click()
