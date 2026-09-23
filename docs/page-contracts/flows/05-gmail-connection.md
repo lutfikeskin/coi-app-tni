@@ -11,7 +11,7 @@
 
 ## Goal and boundaries
 
-Connect the authenticated application user to Gmail for COI draft creation. Gmail authorization does not grant application access, and OAuth credentials remain server-side.
+Connect the authenticated application user to Gmail for COI draft creation. The usual entry is Google sign-in (PC-00), which requests the Gmail scope alongside identity and hands a new grant to this flow's credential store. The routes below remain for reconnecting after a declined scope, a revoked or invalid grant, or a disconnect. Gmail authorization does not grant application access, and OAuth credentials remain server-side.
 
 ## Current behavior
 
@@ -30,4 +30,4 @@ The auth workflow owns redirect configuration, state, code exchange, encryption,
 
 ## Dependencies
 
-Used by PC-01, PC-05, and FC-04. Application sign-in remains PC-00.
+Used by PC-00 (stores the sign-in grant), PC-01, PC-05, and FC-04. Application sign-in remains PC-00.

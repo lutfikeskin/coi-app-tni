@@ -10,8 +10,10 @@ from authlib.integrations.httpx_client import AsyncOAuth2Client
 from authlib.jose import JsonWebKey, jwt
 from authlib.oidc.core import CodeIDToken
 
+from core.gmail_service import GMAIL_COMPOSE_SCOPE
 from web.settings import WebSettings
 
+_LOGIN_SCOPES = "openid email profile"
 _GOOGLE_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 _GOOGLE_JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs"
@@ -24,6 +26,11 @@ class GoogleIdentity:
     name: str
     subject: str
     issuer: str
+    # Present only when sign-in also asked for Gmail access and Google issued
+    # a new grant. Handed to the credential store, never rendered or logged.
+    access_token: str | None = None
+    refresh_token: str | None = None
+    granted_scopes: tuple[str, ...] = ()
 
 
 def build_google_authorization_url(
@@ -32,21 +39,27 @@ def build_google_authorization_url(
     state: str,
     code_challenge: str,
     nonce: str,
+    request_gmail: bool = False,
 ) -> str:
-    query = urlencode(
-        {
-            "client_id": settings.google_client_id,
-            "redirect_uri": settings.google_redirect_uri,
-            "response_type": "code",
-            "scope": "openid email profile",
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": code_challenge,
-            "code_challenge_method": "S256",
-            "prompt": "select_account",
-        }
-    )
-    return f"{_GOOGLE_AUTHORIZATION_ENDPOINT}?{query}"
+    params = {
+        "client_id": settings.google_client_id,
+        "redirect_uri": settings.google_redirect_uri,
+        "response_type": "code",
+        "scope": _LOGIN_SCOPES,
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+    }
+    if request_gmail:
+        # Ask for Gmail drafts during sign-in so one consent screen covers
+        # both. Google shows consent only while the scope is not yet granted
+        # and returns a refresh token only with that first grant.
+        params["scope"] = f"{_LOGIN_SCOPES} {GMAIL_COMPOSE_SCOPE}"
+        params["access_type"] = "offline"
+        params["include_granted_scopes"] = "true"
+    return f"{_GOOGLE_AUTHORIZATION_ENDPOINT}?{urlencode(params)}"
 
 
 async def exchange_google_callback(
@@ -99,4 +112,7 @@ async def exchange_google_callback(
         name=str(claims.get("name") or ""),
         subject=str(claims["sub"]),
         issuer=str(claims["iss"]),
+        access_token=str(token.get("access_token") or "") or None,
+        refresh_token=str(token.get("refresh_token") or "") or None,
+        granted_scopes=tuple(str(token.get("scope") or "").split()),
     )

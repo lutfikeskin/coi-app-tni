@@ -50,9 +50,13 @@ Production uses the `__Host-coi_session` cookie with `Secure`, `HttpOnly`,
 local HTTP server can run. Logout revokes the database session and clears the
 cookie. Expired, revoked, or no-longer-approved sessions are rejected.
 
-Gmail authorization is separate from application login. Its OAuth state is
-bound to the actor and web session, refresh tokens are encrypted before being
-stored, and access or ID tokens are not persisted as application credentials.
+Gmail authorization does not grant application access. When Gmail is
+configured, Google sign-in also requests the Gmail compose scope so one consent
+screen covers both; the grant is stored only for an approved user, and a
+declined scope or storage failure never blocks sign-in. The separate
+`/gmail/connect` flow remains for reconnecting. Its OAuth state is bound to the
+actor and web session. Refresh tokens are encrypted before being stored, and
+access or ID tokens are not persisted as application credentials.
 
 ## Authorization and request handling
 

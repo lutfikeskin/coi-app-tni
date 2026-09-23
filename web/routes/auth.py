@@ -14,6 +14,8 @@ from fastapi.templating import Jinja2Templates
 from core.app_auth import AuthConfig
 from core.audit import AuditActor
 from core.database import AppUser
+from core.gmail_service import GMAIL_COMPOSE_SCOPE
+from core.logger import logger
 from web.security.cookies import clear_session_cookie, set_session_cookie
 from web.security.google_oidc import (
     build_google_authorization_url,
@@ -70,17 +72,13 @@ def auth_gate(request: Request, next: str | None = None):
 def google_login(request: Request, next: str | None = None):
     settings = request.app.state.web_settings
     if not (
-        settings.google_client_id
-        and settings.google_client_secret
-        and settings.google_redirect_uri
+        settings.google_client_id and settings.google_client_secret and settings.google_redirect_uri
     ):
         return RedirectResponse("/?error=google_unavailable", status_code=303)
 
     runtime = request.app.state.runtime
     with runtime.unit_of_work() as uow:
-        attempt = runtime.web_auth_attempts(uow.session).create(
-            return_to=safe_return_target(next)
-        )
+        attempt = runtime.web_auth_attempts(uow.session).create(return_to=safe_return_target(next))
         uow.commit()
     response = RedirectResponse(
         build_google_authorization_url(
@@ -88,6 +86,7 @@ def google_login(request: Request, next: str | None = None):
             state=attempt.state,
             code_challenge=attempt.code_challenge,
             nonce=attempt.nonce,
+            request_gmail=settings.gmail_oauth_config is not None,
         ),
         status_code=302,
     )
@@ -205,6 +204,7 @@ async def google_callback(
         return response
 
     if created is not None:
+        _store_login_gmail_consent(request, identity, actor)
         response = RedirectResponse(attempt.return_to, status_code=303)
         set_session_cookie(response, created.raw_token, settings)
     else:
@@ -217,6 +217,62 @@ async def google_callback(
         )
     response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
     return response
+
+
+def _store_login_gmail_consent(request: Request, identity, actor: AuditActor) -> None:
+    """Keep the Gmail grant from sign-in consent. Never blocks the login itself."""
+    settings = request.app.state.web_settings
+    runtime = request.app.state.runtime
+    config = settings.gmail_oauth_config
+    if config is None:
+        return
+    if not identity.refresh_token:
+        # Returning user: Google repeats no refresh token for an existing
+        # grant, and a stored one stays valid. Nothing to record.
+        return
+    outcome = "success"
+    reason_code = None
+    try:
+        with runtime.unit_of_work() as uow:
+            runtime.auth_workflow(uow.session).store_login_gmail_authorization(
+                app_user_id=actor.user_id,
+                expected_email=actor.email,
+                expected_subject=identity.subject,
+                gmail_config=config,
+                encryption_key=settings.gmail_token_encryption_key,
+                identity={
+                    "email": identity.email,
+                    "name": identity.name,
+                    "sub": identity.subject,
+                    "iss": identity.issuer,
+                },
+                access_token=identity.access_token,
+                refresh_token=identity.refresh_token,
+                granted_scopes=identity.granted_scopes,
+            )
+            uow.commit()
+        request.app.state.shell_status_cache.invalidate_gmail(actor.user_id)
+    except Exception as exc:
+        outcome = "failure"
+        reason_code = (
+            "scope_not_granted"
+            if GMAIL_COMPOSE_SCOPE not in identity.granted_scopes
+            else "login_consent_store_failed"
+        )
+        # Class name only: provider errors can carry tokens or identity values.
+        logger.warning(f"Gmail sign-in consent not stored: {type(exc).__name__}")
+    with runtime.unit_of_work() as uow:
+        metadata = {"provider": "google", "source": "login"}
+        if reason_code:
+            metadata["reason_code"] = reason_code
+        runtime.auth_workflow(uow.session).record_auth_event(
+            "gmail.connect",
+            outcome,
+            actor=actor,
+            object_id=actor.user_id,
+            metadata=metadata,
+        )
+        uow.commit()
 
 
 @router.post("/auth/local-login")

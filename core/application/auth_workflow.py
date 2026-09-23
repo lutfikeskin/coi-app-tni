@@ -7,20 +7,20 @@ from typing import Any
 
 from core.app_auth import AuthConfig, get_or_create_login_user
 from core.audit import AuditActor, AuditService
-from core.gmail_credentials import GmailCredentialService
+from core.database import AppUser
+from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialService
 from core.gmail_service import (
+    GMAIL_COMPOSE_SCOPE,
     GMAIL_CONNECT_SCOPES,
     GMAIL_OAUTH_PURPOSE,
     GmailOAuthConfig,
     build_authorization_url,
-    clear_gmail_draft_session_state,
     consume_oauth_state,
     create_oauth_state,
     exchange_code_for_credentials,
     invalidate_gmail_service_cache,
     verify_google_identity,
 )
-from core.database import AppUser
 
 
 @dataclass(frozen=True)
@@ -188,6 +188,46 @@ class AuthWorkflowService:
             credentials=credentials,
             identity=identity,
             redirect_after=oauth_state.redirect_after,
+        )
+
+    def store_login_gmail_authorization(
+        self,
+        *,
+        app_user_id: int,
+        expected_email: str,
+        expected_subject: str,
+        gmail_config: GmailOAuthConfig,
+        encryption_key: str,
+        identity: dict[str, str],
+        access_token: str | None,
+        refresh_token: str,
+        granted_scopes: tuple[str, ...],
+    ) -> None:
+        """Persist a Gmail grant obtained during Google sign-in.
+
+        The identity token was already verified by the OIDC login path, so
+        only the scope set and the refresh token are checked here.
+        """
+        if GMAIL_COMPOSE_SCOPE not in granted_scopes:
+            raise GmailAuthorizationRequired("Google did not grant Gmail draft access.")
+        credentials_info = {
+            "token": access_token,
+            "refresh_token": refresh_token,
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "client_id": gmail_config.client_id,
+            "client_secret": gmail_config.client_secret,
+            "scopes": sorted(set(granted_scopes)),
+        }
+        GmailCredentialService(
+            self.session,
+            encryption_key=encryption_key,
+            oauth_config=gmail_config,
+        ).store_authorization(
+            app_user_id=app_user_id,
+            expected_email=expected_email,
+            expected_subject=expected_subject,
+            credentials_info=credentials_info,
+            identity=identity,
         )
 
     @staticmethod
