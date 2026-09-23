@@ -495,11 +495,12 @@ def test_google_callback_declined_gmail_scope_still_signs_in(monkeypatch, tmp_pa
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
 
-    # The user unticked Gmail on the consent screen.
+    # The user unticked Gmail on the consent screen; Google may then omit the
+    # refresh token too, which must still be recorded as a decline.
     _login, callback, status = _login_through_google(
         monkeypatch,
         _google_gmail_settings(),
-        _gmail_identity(granted_scopes=("openid", "email", "profile")),
+        _gmail_identity(granted_scopes=("openid", "email", "profile"), refresh_token=None),
     )
 
     assert callback.status_code == 303
@@ -510,6 +511,28 @@ def test_google_callback_declined_gmail_scope_still_signs_in(monkeypatch, tmp_pa
         assert uow.session.query(GmailOAuthCredential).count() == 0
         event = uow.session.query(AuditEvent).filter_by(action="gmail.connect").one()
         assert event.outcome == "failure"
+        assert event.metadata_json["reason_code"] == "scope_not_granted"
+
+
+def test_google_callback_keeps_gmail_grant_for_pending_user(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-gmail-pending.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
+    monkeypatch.delenv("AUTO_APPROVED_DOMAINS", raising=False)
+
+    # Google issues the refresh token only with this first consent, so a
+    # pending user's grant is kept for when an admin approves the account.
+    _login, callback, _status = _login_through_google(
+        monkeypatch, _google_gmail_settings(), _gmail_identity(email="new@example.net")
+    )
+
+    assert callback.status_code == 202
+    assert "coi_session=" not in callback.headers.get("set-cookie", "")
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(GmailOAuthCredential).one()
+        assert row.authorized_email == "new@example.net"
+        assert uow.session.query(AppUser).one().status == "pending"
 
 
 def test_google_callback_gmail_store_failure_does_not_block_login(monkeypatch, tmp_path):

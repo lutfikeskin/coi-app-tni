@@ -33,6 +33,10 @@ class GoogleIdentity:
     granted_scopes: tuple[str, ...] = ()
 
 
+def gmail_scope_granted(scopes: tuple[str, ...]) -> bool:
+    return GMAIL_COMPOSE_SCOPE in scopes
+
+
 def build_google_authorization_url(
     settings: WebSettings,
     *,

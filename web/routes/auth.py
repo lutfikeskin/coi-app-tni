@@ -14,12 +14,12 @@ from fastapi.templating import Jinja2Templates
 from core.app_auth import AuthConfig
 from core.audit import AuditActor
 from core.database import AppUser
-from core.gmail_service import GMAIL_COMPOSE_SCOPE
 from core.logger import logger
 from web.security.cookies import clear_session_cookie, set_session_cookie
 from web.security.google_oidc import (
     build_google_authorization_url,
     exchange_google_callback,
+    gmail_scope_granted,
 )
 from web.security.return_to import safe_return_target
 
@@ -203,8 +203,11 @@ async def google_callback(
         response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
         return response
 
-    if created is not None:
+    if user_status != "denied":
+        # Also for a pending user: Google issues the refresh token only with
+        # this first consent, so it must be kept for when access is approved.
         _store_login_gmail_consent(request, identity, actor)
+    if created is not None:
         response = RedirectResponse(attempt.return_to, status_code=303)
         set_session_cookie(response, created.raw_token, settings)
     else:
@@ -226,41 +229,41 @@ def _store_login_gmail_consent(request: Request, identity, actor: AuditActor) ->
     config = settings.gmail_oauth_config
     if config is None:
         return
-    if not identity.refresh_token:
+    outcome = "success"
+    reason_code = None
+    if not gmail_scope_granted(identity.granted_scopes):
+        # Declined on the consent screen (Google may then omit the refresh
+        # token as well). Recorded so the decline is visible in the audit log.
+        outcome, reason_code = "failure", "scope_not_granted"
+    elif not identity.refresh_token:
         # Returning user: Google repeats no refresh token for an existing
         # grant, and a stored one stays valid. Nothing to record.
         return
-    outcome = "success"
-    reason_code = None
-    try:
-        with runtime.unit_of_work() as uow:
-            runtime.auth_workflow(uow.session).store_login_gmail_authorization(
-                app_user_id=actor.user_id,
-                expected_email=actor.email,
-                expected_subject=identity.subject,
-                gmail_config=config,
-                encryption_key=settings.gmail_token_encryption_key,
-                identity={
-                    "email": identity.email,
-                    "name": identity.name,
-                    "sub": identity.subject,
-                    "iss": identity.issuer,
-                },
-                access_token=identity.access_token,
-                refresh_token=identity.refresh_token,
-                granted_scopes=identity.granted_scopes,
-            )
-            uow.commit()
-        request.app.state.shell_status_cache.invalidate_gmail(actor.user_id)
-    except Exception as exc:
-        outcome = "failure"
-        reason_code = (
-            "scope_not_granted"
-            if GMAIL_COMPOSE_SCOPE not in identity.granted_scopes
-            else "login_consent_store_failed"
-        )
-        # Class name only: provider errors can carry tokens or identity values.
-        logger.warning(f"Gmail sign-in consent not stored: {type(exc).__name__}")
+    else:
+        try:
+            with runtime.unit_of_work() as uow:
+                runtime.auth_workflow(uow.session).store_login_gmail_authorization(
+                    app_user_id=actor.user_id,
+                    expected_email=actor.email,
+                    expected_subject=identity.subject,
+                    gmail_config=config,
+                    encryption_key=settings.gmail_token_encryption_key,
+                    identity={
+                        "email": identity.email,
+                        "name": identity.name,
+                        "sub": identity.subject,
+                        "iss": identity.issuer,
+                    },
+                    access_token=identity.access_token,
+                    refresh_token=identity.refresh_token,
+                    granted_scopes=identity.granted_scopes,
+                )
+                uow.commit()
+            request.app.state.shell_status_cache.invalidate_gmail(actor.user_id)
+        except Exception as exc:
+            outcome, reason_code = "failure", "login_consent_store_failed"
+            # Class name only: provider errors can carry tokens or identity values.
+            logger.warning(f"Gmail sign-in consent not stored: {type(exc).__name__}")
     with runtime.unit_of_work() as uow:
         metadata = {"provider": "google", "source": "login"}
         if reason_code:
