@@ -122,9 +122,10 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
 | `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day once reached. |
 
-`WEB_REPORT_JOBS_DISPATCH` is set by the application from the flags above;
-do not set it. `WEB_EXTRACTION_JOBS_INLINE` and `WEB_REPORT_JOBS_INLINE` are
-development-only and ignored in production.
+| `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker and scheduler** roles. The web role derives it from the two flags above, but the scheduler's `jobs.reconcile` task reads this variable directly; without it, recovered jobs run inside the beat process instead of being published to workers. |
+
+`WEB_EXTRACTION_JOBS_INLINE` and `WEB_REPORT_JOBS_INLINE` are development-only
+and ignored in production.
 
 ## Retention and logging
 
@@ -132,8 +133,8 @@ development-only and ignored in production.
 |---|---|---|
 | `AUDIT_RETENTION_DAYS` | `365` | Audit log retention. |
 | `EVENT_RETENTION_DAYS` | `90` | Telemetry event retention (`APP_EVENT_RETENTION_DAYS` is an older alias). |
-| `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | How long PDFs attached to Gmail draft operations are kept. |
-| `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | How long Gmail draft operation records are kept. |
+| `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Expiry recorded on PDFs attached to Gmail draft operations. **The purge is not scheduled yet**: nothing in the current release deletes expired PDFs or operation rows, so they remain until a cleanup is added. Treat the database as holding these PDFs indefinitely for now. |
+| `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Same, for Gmail draft operation records. |
 | `TELEMETRY_HASH_SALT` | empty | **Secret.** Salt for hashing identifiers in telemetry. Set a random value in production. |
 | `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). INFO-level logs also go to stderr. |
 | `EXTRACTION_CACHE_DIR` | system temp | Disposable local extraction cache. |
@@ -153,8 +154,8 @@ Size PostgreSQL `max_connections` for
 | Variable | Default | Description |
 |---|---|---|
 | `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. |
-| `BITRIX_AUTO_SYNC` | off | `true` enables scheduled Bitrix sync. |
-| `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Sync interval (1–168). |
+| `BITRIX_AUTO_SYNC` | off | Reserved. Scheduled Bitrix sync is **not wired into any process** in the current release; only the manual Sync action runs imports. Leave unset. |
+| `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Reserved, see above. |
 | `COI_HOLDERS_PATH` | bundled file | Path to a custom certificate-holder library file. |
 
 ## Development only
@@ -181,6 +182,7 @@ WEB_FORWARDED_ALLOW_IPS=10.0.0.10
 WEB_ASSET_VERSION=2026-09-23
 WEB_EXTRACTION_JOBS_CELERY=true
 WEB_REPORT_JOBS_CELERY=true
+WEB_REPORT_JOBS_DISPATCH=celery   # worker and scheduler roles
 GOOGLE_OAUTH_CLIENT_ID=***.apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=***
 GOOGLE_OAUTH_REDIRECT_URI=https://coi.example.com/auth/callback
