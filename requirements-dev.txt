@@ -2,4 +2,3 @@
 -r requirements.txt
 pytest-playwright>=0.6
 axe-playwright-python>=0.1
-ruff>=0.16,<1
