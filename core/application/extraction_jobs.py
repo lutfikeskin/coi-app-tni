@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -244,10 +245,8 @@ class ExtractionJobService:
                 corpus_intake=intake,
             )
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 self.artifact_store.delete(upload.storage_key)
-            except Exception:
-                pass
             raise
 
     def _create_job_with_source_artifact(
@@ -296,10 +295,8 @@ class ExtractionJobService:
             audit_category="extraction",
         )
         if not created:
-            try:
+            with contextlib.suppress(Exception):
                 self.artifact_store.delete(upload.storage_key)
-            except Exception:
-                pass
             return CreatedJob(snapshot=self.operations.snapshot(job), created=False)
 
         artifact_uuid = str(uuid4())
@@ -1944,10 +1941,8 @@ class ExtractionJobService:
             summary_artifact_uuid = str(existing.artifact_uuid)
 
         if previous_key and previous_key != storage_key:
-            try:
+            with contextlib.suppress(Exception):
                 self.artifact_store.delete(previous_key)
-            except Exception:
-                pass
 
         summary = dict(job.result_summary_json or {})
         summary["review_draft_version"] = int(version)
@@ -1977,10 +1972,8 @@ class ExtractionJobService:
         summary = dict(job.result_summary_json or {})
         run_id = enriched.get("_extraction_run_id") or summary.get("extraction_run_id")
         if run_id is not None and "_extraction_run_id" not in enriched:
-            try:
+            with contextlib.suppress(TypeError, ValueError):
                 enriched["_extraction_run_id"] = int(run_id)
-            except (TypeError, ValueError):
-                pass
         source_sha = enriched.get("_source_document_sha256") or (
             (job.request_json or {}).get("document_sha256")
         )
@@ -2258,10 +2251,8 @@ class ExtractionJobExecutor:
                 exception_class=type(exc).__name__,
             )
             if result_storage_key is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self.artifact_store.delete(result_storage_key)
-                except Exception:
-                    pass
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):

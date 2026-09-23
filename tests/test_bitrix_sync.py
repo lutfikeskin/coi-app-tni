@@ -10,7 +10,6 @@ from core.application.bitrix_sync import (
     SyncRunSummary,
 )
 from core.database import Base, IntegrationSyncRun, Policy, create_engine, get_session
-from integrations.bitrix.premium_import import BitrixPremiumRecord
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
@@ -39,16 +38,6 @@ def test_bitrix_sync_service_records_successful_run(mock_db_session, monkeypatch
     mock_db_session.commit()
     seed_policy_master_term_and_baseline(mock_db_session, policy)
     mock_db_session.commit()
-
-    records = [
-        BitrixPremiumRecord(
-            deal_id="55",
-            policy_number="RUN-1",
-            premium="$88.00",
-            premium_amount="88",
-            premium_currency="USD",
-        )
-    ]
 
     client = MagicMock()
     client.webhook_url = "https://example.bitrix24.com/rest/1/token"

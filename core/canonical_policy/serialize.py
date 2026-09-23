@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Any
 
@@ -60,7 +60,7 @@ def source_provenance(
     if not data:
         raise CanonicalPolicyError("source provenance is required")
     occurred_at = data.get("occurred_at")
-    if isinstance(occurred_at, datetime) or isinstance(occurred_at, date):
+    if isinstance(occurred_at, (datetime, date)):
         occurred_at_text = occurred_at.isoformat()
     else:
         occurred_at_text = _normalize_text(occurred_at)
@@ -92,16 +92,15 @@ def provenance_to_dict(source: SourceProvenance) -> dict[str, Any]:
 
 
 def _vehicle_from_record(record: Any) -> CanonicalVehicle:
-    data = record if isinstance(record, CanonicalVehicle) else record
     return CanonicalVehicle(
-        year=_normalize_int(_attr(data, "year")),
-        make=_normalize_text(_attr(data, "make")),
-        model=_normalize_text(_attr(data, "model")),
-        vin=_normalize_vin(_attr(data, "vin")),
-        gvw=_normalize_int(_attr(data, "gvw")),
-        vehicle_type=_normalize_text(_attr(data, "vehicle_type")),
-        chassis=_normalize_text(_attr(data, "chassis")),
-        body=_normalize_text(_attr(data, "body")),
+        year=_normalize_int(_attr(record, "year")),
+        make=_normalize_text(_attr(record, "make")),
+        model=_normalize_text(_attr(record, "model")),
+        vin=_normalize_vin(_attr(record, "vin")),
+        gvw=_normalize_int(_attr(record, "gvw")),
+        vehicle_type=_normalize_text(_attr(record, "vehicle_type")),
+        chassis=_normalize_text(_attr(record, "chassis")),
+        body=_normalize_text(_attr(record, "body")),
     )
 
 

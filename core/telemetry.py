@@ -127,9 +127,12 @@ def redact_value(value: Any, key: str | None = None) -> Any:
         return VIN_RE.sub("[VIN]", text)
 
     # Mask obvious long identifier-like strings even if the key is not known.
-    if len(text) >= 12 and re.fullmatch(r"[A-Za-z0-9\-_/ ]+", text):
-        if sum(ch.isdigit() for ch in text) >= 4:
-            return _mask_text(text, keep_tail=4)
+    if (
+        len(text) >= 12
+        and re.fullmatch(r"[A-Za-z0-9\-_/ ]+", text)
+        and sum(ch.isdigit() for ch in text) >= 4
+    ):
+        return _mask_text(text, keep_tail=4)
 
     return text
 

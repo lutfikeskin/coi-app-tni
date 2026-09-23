@@ -47,7 +47,6 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
     form = admin_page.locator("#process-policies-review-form")
     first = form.locator('input[name="insured_name"]')
     second = form.locator('input[name="carrier_name"]')
-    iframe = admin_page.locator("#review-pdf-viewer iframe")
     expect(second).to_be_visible()
     admin_page.evaluate(
         "document.querySelector('#review-pdf-viewer iframe').dataset.identity = 'htmx4-proof'"

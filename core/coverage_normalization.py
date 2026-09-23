@@ -38,7 +38,8 @@ def parse_ingestion_amount(value: Any) -> int | None:
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, bool):
-        raise ValueError("Enter one non-negative monetary amount.")
+        # Callers report ValueError as a field validation message.
+        raise ValueError("Enter one non-negative monetary amount.")  # noqa: TRY004
     text = str(value).strip()
     match = re.fullmatch(
         r"\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([kmb]?)",
@@ -314,13 +315,19 @@ def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[
         desc = " ".join(str(x) for x in descriptor_sources if x)
         d = _normalize_text(desc)
 
-        if row.get("coverage_code") == "UM_PD" and limits.get("per_occurrence") is None:
-            if limits.get("per_accident") is not None:
-                limits["per_occurrence"] = limits.pop("per_accident")
-        if row.get("coverage_code") == "COLL_WAIVER" and limits.get("per_occurrence") is None:
-            if row.get("deductible") is not None:
-                limits["per_occurrence"] = row["deductible"]
-                row["deductible"] = None
+        if (
+            row.get("coverage_code") == "UM_PD"
+            and limits.get("per_occurrence") is None
+            and limits.get("per_accident") is not None
+        ):
+            limits["per_occurrence"] = limits.pop("per_accident")
+        if (
+            row.get("coverage_code") == "COLL_WAIVER"
+            and limits.get("per_occurrence") is None
+            and row.get("deductible") is not None
+        ):
+            limits["per_occurrence"] = row["deductible"]
+            row["deductible"] = None
 
         if row.get("coverage_code") == "RENTAL":
             from core.coverage_extraction_vocabulary import candidate_patterns_for_code

@@ -27,11 +27,11 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
             if isinstance(node, ast.Import):
                 if any(alias.name == "google.genai" for alias in node.names):
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
-            elif isinstance(node, ast.ImportFrom):
-                if node.module == "google.genai" or (
-                    node.module == "google" and any(alias.name == "genai" for alias in node.names)
-                ):
-                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom) and (
+                node.module == "google.genai"
+                or (node.module == "google" and any(alias.name == "genai" for alias in node.names))
+            ):
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
 
     assert offenders == []
 
@@ -71,9 +71,10 @@ def test_backend_layers_do_not_import_streamlit():
                 for alias in node.names:
                     if alias.name == "streamlit" or alias.name.startswith("streamlit."):
                         offenders.append(str(path.relative_to(ROOT)))
-            elif isinstance(node, ast.ImportFrom):
-                if node.module == "streamlit" or (node.module or "").startswith("streamlit."):
-                    offenders.append(str(path.relative_to(ROOT)))
+            elif isinstance(node, ast.ImportFrom) and (
+                node.module == "streamlit" or (node.module or "").startswith("streamlit.")
+            ):
+                offenders.append(str(path.relative_to(ROOT)))
 
     assert offenders == []
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import ClassVar
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func
@@ -30,7 +31,7 @@ def _today_start_utc_naive() -> datetime:
 
 
 class UsageService:
-    PRICING = {
+    PRICING: ClassVar[dict[str, dict[str, float]]] = {
         "gemini-3.5-flash-lite": {
             "input": 0.30 / 1_000_000,
             "output": 2.50 / 1_000_000,

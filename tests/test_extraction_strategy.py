@@ -45,14 +45,14 @@ class _Processor:
 
 
 def _signals(**overrides) -> PreflightSignals:
-    values = dict(
-        file_valid=True,
-        file_size_bytes=2048,
-        page_count=4,
-        native_text_available=True,
-        native_text_char_count=80,
-        document_kind_hint=DocumentKindHint.NATIVE.value,
-    )
+    values = {
+        "file_valid": True,
+        "file_size_bytes": 2048,
+        "page_count": 4,
+        "native_text_available": True,
+        "native_text_char_count": 80,
+        "document_kind_hint": DocumentKindHint.NATIVE.value,
+    }
     values.update(overrides)
     return PreflightSignals(**values)
 
@@ -68,8 +68,7 @@ def test_strategy_module_has_no_provider_imports():
     assert not any(
         name == "google.genai"
         or name.startswith("google.genai")
-        or name.endswith("gemini_transport")
-        or name.endswith("provider")
+        or name.endswith(("gemini_transport", "provider"))
         for name in imported
     )
 

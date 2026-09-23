@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from typing import ClassVar
 
 from sqlalchemy.orm import Session
 
@@ -16,7 +17,7 @@ from .database import Policy
 
 
 class HistoryService:
-    SCALAR_FIELD_MAP = {
+    SCALAR_FIELD_MAP: ClassVar[dict[str, str]] = {
         "carrier_name": "carrier_name",
         "underwriter_name": "underwriter_name",
         "naic_number": "naic_number",

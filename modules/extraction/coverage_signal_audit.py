@@ -84,9 +84,7 @@ def _row_satisfies_expected_code(row: dict, expected_code: str) -> bool:
     code = row.get("coverage_code")
     if code == expected_code:
         return True
-    if expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL":
-        return True
-    return False
+    return bool(expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL")
 
 
 def audit_coverage_signal_gaps(

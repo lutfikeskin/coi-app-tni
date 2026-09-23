@@ -20,7 +20,7 @@ def is_nullish(value: Any) -> bool:
     if isinstance(value, float):
         return math.isnan(value)
     try:
-        comparison = value != value
+        comparison = value != value  # noqa: PLR0124 - NaN check for non-float scalars
     except Exception:  # pragma: no cover - defensive for third-party scalar types
         return False
     try:

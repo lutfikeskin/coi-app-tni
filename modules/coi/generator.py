@@ -674,7 +674,7 @@ class COIGenerator:
 
         except Exception as e:
             logger.error(f"Error generating COI: {e}")
-            raise e
+            raise
 
 
 if __name__ == "__main__":

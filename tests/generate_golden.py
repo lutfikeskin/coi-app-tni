@@ -22,7 +22,7 @@ def generate_golden(pdf_path, output_path=None, api_key=None):
     with open(pdf_path, "rb") as f:
         file_bytes = f.read()
 
-    data, usage, error = process_pdf(file_bytes, api_key=api_key)
+    data, _usage, error = process_pdf(file_bytes, api_key=api_key)
 
     if error:
         print(f"Extraction Failed: {error}")

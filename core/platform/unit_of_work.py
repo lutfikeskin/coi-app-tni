@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from types import TracebackType
+from typing import Self
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -57,7 +58,7 @@ class UnitOfWork:
     def committed(self) -> bool:
         return self._committed
 
-    def __enter__(self) -> UnitOfWork:
+    def __enter__(self) -> Self:
         if self._session is not None:
             raise RuntimeError("UnitOfWork is already active")
         self._session = self._session_factory(self._engine)

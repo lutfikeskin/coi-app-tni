@@ -34,7 +34,7 @@ class VariantTracker:
             with open(VARIANT_DB_PATH, encoding="utf-8") as handle:
                 loaded = json.load(handle)
                 if not isinstance(loaded, dict):
-                    raise ValueError("variant db root must be an object")
+                    raise TypeError("variant db root must be an object")
                 loaded.setdefault("known_variants", {})
                 loaded.setdefault("candidates", [])
                 return loaded

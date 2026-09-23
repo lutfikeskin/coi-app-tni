@@ -1,3 +1,4 @@
+import contextlib
 import time
 
 from core.application.errors import UnsupportedMediaError
@@ -646,12 +647,10 @@ class ExtractionPipeline:
             return initial_validation
 
         retry_before = 0
-        try:
+        with contextlib.suppress(Exception):
             retry_before = self._safe_nonnegative_int(
                 self._provider.retries_for(ctx.correlation_id)
             )
-        except Exception:
-            pass
         attempted = False
         status = "unusable_output"
         application = None
@@ -709,13 +708,11 @@ class ExtractionPipeline:
                 "retries": self._retry_count(ctx.correlation_id, retry_before),
             }
             if attempted:
-                try:
+                with contextlib.suppress(Exception):
                     ctx.usage_metadata["llm_retries"] = max(
                         self._safe_nonnegative_int(ctx.usage_metadata.get("llm_retries")),
                         self._safe_nonnegative_int(self._provider.retries_for(ctx.correlation_id)),
                     )
-                except Exception:
-                    pass
 
         final_validation = self._apply_deterministic_validation(final_result, ctx, profile)
         final_result["verification"] = metadata_fn(
@@ -768,12 +765,10 @@ class ExtractionPipeline:
 
     def _rollback_lifecycle_session(self) -> None:
         """Leave best-effort lifecycle failures unable to poison later work."""
-        try:
+        # The original lifecycle exception is already bounded/logged by the
+        # caller; a rollback failure must not alter extraction outcome.
+        with contextlib.suppress(Exception):
             self.session.rollback()
-        except Exception:
-            # The original lifecycle exception is already bounded/logged by
-            # the caller; a rollback failure must not alter extraction outcome.
-            pass
 
     def _record_run_step(
         self,

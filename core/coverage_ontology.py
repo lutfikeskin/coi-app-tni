@@ -307,10 +307,7 @@ def is_coverage_allowed_for_policy_type(coverage_code, policy_type):
     if reg["family"] not in constraints["allowed_families"]:
         return False
 
-    if coverage_code in constraints.get("forbidden_codes", []):
-        return False
-
-    return True
+    return coverage_code not in constraints.get("forbidden_codes", [])
 
 
 def summarize_auto_liability(coverages):

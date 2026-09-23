@@ -146,7 +146,7 @@ def ordered_findings(
     findings: Iterable[ValidationFinding],
 ) -> tuple[ValidationFinding, ...]:
     """Return findings in a stable order independent of input iteration order."""
-    return tuple(sorted(tuple(findings), key=_finding_sort_key))
+    return tuple(sorted(findings, key=_finding_sort_key))
 
 
 def serialize_findings(

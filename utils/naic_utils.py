@@ -115,7 +115,7 @@ def normalize_policy_naic_fields(policy_data: dict, existing_policy=None) -> Non
     if existing_policy is not None and not insurer_keys.intersection(policy_data):
         return
 
-    explicit_naic = policy_data["naic_number"] if "naic_number" in policy_data else None
+    explicit_naic = policy_data.get("naic_number")
     policy_data["naic_number"] = resolve_naic_number(
         explicit_naic=explicit_naic,
         carrier_name=policy_data.get(

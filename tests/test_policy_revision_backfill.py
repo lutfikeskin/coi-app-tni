@@ -175,7 +175,7 @@ def _seed_baseline_revision(session, master, term, policy, *, change_kind=None):
 
 def test_dry_run_reports_would_create_and_persists_nothing(db_session):
     master, term = _make_master_and_term(db_session)
-    policy = _make_policy(db_session, master, term)
+    _make_policy(db_session, master, term)
 
     report = PolicyRevisionBackfillService(db_session).run(apply=False)
 

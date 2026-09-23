@@ -128,7 +128,7 @@ class _StaticAssetRevalidateMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
         path = request.url.path
-        if path.startswith("/static/css/") or path.startswith("/static/js/"):
+        if path.startswith(("/static/css/", "/static/js/")):
             settings: WebSettings = request.app.state.web_settings
             if settings.is_production:
                 # Short TTL avoids sticky stale UI after deploy without per-navigation DB round-trips.

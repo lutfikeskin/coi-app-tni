@@ -310,7 +310,6 @@ def test_bulk_assignment_resolves_all_policies_in_group(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
     session = _seed(engine, count=3)
-    today = date.today()
     with UnitOfWork(engine) as uow:
         org = Party(
             tenant_id=1,

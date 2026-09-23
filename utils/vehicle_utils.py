@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 from functools import lru_cache
 
@@ -213,7 +214,7 @@ def _coerce_bounded_int(value, *, min_val: int, max_val: int) -> int | None:
     if isinstance(value, int):
         parsed = value
     elif isinstance(value, float):
-        if value != value:  # NaN
+        if math.isnan(value):
             return None
         parsed = int(value)
     else:
@@ -340,7 +341,6 @@ def refine_vehicle_type(
     7. Pickup
     8. Passenger
     """
-    year_str = str(year) if year else ""
     make = str(make).upper() if make else ""
     model = str(model).upper() if model else ""
     normalized_vin = normalize_vin(vin)

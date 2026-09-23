@@ -1415,9 +1415,12 @@ class PolicyPersistenceService:
 
         if source == "manual_edit" and "premium" in policy_block and policy.premium:
             policy.premium_source = PREMIUM_SOURCE_MANUAL
-        if source == "bitrix_premium_import" and "premium" in policy_block:
-            if "premium_source" not in policy_block:
-                policy.premium_source = PREMIUM_SOURCE_BITRIX
+        if (
+            source == "bitrix_premium_import"
+            and "premium" in policy_block
+            and "premium_source" not in policy_block
+        ):
+            policy.premium_source = PREMIUM_SOURCE_BITRIX
 
         policy.version = current_version + 1
 

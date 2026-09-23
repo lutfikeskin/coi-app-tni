@@ -38,7 +38,7 @@ def test_hx_targets_resolve_to_known_ids():
             t = target.strip()
             if t in ("this", "none"):
                 continue
-            if t.startswith("closest ") or t.startswith("find "):
+            if t.startswith(("closest ", "find ")):
                 continue
             if t.startswith("#"):
                 if t[1:] not in known_ids:

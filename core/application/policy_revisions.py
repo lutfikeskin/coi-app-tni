@@ -414,14 +414,15 @@ class PolicyRevisionService:
             if same_schema_version:
                 raise ConflictError("canonical content hash collides with the latest revision")
 
-        if previous_revision_id is not None:
-            # Only the current latest revision of this same tenant and term is
-            # an acceptable explicit predecessor.
-            if latest is None or int(previous_revision_id) != int(latest.id):
-                raise ConflictError(
-                    "previous_revision_id must reference the latest revision "
-                    "of the same tenant and policy term"
-                )
+        # Only the current latest revision of this same tenant and term is
+        # an acceptable explicit predecessor.
+        if previous_revision_id is not None and (
+            latest is None or int(previous_revision_id) != int(latest.id)
+        ):
+            raise ConflictError(
+                "previous_revision_id must reference the latest revision "
+                "of the same tenant and policy term"
+            )
 
         revision = PolicyRevision(
             tenant_id=resolved_tenant,

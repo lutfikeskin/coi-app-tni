@@ -237,7 +237,7 @@ class TestPipelineDiagnosticStages:
     ):
         uploaded_file = OpaqueDocumentReference("document-mock-upload")
         created_cache = OpaqueCacheReference("cache-mock-cache")
-        data, usage, error, transport, client = _run_instrumented_pipeline(
+        data, usage, error, transport, _client = _run_instrumented_pipeline(
             pipeline,
             reusable_cache=None,
             uploaded_file=uploaded_file,
@@ -302,7 +302,7 @@ class TestPipelineDiagnosticStages:
         if scenario == "unavailable":
             kwargs["attempt_cache"] = False
 
-        data, _usage, error, transport, client = _run_instrumented_pipeline(pipeline, **kwargs)
+        data, _usage, error, transport, _client = _run_instrumented_pipeline(pipeline, **kwargs)
 
         assert error is None
         saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
@@ -329,7 +329,7 @@ class TestPipelineDiagnosticStages:
             transport.delete_document.assert_called_once_with(kwargs["uploaded_file"])
 
     def test_failed_upload_deletion_records_failed_cleanup_step(self, pipeline, mock_db_session):
-        data, _usage, error, transport, client = _run_instrumented_pipeline(
+        data, _usage, error, transport, _client = _run_instrumented_pipeline(
             pipeline,
             uploaded_file=OpaqueDocumentReference("document-mock-upload"),
             created_cache=OpaqueCacheReference("cache-new"),

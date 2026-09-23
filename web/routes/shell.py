@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, Request
@@ -123,22 +124,19 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
     gmail = cache.get_gmail(context.user_id) if context.user_id is not None else None
 
     if usage_summary is None or gmail is None:
-        try:
-            with request.app.state.runtime.unit_of_work() as uow:
-                if usage_summary is None:
-                    usage_summary = request.app.state.runtime.usage(uow.session).get_today_summary()
-                    cache.put_usage(usage_summary)
-                if gmail is None:
-                    gmail = load_gmail_status(
-                        request.app.state.runtime,
-                        request.app.state.web_settings,
-                        context,
-                        session=uow.session,
-                    )
-                    if context.user_id is not None:
-                        cache.put_gmail(context.user_id, gmail)
-        except Exception:
-            pass
+        with contextlib.suppress(Exception), request.app.state.runtime.unit_of_work() as uow:
+            if usage_summary is None:
+                usage_summary = request.app.state.runtime.usage(uow.session).get_today_summary()
+                cache.put_usage(usage_summary)
+            if gmail is None:
+                gmail = load_gmail_status(
+                    request.app.state.runtime,
+                    request.app.state.web_settings,
+                    context,
+                    session=uow.session,
+                )
+                if context.user_id is not None:
+                    cache.put_gmail(context.user_id, gmail)
 
     if usage_summary is not None:
         daily_cost, daily_calls = usage_summary

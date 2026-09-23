@@ -28,13 +28,17 @@ ignore = [
     "DTZ",
     # Long messages are split across lines on purpose inside lists and tuples.
     "ISC004",
+    # Multi-line text built with str.join reads better than one long f-string.
+    "FLY002",
 ]
 
 [lint.per-file-ignores]
 # Package __init__ modules re-export their public (and test-facing) names.
 "**/__init__.py" = ["F401"]
-# Tests use pytest asserts and fixture credentials on purpose.
-"tests/**" = ["S101", "S105", "S106"]
+# Tests use pytest asserts and fixture credentials on purpose. %-formatting
+# keeps JSON fixture strings free of doubled braces, and nested `with` blocks
+# keep patch scopes readable.
+"tests/**" = ["S101", "S105", "S106", "UP031", "SIM117"]
 
 [lint.flake8-bugbear]
 # FastAPI dependency injection runs calls in argument defaults by design.

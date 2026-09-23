@@ -574,7 +574,7 @@ def test_upload_when_flag_disabled_is_not_found(monkeypatch, tmp_path):
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/policies/process")
-        csrf, _ = _csrf_and_idempotency(page.text)
+        _csrf, _ = _csrf_and_idempotency(page.text)
         response = client.post(
             "/policies/process/uploads",
             data={"_csrf": session.csrf_token, "idempotency_key": "k1"},
@@ -642,7 +642,7 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         page = client.get("/policies/process")
         assert "Start Extraction" in page.text
         assert 'id="upload-progress"' in page.text
-        csrf, idem = _csrf_and_idempotency(page.text)
+        _csrf, idem = _csrf_and_idempotency(page.text)
         assert idem
         response = client.post(
             "/policies/process/uploads",
@@ -927,7 +927,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
     with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/policies/process")
-        csrf, idem = _csrf_and_idempotency(page.text)
+        _csrf, idem = _csrf_and_idempotency(page.text)
         upload = client.post(
             "/policies/process/uploads",
             data={"_csrf": session.csrf_token, "idempotency_key": idem},
@@ -952,7 +952,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         assert ">Save</button>" in review.text or "Save" in review.text
         assert "data-dirty-leave" in review.text
         assert 'name="insured_name"' in review.text
-        save_csrf, save_idem = _csrf_and_idempotency(review.text)
+        _save_csrf, save_idem = _csrf_and_idempotency(review.text)
         assert save_idem
 
         bad_csrf = client.post(
@@ -2048,7 +2048,7 @@ def test_queue_cancel_marks_queued_job_cancelled(monkeypatch, tmp_path):
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/policies/process")
         assert "cancel-me.pdf" in page.text
-        csrf, _ = _csrf_and_idempotency(page.text)
+        _csrf, _ = _csrf_and_idempotency(page.text)
 
         cancel = client.post(
             f"/policies/process/jobs/{job_uuid}/cancel",

@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -37,6 +37,10 @@ from .provider import (
     StructuredGenerationResult,
     TokenUsage,
 )
+
+
+class GeminiTransportError(Exception):
+    """A Gemini request was refused by the budget guard or ran out of retries."""
 
 
 class GeminiTransport:
@@ -241,12 +245,10 @@ class GeminiTransport:
             return None
 
         if expire_time_raw:
-            try:
-                expire_time = datetime.fromisoformat(expire_time_raw.replace("Z", "+00:00"))
+            with suppress(Exception):
+                expire_time = datetime.fromisoformat(expire_time_raw)
                 if datetime.now(UTC) >= expire_time:
                     return None
-            except Exception:
-                pass
 
         try:
             cache = self._client.caches.get(name=cache_name)
@@ -334,7 +336,7 @@ class GeminiTransport:
                 },
                 message=message,
             )
-            raise Exception(message)
+            raise GeminiTransportError(message)
 
         contents, config = self._sdk_request_parts(request)
         max_retries = 2
@@ -413,7 +415,7 @@ class GeminiTransport:
             self._last_call_retries = attempt
             if last_error is not None:
                 raise last_error
-            raise Exception(error_message)
+            raise GeminiTransportError(error_message)
 
         usage = self._neutral_usage(getattr(response, "usage_metadata", None))
         if usage is not None:

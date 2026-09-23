@@ -811,7 +811,7 @@ def policy_history(
             error_code="policy.not_found",
         )
     selected_entry_key = None
-    if entry and (entry.startswith("legacy:") or entry.startswith("revision:")):
+    if entry and entry.startswith(("legacy:", "revision:")):
         selected_entry_key = entry
     history_view = present_policy_history(
         result,

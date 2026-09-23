@@ -155,7 +155,7 @@ def test_replace_requires_complete_exact_target(tmp_path):
 
 
 def test_promotion_rejects_relative_and_repository_source_paths(tmp_path):
-    bundle = _bundle(tmp_path)
+    _bundle(tmp_path)
     with pytest.raises(PromotionError, match="absolute path"):
         promote_bundle(
             bundle_path="reviewed-bundle",

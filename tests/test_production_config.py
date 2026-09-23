@@ -147,7 +147,12 @@ def test_deployment_scripts_require_explicit_environment(script):
     env = dict(os.environ)
     env.pop("APP_ENV", None)
     result = subprocess.run(
-        [shell, "scripts/" + script], env=env, capture_output=True, text=True, timeout=10
+        [shell, "scripts/" + script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
     )
     assert result.returncode != 0
     assert "Set APP_ENV explicitly" in result.stderr

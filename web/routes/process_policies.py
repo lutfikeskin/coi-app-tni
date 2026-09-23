@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 from urllib.parse import urlencode
 
@@ -105,10 +106,8 @@ def _match_meta_from_form(form) -> dict[str, object]:
         meta["duplicate_action"] = action
     confirm_raw = str(form.get("confirm_customer_id") or "").strip()
     if confirm_raw:
-        try:
+        with contextlib.suppress(ValueError):
             meta["confirm_customer_id"] = int(confirm_raw)
-        except ValueError:
-            pass
     customer_action = str(form.get("customer_match_action") or "").strip().lower()
     if customer_action == "deny":
         meta["deny_customer_match"] = True
@@ -157,7 +156,7 @@ def _policy_overrides_from_form(
     reserved = _FORM_RESERVED
     overrides: dict[str, str] = {}
     unknown: list[str] = []
-    for key in form.keys():
+    for key in form:
         name = str(key)
         if ignore_htmx_autosave_internal_keys and name in _HTMX_AUTOSAVE_INTERNAL_KEYS:
             continue
@@ -988,7 +987,7 @@ async def process_policies_manual_entry_submit(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     form = await request.form()
-    submitted = {str(key): str(form.get(key) or "") for key in form.keys()}
+    submitted = {str(key): str(form.get(key) or "") for key in form}
     try:
         values = parse_manual_entry_form(form)
     except ApplicationValidationError as exc:

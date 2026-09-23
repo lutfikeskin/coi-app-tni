@@ -358,8 +358,8 @@ def test_upgrade_is_idempotent_and_downgrade_restores_m3_shape(tmp_path):
         inspector = inspect(engine)
         for table in M4_TABLES:
             assert inspector.has_table(table)
-        for index_name in M4_UNIQUE_INDEXES:
-            assert index_name in _unique_and_index_names(inspector, M4_UNIQUE_INDEXES[index_name])
+        for index_name, table_name in M4_UNIQUE_INDEXES.items():
+            assert index_name in _unique_and_index_names(inspector, table_name)
         revision_columns = {c["name"] for c in inspector.get_columns("policy_revisions")}
         assert M4_REVISION_COLUMNS <= revision_columns
 
@@ -372,10 +372,8 @@ def test_upgrade_is_idempotent_and_downgrade_restores_m3_shape(tmp_path):
         assert revision_columns == M3_REVISION_COLUMNS
         assert M3_REVISION_CHECKS <= _check_names(inspector, "policy_revisions")
         assert M3_REVISION_UNIQUES <= _unique_and_index_names(inspector, "policy_revisions")
-        for index_name in M4_UNIQUE_INDEXES:
-            assert index_name not in _unique_and_index_names(
-                inspector, M4_UNIQUE_INDEXES[index_name]
-            )
+        for index_name, table_name in M4_UNIQUE_INDEXES.items():
+            assert index_name not in _unique_and_index_names(inspector, table_name)
         assert TERM_INDEX in _unique_and_index_names(inspector, "policy_terms")
 
         # The M3 self-FK must survive both rewrites with identical shape.

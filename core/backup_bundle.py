@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -179,19 +180,17 @@ def _sanitized_database_bytes(db_path: Path) -> bytes:
             target.close()
         return Path(temp_name).read_bytes()
     finally:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.remove(temp_name)
-        except FileNotFoundError:
-            pass
 
 
 def _json_signature(row: dict[str, Any], fields: tuple[str, ...]) -> str:
     normalized = {}
-    for field in fields:
-        value = row.get(field)
+    for name in fields:
+        value = row.get(name)
         if isinstance(value, datetime):
             value = value.isoformat()
-        normalized[field] = value
+        normalized[name] = value
     return json.dumps(normalized, sort_keys=True, default=_json_default)
 
 

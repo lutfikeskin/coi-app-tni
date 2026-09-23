@@ -166,10 +166,9 @@ def apply_policy_overrides(
         merged["policy"] = policy
     for key, value in overrides.items():
         policy[key] = value
-        if key == "naic_number":
-            # Keep legacy alias in sync when present in extraction payloads.
-            if "naic" in policy or value:
-                policy["naic"] = value
+        # Keep legacy alias in sync when present in extraction payloads.
+        if key == "naic_number" and ("naic" in policy or value):
+            policy["naic"] = value
     return merged
 
 
@@ -366,7 +365,7 @@ def resolve_review_edits(
         merged["coverages"] = copy.deepcopy(collections.coverages)
         merged["_coverage_edits_resolved"] = True
     # Editors replace domain fields, not source annotations they cannot edit.
-    for name, replacement, identity, annotations in (
+    for name, replacement, identity, source_fields in (
         (
             "vehicles",
             collections.vehicles,
@@ -388,7 +387,7 @@ def resolve_review_edits(
                 source for source in payload.get(name, []) if key and identity(source) == key
             ]
             if len(originals) == 1:
-                for annotation in annotations:
+                for annotation in source_fields:
                     if annotation in originals[0]:
                         row.setdefault(annotation, copy.deepcopy(originals[0][annotation]))
     if collections.interests is not None:
@@ -1071,7 +1070,7 @@ def build_related_policy_summaries(
                 relationship_label=RELATIONSHIP_TYPE_LABELS.get(
                     rel_type, rel_type.replace("_", " ").title()
                 ),
-                score_percent=f"{int(round(score * 100))}%",
+                score_percent=f"{round(score * 100)}%",
             )
         )
     return tuple(rows)

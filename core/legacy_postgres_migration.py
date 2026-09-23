@@ -322,7 +322,7 @@ def _coerce_value(column, value: Any) -> Any:
             return json.loads(value)
         return value
     if isinstance(column.type, DateTime) and not isinstance(value, datetime):
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return datetime.fromisoformat(str(value))
     if isinstance(column.type, Date) and not isinstance(value, date):
         return date.fromisoformat(str(value)[:10])
     if isinstance(column.type, Boolean):
@@ -620,11 +620,12 @@ def _normalize_identity_and_lifecycle(session: Session) -> dict[str, int]:
         "policy_transactions_created": 0,
     }
     for customer in session.query(Customer).order_by(Customer.id):
-        if customer.party_id or customer.account_id:
-            if not _valid_customer_bridge(session, customer):
-                customer.party_id = None
-                customer.account_id = None
-                counts["customer_bridges_invalidated"] += 1
+        if (customer.party_id or customer.account_id) and not _valid_customer_bridge(
+            session, customer
+        ):
+            customer.party_id = None
+            customer.account_id = None
+            counts["customer_bridges_invalidated"] += 1
         ambiguous = bool(customer.needs_real_name_entry) or is_organization_name(
             customer.full_name or ""
         )

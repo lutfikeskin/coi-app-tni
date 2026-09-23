@@ -28,6 +28,4 @@ def matches_commercial_auto_policy_text(text: str) -> bool:
         return False
     if "motor carrier" in text:
         return True
-    if "cargo" in text:
-        return True
-    return False
+    return "cargo" in text

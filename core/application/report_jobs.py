@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Callable
@@ -290,10 +291,8 @@ class ReportJobExecutor:
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):
-                    try:
+                    with contextlib.suppress(Exception):
                         self.artifact_store.delete(storage_key)
-                    except Exception:
-                        pass
                     operations.complete_cancelled(claim)
                     uow.commit()
                     return True
@@ -323,10 +322,8 @@ class ReportJobExecutor:
             return True
         except Exception:
             if stored is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self.artifact_store.delete(storage_key)
-                except Exception:
-                    pass
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)
                 if operations.is_cancellation_requested(job_uuid):

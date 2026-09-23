@@ -1,4 +1,5 @@
 import re
+from typing import ClassVar
 
 from sqlalchemy import or_
 
@@ -7,7 +8,7 @@ from core.insured_entity import infer_entity_type_for_insured_name, is_organizat
 
 
 class CustomerResolver:
-    COMPANY_TOKENS = {
+    COMPANY_TOKENS: ClassVar[set[str]] = {
         "llc",
         "inc",
         "corp",
@@ -182,9 +183,7 @@ class CustomerResolver:
         normalized = [re.sub(r"[^A-Za-z'-]", "", t).lower() for t in tokens]
         if any(not t for t in normalized):
             return False
-        if any(t in cls.COMPANY_TOKENS for t in normalized):
-            return False
-        return True
+        return not any(t in cls.COMPANY_TOKENS for t in normalized)
 
     def _fuzzy_name_match(self, name: str, entity_type=None):
         tokens = [token for token in name.lower().split() if len(token) > 2]
@@ -226,7 +225,7 @@ class CustomerResolver:
     def create_customer(
         self,
         full_name: str,
-        entity_name: str = None,
+        entity_name: str | None = None,
         entity_type: str = "personal",
     ) -> Customer:
         customer = Customer(full_name=full_name)

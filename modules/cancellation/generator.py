@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import re
 from datetime import date, datetime
@@ -162,10 +163,8 @@ class CancellationGenerator:
                             str(default_appearance).replace("/ArialMT", "/Helvetica")
                         )
         writer.update_page_form_field_values(writer.pages[0], fields)
-        try:
+        with contextlib.suppress(Exception):
             writer.set_need_appearances_writer(True)
-        except Exception:
-            pass
         output = io.BytesIO()
         writer.write(output)
         return flatten_filled_pdf(output.getvalue())

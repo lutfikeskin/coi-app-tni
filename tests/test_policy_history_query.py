@@ -288,7 +288,7 @@ def test_revision_history_paginates_and_resolves_page_boundary_predecessor(mock_
         "manual_edit",
         ["identity.carrier_name"],
     )
-    third = _make_revision(
+    _make_revision(
         mock_db_session,
         term,
         3,

@@ -1,4 +1,5 @@
 import os
+import sys
 
 import google.generativeai as genai
 
@@ -10,7 +11,7 @@ def get_key():
 api_key = get_key()
 if not api_key:
     print("No API Key found.")
-    exit()
+    sys.exit()
 
 print(f"--- Diagnosing API Key: {api_key[:8]}... ---")
 genai.configure(api_key=api_key)

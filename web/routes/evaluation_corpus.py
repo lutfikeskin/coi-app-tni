@@ -264,7 +264,7 @@ async def evaluation_corpus_upload(
 def _policy_overrides_from_form(form) -> dict[str, str]:
     reserved = _FORM_RESERVED | _COLLECTION_MARKERS
     overrides: dict[str, str] = {}
-    for key in form.keys():
+    for key in form:
         name = str(key)
         if name in reserved or name.startswith(_COLLECTION_PREFIXES):
             continue

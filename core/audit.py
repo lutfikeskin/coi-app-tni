@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -197,10 +198,8 @@ class AuditService:
                 self.session.refresh(event)
         except Exception as exc:
             if commit:
-                try:
+                with contextlib.suppress(Exception):
                     self.session.rollback()
-                except Exception:
-                    pass
             logger.warning(f"Audit event write failed: {exc}")
             return None
         return event

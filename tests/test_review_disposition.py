@@ -270,13 +270,13 @@ def test_queue_orders_dispositions_without_using_confidence():
     ],
 )
 def test_disabled_review_has_no_collection_editors(changes):
-    options = dict(
-        job_uuid=str(uuid4()),
-        display_filename="policy.pdf",
-        extraction_run_id=None,
-        data={"extractable": True},
-        preview=None,
-    )
+    options = {
+        "job_uuid": str(uuid4()),
+        "display_filename": "policy.pdf",
+        "extraction_run_id": None,
+        "data": {"extractable": True},
+        "preview": None,
+    }
     review = build_extraction_review_read(**{**options, **changes})
     assert (
         review.vehicle_editor,

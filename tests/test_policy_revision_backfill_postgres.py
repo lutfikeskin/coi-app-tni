@@ -66,7 +66,7 @@ def _seed_policy(session):
 
 def test_backfill_apply_and_rerun_on_postgres(pg_session):
     session = pg_session
-    policy = _seed_policy(session)
+    _seed_policy(session)
 
     first = PolicyRevisionBackfillService(session).run(apply=True)
 
@@ -92,7 +92,7 @@ def test_backfill_conflicting_state_aborts_and_rolls_back_on_postgres(pg_session
     leaves the transaction closed, and preserves every prior row."""
 
     session = pg_session
-    policy = _seed_policy(session)
+    _seed_policy(session)
 
     first = PolicyRevisionBackfillService(session).run(apply=True)
     assert first.status == "completed"

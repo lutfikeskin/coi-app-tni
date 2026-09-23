@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Generic, TypeVar
-
-T = TypeVar("T")
 
 
 @dataclass(frozen=True)
-class PageResult(Generic[T]):
+class PageResult[T]:
     items: tuple[T, ...]
     page: int
     page_size: int

@@ -768,7 +768,7 @@ def test_routed_executor_sends_extraction_jobs_to_extraction_executor(tmp_path):
 
 
 def test_validate_pdf_structure_rejects_non_pdf():
-    with pytest.raises(Exception):
+    with pytest.raises(UnsupportedMediaError):
         validate_pdf_structure(b"not-a-pdf")
 
 
@@ -1695,7 +1695,7 @@ def test_list_recent_jobs_returns_actor_jobs_newest_first(tmp_path):
 def test_list_recent_jobs_scopes_to_actor(tmp_path):
     engine = init_db(str(tmp_path / "extract-list-scope.db"))
     store = InMemoryArtifactStore()
-    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="list-scope-1")
+    _job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="list-scope-1")
 
     other_actor = AuditActor(user_id=999, email="other@example.com", role="user")
     with UnitOfWork(engine) as uow:

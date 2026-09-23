@@ -193,6 +193,7 @@ def test_cli_runs_directly_and_rejects_config_without_exposing_secrets():
         capture_output=True,
         text=True,
         timeout=15,
+        check=False,
     )
     assert result.returncode == 1
     assert "configuration" in result.stdout

@@ -747,7 +747,7 @@ class PolicyQueryService:
         if page_size < 1 or page_size > 100:
             raise ValueError("page_size must be between 1 and 100")
 
-        policy, term, master = self._resolve_policy_term_for_history(policy_id)
+        policy, term, _master = self._resolve_policy_term_for_history(policy_id)
         if policy is None:
             return None
 

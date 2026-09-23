@@ -91,7 +91,6 @@ def present_audit_results(
     per_page: int = 100,
 ) -> AuditView:
     total_pages = max(1, (total + per_page - 1) // per_page)
-    page = min(filters.page, total_pages)
     shown = tuple(
         AuditRow(
             timestamp=row.timestamp.strftime("%b %d, %Y · %I:%M:%S %p"),

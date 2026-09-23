@@ -483,7 +483,7 @@ def _portfolio_policy(mock_db_session, customer, number, **overrides):
 def test_portfolio_dashboard_data_includes_totals_usage_and_buckets(mock_db_session):
     customer = _portfolio_customer_with_entity(mock_db_session, "Portfolio Owner")
     soon = _portfolio_policy(mock_db_session, customer, "PORT-SOON")
-    later = _portfolio_policy(
+    _portfolio_policy(
         mock_db_session,
         customer,
         "PORT-LATER",
@@ -529,7 +529,7 @@ def test_portfolio_dashboard_data_includes_totals_usage_and_buckets(mock_db_sess
 
 def test_portfolio_customer_search_and_count_respect_orphan_filter(mock_db_session):
     active = _portfolio_customer_with_entity(mock_db_session, "Active Portfolio")
-    orphan = _portfolio_customer_with_entity(mock_db_session, "Orphan Portfolio")
+    _portfolio_customer_with_entity(mock_db_session, "Orphan Portfolio")
     _portfolio_policy(mock_db_session, active, "PORT-ACTIVE")
     mock_db_session.commit()
 

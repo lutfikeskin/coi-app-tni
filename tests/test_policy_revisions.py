@@ -931,7 +931,7 @@ def test_document_derived_from_run_when_declared_id_omitted(db_session):
         _payload(),
         source=dict(_payload()["source"], extraction_run_id=run.id),
     )
-    detail = _service(db_session).create_revision(
+    _service(db_session).create_revision(
         tenant_id=7,
         policy_term_id=term.id,
         snapshot=snapshot_from_draft(draft_from_normalized_payload(payload)),

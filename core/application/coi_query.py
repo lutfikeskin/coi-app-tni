@@ -641,14 +641,14 @@ class CoiQueryService:
                 else "A holder with this name already exists.",
                 field_errors=(FieldError("name", "Enter a unique holder name."),),
             )
-        saved = dict(
-            name=name,
-            address=address.strip(),
-            city=city.strip(),
-            state=state.strip(),
-            zip=zip_code.strip(),
-            email=email.strip(),
-        )
+        saved = {
+            "name": name,
+            "address": address.strip(),
+            "city": city.strip(),
+            "state": state.strip(),
+            "zip": zip_code.strip(),
+            "email": email.strip(),
+        }
         try:
             with self.session.begin_nested():
                 self.session.add(CoiHolder(tenant_id=tenant_id, name_key=name.casefold(), **saved))

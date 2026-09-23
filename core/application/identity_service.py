@@ -445,7 +445,6 @@ class IdentityService:
         """Apply the same customer/account assignment to multiple policies."""
         if not policy_ids:
             return []
-        actor_id = getattr(self.actor, "user_id", None)
         results = []
         for pid in policy_ids:
             policy = self.session.get(Policy, pid)

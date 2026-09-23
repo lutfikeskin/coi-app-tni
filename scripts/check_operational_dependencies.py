@@ -21,6 +21,7 @@ exception text, task IDs, object keys, or application data.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from collections.abc import Mapping
@@ -53,7 +54,7 @@ def _result(name: str, status: _Status, detail: str) -> CheckResult:
 
 def _is_postgres_url(value: str) -> bool:
     lowered = value.strip().lower()
-    return lowered.startswith("postgresql://") or lowered.startswith(("postgresql+", "postgres+"))
+    return lowered.startswith(("postgresql://", "postgresql+", "postgres+"))
 
 
 def _configuration_result(env: Mapping[str, str], *, allow_non_production: bool) -> CheckResult:
@@ -149,10 +150,8 @@ def _check_redis(redis_url: str, timeout: float) -> CheckResult:
         return _result("redis", "FAIL", "PING failed")
     finally:
         if client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 client.close()
-            except Exception:
-                pass
     return _result("redis", "PASS", "PING ok")
 
 
@@ -181,10 +180,8 @@ def _s3_client(env: Mapping[str, str], timeout: float):
 
 
 def _close_s3_client(client) -> None:
-    try:
+    with contextlib.suppress(Exception):
         client.close()
-    except Exception:
-        pass
 
 
 def _check_s3_readonly(env: Mapping[str, str], timeout: float) -> CheckResult:
@@ -234,10 +231,8 @@ def _check_s3_exercise(env: Mapping[str, str], timeout: float) -> CheckResult:
             # delete is bounded by the same client timeout and touches this UUID
             # key only; failures are reflected by the primary result above.
             if not deleted:
-                try:
+                with contextlib.suppress(Exception):
                     client.delete_object(Bucket=bucket, Key=key)
-                except Exception:
-                    pass
             _close_s3_client(client)
     return _result("s3_exercise", "PASS", "synthetic object round-trip ok")
 
@@ -287,10 +282,8 @@ def _check_celery_exercise(timeout: float) -> CheckResult:
         return _result("celery_exercise", "FAIL", "smoke task round-trip failed")
     finally:
         if result is not None:
-            try:
+            with contextlib.suppress(Exception):
                 result.forget()
-            except Exception:
-                pass
     return _result("celery_exercise", "PASS", "smoke task round-trip ok")
 
 
