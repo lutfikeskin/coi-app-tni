@@ -1,0 +1,196 @@
+# Configuration reference
+
+This page lists the environment variables the application reads, what each
+one controls, and which service processes need it. It is written for
+operators hosting the application on their own infrastructure. Process
+topology, health checks, and backups are covered in
+[`OPERATIONS.md`](OPERATIONS.md); security controls are in
+[`SECURITY.md`](SECURITY.md).
+
+Keep every value marked **secret** in the host's secret store, never in
+source control, images, or logs.
+
+## Service processes
+
+The application runs as three process roles from the same code and image:
+
+| Role | Command | Purpose |
+|---|---|---|
+| `web` | `uvicorn web.app:app --host 0.0.0.0 --port 8080 --workers 2 --proxy-headers --forwarded-allow-ips=<proxy IPs>` | HTTP application |
+| `worker` | `celery -A worker.celery_app worker --loglevel=INFO --concurrency 2` | Background extraction and report jobs |
+| `scheduler` | `celery -A worker.celery_app beat --loglevel=INFO` | Periodic maintenance; run **exactly one** |
+
+Before starting any role, run `python -m core.platform.production` to
+validate configuration (no network calls). Before starting a new `web`
+release, run `python -m alembic upgrade head` once against the database.
+
+Unless a row says otherwise, give all three roles the same environment.
+
+## Required in production
+
+| Variable | Roles | Description |
+|---|---|---|
+| `APP_ENV` | all | `production`, `development`, or `test`. `production` enables the strict checks below and disables development-only features. |
+| `SERVICE_ROLE` | all | `web`, `worker`, or `scheduler`. Must match the process being started. |
+| `DATABASE_URL` | all | **Secret.** PostgreSQL SQLAlchemy URL, e.g. `postgresql+psycopg2://user:pass@host:5432/coi_app`. Production refuses SQLite. |
+| `REDIS_URL` | all | **Secret.** Celery broker, `redis://` or `rediss://`. |
+| `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
+| `WEB_PUBLIC_ORIGIN` | web | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks. |
+| `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy. |
+| `GOOGLE_OAUTH_CLIENT_ID` | web | Google OAuth client ID. Production login is Google sign-in only. |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
+| `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
+| `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
+| `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
+
+`APP_PASSWORD` must be **empty** in production; local password login is
+rejected there.
+
+## Object storage
+
+| Variable | Default | Description |
+|---|---|---|
+| `WEB_S3_ENDPOINT_URL` | AWS | Endpoint for non-AWS storage (MinIO, Ceph, etc.). Must be HTTPS in production, without credentials in the URL. |
+| `WEB_S3_ACCESS_KEY` / `WEB_S3_SECRET_KEY` | empty | **Secret.** Set both or neither. Neither means the standard AWS credential chain (instance role, etc.). |
+| `WEB_S3_REGION` | `us-east-1` | Bucket region. |
+| `WEB_S3_PREFIX` | `artifacts` | Key prefix inside the bucket. |
+
+The bucket must be private. Bucket encryption, versioning, and backup are the
+host's responsibility.
+
+## Gmail drafts (Create COI)
+
+Optional. Without these, the Gmail connect and draft actions are unavailable
+and everything else works.
+
+| Variable | Roles | Description |
+|---|---|---|
+| `GMAIL_OAUTH_REDIRECT_URI` | web | `https://<public origin>/gmail/callback`. Must be registered in Google Cloud. Uses the same client ID/secret as login. |
+| `GMAIL_TOKEN_ENCRYPTION_KEY` | web | **Secret.** Fernet key that encrypts stored Gmail refresh tokens. Generate once per environment (command below). Changing or losing it invalidates all stored Gmail connections; users must reconnect. |
+
+Generate the Fernet key:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+### Google Cloud setup
+
+In the Google Cloud project that owns the OAuth client:
+
+1. **Enable the Gmail API** (APIs & Services → Library → Gmail API). Adding
+   the scope does not enable the API.
+2. **Data access / scopes:** `openid`, `email`, `profile`, and
+   `https://www.googleapis.com/auth/gmail.compose`.
+3. **Audience:** choose *Internal* when all users are in the organization's
+   Google Workspace; no Google verification is needed. With *External*,
+   `gmail.compose` is a restricted scope: publishing requires Google
+   verification, and in *Testing* mode only listed test users can connect and
+   their refresh tokens expire after 7 days.
+4. **Branding:** add the public domain under *Authorized domains*.
+5. **Client:** type *Web application*. Add both redirect URIs exactly as
+   configured above:
+   - `https://<public origin>/auth/callback`
+   - `https://<public origin>/gmail/callback`
+
+## Web behavior (optional)
+
+| Variable | Default | Description |
+|---|---|---|
+| `WEB_ALLOWED_HOSTS` | host of `WEB_PUBLIC_ORIGIN` | Comma-separated `Host` headers accepted. |
+| `WEB_UVICORN_WORKERS` | `2` | Uvicorn worker processes (used by the checked-in start script). |
+| `PORT` | `8080` | Listen port (used by the checked-in start script). |
+| `WEB_SESSION_ABSOLUTE_HOURS` | `8` | Maximum session lifetime (max 168). |
+| `WEB_SESSION_IDLE_MINUTES` | `60` | Idle timeout (max 1440). |
+| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent for sensitive admin actions (max 120). |
+| `WEB_MUTATION_RATE_LIMIT` | `60` | Write requests allowed per user per minute. Shared across web workers only when `REDIS_URL` is set. |
+| `WEB_EXTRACTION_UPLOAD_MAX_BYTES` | 25 MiB | Maximum upload size per PDF (max 100 MiB). |
+| `WEB_REPORT_SYNC_ROW_LIMIT` | `500` | Reports larger than this run as background jobs. |
+| `WEB_REPORT_SYNC_BYTE_LIMIT` | `5000000` | Same, by output size. |
+| `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. |
+| `AUTO_APPROVED_DOMAINS` | empty | Comma-separated email domains whose users are approved automatically on first sign-in. Others wait for admin approval. |
+
+## Background jobs
+
+| Variable | Default | Description |
+|---|---|---|
+| `WEB_EXTRACTION_JOBS_CELERY` | off | `true` sends PDF extraction to the worker. Required for extraction in production. |
+| `WEB_REPORT_JOBS_CELERY` | off | `true` sends large reports to the worker. |
+| `CELERY_WORKER_CONCURRENCY` | `2` | Worker concurrency (used by the checked-in start script). |
+| `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `120` | Scheduler: how often stale jobs are reclaimed. |
+| `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
+| `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
+| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day once reached. |
+
+`WEB_REPORT_JOBS_DISPATCH` is set by the application from the flags above;
+do not set it. `WEB_EXTRACTION_JOBS_INLINE` and `WEB_REPORT_JOBS_INLINE` are
+development-only and ignored in production.
+
+## Retention and logging
+
+| Variable | Default | Description |
+|---|---|---|
+| `AUDIT_RETENTION_DAYS` | `365` | Audit log retention. |
+| `EVENT_RETENTION_DAYS` | `90` | Telemetry event retention (`APP_EVENT_RETENTION_DAYS` is an older alias). |
+| `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | How long PDFs attached to Gmail draft operations are kept. |
+| `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | How long Gmail draft operation records are kept. |
+| `TELEMETRY_HASH_SALT` | empty | **Secret.** Salt for hashing identifiers in telemetry. Set a random value in production. |
+| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). INFO-level logs also go to stderr. |
+| `EXTRACTION_CACHE_DIR` | system temp | Disposable local extraction cache. |
+
+## Database tuning
+
+| Variable | Default | Description |
+|---|---|---|
+| `DB_POOL_SIZE` | `5` | SQLAlchemy connection pool size per process. |
+| `DB_MAX_OVERFLOW` | `10` | Extra connections allowed above the pool. |
+
+Size PostgreSQL `max_connections` for
+`(pool + overflow) × processes` across all web workers and Celery workers.
+
+## Integrations
+
+| Variable | Default | Description |
+|---|---|---|
+| `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. |
+| `BITRIX_AUTO_SYNC` | off | `true` enables scheduled Bitrix sync. |
+| `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Sync interval (1–168). |
+| `COI_HOLDERS_PATH` | bundled file | Path to a custom certificate-holder library file. |
+
+## Development only
+
+Not used in production: `APP_PASSWORD`, `WEB_LOCAL_ADMIN_EMAIL`,
+`SQLITE_DB_PATH`, `WEB_ARTIFACT_DIR`, `WEB_*_JOBS_INLINE`,
+`EXTRACTION_PRIVATE_ACCURACY_ROOT`, and the `ACCURACY_*` evaluation
+variables. `RAILWAY_GIT_COMMIT_SHA` is set automatically on Railway only;
+use `WEB_ASSET_VERSION` elsewhere.
+
+## Minimal production example
+
+```dotenv
+APP_ENV=production
+SERVICE_ROLE=web            # worker / scheduler for the other processes
+DATABASE_URL=postgresql+psycopg2://coi_app:***@db.internal:5432/coi_app
+REDIS_URL=redis://redis.internal:6379/0
+WEB_S3_BUCKET=coi-artifacts
+WEB_S3_ENDPOINT_URL=https://minio.internal
+WEB_S3_ACCESS_KEY=***
+WEB_S3_SECRET_KEY=***
+WEB_PUBLIC_ORIGIN=https://coi.example.com
+WEB_FORWARDED_ALLOW_IPS=10.0.0.10
+WEB_ASSET_VERSION=2026-09-23
+WEB_EXTRACTION_JOBS_CELERY=true
+WEB_REPORT_JOBS_CELERY=true
+GOOGLE_OAUTH_CLIENT_ID=***.apps.googleusercontent.com
+GOOGLE_OAUTH_CLIENT_SECRET=***
+GOOGLE_OAUTH_REDIRECT_URI=https://coi.example.com/auth/callback
+GMAIL_OAUTH_REDIRECT_URI=https://coi.example.com/gmail/callback
+GMAIL_TOKEN_ENCRYPTION_KEY=***
+ADMIN_EMAILS=admin@example.com
+GEMINI_API_KEY=***
+TELEMETRY_HASH_SALT=***
+```
+
+After configuration, verify from the target environment with
+`python scripts/check_operational_dependencies.py` (read-only checks of
+PostgreSQL, Redis, and the bucket).
