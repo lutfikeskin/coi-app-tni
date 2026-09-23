@@ -1,0 +1,76 @@
+<section id="db-alt-assignment-results" class="db-alt-results" aria-live="polite" aria-busy="false">
+  {% if groups %}
+  <div class="db-alt-groups">
+    <p class="db-alt-groups-label">Assignment groups — assign every policy in a group at once</p>
+    <div class="db-card-grid db-alt-group-grid">
+      {% for group in groups %}
+      <details class="db-alt-group-card">
+        <summary class="db-alt-group-summary">
+          <span class="db-avatar" aria-hidden="true">{{ group.display_name[:1]|upper if group.display_name else "?" }}</span>
+          <span class="db-alt-group-name">{{ group.display_name }}</span>
+          <span class="db-alt-group-meta">{{ group.policy_count }} {% if group.policy_count == 1 %}policy{% else %}policies{% endif %}{% if group.account_id %} · Account #{{ group.account_id }}{% endif %}</span>
+          <a class="db-alt-group-action" href="{{ group.detail_href }}">Bulk assign</a>
+        </summary>
+        <ul class="db-alt-group-policies">
+          {% for p in group.policies %}
+          <li><span class="db-ledger-policyno">{{ p.policy_number }}</span><span>{{ p.policy_type }}</span><span class="db-alt-group-term">{{ p.term }}</span></li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if results.rows %}
+  <div class="db-alt-result-bar">
+    <p class="db-alt-result-count">
+      <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong>
+      waiting · page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}
+    </p>
+  </div>
+  <div class="db-ledger-wrap">
+    <table class="db-ledger">
+      <caption class="visually-hidden">Policies that need a servicing customer</caption>
+      <thead>
+        <tr>
+          <th scope="col">Policy</th>
+          <th scope="col">Named insured</th>
+          <th scope="col">Carrier</th>
+          <th scope="col">Last updated</th>
+          <th scope="col" class="db-ledger-open-head"><span class="visually-hidden">Assign customer</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in results.rows %}
+        <tr class="db-ledger-row st-attention">
+          <td data-label="Policy">
+            <div class="db-ledger-policy"><a href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a><small>#{{ row.id }}</small></div>
+          </td>
+          <td data-label="Named insured">
+            <div class="db-ledger-insured"><strong>{{ row.insured_name }}</strong><small>No servicing person</small></div>
+          </td>
+          <td data-label="Carrier">{{ row.carrier }}</td>
+          <td data-label="Last updated"><span class="db-ledger-updated">{{ row.updated_label }}</span></td>
+          <td class="db-ledger-open"><a href="{{ row.detail_href }}?back={{ results_url | urlencode }}" aria-label="Assign customer for {{ row.policy_number }}">›</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif not groups %}
+  <div class="db-alt-empty">
+    <p class="db-alt-kicker">Assignment queue</p>
+    <h2>{{ results.empty_title }}</h2>
+    <p>{{ results.empty_message }}</p>
+  </div>
+  {% endif %}
+
+  {% if results.previous_href or results.next_href %}
+  <nav class="db-alt-pager" aria-label="Assignment queue pages">
+    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#db-alt-assignment-results" hx-swap="outerHTML" hx-push-url="true">← Newer</a>{% else %}<span aria-disabled="true">← Newer</span>{% endif %}
+    <span>Page {{ results.page }} of {{ results.total_pages }}</span>
+    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#db-alt-assignment-results" hx-swap="outerHTML" hx-push-url="true">Older →</a>{% else %}<span aria-disabled="true">Older →</span>{% endif %}
+  </nav>
+  {% endif %}
+</section>

@@ -1,0 +1,73 @@
+<header class="db-alt-head">
+  <div class="db-alt-head-main">
+    <p class="db-alt-kicker">Controlled exports</p>
+    <h1 class="db-alt-title">Reports</h1>
+    <p class="db-alt-lede">Bounded, audited exports. Estimates run first; large reports generate as tracked background jobs.</p>
+  </div>
+</header>
+
+<section class="db-alt-report-section" aria-labelledby="db-alt-sync-title">
+  <p class="db-alt-section-label" id="db-alt-sync-title">Ready to download</p>
+  <div class="db-alt-report-grid">
+    <article class="db-alt-report-card">
+      <div class="db-alt-report-intro">
+        <h2>Expiring policies</h2>
+        <p>Pick an expiration window. Estimates run first; downloads stay within the synchronous row limit.</p>
+      </div>
+      <form hx-boost="false" class="db-alt-report-controls" method="get" action="/database-alt/reports"
+            hx-get="/database-alt/reports" hx-target="#report-estimate" hx-swap="outerHTML" hx-push-url="true"
+            hx-indicator="#db-alt-report-loading">
+        {% if search_results_report.search_term %}<input type="hidden" name="q" value="{{ search_results_report.search_term }}">{% endif %}
+        <label for="db-alt-report-days">Expiration window</label>
+        <div class="db-alt-report-controls-row">
+          <select id="db-alt-report-days" name="days">
+            {% for value in report_window_options %}<option value="{{ value }}" {% if value == report.days %}selected{% endif %}>Next {{ value }} days</option>{% endfor %}
+          </select>
+          <button type="submit">Update</button>
+          <span id="db-alt-report-loading" class="htmx-indicator" role="status">Calculating…</span>
+        </div>
+      </form>
+      {% include "fragments/database_report_estimate.html" %}
+    </article>
+
+    <article class="db-alt-report-card">
+      <div class="db-alt-report-intro">
+        <h2>Additional Interests</h2>
+        <p>One row per policy–interest relationship. Optional name and type filters apply before generation.</p>
+      </div>
+      <form hx-boost="false" class="db-alt-report-controls" method="get" action="/database-alt/reports"
+            hx-get="/database-alt/reports" hx-target="#additional-interest-report-estimate" hx-swap="outerHTML" hx-push-url="true"
+            hx-indicator="#db-alt-interest-loading">
+        <input type="hidden" name="days" value="{{ report.days }}">
+        {% if search_results_report.search_term %}<input type="hidden" name="q" value="{{ search_results_report.search_term }}">{% endif %}
+        <label for="db-alt-interest-name">Interest name</label>
+        <input id="db-alt-interest-name" type="search" name="interest_name" value="{{ additional_interests_report.name }}" placeholder="Optional name filter" autocomplete="off">
+        <label for="db-alt-interest-type">Interest type</label>
+        <div class="db-alt-report-controls-row">
+          <select id="db-alt-interest-type" name="interest_type">
+            <option value="" {% if not additional_interests_report.interest_type %}selected{% endif %}>All Types</option>
+            {% for value in additional_interests_report.interest_type_options %}
+            <option value="{{ value }}" {% if value == additional_interests_report.interest_type %}selected{% endif %}>{{ value }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit">Update</button>
+          <span id="db-alt-interest-loading" class="htmx-indicator" role="status">Calculating…</span>
+        </div>
+      </form>
+      {% include "fragments/database_additional_interests_estimate.html" %}
+    </article>
+  </div>
+</section>
+
+<section class="db-alt-report-section" aria-labelledby="db-alt-jobs-title">
+  <p class="db-alt-section-label" id="db-alt-jobs-title">Background exports</p>
+  <div class="db-alt-report-grid db-alt-report-grid-3">
+    <article class="db-alt-report-card">{% include "fragments/database_customer_directory_estimate.html" %}</article>
+    <article class="db-alt-report-card">{% include "fragments/database_full_policy_database_estimate.html" %}</article>
+    <article class="db-alt-report-card">{% include "fragments/db_alt_search_results_estimate.html" %}</article>
+  </div>
+</section>
+
+<aside class="db-alt-note">
+  <strong>Bounded exports.</strong> Page views and estimates are read-only. Each successful download records one sanitized export audit event. Additional Interests stays synchronous within the row limit; customer directory, full policy database, and search-results exports use background jobs when enabled.
+</aside>

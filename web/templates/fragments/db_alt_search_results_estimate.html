@@ -1,0 +1,36 @@
+<section id="search-results-estimate" class="report-estimate" aria-live="polite">
+  <div class="report-estimate-heading">
+    <div><p class="page-kicker">Available now</p><h2>All matching search results</h2></div>
+    <span class="status-badge {% if search_results_report.can_generate %}status-active{% else %}status-expired{% endif %}">{{ search_results_report.status_label }}</span>
+  </div>
+  <form hx-boost="false" method="get" action="/database-alt/reports" class="report-filters report-builder">
+    <input type="hidden" name="days" value="{{ report.days }}">
+    <div>
+      <label for="db-alt-report-search-term">Search term</label>
+      <input id="db-alt-report-search-term" type="search" name="q" value="{{ search_results_report.search_term }}" placeholder="Policy number, insured, VIN, or Additional Interest…">
+    </div>
+    <button type="submit">Update estimate</button>
+  </form>
+  <dl class="report-metrics">
+    <div><dt>Estimated rows</dt><dd>{{ search_results_report.row_count }}</dd></div>
+    <div><dt>Synchronous warning limit</dt><dd>{{ search_results_report.row_limit }}</dd></div>
+    <div><dt>Scope</dt><dd>{% if search_results_report.search_term %}Search: {{ search_results_report.search_term }}{% else %}No term yet{% endif %}</dd></div>
+  </dl>
+  <p>{{ search_results_report.message }}</p>
+  {% if search_results_report.can_generate %}
+  <div class="report-actions">
+    <form hx-boost="false" method="post" action="/database/reports/search-results/csv/jobs">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="search_term" value="{{ search_results_report.search_term }}">
+      <input type="hidden" name="idempotency_key" value="{{ search_results_job_idempotency_key }}-csv">
+      <button class="row-action" type="submit">Generate CSV zip in background</button>
+    </form>
+    <form hx-boost="false" method="post" action="/database/reports/search-results/xlsx/jobs">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="search_term" value="{{ search_results_report.search_term }}">
+      <input type="hidden" name="idempotency_key" value="{{ search_results_job_idempotency_key }}-xlsx">
+      <button class="danger-action report-primary-action" type="submit">Generate Excel in background</button>
+    </form>
+  </div>
+  {% endif %}
+</section>

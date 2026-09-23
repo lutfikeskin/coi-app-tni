@@ -1,0 +1,23 @@
+<header class="db-alt-head">
+  <div class="db-alt-head-main">
+    <p class="db-alt-kicker">Service queue · Active policies only</p>
+    <h1 class="db-alt-title">Needs customer assignment</h1>
+    {% if results and results.total_items %}
+    <p class="db-alt-lede">{{ results.total_items }} active {% if results.total_items == 1 %}policy has{% else %}policies have{% endif %} no servicing person. Expired and canceled policies are excluded.</p>
+    {% else %}
+    <p class="db-alt-lede">Every active policy has a servicing person. New ones appear here when they are saved without one.</p>
+    {% endif %}
+  </div>
+  {% if results and results.total_items %}
+  <div class="db-alt-head-side">
+    <dl class="db-alt-stats" aria-label="Queue totals">
+      <div class="db-alt-stat-flag"><dt>Waiting</dt><dd>{{ results.total_items }}</dd></div>
+      {% if groups %}<div><dt>Groups</dt><dd>{{ groups | length }}</dd></div>{% endif %}
+    </dl>
+  </div>
+  {% endif %}
+</header>
+
+{% if assignment_notice %}<p class="form-notice notice-success" role="status">{{ assignment_notice }}</p>{% endif %}
+
+{% include "fragments/db_alt_assignment_results.html" %}

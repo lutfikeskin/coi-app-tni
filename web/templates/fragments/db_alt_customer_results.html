@@ -1,0 +1,47 @@
+<section id="db-alt-customer-results" class="db-alt-results" aria-live="polite" aria-busy="false">
+  <div class="db-alt-result-bar">
+    <p class="db-alt-result-count">
+      {% if results.total_items %}
+      <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_items }}</strong>
+      customers · page {{ results.page }}{% if results.total_pages %} of {{ results.total_pages }}{% endif %}
+      {% else %}0 customers{% endif %}
+    </p>
+  </div>
+
+  {% if results.rows %}
+  <ul class="db-card-grid" role="list">
+    {% for row in results.rows %}
+    {% set initials = row.full_name.split()[:2] | map('first') | join('') | upper %}
+    <li class="db-card-item">
+      <a class="db-card" href="{{ row.detail_href }}">
+        <span class="db-card-top">
+          <span class="db-avatar" aria-hidden="true">{{ initials or "◇" }}</span>
+          <span class="db-card-id">#{{ row.id }}</span>
+        </span>
+        <span class="db-card-name">{{ row.full_name }}</span>
+        <span class="db-card-meta">{{ row.account_name }}</span>
+        <span class="db-card-meta db-card-contact">{{ row.contact }}</span>
+        <span class="db-card-foot">
+          <span class="db-chip">{{ row.policy_summary }}</span>
+          {% if row.is_orphan %}<span class="db-chip db-chip-flag">Orphan</span>{% endif %}
+        </span>
+        <span class="db-card-alt">{{ row.alternate_names }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="db-alt-empty">
+    <p class="db-alt-kicker">No results</p><h2>{{ results.empty_title }}</h2><p>{{ results.empty_message }}</p>
+    {% if results.query or results.filter != 'active' %}<a href="/database-alt/customers">Clear search and filters</a>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if results.previous_href or results.next_href %}
+  <nav class="db-alt-pager" aria-label="Customer result pages">
+    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#db-alt-customer-results" hx-swap="outerHTML" hx-push-url="true">← Newer</a>{% else %}<span aria-disabled="true">← Newer</span>{% endif %}
+    <span>Page {{ results.page }} of {{ results.total_pages }}</span>
+    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#db-alt-customer-results" hx-swap="outerHTML" hx-push-url="true">Older →</a>{% else %}<span aria-disabled="true">Older →</span>{% endif %}
+  </nav>
+  {% endif %}
+</section>

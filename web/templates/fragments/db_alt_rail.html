@@ -1,0 +1,24 @@
+<nav class="db-alt-rail" aria-label="Database sections">
+  <p class="db-alt-rail-label">Database <em>preview</em></p>
+  <a href="/database-alt/policies" {% if active_db_alt_tab == 'policies' %}aria-current="page"{% endif %}>
+    <span class="db-alt-rail-index" aria-hidden="true">01</span>
+    <span class="db-alt-rail-text"><strong>Policies</strong><small>Portfolio ledger</small></span>
+  </a>
+  <a href="/database-alt/customers" {% if active_db_alt_tab == 'customers' %}aria-current="page"{% endif %}>
+    <span class="db-alt-rail-index" aria-hidden="true">02</span>
+    <span class="db-alt-rail-text"><strong>Customers</strong><small>Identity directory</small></span>
+  </a>
+  <a href="/database-alt/needs-customer-assignment" {% if active_db_alt_tab == 'assignment' %}aria-current="page"{% endif %}>
+    <span class="db-alt-rail-index" aria-hidden="true">03</span>
+    <span class="db-alt-rail-text"><strong>Assignment</strong><small>Service queue</small></span>
+    {% if db_alt_queue_count %}<span class="db-alt-rail-badge" aria-label="{{ db_alt_queue_count }} waiting">{{ db_alt_queue_count }}</span>{% endif %}
+  </a>
+  <a href="/database-alt/reports" {% if active_db_alt_tab == 'reports' %}aria-current="page"{% endif %}>
+    <span class="db-alt-rail-index" aria-hidden="true">04</span>
+    <span class="db-alt-rail-text"><strong>Reports</strong><small>Controlled exports</small></span>
+  </a>
+  <a class="db-alt-rail-classic" href="/database/policies">
+    <span class="db-alt-rail-index" aria-hidden="true">←</span>
+    <span class="db-alt-rail-text"><strong>Classic view</strong><small>Current layout</small></span>
+  </a>
+</nav>

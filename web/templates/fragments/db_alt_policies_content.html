@@ -1,0 +1,49 @@
+<header class="db-alt-head">
+  <div class="db-alt-head-main">
+    <p class="db-alt-kicker">Portfolio ledger</p>
+    <h1 class="db-alt-title">Policies</h1>
+    <p class="db-alt-lede">Every policy record in one working ledger — search, filter, and open the record.</p>
+  </div>
+  <div class="db-alt-head-side">
+    <dl class="db-alt-stats" aria-label="Portfolio totals">
+      <div><dt>Records</dt><dd>{{ db_alt_stats.total }}</dd></div>
+      <div><dt>Active</dt><dd>{{ db_alt_stats.active }}</dd></div>
+      <div><dt>Vehicles</dt><dd>{{ db_alt_stats.vehicles }}</dd></div>
+      <div class="db-alt-stat-flag"><dt>Unassigned</dt><dd>{{ db_alt_stats.needs_assignment }}</dd></div>
+    </dl>
+    <div class="db-alt-head-actions">
+      <a class="primary-button" href="/policies/process">Process new policy</a>
+      <a class="secondary-button" href="/database-alt/needs-customer-assignment">Assignment queue</a>
+    </div>
+  </div>
+</header>
+
+{% if list_notice %}<p class="form-notice notice-success" role="status">{{ list_notice }}</p>{% endif %}
+
+<form hx-boost="false" class="db-alt-toolbar" method="get" action="/database-alt/policies"
+      hx-get="/database-alt/policies" hx-target="#db-alt-policy-results" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, input changed delay:350ms from:#db-alt-policy-query, change from:select"
+      hx-indicator="#db-alt-policy-loading" hx-disable="button[type='submit']">
+  <div class="db-alt-search">
+    <span class="db-alt-search-glyph" aria-hidden="true">⌕</span>
+    <label class="visually-hidden" for="db-alt-policy-query">Search policies</label>
+    <input id="db-alt-policy-query" name="query" type="search" value="{{ results.query }}"
+           placeholder="Search policy #, insured, VIN or interest…" autocomplete="off">
+  </div>
+  <div class="db-alt-controls">
+    <label for="db-alt-policy-status" class="visually-hidden">Status</label>
+    <select id="db-alt-policy-status" name="status" aria-label="Filter by status">
+      {% for value, label in status_options %}<option value="{{ value }}" {% if value == results.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <label for="db-alt-policy-sort" class="visually-hidden">Sort</label>
+    <select id="db-alt-policy-sort" name="sort" aria-label="Sort order">
+      {% for value, label in sort_options %}<option value="{{ value }}" {% if value == results.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    {% if results.cols_param %}<input type="hidden" name="cols" value="{{ results.cols_param }}">{% endif %}
+    <button type="submit">Search</button>
+    <a class="db-alt-clear" href="/database-alt/policies">Clear</a>
+  </div>
+  <span id="db-alt-policy-loading" class="htmx-indicator" role="status">Refreshing…</span>
+</form>
+
+{% include "fragments/db_alt_policy_results.html" %}

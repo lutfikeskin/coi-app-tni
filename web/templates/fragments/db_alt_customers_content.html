@@ -1,0 +1,36 @@
+<header class="db-alt-head">
+  <div class="db-alt-head-main">
+    <p class="db-alt-kicker">Identity directory</p>
+    <h1 class="db-alt-title">Customers</h1>
+    <p class="db-alt-lede">Servicing identities behind the portfolio — people, accounts, and their policy footprint.</p>
+  </div>
+  <div class="db-alt-head-side">
+    <dl class="db-alt-stats" aria-label="Customer totals">
+      <div><dt>Customers</dt><dd>{{ results.total_items }}</dd></div>
+      <div><dt>Set</dt><dd class="db-alt-stat-text">{% if results.filter == 'all' %}All{% elif results.filter == 'orphans' %}Orphans{% else %}Active{% endif %}</dd></div>
+    </dl>
+  </div>
+</header>
+
+<form hx-boost="false" class="db-alt-toolbar" method="get" action="/database-alt/customers"
+      hx-get="/database-alt/customers" hx-target="#db-alt-customer-results" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, input changed delay:350ms from:#db-alt-customer-query, change from:select"
+      hx-indicator="#db-alt-customer-loading" hx-disable="button[type='submit']">
+  <div class="db-alt-search">
+    <span class="db-alt-search-glyph" aria-hidden="true">⌕</span>
+    <label class="visually-hidden" for="db-alt-customer-query">Search by name or business identity</label>
+    <input id="db-alt-customer-query" name="query" type="search" value="{{ results.query }}"
+           placeholder="Customer, account, party, or alternate name" autocomplete="off">
+  </div>
+  <div class="db-alt-controls">
+    <label for="db-alt-customer-filter" class="visually-hidden">Customer set</label>
+    <select id="db-alt-customer-filter" name="filter" aria-label="Customer set">
+      {% for value, label in customer_filter_options %}<option value="{{ value }}" {% if value == results.filter %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button type="submit">Search</button>
+    <a class="db-alt-clear" href="/database-alt/customers">Clear</a>
+  </div>
+  <span id="db-alt-customer-loading" class="htmx-indicator" role="status">Refreshing…</span>
+</form>
+
+{% include "fragments/db_alt_customer_results.html" %}
