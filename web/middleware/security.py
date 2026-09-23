@@ -18,9 +18,13 @@ from web.security.unauthorized import unauthorized_response
 from web.settings import WebSettings
 
 _SECURITY_HEADERS = {
+    # form-action also governs where a form POST may be redirected in Chromium.
+    # /gmail/connect answers with a 303 to Google's consent page, so that
+    # origin must be listed or the browser drops the redirect silently.
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self'; "
-        "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+        "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
+        "form-action 'self' https://accounts.google.com"
     ),
     "X-Content-Type-Options": "nosniff",
     # same-origin (not no-referrer): Chromium sends Origin: null on navigational
@@ -54,9 +58,7 @@ def _normalize_origin(origin: str) -> str:
 def _origin_from_url_parts(scheme: str, hostname: str | None, port: int | None) -> str:
     if not hostname:
         return ""
-    if port and not (
-        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
-    ):
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
         return _normalize_origin(f"{scheme}://{hostname}:{port}")
     return _normalize_origin(f"{scheme}://{hostname}")
 
@@ -102,7 +104,9 @@ def _csrf_origin_allowed(request: Request, settings: WebSettings) -> bool:
     return _normalize_origin(origin) in _allowed_csrf_origins(request, settings)
 
 
-def _safe_error(status_code: int, message: str, error_code: str, correlation_id: str) -> JSONResponse:
+def _safe_error(
+    status_code: int, message: str, error_code: str, correlation_id: str
+) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content={
@@ -231,9 +235,7 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                 elif not supplied_token and content_type == "multipart/form-data":
                     form = await request.form()
                     raw_token_value = form.get("_csrf")
-                    supplied_token = (
-                        None if raw_token_value is None else str(raw_token_value)
-                    )
+                    supplied_token = None if raw_token_value is None else str(raw_token_value)
                 with request.app.state.runtime.unit_of_work() as uow:
                     service = request.app.state.runtime.web_sessions(uow.session)
                     valid_csrf = service.validate_csrf(web_session, supplied_token)

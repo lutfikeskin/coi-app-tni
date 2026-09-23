@@ -60,6 +60,9 @@ def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
     assert "script-src 'self'" in csp
     assert "sha256-" not in csp
     assert "'unsafe-inline'" not in csp
+    # Gmail connect redirects a form POST to Google; Chromium enforces
+    # form-action on that redirect.
+    assert "form-action 'self' https://accounts.google.com" in csp
     assert "Strict-Transport-Security" not in response.headers
 
 
@@ -274,17 +277,13 @@ def test_static_css_cache_control_depends_on_environment(monkeypatch, tmp_path):
         public_origin="https://coi.example.com",
         allowed_hosts=("testserver",),
     )
-    with TestClient(
-        create_app(production_settings, rate_limiter=MemoryRateLimiter())
-    ) as client:
+    with TestClient(create_app(production_settings, rate_limiter=MemoryRateLimiter())) as client:
         production = client.get("/static/css/tokens.css")
     assert production.status_code == 200
     assert production.headers["Cache-Control"] == "public, max-age=300"
 
 
-def test_build_runtime_bridges_web_gemini_key_into_extraction_executor(
-    monkeypatch, tmp_path
-):
+def test_build_runtime_bridges_web_gemini_key_into_extraction_executor(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-runtime-key.db"))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("WEB_REPORT_JOBS_DISPATCH", "")

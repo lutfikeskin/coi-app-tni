@@ -113,7 +113,7 @@ Sanitize filenames before placing them in `Content-Disposition` headers.
 Every response receives request and correlation IDs plus these headers:
 
 ```text
-Content-Security-Policy: default-src 'self'; script-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'
+Content-Security-Policy: default-src 'self'; script-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com
 X-Content-Type-Options: nosniff
 Referrer-Policy: same-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
@@ -121,8 +121,11 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Authorized inline PDF responses use a same-origin `frame-ancestors` policy.
-Production responses add HSTS with subdomains. Trusted hosts are enforced from
+`form-action` lists `https://accounts.google.com` because Chromium applies it
+to the redirect target of a form submission and `POST /gmail/connect` answers
+with a 303 to Google's consent page. Authorized inline PDF responses use a
+same-origin `frame-ancestors` policy. Production responses add HSTS with
+subdomains. Trusted hosts are enforced from
 `WEB_ALLOWED_HOSTS`; production proxy forwarding requires the explicit
 `WEB_FORWARDED_ALLOW_IPS` setting.
 
