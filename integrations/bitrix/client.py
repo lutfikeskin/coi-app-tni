@@ -228,13 +228,17 @@ class BitrixClient:
             }
             data = self.call("crm.item.list", payload)
             result = data.get("result") or {}
-            for item in result.get("items") or []:
+            items = result.get("items") or []
+            next_start = data.get("next", result.get("next"))
+            for index, item in enumerate(items):
                 yield item
                 yielded += 1
                 if max_records is not None and yielded >= max_records:
-                    self.last_list_truncated = True
+                    # Truncated only when deals remain; a cap that lands on the
+                    # last deal of the last page still covers the full listing.
+                    more_on_page = index + 1 < len(items)
+                    self.last_list_truncated = more_on_page or next_start is not None
                     return
-            next_start = data.get("next", result.get("next"))
             if next_start is None:
                 return
             start = int(next_start)

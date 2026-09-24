@@ -462,6 +462,18 @@ def test_client_reports_when_max_records_cut_the_listing():
     assert len(list(client.iter_deal_items(select=["id"], max_records=5))) == 1
     assert client.last_list_truncated is False
 
+    # The cap lands on the last deal of the last page: the listing is complete.
+    session.post.return_value = _StatusResponse(200, {"result": {"items": [{"id": 1}, {"id": 2}]}})
+    assert len(list(client.iter_deal_items(select=["id"], max_records=2))) == 2
+    assert client.last_list_truncated is False
+
+    # The cap lands on a page's last deal but another page exists.
+    session.post.return_value = _StatusResponse(
+        200, {"result": {"items": [{"id": 1}, {"id": 2}]}, "next": 2}
+    )
+    assert len(list(client.iter_deal_items(select=["id"], max_records=2))) == 2
+    assert client.last_list_truncated is True
+
 
 def test_sync_closes_the_read_transaction_before_people_lookups(mock_db_session):
     from core.application.bitrix_sync import BitrixSyncService
