@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from integrations.bitrix.premium_import import BitrixPremiumMatch
 
-
 STATUS_OPTIONS = ("All", "auto_match", "needs_review", "no_match")
 
 
@@ -43,6 +42,12 @@ def filter_matches(
     if changed_only:
         filtered = [match for match in filtered if match.premium_changed]
     return filtered
+
+
+def link_only_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
+    """Uniquely linked deals that bring no premium change, only link and people."""
+    importable = {id(match) for match in importable_matches(matches)}
+    return [match for match in matches if match.links_policy and id(match) not in importable]
 
 
 def importable_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:

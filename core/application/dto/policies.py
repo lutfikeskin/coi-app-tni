@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-
 POLICY_SORTS = frozenset(
     {"updated_desc", "policy_number_asc", "insured_name_asc", "expiration_asc"}
 )
@@ -49,6 +48,10 @@ class PolicySummary:
     updated_at: datetime
     matched_interest_names: str = ""
     matched_interest_types: str = ""
+    customer_email: str = ""
+    sales_manager: str = ""
+    responsible_agent: str = ""
+    bitrix_deal_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -168,6 +171,11 @@ class PolicyDetail:
     insured_state_code: str | None = None
     insured_zip: str | None = None
     additional_interests: tuple[AdditionalInterestSummary, ...] = ()
+    bitrix_deal_id: str | None = None
+    bitrix_contact_email: str | None = None
+    bitrix_sales_manager_name: str | None = None
+    bitrix_responsible_agent_name: str | None = None
+    bitrix_synced_at: datetime | None = None
 
 
 @dataclass(frozen=True)

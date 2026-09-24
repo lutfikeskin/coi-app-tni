@@ -22,6 +22,7 @@ from integrations.bitrix.preview_support import (
     STATUS_OPTIONS,
     filter_matches,
     importable_matches,
+    link_only_matches,
     match_rows,
 )
 
@@ -93,6 +94,7 @@ class BitrixPreviewResultsView:
     needs_review_count: int
     no_match_count: int
     ready_to_import_count: int
+    link_only_count: int
     visible_count: int
     rows: tuple[BitrixPreviewRowView, ...]
     status: str
@@ -142,12 +144,16 @@ def present_bitrix_sync_status(
 
 def format_sync_result_notice(result: BitrixSyncResult) -> str:
     if result.status == SKIPPED:
-        extra = next((message for message in result.messages if message), "Another sync is already running.")
+        extra = next(
+            (message for message in result.messages if message), "Another sync is already running."
+        )
         return f"Sync skipped. {extra}"
     if result.status == FAILURE:
         return "Sync failed. Try again."
     if result.status == PARTIAL_FAILURE:
-        parts = [f"Sync finished with errors. {result.fetched:,} fetched, {result.updated:,} updated."]
+        parts = [
+            f"Sync finished with errors. {result.fetched:,} fetched, {result.updated:,} updated."
+        ]
     else:
         parts = [f"Synced. {result.fetched:,} fetched, {result.updated:,} updated."]
     if result.skipped_protected:
@@ -211,7 +217,9 @@ def present_bitrix_criteria(
 ) -> BitrixPreviewCriteriaView:
     safe_status = status if status in STATUS_OPTIONS else "All"
     safe_stage = stage_mode if stage_mode in {"sold", "all"} else "sold"
-    safe_premium = premium_mode if premium_mode in {"with_premium", "include_missing"} else "with_premium"
+    safe_premium = (
+        premium_mode if premium_mode in {"with_premium", "include_missing"} else "with_premium"
+    )
     bounded = max(MIN_MAX_RECORDS, min(MAX_MAX_RECORDS, int(max_records)))
     return BitrixPreviewCriteriaView(
         max_records=bounded,
@@ -273,6 +281,7 @@ def present_bitrix_preview_results(
         needs_review_count=int(counts.get("needs_review", 0)),
         no_match_count=int(counts.get("no_match", 0)),
         ready_to_import_count=len(importable),
+        link_only_count=len(link_only_matches(matches)),
         visible_count=len(filtered),
         rows=_row_views(filtered),
         status=safe_status,

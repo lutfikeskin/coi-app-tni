@@ -44,6 +44,8 @@ def test_bitrix_sync_service_records_successful_run(mock_db_session, monkeypatch
     client.sold_stage_ids.return_value = ["WON"]
     client.enum_options.return_value = {}
     client.stage_options.return_value = {}
+    client.contact_emails.return_value = {}
+    client.user_names.return_value = {}
     client.fetch_premium_deals.return_value = [
         {
             "id": "55",
@@ -175,7 +177,7 @@ def test_run_sync_applies_auto_matched_premiums(mock_db_session, monkeypatch):
     client.fetch_premium_deals.return_value = []
 
     service = BitrixSyncService(mock_db_session, interval_hours=1)
-    monkeypatch.setattr(service.import_service, "preview", lambda records: [])
+    monkeypatch.setattr(service.import_service, "preview", lambda records, **_: [])
     monkeypatch.setattr(service.import_service, "apply_auto_matches", fake_apply)
 
     service.run_sync(client, skip_if_running=False)

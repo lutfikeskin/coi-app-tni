@@ -153,7 +153,7 @@ Size PostgreSQL `max_connections` for
 
 | Variable | Default | Description |
 |---|---|---|
-| `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. |
+| `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. The webhook needs the `crm` scope, plus `user_basic` (or `user`) to show sales manager and agent names. Only the web service reads it. |
 | `BITRIX_AUTO_SYNC` | off | Reserved. Scheduled Bitrix sync is **not wired into any process** in the current release; only the manual Sync action runs imports. Leave unset. |
 | `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Reserved, see above. |
 | `COI_HOLDERS_PATH` | bundled file | Path to a custom certificate-holder library file. |

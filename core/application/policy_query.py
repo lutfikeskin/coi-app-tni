@@ -47,6 +47,7 @@ from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
     RELATIONSHIP_SCORE_THRESHOLD,
+    policy_contact_email,
     preview_orphan_customer_cleanup,
     score_policy_relationship,
 )
@@ -205,16 +206,21 @@ class PolicyQueryService:
         *,
         page_size: int,
     ) -> Iterator[list[Policy]]:
-        total = self.count_policies(term)
+        total = self.count_database_policies(term)
         if total <= 0 or page_size <= 0:
             return
-        for offset in range(0, total, page_size):
-            page = self.search_policies(
-                term,
-                limit=page_size,
-                offset=offset,
-                eager=True,
+        q = (
+            self._database_policy_query(term)
+            .options(
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+                selectinload(Policy.coverages),
+                selectinload(Policy.additional_interests),
             )
+            .order_by(Policy.updated_at.desc(), Policy.id.desc())
+        )
+        for offset in range(0, total, page_size):
+            page = q.offset(offset).limit(page_size).all()
             if not page:
                 break
             yield page
@@ -489,9 +495,10 @@ class PolicyQueryService:
             for account in rows
         )
 
-    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+    def _database_policy_query(self, term: str | None = None):
+        """Database page search; the list, report estimates and exports share it."""
         q = self.session.query(Policy)
-        search_term = str(query.query or "").strip()
+        search_term = str(term or "").strip()
         if search_term:
             pattern = self._literal_policy_search_pattern(search_term)
             q = q.filter(
@@ -501,8 +508,20 @@ class PolicyQueryService:
                     Policy.carrier_name.ilike(pattern, escape="\\"),
                     Policy.underwriter_name.ilike(pattern, escape="\\"),
                     Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
+                    Policy.customer.has(Customer.primary_email.ilike(pattern, escape="\\")),
+                    Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
+                    Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
+                    Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
                 )
             )
+        return q
+
+    def count_database_policies(self, term: str | None = None) -> int:
+        return self._database_policy_query(term).count()
+
+    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+        search_term = str(query.query or "").strip()
+        q = self._database_policy_query(search_term)
         status_expression = self._policy_status_expression()
         if query.status:
             q = q.filter(status_expression == query.status)
@@ -517,6 +536,7 @@ class PolicyQueryService:
             )
         else:
             q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+        q = q.options(selectinload(Policy.customer))
         if search_term:
             q = q.options(selectinload(Policy.additional_interests))
         policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
@@ -540,6 +560,10 @@ class PolicyQueryService:
                     updated_at=policy.updated_at,
                     matched_interest_names=self._matched_interest_names(policy, needle),
                     matched_interest_types=self._matched_interest_types(policy, needle),
+                    customer_email=policy_contact_email(policy),
+                    sales_manager=str(policy.bitrix_sales_manager_name or ""),
+                    responsible_agent=str(policy.bitrix_responsible_agent_name or ""),
+                    bitrix_deal_id=str(policy.bitrix_deal_id or ""),
                 )
                 for policy in policies
             ),
@@ -620,6 +644,11 @@ class PolicyQueryService:
             effective_date=policy.effective_date,
             expiration_date=policy.expiration_date,
             premium=str(policy.premium) if policy.premium else None,
+            bitrix_deal_id=str(policy.bitrix_deal_id) if policy.bitrix_deal_id else None,
+            bitrix_contact_email=policy.bitrix_contact_email or None,
+            bitrix_sales_manager_name=policy.bitrix_sales_manager_name or None,
+            bitrix_responsible_agent_name=policy.bitrix_responsible_agent_name or None,
+            bitrix_synced_at=policy.premium_synced_at,
             address=address,
             coverages=tuple(
                 CoverageSummary(

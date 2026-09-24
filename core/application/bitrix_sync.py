@@ -16,9 +16,10 @@ from core.telemetry import TelemetryService, private_hash
 from integrations.bitrix.client import BitrixClient
 from integrations.bitrix.premium_import import (
     BitrixPremiumImportService,
+    listing_truncated,
     records_from_client,
+    resolve_deal_people,
 )
-
 
 BITRIX_PREMIUM_INTEGRATION = "bitrix_premium"
 RUNNING = "running"
@@ -167,9 +168,9 @@ class BitrixSyncService:
         self,
         client: BitrixClient,
         *,
-        max_records: int | None = 2000,
+        max_records: int | None = None,
         stage_ids: list[str] | None = None,
-        require_premium: bool = True,
+        require_premium: bool = False,
         skip_if_running: bool = True,
     ) -> BitrixSyncResult:
         """Fetch Bitrix deals, match by policy number, and apply auto-matched premiums."""
@@ -199,7 +200,7 @@ class BitrixSyncService:
         )
         self.session.add(run)
         self.session.commit()
-        self.session.refresh(run)
+        run_id = run.id
 
         messages: list[str] = []
         try:
@@ -211,8 +212,11 @@ class BitrixSyncService:
                 stage_ids=stage_ids,
                 require_premium=require_premium,
             )
-            matches = self.import_service.preview(records)
-            apply_result = self.import_service.apply_auto_matches(matches, sync_run_id=run.id)
+            matches = self.import_service.preview(records, complete=not listing_truncated(client))
+            # Provider calls stay outside the database transaction.
+            self.import_service.end_read_transaction()
+            matches, people = resolve_deal_people(client, matches)
+            apply_result = self.import_service.apply_auto_matches(matches, sync_run_id=run_id)
 
             run.fetched = len(records)
             run.auto_matched = sum(1 for match in matches if match.status == "auto_match")
@@ -227,6 +231,9 @@ class BitrixSyncService:
             run.metadata_json = {
                 **(run.metadata_json or {}),
                 "protected_mismatch": apply_result.protected_mismatch_count,
+                "people_resolved": people.resolved,
+                "contact_lookup_failed": people.contact_lookup_failed,
+                "user_lookup_failed": people.user_lookup_failed,
             }
             messages.extend(apply_result.messages)
             self.session.commit()
@@ -263,7 +270,7 @@ class BitrixSyncService:
             )
         except Exception as exc:
             self.session.rollback()
-            run = self.session.get(IntegrationSyncRun, run.id)
+            run = self.session.get(IntegrationSyncRun, run_id)
             if run:
                 run.finished_at = utcnow()
                 run.status = FAILURE

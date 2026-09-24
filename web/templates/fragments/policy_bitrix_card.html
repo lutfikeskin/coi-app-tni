@@ -1,0 +1,9 @@
+<section id="policy-bitrix" class="record-section" aria-labelledby="policy-bitrix-title">
+  <div class="section-heading"><div class="section-heading-title"><h2 id="policy-bitrix-title">Bitrix</h2></div></div>
+  <dl class="policy-bitrix-list">
+    <div><dt>Customer email</dt><dd>{% if bitrix.contact_email %}<a href="mailto:{{ bitrix.contact_email }}">{{ bitrix.contact_email }}</a>{% else %}—{% endif %}</dd></div>
+    <div><dt>Sales manager</dt><dd>{{ bitrix.sales_manager or "—" }}</dd></div>
+    <div><dt>Responsible agent</dt><dd>{{ bitrix.responsible_agent or "—" }}</dd></div>
+    {% if bitrix.synced_label %}<div><dt>Last synced</dt><dd>{{ bitrix.synced_label }}</dd></div>{% endif %}
+  </dl>
+</section>

@@ -34,6 +34,18 @@ RELATIONSHIP_SCORE_THRESHOLD = 0.5
 RELATIONSHIP_CANDIDATE_LIMIT = 3
 
 
+def policy_contact_email(policy: Policy) -> str:
+    """Customer address for a policy: the Bitrix deal contact first, then the customer."""
+    # Interim source: the Bitrix deal contact is the best customer email we have
+    # today. When carrier or other system APIs are connected, their verified
+    # customer email should take priority over this Bitrix value.
+    bitrix_email = str(policy.bitrix_contact_email or "").strip()
+    if bitrix_email:
+        return bitrix_email
+    customer = policy.customer
+    return str(customer.primary_email or "").strip() if customer else ""
+
+
 @dataclass
 class PolicySaveContext:
     """Context for unified new-policy finalize (extraction or manual)."""
@@ -250,7 +262,9 @@ def customer_has_manual_value(customer: Customer) -> bool:
     return False
 
 
-def preview_orphan_customer_cleanup(session, customer_id: int | None, *, excluding_policy_id: int | None = None) -> dict:
+def preview_orphan_customer_cleanup(
+    session, customer_id: int | None, *, excluding_policy_id: int | None = None
+) -> dict:
     if not customer_id:
         return {"deleted": False, "reason": "no_customer"}
     customer = session.get(Customer, customer_id)
@@ -264,8 +278,16 @@ def preview_orphan_customer_cleanup(session, customer_id: int | None, *, excludi
     if query.count():
         return {"deleted": False, "reason": "has_policies", "customer_name": customer.full_name}
     if customer_has_manual_value(customer):
-        return {"deleted": False, "reason": "manual_or_contact_data", "customer_name": customer.full_name}
-    return {"deleted": True, "reason": "orphan_extraction_profile", "customer_name": customer.full_name}
+        return {
+            "deleted": False,
+            "reason": "manual_or_contact_data",
+            "customer_name": customer.full_name,
+        }
+    return {
+        "deleted": True,
+        "reason": "orphan_extraction_profile",
+        "customer_name": customer.full_name,
+    }
 
 
 def delete_orphan_customer_if_safe(session, customer_id: int | None) -> dict:
