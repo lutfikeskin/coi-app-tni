@@ -1,33 +1,26 @@
 {% if list_notice %}<p class="form-notice notice-success" role="status">{{ list_notice }}</p>{% endif %}
 
-<form hx-boost="false" class="policy-filters db-toolbar" method="get" action="/database/policies"
-      hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
-      hx-trigger="submit, input changed delay:350ms from:#policy-query, change from:select"
-      hx-indicator="#policy-loading" hx-disable="button[type='submit']">
-  <div class="db-search-field">
+<div class="ledger-toolbar" data-ledger-toolbar>
+  <form hx-boost="false" class="ledger-search" method="get" action="/database/policies"
+        hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
+        hx-trigger="submit, input changed delay:350ms from:#policy-query"
+        hx-indicator="#policy-loading">
     <label class="visually-hidden" for="policy-query">Search policies</label>
-    <div class="db-search-input-wrap">
-      <span class="db-search-icon" aria-hidden="true">⌕</span>
-      <input id="policy-query" name="query" type="search" value="{{ results.query }}"
-             placeholder="Search policy #, insured, VIN or interest…" autocomplete="off">
-    </div>
-  </div>
-  <div class="db-filter-group">
-    <label for="policy-status" class="visually-hidden">Status</label>
-    <select id="policy-status" name="status" aria-label="Filter by status">
-      {% for value, label in status_options %}<option value="{{ value }}" {% if value == results.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select>
-    <label for="policy-sort" class="visually-hidden">Sort</label>
-    <select id="policy-sort" name="sort" aria-label="Sort order">
-      {% for value, label in sort_options %}<option value="{{ value }}" {% if value == results.sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select>
-  </div>
-  {% if results.cols_param %}<input type="hidden" name="cols" value="{{ results.cols_param }}">{% endif %}
-  <div class="db-toolbar-actions">
-    <button type="submit">Search</button>
-    <a class="clear-filters" href="/database/policies">Clear</a>
-  </div>
-  <span id="policy-loading" class="htmx-indicator" role="status">Refreshing policies…</span>
-</form>
+    <span class="ledger-search-icon" aria-hidden="true">⌕</span>
+    <input id="policy-query" name="query" type="search" value="{{ ledger.query }}"
+           placeholder="Search policy #, insured, VIN or interest…" autocomplete="off">
+    {% include "fragments/policy_ledger_state.html" %}
+    <button type="submit" class="visually-hidden">Search</button>
+  </form>
+  {% include "fragments/policy_ledger_controls.html" %}
+  <form hx-boost="false" id="policy-export-form" class="ledger-selection" method="post"
+        action="/database/policies/export" data-ledger-selection hidden>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <span class="ledger-selection-count" role="status" aria-live="polite"><span data-ledger-selected-count>0</span> selected</span>
+    <button type="submit" class="ledger-button-primary">Export selected</button>
+    <button type="button" class="ledger-button-link" data-ledger-clear>Clear</button>
+  </form>
+  <span id="policy-loading" class="htmx-indicator ledger-loading" role="status">Refreshing…</span>
+</div>
 
-{% include "fragments/policy_results.html" %}
+{% include "fragments/policy_ledger.html" %}

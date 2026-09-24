@@ -1,0 +1,49 @@
+<div class="ledger-preview-body">
+  <dl class="ledger-preview-facts">
+    <div><dt>Email</dt><dd>{{ preview.email }}</dd></div>
+    <div><dt>Phone</dt><dd>{{ preview.phone }}</dd></div>
+    <div><dt>Account</dt><dd>{{ preview.account }}</dd></div>
+    <div><dt>Party</dt><dd>{{ preview.party }}</dd></div>
+    <div><dt>Customer since</dt><dd>{{ preview.created }}</dd></div>
+  </dl>
+
+  <div class="ledger-preview-grid ledger-preview-grid-customer">
+    <section class="ledger-preview-card" aria-label="Policies">
+      <header><h4>Policies</h4><span>{{ preview.active_policy_count }} active · {{ preview.policy_total }}</span></header>
+      {% if preview.policies %}
+      <table class="ledger-preview-table">
+        <thead><tr><th scope="col">Policy</th><th scope="col">Carrier</th><th scope="col">Expires</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          {% for policy in preview.policies %}
+          <tr>
+            <th scope="row"><a class="ledger-number" href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><small>{{ policy.policy_type }}</small></th>
+            <td class="ledger-preview-text">{{ policy.carrier }}</td>
+            <td>{{ policy.expires_label }}</td>
+            <td><span class="status-badge status-{{ policy.status_key }}">{{ policy.status_label }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if preview.policy_total > preview.policies | length %}<p class="ledger-preview-more">+{{ preview.policy_total - preview.policies | length }} more on the customer record</p>{% endif %}
+      {% else %}
+      <p class="ledger-preview-empty">No policies are linked to this customer.</p>
+      {% endif %}
+    </section>
+
+    <section class="ledger-preview-card" aria-label="Known as">
+      <header><h4>Known as</h4><span>{{ preview.known_as | length }}</span></header>
+      {% if preview.known_as %}
+      <ul class="ledger-preview-list">
+        {% for name in preview.known_as %}<li><b>{{ name }}</b></li>{% endfor %}
+      </ul>
+      {% else %}
+      <p class="ledger-preview-empty">No alternate names.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="ledger-preview-actions">
+    <a class="primary-button" href="{{ preview.detail_href }}">Open customer</a>
+    {% if preview.needs_real_name %}<p class="ledger-preview-note">This profile needs a real person name. Fix it on the customer record.</p>{% endif %}
+  </div>
+</div>

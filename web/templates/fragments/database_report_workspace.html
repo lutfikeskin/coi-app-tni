@@ -1,0 +1,71 @@
+<div id="report-workspace" class="report-workspace">
+  <section class="reports-builder" aria-labelledby="reports-builder-title">
+    <h2 id="reports-builder-title" class="visually-hidden">Report builder</h2>
+    <div class="reports-builder-step">
+      <p class="report-step-label">1 · Report</p>
+      <nav class="report-kinds" aria-label="Report type">
+        {% for option in builder.kinds %}
+        <a class="report-kind" href="{{ option.href }}" hx-get="{{ option.href }}" hx-target="#report-workspace"
+           hx-swap="outerHTML" hx-push-url="true" {% if option.selected %}aria-current="true"{% endif %}>
+          <span class="report-kind-radio" aria-hidden="true"></span>
+          <b>{{ option.label }}</b>
+          <span class="report-mode report-mode-{{ option.mode | lower }}">{{ option.mode }}</span>
+          <span class="report-kind-description">{{ option.description }}</span>
+        </a>
+        {% endfor %}
+      </nav>
+    </div>
+
+    <div class="reports-builder-step reports-builder-filters">
+      <p class="report-step-label">2 · Filters</p>
+      {% if builder.kind in ("expiring", "interests", "search") %}
+      <form hx-boost="false" class="report-filter-form" method="get" action="/database/reports"
+            hx-get="/database/reports" hx-target="#report-results" hx-swap="outerHTML" hx-push-url="true"
+            hx-trigger="submit, change{% if builder.kind == 'interests' %}, input changed delay:350ms from:#report-interest-name{% elif builder.kind == 'search' %}, input changed delay:350ms from:#report-search-term{% endif %}"
+            hx-indicator="#report-loading">
+        <input type="hidden" name="report" value="{{ builder.kind }}">
+        {% if builder.kind == "expiring" %}
+        <fieldset class="report-window">
+          <legend>Expiration window</legend>
+          <div class="report-segmented">
+            {% for value in builder.window_options %}
+            <label><input type="radio" name="days" value="{{ value }}" {% if value == builder.days %}checked{% endif %}><span>{{ value }} d</span></label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        {% elif builder.kind == "interests" %}
+        <div class="report-field">
+          <label for="report-interest-name">Interest name</label>
+          <input id="report-interest-name" type="search" name="interest_name" value="{{ builder.interest_name }}" placeholder="Optional name filter" autocomplete="off">
+        </div>
+        <div class="report-field">
+          <label for="report-interest-type">Interest type</label>
+          <select id="report-interest-type" name="interest_type">
+            <option value="" {% if not builder.interest_type %}selected{% endif %}>All Types</option>
+            {% for value in builder.interest_type_options %}
+            <option value="{{ value }}" {% if value == builder.interest_type %}selected{% endif %}>{{ value }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% else %}
+        <div class="report-field">
+          <label for="report-search-term">Search term</label>
+          <input id="report-search-term" type="search" name="q" value="{{ builder.search_term }}" placeholder="Policy #, insured, VIN or interest" autocomplete="off">
+        </div>
+        {% endif %}
+        <button type="submit" class="visually-hidden">Update preview</button>
+      </form>
+      {% else %}
+      <p class="report-no-filters">No filters. Exports every record.</p>
+      {% endif %}
+      <span id="report-loading" class="htmx-indicator report-loading" role="status">Updating preview…</span>
+    </div>
+
+    {% include "fragments/database_report_summary.html" %}
+  </section>
+
+  <div class="report-side">
+    {% include "fragments/database_report_results.html" %}
+    {% include "fragments/database_recent_exports.html" %}
+  </div>
+</div>

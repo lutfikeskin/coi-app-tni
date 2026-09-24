@@ -10,29 +10,43 @@ from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.application.dto.customers import CustomerDetail, CustomerSearchQuery
+from core.application.dto.customers import CUSTOMER_SORTS, CustomerDetail, CustomerSearchQuery
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
     ResourceNotFoundError,
     StaleVersionError,
 )
-from web.presenters.database import CustomerDetailView, present_customer_detail, present_customer_results
-from web.routes.shell import build_shell_context
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
+from web.presenters.database import (
+    CustomerDetailView,
+    present_customer_detail,
+    present_customer_ledger,
+    present_customer_preview,
+)
+from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from web.view_preferences import (
+    CUSTOMER_VIEW_COOKIE,
+    has_explicit_view_params,
+    read_view_preferences,
+    remember_view_preferences,
+)
 
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
 
-def _list_query_parts(query: str, filter_value: str, page: int) -> tuple[CustomerSearchQuery, str, str]:
+def _list_query_parts(
+    query: str, filter_value: str, page: int, sort: str = "name_asc"
+) -> tuple[CustomerSearchQuery, str, str]:
     try:
         search = CustomerSearchQuery(
             query=query,
             filter=filter_value,
             page=page,
             page_size=25,
+            sort=sort,
         )
     except ValueError as exc:
         raise ApplicationValidationError(
@@ -42,13 +56,16 @@ def _list_query_parts(query: str, filter_value: str, page: int) -> tuple[Custome
     params = {
         "query": search.query,
         "filter": search.filter,
+        "sort": search.sort,
         "page": search.page,
     }
     encoded = urlencode(
         {
             key: value
             for key, value in params.items()
-            if value not in {"", 1} and not (key == "filter" and value == "active")
+            if value not in {"", 1}
+            and not (key == "filter" and value == "active")
+            and not (key == "sort" and value == "name_asc")
         }
     )
     back_href = "/database/customers" + (f"?{encoded}" if encoded else "")
@@ -57,7 +74,9 @@ def _list_query_parts(query: str, filter_value: str, page: int) -> tuple[Custome
 
 def _load_customer_detail(request: Request, customer_id: int) -> CustomerDetail:
     with request.app.state.runtime.unit_of_work() as uow:
-        detail = request.app.state.runtime.portfolio(uow.session).get_customer_detail_dto(customer_id)
+        detail = request.app.state.runtime.portfolio(uow.session).get_customer_detail_dto(
+            customer_id
+        )
     if detail is None:
         raise ResourceNotFoundError(
             "The requested customer no longer exists.",
@@ -135,18 +154,28 @@ def _parse_expected_version(raw: str) -> tuple[int, dict[str, str]]:
     return expected_version, errors
 
 
+_CUSTOMER_LIST_PARAMS = frozenset({"query", "filter", "sort", "page"})
+_CUSTOMER_VIEW_PREFERENCES = {"sort": CUSTOMER_SORTS}
+
+
 @router.get("/database/customers", response_class=HTMLResponse)
 def customer_list(
     request: Request,
     query: str = "",
     filter: str = "active",
+    sort: str = "name_asc",
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
+    if not has_explicit_view_params(request, _CUSTOMER_LIST_PARAMS):
+        sort = read_view_preferences(request, CUSTOMER_VIEW_COOKIE, _CUSTOMER_VIEW_PREFERENCES).get(
+            "sort", sort
+        )
     try:
         search = CustomerSearchQuery(
             query=query,
             filter=filter,
+            sort=sort,
             page=page,
             page_size=25,
         )
@@ -156,54 +185,64 @@ def customer_list(
             field_errors=(FieldError("filters", str(exc)),),
         ) from exc
     with request.app.state.runtime.unit_of_work() as uow:
-        result = request.app.state.runtime.portfolio(uow.session).list_customer_summaries(search)
-    view = present_customer_results(result, search)
-    if (
-        wants_partial_page(request)
-        and hx_target_id(request) == "database-page-content"
-    ):
-        return templates.TemplateResponse(
+        portfolio = request.app.state.runtime.portfolio(uow.session)
+        result = portfolio.list_customer_summaries(search)
+        counts = portfolio.count_customer_segments(search.query)
+    view = present_customer_ledger(result, search, counts)
+    page_context = {
+        "customers": view,
+        "active_database_tab": "customers",
+        "database_tab_target": True,
+    }
+    if wants_partial_page(request) and hx_target_id(request) == "database-page-content":
+        response = templates.TemplateResponse(
             request=request,
             name="fragments/database_tab_response.html",
             context={
+                **page_context,
                 "database_content_template": "fragments/database_customers_content.html",
                 "database_tab_oob": True,
-                "database_tab_target": True,
-                "active_database_tab": "customers",
-                "results": view,
-                "customer_filter_options": (
-                    ("active", "Active customers"),
-                    ("all", "All customers"),
-                    ("orphans", "Orphans only"),
-                ),
             },
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    if wants_partial_page(request):
-        return templates.TemplateResponse(
+    elif wants_partial_page(request):
+        response = templates.TemplateResponse(
             request=request,
-            name="fragments/customer_results.html",
-            context={"results": view},
+            name="fragments/customer_ledger_response.html",
+            context=page_context,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": "Customers",
-            "results": view,
-            "active_database_tab": "customers",
-            "database_tab_target": True,
-            "customer_filter_options": (
-                ("active", "Active customers"),
-                ("all", "All customers"),
-                ("orphans", "Orphans only"),
-            ),
-        }
+    else:
+        shell = build_shell_context(request, context)
+        shell.update({"page_title": "Customers", **page_context})
+        response = templates.TemplateResponse(
+            request=request,
+            name="pages/database_customers.html",
+            context=shell,
+            headers={"Vary": HTMX_VARY_HEADERS},
+        )
+    remember_view_preferences(
+        response, CUSTOMER_VIEW_COOKIE, {"sort": search.sort}, request.app.state.web_settings
     )
+    return response
+
+
+@router.get("/database/customers/{customer_id}/preview", response_class=HTMLResponse)
+def customer_preview(
+    customer_id: int,
+    request: Request,
+    query: str = "",
+    filter: str = "active",
+    sort: str = "name_asc",
+    page: int = 1,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    _search, encoded, _back_href = _list_query_parts(query, filter, page, sort)
+    detail = _load_customer_detail(request, customer_id)
     return templates.TemplateResponse(
         request=request,
-        name="pages/database_customers.html",
-        context=shell,
+        name="fragments/customer_ledger_preview.html",
+        context={"preview": present_customer_preview(detail, list_state=encoded)},
         headers={"Vary": HTMX_VARY_HEADERS},
     )
 
@@ -214,10 +253,11 @@ def customer_detail(
     request: Request,
     query: str = "",
     filter: str = "active",
+    sort: str = "name_asc",
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
-    _search, encoded, back_href = _list_query_parts(query, filter, page)
+    _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     detail = _load_customer_detail(request, customer_id)
     return _render_customer_response(
         request,
@@ -234,10 +274,11 @@ def repair_customer_personal_name(
     full_name: str = Form(""),
     query: str = "",
     filter: str = "active",
+    sort: str = "name_asc",
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    _search, encoded, back_href = _list_query_parts(query, filter, page)
+    _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
         detail = _load_customer_detail(request, customer_id)
@@ -324,10 +365,11 @@ def add_customer_alternate_entity(
     entity_type: str = Form("business"),
     query: str = "",
     filter: str = "active",
+    sort: str = "name_asc",
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    _search, encoded, back_href = _list_query_parts(query, filter, page)
+    _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
         detail = _load_customer_detail(request, customer_id)

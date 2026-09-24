@@ -1,0 +1,40 @@
+<section id="recent-exports" class="recent-exports" aria-labelledby="recent-exports-title" aria-live="polite"
+  {% if recent_exports | selectattr("active") | list %}hx-get="/database/reports/recent-exports" hx-trigger="load delay:3s" hx-swap="outerHTML"{% endif %}>
+  <div class="recent-exports-head">
+    <h2 id="recent-exports-title">Recent exports</h2>
+    <span>Each download records one audit event</span>
+  </div>
+  {% if recent_exports %}
+  <ul class="recent-exports-list">
+    {% for job in recent_exports %}
+    <li{% if job.active %} class="is-active"{% endif %}>
+      <span><b>{{ job.label }}</b> <span class="recent-exports-format">· {{ job.report_format }}</span></span>
+      <span class="recent-exports-status recent-exports-{{ job.tone }}">{% if job.active %}<span class="recent-exports-spinner" aria-hidden="true"></span>{% endif %}{{ job.status_label }}</span>
+      <span class="recent-exports-when">{{ job.when }}</span>
+      <span class="recent-exports-action">
+        {% if job.download_href %}
+        <a hx-boost="false" href="{{ job.download_href }}">Download</a>
+        {% elif job.retry_href %}
+        <form hx-boost="false" method="post" action="{{ job.retry_href }}" hx-post="{{ job.retry_href }}"
+              hx-target="#recent-exports" hx-swap="outerHTML"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button type="submit" class="ledger-button-link">Retry</button>
+        </form>
+        {% elif job.cancel_href %}
+        {% if job.progress_label %}<span class="recent-exports-progress">{{ job.progress_label }}</span>{% endif %}
+        <form hx-boost="false" method="post" action="{{ job.cancel_href }}" hx-post="{{ job.cancel_href }}"
+              hx-target="#recent-exports" hx-swap="outerHTML"
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button type="submit" class="ledger-button-link">Cancel</button>
+        </form>
+        {% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="recent-exports-empty">Background export jobs you start appear here.</p>
+  {% endif %}
+</section>

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Mapping
 from uuid import UUID
 
 
@@ -99,7 +99,9 @@ class ArtifactDescriptor:
             raise ValueError("filename cannot be blank")
         if not self.content_type.strip():
             raise ValueError("content_type cannot be blank")
-        if len(self.sha256) != 64 or any(ch not in "0123456789abcdef" for ch in self.sha256.lower()):
+        if len(self.sha256) != 64 or any(
+            ch not in "0123456789abcdef" for ch in self.sha256.lower()
+        ):
             raise ValueError("sha256 must be a 64-character hexadecimal digest")
 
     def is_expired(self, now: datetime) -> bool:
@@ -147,6 +149,12 @@ class ReportJobDetail:
 
 
 @dataclass(frozen=True)
+class RecentReportJob:
+    detail: ReportJobDetail
+    report_format: str
+
+
+@dataclass(frozen=True)
 class ExtractionJobDetail:
     snapshot: JobSnapshot
     source_artifact: ArtifactDescriptor | None = None
@@ -173,11 +181,12 @@ class MaintenanceCounters:
     artifacts_deleted: int = 0
     artifact_errors: int = 0
 
-    def merged(self, other: "MaintenanceCounters") -> "MaintenanceCounters":
+    def merged(self, other: MaintenanceCounters) -> MaintenanceCounters:
         return MaintenanceCounters(
             outbox_published=self.outbox_published + other.outbox_published,
             outbox_publish_skipped=self.outbox_publish_skipped + other.outbox_publish_skipped,
-            outbox_reset_for_republish=self.outbox_reset_for_republish + other.outbox_reset_for_republish,
+            outbox_reset_for_republish=self.outbox_reset_for_republish
+            + other.outbox_reset_for_republish,
             jobs_requeued=self.jobs_requeued + other.jobs_requeued,
             jobs_failed_exhausted=self.jobs_failed_exhausted + other.jobs_failed_exhausted,
             artifacts_expired=self.artifacts_expired + other.artifacts_expired,

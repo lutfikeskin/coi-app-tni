@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from core.application.dto.reports import (
     AdditionalInterestsReportEstimate,
@@ -24,6 +24,7 @@ from core.application.dto.reports import (
     PreparedFullPolicyDatabaseReport,
     PreparedSearchResultsReport,
     ReportEstimate,
+    ReportPreview,
     SearchResultsReportEstimate,
     SearchResultsReportRequest,
 )
@@ -46,6 +47,8 @@ from utils.exporter import (
     create_portfolio_summary_csv,
     create_portfolio_summary_excel,
 )
+
+SELECTED_POLICIES_EXPORT_LIMIT = 100
 
 
 @dataclass(frozen=True)
@@ -513,6 +516,130 @@ class DatabaseReportService:
             report_format=request.report_format,
             scope=bundle.scope,
             policy_count=bundle.additional_interest_count,
+        )
+
+    def build_selected_policies_file(
+        self,
+        policy_ids: tuple[int, ...],
+    ) -> DatabaseReportFile:
+        """Export an operator-selected set of policies as one Excel workbook."""
+        unique_ids = tuple(dict.fromkeys(policy_ids))
+        if not unique_ids:
+            raise ValueError("Select at least one policy to export.")
+        if len(unique_ids) > SELECTED_POLICIES_EXPORT_LIMIT:
+            raise ValueError(f"Select at most {SELECTED_POLICIES_EXPORT_LIMIT} policies to export.")
+        policies = (
+            self.session.query(Policy)
+            .filter(Policy.id.in_(unique_ids))
+            .options(
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+                selectinload(Policy.coverages),
+                selectinload(Policy.additional_interests),
+            )
+            .order_by(Policy.policy_number.asc(), Policy.id.asc())
+            .all()
+        )
+        if len(policies) != len(unique_ids):
+            raise ValueError(
+                "Some selected policies no longer exist. Refresh the list and select again."
+            )
+        return DatabaseReportFile(
+            content=create_excel_report(build_policy_export_entries(policies)),
+            filename="policies_selected.xlsx",
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            report_format="xlsx",
+            scope="selected_policies",
+            policy_count=len(policies),
+        )
+
+    def preview_expiring_policies(self, *, days: int, limit: int) -> ReportPreview:
+        request = ExpiringPoliciesReportRequest(days=days)
+        today = date.today()
+        policies = self.query.get_expiring_policies(days=request.days, limit=limit)
+        rows = []
+        for policy in policies:
+            row = _expiring_policy_row(policy, today=today)
+            rows.append(
+                (
+                    str(row["policy_number"] or ""),
+                    str(row["insured_name"] or ""),
+                    str(row["carrier_name"] or ""),
+                    str(row["expiration_date"] or ""),
+                    str(row["days_remaining"]),
+                )
+            )
+        return ReportPreview(
+            columns=("Policy", "Insured", "Carrier", "Expiration", "Days left"),
+            rows=tuple(rows),
+        )
+
+    def preview_additional_interests(
+        self,
+        *,
+        name: str | None,
+        interest_type: str | None,
+        limit: int,
+    ) -> ReportPreview:
+        interests = (
+            self._additional_interest_query(
+                AdditionalInterestReportFilters(name=name, interest_type=interest_type)
+            )
+            .order_by(AdditionalInterest.id.asc())
+            .limit(limit)
+            .all()
+        )
+        rows = []
+        for interest in interests:
+            row = _additional_interest_row(interest)
+            rows.append(
+                (
+                    str(row["policy_number"] or ""),
+                    str(row["insured_name"] or ""),
+                    str(row["interest_name"] or ""),
+                    str(row["interest_type"] or ""),
+                    str(row["status"] or "").replace("_", " ").title(),
+                )
+            )
+        return ReportPreview(
+            columns=("Policy", "Insured", "Interest", "Type", "Status"),
+            rows=tuple(rows),
+        )
+
+    def preview_customer_directory(self, *, limit: int) -> ReportPreview:
+        customers = self.query.search_customers(None, orphan_filter="all", limit=limit, eager=True)
+        rows = []
+        for customer in customers:
+            row = _customer_directory_row(customer)
+            rows.append(
+                (
+                    str(row["full_name"] or ""),
+                    str(row["business_entities"] or ""),
+                    str(row["total_policies"]),
+                    str(row["active_policies"]),
+                )
+            )
+        return ReportPreview(
+            columns=("Customer", "Business entities", "Policies", "Active"),
+            rows=tuple(rows),
+        )
+
+    def preview_policies(self, *, search_term: str | None, limit: int) -> ReportPreview:
+        policies = self.query.search_database_policies(_clean_search_term(search_term), limit=limit)
+        rows = tuple(
+            (
+                str(policy.policy_number or ""),
+                str(policy.insured_name or policy.business_name or ""),
+                str(policy.policy_type or "").replace("_", " ").title(),
+                str(policy.carrier_name or policy.underwriter_name or ""),
+                resolve_policy_status(policy).replace("_", " ").title(),
+                str(policy.expiration_date or ""),
+            )
+            for policy in policies
+        )
+        return ReportPreview(
+            columns=("Policy", "Insured", "Type", "Carrier", "Status", "Expiration"),
+            rows=rows,
         )
 
     def estimate_report_size(

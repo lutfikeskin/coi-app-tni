@@ -6,11 +6,28 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 POLICY_SORTS = frozenset(
-    {"updated_desc", "policy_number_asc", "insured_name_asc", "expiration_asc"}
+    {
+        "updated_desc",
+        "policy_number_asc",
+        "policy_number_desc",
+        "insured_name_asc",
+        "insured_name_desc",
+        "carrier_asc",
+        "carrier_desc",
+        "expiration_asc",
+        "expiration_desc",
+        "servicing_asc",
+        "servicing_desc",
+    }
 )
 POLICY_STATUSES = frozenset(
     {"active", "expired", "future", "canceled", "lapsed", "non_renewed", "replaced", "rescinded"}
 )
+# List-view segments layered over the lifecycle statuses. "expiring" is an
+# active policy expiring inside EXPIRING_SEGMENT_DAYS; "inactive" is any
+# status other than active or future.
+POLICY_SEGMENTS = frozenset({"expiring", "inactive"})
+EXPIRING_SEGMENT_DAYS = 60
 
 
 @dataclass(frozen=True)
@@ -24,7 +41,7 @@ class PolicySearchQuery:
     def __post_init__(self) -> None:
         object.__setattr__(self, "query", self.query.strip())
         object.__setattr__(self, "status", self.status.strip().lower())
-        if self.status and self.status not in POLICY_STATUSES:
+        if self.status and self.status not in POLICY_STATUSES | POLICY_SEGMENTS:
             raise ValueError("Unsupported policy status filter.")
         if self.sort not in POLICY_SORTS:
             raise ValueError("Unsupported policy sort.")
@@ -48,10 +65,21 @@ class PolicySummary:
     updated_at: datetime
     matched_interest_names: str = ""
     matched_interest_types: str = ""
+    servicing_name: str | None = None
+    premium: str | None = None
     customer_email: str = ""
     sales_manager: str = ""
     responsible_agent: str = ""
     bitrix_deal_id: str = ""
+
+
+@dataclass(frozen=True)
+class PolicySegmentCounts:
+    all: int
+    active: int
+    expiring: int
+    future: int
+    inactive: int
 
 
 @dataclass(frozen=True)

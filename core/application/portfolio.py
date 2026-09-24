@@ -9,15 +9,21 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from core.application.dto.common import PageResult
-from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
+from core.application.dto.customers import (
+    CustomerDetail,
+    CustomerSearchQuery,
+    CustomerSegmentCounts,
+    CustomerSummary,
+)
 from core.application.dto.policies import (
+    AssignmentCandidate,
     AssignmentGroup,
+    CustomerAssignmentContext,
     DashboardPolicySummary,
     PolicyDetail,
     PolicySearchQuery,
+    PolicySegmentCounts,
     PolicySummary,
-    CustomerAssignmentContext,
-    AssignmentCandidate,
 )
 from core.application.errors import StaleVersionError
 from core.application.policy_lifecycle import resolve_policy_status
@@ -107,10 +113,14 @@ class PortfolioService:
             total_premium=total_premium,
             daily_spend=self.usage.get_daily_usage(),
             expiring_soon=tuple(detach(policy) for policy in expiring_soon_all[:expiration_limit]),
-            expiring_later=tuple(detach(policy) for policy in expiring_later_all[:expiration_limit]),
+            expiring_later=tuple(
+                detach(policy) for policy in expiring_later_all[:expiration_limit]
+            ),
             carrier_distribution=self.query.get_carrier_distribution(),
             expiration_timeline=self.query.get_expiration_timeline(months=timeline_months),
-            recent_policies=tuple(detach(policy) for policy in self.query.get_recent_policies(recent_limit)),
+            recent_policies=tuple(
+                detach(policy) for policy in self.query.get_recent_policies(recent_limit)
+            ),
             refreshed_at=datetime.utcnow(),
         )
 
@@ -120,9 +130,10 @@ class PortfolioService:
     ) -> PageResult[PolicySummary]:
         return self.query.list_policy_summaries(query)
 
-    def list_needs_customer_assignment(
-        self, query: PolicySearchQuery
-    ) -> PageResult[PolicySummary]:
+    def count_policy_segments(self, search_term: str = "") -> PolicySegmentCounts:
+        return self.query.count_policy_segments(search_term)
+
+    def list_needs_customer_assignment(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         return self.query.list_needs_customer_assignment(query)
 
     def list_needs_customer_assignment_grouped(self) -> tuple[AssignmentGroup, ...]:
@@ -163,6 +174,9 @@ class PortfolioService:
         query: CustomerSearchQuery,
     ) -> PageResult[CustomerSummary]:
         return self.query.list_customer_summaries(query)
+
+    def count_customer_segments(self, search_term: str = "") -> CustomerSegmentCounts:
+        return self.query.count_customer_segments(search_term)
 
     def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
         return self.query.get_customer_detail_dto(customer_id)
