@@ -1,19 +1,19 @@
 """Unified LLM extraction dispatch by document extraction goal."""
 
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from .extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
-from .provider import (
-    OpaqueCacheReference,
-    OpaqueDocumentReference,
-    StructuredGenerationProvider,
-    StructuredGenerationRequest,
-)
 from .product_profiles import get_product_profile
 from .prompts import (
     get_extract_all_prompt,
     get_extract_coi_prompt,
     get_extract_endorsement_prompt,
+)
+from .provider import (
+    OpaqueDocumentReference,
+    StructuredGenerationProvider,
+    StructuredGenerationRequest,
 )
 from .schemas import (
     COI_SUMMARY_SCHEMA,
@@ -50,8 +50,11 @@ _EXTRACTION_DISPATCH: dict[
             carrier_hints_suffix=kw["carrier_hint_block"],
             unreliable_fields=kw["unreliable_fields"],
         ),
-        lambda scoped: (get_product_profile(scoped).response_schema("full_policy")
-                        if get_product_profile(scoped) else build_complete_policy_schema(scoped)),
+        lambda scoped: (
+            get_product_profile(scoped).response_schema("full_policy")
+            if get_product_profile(scoped)
+            else build_complete_policy_schema(scoped)
+        ),
         "universal_one_shot",
     ),
 }
@@ -61,14 +64,13 @@ def invoke_extraction(
     extraction_goal: str,
     *,
     transport: StructuredGenerationProvider,
-    active_cache: OpaqueCacheReference | None,
     uploaded_file: OpaqueDocumentReference | None,
-    user_policy_type: Optional[str],
-    scoped_policy_type: Optional[str],
+    user_policy_type: str | None,
+    scoped_policy_type: str | None,
     carrier_hint_block: str,
     registry_json: str = "",
-    unreliable_fields: Optional[list[str]] = None,
-    correlation_id: Optional[str] = None,
+    unreliable_fields: list[str] | None = None,
+    correlation_id: str | None = None,
     profile=None,
 ):
     """Run the one-shot extraction LLM call for the given taxonomy goal."""
@@ -97,8 +99,7 @@ def invoke_extraction(
         model=EXTRACTION_MODEL,
         prompt=prompt,
         response_schema=schema,
-        document=uploaded_file if not active_cache else None,
-        cache=active_cache,
+        document=uploaded_file,
         thinking_level=THINKING_LEVEL,
         request_type=request_type,
         correlation_id=correlation_id,

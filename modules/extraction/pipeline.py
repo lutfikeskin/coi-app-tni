@@ -65,12 +65,6 @@ def _elapsed_ms(started_at: float) -> int:
     return max(0, round((time.perf_counter() - started_at) * 1000))
 
 
-def _provider_context_status(uploaded_file, active_cache) -> str:
-    if not active_cache:
-        return "unavailable"
-    return "created" if uploaded_file else "reused"
-
-
 class ExtractionPipeline:
     def __init__(
         self,
@@ -194,17 +188,14 @@ class ExtractionPipeline:
             return outcome.data, outcome.usage, outcome.error
 
         uploaded_file = None
-        active_cache = None
         extraction_goal = None
         try:
             context_started = time.perf_counter()
-            uploaded_file, active_cache = self._prepare_provider_context(
-                file_bytes, processor, ctx, cache_system, status_callback
-            )
+            uploaded_file = self._upload_document(file_bytes, status_callback)
             self._record_run_step(
                 ctx,
                 "gemini_context",
-                _provider_context_status(uploaded_file, active_cache),
+                "uploaded",
                 duration_ms=_elapsed_ms(context_started),
             )
             if (
@@ -225,7 +216,6 @@ class ExtractionPipeline:
                 user_document_type=user_document_type,
                 classify_fn=lambda: classify_policy(
                     self._provider,
-                    active_cache=active_cache,
                     uploaded_file=uploaded_file,
                     correlation_id=ctx.correlation_id,
                 ),
@@ -286,7 +276,6 @@ class ExtractionPipeline:
             response = invoke_extraction(
                 extraction_goal,
                 transport=self._provider,
-                active_cache=active_cache,
                 uploaded_file=uploaded_file,
                 user_policy_type=user_policy_type,
                 scoped_policy_type=decision.scoped_policy_type,
@@ -395,7 +384,6 @@ class ExtractionPipeline:
                 initial_validation,
                 page_count=page_count,
                 uploaded_file=uploaded_file,
-                active_cache=active_cache,
             )
 
             save_started = time.perf_counter()
@@ -443,7 +431,7 @@ class ExtractionPipeline:
             return outcome.data, outcome.usage, outcome.error
 
         finally:
-            # Keep the opaque document/cache context alive through assembly,
+            # Keep the uploaded document alive through assembly,
             # verification, validation, and cache save.  Early returns still
             # clean up the uploaded file on every outcome.
             if uploaded_file is not None:
@@ -610,7 +598,6 @@ class ExtractionPipeline:
         *,
         page_count: int,
         uploaded_file,
-        active_cache,
     ) -> ValidationResult:
         """Run at most one product-owned verifier pass, then M9 once."""
         target_fn = getattr(profile, "verification_targets", None) if profile else None
@@ -654,8 +641,7 @@ class ExtractionPipeline:
         try:
             request = request_fn(
                 targets,
-                document=uploaded_file if active_cache is None else None,
-                cache=active_cache,
+                document=uploaded_file,
                 correlation_id=ctx.correlation_id,
                 model=EXTRACTION_MODEL,
             )
@@ -858,32 +844,13 @@ class ExtractionPipeline:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")
 
-    def _prepare_provider_context(self, file_bytes, processor, ctx, cache_system, status_callback):
+    def _upload_document(self, file_bytes, status_callback):
+        logger.info("Uploading document to extraction provider...")
         if status_callback:
-            status_callback(" Checking Context Cache...")
-        active_cache = self._provider.get_reusable_cache(ctx.file_hash, cache_system)
-        uploaded_file = None
-
-        if not active_cache:
-            logger.info("Uploading document to extraction provider...")
-            if status_callback:
-                status_callback(" Reading the Document...")
-            uploaded_file = self._provider.upload_document(file_bytes)
-            logger.info("Document uploaded to extraction provider")
-
-            if status_callback:
-                status_callback(" Creating Context Cache...")
-            if not cache_system.is_marked_non_cacheable(
-                ctx.file_hash
-            ) and self._should_attempt_cache(processor):
-                active_cache = self._provider.create_cache(uploaded_file)
-                if active_cache:
-                    self._provider.save_cache_metadata(ctx.file_hash, cache_system, active_cache)
-            else:
-                cache_system.mark_non_cacheable(ctx.file_hash, "document_too_small_for_cache")
-                logger.info("Skipping cache create (small/non-cacheable document).")
-
-        return uploaded_file, active_cache
+            status_callback(" Reading the Document...")
+        uploaded_file = self._provider.upload_document(file_bytes)
+        logger.info("Document uploaded to extraction provider")
+        return uploaded_file
 
     def _record_llm_usage(self, ctx, response):
         if response is None:
@@ -924,9 +891,6 @@ class ExtractionPipeline:
         ctx.usage_metadata["cost"] = (
             float(ctx.usage_metadata.get("cost") or 0.0) + response_usage["cost"]
         )
-
-    def _should_attempt_cache(self, processor: PdfProcessor) -> bool:
-        return len(processor.early_page_text().strip()) >= 1200
 
 
 def process_pdf(

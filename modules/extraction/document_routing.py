@@ -1,44 +1,41 @@
 """Deterministic document and policy routing before LLM extraction."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 from core.application.policy_normalization import is_unset_policy_type
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
-from .extraction_response import parse_json_response
 from .extraction_contract import ROUTING_MODEL, THINKING_LEVEL
+from .extraction_response import parse_json_response
+from .pdf_ops import PdfProcessor
+from .prompts import CLASSIFY_POLICY_PROMPT
 from .provider import (
-    OpaqueCacheReference,
     OpaqueDocumentReference,
     StructuredGenerationProvider,
     StructuredGenerationRequest,
 )
-from .pdf_ops import PdfProcessor
-from .prompts import CLASSIFY_POLICY_PROMPT
 from .schemas import CLASSIFICATION_SCHEMA
 
-ENDORSEMENT_FORM_RE = re.compile(
-    r"\b(ca|cg|cp|bp|il|gl|um|ue|ur|mp|ho)\s*\d{2}\s*\d{2}\b"
-)
+ENDORSEMENT_FORM_RE = re.compile(r"\b(ca|cg|cp|bp|il|gl|um|ue|ur|mp|ho)\s*\d{2}\s*\d{2}\b")
 
 
 @dataclass(frozen=True)
 class RoutingDecision:
     classification: dict
-    scoped_policy_type: Optional[str]
-    extraction_goal: Optional[str]
+    scoped_policy_type: str | None
+    extraction_goal: str | None
     extractable: bool
     skip_reason: str
 
 
 def routing_needs_llm_classifier(
-    user_policy_type: Optional[str],
-    doc_type_hint: Optional[str],
-    policy_type_hint: Optional[str],
-    user_document_type: Optional[str] = None,
+    user_policy_type: str | None,
+    doc_type_hint: str | None,
+    policy_type_hint: str | None,
+    user_document_type: str | None = None,
 ) -> bool:
     if user_policy_type:
         return False
@@ -47,7 +44,7 @@ def routing_needs_llm_classifier(
     return not (doc_type_hint and policy_type_hint)
 
 
-def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
+def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
     """Deterministic pre-pass: infer likely policy type from early-page text."""
     text = processor.early_page_text_lower()
     if not text:
@@ -59,11 +56,7 @@ def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
         return matched
     if "motor truck cargo" in text or "motor carrier cargo" in text:
         return "motor_truck_cargo"
-    if (
-        "personal auto" in text
-        or "personal automobile" in text
-        or "private passenger auto" in text
-    ):
+    if "personal auto" in text or "personal automobile" in text or "private passenger auto" in text:
         return "personal_auto"
     if (
         "general liability coverage part" in text
@@ -82,14 +75,12 @@ def infer_policy_type_hint(processor: PdfProcessor) -> Optional[str]:
         return "bop"
     if "umbrella" in text:
         return "umbrella"
-    if "your car" in text and (
-        "automobile policy" in text or "automobile insurance" in text
-    ):
+    if "your car" in text and ("automobile policy" in text or "automobile insurance" in text):
         return "personal_auto"
     return None
 
 
-def infer_document_type_hint(processor: PdfProcessor) -> Optional[str]:
+def infer_document_type_hint(processor: PdfProcessor) -> str | None:
     """
     Deterministic pre-pass: infer document_type from early-page text.
 
@@ -133,9 +124,7 @@ def infer_document_type_hint(processor: PdfProcessor) -> Optional[str]:
         or "auto policy declarations" in text
     )
     has_renewal_marker = "renewal" in text and has_dec_marker
-    has_endorsement_marker = bool(
-        "endorsement" in text and ENDORSEMENT_FORM_RE.search(text)
-    )
+    has_endorsement_marker = bool("endorsement" in text and ENDORSEMENT_FORM_RE.search(text))
 
     if has_renewal_marker:
         matches.append("renewal_declarations")
@@ -173,17 +162,15 @@ def carrier_name_from_early_text(text_lower: str, carrier_keys: list[str]) -> st
 def classify_policy(
     transport: StructuredGenerationProvider,
     *,
-    active_cache: OpaqueCacheReference | None,
     uploaded_file: OpaqueDocumentReference | None,
-    correlation_id: Optional[str] = None,
+    correlation_id: str | None = None,
 ) -> dict:
-    """Lightweight LLM classification pass using context cache when available."""
+    """Lightweight LLM classification pass over the uploaded document."""
     request = StructuredGenerationRequest(
         model=ROUTING_MODEL,
         prompt=CLASSIFY_POLICY_PROMPT,
         response_schema=CLASSIFICATION_SCHEMA,
-        document=uploaded_file if not active_cache else None,
-        cache=active_cache,
+        document=uploaded_file,
         thinking_level=THINKING_LEVEL,
         request_type="classification",
         correlation_id=correlation_id,
@@ -192,7 +179,7 @@ def classify_policy(
     return parse_json_response(response.text)
 
 
-def _lookup_taxonomy(doc_type: str) -> tuple[Optional[str], bool]:
+def _lookup_taxonomy(doc_type: str) -> tuple[str | None, bool]:
     doc_meta = DOCUMENT_TYPES.get(doc_type, DOCUMENT_TYPES["unknown"])
     return doc_meta.get("extraction_goal"), doc_meta.get("extractable") is not False
 
@@ -210,7 +197,7 @@ def effective_extraction_goal(decision: RoutingDecision) -> str:
     return "full_policy"
 
 
-def _pin_user_document_type(classification: dict, user_document_type: Optional[str]) -> dict:
+def _pin_user_document_type(classification: dict, user_document_type: str | None) -> dict:
     if not user_document_type:
         return classification
     inferred = classification.get("document_type")
@@ -227,8 +214,8 @@ def _pin_user_document_type(classification: dict, user_document_type: Optional[s
 
 def _resolve_unset_policy_type(
     classification: dict,
-    scoped_policy_type: Optional[str],
-) -> tuple[dict, Optional[str]]:
+    scoped_policy_type: str | None,
+) -> tuple[dict, str | None]:
     """Fill an unset classification from a real scoped hint. Leave low-confidence
     classified products unscoped, and leave auto-detect unknown unscoped.
     """
@@ -248,9 +235,9 @@ def _resolve_unset_policy_type(
 def resolve_routing(
     *,
     processor: PdfProcessor,
-    user_policy_type: Optional[str],
+    user_policy_type: str | None,
     classify_fn: Callable[[], dict],
-    user_document_type: Optional[str] = None,
+    user_document_type: str | None = None,
 ) -> RoutingDecision:
     """Resolve classification, scoped policy type, and extraction goal."""
     doc_type_hint = infer_document_type_hint(processor)
@@ -309,10 +296,10 @@ def resolve_routing(
         scoped_policy_type = None
         if policy_type != "unknown" and confidence in {"high", "medium"}:
             scoped_policy_type = policy_type
-        elif policy_type_hint in {"personal_auto", "commercial_auto"}:
-            scoped_policy_type = policy_type_hint
-        elif policy_type_hint in {"general_liability", "bop"} and (
-            policy_type == "unknown" or confidence == "low"
+        elif (
+            policy_type_hint in {"personal_auto", "commercial_auto"}
+            or policy_type_hint in {"general_liability", "bop"}
+            and (policy_type == "unknown" or confidence == "low")
         ):
             scoped_policy_type = policy_type_hint
         skip_reason = "llm"

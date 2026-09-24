@@ -35,9 +35,7 @@ def _decision():
 
 def _transport():
     transport = MagicMock()
-    transport.get_reusable_cache.return_value = None
     transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
-    transport.create_cache.return_value = None
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
     return transport
@@ -85,7 +83,6 @@ def _common_patches(cache, processor, transport, *, assembled_classification=Non
 def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock_db_session):
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
@@ -120,7 +117,6 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
 ):
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
@@ -191,9 +187,7 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     }
     assert data["extraction_audit"]["classification_warnings"]
     transport.generate_structured.assert_not_called()
-    transport.get_reusable_cache.assert_not_called()
     transport.upload_document.assert_not_called()
-    transport.create_cache.assert_not_called()
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
     assert saved.resolved_policy_type == "commercial_auto"
 

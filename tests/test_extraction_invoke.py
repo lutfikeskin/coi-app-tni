@@ -14,7 +14,6 @@ def test_invoke_coi_summary_request_type():
     invoke_extraction(
         "coi_summary",
         transport=transport,
-        active_cache=None,
         uploaded_file=OpaqueDocumentReference("document-1"),
         user_policy_type=None,
         scoped_policy_type=None,
@@ -26,7 +25,6 @@ def test_invoke_coi_summary_request_type():
     assert request.request_type == "coi_summary"
     assert request.correlation_id == "c1"
     assert request.document == OpaqueDocumentReference("document-1")
-    assert request.cache is None
 
 
 def test_invoke_endorsement_summary_request_type():
@@ -36,7 +34,6 @@ def test_invoke_endorsement_summary_request_type():
     invoke_extraction(
         "endorsement_summary",
         transport=transport,
-        active_cache=None,
         uploaded_file=OpaqueDocumentReference("document-2"),
         user_policy_type=None,
         scoped_policy_type=None,
@@ -55,7 +52,6 @@ def test_unknown_goal_falls_back_to_full_policy_dispatch():
     invoke_extraction(
         "not_a_real_goal",
         transport=transport,
-        active_cache=None,
         uploaded_file=OpaqueDocumentReference("document-3"),
         user_policy_type=None,
         scoped_policy_type="personal_auto",
@@ -81,7 +77,6 @@ def test_invoke_uses_passed_commercial_auto_profile_without_provider_types():
     invoke_extraction(
         "full_policy",
         transport=transport,
-        active_cache=None,
         uploaded_file=uploaded,
         user_policy_type=None,
         scoped_policy_type="commercial_auto",
@@ -97,7 +92,6 @@ def test_invoke_uses_passed_commercial_auto_profile_without_provider_types():
     assert request.request_type == "universal_one_shot"
     assert request.correlation_id == "c4"
     assert request.document is uploaded
-    assert request.cache is None
     expected_prompt = get_extract_all_prompt(
         registry,
         user_policy_type=None,

@@ -10,7 +10,6 @@ from modules.extraction.document_routing import (
     routing_needs_llm_classifier,
 )
 from modules.extraction.provider import (
-    OpaqueCacheReference,
     OpaqueDocumentReference,
     StructuredGenerationResult,
 )
@@ -44,11 +43,9 @@ def test_classify_policy_uses_neutral_request_and_opaque_context_references():
         text='{"policy_type": "commercial_auto"}'
     )
     document = OpaqueDocumentReference("document-1")
-    cache = OpaqueCacheReference("cache-1")
 
     result = classify_policy(
         transport,
-        active_cache=cache,
         uploaded_file=document,
         correlation_id="routing-1",
     )
@@ -57,8 +54,7 @@ def test_classify_policy_uses_neutral_request_and_opaque_context_references():
     assert result["policy_type"] == "commercial_auto"
     assert request.request_type == "classification"
     assert request.correlation_id == "routing-1"
-    assert request.document is None
-    assert request.cache is cache
+    assert request.document is document
 
 
 class TestInferDocumentTypeHint:
@@ -67,30 +63,21 @@ class TestInferDocumentTypeHint:
             "ACORD 25 certificate of liability insurance "
             "certificate holder this certificate is issued as a matter of information"
         )
-        assert infer_document_type_hint(stub_pdf_processor(text)) == (
-            "certificate_of_insurance"
-        )
+        assert infer_document_type_hint(stub_pdf_processor(text)) == ("certificate_of_insurance")
 
     def test_renewal_declarations(self, stub_pdf_processor):
         text = "renewal policy declarations page effective date"
-        assert infer_document_type_hint(stub_pdf_processor(text)) == (
-            "renewal_declarations"
-        )
+        assert infer_document_type_hint(stub_pdf_processor(text)) == ("renewal_declarations")
 
     def test_declarations_page_only(self, stub_pdf_processor):
         text = "automobile policy declarations named insured"
-        assert infer_document_type_hint(stub_pdf_processor(text)) == (
-            "declarations_page"
-        )
+        assert infer_document_type_hint(stub_pdf_processor(text)) == ("declarations_page")
 
     def test_quote_is_not_confused_with_an_extractable_document(self, stub_pdf_processor):
         assert infer_document_type_hint(stub_pdf_processor("this is a quote quotation")) == "quote"
 
     def test_quote_takes_precedence_over_other_document_signals(self, stub_pdf_processor):
-        text = (
-            "certificate holder certificate of liability insurance "
-            "this is a quote quotation"
-        )
+        text = "certificate holder certificate of liability insurance this is a quote quotation"
         assert infer_document_type_hint(stub_pdf_processor(text)) == "quote"
 
     def test_quote_takes_precedence_over_generic_application(self, stub_pdf_processor):
@@ -122,9 +109,7 @@ class TestInferPolicyTypeHint:
         text = "cargo and auto liability schedule"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
-    def test_commercial_auto_with_cargo_endorsement_stays_commercial_auto(
-        self, stub_pdf_processor
-    ):
+    def test_commercial_auto_with_cargo_endorsement_stays_commercial_auto(self, stub_pdf_processor):
         text = "commercial auto declarations motor truck cargo endorsement"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
@@ -143,9 +128,7 @@ class TestRoutingNeedsLlmClassifier:
         assert not routing_needs_llm_classifier("commercial_auto", None, None)
 
     def test_skips_when_both_hints_present(self):
-        assert not routing_needs_llm_classifier(
-            None, "declarations_page", "commercial_auto"
-        )
+        assert not routing_needs_llm_classifier(None, "declarations_page", "commercial_auto")
 
     def test_needs_classifier_when_hints_incomplete(self):
         assert routing_needs_llm_classifier(None, "declarations_page", None)
@@ -197,9 +180,7 @@ class TestResolveRoutingLlmPath:
         )
         assert decision.scoped_policy_type is None
         assert decision.classification["policy_type"] == "unknown"
-        assert "defaulted_unknown_policy_type" not in decision.classification.get(
-            "signals", []
-        )
+        assert "defaulted_unknown_policy_type" not in decision.classification.get("signals", [])
 
     def test_low_confidence_real_product_stays_unscoped(self, stub_pdf_processor):
         decision = resolve_routing(
@@ -246,8 +227,7 @@ class TestEffectiveExtractionGoal:
     def test_application_routes_to_full_policy_extraction(self):
         decision = resolve_routing(
             processor=StubPdfProcessor(
-                "APPLICATION\nCommercial auto policy number "
-                "outline of coverage"
+                "APPLICATION\nCommercial auto policy number outline of coverage"
             ),
             user_policy_type=None,
             classify_fn=lambda: {
@@ -264,9 +244,7 @@ class TestEffectiveExtractionGoal:
 
     def test_pinned_policy_type_cannot_extract_application_quote_conflict(self):
         decision = resolve_routing(
-            processor=StubPdfProcessor(
-                "APPLICATION commercial auto this is a quote quotation"
-            ),
+            processor=StubPdfProcessor("APPLICATION commercial auto this is a quote quotation"),
             user_policy_type="commercial_auto",
             classify_fn=lambda: pytest.fail("quote routing must not call classifier"),
         )
@@ -282,9 +260,7 @@ class TestCommercialAutoModuleRouting:
         self, stub_pdf_processor
     ):
         decision = resolve_routing(
-            processor=stub_pdf_processor(
-                "personal auto policy your car automobile insurance"
-            ),
+            processor=stub_pdf_processor("personal auto policy your car automobile insurance"),
             user_policy_type="commercial_auto",
             classify_fn=lambda: pytest.fail("user pin must skip classifier"),
         )
@@ -293,9 +269,7 @@ class TestCommercialAutoModuleRouting:
         assert decision.classification["signals"][0] == "user_selected"
         assert decision.skip_reason == "user_pinned"
 
-    def test_module_text_hints_cover_extractable_commercial_auto_goals(
-        self, stub_pdf_processor
-    ):
+    def test_module_text_hints_cover_extractable_commercial_auto_goals(self, stub_pdf_processor):
         from modules.extraction.product_profiles import get_product_profile
 
         cases = [
@@ -321,16 +295,11 @@ class TestCommercialAutoModuleRouting:
             assert decision.classification["document_type"] == document_type
             assert decision.extraction_goal == goal
             assert decision.extractable is True
-            assert (
-                get_product_profile(decision.scoped_policy_type, document_type)
-                is not None
-            )
+            assert get_product_profile(decision.scoped_policy_type, document_type) is not None
 
 
 class TestUserDocumentTypePin:
-    def test_user_document_type_wins_over_hint_and_records_disagreement(
-        self, stub_pdf_processor
-    ):
+    def test_user_document_type_wins_over_hint_and_records_disagreement(self, stub_pdf_processor):
         decision = resolve_routing(
             processor=stub_pdf_processor(
                 "ACORD 25 certificate of liability insurance "
@@ -343,14 +312,15 @@ class TestUserDocumentTypePin:
         )
         assert decision.classification["document_type"] == "declarations_page"
         assert decision.classification["policy_type"] == "commercial_auto"
-        assert "document_type_disagreement:certificate_of_insurance" in decision.classification["signals"]
+        assert (
+            "document_type_disagreement:certificate_of_insurance"
+            in decision.classification["signals"]
+        )
         assert decision.extraction_goal == "full_policy"
         assert decision.extractable is True
         assert decision.skip_reason == "user_pinned"
 
-    def test_document_type_pin_without_policy_pin_uses_policy_hint(
-        self, stub_pdf_processor
-    ):
+    def test_document_type_pin_without_policy_pin_uses_policy_hint(self, stub_pdf_processor):
         decision = resolve_routing(
             processor=stub_pdf_processor("commercial auto cargo schedule"),
             user_policy_type=None,
@@ -364,9 +334,7 @@ class TestUserDocumentTypePin:
 
     def test_unpinned_quote_hint_still_blocks_extraction(self, stub_pdf_processor):
         decision = resolve_routing(
-            processor=stub_pdf_processor(
-                "APPLICATION commercial auto this is a quote quotation"
-            ),
+            processor=stub_pdf_processor("APPLICATION commercial auto this is a quote quotation"),
             user_policy_type="commercial_auto",
             classify_fn=lambda: pytest.fail("quote routing must not call classifier"),
         )

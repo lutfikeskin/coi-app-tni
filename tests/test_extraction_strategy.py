@@ -262,12 +262,9 @@ def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
 def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db_session):
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor_mock()
     transport = MagicMock()
-    transport.get_reusable_cache.return_value = None
     transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
-    transport.create_cache.return_value = None
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
