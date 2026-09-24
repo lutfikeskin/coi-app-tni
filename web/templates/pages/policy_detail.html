@@ -31,6 +31,9 @@
       </div>
       <div class="policy-hero-actions">
         <a class="secondary-button policy-hero-action" href="{{ detail.history_href }}">View history</a>
+        {% if detail.bitrix and detail.bitrix.deal_href %}
+        <a class="secondary-button policy-hero-action" href="{{ detail.bitrix.deal_href }}" target="_blank" rel="noopener">Go to Deal on Bitrix<span class="visually-hidden"> (opens in a new tab)</span></a>
+        {% endif %}
         <a class="primary-button policy-hero-action" href="/coi/create?policy_id={{ detail.policy.id }}">Create COI</a>
       </div>
     </div>
@@ -52,6 +55,7 @@
       "fragments/policy_coverages_read.html" %}{% endif %}
     </main>
     <aside class="policy-side">
+      {% if detail.bitrix %}{% with bitrix=detail.bitrix %}{% include "fragments/policy_bitrix_card.html" %}{% endwith %}{% endif %}
       {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include
       "fragments/policy_vehicles_read.html" %}{% endif %}
       {% if driver_edit_mode %}{% include "fragments/policy_drivers_editor.html" %}{% else %}{% include

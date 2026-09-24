@@ -44,6 +44,8 @@ def test_bitrix_sync_service_records_successful_run(mock_db_session, monkeypatch
     client.sold_stage_ids.return_value = ["WON"]
     client.enum_options.return_value = {}
     client.stage_options.return_value = {}
+    client.contact_emails.return_value = {}
+    client.user_names.return_value = {}
     client.fetch_premium_deals.return_value = [
         {
             "id": "55",

@@ -2,24 +2,65 @@
 
 from __future__ import annotations
 
+import re
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-import re
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
-
 
 DEAL_ENTITY_TYPE_ID = 2
 NEW_POLICY_NUMBER_FIELD = "ufCrm_1666791591446"
 PREMIUM_PRICE_FIELD = "ufCrm_1676991837071"
 NEW_EXPIRATION_DATE_FIELD = "ufCrm_1666791619566"
 NEW_INSURANCE_COMPANY_FIELD = "ufCrm_1670578847414"
+# Bitrix's standard "Responsible" field, labeled "Sales manager" on the deal card.
+SALES_MANAGER_FIELD = "assignedById"
+RESPONSIBLE_AGENT_FIELD = "ufCrm_1671636465"
+CONTACT_LOOKUP_CHUNK = 50
+# Bitrix24 REST allows about 2 requests per second per portal and answers
+# QUERY_LIMIT_EXCEEDED (HTTP 503) when the bucket is full. Stay under it and
+# back off on throttling or transient gateway/network failures.
+MIN_REQUEST_INTERVAL_SECONDS = 0.5
+RETRY_DELAYS_SECONDS = (2.0, 5.0, 10.0)
+RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+RETRYABLE_ERROR_CODES = frozenset({"QUERY_LIMIT_EXCEEDED", "INTERNAL_SERVER_ERROR"})
 SOLD_STAGE_NAME_RE = re.compile(r"\b(sold|sold\s+aor)\b", re.IGNORECASE)
+
+
+def portal_base_url(webhook_url: str) -> str:
+    """Return the portal origin of a webhook URL; never the path, which holds the token."""
+    parsed = urlparse((webhook_url or "").strip())
+    if parsed.scheme != "https" or not parsed.netloc:
+        return ""
+    return f"https://{parsed.netloc}"
+
+
+def deal_url(portal_url: str, deal_id: str | None) -> str:
+    deal = str(deal_id or "").strip()
+    if not portal_url or not deal.isdigit():
+        return ""
+    return f"{portal_url}/crm/deal/details/{deal}/"
+
+
+def _unique_ids(values: Iterable[Any]) -> list[str]:
+    seen: dict[str, None] = {}
+    for value in values:
+        text = str(value or "").strip()
+        if text.isdigit() and text != "0":
+            seen.setdefault(text, None)
+    return list(seen)
 
 
 class BitrixApiError(RuntimeError):
     """Raised when Bitrix returns an HTTP or REST-level error."""
+
+
+class _RetryableBitrixError(BitrixApiError):
+    """Throttling or a transient failure; the same call may succeed later."""
 
 
 @dataclass(frozen=True)
@@ -59,6 +100,10 @@ class BitrixClient:
         *,
         http_session: requests.Session | None = None,
         timeout: int = 30,
+        min_interval: float = MIN_REQUEST_INTERVAL_SECONDS,
+        retry_delays: tuple[float, ...] = RETRY_DELAYS_SECONDS,
+        sleep=time.sleep,
+        clock=time.monotonic,
     ) -> None:
         clean_url = (webhook_url or "").strip().rstrip("/")
         if not clean_url:
@@ -68,17 +113,57 @@ class BitrixClient:
         self.webhook_url = clean_url
         self.http = http_session or requests.Session()
         self.timeout = timeout
+        self.min_interval = min_interval
+        self.retry_delays = tuple(retry_delays)
+        self._sleep = sleep
+        self._clock = clock
+        self._last_request_at: float | None = None
 
     def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        for delay in (*self.retry_delays, None):
+            try:
+                return self._call_once(method, payload)
+            except _RetryableBitrixError as exc:
+                if delay is None:
+                    raise BitrixApiError(str(exc)) from None
+                self._sleep(delay)
+        raise AssertionError("unreachable")
+
+    def _throttle(self) -> None:
+        if self._last_request_at is not None:
+            wait = self.min_interval - (self._clock() - self._last_request_at)
+            if wait > 0:
+                self._sleep(wait)
+        self._last_request_at = self._clock()
+
+    def _call_once(self, method: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+        # The request URL carries the webhook token; never put it in a message.
         url = f"{self.webhook_url}/{method}.json"
+        self._throttle()
         try:
             response = self.http.post(url, json=payload or {}, timeout=self.timeout)
-            response.raise_for_status()
-            data = response.json()
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            raise _RetryableBitrixError(
+                f"Bitrix {method} request failed: {type(exc).__name__}"
+            ) from None
         except requests.RequestException as exc:
-            raise BitrixApiError(f"Bitrix request failed: {exc}") from exc
-        except ValueError as exc:
-            raise BitrixApiError("Bitrix returned a non-JSON response.") from exc
+            raise BitrixApiError(f"Bitrix {method} request failed: {type(exc).__name__}") from None
+        status = getattr(response, "status_code", None)
+        try:
+            data: Any = response.json()
+        except ValueError:
+            data = None
+        error_code = str(data.get("error") or "") if isinstance(data, dict) else ""
+        if status in RETRYABLE_HTTP_STATUSES or error_code in RETRYABLE_ERROR_CODES:
+            detail = error_code or f"HTTP {status}"
+            raise _RetryableBitrixError(f"Bitrix {method} request failed: {detail}")
+        try:
+            response.raise_for_status()
+        except requests.RequestException:
+            detail = error_code or f"HTTP {status}"
+            raise BitrixApiError(f"Bitrix {method} request failed: {detail}") from None
+        if not isinstance(data, dict):
+            raise BitrixApiError("Bitrix returned a non-JSON response.")
         if data.get("error"):
             message = data.get("error_description") or data.get("error") or "Unknown Bitrix error"
             raise BitrixApiError(str(message))
@@ -88,7 +173,9 @@ class BitrixClient:
         return self.call("profile").get("result") or {}
 
     def deal_fields(self) -> dict[str, Any]:
-        result = self.call("crm.item.fields", {"entityTypeId": DEAL_ENTITY_TYPE_ID}).get("result") or {}
+        result = (
+            self.call("crm.item.fields", {"entityTypeId": DEAL_ENTITY_TYPE_ID}).get("result") or {}
+        )
         return result.get("fields") or {}
 
     def enum_options(self, field_name: str) -> dict[str, str]:
@@ -164,6 +251,10 @@ class BitrixClient:
             PREMIUM_PRICE_FIELD,
             NEW_EXPIRATION_DATE_FIELD,
             NEW_INSURANCE_COMPANY_FIELD,
+            "contactId",
+            "contactIds",
+            SALES_MANAGER_FIELD,
+            RESPONSIBLE_AGENT_FIELD,
         ]
         filter_: dict[str, Any] = {
             f"!{NEW_POLICY_NUMBER_FIELD}": "",
@@ -179,3 +270,39 @@ class BitrixClient:
                 max_records=max_records,
             )
         )
+
+    def contact_emails(self, contact_ids: Iterable[Any]) -> dict[str, str]:
+        """Map contact ID to its first email address."""
+        ids = _unique_ids(contact_ids)
+        emails: dict[str, str] = {}
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            data = self.call(
+                "crm.contact.list",
+                {"filter": {"@ID": chunk}, "select": ["ID", "EMAIL"]},
+            )
+            for row in data.get("result") or []:
+                for entry in row.get("EMAIL") or []:
+                    value = str((entry or {}).get("VALUE") or "").strip()
+                    if value:
+                        emails[str(row.get("ID"))] = value
+                        break
+        return emails
+
+    def user_names(self, user_ids: Iterable[Any]) -> dict[str, str]:
+        """Map Bitrix user ID to display name. Needs the user_basic webhook scope."""
+        names: dict[str, str] = {}
+        for user_id in _unique_ids(user_ids):
+            data = self.call("user.get", {"ID": user_id})
+            for row in data.get("result") or []:
+                name = " ".join(
+                    part
+                    for part in (
+                        str(row.get("NAME") or "").strip(),
+                        str(row.get("LAST_NAME") or "").strip(),
+                    )
+                    if part
+                )
+                if name:
+                    names[str(row.get("ID"))] = name
+        return names

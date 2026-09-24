@@ -17,8 +17,8 @@ from integrations.bitrix.client import BitrixClient
 from integrations.bitrix.premium_import import (
     BitrixPremiumImportService,
     records_from_client,
+    resolve_deal_people,
 )
-
 
 BITRIX_PREMIUM_INTEGRATION = "bitrix_premium"
 RUNNING = "running"
@@ -169,7 +169,7 @@ class BitrixSyncService:
         *,
         max_records: int | None = 2000,
         stage_ids: list[str] | None = None,
-        require_premium: bool = True,
+        require_premium: bool = False,
         skip_if_running: bool = True,
     ) -> BitrixSyncResult:
         """Fetch Bitrix deals, match by policy number, and apply auto-matched premiums."""
@@ -212,6 +212,7 @@ class BitrixSyncService:
                 require_premium=require_premium,
             )
             matches = self.import_service.preview(records)
+            matches, people = resolve_deal_people(client, matches)
             apply_result = self.import_service.apply_auto_matches(matches, sync_run_id=run.id)
 
             run.fetched = len(records)
@@ -227,6 +228,9 @@ class BitrixSyncService:
             run.metadata_json = {
                 **(run.metadata_json or {}),
                 "protected_mismatch": apply_result.protected_mismatch_count,
+                "people_resolved": people.resolved,
+                "contact_lookup_failed": people.contact_lookup_failed,
+                "user_lookup_failed": people.user_lookup_failed,
             }
             messages.extend(apply_result.messages)
             self.session.commit()

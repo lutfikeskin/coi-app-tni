@@ -10,7 +10,6 @@ from typing import Any
 
 from integrations.bitrix.premium_import import BitrixPremiumMatch, BitrixPremiumRecord
 
-
 PREVIEW_TTL = timedelta(minutes=30)
 
 
@@ -31,6 +30,7 @@ def serialize_match(match: BitrixPremiumMatch) -> dict[str, Any]:
         "local_policy_number": match.local_policy_number,
         "local_premium": match.local_premium,
         "premium_changed": match.premium_changed,
+        "links_policy": match.links_policy,
         "bitrix": {
             "deal_id": record.deal_id,
             "policy_number": record.policy_number,
@@ -43,6 +43,12 @@ def serialize_match(match: BitrixPremiumMatch) -> dict[str, Any]:
             "carrier_name": record.carrier_name,
             "stage_id": record.stage_id,
             "stage_name": record.stage_name,
+            "contact_id": record.contact_id,
+            "sales_manager_id": record.sales_manager_id,
+            "responsible_agent_id": record.responsible_agent_id,
+            "contact_email": record.contact_email,
+            "sales_manager_name": record.sales_manager_name,
+            "responsible_agent_name": record.responsible_agent_name,
         },
     }
 
@@ -64,11 +70,18 @@ def deserialize_match(payload: dict[str, Any]) -> BitrixPremiumMatch:
             carrier_name=bitrix.get("carrier_name"),
             stage_id=bitrix.get("stage_id"),
             stage_name=bitrix.get("stage_name"),
+            contact_id=bitrix.get("contact_id"),
+            sales_manager_id=bitrix.get("sales_manager_id"),
+            responsible_agent_id=bitrix.get("responsible_agent_id"),
+            contact_email=bitrix.get("contact_email"),
+            sales_manager_name=bitrix.get("sales_manager_name"),
+            responsible_agent_name=bitrix.get("responsible_agent_name"),
         ),
         policy_id=payload.get("policy_id"),
         local_policy_number=payload.get("local_policy_number"),
         local_premium=payload.get("local_premium"),
         premium_changed=bool(payload.get("premium_changed")),
+        links_policy=bool(payload.get("links_policy")),
     )
 
 

@@ -8,6 +8,15 @@ from urllib.parse import urlencode
 
 from core.application.dto.common import PageResult
 from core.application.dto.customers import CustomerDetail, CustomerSearchQuery, CustomerSummary
+from core.application.dto.policies import (
+    AssignmentCandidate,
+    AssignmentGroup,
+    CustomerAssignmentContext,
+    PolicyDetail,
+    PolicyHistoryEntry,
+    PolicySearchQuery,
+    PolicySummary,
+)
 from core.application.dto.reports import (
     AdditionalInterestsReportEstimate,
     CustomerDirectoryReportEstimate,
@@ -21,18 +30,9 @@ from core.application.policy_collection_edits import (
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label
-
-from core.application.dto.policies import (
-    AssignmentCandidate,
-    AssignmentGroup,
-    CustomerAssignmentContext,
-    PolicyDetail,
-    PolicyHistoryEntry,
-    PolicySearchQuery,
-    PolicySummary,
-)
-from core.insured_entity import is_organization_name
 from core.display_format import coverage_display_order
+from core.insured_entity import is_organization_name
+from integrations.bitrix.client import deal_url
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
     hide_in_minimal,
@@ -44,7 +44,6 @@ from web.presenters.history_display import (
     history_values_equal,
 )
 
-
 POLICY_COLUMN_KEYS = (
     "policy",
     "insured",
@@ -55,6 +54,10 @@ POLICY_COLUMN_KEYS = (
     "updated",
     "interest_name",
     "interest_type",
+    "customer_email",
+    "sales_manager",
+    "responsible_agent",
+    "bitrix_deal",
 )
 DEFAULT_POLICY_COLUMNS = (
     "policy",
@@ -74,6 +77,10 @@ _POLICY_COLUMN_LABELS = {
     "updated": "Updated",
     "interest_name": "Additional Interest",
     "interest_type": "Interest Type",
+    "customer_email": "Customer Email",
+    "sales_manager": "Sales Manager",
+    "responsible_agent": "Responsible Agent",
+    "bitrix_deal": "Bitrix Deal",
 }
 _POLICY_COLUMN_SORTS = {
     "policy": "policy_number_asc",
@@ -98,6 +105,10 @@ class PolicyRowView:
     updated_label: str
     matched_interest_names: str = ""
     matched_interest_types: str = ""
+    customer_email: str = ""
+    sales_manager: str = ""
+    responsible_agent: str = ""
+    bitrix_deal_href: str = ""
 
 
 @dataclass(frozen=True)
@@ -167,6 +178,15 @@ class CustomerAssignmentView:
 
 
 @dataclass(frozen=True)
+class PolicyBitrixView:
+    deal_href: str
+    contact_email: str
+    sales_manager: str
+    responsible_agent: str
+    synced_label: str
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -178,6 +198,7 @@ class PolicyDetailView:
     policy_type_label: str = ""
     notice: str | None = None
     notice_tone: str = "success"
+    bitrix: PolicyBitrixView | None = None
 
 
 @dataclass(frozen=True)
@@ -502,8 +523,10 @@ def _query_href(
         "page": page,
         "cols": cols_param,
     }
-    return base_path + "?" + urlencode(
-        {key: value for key, value in params.items() if value not in {"", 1}}
+    return (
+        base_path
+        + "?"
+        + urlencode({key: value for key, value in params.items() if value not in {"", 1}})
     )
 
 
@@ -517,6 +540,7 @@ def present_policy_results(
     empty_message: str | None = None,
     cols: list[str] | str | None = None,
     table_controls_enabled: bool = False,
+    bitrix_portal_url: str = "",
 ) -> PolicyResultsView:
     detail_root = detail_base_path or "/database/policies"
     rows = tuple(
@@ -533,6 +557,10 @@ def present_policy_results(
             updated_label=_datetime_label(item.updated_at),
             matched_interest_names=item.matched_interest_names,
             matched_interest_types=item.matched_interest_types,
+            customer_email=item.customer_email,
+            sales_manager=item.sales_manager,
+            responsible_agent=item.responsible_agent,
+            bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
         )
         for item in result.items
     )
@@ -540,12 +568,13 @@ def present_policy_results(
     end_item = start_item + len(rows) - 1 if rows else 0
     if result.total_items == 0 and query.query:
         empty_title = "No policies match this search"
-        empty_message = (
-            "Try a policy number, insured name, VIN, or Additional Interest."
-        )
+        empty_message = "Try a policy number, insured name, VIN, or Additional Interest."
     elif result.total_items == 0:
         empty_title = empty_title or "No policy records yet"
-        empty_message = empty_message or "Policies will appear here after they are added through the production workflow."
+        empty_message = (
+            empty_message
+            or "Policies will appear here after they are added through the production workflow."
+        )
     else:
         empty_title = empty_message = None
 
@@ -562,9 +591,7 @@ def present_policy_results(
         visible_columns = list(explicit_columns)
         cols_param = ",".join(visible_columns)
 
-    show_interest_columns = (
-        "interest_name" in visible_columns or "interest_type" in visible_columns
-    )
+    show_interest_columns = "interest_name" in visible_columns or "interest_type" in visible_columns
     column_options = tuple(
         PolicyColumnOptionView(
             key=key,
@@ -584,11 +611,7 @@ def present_policy_results(
                 else None
             ),
             aria_sort=(
-                (
-                    "descending"
-                    if query.sort.endswith("_desc")
-                    else "ascending"
-                )
+                ("descending" if query.sort.endswith("_desc") else "ascending")
                 if _POLICY_COLUMN_SORTS.get(key) == query.sort
                 else "none"
                 if key in _POLICY_COLUMN_SORTS and table_controls_enabled
@@ -608,16 +631,12 @@ def present_policy_results(
         start_item=start_item,
         end_item=end_item,
         previous_href=(
-            _query_href(
-                query, page=result.page - 1, base_path=base_path, cols_param=cols_param
-            )
+            _query_href(query, page=result.page - 1, base_path=base_path, cols_param=cols_param)
             if result.has_previous
             else None
         ),
         next_href=(
-            _query_href(
-                query, page=result.page + 1, base_path=base_path, cols_param=cols_param
-            )
+            _query_href(query, page=result.page + 1, base_path=base_path, cols_param=cols_param)
             if result.has_next
             else None
         ),
@@ -680,9 +699,8 @@ def present_customer_assignment(
         customer_query=customer_query,
         account_query=account_query,
         selected_customer_id=selected_customer_id,
-        selected_account_id=selected_account_id or (
-            str(context.account_id) if context.account_id is not None else ""
-        ),
+        selected_account_id=selected_account_id
+        or (str(context.account_id) if context.account_id is not None else ""),
         create_first_name=create_first_name,
         create_last_name=create_last_name,
         create_separate_account=create_separate_account,
@@ -811,7 +829,9 @@ def present_customer_results(
         total_items=result.total_items,
         start_item=start_item,
         end_item=end_item,
-        previous_href=_customer_query_href(query, page=result.page - 1) if result.has_previous else None,
+        previous_href=_customer_query_href(query, page=result.page - 1)
+        if result.has_previous
+        else None,
         next_href=_customer_query_href(query, page=result.page + 1) if result.has_next else None,
         empty_title=empty_title,
         empty_message=empty_message,
@@ -868,24 +888,36 @@ def present_customer_detail(
     )
     account_detail = "No account linked"
     if customer.account_name:
-        account_detail = " · ".join(
-            value
-            for value in (
-                customer.account_type.replace("_", " ").title() if customer.account_type else None,
-                customer.account_status.replace("_", " ").title() if customer.account_status else None,
+        account_detail = (
+            " · ".join(
+                value
+                for value in (
+                    customer.account_type.replace("_", " ").title()
+                    if customer.account_type
+                    else None,
+                    customer.account_status.replace("_", " ").title()
+                    if customer.account_status
+                    else None,
+                )
+                if value
             )
-            if value
-        ) or "Account linked"
+            or "Account linked"
+        )
     party_detail = "No party linked"
     if customer.party_name:
-        party_detail = " · ".join(
-            value
-            for value in (
-                customer.party_type.replace("_", " ").title() if customer.party_type else None,
-                customer.party_status.replace("_", " ").title() if customer.party_status else None,
+        party_detail = (
+            " · ".join(
+                value
+                for value in (
+                    customer.party_type.replace("_", " ").title() if customer.party_type else None,
+                    customer.party_status.replace("_", " ").title()
+                    if customer.party_status
+                    else None,
+                )
+                if value
             )
-            if value
-        ) or "Party linked"
+            or "Party linked"
+        )
     is_organization = (customer.party_type or "").lower() == "organization" or is_organization_name(
         customer.full_name
     )
@@ -895,7 +927,9 @@ def present_customer_detail(
         full_name=customer.full_name,
         email=customer.primary_email or "Not recorded",
         phone=customer.primary_phone or "Not recorded",
-        created_label=_datetime_label(customer.created_at) if customer.created_at else "Not recorded",
+        created_label=_datetime_label(customer.created_at)
+        if customer.created_at
+        else "Not recorded",
         needs_real_name_entry=customer.needs_real_name_entry,
         version=int(customer.version or 1),
         show_personal_name_repair=bool(customer.needs_real_name_entry) and not is_organization,
@@ -936,7 +970,9 @@ def present_database_report_estimate(
                 "Choose CSV or Excel to generate the report now."
             )
         else:
-            message = f"No policies expire within {estimate.days} days. Empty downloads remain available."
+            message = (
+                f"No policies expire within {estimate.days} days. Empty downloads remain available."
+            )
         csv_href = f"/database/reports/expiring-policies/csv?days={estimate.days}"
         xlsx_href = f"/database/reports/expiring-policies/xlsx?days={estimate.days}"
     else:
@@ -1124,6 +1160,7 @@ def present_policy_detail(
     back_href: str = "/database/policies",
     notice: str | None = None,
     notice_tone: str = "success",
+    bitrix_portal_url: str = "",
 ) -> PolicyDetailView:
     if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
         back_label = "← Back to review"
@@ -1146,6 +1183,19 @@ def present_policy_detail(
         policy_type_label=format_policy_type_label(policy.policy_type),
         notice=notice,
         notice_tone=notice_tone,
+        bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
+    )
+
+
+def _present_policy_bitrix(policy: PolicyDetail, portal_url: str) -> PolicyBitrixView | None:
+    if not policy.bitrix_deal_id:
+        return None
+    return PolicyBitrixView(
+        deal_href=deal_url(portal_url, policy.bitrix_deal_id),
+        contact_email=policy.bitrix_contact_email or "",
+        sales_manager=policy.bitrix_sales_manager_name or "",
+        responsible_agent=policy.bitrix_responsible_agent_name or "",
+        synced_label=_datetime_label(policy.bitrix_synced_at) if policy.bitrix_synced_at else "",
     )
 
 
@@ -1193,10 +1243,7 @@ def present_policy_history(
         compact = item.display_kind == "bitrix_premium_sync"
         rendered_changes: list[PolicyHistoryChangeView] = []
         for change in item.changes:
-            if (
-                item.event_type == "COI_INTEREST_ADDED"
-                and change.field != "additional_interests"
-            ):
+            if item.event_type == "COI_INTEREST_ADDED" and change.field != "additional_interests":
                 continue
             if history_values_equal(change.field, change.old_value, change.new_value):
                 continue
@@ -1207,10 +1254,7 @@ def present_policy_history(
             else:
                 old_minimal = history_minimal_value(change.field, change.old_value)
                 new_minimal = history_minimal_value(change.field, change.new_value)
-            if (
-                not hide_in_minimal(change.field)
-                and old_minimal == new_minimal
-            ):
+            if not hide_in_minimal(change.field) and old_minimal == new_minimal:
                 continue
             rendered_changes.append(
                 PolicyHistoryChangeView(
@@ -1229,7 +1273,12 @@ def present_policy_history(
         if any(c.field == "coverages" for c in item.changes):
             scalar_labels = {
                 history_field_label(f)
-                for f in ("comp_deductible", "coll_deductible", "cargo_deductible", "reefer_deductible")
+                for f in (
+                    "comp_deductible",
+                    "coll_deductible",
+                    "cargo_deductible",
+                    "reefer_deductible",
+                )
             }
             rendered_changes = [rc for rc in rendered_changes if rc.field not in scalar_labels]
         changes = tuple(rendered_changes)
@@ -1254,14 +1303,9 @@ def present_policy_history(
                 changes=changes,
                 selected=bool(selected_entry_key) and entry_key == selected_entry_key,
                 compact=compact,
-                summary=(
-                    "Premium data synchronized successfully."
-                    if compact
-                    else ""
-                ),
+                summary=("Premium data synchronized successfully." if compact else ""),
                 details_label=(
-                    f"View {len(changes)} premium field change"
-                    f"{'s' if len(changes) != 1 else ''}"
+                    f"View {len(changes)} premium field change{'s' if len(changes) != 1 else ''}"
                     if compact
                     else ""
                 ),
@@ -1382,7 +1426,9 @@ def present_coverage_editor(
         version=policy.version,
         rows=tuple(
             CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
-            for index, row in sorted(enumerate(rows), key=lambda item: coverage_display_order(item[1]))
+            for index, row in sorted(
+                enumerate(rows), key=lambda item: coverage_display_order(item[1])
+            )
         ),
         code_options=coverage_code_options(),
         vehicle_options=eligible_vehicle_options(policy.vehicles),
@@ -1427,7 +1473,9 @@ def present_policy_delete_link(policy_id: int) -> PolicyDeleteLinkView:
     return PolicyDeleteLinkView(policy_id=policy_id)
 
 
-def present_policy_delete(impact, *, message: str | None = None, confirmation: str = "") -> PolicyDeleteView:
+def present_policy_delete(
+    impact, *, message: str | None = None, confirmation: str = ""
+) -> PolicyDeleteView:
     customer_messages = {
         "orphan_extraction_profile": "The extraction-only customer profile will also be removed if it is still orphaned.",
         "has_policies": "The customer will remain because it has other policies.",
@@ -1440,17 +1488,23 @@ def present_policy_delete(impact, *, message: str | None = None, confirmation: s
         version=impact.version,
         policy_number=impact.policy_number,
         impact_rows=(
-            ("Vehicles", impact.vehicles), ("Drivers", impact.drivers),
-            ("Coverages", impact.coverages), ("Additional interests", impact.additional_interests),
-            ("History entries", impact.history_entries), ("Endorsements", impact.endorsements),
-            ("Policy relationships", impact.relationships), ("Premium snapshots", impact.premium_snapshots),
+            ("Vehicles", impact.vehicles),
+            ("Drivers", impact.drivers),
+            ("Coverages", impact.coverages),
+            ("Additional interests", impact.additional_interests),
+            ("History entries", impact.history_entries),
+            ("Endorsements", impact.endorsements),
+            ("Policy relationships", impact.relationships),
+            ("Premium snapshots", impact.premium_snapshots),
         ),
         retained_rows=(
             ("Documents", impact.documents),
             ("Extraction runs", impact.extraction_runs),
             ("COI email operations", impact.coi_email_operations),
         ),
-        customer_message=customer_messages.get(impact.customer_cleanup_reason, "Customer cleanup will be recalculated during deletion."),
+        customer_message=customer_messages.get(
+            impact.customer_cleanup_reason, "Customer cleanup will be recalculated during deletion."
+        ),
         blocked=impact.inbound_replacements > 0,
         message=message,
         confirmation=confirmation,

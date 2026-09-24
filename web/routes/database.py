@@ -29,6 +29,7 @@ from core.application.policy_collection_edits import (
     parse_vehicle_rows,
 )
 from core.database import Policy as PolicyModel
+from core.platform.bitrix_config import bitrix_portal_url
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.presenters.database import (
     present_assignment_groups,
@@ -485,7 +486,7 @@ def needs_customer_assignment_group_detail(
             account_q, tenant_id=int(tenant_id), limit=10
         )
     group_view = present_assignment_groups((target,))[0]
-    from web.presenters.database import AssignmentCandidateView  # noqa: local reuse
+    from web.presenters.database import AssignmentCandidateView
 
     shell = build_shell_context(request, context)
     shell.update(
@@ -665,6 +666,7 @@ def policy_list(
         search,
         cols=cols or None,
         table_controls_enabled=True,
+        bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
     )
     results_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     list_notice = None
@@ -772,6 +774,7 @@ def policy_detail(
                 detail,
                 back_href=back_href,
                 notice="Policy details updated." if saved else None,
+                bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
             ),
             "delete_view": present_policy_delete_link(policy_id),
         }

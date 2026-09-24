@@ -72,6 +72,14 @@
           <td data-label="Additional Interest">{{ row.matched_interest_names or "—" }}</td>
           {% elif column.key == "interest_type" %}
           <td data-label="Interest Type">{{ row.matched_interest_types or "—" }}</td>
+          {% elif column.key == "customer_email" %}
+          <td data-label="Customer Email">{{ row.customer_email or "—" }}</td>
+          {% elif column.key == "sales_manager" %}
+          <td data-label="Sales Manager">{{ row.sales_manager or "—" }}</td>
+          {% elif column.key == "responsible_agent" %}
+          <td data-label="Responsible Agent">{{ row.responsible_agent or "—" }}</td>
+          {% elif column.key == "bitrix_deal" %}
+          <td data-label="Bitrix Deal">{% if row.bitrix_deal_href %}<a href="{{ row.bitrix_deal_href }}" target="_blank" rel="noopener">View deal<span class="visually-hidden"> for {{ row.policy_number }} (opens in a new tab)</span></a>{% else %}—{% endif %}</td>
           {% endif %}
           {% endfor %}
           <td class="policy-actions-cell"><a class="row-action policy-view-button" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">Open<span class="visually-hidden"> {{ row.policy_number }}</span></a></td>

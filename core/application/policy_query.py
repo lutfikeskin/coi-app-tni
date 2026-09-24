@@ -47,6 +47,7 @@ from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
     RELATIONSHIP_SCORE_THRESHOLD,
+    policy_contact_email,
     preview_orphan_customer_cleanup,
     score_policy_relationship,
 )
@@ -501,6 +502,9 @@ class PolicyQueryService:
                     Policy.carrier_name.ilike(pattern, escape="\\"),
                     Policy.underwriter_name.ilike(pattern, escape="\\"),
                     Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
+                    Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
+                    Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
+                    Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
                 )
             )
         status_expression = self._policy_status_expression()
@@ -517,6 +521,7 @@ class PolicyQueryService:
             )
         else:
             q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+        q = q.options(selectinload(Policy.customer))
         if search_term:
             q = q.options(selectinload(Policy.additional_interests))
         policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
@@ -540,6 +545,10 @@ class PolicyQueryService:
                     updated_at=policy.updated_at,
                     matched_interest_names=self._matched_interest_names(policy, needle),
                     matched_interest_types=self._matched_interest_types(policy, needle),
+                    customer_email=policy_contact_email(policy),
+                    sales_manager=str(policy.bitrix_sales_manager_name or ""),
+                    responsible_agent=str(policy.bitrix_responsible_agent_name or ""),
+                    bitrix_deal_id=str(policy.bitrix_deal_id or ""),
                 )
                 for policy in policies
             ),
@@ -620,6 +629,11 @@ class PolicyQueryService:
             effective_date=policy.effective_date,
             expiration_date=policy.expiration_date,
             premium=str(policy.premium) if policy.premium else None,
+            bitrix_deal_id=str(policy.bitrix_deal_id) if policy.bitrix_deal_id else None,
+            bitrix_contact_email=policy.bitrix_contact_email or None,
+            bitrix_sales_manager_name=policy.bitrix_sales_manager_name or None,
+            bitrix_responsible_agent_name=policy.bitrix_responsible_agent_name or None,
+            bitrix_synced_at=policy.premium_synced_at,
             address=address,
             coverages=tuple(
                 CoverageSummary(
