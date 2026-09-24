@@ -25,31 +25,46 @@
       {% endif %}
     </section>
 
-    <section class="ledger-preview-card" aria-label="Vehicles">
-      <header><h4>Vehicles</h4><span>{{ preview.vehicle_total }}</span></header>
-      {% if preview.vehicles %}
-      <ul class="ledger-preview-list">
-        {% for vehicle in preview.vehicles %}
-        <li><b>{{ vehicle.label }}</b>{% if vehicle.vin or vehicle.vehicle_type %}<small>{% if vehicle.vin %}<code>{{ vehicle.vin }}</code>{% endif %}{% if vehicle.vin and vehicle.vehicle_type %} · {% endif %}{{ vehicle.vehicle_type }}</small>{% endif %}</li>
-        {% endfor %}
-      </ul>
-      {% if preview.vehicle_total > preview.vehicles | length %}<p class="ledger-preview-more">+{{ preview.vehicle_total - preview.vehicles | length }} more</p>{% endif %}
-      {% else %}
-      <p class="ledger-preview-empty">No scheduled vehicles.</p>
-      {% endif %}
-    </section>
+    <div class="ledger-preview-stack">
+      <section class="ledger-preview-card" aria-label="Vehicles">
+        <header><h4>Vehicles</h4><span>{{ preview.vehicle_total }}</span></header>
+        {% if preview.vehicles %}
+        <ul class="ledger-preview-list">
+          {% for vehicle in preview.vehicles %}
+          <li><b>{{ vehicle.label }}</b>{% if vehicle.vin or vehicle.vehicle_type %}<small>{% if vehicle.vin %}<code>{{ vehicle.vin }}</code>{% endif %}{% if vehicle.vin and vehicle.vehicle_type %} · {% endif %}{{ vehicle.vehicle_type }}</small>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% if preview.vehicle_total > preview.vehicles | length %}<p class="ledger-preview-more">+{{ preview.vehicle_total - preview.vehicles | length }} more</p>{% endif %}
+        {% else %}
+        <p class="ledger-preview-empty">No scheduled vehicles.</p>
+        {% endif %}
+      </section>
 
-    <section class="ledger-preview-card" aria-label="Additional interests">
-      <header><h4>Additional interests</h4><span>{{ preview.interest_total }}</span></header>
-      {% if preview.interests %}
-      <ul class="ledger-preview-list">
-        {% for interest in preview.interests %}
-        <li><b>{{ interest.name }}</b><small>{{ interest.interest_type }}</small></li>
-        {% endfor %}
-      </ul>
-      {% if preview.interest_total > preview.interests | length %}<p class="ledger-preview-more">+{{ preview.interest_total - preview.interests | length }} more</p>{% endif %}
+      <section class="ledger-preview-card" aria-label="Additional interests">
+        <header><h4>Additional interests</h4><span>{{ preview.interest_total }}</span></header>
+        {% if preview.interests %}
+        <ul class="ledger-preview-list">
+          {% for interest in preview.interests %}
+          <li><b>{{ interest.name }}</b><small>{{ interest.interest_type }}</small></li>
+          {% endfor %}
+        </ul>
+        {% if preview.interest_total > preview.interests | length %}<p class="ledger-preview-more">+{{ preview.interest_total - preview.interests | length }} more</p>{% endif %}
+        {% else %}
+        <p class="ledger-preview-empty">No additional interests.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <section class="ledger-preview-card ledger-preview-card-bitrix" aria-label="Bitrix">
+      <header><h4>Bitrix</h4>{% if preview.bitrix and preview.bitrix.synced_label %}<span class="ledger-preview-synced">Synced {{ preview.bitrix.synced_label }}</span>{% endif %}</header>
+      {% if preview.bitrix %}
+      <dl class="ledger-preview-people">
+        <div><dt>Customer email</dt><dd>{% if preview.bitrix.contact_email %}<a href="mailto:{{ preview.bitrix.contact_email }}">{{ preview.bitrix.contact_email }}</a>{% else %}—{% endif %}</dd></div>
+        <div><dt>Sales manager</dt><dd>{{ preview.bitrix.sales_manager or "—" }}</dd></div>
+        <div><dt>Responsible agent</dt><dd>{{ preview.bitrix.responsible_agent or "—" }}</dd></div>
+      </dl>
       {% else %}
-      <p class="ledger-preview-empty">No additional interests.</p>
+      <p class="ledger-preview-empty">No Bitrix deal is linked to this policy yet.</p>
       {% endif %}
     </section>
   </div>
@@ -57,5 +72,6 @@
   <div class="ledger-preview-actions">
     <a class="primary-button" href="{{ preview.create_coi_href }}">Create COI</a>
     <a class="secondary-button" href="{{ preview.detail_href }}?back={{ back_href | urlencode }}">Open full record</a>
+    {% if preview.bitrix and preview.bitrix.deal_href %}<a class="secondary-button" href="{{ preview.bitrix.deal_href }}" target="_blank" rel="noopener">Open deal in Bitrix ↗<span class="visually-hidden"> (opens in a new tab)</span></a>{% endif %}
   </div>
 </div>

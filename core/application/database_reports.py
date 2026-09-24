@@ -623,7 +623,7 @@ class DatabaseReportService:
         )
 
     def preview_policies(self, *, search_term: str | None, limit: int) -> ReportPreview:
-        policies = self.query.search_policies(_clean_search_term(search_term), limit=limit)
+        policies = self.query.search_database_policies(_clean_search_term(search_term), limit=limit)
         rows = tuple(
             (
                 str(policy.policy_number or ""),

@@ -68,29 +68,38 @@ def test_policy_detail_hides_deal_button_without_webhook(monkeypatch, tmp_path):
     assert "Go to Deal on Bitrix" not in detail.text
 
 
-def test_database_bitrix_columns_and_search(monkeypatch, tmp_path):
+def test_database_ledger_shows_bitrix_deal_people_and_search(monkeypatch, tmp_path):
     db_path = tmp_path / "bitrix-columns.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK)
     engine = init_db(str(db_path))
     session = _seed(engine, count=3)
-    _link_deal(engine, "TNI-0002")
+    linked_id = _link_deal(engine, "TNI-0002")
+    with UnitOfWork(engine) as uow:
+        unlinked_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0003").one().id)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
-        default = client.get("/database/policies")
-        chosen = client.get(
-            "/database/policies?cols=policy,customer_email,sales_manager,responsible_agent,bitrix_deal"
+        listing = client.get("/database/policies")
+        preview = client.get(
+            f"/database/policies/{linked_id}/preview", headers={"HX-Request": "true"}
         )
-        searched = client.get("/database/policies?query=Austin&cols=policy,responsible_agent")
+        unlinked = client.get(
+            f"/database/policies/{unlinked_id}/preview", headers={"HX-Request": "true"}
+        )
+        searched = client.get("/database/policies?query=Austin")
 
-    assert 'name="cols" value="sales_manager"' in default.text
-    assert 'data-label="Sales Manager"' not in default.text
-    assert 'data-label="Customer Email">owner@fleet.com<' in chosen.text
-    assert 'data-label="Sales Manager">Ari Galli<' in chosen.text
-    assert 'data-label="Responsible Agent">Austin Aldridge<' in chosen.text
-    assert f'href="{DEAL_HREF}" target="_blank" rel="noopener"' in chosen.text
-    assert "secret-token" not in chosen.text
+    assert listing.text.count('class="ledger-bitrix-link"') == 1
+    assert f'href="{DEAL_HREF}" target="_blank" rel="noopener"' in listing.text
+    assert "secret-token" not in listing.text
+    assert 'href="mailto:owner@fleet.com"' in preview.text
+    assert "Ari Galli" in preview.text
+    assert "Austin Aldridge" in preview.text
+    assert f'href="{DEAL_HREF}" target="_blank" rel="noopener"' in preview.text
+    assert "Open deal in Bitrix" in preview.text
+    assert "secret-token" not in preview.text
+    assert "No Bitrix deal is linked to this policy yet." in unlinked.text
+    assert "Open deal in Bitrix" not in unlinked.text
     assert "TNI-0002" in searched.text
     assert "TNI-0003" not in searched.text
 
@@ -118,9 +127,10 @@ def test_search_covers_displayed_customer_email_and_reports_agree(monkeypatch, t
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
-        searched = client.get(
-            "/database/policies?query=office@fleet.com&cols=policy,customer_email"
-        )
+        searched = client.get("/database/policies?query=office@fleet.com")
+        report = client.get("/database/reports?report=search&q=Austin")
 
     assert "TNI-0003" in searched.text
-    assert 'data-label="Customer Email">office@fleet.com<' in searched.text
+    assert "TNI-0002" not in searched.text
+    assert "<b>1</b> <span>rows · 6 columns</span>" in report.text
+    assert "TNI-0002" in report.text

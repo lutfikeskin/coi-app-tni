@@ -5,7 +5,10 @@
       <input type="checkbox" name="policy_id" value="{{ row.id }}" form="policy-export-form" data-ledger-check
              aria-label="Select {{ row.policy_number }}">
     </span>
-    <a class="ledger-number" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a>
+    <span class="ledger-policy">
+      <a class="ledger-number" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a>
+      {% if row.bitrix_deal_href %}<a class="ledger-bitrix-link" href="{{ row.bitrix_deal_href }}" target="_blank" rel="noopener">Bitrix ↗<span class="visually-hidden"> deal for {{ row.policy_number }} (opens in a new tab)</span></a>{% endif %}
+    </span>
     <span class="ledger-insured"><b>{{ row.insured_name }}</b><small>{{ row.policy_type }}</small></span>
     <span class="ledger-muted">{{ row.carrier }}</span>
     <span class="ledger-expires"><b>{{ row.expires_label }}</b><span class="ledger-rel ledger-rel-{{ row.tone }}">{{ row.relative_label }}</span></span>

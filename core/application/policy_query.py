@@ -522,6 +522,14 @@ class PolicyQueryService:
     def count_database_policies(self, term: str | None = None) -> int:
         return self._database_policy_query(term).count()
 
+    def search_database_policies(self, term: str | None = None, *, limit: int) -> list[Policy]:
+        return (
+            self._database_policy_query(term)
+            .order_by(Policy.updated_at.desc(), Policy.id.desc())
+            .limit(limit)
+            .all()
+        )
+
     def _policy_segment_clause(self, segment: str):
         status_expression = self._policy_status_expression()
         if segment == "expiring":

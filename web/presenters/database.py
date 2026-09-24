@@ -612,6 +612,7 @@ class LedgerRowView:
     premium: str
     status_key: str
     bucket: str
+    bitrix_deal_href: str = ""
 
 
 @dataclass(frozen=True)
@@ -701,6 +702,7 @@ class PolicyPreviewView:
     interest_total: int
     create_coi_href: str
     detail_href: str
+    bitrix: PolicyBitrixView | None = None
 
 
 def _ledger_href(*, query: str, status: str, sort: str, grouped: bool, page: int = 1) -> str:
@@ -745,6 +747,7 @@ def present_policy_ledger(
     *,
     grouped: bool = True,
     today: date | None = None,
+    bitrix_portal_url: str = "",
 ) -> PolicyLedgerView:
     today = today or date.today()
     rows = []
@@ -768,6 +771,7 @@ def present_policy_ledger(
                 premium=item.premium or "—",
                 status_key=item.status,
                 bucket=bucket,
+                bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
             )
         )
     groups = tuple(
@@ -885,7 +889,9 @@ def _coverage_limit_label(coverage: CoverageSummary) -> str:
     return coverage.descriptor or "—"
 
 
-def present_policy_preview(policy: PolicyDetail) -> PolicyPreviewView:
+def present_policy_preview(
+    policy: PolicyDetail, *, bitrix_portal_url: str = ""
+) -> PolicyPreviewView:
     ordered = sorted(
         policy.coverages,
         key=lambda coverage: coverage_display_order(
@@ -933,6 +939,7 @@ def present_policy_preview(policy: PolicyDetail) -> PolicyPreviewView:
         interest_total=len(policy.additional_interests),
         create_coi_href=f"/coi/create?policy_id={policy.id}",
         detail_href=f"/database/policies/{policy.id}",
+        bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
     )
 
 

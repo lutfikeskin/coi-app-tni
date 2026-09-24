@@ -688,7 +688,13 @@ def policy_list(
         portfolio = request.app.state.runtime.portfolio(uow.session)
         result = portfolio.list_policy_summaries(search)
         counts = portfolio.count_policy_segments(search.query)
-    view = present_policy_ledger(result, search, counts, grouped=group != "0")
+    view = present_policy_ledger(
+        result,
+        search,
+        counts,
+        grouped=group != "0",
+        bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
+    )
     results_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     list_notice = None
     if deleted:
@@ -788,7 +794,10 @@ def policy_preview(
         request=request,
         name="fragments/policy_ledger_preview.html",
         context={
-            "preview": present_policy_preview(detail),
+            "preview": present_policy_preview(
+                detail,
+                bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
+            ),
             "back_href": _safe_policy_detail_back_href(back),
         },
         headers={"Vary": HTMX_VARY_HEADERS},
