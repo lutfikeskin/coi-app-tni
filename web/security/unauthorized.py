@@ -78,6 +78,25 @@ def sign_in_location(request: Request, *, session_ended: bool) -> str:
     return "/?" + urlencode(params)
 
 
+def reauthentication_response(request: Request, *, correlation_id: str) -> Response:
+    """Send a signed-in user through Google sign-in again, then back."""
+    location = "/auth/login?" + urlencode({"next": _return_target(request)})
+    if _is_htmx(request):
+        # The client treats 401 as an authentication redirect (web/static/js/app.js).
+        return Response(status_code=401, headers={"HX-Redirect": location})
+    if _prefers_html(request):
+        return RedirectResponse(url=location, status_code=303)
+    return JSONResponse(
+        status_code=403,
+        content={
+            "message": "Sign in again to continue.",
+            "error_code": "auth.reauthentication_required",
+            "correlation_id": correlation_id,
+            "field_errors": [],
+        },
+    )
+
+
 def unauthorized_response(request: Request, *, correlation_id: str) -> Response:
     session_ended = _session_cookie_present(request)
     location = sign_in_location(request, session_ended=session_ended)

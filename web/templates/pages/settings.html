@@ -2,14 +2,13 @@
 {% import "macros/ui.html" as ui %}
 {% block content %}
 <div class="settings-page">
-  {{ ui.page_header("settings-heading", "Administration", "Settings", "Manage access, operational controls, retention, and portable backups from one place.") }}
+  {{ ui.page_header("settings-heading", "Administration", "Settings", "Manage access, operational controls, and retention from one place.") }}
 
   <nav class="settings-section-nav" aria-label="Settings sections">
     <a href="#users">Users</a>
     <a href="#extraction">Extraction</a>
     <a href="#usage">Usage</a>
     <a href="#retention">Retention</a>
-    <a href="#backup">Backup</a>
   </nav>
 
   {% include "fragments/settings_users.html" %}
@@ -29,6 +28,5 @@
 
   {% include "fragments/settings_usage.html" %}
   {% include "fragments/settings_retention.html" %}
-  {% include "fragments/settings_backup.html" %}
 </div>
 {% endblock %}

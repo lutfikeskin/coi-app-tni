@@ -10,7 +10,7 @@ from core.application.errors import ForbiddenError
 
 class CapabilityContext(Protocol):
     @property
-    def capabilities(self) -> frozenset["Capability"]: ...
+    def capabilities(self) -> frozenset[Capability]: ...
 
 
 class UserRole(str, Enum):
@@ -21,7 +21,7 @@ class UserRole(str, Enum):
     SYSTEM = "system"
 
     @classmethod
-    def normalize(cls, value: "UserRole | str | None") -> "UserRole | None":
+    def normalize(cls, value: UserRole | str | None) -> UserRole | None:
         if value is None or isinstance(value, cls):
             return value
         normalized = value.strip().lower()
@@ -51,8 +51,6 @@ class Capability(str, Enum):
     ADMIN_SECRETS = "admin.secrets"
     ADMIN_USAGE = "admin.usage"
     ADMIN_RETENTION = "admin.retention"
-    ADMIN_BACKUP = "admin.backup"
-    ADMIN_RESTORE = "admin.restore"
 
 
 _OPERATOR_CAPABILITIES = frozenset(

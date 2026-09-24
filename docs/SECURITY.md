@@ -186,12 +186,9 @@ portable backups, or browser storage. This includes OIDC credentials, Gmail
 encryption keys and refresh tokens, Gemini keys, Bitrix webhooks, session and
 CSRF material, database, Redis, and S3 credentials.
 
-Admin backup and restore actions are capability-protected and audited. Prepared
-backup files are short-lived process-local files; downloads and imports are
-separate operations. The current Settings page exposes backup export only;
-restore/import services have no browser route. Sanitize exported CSV and XLSX cell values to prevent
-spreadsheet formula injection, and keep uploaded backup data in temporary files
-until validation and merge complete.
+The web application has no backup or restore actions; database and bucket
+backups are handled by the hosting environment. Sanitize exported CSV and XLSX
+cell values to prevent spreadsheet formula injection.
 
 ## Logging, audit, and telemetry
 
