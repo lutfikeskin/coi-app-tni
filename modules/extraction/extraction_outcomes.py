@@ -2,21 +2,20 @@
 
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.telemetry import persist_event, short_hash
 
-from .extraction_types import ExtractionContext, NON_EXTRACTABLE_MESSAGES
+from .extraction_types import NON_EXTRACTABLE_MESSAGES, ExtractionContext
 from .pdf_ops import PdfProcessor
 from .strategy import strategy_event_metadata
 
 
 @dataclass(frozen=True)
 class PipelineReturn:
-    data: Optional[dict]
-    usage: Optional[dict]
-    error: Optional[str]
+    data: dict | None
+    usage: dict | None
+    error: str | None
 
 
 def record_duration(ctx: ExtractionContext, started_at: float) -> int:
@@ -33,8 +32,8 @@ def persist_extraction_event(
     event_name: str,
     status: str,
     level: str = "info",
-    metadata: Optional[dict] = None,
-    message: Optional[str] = None,
+    metadata: dict | None = None,
+    message: str | None = None,
 ) -> int:
     duration_ms = record_duration(ctx, started_at)
     persist_event(
@@ -58,8 +57,6 @@ def persist_extraction_event(
 def cache_hit_outcome(
     session, cached_result, ctx: ExtractionContext, page_count: int, started_at: float
 ) -> PipelineReturn:
-    if isinstance(cached_result, dict):
-        cached_result.setdefault("variant_status", "known")
     ctx.usage_metadata["source"] = "cache"
     duration_ms = record_duration(ctx, started_at)
     persist_event(
@@ -73,9 +70,6 @@ def cache_hit_outcome(
             "file_hash": short_hash(ctx.file_hash, length=12),
             "page_count": page_count,
             "source": "cache",
-            "variant_status": cached_result.get("variant_status", "known")
-            if isinstance(cached_result, dict)
-            else "known",
             **strategy_event_metadata(ctx.usage_metadata),
         },
     )
@@ -91,11 +85,9 @@ def non_extractable_outcome(
     ctx: ExtractionContext,
     processor: PdfProcessor,
     started_at: float,
-    track_variant_fn: Callable[[PdfProcessor, ExtractionContext], str],
 ) -> PipelineReturn:
     doc_type = ctx.classification.get("document_type", "unknown")
     doc_meta = DOCUMENT_TYPES.get(doc_type, DOCUMENT_TYPES["unknown"])
-    ctx.variant_status = track_variant_fn(processor, ctx)
     duration_ms = record_duration(ctx, started_at)
     non_extractable_result = {
         "document_type": doc_type,
@@ -105,7 +97,6 @@ def non_extractable_outcome(
             f"{doc_meta.get('display', 'This document type')} is not extractable.",
         ),
         "classification": ctx.classification,
-        "variant_status": ctx.variant_status,
     }
     persist_event(
         session,
@@ -118,18 +109,13 @@ def non_extractable_outcome(
             "file_hash": short_hash(ctx.file_hash, length=12),
             "document_type": doc_type,
             "policy_type": ctx.policy_type,
-            "variant_status": ctx.variant_status,
             **strategy_event_metadata(ctx.usage_metadata),
         },
     )
-    return PipelineReturn(
-        data=non_extractable_result, usage=ctx.usage_metadata, error=None
-    )
+    return PipelineReturn(data=non_extractable_result, usage=ctx.usage_metadata, error=None)
 
 
-def parse_error_outcome(
-    session, ctx: ExtractionContext, started_at: float
-) -> PipelineReturn:
+def parse_error_outcome(session, ctx: ExtractionContext, started_at: float) -> PipelineReturn:
     persist_extraction_event(
         session,
         ctx,
@@ -142,14 +128,10 @@ def parse_error_outcome(
             "policy_type": ctx.policy_type,
         },
     )
-    return PipelineReturn(
-        data=None, usage=ctx.usage_metadata, error="Extraction Parse Error"
-    )
+    return PipelineReturn(data=None, usage=ctx.usage_metadata, error="Extraction Parse Error")
 
 
-def unknown_policy_outcome(
-    session, ctx: ExtractionContext, started_at: float
-) -> PipelineReturn:
+def unknown_policy_outcome(session, ctx: ExtractionContext, started_at: float) -> PipelineReturn:
     persist_extraction_event(
         session,
         ctx,
@@ -181,9 +163,7 @@ def exception_outcome(
             "policy_type": ctx.policy_type,
         },
     )
-    return PipelineReturn(
-        data=None, usage=None, error=f"Extraction Error: {str(exc)}"
-    )
+    return PipelineReturn(data=None, usage=None, error=f"Extraction Error: {exc!s}")
 
 
 def success_outcome(
@@ -206,7 +186,6 @@ def success_outcome(
             "document_type": ctx.classification.get("document_type", "unknown"),
             "policy_type": ctx.policy_type,
             "confidence": ctx.confidence,
-            "variant_status": ctx.variant_status,
             "source": "api",
             **strategy_event_metadata(ctx.usage_metadata),
         },

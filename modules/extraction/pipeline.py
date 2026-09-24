@@ -7,7 +7,6 @@ from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
 from core.telemetry import new_correlation_id, persist_event, short_hash
-from core.variant_tracker import VariantTracker
 
 from .cache_version import POLICY_TYPE_ENUM
 from .coverage_registry_minify import get_cached_registry_json
@@ -249,7 +248,6 @@ class ExtractionPipeline:
                     ctx,
                     processor,
                     started_at,
-                    self._track_variant,
                 )
                 self._finish_run(
                     ctx,
@@ -348,14 +346,11 @@ class ExtractionPipeline:
                 "success",
                 duration_ms=_elapsed_ms(post_started),
             )
-            ctx.variant_status = self._track_variant(processor, ctx)
-
             if extraction_goal == "endorsement_summary":
                 final_result = {
                     "classification": ctx.classification,
                     "endorsement": ctx.extracted_data.get("endorsement", {}),
                     "policy_data_source": "endorsement_summary",
-                    "variant_status": ctx.variant_status,
                 }
             else:
                 assembly_started = time.perf_counter()
@@ -389,7 +384,6 @@ class ExtractionPipeline:
                 final_result["policy_data_source"] = ctx.usage_metadata.get(
                     "policy_data_source", "full_policy"
                 )
-                final_result["variant_status"] = ctx.variant_status
 
             # Validation must use the profile selected by routing.  The
             # provider payload is evidence, not a new routing decision.
@@ -930,22 +924,6 @@ class ExtractionPipeline:
         ctx.usage_metadata["cost"] = (
             float(ctx.usage_metadata.get("cost") or 0.0) + response_usage["cost"]
         )
-
-    def _track_variant(self, processor: PdfProcessor, ctx: ExtractionContext) -> str:
-        try:
-            tracker = VariantTracker()
-            variant_result = tracker.check_and_record(
-                fingerprint=processor.layout_fingerprint(),
-                carrier_name=ctx.classification.get("carrier_name", "unknown"),
-                document_type=ctx.classification.get("document_type", "unknown"),
-                policy_type=ctx.classification.get("policy_type", "unknown"),
-                page_count=processor.get_page_count(),
-                file_hash=ctx.file_hash,
-            )
-            return variant_result.get("status", "known")
-        except Exception as exc:
-            logger.warning(f"VARIANT TRACKER: unable to record variant: {exc}")
-            return "known"
 
     def _should_attempt_cache(self, processor: PdfProcessor) -> bool:
         return len(processor.early_page_text().strip()) >= 1200

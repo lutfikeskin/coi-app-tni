@@ -292,7 +292,6 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
         ),
         patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
         patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.VariantTracker"),
         patch(
             "modules.extraction.pipeline.assemble_extraction_result",
             return_value={

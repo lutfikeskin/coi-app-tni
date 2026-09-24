@@ -201,7 +201,6 @@ def _run_instrumented_pipeline(
             return_value={"policy": {"policy_number": "P-1"}},
         ),
         patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.VariantTracker") as variant_cls,
         patch(
             "modules.extraction.pipeline.assemble_extraction_result",
             return_value={
@@ -221,7 +220,6 @@ def _run_instrumented_pipeline(
         patch.object(pipeline_module, "time", FakeClock(ticks)),
         patch.object(pipeline, "_should_attempt_cache", return_value=attempt_cache),
     ):
-        variant_cls.return_value.check_and_record.return_value = {"status": "known"}
         pipeline._provider = transport
         data, usage, error = pipeline.run(b"%PDF-mock-bytes", force_refresh=True)
     return data, usage, error, transport, client

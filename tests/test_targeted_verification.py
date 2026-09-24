@@ -244,7 +244,6 @@ def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=
         ),
         patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
         patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.VariantTracker"),
         patch("modules.extraction.pipeline.assemble_extraction_result", return_value=assembled),
         patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
         patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
