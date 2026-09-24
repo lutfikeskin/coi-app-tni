@@ -79,8 +79,18 @@ def sign_in_location(request: Request, *, session_ended: bool) -> str:
 
 
 def reauthentication_response(request: Request, *, correlation_id: str) -> Response:
-    """Send a signed-in user through Google sign-in again, then back."""
-    location = "/auth/login?" + urlencode({"next": _return_target(request)})
+    """Send a signed-in user through sign-in again, then back."""
+    params = {"next": _return_target(request), "reauth": "1"}
+    settings = getattr(request.app.state, "web_settings", None)
+    google_ready = bool(
+        settings
+        and settings.google_client_id
+        and settings.google_client_secret
+        and settings.google_redirect_uri
+    )
+    # Without Google (local development), show the sign-in page so the local
+    # password form can renew the session.
+    location = ("/auth/login?" if google_ready else "/?") + urlencode(params)
     if _is_htmx(request):
         # The client treats 401 as an authentication redirect (web/static/js/app.js).
         return Response(status_code=401, headers={"HX-Redirect": location})

@@ -103,7 +103,7 @@ In the Google Cloud project that owns the OAuth client:
 | `PORT` | `8080` | Listen port (used by the checked-in start script). |
 | `WEB_SESSION_ABSOLUTE_HOURS` | `8` | Maximum session lifetime (max 168). |
 | `WEB_SESSION_IDLE_MINUTES` | `60` | Idle timeout (max 1440). |
-| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through Google sign-in again. |
+| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up (see SECURITY.md). |
 | `WEB_MUTATION_RATE_LIMIT` | `60` | Write requests allowed per user per minute. Shared across web workers only when `REDIS_URL` is set. |
 | `WEB_EXTRACTION_UPLOAD_MAX_BYTES` | 25 MiB | Maximum upload size per PDF (max 100 MiB). |
 | `WEB_REPORT_SYNC_ROW_LIMIT` | `500` | Reports larger than this run as background jobs. |

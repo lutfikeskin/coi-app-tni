@@ -26,7 +26,7 @@ Each section reports current data or an error notice. User actions, usage reset,
 
 ## Data, security, and accessibility
 
-Each route enforces the corresponding admin capability and CSRF protects posts. User access changes, usage reset, and retention cleanup also require a sign-in within `WEB_RECENT_AUTH_MINUTES`; an older session is sent through Google sign-in again and returns to the page. API keys, OAuth credentials, and provider responses are not rendered in page context or logs. Use section headings, labeled confirmations, keyboard-operable buttons, announced notices, and responsive stacked sections.
+Each route enforces the corresponding admin capability and CSRF protects posts. User access changes, usage reset, and retention cleanup also require a sign-in within `WEB_RECENT_AUTH_MINUTES`; an older session is sent through sign-in again and returns to the page. When Google reports the sign-in time (`auth_time`), a re-sign-in older than the window is refused. API keys, OAuth credentials, and provider responses are not rendered in page context or logs. Use section headings, labeled confirmations, keyboard-operable buttons, announced notices, and responsive stacked sections.
 
 ## Dependencies
 

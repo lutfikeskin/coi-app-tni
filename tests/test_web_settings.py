@@ -188,10 +188,12 @@ def test_admin_actions_require_a_recent_sign_in(monkeypatch, tmp_path):
         )
 
     assert page.status_code == 200
+    # No Google client in these settings, so re-sign-in goes to the sign-in page.
     assert htmx.status_code == 401
-    assert htmx.headers["HX-Redirect"].startswith("/auth/login?next=")
+    assert htmx.headers["HX-Redirect"].startswith("/?next=")
+    assert "reauth=1" in htmx.headers["HX-Redirect"]
     assert browser.status_code == 303
-    assert browser.headers["location"].startswith("/auth/login?next=")
+    assert browser.headers["location"].startswith("/?next=")
     assert machine.status_code == 403
     assert machine.json()["error_code"] == "auth.reauthentication_required"
 
@@ -209,3 +211,83 @@ def test_admin_actions_allowed_within_recent_sign_in_window(monkeypatch, tmp_pat
 
     assert response.status_code == 200
     assert "expired audit events" in response.text
+
+
+def test_stale_admin_is_sent_to_google_sign_in_when_google_is_configured(monkeypatch, tmp_path):
+    db_path = tmp_path / "settings-recent-auth-google.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    _age_sign_in(engine, session, minutes=16)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        google_client_id="google-client-id",
+        google_client_secret="google-client-secret",
+        google_redirect_uri="http://testserver/auth/callback",
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = _post(client, session, "/admin/settings/retention/audit", {"confirm": "audit"})
+
+    assert response.status_code == 401
+    assert response.headers["HX-Redirect"].startswith("/auth/login?next=")
+    assert "reauth=1" in response.headers["HX-Redirect"]
+
+
+def test_local_admin_can_renew_a_stale_sign_in(monkeypatch, tmp_path):
+    from core.database import WebSession
+
+    db_path = tmp_path / "settings-recent-auth-local.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    init_db(str(db_path))
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        local_password="local-secret",
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        csrf = client.get("/").cookies.get("coi_login_csrf")
+        client.post(
+            "/auth/local-login",
+            data={"_csrf": csrf, "password": "local-secret", "next": "/admin/settings"},
+            follow_redirects=False,
+        )
+        engine = client.app.state.runtime.engine
+        with UnitOfWork(engine) as uow:
+            first = uow.session.query(WebSession).one()
+            first.recently_authenticated_at = first.recently_authenticated_at.replace(
+                year=first.recently_authenticated_at.year - 1
+            )
+            uow.commit()
+
+        signed_in_gate = client.get("/", follow_redirects=False)
+        reauth_gate = client.get("/?next=/admin/settings&reauth=1")
+        renewed = client.post(
+            "/auth/local-login",
+            data={
+                "_csrf": client.cookies.get("coi_login_csrf"),
+                "password": "local-secret",
+                "next": "/admin/settings",
+            },
+            follow_redirects=False,
+        )
+        with UnitOfWork(engine) as uow:
+            newest = uow.session.query(WebSession).order_by(WebSession.id.desc()).first()
+            csrf_token = newest.csrf_token
+        response = client.post(
+            "/admin/settings/retention/audit",
+            data={"_csrf": csrf_token, "confirm": "audit"},
+            headers={"X-CSRF-Token": csrf_token, "HX-Request": "true"},
+        )
+
+    assert signed_in_gate.status_code == 303
+    assert reauth_gate.status_code == 200
+    assert "Confirm it" in reauth_gate.text
+    assert 'action="/auth/local-login"' in reauth_gate.text
+    assert renewed.status_code == 303
+    assert response.status_code == 200

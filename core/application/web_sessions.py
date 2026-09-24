@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session, joinedload
 
 from core.application.authorization import UserRole, capabilities_for_role
-from core.database import AppUser, WebSession
+from core.database import WebSession
 
 
 @dataclass(frozen=True)
@@ -59,8 +59,12 @@ class WebSessionService:
         *,
         now: datetime | None = None,
         rotated_from_id: int | None = None,
+        authenticated_at: datetime | None = None,
     ) -> CreatedWebSession:
         timestamp = now or datetime.utcnow()
+        # When the identity provider reports when the person actually signed
+        # in, recent-auth checks use that time instead of session creation.
+        recent_auth = min(authenticated_at, timestamp) if authenticated_at else timestamp
         raw_token = secrets.token_urlsafe(32)
         csrf_token = secrets.token_urlsafe(32)
         row = WebSession(
@@ -71,7 +75,7 @@ class WebSessionService:
             last_seen_at=timestamp,
             idle_expires_at=timestamp + timedelta(minutes=self.idle_minutes),
             absolute_expires_at=timestamp + timedelta(hours=self.absolute_hours),
-            recently_authenticated_at=timestamp,
+            recently_authenticated_at=recent_auth,
             rotated_from_id=rotated_from_id,
         )
         self.session.add(row)
