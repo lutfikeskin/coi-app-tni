@@ -1,0 +1,4 @@
+<span id="customer-ledger-state" hidden {% if ledger_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% if customers.filter != "active" %}<input type="hidden" name="filter" value="{{ customers.filter }}">{% endif %}
+  <input type="hidden" name="sort" value="{{ customers.sort }}">
+</span>

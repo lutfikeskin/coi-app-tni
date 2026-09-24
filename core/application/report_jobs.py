@@ -11,7 +11,12 @@ from uuid import uuid4
 
 from core.application.artifact_storage import ArtifactStore
 from core.application.database_reports import DatabaseReportService
-from core.application.dto.operations import CreatedJob, JobStatus, ReportJobDetail
+from core.application.dto.operations import (
+    CreatedJob,
+    JobStatus,
+    RecentReportJob,
+    ReportJobDetail,
+)
 from core.application.dto.reports import (
     CustomerDirectoryReportRequest,
     ExpiringPoliciesReportRequest,
@@ -164,6 +169,29 @@ class ReportJobService:
                 else None
             ),
         )
+
+    def recent_jobs(self, *, limit: int = 5) -> tuple[RecentReportJob, ...]:
+        """Return the current actor's newest report jobs for the Reports page."""
+        recent = []
+        for job in self.operations.list_for_actor(
+            job_types=SUPPORTED_REPORT_JOB_TYPES,
+            limit=limit,
+        ):
+            artifact = self.operations.artifact_for_job(job)
+            recent.append(
+                RecentReportJob(
+                    detail=ReportJobDetail(
+                        snapshot=self.operations.snapshot(job),
+                        artifact=(
+                            self.operations.artifact_descriptor(artifact, job_uuid=job.job_uuid)
+                            if artifact is not None
+                            else None
+                        ),
+                    ),
+                    report_format=str((job.request_json or {}).get("report_format", "")),
+                )
+            )
+        return tuple(recent)
 
     def artifact_record(self, job_uuid: str):
         job = self._visible_report_job(job_uuid)

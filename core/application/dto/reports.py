@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 EXPIRING_REPORT_WINDOWS = frozenset({30, 60, 90})
 REPORT_FORMATS = frozenset({"csv", "xlsx"})
 
@@ -65,9 +64,7 @@ class PreparedExpiringPoliciesReport:
     @property
     def estimated_text_bytes(self) -> int:
         return sum(
-            len(str(value).encode("utf-8"))
-            for row in self.rows
-            for value in row.as_dict().values()
+            len(str(value).encode("utf-8")) for row in self.rows for value in row.as_dict().values()
         )
 
 
@@ -136,9 +133,7 @@ class PreparedCustomerDirectoryReport:
     @property
     def estimated_text_bytes(self) -> int:
         return sum(
-            len(str(value).encode("utf-8"))
-            for row in self.rows
-            for value in row.as_dict().values()
+            len(str(value).encode("utf-8")) for row in self.rows for value in row.as_dict().values()
         )
 
 
@@ -237,3 +232,11 @@ class AdditionalInterestsReportEstimate:
     @property
     def within_limit(self) -> bool:
         return self.row_count <= self.row_limit
+
+
+@dataclass(frozen=True)
+class ReportPreview:
+    """First rows of a report, shaped for display before generation."""
+
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]

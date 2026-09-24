@@ -1,0 +1,15 @@
+<div id="policy-ledger-controls" class="ledger-controls" data-ledger-controls {% if ledger_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  <nav class="ledger-segments" aria-label="Policy status">
+    {% for segment in ledger.segments %}
+    <a href="{{ segment.href }}" hx-get="{{ segment.href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
+       {% if segment.selected %}aria-current="true"{% endif %}>{{ segment.label }}<span class="ledger-segment-count">{{ segment.count }}</span></a>
+    {% endfor %}
+  </nav>
+  <div class="ledger-density" role="group" aria-label="Row density">
+    <button type="button" data-ledger-density="compact" aria-pressed="true">Compact</button>
+    <button type="button" data-ledger-density="comfortable" aria-pressed="false">Comfortable</button>
+  </div>
+  <a class="ledger-switch{% if ledger.grouped %} is-on{% endif %}" aria-label="Group by expiration, {{ 'on' if ledger.grouped else 'off' }}"
+     href="{{ ledger.group_toggle_href }}" hx-get="{{ ledger.group_toggle_href }}" hx-target="#policy-results"
+     hx-swap="outerHTML" hx-push-url="true"><span class="ledger-switch-track" aria-hidden="true"></span>Group</a>
+</div>

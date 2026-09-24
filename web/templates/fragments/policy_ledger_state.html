@@ -1,0 +1,5 @@
+<span id="policy-ledger-state" hidden {% if ledger_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% if ledger.status %}<input type="hidden" name="status" value="{{ ledger.status }}">{% endif %}
+  <input type="hidden" name="sort" value="{{ ledger.sort }}">
+  <input type="hidden" name="group" value="{{ '1' if ledger.grouped else '0' }}">
+</span>

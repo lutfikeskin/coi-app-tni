@@ -6,13 +6,13 @@ from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from core.application.authorization import Capability
+from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
-from core.application.dto.policies import PolicySearchQuery
+from core.application.dto.policies import POLICY_SORTS, PolicySearchQuery
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -31,6 +31,7 @@ from core.application.policy_collection_edits import (
 from core.database import Policy as PolicyModel
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.presenters.database import (
+    AssignmentCandidateView,
     present_assignment_groups,
     present_coverage_editor,
     present_customer_assignment,
@@ -41,17 +42,25 @@ from web.presenters.database import (
     present_policy_detail,
     present_policy_editor,
     present_policy_history,
+    present_policy_ledger,
+    present_policy_preview,
     present_policy_results,
     present_vehicle_editor,
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from web.view_preferences import (
+    POLICY_VIEW_COOKIE,
+    has_explicit_view_params,
+    read_view_preferences,
+    remember_view_preferences,
+)
 
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
 _POLICY_DETAIL_BACK_QUERY_KEYS = {
-    "/database/policies": frozenset({"query", "status", "sort", "page", "cols"}),
+    "/database/policies": frozenset({"query", "status", "sort", "page", "group"}),
     "/database/needs-customer-assignment": frozenset({"page"}),
 }
 
@@ -485,8 +494,6 @@ def needs_customer_assignment_group_detail(
             account_q, tenant_id=int(tenant_id), limit=10
         )
     group_view = present_assignment_groups((target,))[0]
-    from web.presenters.database import AssignmentCandidateView  # noqa: local reuse
-
     shell = build_shell_context(request, context)
     shell.update(
         {
@@ -632,6 +639,20 @@ def needs_customer_assignment_group_resolve(
     )
 
 
+_POLICY_LIST_PARAMS = frozenset({"query", "status", "sort", "page", "group"})
+_POLICY_VIEW_PREFERENCES = {"sort": POLICY_SORTS, "group": frozenset({"0", "1"})}
+
+
+def _remember_policy_view(request: Request, response, view) -> Response:
+    remember_view_preferences(
+        response,
+        POLICY_VIEW_COOKIE,
+        {"sort": view.sort, "group": "1" if view.grouped else "0"},
+        request.app.state.web_settings,
+    )
+    return response
+
+
 @router.get("/database/policies", response_class=HTMLResponse)
 def policy_list(
     request: Request,
@@ -639,11 +660,15 @@ def policy_list(
     status: str = "",
     sort: str = "updated_desc",
     page: int = 1,
-    cols: list[str] = Query(default=[]),
+    group: str = "1",
     deleted: str = "",
     cleanup: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
+    if not has_explicit_view_params(request, _POLICY_LIST_PARAMS):
+        stored = read_view_preferences(request, POLICY_VIEW_COOKIE, _POLICY_VIEW_PREFERENCES)
+        sort = stored.get("sort", sort)
+        group = stored.get("group", group)
     try:
         search = PolicySearchQuery(
             query=query,
@@ -659,13 +684,10 @@ def policy_list(
         ) from exc
 
     with request.app.state.runtime.unit_of_work() as uow:
-        result = request.app.state.runtime.portfolio(uow.session).list_policy_summaries(search)
-    view = present_policy_results(
-        result,
-        search,
-        cols=cols or None,
-        table_controls_enabled=True,
-    )
+        portfolio = request.app.state.runtime.portfolio(uow.session)
+        result = portfolio.list_policy_summaries(search)
+        counts = portfolio.count_policy_segments(search.query)
+    view = present_policy_ledger(result, search, counts, grouped=group != "0")
     results_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
     list_notice = None
     if deleted:
@@ -675,74 +697,99 @@ def policy_list(
             "none": "",
         }
         list_notice = f"Policy {deleted} was deleted.{cleanup_messages.get(cleanup, '')}"
+    page_context = {
+        "ledger": view,
+        "results_url": results_url,
+        "list_notice": list_notice,
+        "active_database_tab": "policies",
+        "database_tab_target": True,
+        "csrf_token": request.state.web_session.csrf_token,
+    }
     if wants_partial_page(request) and hx_target_id(request) == "database-page-content":
-        return templates.TemplateResponse(
+        response = templates.TemplateResponse(
             request=request,
             name="fragments/database_tab_response.html",
             context={
+                **page_context,
                 "database_content_template": "fragments/database_policies_content.html",
                 "database_tab_oob": True,
-                "database_tab_target": True,
-                "active_database_tab": "policies",
-                "results": view,
-                "results_url": results_url,
-                "list_notice": list_notice,
-                "status_options": (
-                    ("", "All statuses"),
-                    ("active", "Active"),
-                    ("future", "Future"),
-                    ("expired", "Expired"),
-                    ("canceled", "Canceled"),
-                    ("non_renewed", "Non-renewed"),
-                    ("replaced", "Replaced"),
-                ),
-                "sort_options": (
-                    ("updated_desc", "Recently updated"),
-                    ("policy_number_asc", "Policy number"),
-                    ("insured_name_asc", "Insured name"),
-                    ("expiration_asc", "Expiration date"),
-                ),
             },
             headers={"Vary": HTMX_VARY_HEADERS},
         )
+        return _remember_policy_view(request, response, view)
     if wants_partial_page(request):
-        return templates.TemplateResponse(
+        response = templates.TemplateResponse(
             request=request,
-            name="fragments/policy_results.html",
-            context={"results": view, "results_url": results_url},
+            name="fragments/policy_ledger_response.html",
+            context=page_context,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
+        return _remember_policy_view(request, response, view)
 
     shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": "Database",
-            "results": view,
-            "results_url": results_url,
-            "list_notice": list_notice,
-            "active_database_tab": "policies",
-            "database_tab_target": True,
-            "status_options": (
-                ("", "All statuses"),
-                ("active", "Active"),
-                ("future", "Future"),
-                ("expired", "Expired"),
-                ("canceled", "Canceled"),
-                ("non_renewed", "Non-renewed"),
-                ("replaced", "Replaced"),
-            ),
-            "sort_options": (
-                ("updated_desc", "Recently updated"),
-                ("policy_number_asc", "Policy number"),
-                ("insured_name_asc", "Insured name"),
-                ("expiration_asc", "Expiration date"),
-            ),
-        }
-    )
-    return templates.TemplateResponse(
+    shell.update({"page_title": "Database", **page_context})
+    response = templates.TemplateResponse(
         request=request,
         name="pages/database_policies.html",
         context=shell,
+        headers={"Vary": HTMX_VARY_HEADERS},
+    )
+    return _remember_policy_view(request, response, view)
+
+
+@router.post("/database/policies/export")
+def export_selected_policies(
+    request: Request,
+    policy_id: list[int] = Form(default=[]),
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    require_capability(context, Capability.DATABASE_EXPORT)
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            report_file = request.app.state.runtime.database_reports(
+                uow.session, actor=context.actor
+            ).build_selected_policies_file(tuple(policy_id))
+    except ValueError as exc:
+        raise ApplicationValidationError(
+            "The policy export selection is invalid.",
+            field_errors=(FieldError("policy_id", str(exc)),),
+        ) from exc
+    with request.app.state.runtime.unit_of_work() as uow:
+        request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).record_database_export(
+            scope=report_file.scope,
+            report_format="excel",
+            policy_count=report_file.policy_count,
+            commit=False,
+        )
+        uow.commit()
+    return Response(
+        content=report_file.content,
+        media_type=report_file.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{report_file.filename}"',
+            "Cache-Control": "private, no-store",
+            "Content-Length": str(len(report_file.content)),
+        },
+    )
+
+
+@router.get("/database/policies/{policy_id}/preview", response_class=HTMLResponse)
+def policy_preview(
+    policy_id: int,
+    request: Request,
+    back: str = "/database/policies",
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    detail = _load_policy_detail(request, policy_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/policy_ledger_preview.html",
+        context={
+            "preview": present_policy_preview(detail),
+            "back_href": _safe_policy_detail_back_href(back),
+        },
         headers={"Vary": HTMX_VARY_HEADERS},
     )
 

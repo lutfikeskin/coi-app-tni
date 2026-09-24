@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from core.application.dto.common import PageResult
@@ -18,10 +18,12 @@ from core.application.dto.customers import (
     CustomerEntitySummary,
     CustomerPolicySummary,
     CustomerSearchQuery,
+    CustomerSegmentCounts,
     CustomerSummary,
     PartyAliasSummary,
 )
 from core.application.dto.policies import (
+    EXPIRING_SEGMENT_DAYS,
     AdditionalInterestSummary,
     AssignmentCandidate,
     AssignmentGroup,
@@ -32,6 +34,7 @@ from core.application.dto.policies import (
     PolicyDetail,
     PolicyHistoryEntry,
     PolicySearchQuery,
+    PolicySegmentCounts,
     PolicySummary,
     VehicleSummary,
 )
@@ -489,9 +492,8 @@ class PolicyQueryService:
             for account in rows
         )
 
-    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+    def _policy_list_base_query(self, search_term: str):
         q = self.session.query(Policy)
-        search_term = str(query.query or "").strip()
         if search_term:
             pattern = self._literal_policy_search_pattern(search_term)
             q = q.filter(
@@ -503,20 +505,83 @@ class PolicyQueryService:
                     Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
                 )
             )
+        return q
+
+    def _policy_segment_clause(self, segment: str):
         status_expression = self._policy_status_expression()
+        if segment == "expiring":
+            today = date.today()
+            return and_(
+                status_expression == "active",
+                Policy.expiration_date >= today,
+                Policy.expiration_date <= today + timedelta(days=EXPIRING_SEGMENT_DAYS),
+            )
+        if segment == "inactive":
+            return status_expression.notin_(("active", "future"))
+        return status_expression == segment
+
+    def count_policy_segments(self, search_term: str = "") -> PolicySegmentCounts:
+        """Count list segments for the current search term in one grouped query."""
+        term = str(search_term or "").strip()
+        status_expression = self._policy_status_expression().label("segment_status")
+        by_status: dict[str, int] = {}
+        grouped = (
+            self._policy_list_base_query(term)
+            .with_entities(status_expression, func.count(Policy.id))
+            .group_by(status_expression)
+            .all()
+        )
+        for status, count in grouped:
+            by_status[str(status)] = int(count)
+        expiring = (
+            self._policy_list_base_query(term)
+            .filter(self._policy_segment_clause("expiring"))
+            .count()
+        )
+        total = sum(by_status.values())
+        active = by_status.get("active", 0)
+        future = by_status.get("future", 0)
+        return PolicySegmentCounts(
+            all=total,
+            active=active,
+            expiring=expiring,
+            future=future,
+            inactive=total - active - future,
+        )
+
+    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+        search_term = str(query.query or "").strip()
+        q = self._policy_list_base_query(search_term)
         if query.status:
-            q = q.filter(status_expression == query.status)
+            q = q.filter(self._policy_segment_clause(query.status))
         total = q.count()
-        if query.sort == "policy_number_asc":
-            q = q.order_by(Policy.policy_number.asc(), Policy.id.asc())
-        elif query.sort == "insured_name_asc":
-            q = q.order_by(Policy.insured_name.asc(), Policy.id.asc())
-        elif query.sort == "expiration_asc":
+        sort_field, _, direction = query.sort.rpartition("_")
+        descending = direction == "desc"
+
+        def ordered(column):
+            return column.desc() if descending else column.asc()
+
+        tie_break = Policy.id.desc() if descending else Policy.id.asc()
+        if sort_field == "policy_number":
+            q = q.order_by(ordered(Policy.policy_number), tie_break)
+        elif sort_field == "insured_name":
+            q = q.order_by(ordered(Policy.insured_name), tie_break)
+        elif sort_field == "carrier":
             q = q.order_by(
-                Policy.expiration_date.is_(None), Policy.expiration_date.asc(), Policy.id.asc()
+                ordered(func.coalesce(Policy.carrier_name, Policy.underwriter_name, "")),
+                tie_break,
+            )
+        elif sort_field == "expiration":
+            q = q.order_by(
+                Policy.expiration_date.is_(None), ordered(Policy.expiration_date), tie_break
+            )
+        elif sort_field == "servicing":
+            q = q.outerjoin(Policy.customer).order_by(
+                Customer.full_name.is_(None), ordered(Customer.full_name), tie_break
             )
         else:
             q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+        q = q.options(selectinload(Policy.customer))
         if search_term:
             q = q.options(selectinload(Policy.additional_interests))
         policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
@@ -540,6 +605,12 @@ class PolicyQueryService:
                     updated_at=policy.updated_at,
                     matched_interest_names=self._matched_interest_names(policy, needle),
                     matched_interest_types=self._matched_interest_types(policy, needle),
+                    servicing_name=(
+                        str(policy.customer.full_name)
+                        if policy.customer is not None and policy.customer.full_name
+                        else None
+                    ),
+                    premium=str(policy.premium).strip() if policy.premium else None,
                 )
                 for policy in policies
             ),
@@ -1217,12 +1288,57 @@ class PolicyQueryService:
             q = q.filter(~Customer.policies.any())
         return q
 
+    def _next_expiration_subquery(self):
+        """Earliest upcoming expiration among a customer's active policies."""
+        return (
+            select(func.min(Policy.expiration_date))
+            .where(
+                Policy.customer_id == Customer.id,
+                Policy.expiration_date >= date.today(),
+                self._policy_status_expression() == "active",
+            )
+            .correlate(Customer)
+            .scalar_subquery()
+        )
+
+    def count_customer_segments(self, search_term: str = "") -> CustomerSegmentCounts:
+        base = self._customer_dto_query(CustomerSearchQuery(query=search_term, filter="all"))
+        total = base.count()
+        with_policies = base.filter(Customer.policies.any()).count()
+        return CustomerSegmentCounts(
+            active=with_policies,
+            all=total,
+            orphans=total - with_policies,
+        )
+
     def list_customer_summaries(
         self,
         query: CustomerSearchQuery,
     ) -> PageResult[CustomerSummary]:
         q = self._customer_dto_query(query)
         total = q.count()
+        sort_field, _, direction = query.sort.rpartition("_")
+        descending = direction == "desc"
+        tie_break = Customer.id.desc() if descending else Customer.id.asc()
+        if sort_field == "policies":
+            policy_count = (
+                select(func.count(Policy.id))
+                .where(Policy.customer_id == Customer.id)
+                .correlate(Customer)
+                .scalar_subquery()
+            )
+            ordering = (policy_count.desc() if descending else policy_count.asc(), tie_break)
+        elif sort_field == "next_expiration":
+            next_expiration = self._next_expiration_subquery()
+            ordering = (
+                next_expiration.is_(None),
+                next_expiration.desc() if descending else next_expiration.asc(),
+                tie_break,
+            )
+        else:
+            name = func.lower(Customer.full_name)
+            ordering = (name.desc() if descending else name.asc(), tie_break)
+        today = date.today()
         rows = (
             q.options(
                 selectinload(Customer.policies),
@@ -1230,7 +1346,7 @@ class PolicyQueryService:
                 selectinload(Customer.account),
                 selectinload(Customer.party),
             )
-            .order_by(func.lower(Customer.full_name), Customer.id)
+            .order_by(*ordering)
             .offset((query.page - 1) * query.page_size)
             .limit(query.page_size)
             .all()
@@ -1269,6 +1385,18 @@ class PolicyQueryService:
                     active_policy_count=sum(status == "active" for status in policy_statuses),
                     is_orphan=not customer.policies,
                     alternate_names=alternate_names,
+                    next_expiration=min(
+                        (
+                            policy.expiration_date
+                            for policy, status in zip(
+                                customer.policies, policy_statuses, strict=True
+                            )
+                            if status == "active"
+                            and policy.expiration_date is not None
+                            and policy.expiration_date >= today
+                        ),
+                        default=None,
+                    ),
                 )
             )
         return PageResult(
@@ -1489,15 +1617,14 @@ class PolicyQueryService:
     def count_expiring_policies(self, days: int = 30) -> int:
         return self._expiring_policies_query(days).count()
 
-    def get_expiring_policies(self, days=30):
-        return (
-            self._expiring_policies_query(days)
-            .order_by(
-                Policy.expiration_date.asc(),
-                Policy.id.asc(),
-            )
-            .all()
+    def get_expiring_policies(self, days=30, *, limit: int | None = None):
+        query = self._expiring_policies_query(days).order_by(
+            Policy.expiration_date.asc(),
+            Policy.id.asc(),
         )
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
 
     def check_duplicate(self, policy_number):
         if not policy_number:

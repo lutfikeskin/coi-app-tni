@@ -1,26 +1,17 @@
-<form hx-boost="false" class="policy-filters customer-filters db-toolbar" method="get" action="/database/customers"
-      hx-get="/database/customers" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true"
-      hx-trigger="submit, input changed delay:350ms from:#customer-query, change from:select"
-      hx-indicator="#customer-loading" hx-disable="button[type='submit']">
-  <div class="db-search-field">
+<div class="ledger-toolbar" data-ledger-toolbar>
+  <form hx-boost="false" class="ledger-search" method="get" action="/database/customers"
+        hx-get="/database/customers" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true"
+        hx-trigger="submit, input changed delay:350ms from:#customer-query"
+        hx-indicator="#customer-loading">
     <label class="visually-hidden" for="customer-query">Search by name or business identity</label>
-    <div class="db-search-input-wrap">
-      <span class="db-search-icon" aria-hidden="true">⌕</span>
-      <input id="customer-query" name="query" type="search" value="{{ results.query }}"
-             placeholder="Customer, account, party, or alternate name" autocomplete="off">
-    </div>
-  </div>
-  <div class="db-filter-group">
-    <label for="customer-filter" class="visually-hidden">Customer set</label>
-    <select id="customer-filter" name="filter" aria-label="Customer set">
-      {% for value, label in customer_filter_options %}<option value="{{ value }}" {% if value == results.filter %}selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="db-toolbar-actions">
-    <button type="submit">Search</button>
-    <a class="clear-filters" href="/database/customers">Clear</a>
-  </div>
-  <span id="customer-loading" class="htmx-indicator" role="status">Refreshing customers…</span>
-</form>
+    <span class="ledger-search-icon" aria-hidden="true">⌕</span>
+    <input id="customer-query" name="query" type="search" value="{{ customers.query }}"
+           placeholder="Customer, account, party, or alternate name" autocomplete="off">
+    {% include "fragments/customer_ledger_state.html" %}
+    <button type="submit" class="visually-hidden">Search</button>
+  </form>
+  {% include "fragments/customer_ledger_controls.html" %}
+  <span id="customer-loading" class="htmx-indicator ledger-loading" role="status">Refreshing…</span>
+</div>
 
-{% include "fragments/customer_results.html" %}
+{% include "fragments/customer_ledger.html" %}

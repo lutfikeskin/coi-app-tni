@@ -5,8 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-
 CUSTOMER_FILTERS = frozenset({"active", "all", "orphans"})
+CUSTOMER_SORTS = frozenset(
+    {
+        "name_asc",
+        "name_desc",
+        "policies_asc",
+        "policies_desc",
+        "next_expiration_asc",
+        "next_expiration_desc",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -15,12 +24,15 @@ class CustomerSearchQuery:
     filter: str = "active"
     page: int = 1
     page_size: int = 25
+    sort: str = "name_asc"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "query", self.query.strip())
         object.__setattr__(self, "filter", self.filter.strip().lower())
         if self.filter not in CUSTOMER_FILTERS:
             raise ValueError("Unsupported customer filter.")
+        if self.sort not in CUSTOMER_SORTS:
+            raise ValueError("Unsupported customer sort.")
         if self.page < 1:
             raise ValueError("page must be at least 1")
         if self.page_size < 1 or self.page_size > 100:
@@ -40,6 +52,14 @@ class CustomerSummary:
     active_policy_count: int
     is_orphan: bool
     alternate_names: tuple[str, ...]
+    next_expiration: date | None = None
+
+
+@dataclass(frozen=True)
+class CustomerSegmentCounts:
+    active: int
+    all: int
+    orphans: int
 
 
 @dataclass(frozen=True)

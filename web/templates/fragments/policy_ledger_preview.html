@@ -1,0 +1,61 @@
+<div class="ledger-preview-body">
+  <dl class="ledger-preview-facts">
+    <div><dt>Status</dt><dd><span class="status-badge status-{{ preview.status_key }}">{{ preview.status_label }}</span></dd></div>
+    <div><dt>Term</dt><dd>{{ preview.term }}</dd></div>
+    <div><dt>Carrier</dt><dd>{{ preview.carrier }}{% if preview.naic != "—" %} <span class="ledger-preview-subtle">· NAIC {{ preview.naic }}</span>{% endif %}</dd></div>
+    <div><dt>Premium</dt><dd>{{ preview.premium }}</dd></div>
+    <div><dt>Insured address</dt><dd>{{ preview.address }}</dd></div>
+  </dl>
+
+  <div class="ledger-preview-grid">
+    <section class="ledger-preview-card ledger-preview-card-wide" aria-label="Coverages">
+      <header><h4>Coverages</h4><span>{{ preview.coverage_total }}</span></header>
+      {% if preview.coverages %}
+      <table class="ledger-preview-table">
+        <thead><tr><th scope="col">Coverage</th><th scope="col">Limit</th><th scope="col">Deductible</th></tr></thead>
+        <tbody>
+          {% for coverage in preview.coverages %}
+          <tr><th scope="row">{{ coverage.name }}</th><td>{{ coverage.limit }}</td><td>{{ coverage.deductible }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if preview.coverage_total > preview.coverages | length %}<p class="ledger-preview-more">+{{ preview.coverage_total - preview.coverages | length }} more on the full record</p>{% endif %}
+      {% else %}
+      <p class="ledger-preview-empty">No coverages recorded.</p>
+      {% endif %}
+    </section>
+
+    <section class="ledger-preview-card" aria-label="Vehicles">
+      <header><h4>Vehicles</h4><span>{{ preview.vehicle_total }}</span></header>
+      {% if preview.vehicles %}
+      <ul class="ledger-preview-list">
+        {% for vehicle in preview.vehicles %}
+        <li><b>{{ vehicle.label }}</b>{% if vehicle.vin or vehicle.vehicle_type %}<small>{% if vehicle.vin %}<code>{{ vehicle.vin }}</code>{% endif %}{% if vehicle.vin and vehicle.vehicle_type %} · {% endif %}{{ vehicle.vehicle_type }}</small>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% if preview.vehicle_total > preview.vehicles | length %}<p class="ledger-preview-more">+{{ preview.vehicle_total - preview.vehicles | length }} more</p>{% endif %}
+      {% else %}
+      <p class="ledger-preview-empty">No scheduled vehicles.</p>
+      {% endif %}
+    </section>
+
+    <section class="ledger-preview-card" aria-label="Additional interests">
+      <header><h4>Additional interests</h4><span>{{ preview.interest_total }}</span></header>
+      {% if preview.interests %}
+      <ul class="ledger-preview-list">
+        {% for interest in preview.interests %}
+        <li><b>{{ interest.name }}</b><small>{{ interest.interest_type }}</small></li>
+        {% endfor %}
+      </ul>
+      {% if preview.interest_total > preview.interests | length %}<p class="ledger-preview-more">+{{ preview.interest_total - preview.interests | length }} more</p>{% endif %}
+      {% else %}
+      <p class="ledger-preview-empty">No additional interests.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="ledger-preview-actions">
+    <a class="primary-button" href="{{ preview.create_coi_href }}">Create COI</a>
+    <a class="secondary-button" href="{{ preview.detail_href }}?back={{ back_href | urlencode }}">Open full record</a>
+  </div>
+</div>

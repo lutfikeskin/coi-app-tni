@@ -1,0 +1,79 @@
+{% macro ledger_row(row) %}
+<li class="ledger-row" data-ledger-row>
+  <div class="ledger-line" data-ledger-line>
+    <span class="ledger-check">
+      <input type="checkbox" name="policy_id" value="{{ row.id }}" form="policy-export-form" data-ledger-check
+             aria-label="Select {{ row.policy_number }}">
+    </span>
+    <a class="ledger-number" href="{{ row.detail_href }}?back={{ results_url | urlencode }}">{{ row.policy_number }}</a>
+    <span class="ledger-insured"><b>{{ row.insured_name }}</b><small>{{ row.policy_type }}</small></span>
+    <span class="ledger-muted">{{ row.carrier }}</span>
+    <span class="ledger-expires"><b>{{ row.expires_label }}</b><span class="ledger-rel ledger-rel-{{ row.tone }}">{{ row.relative_label }}</span></span>
+    <span class="ledger-muted">{{ row.servicing }}</span>
+    <span class="ledger-premium">{{ row.premium }}</span>
+    <button type="button" class="ledger-toggle" aria-expanded="false" aria-controls="policy-preview-{{ row.id }}"
+            hx-get="{{ row.preview_href }}?back={{ results_url | urlencode }}" hx-target="#policy-preview-{{ row.id }}"
+            hx-swap="innerHTML" hx-trigger="click once" data-ledger-toggle>
+      <span class="visually-hidden">Preview {{ row.policy_number }}</span>
+    </button>
+  </div>
+  <div id="policy-preview-{{ row.id }}" class="ledger-preview" data-ledger-preview hidden>
+    <p class="ledger-preview-loading">Loading preview…</p>
+  </div>
+</li>
+{% endmacro %}
+<section id="policy-results" class="policy-ledger" aria-live="polite" aria-busy="false" data-ledger>
+  {% if ledger.rows %}
+  <div class="ledger-head" role="presentation">
+    <span class="ledger-check">
+      <input type="checkbox" data-ledger-check-all aria-label="Select all policies on this page">
+    </span>
+    {% for column in ledger.columns %}
+    {% if column.sort_href %}
+    <a class="ledger-sort{% if column.aria_sort != 'none' %} is-active{% endif %}" href="{{ column.sort_href }}"
+       hx-get="{{ column.sort_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
+       aria-label="Sort by {{ column.label }}{% if column.aria_sort != 'none' %}, currently {{ column.aria_sort }}{% endif %}">{{ column.label }}<span aria-hidden="true">{{ column.arrow }}</span></a>
+    {% else %}
+    <span class="ledger-sort ledger-align-{{ column.align }}">{{ column.label }}</span>
+    {% endif %}
+    {% endfor %}
+    <span></span>
+  </div>
+
+  {% if ledger.grouped %}
+  {% for group in ledger.groups %}
+  <section class="ledger-group" aria-labelledby="ledger-group-{{ group.key }}">
+    <div class="ledger-group-head">
+      <span class="ledger-group-mark ledger-group-{{ group.key }}" aria-hidden="true"></span>
+      <h3 id="ledger-group-{{ group.key }}">{{ group.label }}</h3>
+      <span class="ledger-group-count">{{ group.rows | length }}</span>
+      <button type="button" class="ledger-button-link" data-ledger-select-group>Select group</button>
+    </div>
+    <ul class="ledger-card">
+      {% for row in group.rows %}{{ ledger_row(row) }}{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {% else %}
+  <ul class="ledger-card">
+    {% for row in ledger.rows %}{{ ledger_row(row) }}{% endfor %}
+  </ul>
+  {% endif %}
+
+  <div class="ledger-footer">
+    <p>Showing <strong>{{ ledger.start_item }}–{{ ledger.end_item }}</strong> of <strong>{{ ledger.total_items }}</strong> policies</p>
+    {% if ledger.previous_href or ledger.next_href %}
+    <nav class="pagination" aria-label="Policy result pages">
+      {% if ledger.previous_href %}<a href="{{ ledger.previous_href }}" hx-get="{{ ledger.previous_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+      <span>Page {{ ledger.page }} of {{ ledger.total_pages }}</span>
+      {% if ledger.next_href %}<a href="{{ ledger.next_href }}" hx-get="{{ ledger.next_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="database-empty">
+    <p class="page-kicker">No results</p><h2>{{ ledger.empty_title }}</h2><p>{{ ledger.empty_message }}</p>
+    {% if ledger.has_filters %}<a href="/database/policies">Clear search and filters</a>{% endif %}
+  </div>
+  {% endif %}
+</section>

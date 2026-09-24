@@ -335,22 +335,6 @@
     }
   });
 
-  // Column chooser (<details class="policy-columns">): native toggle plus
-  // Escape/outside-click dismissal, mirroring the combobox popups.
-  document.body.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    const chooser = event.target?.closest?.('details.policy-columns[open]');
-    if (!chooser) return;
-    chooser.removeAttribute('open');
-    chooser.querySelector('summary')?.focus();
-  });
-
-  document.body.addEventListener('click', (event) => {
-    document.querySelectorAll('details.policy-columns[open]').forEach((chooser) => {
-      if (!chooser.contains(event.target)) chooser.removeAttribute('open');
-    });
-  });
-
   // Native popover fallback (Wave 3): browsers without the Popover API ignore
   // popovertarget and would leave [popover] content inline in the layout.
   // Emulate open/close with a class plus Escape handling and focus return.

@@ -1,0 +1,23 @@
+<section id="report-results" class="report-preview" aria-labelledby="report-preview-title" aria-live="polite">
+  <div class="report-preview-head">
+    <h2 id="report-preview-title">{{ builder.title }}</h2>
+    <span class="report-preview-chip">Preview · first {{ builder.rows | length }} of {{ "{:,}".format(builder.row_count) }}</span>
+    <span class="report-preview-hint">Updates as you change filters</span>
+  </div>
+  {% if report_error %}<p class="form-notice notice-error report-preview-error" role="alert">{{ report_error }}</p>{% endif %}
+  <div class="report-preview-scroll">
+    {% if builder.rows %}
+    <table class="report-preview-table">
+      <caption class="visually-hidden">{{ builder.title }} preview</caption>
+      <thead><tr>{% for column in builder.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in builder.rows %}
+        <tr>{% for value in row %}{% if loop.first %}<th scope="row">{{ value }}</th>{% else %}<td>{{ value or "—" }}</td>{% endif %}{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="report-preview-empty">{{ builder.empty_message }}</p>
+    {% endif %}
+  </div>
+</section>

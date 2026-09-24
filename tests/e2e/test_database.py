@@ -186,21 +186,85 @@ def test_database_tabs_swap_content_without_reloading_shell(admin_page, base_url
     expect(admin_page.locator('#database-tabs a[aria-current="page"]')).to_have_text("Customers")
 
 
-def test_column_chooser_dismisses_on_escape_and_outside_click(admin_page, base_url):
-    """Wave 3: the column chooser closes on Escape and outside clicks."""
+def test_policy_ledger_preview_density_and_selection(admin_page, base_url, e2e_seed):
     errors = attach_console_collector(admin_page)
     admin_page.goto(f"{base_url}/database/policies")
-    chooser = admin_page.locator("details.policy-columns")
-    expect(chooser).to_be_visible()
-    summary = chooser.locator("summary")
-    summary.click()
-    expect(chooser).to_have_attribute("open", "")
-    admin_page.keyboard.press("Escape")
-    assert chooser.evaluate("element => !element.hasAttribute('open')")
-    expect(summary).to_be_focused()
-    summary.click()
-    expect(chooser).to_have_attribute("open", "")
-    admin_page.locator("h1").click()
-    assert chooser.evaluate("element => !element.hasAttribute('open')")
+    ledger = admin_page.locator("#policy-results")
+    row = ledger.locator("[data-ledger-row]").filter(has_text=POLICY_NUMBER).first
+    toggle = row.locator("[data-ledger-toggle]")
+    preview = row.locator("[data-ledger-preview]")
+
+    row.locator(".ledger-insured").click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(preview).to_be_visible()
+    expect(preview.get_by_role("link", name="Open full record")).to_be_visible()
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(preview).to_be_hidden()
+
+    admin_page.get_by_role("button", name="Comfortable", exact=True).click()
+    expect(ledger).to_have_attribute("data-density", "comfortable")
+    admin_page.reload()
+    expect(admin_page.locator("#policy-results")).to_have_attribute("data-density", "comfortable")
+    admin_page.get_by_role("button", name="Compact", exact=True).click()
+
+    row = admin_page.locator("[data-ledger-row]").filter(has_text=POLICY_NUMBER).first
+    row.locator("[data-ledger-check]").check()
+    selection = admin_page.locator("[data-ledger-selection]")
+    expect(selection).to_be_visible()
+    expect(selection).to_contain_text("1 selected")
+    expect(admin_page.locator("[data-ledger-controls]")).to_be_hidden()
+    selection.get_by_role("button", name="Clear", exact=True).click()
+    expect(selection).to_be_hidden()
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_reports_builder_switches_report_and_updates_preview(admin_page, base_url, e2e_seed):
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/database/reports")
+    expect(admin_page.locator("#report-results")).to_contain_text("Expiring policies")
+
+    admin_page.get_by_role("link", name="Search results").click()
+    expect(admin_page).to_have_url(f"{base_url}/database/reports?report=search")
+    admin_page.get_by_label("Search term").fill(POLICY_NUMBER)
+    expect(admin_page.locator("#report-results")).to_contain_text(POLICY_NUMBER)
+    expect(admin_page.locator("#report-summary")).to_contain_text("1 rows")
+    expect(admin_page.get_by_label("Search term")).to_be_focused()
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_reports_background_job_appears_in_recent_exports(admin_page, base_url, e2e_seed):
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/database/reports?report=customers")
+    admin_page.get_by_role("button", name="Start export job").click()
+    recent = admin_page.locator("#recent-exports")
+    expect(recent.get_by_role("link", name="Download").first).to_be_visible()
+    expect(recent).to_contain_text("Customer directory")
+    expect(admin_page).to_have_url(f"{base_url}/database/reports?report=customers")
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)
+
+
+def test_customer_ledger_preview_and_remembered_sort(admin_page, base_url, e2e_seed):
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/database/customers")
+    ledger = admin_page.locator("#customer-results")
+    row = ledger.locator("[data-ledger-row]").first
+    row.locator(".ledger-count").click()
+    expect(row.locator("[data-ledger-preview]")).to_be_visible()
+    expect(row.get_by_role("link", name="Open customer")).to_be_visible()
+
+    ledger.get_by_role("link", name="Sort by Policies").click()
+    expect(admin_page).to_have_url(f"{base_url}/database/customers?sort=policies_asc")
+    admin_page.get_by_role("link", name="Policies", exact=True).click()
+    expect(admin_page.locator("#policy-results")).to_be_visible()
+    admin_page.get_by_role("link", name="Customers", exact=True).click()
+    expect(
+        admin_page.locator("#customer-results").get_by_role(
+            "link", name="Sort by Policies, currently ascending"
+        )
+    ).to_be_visible()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)

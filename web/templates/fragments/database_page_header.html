@@ -4,7 +4,6 @@
     {% if active_database_tab == "customers" %}
     <p class="page-kicker">Portfolio identities</p>
     <h1>Database</h1>
-    <p>Search and inspect policies, customers, assignments, and operational reports.</p>
     {% elif active_database_tab == "needs_customer_assignment" %}
     <p class="page-kicker">Assignment queue · Active policies only</p>
     <h1>Needs customer assignment</h1>
@@ -17,18 +16,14 @@
     {% elif active_database_tab == "reports" %}
     <p class="page-kicker">Controlled exports</p>
     <h1>Database</h1>
-    <p>Search and inspect policies, customers, assignments, and operational reports.</p>
     {% else %}
     <p class="page-kicker">Customer operations</p>
     <h1>Database</h1>
-    <p>Search and inspect policies, customers, assignments, and operational reports. .
-    </p>
     {% endif %}
   </div>
   {% if active_database_tab == "policies" %}
   <div class="database-hero-actions">
     <a class="primary-button" href="/policies/process">Process new policy</a>
-    <a class="secondary-button" href="/database/needs-customer-assignment">Assignment queue</a>
   </div>
   {% endif %}
 </header>

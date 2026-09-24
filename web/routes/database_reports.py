@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import hashlib
+from datetime import datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
 from core.application.dto.reports import (
+    EXPIRING_REPORT_WINDOWS,
     AdditionalInterestsReportRequest,
     ExpiringPoliciesReportRequest,
 )
@@ -22,16 +23,14 @@ from core.application.errors import (
     PayloadTooLargeError,
     ResourceNotFoundError,
 )
-from core.application.report_jobs import JOB_TYPE_LABELS
+from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_partial_page
 from web.presenters.database import (
-    present_additional_interests_report_estimate,
-    present_customer_directory_report_estimate,
-    present_database_report_estimate,
-    present_full_policy_database_report_estimate,
-    present_search_results_report_estimate,
+    REPORT_KINDS,
+    REPORT_PREVIEW_LIMIT,
+    present_recent_exports,
+    present_report_builder,
 )
 from web.routes.shell import build_shell_context
-from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["policy-database"])
@@ -41,12 +40,14 @@ templates = Jinja2Templates(directory="web/templates")
 @router.get("/database/reports", response_class=HTMLResponse)
 def database_reports(
     request: Request,
+    report: str = "expiring",
     days: int = 30,
     q: str = "",
     interest_name: str = "",
     interest_type: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
+    kind = report if report in REPORT_KINDS else "expiring"
     report_error = None
     status_code = 200
     try:
@@ -60,47 +61,72 @@ def database_reports(
     search_term = (q or "").strip()
     interest_name_term = (interest_name or "").strip()
     interest_type_term = (interest_type or "").strip()
-    search_estimate = None
+    row_count = 0
+    preview = None
     with request.app.state.runtime.unit_of_work() as uow:
         reports = request.app.state.runtime.database_reports(uow.session)
-        estimate = reports.estimate_expiring_policies_report(
-            days=report_request.days,
-            row_limit=row_limit,
-        )
-        customer_estimate = reports.estimate_customer_directory_report(row_limit=row_limit)
-        full_db_estimate = reports.estimate_full_policy_database_report(row_limit=row_limit)
-        additional_interest_estimate = reports.estimate_additional_interests_report(
-            name=interest_name_term or None,
-            interest_type=interest_type_term or None,
-            row_limit=row_limit,
-        )
-        if search_term:
+        if kind == "expiring":
+            row_count = reports.estimate_expiring_policies_report(
+                days=report_request.days, row_limit=row_limit
+            ).row_count
+            preview = reports.preview_expiring_policies(
+                days=report_request.days, limit=REPORT_PREVIEW_LIMIT
+            )
+        elif kind == "interests":
+            row_count = reports.estimate_additional_interests_report(
+                name=interest_name_term or None,
+                interest_type=interest_type_term or None,
+                row_limit=row_limit,
+            ).row_count
+            preview = reports.preview_additional_interests(
+                name=interest_name_term or None,
+                interest_type=interest_type_term or None,
+                limit=REPORT_PREVIEW_LIMIT,
+            )
+        elif kind == "customers":
+            row_count = reports.estimate_customer_directory_report(row_limit=row_limit).row_count
+            preview = reports.preview_customer_directory(limit=REPORT_PREVIEW_LIMIT)
+        elif kind == "full":
+            row_count = reports.estimate_full_policy_database_report(row_limit=row_limit).row_count
+            preview = reports.preview_policies(search_term=None, limit=REPORT_PREVIEW_LIMIT)
+        elif search_term:
             try:
-                search_estimate = reports.estimate_search_results_report(
-                    search_term=search_term,
-                    row_limit=row_limit,
-                )
-            except ValueError:
+                row_count = reports.estimate_search_results_report(
+                    search_term=search_term, row_limit=row_limit
+                ).row_count
+            except ValueError as exc:
+                report_error = str(exc)
+                status_code = 422
                 search_term = ""
-                search_estimate = None
-    view = present_database_report_estimate(estimate)
-    customer_view = present_customer_directory_report_estimate(
-        customer_estimate,
-        report_jobs_enabled=jobs_enabled,
-    )
-    full_db_view = present_full_policy_database_report_estimate(
-        full_db_estimate,
-        report_jobs_enabled=jobs_enabled,
-    )
-    search_view = present_search_results_report_estimate(
-        search_estimate,
-        search_term=search_term,
+            else:
+                preview = reports.preview_policies(
+                    search_term=search_term, limit=REPORT_PREVIEW_LIMIT
+                )
+        recent = request.app.state.runtime.report_jobs(
+            uow.session, actor=context.actor
+        ).recent_jobs()
+    builder = present_report_builder(
+        kind,
+        row_count=row_count,
         row_limit=row_limit,
-        report_jobs_enabled=jobs_enabled,
+        preview=preview,
+        jobs_enabled=jobs_enabled,
+        idempotency_key=str(uuid4()),
+        days=report_request.days,
+        window_options=tuple(sorted(EXPIRING_REPORT_WINDOWS)),
+        interest_name=interest_name_term,
+        interest_type=interest_type_term,
+        search_term=search_term,
     )
-    additional_interest_view = present_additional_interests_report_estimate(
-        additional_interest_estimate,
-    )
+    recent_exports = present_recent_exports(recent)
+    page_context = {
+        "active_database_tab": "reports",
+        "database_tab_target": True,
+        "builder": builder,
+        "recent_exports": recent_exports,
+        "report_error": report_error,
+        "csrf_token": request.state.web_session.csrf_token,
+    }
     response_headers = {"Vary": HTMX_VARY_HEADERS}
     if wants_partial_page(request):
         target = hx_target_id(request)
@@ -109,79 +135,56 @@ def database_reports(
                 request=request,
                 name="fragments/database_tab_response.html",
                 context={
+                    **page_context,
                     "database_content_template": "fragments/database_reports_content.html",
                     "database_tab_oob": True,
-                    "database_tab_target": True,
-                    "active_database_tab": "reports",
-                    "report": view,
-                    "customer_directory_report": customer_view,
-                    "full_policy_database_report": full_db_view,
-                    "search_results_report": search_view,
-                    "additional_interests_report": additional_interest_view,
-                    "report_error": report_error,
-                    "report_window_options": (30, 60, 90),
-                    "report_jobs_enabled": jobs_enabled,
-                    "report_job_idempotency_key": str(uuid4()),
-                    "customer_directory_job_idempotency_key": str(uuid4()),
-                    "full_policy_database_job_idempotency_key": str(uuid4()),
-                    "search_results_job_idempotency_key": str(uuid4()),
-                    "csrf_token": request.state.web_session.csrf_token,
                 },
                 status_code=status_code,
                 headers=response_headers,
             )
-        if target == "additional-interest-report-estimate":
+        if target == "report-results":
             return templates.TemplateResponse(
                 request=request,
-                name="fragments/database_additional_interests_estimate.html",
-                context={
-                    "additional_interests_report": additional_interest_view,
-                    "csrf_token": request.state.web_session.csrf_token,
-                    "report": view,
-                    "search_results_report": search_view,
-                },
+                name="fragments/database_report_results_response.html",
+                context=page_context,
                 status_code=status_code,
                 headers=response_headers,
             )
         return templates.TemplateResponse(
             request=request,
-            name="fragments/database_report_estimate.html",
-            context={
-                "report": view,
-                "report_error": report_error,
-                "csrf_token": request.state.web_session.csrf_token,
-                "report_jobs_enabled": jobs_enabled,
-                "report_job_idempotency_key": str(uuid4()),
-            },
+            name="fragments/database_report_workspace.html",
+            context=page_context,
             status_code=status_code,
             headers=response_headers,
         )
     shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": "Database Reports",
-            "active_database_tab": "reports",
-            "database_tab_target": True,
-            "report": view,
-            "customer_directory_report": customer_view,
-            "full_policy_database_report": full_db_view,
-            "search_results_report": search_view,
-            "additional_interests_report": additional_interest_view,
-            "report_error": report_error,
-            "report_window_options": (30, 60, 90),
-            "report_jobs_enabled": jobs_enabled,
-            "report_job_idempotency_key": str(uuid4()),
-            "customer_directory_job_idempotency_key": str(uuid4()),
-            "full_policy_database_job_idempotency_key": str(uuid4()),
-            "search_results_job_idempotency_key": str(uuid4()),
-        }
-    )
+    shell.update({"page_title": "Database Reports", **page_context})
     return templates.TemplateResponse(
         request=request,
         name="pages/database_reports.html",
         context=shell,
         status_code=status_code,
         headers=response_headers,
+    )
+
+
+@router.get("/database/reports/recent-exports", response_class=HTMLResponse)
+def database_recent_exports(
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    with request.app.state.runtime.unit_of_work() as uow:
+        recent = request.app.state.runtime.report_jobs(
+            uow.session, actor=context.actor
+        ).recent_jobs()
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/database_recent_exports.html",
+        context={
+            "recent_exports": present_recent_exports(recent),
+            "csrf_token": request.state.web_session.csrf_token,
+        },
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -206,7 +209,9 @@ def download_expiring_policies_report(
     row_limit = request.app.state.web_settings.report_sync_row_limit
     byte_limit = request.app.state.web_settings.report_sync_byte_limit
     with request.app.state.runtime.unit_of_work() as uow:
-        report_service = request.app.state.runtime.database_reports(uow.session, actor=context.actor)
+        report_service = request.app.state.runtime.database_reports(
+            uow.session, actor=context.actor
+        )
         prepared = report_service.prepare_expiring_policies_report(days=report_request.days)
     if prepared.row_count > row_limit:
         raise PayloadTooLargeError(
@@ -243,7 +248,9 @@ def download_expiring_policies_report(
             ),
         )
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.portfolio(uow.session, actor=context.actor).record_database_export(
+        request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).record_database_export(
             scope=report_file.scope,
             report_format="excel" if report_file.report_format == "xlsx" else "csv",
             policy_count=report_file.policy_count,
@@ -284,7 +291,9 @@ def download_additional_interests_report(
     row_limit = request.app.state.web_settings.report_sync_row_limit
     byte_limit = request.app.state.web_settings.report_sync_byte_limit
     with request.app.state.runtime.unit_of_work() as uow:
-        report_service = request.app.state.runtime.database_reports(uow.session, actor=context.actor)
+        report_service = request.app.state.runtime.database_reports(
+            uow.session, actor=context.actor
+        )
         estimate = report_service.estimate_additional_interests_report(
             name=report_request.name or None,
             interest_type=report_request.interest_type or None,
@@ -314,7 +323,9 @@ def download_additional_interests_report(
             ),
         )
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.portfolio(uow.session, actor=context.actor).record_database_export(
+        request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).record_database_export(
             scope=report_file.scope,
             report_format="excel" if report_file.report_format == "xlsx" else "csv",
             additional_interest_count=report_file.policy_count,
@@ -354,7 +365,7 @@ def create_expiring_policies_report_job(
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+    return _recent_exports_response(request, context, report="expiring")
 
 
 @router.post("/database/reports/customer-directory/{report_format}/jobs")
@@ -377,7 +388,7 @@ def create_customer_directory_report_job(
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+    return _recent_exports_response(request, context, report="customers")
 
 
 @router.post("/database/reports/full-policy-database/{report_format}/jobs")
@@ -400,7 +411,7 @@ def create_full_policy_database_report_job(
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+    return _recent_exports_response(request, context, report="full")
 
 
 @router.post("/database/reports/search-results/{report_format}/jobs")
@@ -432,86 +443,25 @@ def create_search_results_report_job(
         ) from exc
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return RedirectResponse(f"/database/report-jobs/{job_uuid}", status_code=303)
+    return _recent_exports_response(request, context, report="search")
 
 
-def _report_job_template_context(request: Request, detail) -> dict[str, object]:
-    artifact = detail.artifact
-    status = detail.snapshot.status.value
-    can_cancel = status in {"queued", "running"}
-    can_retry = status in {"failed", "cancelled"} and not (
-        artifact is not None and artifact.status.value == "ready"
-    )
-    return {
-        "job": detail.snapshot,
-        "job_type_label": JOB_TYPE_LABELS.get(detail.snapshot.job_type, "Tracked report"),
-        "artifact": artifact,
-        "artifact_expired": bool(artifact and artifact.is_expired(datetime.utcnow())),
-        "job_download_href": (
-            f"/database/report-jobs/{detail.snapshot.job_id}/artifact" if artifact else None
-        ),
-        "csrf_token": request.state.web_session.csrf_token,
-        "can_cancel": can_cancel,
-        "can_retry": can_retry,
-        "cancel_href": f"/database/report-jobs/{detail.snapshot.job_id}/cancel",
-        "retry_href": f"/database/report-jobs/{detail.snapshot.job_id}/retry",
-    }
-
-
-def _report_job_status_response(request: Request, detail):
-    context = _report_job_template_context(request, detail)
-    if request.headers.get("HX-Request", "").lower() == "true":
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/database_report_job_status.html",
-            context=context,
-            headers={"Vary": "HX-Request"},
-        )
-    return RedirectResponse(
-        f"/database/report-jobs/{detail.snapshot.job_id}",
-        status_code=303,
-    )
-
-
-@router.get("/database/report-jobs/{job_uuid}", response_class=HTMLResponse)
-def report_job_page(
-    job_uuid: str,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.DATABASE_EXPORT)),
-):
+def _recent_exports_response(request: Request, context: RequestContext, *, report: str):
+    """Refresh Recent exports in place; plain form posts return to the Reports page."""
+    if request.headers.get("HX-Request", "").lower() != "true":
+        return RedirectResponse(f"/database/reports?report={report}", status_code=303)
     with request.app.state.runtime.unit_of_work() as uow:
-        detail = request.app.state.runtime.report_jobs(
+        recent = request.app.state.runtime.report_jobs(
             uow.session, actor=context.actor
-        ).detail(job_uuid)
-    if detail is None:
-        raise ResourceNotFoundError("Report job was not found.")
-    shell = build_shell_context(request, context)
-    shell.update({"page_title": "Report Job", **_report_job_template_context(request, detail)})
+        ).recent_jobs()
     return templates.TemplateResponse(
         request=request,
-        name="pages/database_report_job.html",
-        context=shell,
-        headers={"Vary": "HX-Request"},
-    )
-
-
-@router.get("/database/report-jobs/{job_uuid}/status", response_class=HTMLResponse)
-def report_job_status(
-    job_uuid: str,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.DATABASE_EXPORT)),
-):
-    with request.app.state.runtime.unit_of_work() as uow:
-        detail = request.app.state.runtime.report_jobs(
-            uow.session, actor=context.actor
-        ).detail(job_uuid)
-    if detail is None:
-        raise ResourceNotFoundError("Report job was not found.")
-    return templates.TemplateResponse(
-        request=request,
-        name="fragments/database_report_job_status.html",
-        context=_report_job_template_context(request, detail),
-        headers={"Vary": "HX-Request"},
+        name="fragments/database_recent_exports.html",
+        context={
+            "recent_exports": present_recent_exports(recent),
+            "csrf_token": request.state.web_session.csrf_token,
+        },
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -524,11 +474,8 @@ def cancel_report_job(
     with request.app.state.runtime.unit_of_work() as uow:
         service = request.app.state.runtime.report_jobs(uow.session, actor=context.actor)
         service.request_cancel(job_uuid)
-        detail = service.detail(job_uuid)
         uow.commit()
-    if detail is None:
-        raise ResourceNotFoundError("Report job was not found.")
-    return _report_job_status_response(request, detail)
+    return _recent_exports_response(request, context, report="expiring")
 
 
 @router.post("/database/report-jobs/{job_uuid}/retry")
@@ -546,9 +493,7 @@ def retry_report_job(
         uow.commit()
     new_job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(new_job_uuid)
-    if request.headers.get("HX-Request", "").lower() == "true":
-        return RedirectResponse(f"/database/report-jobs/{new_job_uuid}", status_code=303)
-    return RedirectResponse(f"/database/report-jobs/{new_job_uuid}", status_code=303)
+    return _recent_exports_response(request, context, report="expiring")
 
 
 @router.get("/database/report-jobs/{job_uuid}/artifact")

@@ -1,0 +1,73 @@
+<section id="customer-results" class="customer-ledger" aria-live="polite" aria-busy="false" data-ledger>
+  {% if customers.rows %}
+  <div class="ledger-head" role="presentation">
+    {% for column in customers.columns %}
+    {% if column.sort_href %}
+    <a class="ledger-sort{% if column.aria_sort != 'none' %} is-active{% endif %}" href="{{ column.sort_href }}"
+       hx-get="{{ column.sort_href }}" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true"
+       aria-label="Sort by {{ column.label }}{% if column.aria_sort != 'none' %}, currently {{ column.aria_sort }}{% endif %}">{{ column.label }}<span aria-hidden="true">{{ column.arrow }}</span></a>
+    {% else %}
+    <span class="ledger-sort">{{ column.label }}</span>
+    {% endif %}
+    {% endfor %}
+    <span></span>
+  </div>
+
+  <ul class="ledger-card">
+    {% for row in customers.rows %}
+    <li class="ledger-row" data-ledger-row>
+      <div class="ledger-line" data-ledger-line>
+        <span class="ledger-insured">
+          <a class="ledger-name" href="{{ row.detail_href }}">{{ row.full_name }}</a>
+          <small>{{ row.secondary }}</small>
+          {% if row.needs_real_name or row.is_orphan %}
+          <span class="ledger-flags">
+            {% if row.needs_real_name %}<span class="ledger-flag ledger-flag-warning">Needs real name</span>{% endif %}
+            {% if row.is_orphan %}<span class="ledger-flag">No policies</span>{% endif %}
+          </span>
+          {% endif %}
+        </span>
+        <span class="ledger-contact">
+          {% if row.email or row.phone %}
+          {% if row.email %}<span>{{ row.email }}</span>{% endif %}
+          {% if row.phone %}<small>{{ row.phone }}</small>{% endif %}
+          {% else %}<small>No contact details</small>{% endif %}
+        </span>
+        <span class="ledger-count">
+          {% if row.policy_count %}<b>{{ row.active_policy_count }}</b> active <small>· {{ row.policy_count }} total</small>{% else %}<small>—</small>{% endif %}
+        </span>
+        <span class="ledger-expires">
+          <b>{{ row.next_expiration_label }}</b>
+          {% if row.next_expiration_relative %}<span class="ledger-rel ledger-rel-{{ row.tone }}">{{ row.next_expiration_relative }}</span>{% endif %}
+        </span>
+        <span class="ledger-muted">{{ row.alternate_names or "—" }}</span>
+        <button type="button" class="ledger-toggle" aria-expanded="false" aria-controls="customer-preview-{{ row.id }}"
+                hx-get="{{ row.preview_href }}" hx-target="#customer-preview-{{ row.id }}"
+                hx-swap="innerHTML" hx-trigger="click once" data-ledger-toggle>
+          <span class="visually-hidden">Preview {{ row.full_name }}</span>
+        </button>
+      </div>
+      <div id="customer-preview-{{ row.id }}" class="ledger-preview" data-ledger-preview hidden>
+        <p class="ledger-preview-loading">Loading preview…</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+
+  <div class="ledger-footer">
+    <p>Showing <strong>{{ customers.start_item }}–{{ customers.end_item }}</strong> of <strong>{{ customers.total_items }}</strong> customers</p>
+    {% if customers.previous_href or customers.next_href %}
+    <nav class="pagination" aria-label="Customer result pages">
+      {% if customers.previous_href %}<a href="{{ customers.previous_href }}" hx-get="{{ customers.previous_href }}" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+      <span>Page {{ customers.page }} of {{ customers.total_pages }}</span>
+      {% if customers.next_href %}<a href="{{ customers.next_href }}" hx-get="{{ customers.next_href }}" hx-target="#customer-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="database-empty">
+    <p class="page-kicker">No results</p><h2>{{ customers.empty_title }}</h2><p>{{ customers.empty_message }}</p>
+    {% if customers.has_filters %}<a href="/database/customers">Clear search and filters</a>{% endif %}
+  </div>
+  {% endif %}
+</section>

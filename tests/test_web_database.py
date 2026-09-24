@@ -22,6 +22,7 @@ from core.database import (
     Customer,
     CustomerEntity,
     Driver,
+    Job,
     Party,
     PartyAlias,
     Policy,
@@ -685,7 +686,7 @@ def test_database_list_is_authenticated_and_server_paginated(monkeypatch, tmp_pa
     assert first.status_code == 200
     assert 'class="database-page"' in first.text
     assert 'class="database-tabs database-page-tabs"' in first.text
-    assert 'class="policy-table-wrap"' in first.text
+    assert 'class="policy-ledger"' in first.text
     assert "Showing <strong>1–25</strong> of <strong>30</strong> policies" in first.text
     assert "TNI-0030" in first.text
     assert "TNI-0001" not in first.text
@@ -708,7 +709,8 @@ def test_database_search_filter_and_sort_are_url_backed(monkeypatch, tmp_path):
     assert carrier.status_code == 200
     assert carrier.text.count("Northstar Mutual") == 4
     assert 'value="Northstar"' in carrier.text
-    assert 'option value="policy_number_asc" selected' in carrier.text
+    assert '<input type="hidden" name="sort" value="policy_number_asc">' in carrier.text
+    assert 'aria-label="Sort by Policy, currently ascending"' in carrier.text
     assert expired.status_code == 200
     assert "TNI-0001" in expired.text
     assert "Expired" in expired.text
@@ -739,8 +741,9 @@ def test_htmx_request_returns_only_matching_results_fragment(monkeypatch, tmp_pa
     assert "Application navigation" not in fragment.text
     assert "TNI-0030" in full.text and "TNI-0030" in fragment.text
     assert 'hx-target="#policy-results"' in fragment.text
-    assert "policy-columns" in full.text
-    assert 'class="policy-sort-link' in fragment.text
+    assert 'class="ledger-sort' in fragment.text
+    assert 'id="policy-ledger-controls"' in fragment.text
+    assert fragment.text.count('hx-swap-oob="outerHTML"') == 2
 
 
 def test_database_tabs_swap_workspace_content_without_full_page(monkeypatch, tmp_path):
@@ -768,11 +771,12 @@ def test_database_tabs_swap_workspace_content_without_full_page(monkeypatch, tmp
 
     assert 'aria-current="page">Customers' in customers.text
     assert 'id="customer-results"' in customers.text
-    assert "db-toolbar" in customers.text
+    assert "ledger-toolbar" in customers.text
     assert 'aria-current="page">Needs customer assignment' in assignment.text
     assert 'id="policy-results"' in assignment.text
     assert 'aria-current="page">Reports' in reports.text
-    assert 'id="report-estimate"' in reports.text
+    assert 'id="report-workspace"' in reports.text
+    assert 'id="report-results"' in reports.text
 
 
 def test_database_tabs_share_page_shell(monkeypatch, tmp_path):
@@ -798,45 +802,132 @@ def test_database_tabs_share_page_shell(monkeypatch, tmp_path):
 
     assert "Process new policy" in pages["policies"].text
     assert "Process new policy" not in pages["customers"].text
-    assert "db-toolbar" in pages["policies"].text
-    assert "db-toolbar" in pages["customers"].text
+    assert "ledger-toolbar" in pages["policies"].text
+    assert "ledger-toolbar" in pages["customers"].text
     assert "Download CSV" in pages["reports"].text
 
 
-def test_policy_column_visibility_and_sort_headers_are_url_backed(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-database-cols.db"
+def test_policy_ledger_sort_segments_and_grouping_are_url_backed(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-ledger.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    session = _seed(init_db(str(db_path)), count=30)
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=30)
+    with UnitOfWork(engine) as uow:
+        soon = uow.session.query(Policy).filter_by(policy_number="TNI-0003").one()
+        soon.expiration_date = date.today() + timedelta(days=10)
+        uow.commit()
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         default = client.get("/database/policies")
-        narrowed = client.get("/database/policies?cols=policy&cols=insured&cols=status")
-        comma = client.get("/database/policies?cols=policy,insured,status")
-        invalid = client.get("/database/policies?cols=premium,vehicles")
-        sorted_cols = client.get(
-            "/database/policies?cols=policy,insured&sort=insured_name_asc",
+        ascending = client.get(
+            "/database/policies?sort=insured_name_asc",
             headers={"HX-Request": "true"},
         )
-        page_two = client.get("/database/policies?cols=policy,insured&page=2")
+        descending = client.get("/database/policies?sort=policy_number_desc")
+        inactive = client.get("/database/policies?status=inactive")
+        expiring = client.get("/database/policies?status=expiring")
+        flat = client.get("/database/policies?group=0&sort=carrier_asc&page=2")
+        invalid_sort = client.get("/database/policies?sort=premium_asc")
 
     assert default.status_code == 200
-    assert 'data-label="Carrier"' in default.text
-    assert 'data-label="Updated"' not in default.text
-    assert 'name="cols" value="policy"' in narrowed.text
-    assert 'data-label="Carrier"' not in narrowed.text
-    assert 'data-label="Insured"' in narrowed.text
-    assert 'data-label="Status"' in narrowed.text
-    assert 'data-label="Carrier"' not in comma.text
-    assert 'data-label="Carrier"' in invalid.text
-    assert '<section id="policy-results"' in sorted_cols.text
-    assert "cols=policy%2Cinsured" in sorted_cols.text
-    assert "sort=insured_name_asc" in sorted_cols.text
-    assert 'aria-sort="ascending"' in sorted_cols.text
-    assert page_two.status_code == 200
-    assert "Showing <strong>26–30</strong>" in page_two.text
-    assert "cols=policy%2Cinsured" in page_two.text
-    assert 'hx-target="#policy-results"' in sorted_cols.text
+    assert "data-ledger-toggle" in default.text
+    assert "Active beyond 60 days · future" in default.text
+    assert 'class="ledger-segment-count">30<' in default.text
+    assert 'class="ledger-segment-count">29<' in default.text
+    assert 'class="ledger-segment-count">1<' in default.text
+    assert 'aria-label="Group by expiration, on"' in default.text
+
+    assert '<section id="policy-results"' in ascending.text
+    assert "<html" not in ascending.text
+    assert 'aria-label="Sort by Insured, currently ascending"' in ascending.text
+    assert "sort=insured_name_desc" in ascending.text
+    assert 'hx-target="#policy-results"' in ascending.text
+
+    assert descending.text.index("TNI-0030") < descending.text.index("TNI-0029")
+    assert 'aria-label="Sort by Policy, currently descending"' in descending.text
+
+    assert "TNI-0001" in inactive.text
+    assert "TNI-0002" not in inactive.text
+    assert "Expired &amp; canceled" in inactive.text
+    assert "expired 1 d ago" in inactive.text
+    assert "TNI-0003" in expiring.text and "TNI-0004" not in expiring.text
+    assert "Expiring within 30 days" in expiring.text
+    assert 'class="ledger-rel ledger-rel-urgent">in 10 d<' in expiring.text
+
+    assert 'aria-label="Group by expiration, off"' in flat.text
+    assert "ledger-group-head" not in flat.text
+    assert "Showing <strong>26–30</strong>" in flat.text
+    assert "group=0" in flat.text and "sort=carrier_asc" in flat.text
+    assert invalid_sort.status_code == 400
+
+
+def test_policy_ledger_row_preview_fragment(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-preview.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _seed(init_db(str(db_path)), count=3)
+    with UnitOfWork(init_db(str(db_path))) as uow:
+        policy_id = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        anonymous = client.get(f"/database/policies/{policy_id}/preview")
+        client.cookies.set("coi_session", session.raw_token)
+        preview = client.get(
+            f"/database/policies/{policy_id}/preview?back=/database/policies%3Fstatus%3Dactive",
+            headers={"HX-Request": "true"},
+        )
+        missing = client.get("/database/policies/999999/preview", headers={"HX-Request": "true"})
+
+    assert anonymous.status_code == 401
+    assert preview.status_code == 200
+    assert "<html" not in preview.text
+    assert "<h4>Coverages</h4><span>1</span>" in preview.text
+    assert "Auto Liability" in preview.text and "AUTO_LIAB" not in preview.text
+    assert "$1,000" in preview.text
+    assert "$1,000,000" in preview.text
+    assert "2024 Volvo VNL" in preview.text
+    assert "<code>4V4NC9EH0RN000001</code>" in preview.text
+    assert f'href="/coi/create?policy_id={policy_id}"' in preview.text
+    assert "back=/database/policies%3Fstatus%3Dactive" in preview.text
+    assert missing.status_code == 404
+
+
+def test_policy_ledger_export_selected_downloads_and_audits(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-export-selected.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=5)
+    with UnitOfWork(engine) as uow:
+        ids = [policy.id for policy in uow.session.query(Policy).order_by(Policy.id).limit(2).all()]
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/policies")
+        csrf = session.csrf_token
+        csrf_headers = {"X-CSRF-Token": csrf}
+        missing_csrf = client.post("/database/policies/export", data={"policy_id": ids})
+        empty = client.post("/database/policies/export", data={"_csrf": csrf}, headers=csrf_headers)
+        exported = client.post(
+            "/database/policies/export",
+            data={"_csrf": csrf, "policy_id": ids + [ids[0]]},
+            headers=csrf_headers,
+        )
+
+    assert 'form="policy-export-form"' in page.text
+    assert missing_csrf.status_code == 403
+    assert empty.status_code == 400
+    assert exported.status_code == 200
+    assert (
+        exported.headers["content-disposition"] == 'attachment; filename="policies_selected.xlsx"'
+    )
+    assert exported.headers["cache-control"] == "private, no-store"
+    assert exported.content[:2] == b"PK"
+    with UnitOfWork(engine) as uow:
+        events = uow.session.query(AuditEvent).filter_by(action="database.exported").all()
+        assert len(events) == 1
+        assert events[0].object_id == "selected_policies"
+        assert events[0].metadata_json["policy_count"] == 2
+        assert not events[0].metadata_json.get("search_term")
 
 
 def test_customer_directory_is_url_backed_paginated_and_htmx_addressable(monkeypatch, tmp_path):
@@ -877,6 +968,82 @@ def test_customer_directory_is_url_backed_paginated_and_htmx_addressable(monkeyp
     assert "Literal %_ Customer" in literal.text
     assert "Active Customer LLC" not in literal.text
     assert active_id not in orphan_ids
+
+
+def test_policy_ledger_remembers_view_preferences_but_not_filters(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-database-view-prefs.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _seed(init_db(str(db_path)), count=3)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        first = client.get("/database/policies")
+        chosen = client.get(
+            "/database/policies?status=active&sort=carrier_desc&group=0",
+            headers={"HX-Request": "true"},
+        )
+        returned = client.get("/database/policies")
+        searched = client.get("/database/policies?query=Fleet&sort=carrier_desc&group=0")
+        client.cookies.set("tni_policies_view", "sort=bogus&group=7")
+        tampered = client.get("/database/policies")
+
+    assert 'aria-label="Group by expiration, on"' in first.text
+    assert "tni_policies_view=" in chosen.headers["set-cookie"]
+    assert "Path=/database" in chosen.headers["set-cookie"]
+    assert "HttpOnly" in chosen.headers["set-cookie"]
+    assert 'aria-label="Group by expiration, off"' in returned.text
+    assert 'aria-label="Sort by Carrier, currently descending"' in returned.text
+    assert 'aria-current="true">All<' in returned.text
+    assert '<input type="hidden" name="sort" value="carrier_desc">' in searched.text
+    assert '<input type="hidden" name="group" value="0">' in searched.text
+    assert tampered.status_code == 200
+    assert 'aria-label="Group by expiration, on"' in tampered.text
+
+
+def test_customer_ledger_segments_sort_and_preview(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-ledger.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=2)
+    active_id, _orphan_ids = _seed_customer_directory(engine, orphan_count=2)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy.expiration_date = date.today() + timedelta(days=20)
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/customers")
+        by_policies = client.get(
+            "/database/customers?filter=all&sort=policies_desc",
+            headers={"HX-Request": "true"},
+        )
+        returned = client.get("/database/customers")
+        preview = client.get(
+            f"/database/customers/{active_id}/preview?filter=all&sort=policies_desc",
+            headers={"HX-Request": "true"},
+        )
+        invalid_sort = client.get("/database/customers?sort=premium_desc")
+
+    assert 'class="customer-ledger"' in page.text
+    assert 'class="ledger-segment-count">1<' in page.text
+    assert 'class="ledger-segment-count">3<' in page.text
+    assert "Active Customer LLC" in page.text
+    assert "in 20 d" in page.text
+    assert '<section id="customer-results"' in by_policies.text
+    assert 'id="customer-ledger-controls"' in by_policies.text
+    assert by_policies.text.index("Active Customer LLC") < by_policies.text.index("Orphan Customer")
+    assert 'aria-label="Sort by Policies, currently descending"' in by_policies.text
+    assert 'aria-label="Sort by Policies, currently descending"' in returned.text
+    assert preview.status_code == 200
+    assert "<html" not in preview.text
+    assert "TNI-0002" in preview.text
+    assert "Active Customer Transport" in preview.text
+    assert "Customer Party Alias" in preview.text
+    assert (
+        f'href="/database/customers/{active_id}?filter=all&amp;sort=policies_desc"' in preview.text
+    )
+    assert invalid_sort.status_code == 400
 
 
 def test_customer_detail_is_detached_preserves_list_state_and_shows_identity_forms(
@@ -1102,13 +1269,13 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/database/reports?days=30")
         estimate = client.get(
-            "/database/reports?days=60",
-            headers={"HX-Request": "true"},
+            "/database/reports?report=expiring&days=60",
+            headers={"HX-Request": "true", "HX-Target": "report-results"},
         )
         invalid = client.get("/database/reports?days=45")
         invalid_fragment = client.get(
             "/database/reports?days=45",
-            headers={"HX-Request": "true"},
+            headers={"HX-Request": "true", "HX-Target": "report-results"},
         )
         missing_csrf = client.post(
             "/database/reports/expiring-policies/csv",
@@ -1131,16 +1298,20 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
     assert 'class="database-tabs database-page-tabs"' in page.text
     assert 'href="/database/reports"' in page.text
     assert 'aria-current="page">Reports' in page.text
-    assert "1 policies expire within 30 days" in page.text
-    assert "Download CSV" in page.text and "Download Excel" in page.text
+    assert "<b>1</b> <span>rows · 5 columns</span>" in page.text
+    assert "Download CSV" in page.text and ">XLSX<" in page.text
     assert estimate.status_code == 200
-    assert estimate.text.lstrip().startswith('<section id="report-estimate"')
-    assert "2 policies expire within 60 days" in estimate.text
+    assert estimate.text.lstrip().startswith('<section id="report-results"')
+    assert '<div id="report-summary"' in estimate.text
+    assert 'hx-swap-oob="outerHTML"' in estimate.text
+    assert "<b>2</b> <span>rows · 5 columns</span>" in estimate.text
+    assert "TNI-0001" in estimate.text and "TNI-0002" in estimate.text
+    assert "TNI-0003" not in estimate.text
     assert "<html" not in estimate.text
     assert invalid.status_code == 422
     assert "30, 60, or 90 days" in invalid.text
     assert invalid_fragment.status_code == 422
-    assert invalid_fragment.text.lstrip().startswith('<section id="report-estimate"')
+    assert invalid_fragment.text.lstrip().startswith('<section id="report-results"')
     assert "30, 60, or 90 days" in invalid_fragment.text
     assert missing_csrf.status_code == 403
     assert "<html" in invalid.text
@@ -1193,12 +1364,12 @@ def test_additional_interests_report_estimate_download_and_audit(monkeypatch, tm
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
-        page = client.get("/database/reports")
+        page = client.get("/database/reports?report=interests")
         filtered = client.get(
-            "/database/reports?interest_name=Delta&interest_type=Certificate%20Holder",
+            "/database/reports?report=interests&interest_name=Delta&interest_type=Certificate%20Holder",
             headers={
                 "HX-Request": "true",
-                "HX-Target": "additional-interest-report-estimate",
+                "HX-Target": "report-results",
             },
         )
         csv_download = client.post(
@@ -1218,10 +1389,13 @@ def test_additional_interests_report_estimate_download_and_audit(monkeypatch, tm
 
     assert page.status_code == 200
     assert "Additional Interests" in page.text
-    assert "additional-interest-report-estimate" in page.text
+    assert 'id="report-interest-name"' in page.text
+    assert "Delta Express INC" in page.text and "Other Party" in page.text
     assert filtered.status_code == 200
-    assert filtered.text.lstrip().startswith('<section id="additional-interest-report-estimate"')
-    assert "1 additional interest relationships match" in filtered.text
+    assert filtered.text.lstrip().startswith('<section id="report-results"')
+    assert "<b>1</b> <span>rows · 5 columns</span>" in filtered.text
+    assert "Delta Express INC" in filtered.text
+    assert "Other Party" not in filtered.text
     assert csv_download.status_code == 200
     assert csv_download.headers["content-type"].startswith("text/csv")
     assert b"Delta Express INC" in csv_download.content
@@ -1269,6 +1443,7 @@ def test_database_reports_enforce_row_and_payload_limits_without_success_audit(
     with TestClient(create_app(row_limited, rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         page = client.get("/database/reports?days=30")
+        interests_page = client.get("/database/reports?report=interests")
         oversized = client.post(
             "/database/reports/expiring-policies/csv",
             data={"_csrf": session.csrf_token, "days": "30"},
@@ -1283,9 +1458,9 @@ def test_database_reports_enforce_row_and_payload_limits_without_success_audit(
         )
 
     assert page.status_code == 200
-    assert "Tracked generation required" in page.text
-    assert 'action="/database/reports/expiring-policies/csv"' not in page.text
-    assert 'action="/database/reports/additional-interests/csv"' in page.text
+    assert "Above the synchronous limit (1 rows)" in page.text
+    assert 'action="/database/reports/expiring-policies/csv' not in page.text
+    assert 'action="/database/reports/additional-interests/csv"' in interests_page.text
     assert oversized.status_code == 413
     assert "exceeds the synchronous generation limit" in oversized.text
     assert payload_oversized.status_code == 413
@@ -1294,349 +1469,164 @@ def test_database_reports_enforce_row_and_payload_limits_without_success_audit(
         assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0
 
 
-def test_database_report_job_submission_status_and_private_download(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-database-report-job.db"
+_REPORT_JOB_CASES = {
+    "expiring": {
+        "page": "/database/reports?days=30",
+        "path": "/database/reports/expiring-policies/{fmt}/jobs",
+        "data": {"days": "30"},
+        "label": "Expiring policies",
+        "csv_prefix": b"policy_number",
+    },
+    "customers": {
+        "page": "/database/reports?report=customers",
+        "path": "/database/reports/customer-directory/{fmt}/jobs",
+        "data": {},
+        "label": "Customer directory",
+        "csv_prefix": b"full_name",
+    },
+    "full": {
+        "page": "/database/reports?report=full",
+        "path": "/database/reports/full-policy-database/{fmt}/jobs",
+        "data": {},
+        "label": "Full policy database",
+        "csv_prefix": b"PK",
+    },
+    "search": {
+        "page": "/database/reports?report=search&q=TNI-0001",
+        "path": "/database/reports/search-results/{fmt}/jobs",
+        "data": {"search_term": "TNI-0001"},
+        "label": "Search results",
+        "csv_prefix": b"PK",
+    },
+}
+
+
+def _report_job_app(tmp_path, monkeypatch, name: str):
+    db_path = tmp_path / f"{name}.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
     session = _seed(engine, count=2)
     with UnitOfWork(engine) as uow:
         for policy in uow.session.query(Policy).all():
             policy.expiration_date = date.today() + timedelta(days=1)
-        uow.commit()
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_sync_row_limit=1,
-        report_jobs_inline_enabled=True,
-    )
-
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
-        client.cookies.set("coi_session", session.raw_token)
-        page = client.get("/database/reports?days=30")
-        submitted = client.post(
-            "/database/reports/expiring-policies/csv/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "days": "30",
-                "idempotency_key": "web-report-job-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert submitted.status_code == 303
-        status_path = submitted.headers["location"]
-        status_page = client.get(status_path)
-        fragment = client.get(f"{status_path}/status", headers={"HX-Request": "true"})
-        download = client.get(f"{status_path}/artifact")
-
-    assert "Generate CSV in background" in page.text
-    assert status_page.status_code == 200
-    assert "Succeeded" in status_page.text
-    assert fragment.text.lstrip().startswith('<section id="report-job-status"')
-    assert "hx-trigger" not in fragment.text
-    assert download.status_code == 200
-    assert download.headers["cache-control"] == "private, no-store"
-    assert download.headers["x-content-type-options"] == "nosniff"
-    assert download.content.startswith(b"policy_number")
-
-
-def test_database_report_job_cancel_and_retry(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-database-report-cancel-retry.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
-    with UnitOfWork(engine) as uow:
-        for policy in uow.session.query(Policy).all():
-            policy.expiration_date = date.today() + timedelta(days=1)
-        uow.commit()
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_sync_row_limit=1,
-        report_jobs_inline_enabled=True,
-    )
-
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
-        client.cookies.set("coi_session", session.raw_token)
-        # Create a queued job without dispatching by temporarily disabling dispatch.
-        from core.platform.runtime import AppRuntime
-
-        original_dispatch = AppRuntime.dispatch_job
-        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
-        submitted = client.post(
-            "/database/reports/expiring-policies/csv/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "days": "30",
-                "idempotency_key": "web-cancel-job-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert submitted.status_code == 303
-        job_path = submitted.headers["location"]
-        cancelled = client.post(
-            f"{job_path}/cancel",
-            data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
-        )
-        assert cancelled.status_code == 200
-        assert "Cancelled" in cancelled.text
-        assert "Retry report" in cancelled.text
-
-        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
-        retried = client.post(
-            f"{job_path}/retry",
-            data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert retried.status_code == 303
-        new_path = retried.headers["location"]
-        assert new_path != job_path
-        new_page = client.get(new_path)
-        assert new_page.status_code == 200
-        assert (
-            "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
-        )
-
-
-def test_customer_directory_report_job_submission_status_and_download(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-customer-directory-report-job.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=1)
-    with UnitOfWork(engine) as uow:
         uow.session.add(Customer(full_name="Web Directory Customer"))
         uow.commit()
     settings = WebSettings(
         environment="development",
         public_origin="http://testserver",
         allowed_hosts=("testserver",),
+        report_sync_row_limit=1,
         report_jobs_inline_enabled=True,
     )
-
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
-        client.cookies.set("coi_session", session.raw_token)
-        page = client.get("/database/reports")
-        submitted = client.post(
-            "/database/reports/customer-directory/csv/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "idempotency_key": "web-customer-dir-job-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert submitted.status_code == 303
-        status_path = submitted.headers["location"]
-        status_page = client.get(status_path)
-        download = client.get(f"{status_path}/artifact")
-
-    assert "Customer directory" in page.text
-    assert "Generate CSV in background" in page.text
-    assert "Full policy database" in page.text
-    assert "Generate CSV zip in background" in page.text
-    assert "All matching search results" in page.text
-    assert "Search term required" in page.text
-    assert status_page.status_code == 200
-    assert "Customer directory report" in status_page.text
-    assert "Succeeded" in status_page.text
-    assert download.status_code == 200
-    assert download.headers["cache-control"] == "private, no-store"
-    assert download.content.startswith(b"full_name")
-    assert b"Web Directory Customer" in download.content
+    return engine, session, create_app(settings, rate_limiter=MemoryRateLimiter())
 
 
-def test_customer_directory_report_job_cancel_and_retry(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-customer-directory-cancel-retry.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=1)
+def _latest_job_uuid(engine) -> str:
     with UnitOfWork(engine) as uow:
-        uow.session.add(Customer(full_name="Cancel Retry Customer"))
-        uow.commit()
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_jobs_inline_enabled=True,
-    )
+        return str(uow.session.query(Job).order_by(Job.id.desc()).first().job_uuid)
 
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+
+@pytest.mark.parametrize("kind", sorted(_REPORT_JOB_CASES))
+def test_report_job_submission_updates_recent_exports_in_place(monkeypatch, tmp_path, kind):
+    case = _REPORT_JOB_CASES[kind]
+    engine, session, app = _report_job_app(tmp_path, monkeypatch, f"web-report-job-{kind}")
+    csrf = {"X-CSRF-Token": session.csrf_token}
+
+    with TestClient(app) as client:
         client.cookies.set("coi_session", session.raw_token)
-        from core.platform.runtime import AppRuntime
-
-        original_dispatch = AppRuntime.dispatch_job
-        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
+        page = client.get(case["page"])
         submitted = client.post(
-            "/database/reports/customer-directory/xlsx/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "idempotency_key": "web-customer-dir-cancel-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
+            case["path"].format(fmt="csv"),
+            data={"_csrf": session.csrf_token, "idempotency_key": f"{kind}-1", **case["data"]},
+            headers={**csrf, "HX-Request": "true", "HX-Target": "recent-exports"},
+        )
+        job_uuid = _latest_job_uuid(engine)
+        repeated = client.post(
+            case["path"].format(fmt="csv"),
+            data={"_csrf": session.csrf_token, "idempotency_key": f"{kind}-1", **case["data"]},
+            headers={**csrf, "HX-Request": "true", "HX-Target": "recent-exports"},
+        )
+        plain = client.post(
+            case["path"].format(fmt="xlsx"),
+            data={"_csrf": session.csrf_token, "idempotency_key": f"{kind}-2", **case["data"]},
+            headers=csrf,
             follow_redirects=False,
         )
-        assert submitted.status_code == 303
-        job_path = submitted.headers["location"]
-        cancelled = client.post(
-            f"{job_path}/cancel",
-            data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
-        )
-        assert cancelled.status_code == 200
-        assert "Cancelled" in cancelled.text
-        assert "Customer directory report" in cancelled.text
-        assert "Retry report" in cancelled.text
+        download = client.get(f"/database/report-jobs/{job_uuid}/artifact")
+        old_page = client.get(f"/database/report-jobs/{job_uuid}")
 
-        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
-        retried = client.post(
-            f"{job_path}/retry",
-            data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert retried.status_code == 303
-        new_path = retried.headers["location"]
-        assert new_path != job_path
-        new_page = client.get(new_path)
-        assert new_page.status_code == 200
-        assert "Customer directory report" in new_page.text
-        assert (
-            "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
-        )
-
-
-def test_full_policy_database_report_job_submission_status_and_download(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-full-policy-database-report-job.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_jobs_inline_enabled=True,
-    )
-
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
-        client.cookies.set("coi_session", session.raw_token)
-        page = client.get("/database/reports")
-        submitted = client.post(
-            "/database/reports/full-policy-database/xlsx/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "idempotency_key": "web-full-db-job-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert submitted.status_code == 303
-        status_path = submitted.headers["location"]
-        status_page = client.get(status_path)
-        download = client.get(f"{status_path}/artifact")
-
-    assert "Full policy database" in page.text
-    assert "Generate Excel in background" in page.text
-    assert "All matching search results" in page.text
-    assert status_page.status_code == 200
-    assert "Full policy database report" in status_page.text
-    assert "Succeeded" in status_page.text
+    assert f'action="{case["path"].format(fmt="csv")}"' in page.text
+    assert 'hx-target="#recent-exports"' in page.text
+    assert "Start export job" in page.text
+    assert submitted.status_code == 200
+    assert submitted.text.lstrip().startswith('<section id="recent-exports"')
+    assert "<html" not in submitted.text
+    assert case["label"] in submitted.text and "· CSV" in submitted.text
+    assert f'href="/database/report-jobs/{job_uuid}/artifact"' in submitted.text
+    assert "hx-trigger" not in submitted.text
+    assert repeated.text.count(f"/database/report-jobs/{job_uuid}/artifact") == 1
+    assert plain.status_code == 303
+    assert plain.headers["location"] == f"/database/reports?report={kind}"
     assert download.status_code == 200
     assert download.headers["cache-control"] == "private, no-store"
-    assert download.content[:2] == b"PK"
+    assert download.headers["x-content-type-options"] == "nosniff"
+    assert download.content.startswith(case["csv_prefix"])
+    assert old_page.status_code == 404
 
 
-def test_full_policy_database_report_job_cancel_and_retry(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-full-policy-database-cancel-retry.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=1)
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_jobs_inline_enabled=True,
-    )
+@pytest.mark.parametrize("kind", sorted(_REPORT_JOB_CASES))
+def test_report_job_cancel_and_retry_stay_in_recent_exports(monkeypatch, tmp_path, kind):
+    case = _REPORT_JOB_CASES[kind]
+    engine, session, app = _report_job_app(tmp_path, monkeypatch, f"web-report-cancel-{kind}")
+    htmx = {
+        "X-CSRF-Token": session.csrf_token,
+        "HX-Request": "true",
+        "HX-Target": "recent-exports",
+    }
+    from core.platform.runtime import AppRuntime
 
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+    with TestClient(app) as client:
         client.cookies.set("coi_session", session.raw_token)
-        from core.platform.runtime import AppRuntime
-
         original_dispatch = AppRuntime.dispatch_job
         monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
-        submitted = client.post(
-            "/database/reports/full-policy-database/csv/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "idempotency_key": "web-full-db-cancel-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
+        queued = client.post(
+            case["path"].format(fmt="csv"),
+            data={"_csrf": session.csrf_token, "idempotency_key": f"{kind}-c", **case["data"]},
+            headers=htmx,
         )
-        assert submitted.status_code == 303
-        job_path = submitted.headers["location"]
+        job_uuid = _latest_job_uuid(engine)
         cancelled = client.post(
-            f"{job_path}/cancel",
+            f"/database/report-jobs/{job_uuid}/cancel",
             data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+            headers=htmx,
         )
-        assert cancelled.status_code == 200
-        assert "Cancelled" in cancelled.text
-        assert "Full policy database report" in cancelled.text
-        assert "Retry report" in cancelled.text
-
         monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
         retried = client.post(
-            f"{job_path}/retry",
+            f"/database/report-jobs/{job_uuid}/retry",
             data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
+            headers=htmx,
         )
-        assert retried.status_code == 303
-        new_path = retried.headers["location"]
-        assert new_path != job_path
-        new_page = client.get(new_path)
-        assert new_page.status_code == 200
-        assert "Full policy database report" in new_page.text
-        assert (
-            "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
-        )
+        new_job_uuid = _latest_job_uuid(engine)
+
+    assert queued.status_code == 200
+    assert "Queued" in queued.text
+    assert 'hx-trigger="load delay:3s"' in queued.text
+    assert f"/database/report-jobs/{job_uuid}/cancel" in queued.text
+    assert cancelled.status_code == 200
+    assert "Cancelled" in cancelled.text
+    assert f"/database/report-jobs/{job_uuid}/retry" in cancelled.text
+    assert retried.status_code == 200
+    assert new_job_uuid != job_uuid
+    assert f"/database/report-jobs/{new_job_uuid}/artifact" in retried.text
 
 
-def test_search_results_report_job_submission_status_and_download(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-search-results-report-job.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=2)
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_jobs_inline_enabled=True,
-    )
+def test_search_results_report_requires_a_term(monkeypatch, tmp_path):
+    _engine, session, app = _report_job_app(tmp_path, monkeypatch, "web-report-search-term")
 
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+    with TestClient(app) as client:
         client.cookies.set("coi_session", session.raw_token)
-        empty_page = client.get("/database/reports")
-        page = client.get("/database/reports?q=TNI-0001")
-        submitted = client.post(
-            "/database/reports/search-results/xlsx/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "search_term": "TNI-0001",
-                "idempotency_key": "web-search-results-job-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert submitted.status_code == 303
-        status_path = submitted.headers["location"]
-        status_page = client.get(status_path)
-        download = client.get(f"{status_path}/artifact")
+        empty_page = client.get("/database/reports?report=search")
+        page = client.get("/database/reports?report=search&q=TNI-0001")
         blank = client.post(
             "/database/reports/search-results/csv/jobs",
             data={
@@ -1648,75 +1638,11 @@ def test_search_results_report_job_submission_status_and_download(monkeypatch, t
             follow_redirects=False,
         )
 
-    assert "Search term required" in empty_page.text
-    # Empty page should not offer search-results generate buttons (can_generate false).
+    assert "Enter a search term to preview and export matching policies." in empty_page.text
     assert 'action="/database/reports/search-results/xlsx/jobs"' not in empty_page.text
-    assert "Search: TNI-0001" in page.text
-    assert 'action="/database/reports/search-results/xlsx/jobs"' in page.text
-    assert status_page.status_code == 200
-    assert "Search results report" in status_page.text
-    assert "Succeeded" in status_page.text
-    assert download.status_code == 200
-    assert download.content[:2] == b"PK"
+    assert 'value="TNI-0001"' in page.text
+    assert "<b>1</b> <span>rows · 6 columns</span>" in page.text
     assert blank.status_code == 400
-
-
-def test_search_results_report_job_cancel_and_retry(monkeypatch, tmp_path):
-    db_path = tmp_path / "web-search-results-cancel-retry.db"
-    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
-    engine = init_db(str(db_path))
-    session = _seed(engine, count=1)
-    settings = WebSettings(
-        environment="development",
-        public_origin="http://testserver",
-        allowed_hosts=("testserver",),
-        report_jobs_inline_enabled=True,
-    )
-
-    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
-        client.cookies.set("coi_session", session.raw_token)
-        from core.platform.runtime import AppRuntime
-
-        original_dispatch = AppRuntime.dispatch_job
-        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
-        submitted = client.post(
-            "/database/reports/search-results/csv/jobs",
-            data={
-                "_csrf": session.csrf_token,
-                "search_term": "TNI-0001",
-                "idempotency_key": "web-search-cancel-1",
-            },
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert submitted.status_code == 303
-        job_path = submitted.headers["location"]
-        cancelled = client.post(
-            f"{job_path}/cancel",
-            data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
-        )
-        assert cancelled.status_code == 200
-        assert "Cancelled" in cancelled.text
-        assert "Search results report" in cancelled.text
-        assert "Retry report" in cancelled.text
-
-        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
-        retried = client.post(
-            f"{job_path}/retry",
-            data={"_csrf": session.csrf_token},
-            headers={"X-CSRF-Token": session.csrf_token},
-            follow_redirects=False,
-        )
-        assert retried.status_code == 303
-        new_path = retried.headers["location"]
-        assert new_path != job_path
-        new_page = client.get(new_path)
-        assert new_page.status_code == 200
-        assert "Search results report" in new_page.text
-        assert (
-            "Succeeded" in new_page.text or "Queued" in new_page.text or "Running" in new_page.text
-        )
 
 
 def test_database_report_generation_failure_does_not_record_success_audit(monkeypatch, tmp_path):
