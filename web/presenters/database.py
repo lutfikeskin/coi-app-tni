@@ -38,6 +38,7 @@ from core.application.policy_normalization import format_policy_type_label
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import coverage_display_order, format_currency
 from core.insured_entity import is_organization_name
+from integrations.bitrix.client import deal_url
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
     hide_in_minimal,
@@ -59,6 +60,10 @@ POLICY_COLUMN_KEYS = (
     "updated",
     "interest_name",
     "interest_type",
+    "customer_email",
+    "sales_manager",
+    "responsible_agent",
+    "bitrix_deal",
 )
 DEFAULT_POLICY_COLUMNS = (
     "policy",
@@ -78,6 +83,10 @@ _POLICY_COLUMN_LABELS = {
     "updated": "Updated",
     "interest_name": "Additional Interest",
     "interest_type": "Interest Type",
+    "customer_email": "Customer Email",
+    "sales_manager": "Sales Manager",
+    "responsible_agent": "Responsible Agent",
+    "bitrix_deal": "Bitrix Deal",
 }
 _POLICY_COLUMN_SORTS = {
     "policy": "policy_number_asc",
@@ -102,6 +111,10 @@ class PolicyRowView:
     updated_label: str
     matched_interest_names: str = ""
     matched_interest_types: str = ""
+    customer_email: str = ""
+    sales_manager: str = ""
+    responsible_agent: str = ""
+    bitrix_deal_href: str = ""
 
 
 @dataclass(frozen=True)
@@ -171,6 +184,15 @@ class CustomerAssignmentView:
 
 
 @dataclass(frozen=True)
+class PolicyBitrixView:
+    deal_href: str
+    contact_email: str
+    sales_manager: str
+    responsible_agent: str
+    synced_label: str
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -182,6 +204,7 @@ class PolicyDetailView:
     policy_type_label: str = ""
     notice: str | None = None
     notice_tone: str = "success"
+    bitrix: PolicyBitrixView | None = None
 
 
 @dataclass(frozen=True)
@@ -437,6 +460,7 @@ def present_policy_results(
     empty_message: str | None = None,
     cols: list[str] | str | None = None,
     table_controls_enabled: bool = False,
+    bitrix_portal_url: str = "",
 ) -> PolicyResultsView:
     detail_root = detail_base_path or "/database/policies"
     rows = tuple(
@@ -453,6 +477,10 @@ def present_policy_results(
             updated_label=_datetime_label(item.updated_at),
             matched_interest_names=item.matched_interest_names,
             matched_interest_types=item.matched_interest_types,
+            customer_email=item.customer_email,
+            sales_manager=item.sales_manager,
+            responsible_agent=item.responsible_agent,
+            bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
         )
         for item in result.items
     )
@@ -1137,6 +1165,7 @@ def present_policy_detail(
     back_href: str = "/database/policies",
     notice: str | None = None,
     notice_tone: str = "success",
+    bitrix_portal_url: str = "",
 ) -> PolicyDetailView:
     if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
         back_label = "← Back to review"
@@ -1159,6 +1188,19 @@ def present_policy_detail(
         policy_type_label=format_policy_type_label(policy.policy_type),
         notice=notice,
         notice_tone=notice_tone,
+        bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
+    )
+
+
+def _present_policy_bitrix(policy: PolicyDetail, portal_url: str) -> PolicyBitrixView | None:
+    if not policy.bitrix_deal_id:
+        return None
+    return PolicyBitrixView(
+        deal_href=deal_url(portal_url, policy.bitrix_deal_id),
+        contact_email=policy.bitrix_contact_email or "",
+        sales_manager=policy.bitrix_sales_manager_name or "",
+        responsible_agent=policy.bitrix_responsible_agent_name or "",
+        synced_label=_datetime_label(policy.bitrix_synced_at) if policy.bitrix_synced_at else "",
     )
 
 

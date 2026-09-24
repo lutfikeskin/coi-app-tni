@@ -105,11 +105,11 @@
       <input type="hidden" name="status" value="{{ page.results.status }}">
       <input type="hidden" name="changed_only" value="{% if page.results.changed_only %}1{% else %}0{% endif %}">
       <label class="bx-check">
-        <input type="checkbox" name="confirm" value="1" {% if page.results.ready_to_import_count==0 %}disabled{% endif
-          %}>
-        Import {{ page.results.ready_to_import_count }}
+        {% set actionable = page.results.ready_to_import_count + page.results.link_only_count %}
+        <input type="checkbox" name="confirm" value="1" {% if actionable==0 %}disabled{% endif %}>
+        Import {{ page.results.ready_to_import_count }}{% if page.results.link_only_count %} and link {{ page.results.link_only_count }} deals{% endif %}
       </label>
-      <button type="submit" class="bx-btn-primary" {% if page.results.ready_to_import_count==0 %}disabled
+      <button type="submit" class="bx-btn-primary" {% if actionable==0 %}disabled
         aria-disabled="true" {% endif %}
         title="Writes Bitrix amounts onto exact policy matches. Leaves premiums entered here or from extraction alone.">
         Import matches

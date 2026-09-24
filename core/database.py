@@ -1007,6 +1007,9 @@ class Policy(Base):
     bitrix_premium = Column(String, nullable=True)
     bitrix_premium_amount = Column(String, nullable=True)
     bitrix_premium_currency = Column(String(3), nullable=True)
+    bitrix_contact_email = Column(String, nullable=True)
+    bitrix_sales_manager_name = Column(String, nullable=True)
+    bitrix_responsible_agent_name = Column(String, nullable=True)
     state = Column(String)
     financial_responsibility_name = Column(String)
     has_full_collision = Column(Boolean)
@@ -1500,6 +1503,13 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
         connection.execute(
             text("ALTER TABLE policies ADD COLUMN bitrix_premium_currency VARCHAR(3)")
         )
+    for column in (
+        "bitrix_contact_email",
+        "bitrix_sales_manager_name",
+        "bitrix_responsible_agent_name",
+    ):
+        if column not in policy_cols_refresh:
+            connection.execute(text(f"ALTER TABLE policies ADD COLUMN {column} VARCHAR"))
 
     if "integration_sync_runs" not in table_names:
         Base.metadata.tables["integration_sync_runs"].create(connection)

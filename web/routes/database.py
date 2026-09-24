@@ -29,6 +29,7 @@ from core.application.policy_collection_edits import (
     parse_vehicle_rows,
 )
 from core.database import Policy as PolicyModel
+from core.platform.bitrix_config import bitrix_portal_url
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.presenters.database import (
     AssignmentCandidateView,
@@ -819,6 +820,7 @@ def policy_detail(
                 detail,
                 back_href=back_href,
                 notice="Policy details updated." if saved else None,
+                bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
             ),
             "delete_view": present_policy_delete_link(policy_id),
         }

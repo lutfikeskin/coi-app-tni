@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Iterable
 
 from sqlalchemy.orm import Session
 
-from core.audit import AuditActor, AuditService
 from core.application.policy_persistence import PolicyPersistenceService
+from core.audit import AuditActor, AuditService
 from core.database import ExternalPremiumSnapshot, Policy
 from core.duplicate_detection import normalize_policy_number
 from core.external_premium import INTEGRATION_BITRIX_PREMIUM, premium_values_differ
@@ -22,9 +23,21 @@ from integrations.bitrix.client import (
     NEW_INSURANCE_COMPANY_FIELD,
     NEW_POLICY_NUMBER_FIELD,
     PREMIUM_PRICE_FIELD,
+    RESPONSIBLE_AGENT_FIELD,
+    SALES_MANAGER_FIELD,
+    BitrixApiError,
     BitrixClient,
     parse_bitrix_money,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _first_id(value) -> str | None:
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    text = str(value or "").strip()
+    return text if text.isdigit() and text != "0" else None
 
 
 @dataclass(frozen=True)
@@ -40,6 +53,15 @@ class BitrixPremiumRecord:
     carrier_name: str | None = None
     stage_id: str | None = None
     stage_name: str | None = None
+    contact_id: str | None = None
+    sales_manager_id: str | None = None
+    responsible_agent_id: str | None = None
+    contact_email: str | None = None
+    sales_manager_name: str | None = None
+    responsible_agent_name: str | None = None
+    # True when the lookup ran and answered; an empty value then means "none".
+    contact_lookup_ok: bool = False
+    user_lookup_ok: bool = False
 
     @classmethod
     def from_item(
@@ -48,7 +70,7 @@ class BitrixPremiumRecord:
         *,
         carrier_options: dict[str, str] | None = None,
         stage_options: dict[str, str] | None = None,
-    ) -> "BitrixPremiumRecord | None":
+    ) -> BitrixPremiumRecord | None:
         money = parse_bitrix_money(item.get(PREMIUM_PRICE_FIELD))
         policy_number = str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip()
         if not policy_number:
@@ -68,6 +90,9 @@ class BitrixPremiumRecord:
             carrier_name=carrier_name,
             stage_id=stage_id,
             stage_name=(stage_options or {}).get(stage_id or ""),
+            contact_id=_first_id(item.get("contactIds")) or _first_id(item.get("contactId")),
+            sales_manager_id=_first_id(item.get(SALES_MANAGER_FIELD)),
+            responsible_agent_id=_first_id(item.get(RESPONSIBLE_AGENT_FIELD)),
         )
 
 
@@ -80,6 +105,9 @@ class BitrixPremiumMatch:
     local_policy_number: str | None = None
     local_premium: str | None = None
     premium_changed: bool = False
+    # One local policy and one Bitrix deal share this number, so the deal link and
+    # deal people can be stored even when the premium itself is not imported.
+    links_policy: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,11 +147,89 @@ def records_from_client(
     return records
 
 
-def apply_bitrix_metadata(policy: Policy, match: BitrixPremiumMatch, *, synced_at: datetime | None = None) -> bool:
+def listing_truncated(client: BitrixClient) -> bool:
+    """Whether the last deal listing stopped at max_records before the end."""
+    return getattr(client, "last_list_truncated", False) is True
+
+
+def _still_matches(policy: Policy, match: BitrixPremiumMatch) -> bool:
+    """Recheck a match made before provider calls; the policy may have changed."""
+    return bool(policy.policy_number) and normalize_policy_number(
+        policy.policy_number
+    ) == normalize_policy_number(match.bitrix.policy_number)
+
+
+@dataclass(frozen=True)
+class BitrixPeopleLookup:
+    resolved: int = 0
+    contact_lookup_failed: bool = False
+    user_lookup_failed: bool = False
+
+
+def resolve_deal_people(
+    client: BitrixClient,
+    matches: list[BitrixPremiumMatch],
+) -> tuple[list[BitrixPremiumMatch], BitrixPeopleLookup]:
+    """Fill contact email and employee names for deals linked to one policy.
+
+    A failed lookup (for example a webhook without the user_basic scope) leaves
+    the values empty; premium sync still proceeds.
+    """
+    targets = [match for match in matches if match.links_policy]
+    if not targets:
+        return matches, BitrixPeopleLookup()
+    emails: dict[str, str] = {}
+    names: dict[str, str] = {}
+    contact_failed = False
+    user_failed = False
+    try:
+        emails = client.contact_emails(match.bitrix.contact_id for match in targets)
+    except BitrixApiError as exc:
+        contact_failed = True
+        logger.warning("Bitrix contact lookup failed: %s", type(exc).__name__)
+    try:
+        names = client.user_names(
+            user_id
+            for match in targets
+            for user_id in (match.bitrix.sales_manager_id, match.bitrix.responsible_agent_id)
+        )
+    except BitrixApiError as exc:
+        user_failed = True
+        logger.warning("Bitrix user lookup failed: %s", type(exc).__name__)
+
+    resolved = 0
+    enriched: list[BitrixPremiumMatch] = []
+    for match in matches:
+        if not match.links_policy:
+            enriched.append(match)
+            continue
+        record = match.bitrix
+        people = replace(
+            record,
+            contact_email=emails.get(record.contact_id or ""),
+            sales_manager_name=names.get(record.sales_manager_id or ""),
+            responsible_agent_name=names.get(record.responsible_agent_id or ""),
+            contact_lookup_ok=not contact_failed,
+            user_lookup_ok=not user_failed,
+        )
+        if people.contact_email or people.sales_manager_name or people.responsible_agent_name:
+            resolved += 1
+        enriched.append(replace(match, bitrix=people))
+    return enriched, BitrixPeopleLookup(
+        resolved=resolved,
+        contact_lookup_failed=contact_failed,
+        user_lookup_failed=user_failed,
+    )
+
+
+def apply_bitrix_metadata(
+    policy: Policy, match: BitrixPremiumMatch, *, synced_at: datetime | None = None
+) -> bool:
     """Update Bitrix link metadata on a matched policy. Returns True when fields changed."""
     synced = synced_at or utcnow()
     changed = False
-    if policy.bitrix_deal_id != match.bitrix.deal_id:
+    deal_changed = policy.bitrix_deal_id != match.bitrix.deal_id
+    if deal_changed:
         policy.bitrix_deal_id = match.bitrix.deal_id
         changed = True
     if policy.premium_match_status != match.status:
@@ -132,6 +238,21 @@ def apply_bitrix_metadata(policy: Policy, match: BitrixPremiumMatch, *, synced_a
     if policy.premium_synced_at != synced:
         policy.premium_synced_at = synced
         changed = True
+    # A successful lookup is authoritative, so an empty answer clears the old
+    # value (a removed contact must not keep receiving COI CCs). A failed lookup
+    # keeps what we had, unless the policy now points at a different deal.
+    record = match.bitrix
+    for column, value, looked_up in (
+        ("bitrix_contact_email", record.contact_email, record.contact_lookup_ok),
+        ("bitrix_sales_manager_name", record.sales_manager_name, record.user_lookup_ok),
+        ("bitrix_responsible_agent_name", record.responsible_agent_name, record.user_lookup_ok),
+    ):
+        if not (looked_up or deal_changed):
+            continue
+        new_value = value or None
+        if getattr(policy, column) != new_value:
+            setattr(policy, column, new_value)
+            changed = True
     return changed
 
 
@@ -200,16 +321,34 @@ class BitrixPremiumImportService:
         stage_ids: list[str] | None = None,
         require_premium: bool = True,
     ) -> list[BitrixPremiumMatch]:
-        return self.preview(
-            records_from_client(
-                client,
-                max_records=max_records,
-                stage_ids=stage_ids,
-                require_premium=require_premium,
-            )
+        records = records_from_client(
+            client,
+            max_records=max_records,
+            stage_ids=stage_ids,
+            require_premium=require_premium,
         )
+        matches = self.preview(records, complete=not listing_truncated(client))
+        self.end_read_transaction()
+        matches, _ = resolve_deal_people(client, matches)
+        return matches
 
-    def preview(self, records: Iterable[BitrixPremiumRecord]) -> list[BitrixPremiumMatch]:
+    def end_read_transaction(self) -> None:
+        """Release the connection before slow, rate-limited provider calls."""
+        if self.session.in_transaction():
+            self.session.commit()
+
+    def preview(
+        self,
+        records: Iterable[BitrixPremiumRecord],
+        *,
+        complete: bool = True,
+    ) -> list[BitrixPremiumMatch]:
+        """Match Bitrix records to local policies.
+
+        ``complete`` says the records cover every eligible deal. A capped fetch
+        cannot prove a deal is the only one for its number, so it never links
+        deal people to a policy.
+        """
         rows = list(records)
         duplicate_counts = Counter(
             normalized
@@ -222,16 +361,29 @@ class BitrixPremiumImportService:
         for record in rows:
             normalized = normalize_policy_number(record.policy_number)
             if not normalized:
-                matches.append(BitrixPremiumMatch("no_match", "Bitrix policy number is blank.", record))
+                matches.append(
+                    BitrixPremiumMatch("no_match", "Bitrix policy number is blank.", record)
+                )
                 continue
             candidates = policies_by_number.get(normalized, [])
             if not candidates:
-                matches.append(BitrixPremiumMatch(self.NO_MATCH, "No local policy has this policy number.", record))
+                matches.append(
+                    BitrixPremiumMatch(
+                        self.NO_MATCH, "No local policy has this policy number.", record
+                    )
+                )
                 continue
             if len(candidates) > 1:
-                matches.append(BitrixPremiumMatch(self.NEEDS_REVIEW, "Multiple local policies normalize to this number.", record))
+                matches.append(
+                    BitrixPremiumMatch(
+                        self.NEEDS_REVIEW,
+                        "Multiple local policies normalize to this number.",
+                        record,
+                    )
+                )
                 continue
             policy = candidates[0]
+            unique_deal = duplicate_counts[normalized] == 1
             if not record.has_premium:
                 matches.append(
                     BitrixPremiumMatch(
@@ -242,6 +394,7 @@ class BitrixPremiumImportService:
                         local_policy_number=policy.policy_number,
                         local_premium=policy.premium or None,
                         premium_changed=False,
+                        links_policy=unique_deal and complete,
                     )
                 )
                 continue
@@ -261,6 +414,7 @@ class BitrixPremiumImportService:
                     local_policy_number=policy.policy_number,
                     local_premium=local_premium or None,
                     premium_changed=premium_changed,
+                    links_policy=complete and status == self.AUTO_MATCH,
                 )
             )
 
@@ -288,12 +442,26 @@ class BitrixPremiumImportService:
 
         for match in matches:
             if match.status != self.AUTO_MATCH or match.policy_id is None:
-                skipped += 1
+                # Link-only deals (e.g. no premium) still carry the deal link and people.
+                linked = self.session.get(Policy, match.policy_id) if match.links_policy else None
+                if (
+                    linked is not None
+                    and _still_matches(linked, match)
+                    and apply_bitrix_metadata(linked, match, synced_at=synced_at)
+                ):
+                    linked.updated_at = synced_at
+                    pending_metadata.append((linked, match))
+                else:
+                    skipped += 1
                 continue
             policy = self.session.get(Policy, match.policy_id)
             if not policy:
                 failed += 1
                 messages.append(f"Policy id {match.policy_id} no longer exists.")
+                continue
+            if not _still_matches(policy, match):
+                skipped += 1
+                messages.append(f"Policy id {policy.id} changed since the match; fetch again.")
                 continue
 
             # Check and apply canonical premium content before touching
@@ -327,9 +495,7 @@ class BitrixPremiumImportService:
                 try:
                     result = PolicyPersistenceService(
                         self.session, actor=self.actor
-                    ).apply_bitrix_premium_update(
-                        policy, match, premium_payload, synced_at
-                    )
+                    ).apply_bitrix_premium_update(policy, match, premium_payload, synced_at)
                 except Exception as exc:
                     failed += 1
                     messages.append(
@@ -338,7 +504,9 @@ class BitrixPremiumImportService:
                     continue
                 if not result.success:
                     failed += 1
-                    messages.append(f"Policy id {policy.id} premium update failed: {result.message}")
+                    messages.append(
+                        f"Policy id {policy.id} premium update failed: {result.message}"
+                    )
                     continue
                 premium_applied = not result.no_change
                 if not result.no_change:
@@ -421,7 +589,9 @@ class BitrixPremiumImportService:
                 mapping[normalized].append(policy)
         return mapping
 
-    def _record_policy_update(self, policy: Policy, match: BitrixPremiumMatch, changes: list[dict]) -> None:
+    def _record_policy_update(
+        self, policy: Policy, match: BitrixPremiumMatch, changes: list[dict]
+    ) -> None:
         self.audit.record(
             "integration.bitrix_premium_updated",
             category="integration",
@@ -450,5 +620,3 @@ class BitrixPremiumImportService:
                 "premium_protected": True,
             },
         )
-
-

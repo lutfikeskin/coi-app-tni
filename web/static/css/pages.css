@@ -1117,6 +1117,31 @@
   outline-offset: 2px;
 }
 
+.policy-bitrix-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.policy-bitrix-list div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.policy-bitrix-list dt {
+  color: var(--ink-secondary);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.policy-bitrix-list dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
 .policy-side .policy-edit-icon {
   width: 28px;
   height: 28px;

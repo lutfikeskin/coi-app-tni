@@ -67,6 +67,10 @@ class PolicySummary:
     matched_interest_types: str = ""
     servicing_name: str | None = None
     premium: str | None = None
+    customer_email: str = ""
+    sales_manager: str = ""
+    responsible_agent: str = ""
+    bitrix_deal_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -195,6 +199,11 @@ class PolicyDetail:
     insured_state_code: str | None = None
     insured_zip: str | None = None
     additional_interests: tuple[AdditionalInterestSummary, ...] = ()
+    bitrix_deal_id: str | None = None
+    bitrix_contact_email: str | None = None
+    bitrix_sales_manager_name: str | None = None
+    bitrix_responsible_agent_name: str | None = None
+    bitrix_synced_at: datetime | None = None
 
 
 @dataclass(frozen=True)

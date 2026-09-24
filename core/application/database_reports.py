@@ -155,7 +155,7 @@ class DatabaseReportService:
             page_size=DATABASE_REPORT_PAGE_SIZE,
         ):
             export_data.extend(build_policy_export_entries(page))
-        return export_data, self.query.count_policies(cleaned_term)
+        return export_data, self.query.count_database_policies(cleaned_term)
 
     def prepare_full_policy_database_report(self) -> PreparedFullPolicyDatabaseReport:
         export_data, policy_count = self._collect_policy_export_data(None)
@@ -170,7 +170,7 @@ class DatabaseReportService:
         if row_limit < 1:
             raise ValueError("row_limit must be at least 1")
         return FullPolicyDatabaseReportEstimate(
-            row_count=self.query.count_policies(None),
+            row_count=self.query.count_database_policies(None),
             row_limit=row_limit,
         )
 
@@ -214,7 +214,7 @@ class DatabaseReportService:
         request = SearchResultsReportRequest(search_term=search_term, report_format="xlsx")
         return SearchResultsReportEstimate(
             search_term=request.search_term,
-            row_count=self.query.count_policies(request.search_term),
+            row_count=self.query.count_database_policies(request.search_term),
             row_limit=row_limit,
         )
 
@@ -650,9 +650,9 @@ class DatabaseReportService:
         additional_interest_type: str | None = None,
     ) -> int:
         if report_key in {"full_policy_database", "search_results_all"}:
-            return self.query.count_policies(_clean_search_term(search_term))
+            return self.query.count_database_policies(_clean_search_term(search_term))
         if report_key == "portfolio_summary":
-            return self.query.count_policies(None)
+            return self.query.count_database_policies(None)
         if report_key == "expiring_policies":
             return self.query.count_expiring_policies(days=days)
         if report_key == "customer_directory":

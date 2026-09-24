@@ -45,6 +45,7 @@ from core.application.errors import (
     ResourceNotFoundError,
 )
 from core.application.job_operations import JobOperationsService
+from core.application.policy_service_support import policy_contact_email
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import Artifact, Job
@@ -179,7 +180,7 @@ class CoiCompositionService:
 
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
-            "customer_email": str(policy.customer.primary_email or "") if policy.customer else "",
+            "customer_email": policy_contact_email(policy),
             "holder_name": str(holder.get("name") or holder_key),
             "holder": self._holder_snapshot(holder),
             "holders": [self._holder_snapshot(holder)],
@@ -312,7 +313,7 @@ class CoiCompositionService:
 
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
-            "customer_email": str(policy.customer.primary_email or "") if policy.customer else "",
+            "customer_email": policy_contact_email(policy),
             "holder_names": [str(h.get("name") or "") for h in eligible_holders],
             "holders": [self._holder_snapshot(h) for h in eligible_holders],
             "coi_type": cleaned_type,
@@ -849,7 +850,7 @@ class CoiCompositionService:
             raise ResourceNotFoundError("That policy was not found.")
         customer_email = request.get("customer_email")
         if customer_email is None:
-            customer_email = policy.customer.primary_email if policy.customer else ""
+            customer_email = policy_contact_email(policy)
         snapshots = request.get("holders") or [request.get("holder") or {}]
         library = None
         to_by_holder: dict[str, str] = {}
