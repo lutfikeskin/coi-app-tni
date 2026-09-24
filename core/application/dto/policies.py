@@ -19,6 +19,7 @@ POLICY_SORTS = frozenset(
         "servicing_asc",
         "servicing_desc",
         # Best match first for a search term; falls back to updated_desc without one.
+        # updated_desc (the default) also ranks by relevance whenever a term is present.
         "relevance",
     }
 )

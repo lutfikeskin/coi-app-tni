@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID, uuid4
@@ -680,11 +679,6 @@ def policy_list(
             page=page,
             page_size=25,
         )
-        # The default "recently updated" order hides the best match while searching;
-        # an explicit column sort still wins.
-        ranked = (
-            replace(search, sort="relevance") if search.query and sort == "updated_desc" else search
-        )
     except ValueError as exc:
         raise ApplicationValidationError(
             "The policy search options are invalid.",
@@ -693,7 +687,7 @@ def policy_list(
 
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session)
-        result = portfolio.list_policy_summaries(ranked)
+        result = portfolio.list_policy_summaries(search)
         counts = portfolio.count_policy_segments(search.query)
     view = present_policy_ledger(
         result,

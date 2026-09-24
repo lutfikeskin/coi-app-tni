@@ -92,6 +92,39 @@ def test_database_search_ranks_best_match_unless_a_column_sort_is_chosen(monkeyp
     assert column_sort.text.index("930035-0030") < column_sort.text.index("930035-0029")
 
 
+def test_dashboard_lookup_ranks_the_exact_policy_first(monkeypatch, tmp_path):
+    db_path = tmp_path / "policy-search-dashboard.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed_similar_numbers(engine, count=15)
+    with UnitOfWork(engine) as uow:
+        today = date.today()
+        # Longer numbers containing the exact one, all updated more recently.
+        for index in range(1, 13):
+            uow.session.add(
+                Policy(
+                    policy_number=f"930035-0001{index:02d}",
+                    insured_name=f"Newer Fleet {index}",
+                    carrier_name="GEICO",
+                    policy_type="commercial_auto",
+                    effective_date=today - timedelta(days=30),
+                    expiration_date=today + timedelta(days=335),
+                    policy_status="active",
+                    status="Active",
+                    updated_at=datetime(2026, 6, 1) + timedelta(days=index),
+                )
+            )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        dashboard = client.get("/dashboard", params={"query": "9300350001"})
+
+    assert dashboard.status_code == 200
+    lookup = dashboard.text.split('aria-labelledby="lookup-title"', 1)[1]
+    assert ">930035-0001<" in lookup
+
+
 def test_search_inputs_replace_in_flight_requests():
     from pathlib import Path
 

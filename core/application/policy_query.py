@@ -628,7 +628,9 @@ class PolicyQueryService:
             return column.desc() if descending else column.asc()
 
         tie_break = Policy.id.desc() if descending else Policy.id.asc()
-        if query.sort == "relevance" and search_term:
+        # While searching, the default recency order would bury the best match behind
+        # newer partial matches, so it ranks by relevance; a column sort still wins.
+        if search_term and query.sort in {"relevance", "updated_desc"}:
             q = q.order_by(
                 self._relevance_rank(search_term),
                 Policy.updated_at.desc(),
