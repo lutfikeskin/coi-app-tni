@@ -18,6 +18,7 @@
         hx-target="#create-coi-search-results"
         hx-swap="innerHTML"
         hx-trigger="input changed delay:300ms"
+        hx-sync="this:replace"
         hx-include="closest .coi-combobox"
       >
       {% if coi.selected_policy_id %}

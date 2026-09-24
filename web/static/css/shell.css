@@ -4339,6 +4339,14 @@ progress::-moz-progress-bar {
   font-size: .8rem;
 }
 
+.coi-combobox-more {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted);
+  font-size: .74rem;
+}
+
 .coi-holder-quickfill>label {
   display: block;
   margin-bottom: 6px;

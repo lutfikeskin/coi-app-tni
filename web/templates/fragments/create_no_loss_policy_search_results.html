@@ -14,6 +14,9 @@
   </li>
   {% endfor %}
 </ul>
+{% if no_loss.search_query and no_loss.search_total > no_loss.search_results | length %}
+<p class="coi-combobox-more" role="note">Showing {{ no_loss.search_results | length }} of {{ no_loss.search_total }} matches. Keep typing to narrow the list.</p>
+{% endif %}
 {% else %}
 <p class="coi-combobox-empty" aria-live="polite">No policies match{% if no_loss.search_query %} “{{ no_loss.search_query }}”{% endif %}.</p>
 {% endif %}

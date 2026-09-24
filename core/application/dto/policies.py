@@ -18,6 +18,8 @@ POLICY_SORTS = frozenset(
         "expiration_desc",
         "servicing_asc",
         "servicing_desc",
+        # Best match first for a search term; falls back to updated_desc without one.
+        "relevance",
     }
 )
 POLICY_STATUSES = frozenset(

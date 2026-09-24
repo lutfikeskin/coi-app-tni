@@ -4,7 +4,7 @@
   <form hx-boost="false" class="ledger-search" method="get" action="/database/policies"
         hx-get="/database/policies" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
         hx-trigger="submit, input changed delay:350ms from:#policy-query"
-        hx-indicator="#policy-loading">
+        hx-indicator="#policy-loading" hx-sync="this:replace">
     <label class="visually-hidden" for="policy-query">Search policies</label>
     <span class="ledger-search-icon" aria-hidden="true">⌕</span>
     <input id="policy-query" name="query" type="search" value="{{ ledger.query }}"

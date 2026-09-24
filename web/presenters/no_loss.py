@@ -22,6 +22,7 @@ class NoLossSearchResultView:
 @dataclass(frozen=True)
 class NoLossPage:
     search_query: str
+    search_total: int
     selected_policy_id: int | None
     policy: CoiPolicyContext | None
     search_results: tuple[NoLossSearchResultView, ...]
@@ -70,6 +71,7 @@ def present_no_loss(
     selected_policy_id: int | None,
     policy: CoiPolicyContext | None,
     search_items: tuple[PolicySummary, ...],
+    search_total: int = 0,
     missing_policy: bool = False,
     notice: str = "",
     default_cancellation_date: str = "",
@@ -77,6 +79,7 @@ def present_no_loss(
     base_qs = urlencode({"query": search_query}) if search_query else ""
     return NoLossPage(
         search_query=search_query,
+        search_total=max(search_total, len(search_items)),
         selected_policy_id=selected_policy_id,
         policy=policy,
         search_results=present_search_results(

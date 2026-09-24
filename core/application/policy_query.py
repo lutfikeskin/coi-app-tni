@@ -90,6 +90,8 @@ from core.duplicate_detection import DuplicateDetectionService
 from core.history_model import PolicyHistory
 from core.history_service import HistoryService
 
+_POLICY_NUMBER_SEPARATORS = ("-", " ", ".", "/", "_")
+
 
 class PolicyQueryService:
     """Read-only policy and customer queries for UI/API callers."""
@@ -161,6 +163,18 @@ class PolicyQueryService:
     def _literal_policy_search_pattern(term: str) -> str:
         escaped = str(term).strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return f"%{escaped}%"
+
+    @staticmethod
+    def _compact_policy_number(value: str) -> str:
+        """Upper-case alphanumerics only, so CA-7713 and ca 7713 compare equal."""
+        return "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+
+    @classmethod
+    def _compact_policy_number_column(cls):
+        expression = func.upper(func.coalesce(Policy.policy_number, ""))
+        for separator in _POLICY_NUMBER_SEPARATORS:
+            expression = func.replace(expression, separator, "")
+        return expression
 
     @classmethod
     def _core_policy_term_clauses(cls, pattern: str):
@@ -515,9 +529,38 @@ class PolicyQueryService:
                     Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
                     Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
                     Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
+                    *self._compact_policy_number_clauses(search_term),
                 )
             )
         return q
+
+    @classmethod
+    def _compact_policy_number_clauses(cls, search_term: str) -> tuple:
+        """Match policy numbers regardless of dashes, spaces, dots or slashes."""
+        compact = cls._compact_policy_number(search_term)
+        if len(compact) < 3:
+            return ()
+        return (cls._compact_policy_number_column().contains(compact, autoescape=True),)
+
+    @classmethod
+    def _relevance_rank(cls, search_term: str):
+        """0 = exact policy number, rising to 5 = matched only on another field."""
+        compact = cls._compact_policy_number(search_term)
+        number = cls._compact_policy_number_column()
+        insured = func.lower(func.coalesce(Policy.insured_name, ""))
+        needle = search_term.strip().lower()
+        whens = []
+        if compact:
+            whens += [
+                (number == compact, 0),
+                (number.startswith(compact, autoescape=True), 1),
+                (number.contains(compact, autoescape=True), 2),
+            ]
+        whens += [
+            (insured.startswith(needle, autoescape=True), 3),
+            (insured.contains(needle, autoescape=True), 4),
+        ]
+        return case(*whens, else_=5)
 
     def count_database_policies(self, term: str | None = None) -> int:
         return self._database_policy_query(term).count()
@@ -585,7 +628,13 @@ class PolicyQueryService:
             return column.desc() if descending else column.asc()
 
         tie_break = Policy.id.desc() if descending else Policy.id.asc()
-        if sort_field == "policy_number":
+        if query.sort == "relevance" and search_term:
+            q = q.order_by(
+                self._relevance_rank(search_term),
+                Policy.updated_at.desc(),
+                Policy.id.desc(),
+            )
+        elif sort_field == "policy_number":
             q = q.order_by(ordered(Policy.policy_number), tie_break)
         elif sort_field == "insured_name":
             q = q.order_by(ordered(Policy.insured_name), tie_break)
