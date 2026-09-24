@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -17,14 +16,13 @@ from core.application.document_issuances import (
     DOCUMENT_KIND_NO_LOSS,
     record_document_issuance,
 )
-from core.application.dto.coi import CoiPolicyContext
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
 from core.telemetry import new_correlation_id
 from modules.no_loss import NoLossGenerator
 from modules.no_loss.generator import safe_no_loss_pdf_filename
-from web.pdfjs import pdfjs_available
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
+from web.pdfjs import pdfjs_available
 from web.presenters.no_loss import (
     NoLossPage,
     NoLossPreviewPanel,
@@ -98,7 +96,7 @@ def _build_no_loss_page(
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         search_result = portfolio.list_policy_summaries(
-            PolicySearchQuery(query=query, page=1, page_size=10)
+            PolicySearchQuery(query=query, sort="relevance", page=1, page_size=10)
         )
         policy_ctx = None
         missing_policy = False
@@ -130,6 +128,7 @@ def _build_no_loss_page(
         selected_policy_id=parsed_id,
         policy=policy_ctx,
         search_items=tuple(search_result.items),
+        search_total=search_result.total_items,
         missing_policy=missing_policy,
         notice=notice,
         default_cancellation_date=date.today().isoformat(),
@@ -173,11 +172,13 @@ def _render_no_loss(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({
-        "page_title": "Create No Loss Statement",
-        "no_loss": no_loss,
-        "preview": preview,
-    })
+    shell.update(
+        {
+            "page_title": "Create No Loss Statement",
+            "no_loss": no_loss,
+            "preview": preview,
+        }
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/create_no_loss_statement.html",
@@ -203,7 +204,6 @@ def no_loss_page(
     return _render_no_loss(request, context, no_loss, preview)
 
 
-
 @router.get("/no-loss/create/search", response_class=HTMLResponse)
 def no_loss_search(
     request: Request,
@@ -213,13 +213,14 @@ def no_loss_search(
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         search_result = portfolio.list_policy_summaries(
-            PolicySearchQuery(query=query, page=1, page_size=10)
+            PolicySearchQuery(query=query, sort="relevance", page=1, page_size=10)
         )
     no_loss = present_no_loss(
         search_query=query,
         selected_policy_id=None,
         policy=None,
         search_items=tuple(search_result.items),
+        search_total=search_result.total_items,
     )
     return templates.TemplateResponse(
         request=request,
@@ -262,7 +263,9 @@ def _build_no_loss_preview(
 ) -> NoLossPreviewPanel:
     """Generate a Statement of No Loss preview and return a panel."""
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(uow.session, actor=context.actor).get_policy_by_id(policy_id)
+        policy = request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).get_policy_by_id(policy_id)
         if policy is None:
             return NoLossPreviewPanel(
                 ok=False,
@@ -385,7 +388,9 @@ def no_loss_preview(
             status_code=200,
         )
 
-    effective_cancellation_date = _parse_cancellation_date(cancellation_date) if removal == "on" else None
+    effective_cancellation_date = (
+        _parse_cancellation_date(cancellation_date) if removal == "on" else None
+    )
     overlay: dict[str, str | date | None] = {
         "insured_name": insured_name,
         "insured_address": insured_address,
@@ -450,7 +455,9 @@ def no_loss_download(
     filename = safe_no_loss_pdf_filename(insured_name, str(parsed_id))
 
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(uow.session, actor=context.actor).get_policy_by_id(parsed_id)
+        policy = request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).get_policy_by_id(parsed_id)
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
 

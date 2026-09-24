@@ -175,7 +175,7 @@ class CoiQueryService:
         # Always populate results so the searchable dropdown can show recent
         # policies before the operator types anything.
         search_results = self.portfolio.list_policy_summaries(
-            PolicySearchQuery(query=query, page=1, page_size=search_page_size)
+            PolicySearchQuery(query=query, sort="relevance", page=1, page_size=search_page_size)
         )
 
         if auto_select_recent and resolved_policy_id is None and not query:

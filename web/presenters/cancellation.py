@@ -22,6 +22,7 @@ class CancellationSearchResultView:
 @dataclass(frozen=True)
 class CancellationPage:
     search_query: str
+    search_total: int
     selected_policy_id: int | None
     policy: CoiPolicyContext | None
     search_results: tuple[CancellationSearchResultView, ...]
@@ -72,6 +73,7 @@ def present_cancellation(
     selected_policy_id: int | None,
     policy: CoiPolicyContext | None,
     search_items: tuple[PolicySummary, ...],
+    search_total: int = 0,
     default_policy_type: str = "",
     agency_code: str = "",
     missing_policy: bool = False,
@@ -81,6 +83,7 @@ def present_cancellation(
     base_qs = urlencode({"query": search_query}) if search_query else ""
     return CancellationPage(
         search_query=search_query,
+        search_total=max(search_total, len(search_items)),
         selected_policy_id=selected_policy_id,
         policy=policy,
         search_results=present_search_results(
@@ -111,6 +114,7 @@ def present_preview(
     warnings: tuple[str, ...] = (),
 ) -> CancellationPreviewPanel:
     from urllib.parse import urlencode
+
     download_qs = urlencode(
         {
             "policy_id": str(policy_id),

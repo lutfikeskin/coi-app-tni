@@ -175,6 +175,7 @@ class CreateCoiView:
     policy: CoiPolicyContextView | None
     holders: tuple[CoiHolderView, ...]
     search_results: tuple[CoiSearchResultView, ...]
+    search_total: int
     compose: CoiComposeView | None
     missing_policy: bool
     notice: str
@@ -631,6 +632,11 @@ def present_create_coi(
         policy=policy_view,
         holders=holders,
         search_results=tuple(search_results),
+        search_total=(
+            max(page.search_results.total_items, len(search_results))
+            if page.search_results is not None
+            else len(search_results)
+        ),
         compose=compose_view,
         missing_policy=page.missing_policy,
         notice=notice or page.notice or "",

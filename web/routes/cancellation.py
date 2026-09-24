@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -17,7 +16,6 @@ from core.application.document_issuances import (
     DOCUMENT_KIND_CANCELLATION,
     record_document_issuance,
 )
-from core.application.dto.coi import CoiPolicyContext
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
 from core.telemetry import new_correlation_id
@@ -27,8 +25,8 @@ from modules.cancellation.generator import (
     default_account_type_label,
     safe_cancellation_pdf_filename,
 )
-from web.pdfjs import pdfjs_available
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
+from web.pdfjs import pdfjs_available
 from web.presenters.cancellation import (
     CancellationPage,
     CancellationPreviewPanel,
@@ -104,7 +102,7 @@ def _build_cancellation_page(
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         search_result = portfolio.list_policy_summaries(
-            PolicySearchQuery(query=query, page=1, page_size=10)
+            PolicySearchQuery(query=query, sort="relevance", page=1, page_size=10)
         )
         policy_ctx = None
         policy_orm = None
@@ -116,7 +114,9 @@ def _build_cancellation_page(
                     uow.session,
                     actor=context.actor,
                 ).policy_context(parsed_id)
-                default_policy_type = default_account_type_label(getattr(policy_orm, "account_type", None))
+                default_policy_type = default_account_type_label(
+                    getattr(policy_orm, "account_type", None)
+                )
                 base_payload = request.app.state.runtime.coi_workflow(
                     uow.session,
                     actor=context.actor,
@@ -141,7 +141,9 @@ def _build_cancellation_page(
                         uow.session,
                         actor=context.actor,
                     ).policy_context(parsed_id)
-                    default_policy_type = default_account_type_label(getattr(policy_orm, "account_type", None))
+                    default_policy_type = default_account_type_label(
+                        getattr(policy_orm, "account_type", None)
+                    )
                     base_payload = request.app.state.runtime.coi_workflow(
                         uow.session,
                         actor=context.actor,
@@ -154,13 +156,16 @@ def _build_cancellation_page(
 
     notice = ""
     if missing_policy:
-        notice = "That policy was not found. Search again or open Create Cancellation from the sidebar."
+        notice = (
+            "That policy was not found. Search again or open Create Cancellation from the sidebar."
+        )
 
     cancellation = present_cancellation(
         search_query=query,
         selected_policy_id=parsed_id,
         policy=policy_ctx,
         search_items=tuple(search_result.items),
+        search_total=search_result.total_items,
         default_policy_type=default_policy_type,
         agency_code=agency_code,
         missing_policy=missing_policy,
@@ -209,11 +214,13 @@ def _render_cancellation(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({
-        "page_title": "Create Cancellation",
-        "cancellation": cancellation,
-        "preview": preview,
-    })
+    shell.update(
+        {
+            "page_title": "Create Cancellation",
+            "cancellation": cancellation,
+            "preview": preview,
+        }
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/create_cancellation.html",
@@ -239,7 +246,6 @@ def cancellation_page(
     return _render_cancellation(request, context, cancellation, preview)
 
 
-
 @router.get("/cancellation/create/search", response_class=HTMLResponse)
 def cancellation_search(
     request: Request,
@@ -249,13 +255,14 @@ def cancellation_search(
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         search_result = portfolio.list_policy_summaries(
-            PolicySearchQuery(query=query, page=1, page_size=10)
+            PolicySearchQuery(query=query, sort="relevance", page=1, page_size=10)
         )
     cancellation = present_cancellation(
         search_query=query,
         selected_policy_id=None,
         policy=None,
         search_items=tuple(search_result.items),
+        search_total=search_result.total_items,
         default_policy_type="",
         agency_code="",
     )
@@ -300,7 +307,9 @@ def _build_cancellation_preview(
 ) -> CancellationPreviewPanel:
     """Generate a cancellation request preview and return a panel."""
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(uow.session, actor=context.actor).get_policy_by_id(policy_id)
+        policy = request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).get_policy_by_id(policy_id)
         if policy is None:
             return CancellationPreviewPanel(
                 ok=False,
@@ -488,7 +497,9 @@ def cancellation_download(
     filename = safe_cancellation_pdf_filename(insured_name, str(parsed_id))
 
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(uow.session, actor=context.actor).get_policy_by_id(parsed_id)
+        policy = request.app.state.runtime.portfolio(
+            uow.session, actor=context.actor
+        ).get_policy_by_id(parsed_id)
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
 
