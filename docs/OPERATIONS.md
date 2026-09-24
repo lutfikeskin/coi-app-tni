@@ -99,7 +99,7 @@ the health check. The predeploy script validates settings and runs
 `scripts/railway-start.sh` validates settings and starts:
 
 ```text
-web       uvicorn web.app:app --host 0.0.0.0 --proxy-headers
+web       uvicorn web.app:app --host 0.0.0.0 --proxy-headers --log-config deploy/uvicorn-logging.json
 worker    celery -A worker.celery_app worker
 scheduler celery -A worker.celery_app beat
 ```
@@ -107,6 +107,11 @@ scheduler celery -A worker.celery_app beat
 The web command defaults to two Uvicorn workers and uses
 `WEB_FORWARDED_ALLOW_IPS` for trusted proxy forwarding. Run exactly one
 scheduler process so periodic maintenance tasks are not duplicated.
+
+All three roles write INFO and DEBUG logs to stdout and WARNING and above to
+stderr, so hosts that label stderr as errors (Railway does) show severity
+correctly. `core/platform/log_streams.py` implements the split for loguru,
+Celery, and the Uvicorn log config.
 
 ## Database and schema changes
 

@@ -16,7 +16,7 @@ The application runs as three process roles from the same code and image:
 
 | Role | Command | Purpose |
 |---|---|---|
-| `web` | `uvicorn web.app:app --host 0.0.0.0 --port 8080 --workers 2 --proxy-headers --forwarded-allow-ips=<proxy IPs>` | HTTP application |
+| `web` | `uvicorn web.app:app --host 0.0.0.0 --port 8080 --workers 2 --proxy-headers --forwarded-allow-ips=<proxy IPs> --log-config deploy/uvicorn-logging.json` | HTTP application |
 | `worker` | `celery -A worker.celery_app worker --loglevel=INFO --concurrency 2` | Background extraction and report jobs |
 | `scheduler` | `celery -A worker.celery_app beat --loglevel=INFO` | Periodic maintenance; run **exactly one** |
 
@@ -136,7 +136,7 @@ and ignored in production.
 | `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Expiry recorded on PDFs attached to Gmail draft operations. **The purge is not scheduled yet**: nothing in the current release deletes expired PDFs or operation rows, so they remain until a cleanup is added. Treat the database as holding these PDFs indefinitely for now. |
 | `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Same, for Gmail draft operation records. |
 | `TELEMETRY_HASH_SALT` | empty | **Secret.** Salt for hashing identifiers in telemetry. Set a random value in production. |
-| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). INFO-level logs also go to stderr. |
+| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). Console logs go to stdout below WARNING and to stderr from WARNING up. |
 | `EXTRACTION_CACHE_DIR` | system temp | Disposable local extraction cache. |
 
 ## Database tuning
