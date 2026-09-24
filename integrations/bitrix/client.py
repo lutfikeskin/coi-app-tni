@@ -118,6 +118,8 @@ class BitrixClient:
         self._sleep = sleep
         self._clock = clock
         self._last_request_at: float | None = None
+        # Set by iter_deal_items: True when max_records stopped the listing early.
+        self.last_list_truncated = False
 
     def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         for delay in (*self.retry_delays, None):
@@ -215,6 +217,7 @@ class BitrixClient:
     ):
         start: int | None = 0
         yielded = 0
+        self.last_list_truncated = False
         while start is not None:
             payload = {
                 "entityTypeId": DEAL_ENTITY_TYPE_ID,
@@ -229,6 +232,7 @@ class BitrixClient:
                 yield item
                 yielded += 1
                 if max_records is not None and yielded >= max_records:
+                    self.last_list_truncated = True
                     return
             next_start = data.get("next", result.get("next"))
             if next_start is None:

@@ -20,8 +20,10 @@ from core.platform.bitrix_scheduler import run_bitrix_sync_once
 from integrations.bitrix.preview_support import (
     filter_matches,
     importable_matches,
+    link_only_matches,
     match_rows,
 )
+from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response, wants_partial_page
 from web.presenters.bitrix import (
     DEFAULT_MAX_RECORDS,
     BitrixPageView,
@@ -34,7 +36,6 @@ from web.presenters.bitrix import (
     sync_result_notice_tone,
 )
 from web.routes.shell import build_shell_context
-from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response, wants_partial_page
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["bitrix"])
@@ -371,21 +372,25 @@ def bitrix_export_preview(
     )
     rows = match_rows(filtered)
     buffer = io.StringIO()
-    fieldnames = list(rows[0].keys()) if rows else [
-        "Status",
-        "Reason",
-        "Local Policy #",
-        "Bitrix Policy #",
-        "Local Premium",
-        "Bitrix Premium",
-        "Bitrix Has Premium",
-        "Changed",
-        "Carrier",
-        "Stage",
-        "Expiration",
-        "Bitrix Deal ID",
-        "Local Policy ID",
-    ]
+    fieldnames = (
+        list(rows[0].keys())
+        if rows
+        else [
+            "Status",
+            "Reason",
+            "Local Policy #",
+            "Bitrix Policy #",
+            "Local Premium",
+            "Bitrix Premium",
+            "Bitrix Has Premium",
+            "Changed",
+            "Carrier",
+            "Stage",
+            "Expiration",
+            "Bitrix Deal ID",
+            "Local Policy ID",
+        ]
+    )
     writer = csv.DictWriter(buffer, fieldnames=fieldnames)
     writer.writeheader()
     writer.writerows(rows)
@@ -438,7 +443,7 @@ def bitrix_apply_preview(
         )
         return _render_page(request, context, page, status_code=422)
 
-    importable = importable_matches(stored.matches)
+    importable = importable_matches(stored.matches) + link_only_matches(stored.matches)
     try:
         with runtime.unit_of_work() as uow:
             result = runtime.bitrix_premium_import(

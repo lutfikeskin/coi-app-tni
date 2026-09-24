@@ -59,6 +59,9 @@ class BitrixPremiumRecord:
     contact_email: str | None = None
     sales_manager_name: str | None = None
     responsible_agent_name: str | None = None
+    # True when the lookup ran and answered; an empty value then means "none".
+    contact_lookup_ok: bool = False
+    user_lookup_ok: bool = False
 
     @classmethod
     def from_item(
@@ -144,6 +147,18 @@ def records_from_client(
     return records
 
 
+def listing_truncated(client: BitrixClient) -> bool:
+    """Whether the last deal listing stopped at max_records before the end."""
+    return getattr(client, "last_list_truncated", False) is True
+
+
+def _still_matches(policy: Policy, match: BitrixPremiumMatch) -> bool:
+    """Recheck a match made before provider calls; the policy may have changed."""
+    return bool(policy.policy_number) and normalize_policy_number(
+        policy.policy_number
+    ) == normalize_policy_number(match.bitrix.policy_number)
+
+
 @dataclass(frozen=True)
 class BitrixPeopleLookup:
     resolved: int = 0
@@ -194,6 +209,8 @@ def resolve_deal_people(
             contact_email=emails.get(record.contact_id or ""),
             sales_manager_name=names.get(record.sales_manager_id or ""),
             responsible_agent_name=names.get(record.responsible_agent_id or ""),
+            contact_lookup_ok=not contact_failed,
+            user_lookup_ok=not user_failed,
         )
         if people.contact_email or people.sales_manager_name or people.responsible_agent_name:
             resolved += 1
@@ -211,7 +228,8 @@ def apply_bitrix_metadata(
     """Update Bitrix link metadata on a matched policy. Returns True when fields changed."""
     synced = synced_at or utcnow()
     changed = False
-    if policy.bitrix_deal_id != match.bitrix.deal_id:
+    deal_changed = policy.bitrix_deal_id != match.bitrix.deal_id
+    if deal_changed:
         policy.bitrix_deal_id = match.bitrix.deal_id
         changed = True
     if policy.premium_match_status != match.status:
@@ -220,14 +238,20 @@ def apply_bitrix_metadata(
     if policy.premium_synced_at != synced:
         policy.premium_synced_at = synced
         changed = True
-    # Keep the last known values when a lookup returned nothing.
-    for column, value in (
-        ("bitrix_contact_email", match.bitrix.contact_email),
-        ("bitrix_sales_manager_name", match.bitrix.sales_manager_name),
-        ("bitrix_responsible_agent_name", match.bitrix.responsible_agent_name),
+    # A successful lookup is authoritative, so an empty answer clears the old
+    # value (a removed contact must not keep receiving COI CCs). A failed lookup
+    # keeps what we had, unless the policy now points at a different deal.
+    record = match.bitrix
+    for column, value, looked_up in (
+        ("bitrix_contact_email", record.contact_email, record.contact_lookup_ok),
+        ("bitrix_sales_manager_name", record.sales_manager_name, record.user_lookup_ok),
+        ("bitrix_responsible_agent_name", record.responsible_agent_name, record.user_lookup_ok),
     ):
-        if value and getattr(policy, column) != value:
-            setattr(policy, column, value)
+        if not (looked_up or deal_changed):
+            continue
+        new_value = value or None
+        if getattr(policy, column) != new_value:
+            setattr(policy, column, new_value)
             changed = True
     return changed
 
@@ -297,18 +321,34 @@ class BitrixPremiumImportService:
         stage_ids: list[str] | None = None,
         require_premium: bool = True,
     ) -> list[BitrixPremiumMatch]:
-        matches = self.preview(
-            records_from_client(
-                client,
-                max_records=max_records,
-                stage_ids=stage_ids,
-                require_premium=require_premium,
-            )
+        records = records_from_client(
+            client,
+            max_records=max_records,
+            stage_ids=stage_ids,
+            require_premium=require_premium,
         )
+        matches = self.preview(records, complete=not listing_truncated(client))
+        self.end_read_transaction()
         matches, _ = resolve_deal_people(client, matches)
         return matches
 
-    def preview(self, records: Iterable[BitrixPremiumRecord]) -> list[BitrixPremiumMatch]:
+    def end_read_transaction(self) -> None:
+        """Release the connection before slow, rate-limited provider calls."""
+        if self.session.in_transaction():
+            self.session.commit()
+
+    def preview(
+        self,
+        records: Iterable[BitrixPremiumRecord],
+        *,
+        complete: bool = True,
+    ) -> list[BitrixPremiumMatch]:
+        """Match Bitrix records to local policies.
+
+        ``complete`` says the records cover every eligible deal. A capped fetch
+        cannot prove a deal is the only one for its number, so it never links
+        deal people to a policy.
+        """
         rows = list(records)
         duplicate_counts = Counter(
             normalized
@@ -354,7 +394,7 @@ class BitrixPremiumImportService:
                         local_policy_number=policy.policy_number,
                         local_premium=policy.premium or None,
                         premium_changed=False,
-                        links_policy=unique_deal,
+                        links_policy=unique_deal and complete,
                     )
                 )
                 continue
@@ -374,7 +414,7 @@ class BitrixPremiumImportService:
                     local_policy_number=policy.policy_number,
                     local_premium=local_premium or None,
                     premium_changed=premium_changed,
-                    links_policy=status == self.AUTO_MATCH,
+                    links_policy=complete and status == self.AUTO_MATCH,
                 )
             )
 
@@ -404,7 +444,11 @@ class BitrixPremiumImportService:
             if match.status != self.AUTO_MATCH or match.policy_id is None:
                 # Link-only deals (e.g. no premium) still carry the deal link and people.
                 linked = self.session.get(Policy, match.policy_id) if match.links_policy else None
-                if linked is not None and apply_bitrix_metadata(linked, match, synced_at=synced_at):
+                if (
+                    linked is not None
+                    and _still_matches(linked, match)
+                    and apply_bitrix_metadata(linked, match, synced_at=synced_at)
+                ):
                     linked.updated_at = synced_at
                     pending_metadata.append((linked, match))
                 else:
@@ -414,6 +458,10 @@ class BitrixPremiumImportService:
             if not policy:
                 failed += 1
                 messages.append(f"Policy id {match.policy_id} no longer exists.")
+                continue
+            if not _still_matches(policy, match):
+                skipped += 1
+                messages.append(f"Policy id {policy.id} changed since the match; fetch again.")
                 continue
 
             # Check and apply canonical premium content before touching

@@ -93,3 +93,34 @@ def test_database_bitrix_columns_and_search(monkeypatch, tmp_path):
     assert "secret-token" not in chosen.text
     assert "TNI-0002" in searched.text
     assert "TNI-0003" not in searched.text
+
+
+def test_search_covers_displayed_customer_email_and_reports_agree(monkeypatch, tmp_path):
+    from core.application.policy_query import PolicyQueryService
+    from core.database import Customer
+
+    db_path = tmp_path / "bitrix-report-search.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    _link_deal(engine, "TNI-0002")
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0003").one()
+        policy.customer = Customer(full_name="Office Fleet", primary_email="office@fleet.com")
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        queries = PolicyQueryService(uow.session)
+        assert queries.count_database_policies("Austin") == 1
+        pages = list(queries.iter_policy_search_pages("Austin", page_size=10))
+        assert [p.policy_number for page in pages for p in page] == ["TNI-0002"]
+        assert queries.count_database_policies("office@fleet.com") == 1
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        searched = client.get(
+            "/database/policies?query=office@fleet.com&cols=policy,customer_email"
+        )
+
+    assert "TNI-0003" in searched.text
+    assert 'data-label="Customer Email">office@fleet.com<' in searched.text

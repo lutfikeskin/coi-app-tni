@@ -49,6 +49,8 @@ def serialize_match(match: BitrixPremiumMatch) -> dict[str, Any]:
             "contact_email": record.contact_email,
             "sales_manager_name": record.sales_manager_name,
             "responsible_agent_name": record.responsible_agent_name,
+            "contact_lookup_ok": record.contact_lookup_ok,
+            "user_lookup_ok": record.user_lookup_ok,
         },
     }
 
@@ -76,6 +78,8 @@ def deserialize_match(payload: dict[str, Any]) -> BitrixPremiumMatch:
             contact_email=bitrix.get("contact_email"),
             sales_manager_name=bitrix.get("sales_manager_name"),
             responsible_agent_name=bitrix.get("responsible_agent_name"),
+            contact_lookup_ok=bool(bitrix.get("contact_lookup_ok")),
+            user_lookup_ok=bool(bitrix.get("user_lookup_ok")),
         ),
         policy_id=payload.get("policy_id"),
         local_policy_number=payload.get("local_policy_number"),

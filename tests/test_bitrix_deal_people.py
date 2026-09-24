@@ -165,19 +165,65 @@ def test_missing_user_scope_keeps_email_and_does_not_fail():
     assert enriched[0].bitrix.sales_manager_name is None
 
 
-def test_apply_metadata_writes_people_and_keeps_known_values():
-    policy = Policy(policy_number="POL-1", bitrix_sales_manager_name="Old Manager")
-    match = BitrixPremiumMatch(
-        "auto_match",
-        "ok",
-        _record(contact_email="owner@fleet.com", responsible_agent_name="Austin Aldridge"),
-        policy_id=1,
+def _linked_policy() -> Policy:
+    return Policy(
+        policy_number="POL-1",
+        bitrix_deal_id="102250",
+        bitrix_contact_email="alice@example.com",
+        bitrix_sales_manager_name="Old Manager",
+        bitrix_responsible_agent_name="Old Agent",
+    )
+
+
+def _match(**record) -> BitrixPremiumMatch:
+    return BitrixPremiumMatch("auto_match", "ok", _record(**record), policy_id=1, links_policy=True)
+
+
+def test_apply_metadata_writes_people_from_successful_lookups():
+    policy = _linked_policy()
+    match = _match(
+        contact_email="owner@fleet.com",
+        sales_manager_name="Ari Galli",
+        responsible_agent_name="Austin Aldridge",
+        contact_lookup_ok=True,
+        user_lookup_ok=True,
     )
 
     assert apply_bitrix_metadata(policy, match) is True
     assert policy.bitrix_contact_email == "owner@fleet.com"
+    assert policy.bitrix_sales_manager_name == "Ari Galli"
     assert policy.bitrix_responsible_agent_name == "Austin Aldridge"
+
+
+def test_successful_empty_lookup_clears_a_removed_contact():
+    policy = _linked_policy()
+
+    apply_bitrix_metadata(policy, _match(contact_lookup_ok=True, user_lookup_ok=True))
+
+    assert policy.bitrix_contact_email is None
+    assert policy.bitrix_sales_manager_name is None
+    assert policy_contact_email(policy) == ""
+
+
+def test_failed_lookup_keeps_known_values_for_the_same_deal():
+    policy = _linked_policy()
+
+    apply_bitrix_metadata(policy, _match(contact_email="owner@fleet.com", contact_lookup_ok=True))
+
+    assert policy.bitrix_contact_email == "owner@fleet.com"
     assert policy.bitrix_sales_manager_name == "Old Manager"
+    assert policy.bitrix_responsible_agent_name == "Old Agent"
+
+
+def test_new_deal_drops_people_from_the_old_deal_even_when_lookups_fail():
+    policy = _linked_policy()
+
+    apply_bitrix_metadata(policy, _match(deal_id="777"))
+
+    assert policy.bitrix_deal_id == "777"
+    assert policy.bitrix_contact_email is None
+    assert policy.bitrix_sales_manager_name is None
+    assert policy.bitrix_responsible_agent_name is None
 
 
 def test_policy_contact_email_prefers_bitrix_contact():
@@ -387,3 +433,103 @@ def test_duplicate_bitrix_deals_do_not_link_a_policy(mock_db_session):
     )
 
     assert [match.links_policy for match in matches] == [False, False]
+
+
+def test_capped_listing_never_links_policies(mock_db_session):
+    from integrations.bitrix.premium_import import BitrixPremiumImportService
+
+    mock_db_session.add(Policy(policy_number="CAP-1", insured_name="Cap"))
+    mock_db_session.commit()
+    matches = BitrixPremiumImportService(mock_db_session).preview(
+        [_record(deal_id="1", policy_number="CAP-1")], complete=False
+    )
+
+    assert matches[0].status == "auto_match"
+    assert matches[0].links_policy is False
+
+
+def test_client_reports_when_max_records_cut_the_listing():
+    session = MagicMock()
+    session.post.return_value = _StatusResponse(
+        200, {"result": {"items": [{"id": 1}, {"id": 2}]}, "next": 50}
+    )
+    client = BitrixClient(WEBHOOK, http_session=session, sleep=lambda _: None)
+
+    assert len(list(client.iter_deal_items(select=["id"], max_records=1))) == 1
+    assert client.last_list_truncated is True
+
+    session.post.return_value = _StatusResponse(200, {"result": {"items": [{"id": 1}]}})
+    assert len(list(client.iter_deal_items(select=["id"], max_records=5))) == 1
+    assert client.last_list_truncated is False
+
+
+def test_sync_closes_the_read_transaction_before_people_lookups(mock_db_session):
+    from core.application.bitrix_sync import BitrixSyncService
+
+    mock_db_session.add(Policy(policy_number="TX-1", insured_name="Tx"))
+    mock_db_session.commit()
+    in_transaction: list[bool] = []
+
+    client = MagicMock()
+    client.webhook_url = WEBHOOK
+    client.last_list_truncated = False
+    client.sold_stage_ids.return_value = ["WON"]
+    client.enum_options.return_value = {}
+    client.stage_options.return_value = {}
+    client.fetch_premium_deals.return_value = [
+        {"id": "9", "ufCrm_1666791591446": "TX-1", "contactIds": [501]}
+    ]
+
+    def contact_emails(ids):
+        in_transaction.append(mock_db_session.in_transaction())
+        return {"501": "owner@fleet.com"}
+
+    client.contact_emails.side_effect = contact_emails
+    client.user_names.return_value = {}
+
+    result = BitrixSyncService(mock_db_session).run_sync(client, skip_if_running=False)
+
+    assert result.status == "success"
+    assert in_transaction == [False]
+    policy = mock_db_session.query(Policy).filter_by(policy_number="TX-1").one()
+    assert policy.bitrix_contact_email == "owner@fleet.com"
+
+
+def test_apply_rechecks_the_policy_number_after_provider_calls(mock_db_session):
+    from integrations.bitrix.premium_import import BitrixPremiumImportService
+
+    policy = Policy(policy_number="RE-1", insured_name="Recheck")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview([_record(deal_id="5", policy_number="RE-1", has_premium=False)])
+    assert matches[0].links_policy is True
+
+    policy.policy_number = "RE-2"
+    mock_db_session.commit()
+    result = service.apply_auto_matches(matches)
+
+    mock_db_session.refresh(policy)
+    assert result.metadata_updated_count == 0
+    assert policy.bitrix_deal_id is None
+
+
+def test_manual_preview_offers_link_only_deals():
+    from integrations.bitrix.preview_support import importable_matches, link_only_matches
+
+    premium = BitrixPremiumMatch(
+        "auto_match", "ok", _record(), policy_id=1, premium_changed=True, links_policy=True
+    )
+    link_only = BitrixPremiumMatch(
+        "needs_review",
+        "Bitrix record has no premium price.",
+        _record(deal_id="2", has_premium=False),
+        policy_id=2,
+        links_policy=True,
+    )
+    ambiguous = BitrixPremiumMatch("needs_review", "dup", _record(deal_id="3"), policy_id=3)
+
+    matches = [premium, link_only, ambiguous]
+
+    assert importable_matches(matches) == [premium]
+    assert link_only_matches(matches) == [link_only]

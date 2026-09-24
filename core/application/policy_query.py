@@ -206,16 +206,21 @@ class PolicyQueryService:
         *,
         page_size: int,
     ) -> Iterator[list[Policy]]:
-        total = self.count_policies(term)
+        total = self.count_database_policies(term)
         if total <= 0 or page_size <= 0:
             return
-        for offset in range(0, total, page_size):
-            page = self.search_policies(
-                term,
-                limit=page_size,
-                offset=offset,
-                eager=True,
+        q = (
+            self._database_policy_query(term)
+            .options(
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+                selectinload(Policy.coverages),
+                selectinload(Policy.additional_interests),
             )
+            .order_by(Policy.updated_at.desc(), Policy.id.desc())
+        )
+        for offset in range(0, total, page_size):
+            page = q.offset(offset).limit(page_size).all()
             if not page:
                 break
             yield page
@@ -490,9 +495,10 @@ class PolicyQueryService:
             for account in rows
         )
 
-    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+    def _database_policy_query(self, term: str | None = None):
+        """Database page search; the list, report estimates and exports share it."""
         q = self.session.query(Policy)
-        search_term = str(query.query or "").strip()
+        search_term = str(term or "").strip()
         if search_term:
             pattern = self._literal_policy_search_pattern(search_term)
             q = q.filter(
@@ -502,11 +508,20 @@ class PolicyQueryService:
                     Policy.carrier_name.ilike(pattern, escape="\\"),
                     Policy.underwriter_name.ilike(pattern, escape="\\"),
                     Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
+                    Policy.customer.has(Customer.primary_email.ilike(pattern, escape="\\")),
                     Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
                     Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
                     Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
                 )
             )
+        return q
+
+    def count_database_policies(self, term: str | None = None) -> int:
+        return self._database_policy_query(term).count()
+
+    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+        search_term = str(query.query or "").strip()
+        q = self._database_policy_query(search_term)
         status_expression = self._policy_status_expression()
         if query.status:
             q = q.filter(status_expression == query.status)
