@@ -1566,7 +1566,7 @@ def test_report_job_submission_updates_recent_exports_in_place(monkeypatch, tmp_
     assert "hx-trigger" not in submitted.text
     assert repeated.text.count(f"/database/report-jobs/{job_uuid}/artifact") == 1
     assert plain.status_code == 303
-    assert plain.headers["location"] == f"/database/reports?report={kind}"
+    assert plain.headers["location"].startswith(f"/database/reports?report={kind}")
     assert download.status_code == 200
     assert download.headers["cache-control"] == "private, no-store"
     assert download.headers["x-content-type-options"] == "nosniff"
@@ -2784,3 +2784,133 @@ def test_database_alias_redirects_to_canonical_policy_workspace(monkeypatch, tmp
 
     assert response.status_code == 303
     assert response.headers["location"] == "/database/policies"
+
+
+def test_customer_identity_posts_keep_the_list_sort(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-customer-identity-sort.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=1)
+    customer_id = _seed_identity_customer(engine)
+    headers = {"X-CSRF-Token": session.csrf_token}
+    list_state = "?query=Active&filter=all&sort=policies_desc&page=2"
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        stale_name = client.post(
+            f"/database/customers/{customer_id}/personal-name{list_state}",
+            data={"_csrf": session.csrf_token, "version": "99", "full_name": "Stale Name"},
+            headers=headers,
+        )
+        stale_entity = client.post(
+            f"/database/customers/{customer_id}/entities{list_state}",
+            data={
+                "_csrf": session.csrf_token,
+                "version": "99",
+                "entity_name": "Stale Co",
+                "entity_type": "dba",
+            },
+            headers=headers,
+        )
+
+    back = (
+        'href="/database/customers?query=Active&amp;filter=all&amp;sort=policies_desc&amp;page=2"'
+    )
+    assert stale_name.status_code == 409
+    assert back in stale_name.text
+    assert stale_entity.status_code == 409
+    assert back in stale_entity.text
+
+
+def test_report_job_plain_posts_return_to_the_originating_builder(monkeypatch, tmp_path):
+    engine, session, app = _report_job_app(tmp_path, monkeypatch, "web-report-job-return")
+    headers = {"X-CSRF-Token": session.csrf_token}
+    from core.platform.runtime import AppRuntime
+
+    with TestClient(app) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        expiring = client.post(
+            "/database/reports/expiring-policies/csv/jobs",
+            data={"_csrf": session.csrf_token, "days": "60", "idempotency_key": "ret-1"},
+            headers=headers,
+            follow_redirects=False,
+        )
+        search = client.post(
+            "/database/reports/search-results/csv/jobs",
+            data={
+                "_csrf": session.csrf_token,
+                "search_term": "TNI-0001",
+                "idempotency_key": "ret-2",
+            },
+            headers=headers,
+            follow_redirects=False,
+        )
+        original_dispatch = AppRuntime.dispatch_job
+        monkeypatch.setattr(AppRuntime, "dispatch_job", lambda self, job_uuid: False)
+        client.post(
+            "/database/reports/customer-directory/csv/jobs",
+            data={"_csrf": session.csrf_token, "idempotency_key": "ret-3"},
+            headers={**headers, "HX-Request": "true"},
+        )
+        job_uuid = _latest_job_uuid(engine)
+        cancelled = client.post(
+            f"/database/report-jobs/{job_uuid}/cancel",
+            data={"_csrf": session.csrf_token},
+            headers=headers,
+            follow_redirects=False,
+        )
+        monkeypatch.setattr(AppRuntime, "dispatch_job", original_dispatch)
+        retried = client.post(
+            f"/database/report-jobs/{job_uuid}/retry",
+            data={"_csrf": session.csrf_token},
+            headers=headers,
+            follow_redirects=False,
+        )
+
+    assert expiring.status_code == 303
+    assert expiring.headers["location"] == "/database/reports?report=expiring&days=60"
+    assert search.headers["location"] == "/database/reports?report=search&q=TNI-0001"
+    assert cancelled.status_code == 303
+    assert cancelled.headers["location"] == "/database/reports?report=customers"
+    assert retried.status_code == 303
+    assert retried.headers["location"] == "/database/reports?report=customers"
+
+
+def test_selected_policy_export_rejects_stale_selection_and_oversized_payload(
+    monkeypatch, tmp_path
+):
+    db_path = tmp_path / "web-database-export-guards.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        ids = [policy.id for policy in uow.session.query(Policy).order_by(Policy.id).all()]
+    headers = {"X-CSRF-Token": session.csrf_token}
+    byte_limited = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        report_sync_byte_limit=1,
+    )
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        stale = client.post(
+            "/database/policies/export",
+            data={"_csrf": session.csrf_token, "policy_id": [ids[0], 999999]},
+            headers=headers,
+        )
+    with TestClient(create_app(byte_limited, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        oversized = client.post(
+            "/database/policies/export",
+            data={"_csrf": session.csrf_token, "policy_id": ids[:2]},
+            headers=headers,
+        )
+
+    assert stale.status_code == 400
+    assert "no longer exist" in stale.text
+    assert oversized.status_code == 413
+    assert "synchronous payload limit" in oversized.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0

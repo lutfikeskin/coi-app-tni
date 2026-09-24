@@ -16,6 +16,7 @@ from core.application.dto.policies import POLICY_SORTS, PolicySearchQuery
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
+    PayloadTooLargeError,
     ResourceNotFoundError,
     StaleVersionError,
 )
@@ -761,6 +762,18 @@ def export_selected_policies(
             "The policy export selection is invalid.",
             field_errors=(FieldError("policy_id", str(exc)),),
         ) from exc
+    byte_limit = request.app.state.web_settings.report_sync_byte_limit
+    if len(report_file.content) > byte_limit:
+        raise PayloadTooLargeError(
+            "The selected policies exceed the synchronous payload limit.",
+            field_errors=(
+                FieldError(
+                    "policy_id",
+                    f"Generated payload exceeds {byte_limit} bytes.",
+                    code="too_large",
+                ),
+            ),
+        )
     with request.app.state.runtime.unit_of_work() as uow:
         request.app.state.runtime.portfolio(
             uow.session, actor=context.actor

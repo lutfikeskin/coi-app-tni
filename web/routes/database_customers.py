@@ -274,10 +274,11 @@ def repair_customer_personal_name(
     full_name: str = Form(""),
     query: str = "",
     filter: str = "active",
+    sort: str = "name_asc",
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    _search, encoded, back_href = _list_query_parts(query, filter, page)
+    _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
         detail = _load_customer_detail(request, customer_id)
@@ -364,10 +365,11 @@ def add_customer_alternate_entity(
     entity_type: str = Form("business"),
     query: str = "",
     filter: str = "active",
+    sort: str = "name_asc",
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    _search, encoded, back_href = _list_query_parts(query, filter, page)
+    _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
         detail = _load_customer_detail(request, customer_id)

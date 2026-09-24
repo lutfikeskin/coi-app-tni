@@ -23,12 +23,19 @@ from core.application.errors import (
     PayloadTooLargeError,
     ResourceNotFoundError,
 )
+from core.application.report_jobs import (
+    CUSTOMER_DIRECTORY_JOB_TYPE,
+    EXPIRING_POLICIES_JOB_TYPE,
+    FULL_POLICY_DATABASE_JOB_TYPE,
+    SEARCH_RESULTS_JOB_TYPE,
+)
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_partial_page
 from web.presenters.database import (
     REPORT_KINDS,
     REPORT_PREVIEW_LIMIT,
     present_recent_exports,
     present_report_builder,
+    report_builder_href,
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
@@ -365,7 +372,9 @@ def create_expiring_policies_report_job(
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return _recent_exports_response(request, context, report="expiring")
+    return _recent_exports_response(
+        request, context, return_href=report_builder_href("expiring", days=days)
+    )
 
 
 @router.post("/database/reports/customer-directory/{report_format}/jobs")
@@ -388,7 +397,7 @@ def create_customer_directory_report_job(
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return _recent_exports_response(request, context, report="customers")
+    return _recent_exports_response(request, context, return_href=report_builder_href("customers"))
 
 
 @router.post("/database/reports/full-policy-database/{report_format}/jobs")
@@ -411,7 +420,7 @@ def create_full_policy_database_report_job(
         uow.commit()
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return _recent_exports_response(request, context, report="full")
+    return _recent_exports_response(request, context, return_href=report_builder_href("full"))
 
 
 @router.post("/database/reports/search-results/{report_format}/jobs")
@@ -443,13 +452,40 @@ def create_search_results_report_job(
         ) from exc
     job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(job_uuid)
-    return _recent_exports_response(request, context, report="search")
+    return _recent_exports_response(
+        request, context, return_href=report_builder_href("search", search_term=search_term)
+    )
 
 
-def _recent_exports_response(request: Request, context: RequestContext, *, report: str):
-    """Refresh Recent exports in place; plain form posts return to the Reports page."""
+_JOB_TYPE_REPORT_KINDS = {
+    EXPIRING_POLICIES_JOB_TYPE: "expiring",
+    CUSTOMER_DIRECTORY_JOB_TYPE: "customers",
+    FULL_POLICY_DATABASE_JOB_TYPE: "full",
+    SEARCH_RESULTS_JOB_TYPE: "search",
+}
+
+
+def _builder_href_for_job(job_request: tuple[str, dict[str, object]] | None) -> str:
+    """Rebuild the Reports builder URL a report job was started from."""
+    if job_request is None:
+        return "/database/reports"
+    job_type, payload = job_request
+    kind = _JOB_TYPE_REPORT_KINDS.get(job_type, "expiring")
+    try:
+        days = int(payload.get("days", 30))
+    except (TypeError, ValueError):
+        days = 30
+    return report_builder_href(
+        kind,
+        days=days if days in EXPIRING_REPORT_WINDOWS else 30,
+        search_term=str(payload.get("search_term", "") or ""),
+    )
+
+
+def _recent_exports_response(request: Request, context: RequestContext, *, return_href: str):
+    """Refresh Recent exports in place; plain form posts return to the Reports builder."""
     if request.headers.get("HX-Request", "").lower() != "true":
-        return RedirectResponse(f"/database/reports?report={report}", status_code=303)
+        return RedirectResponse(return_href, status_code=303)
     with request.app.state.runtime.unit_of_work() as uow:
         recent = request.app.state.runtime.report_jobs(
             uow.session, actor=context.actor
@@ -474,8 +510,11 @@ def cancel_report_job(
     with request.app.state.runtime.unit_of_work() as uow:
         service = request.app.state.runtime.report_jobs(uow.session, actor=context.actor)
         service.request_cancel(job_uuid)
+        job_request = service.job_request(job_uuid)
         uow.commit()
-    return _recent_exports_response(request, context, report="expiring")
+    return _recent_exports_response(
+        request, context, return_href=_builder_href_for_job(job_request)
+    )
 
 
 @router.post("/database/report-jobs/{job_uuid}/retry")
@@ -487,13 +526,15 @@ def retry_report_job(
     if not request.app.state.web_settings.report_jobs_enabled:
         raise ResourceNotFoundError("Background report generation is not enabled.")
     with request.app.state.runtime.unit_of_work() as uow:
-        created = request.app.state.runtime.report_jobs(
-            uow.session, actor=context.actor
-        ).retry_failed_job(job_uuid)
+        service = request.app.state.runtime.report_jobs(uow.session, actor=context.actor)
+        created = service.retry_failed_job(job_uuid)
+        job_request = service.job_request(job_uuid)
         uow.commit()
     new_job_uuid = str(created.snapshot.job_id)
     request.app.state.runtime.dispatch_job(new_job_uuid)
-    return _recent_exports_response(request, context, report="expiring")
+    return _recent_exports_response(
+        request, context, return_href=_builder_href_for_job(job_request)
+    )
 
 
 @router.get("/database/report-jobs/{job_uuid}/artifact")

@@ -193,6 +193,13 @@ class ReportJobService:
             )
         return tuple(recent)
 
+    def job_request(self, job_uuid: str) -> tuple[str, dict[str, object]] | None:
+        """Return the job type and stored request payload of a visible report job."""
+        job = self._visible_report_job(job_uuid)
+        if job is None:
+            return None
+        return str(job.job_type), dict(job.request_json or {})
+
     def artifact_record(self, job_uuid: str):
         job = self._visible_report_job(job_uuid)
         if job is None:

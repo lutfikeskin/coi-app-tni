@@ -540,8 +540,10 @@ class DatabaseReportService:
             .order_by(Policy.policy_number.asc(), Policy.id.asc())
             .all()
         )
-        if not policies:
-            raise ValueError("The selected policies no longer exist.")
+        if len(policies) != len(unique_ids):
+            raise ValueError(
+                "Some selected policies no longer exist. Refresh the list and select again."
+            )
         return DatabaseReportFile(
             content=create_excel_report(build_policy_export_entries(policies)),
             filename="policies_selected.xlsx",
