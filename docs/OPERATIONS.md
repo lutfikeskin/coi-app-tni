@@ -6,7 +6,9 @@ repository. The checked-in Railway configuration uses separate `web`,
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
-The repository does not contain deployment credentials or a record of the
+Railway is the current production host; the company plans to self-host on its
+own private servers later, so these instructions stay host-neutral. The
+repository does not contain deployment credentials or a record of the
 current hosting environment. Verify the target service environment before
 running any command that connects to a database, broker, or bucket.
 
@@ -124,6 +126,10 @@ current database baseline. Keep provider calls outside open database
 transactions and verify the invariants documented in [`DATABASE.md`](DATABASE.md).
 
 ### Legacy imports and revision backfill
+
+The one-time SQLite-to-PostgreSQL migration was completed on Railway in
+September 2026. The retired Streamlit app has no remaining data to migrate, so
+the steps below are historical reference only.
 
 The current Settings page exports backups but does not expose restore/import.
 Backend backup-import services and the one-time SQLite-to-PostgreSQL converter
