@@ -84,15 +84,13 @@ def require_capability(
     context: CapabilityContext | None,
     capability: Capability,
 ) -> None:
-    """Require a capability when a caller supplies an authorization context.
+    """Require ``capability`` from the caller's authorization context.
 
-    ``None`` keeps existing Streamlit adapters compatible while service families
-    migrate. New HTTP and worker adapters must always provide a context.
+    A missing context is refused: every HTTP route passes the request context,
+    and background work passes ``RequestContext.system()``.
     """
 
-    if context is None:
-        return
-    if capability not in context.capabilities:
+    if context is None or capability not in context.capabilities:
         raise ForbiddenError(
             "You do not have permission to perform this operation.",
             error_code="auth.missing_capability",

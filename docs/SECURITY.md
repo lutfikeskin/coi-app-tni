@@ -81,12 +81,14 @@ operations. Operators and administrators receive different capability sets.
 Application services accept the actor and request context so ownership checks,
 audit records, and provider operations remain attached to the authenticated
 user. New HTTP and worker entry points must preserve that context and must not
-use actor-less shortcuts for user data.
+use actor-less shortcuts for user data. Service-level capability checks
+(`require_capability`) refuse a missing context; background work that needs one
+passes `RequestContext.system()`.
 
 Protected object lookups verify the authenticated approved user, capability,
 resource ownership or allowed relationship, current status, and operation
 purpose. Return a not-found result when revealing an identifier would disclose
-resource existence. Every policy, job, artifact, export, backup, and provider
+resource existence. Every policy, job, artifact, export, and provider
 operation must keep these checks at its service boundary.
 
 ## CSRF, origin, and rate limits
