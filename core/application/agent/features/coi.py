@@ -137,7 +137,7 @@ def holder_search(call: ToolCall, args: HolderSearchInput) -> ToolResult:
         {
             "name": option.name,
             "address": option.address_summary,
-            "email": option.email or None,
+            "has_email": bool(option.email),
             "complete_address": _complete(lookup.get(option.name.casefold(), {})),
         }
         for option in result.options

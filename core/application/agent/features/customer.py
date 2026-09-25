@@ -40,6 +40,9 @@ class CustomerSearchInput(ToolInput):
 
 class CustomerGetInput(ToolInput):
     customer_id: int = Field(gt=0)
+    include_contacts: bool = Field(
+        default=False, description="Also return email and phone. Only when the person asks."
+    )
     page: int = Field(default=1, ge=1, le=50, description="Page of the customer's policies.")
     limit: int = Field(default=15, ge=1, le=40)
 
@@ -86,8 +89,6 @@ def customer_get(call: ToolCall, args: CustomerGetInput) -> ToolResult:
         "customer_id": detail.id,
         "full_name": detail.full_name,
         "needs_real_name_entry": detail.needs_real_name_entry,
-        "primary_email": detail.primary_email,
-        "primary_phone": detail.primary_phone,
         "account": {
             "name": detail.account_name,
             "type": detail.account_type,
@@ -116,7 +117,10 @@ def customer_get(call: ToolCall, args: CustomerGetInput) -> ToolResult:
             ],
         },
     }
+    if args.include_contacts:
+        data["contacts"] = {"email": detail.primary_email, "phone": detail.primary_phone}
     has_more = start + args.limit < len(detail.policies)
+
     return ToolResult(
         data=data,
         evidence=[Evidence("customer", detail.id)]

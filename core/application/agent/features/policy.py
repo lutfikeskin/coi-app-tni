@@ -20,7 +20,7 @@ from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
 from core.database import Policy
 
-Section = Literal["summary", "coverages", "vehicles", "drivers", "additional_interests"]
+Section = Literal["summary", "coverages", "vehicles", "drivers", "additional_interests", "contacts"]
 
 
 class PolicySearchInput(ToolInput):
@@ -156,8 +156,10 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
             "financial_responsibility_name": detail.financial_responsibility_name,
             "sales_manager": detail.bitrix_sales_manager_name,
             "responsible_agent": detail.bitrix_responsible_agent_name,
-            "contact_email": detail.bitrix_contact_email,
         }
+    if "contacts" in sections:
+        # Personal contact details reach the model only when asked for.
+        data["contacts"] = {"contact_email": detail.bitrix_contact_email}
     list_sections = {
         "coverages": lambda: tuple(
             {key: value for key, value in asdict(item).items() if value not in (None, "")}
@@ -371,7 +373,7 @@ FEATURE = FeatureSpec(
             name="policy_get",
             label="Read policy",
             description="Read the CURRENT recorded policy. Choose sections: summary, "
-            "coverages, vehicles, drivers, additional_interests.",
+            "coverages, vehicles, drivers, additional_interests, contacts.",
             input_model=PolicyGetInput,
             handler=policy_get,
             result_byte_limit=24_576,

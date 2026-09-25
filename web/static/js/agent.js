@@ -403,6 +403,8 @@
       remember({ sessionId: view.id });
       showNotice(view.withheld ? 'Some earlier messages are hidden because they refer to records you can no longer open.' : '');
       renderConversation(view);
+      const last = (view.runs || [])[view.runs.length - 1];
+      if (last && last.status === 'running' && !state.busy) followRun(view.id, last.id);
     } catch (error) {
       if (error.status === 404) {
         remember({ sessionId: null });
@@ -413,7 +415,29 @@
     }
   }
 
+  // A reply started in another tab (or before a reload) is still running: poll it.
+  let following = null;
+  async function followRun(sessionId, runId) {
+    if (following === runId) return;
+    following = runId;
+    showNotice('A reply is still being written. It will appear here when it finishes.');
+    for (let attempt = 0; attempt < 90 && following === runId; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      try {
+        const run = await api('GET', `/agent/sessions/${sessionId}/runs/${runId}`);
+        if (run.status !== 'running') break;
+      } catch (_) {
+        break;
+      }
+    }
+    if (following === runId && state.sessionId === sessionId) {
+      following = null;
+      await openSession(sessionId);
+    }
+  }
+
   function startNew() {
+    following = null;
     state.sessionId = null;
     state.version = 1;
     sessionTitle.textContent = 'New conversation';

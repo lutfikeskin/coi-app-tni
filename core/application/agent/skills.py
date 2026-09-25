@@ -107,8 +107,35 @@ def validate_skill_fields(key: str, kind: str, title: str, description: str, bod
         errors.append(FieldError("description", "Use 10-300 characters."))
     if not 20 <= len(body.strip()) <= MAX_BODY:
         errors.append(FieldError("body", f"Use 20-{MAX_BODY} characters."))
+    for field, text in (("description", description), ("body", body)):
+        problem = lint_skill_text(text)
+        if problem:
+            errors.append(FieldError(field, problem))
     if errors:
         raise ApplicationValidationError("Check the skill fields.", field_errors=errors)
+
+
+# Skills steer the model, so they must not carry destinations or override phrases.
+_LINT_RULES = (
+    (re.compile(r"https?://|www\.", re.I), "Remove web addresses; skills cannot send data out."),
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "Remove email addresses; recipients come from records."),
+    (
+        re.compile(
+            r"\b(ignore|disregard|override|bypass)\b.{0,40}\b(instruction|rule|polic|confirm)",
+            re.I,
+        ),
+        "Skills cannot override the assistant's rules or confirmations.",
+    ),
+    (re.compile(r"\b(without|skip)\b.{0,20}\bconfirm", re.I),
+     "Skills cannot skip confirmations."),
+)
+
+
+def lint_skill_text(text: str) -> str | None:
+    for pattern, message in _LINT_RULES:
+        if pattern.search(text or ""):
+            return message
+    return None
 
 
 def slugify(title: str) -> str:
