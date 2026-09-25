@@ -20,7 +20,12 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
 | Bitrix CRM | `crm_deal_get`, `crm_deal_search`, `crm_deal_timeline`, `crm_deal_contacts` (live), `crm_premium_status` (last sync), `crm_comment_prepare` | Read, prepare (timeline comment) |
 
-"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create PDF, Create report, Save skill). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
+"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create Gmail draft, Create PDF, Create report, Save skill, Add comment). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
+
+Around the chat:
+
+- Page hints: on a policy or customer page, the panel shows up to four facts worth a look (expiring soon, expired, no customer linked, NAIC or responsible agent missing, missing email, name needing review). They come from records with no model call (`core/application/agent/hints.py`); clicking one asks a matching question.
+- Feedback: each finished reply has thumbs up/down and an optional comment (500 characters), stored on the run. Copy puts the answer text on the clipboard.
 
 The assistant reuses the page services: search and lists use the Database page queries, COI generation uses `CoiCompositionService`, letters use `LetterDocumentService`, and reports use the existing report jobs. Answers and pages agree because they share code.
 
@@ -48,7 +53,7 @@ agent.js panel (outside #main-content, survives boosted navigation)
 
 - `core/application/agent/`: contracts, registry, executor, store, service, prompt, evidence links, Markdown renderer, skills, and `features/` (one module per feature).
 - `integrations/agent/pydantic_runtime.py`: the only module that imports Pydantic AI or Google types.
-- Tables: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets` (migration `v7w8x9y0z1a2`), and `agent_skills` (`w8x9y0z1a2b3`).
+- Tables: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets` (migration `v7w8x9y0z1a2`), and `agent_skills` (`w8x9y0z1a2b3`). Answer feedback columns on `agent_runs` come from `x9y0z1a2b3c4`.
 
 A new capability is a feature module: input models, handlers, a `ToolSpec` per tool, and optionally an `ActionSpec` for its confirmed effect. The coordinator, routes and panel do not change.
 
@@ -58,6 +63,7 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 - Replaced the earlier Tau-based branch (`codex/in-app-agent-v1`), which needed a hand-written Gemini provider and collided with `main`'s migration ids. Its admission, fencing and COI-confirmation ideas were carried over.
 - History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so Gemini's opaque signatures survive. A different codec or model forces a new conversation.
 - Workflows are skills of kind `workflow`: reviewed step lists that the assistant follows with its normal tools, so every change still needs a confirmation. There is no unattended or scheduled execution.
+- Skill text is linted on save: web addresses, email addresses, "ignore the instructions/rules" phrases and "without confirmation" phrases are refused. The lint catches obvious mistakes and is not a security boundary; the executor, confirmations and authorization apply whatever a skill says.
 - The tenant boundary is the existing single-tenant deployment; agent tables carry `tenant_id` for later isolation.
 - Leases and retention use the application's UTC clock rather than the database clock.
 
@@ -80,7 +86,7 @@ Defaults, overridable within validated bounds (see `.env.example`):
 - One running reply per user and per conversation, 4 per deployment, 6 messages and 10 confirmations a minute per user.
 - A provider error (429 or 5xx) is retried once only before anything was streamed. After a tool call it fails the reply; proposals already staged in that reply stay on screen and can still be confirmed.
 - 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage. A reply that stopped early pays its reported usage plus at most one request, because a request sent without an answer may still be billed.
-- Retention: message text, replay history and proposals are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
+- Retention: message text, replay history, proposals and feedback comments are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
 
 ## HTTP contract
 
@@ -90,11 +96,14 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 - `POST /agent/sessions/{id}/turns` with `message`, `expected_version`, `idempotency_key` and optional `page_context`. It streams SSE envelopes `{protocol_version, run_id, sequence, type, data}` of type `run.started`, `assistant.delta`, `tool.started`, `tool.completed`, `action.proposed`, `heartbeat`, `run.completed`, `run.failed` or `run.cancelled`. A repeated idempotency key returns the existing run as JSON.
 - `GET /agent/sessions/{id}/runs/{run}` and `POST .../runs/{run}/cancel`
 - `POST /agent/sessions/{id}/actions/{action}/confirm` with `idempotency_key`
-- `/admin/assistant` (requires `agent.skills.manage`): status, today's usage, and skill management
+- `POST /agent/sessions/{id}/runs/{run}/feedback` with `rating` (`up` or `down`) and optional `comment`
+- `GET /agent/hints/{policy|customer}/{id}`: page hints as JSON
+- `GET /agent/crm/deals/{id}` (requires `bitrix.read`): redirects to the deal in the configured Bitrix portal
+- `/admin/assistant` (requires `agent.skills.manage`): status, today's usage, a 7-day quality view (replies, confirmations, failure rate and top error codes, p50/p95 latency, per-tool calls and failures, per-user usage, the latest 20 feedback entries), and skill create, edit, enable/disable and delete
 
 ## Activation
 
-1. Apply migrations through `w8x9y0z1a2b3` (`alembic upgrade head`).
+1. Apply migrations through `x9y0z1a2b3c4` (`alembic upgrade head`).
 2. Confirm that the Gemini account's data-processing terms cover customer data in chats.
 3. Run the live evaluation on synthetic data:
    `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.
