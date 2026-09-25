@@ -19,7 +19,14 @@ from tests.agent_support import (
     unit_of_work_factory,
 )
 
-READ_TOOLS = {"policy_search", "policy_get", "policy_history", "customer_search", "customer_get"}
+READ_TOOLS = {
+    "policy_search",
+    "policy_get",
+    "policy_history",
+    "policy_compare",
+    "customer_search",
+    "customer_get",
+}
 
 
 @pytest.fixture
@@ -253,3 +260,42 @@ def test_every_tool_schema_survives_the_gemini_transformer():
 
         for values in enums(schema):
             assert all(isinstance(value, str) for value in values), tool.name
+
+
+def test_policy_compare_uses_the_recorded_prior_term(world):
+    from core.database import PolicyRelationship
+
+    engine, ids, context, _, executor = world
+    session = get_session(engine)
+    try:
+        session.add(
+            PolicyRelationship(
+                policy_id=ids["auto"],
+                related_policy_id=ids["other"],
+                relationship_type="renewal",
+                confidence="confirmed",
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+    outcome = run(
+        executor, context, "policy_compare", {"policy_id": ids["auto"]}, allowed={"policy_compare"}
+    )
+    data = outcome.envelope["data"]
+    assert data["older_policy_id"] == ids["other"]
+    fields = {change["field"] for change in data["summary_changes"]}
+    assert {"policy_number", "insured_name", "expiration_date"} <= fields
+    assert "carrier_name" not in fields  # both Progressive
+    assert {c["change"] for c in data["coverage_changes"]} == {"added"}
+    assert data["vehicles_added"] == ["1FUJHHDR0LLLH1234"]
+    assert data["drivers_added"] == ["Ayaz Driver"]
+
+
+def test_policy_compare_without_a_prior_term_asks_for_one(world):
+    _, ids, context, _, executor = world
+    outcome = run(
+        executor, context, "policy_compare", {"policy_id": ids["cargo"]}, allowed={"policy_compare"}
+    )
+    assert outcome.status == "rejected"
+    assert outcome.envelope["error_code"] == "policy.no_prior_term"

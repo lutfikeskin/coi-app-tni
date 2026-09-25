@@ -85,6 +85,18 @@ def _setup(engine, names: list[str]) -> None:
                     email="",
                 )
             )
+        if "renewal_link" in names:
+            from core.database import Policy, PolicyRelationship
+
+            numbers = dict(session.query(Policy.policy_number, Policy.id).all())
+            session.add(
+                PolicyRelationship(
+                    policy_id=numbers["9300217157"],
+                    related_policy_id=numbers["DF-0001"],
+                    relationship_type="renewal",
+                    confidence="confirmed",
+                )
+            )
         session.commit()
     finally:
         session.close()

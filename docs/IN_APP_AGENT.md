@@ -11,10 +11,10 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 
 | Area | Tools | Effect |
 |---|---|---|
-| Policies | `policy_search`, `policy_get`, `policy_history` | Read |
+| Policies | `policy_search`, `policy_get`, `policy_history`, `policy_compare` (renewal diff) | Read |
 | Customers | `customer_search`, `customer_get` | Read |
 | Book of business | `business_overview`, `policies_expiring`, `policy_list` | Read |
-| Certificates | `coi_holder_search`, `coi_holder_add`, `coi_prepare`, `coi_email_draft_prepare` | Read, prepare (new holder, COI, Gmail draft) |
+| Certificates | `coi_holder_search`, `coi_issuance_history`, `coi_holder_add`, `coi_prepare`, `coi_email_draft_prepare` | Read, prepare (new holder, COI, Gmail draft) |
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
@@ -105,7 +105,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 
 - Unit and integration tests: `tests/test_agent_*.py`, `tests/test_web_agent.py` (fake model, no provider).
 - Browser: `tests/e2e/test_agent_panel.py` starts the real app with a scripted fake model (`tests/e2e/support/agent_server.py`) and checks streaming, boosted navigation, reload, and that a COI card enables only after the reply ends.
-- Live evaluation: `scripts/run_agent_evaluation.py` (27 scenarios, two multi-turn). Reports include the manifest (codec, registry versions, instruction hash, limits) and token totals.
+- Live evaluation: `scripts/run_agent_evaluation.py` (28 scenarios, two multi-turn). Reports include the manifest (codec, registry versions, instruction hash, limits) and token totals.
 
 ## Not included (postponed on purpose)
 

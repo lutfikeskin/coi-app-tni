@@ -306,6 +306,18 @@
         "Progressive"
       ],
       "judge": "Resolves 'that one' from the previous turn."
+    },
+    {
+      "id": "renewal-diff",
+      "family": "renewal",
+      "message": "What changed at renewal on policy 9300217157?",
+      "setup": [
+        "renewal_link"
+      ],
+      "require_tools": [
+        "policy_compare"
+      ],
+      "judge": "Lists added coverages, vehicle and driver from the comparison; gives no invented reason."
     }
   ]
 }

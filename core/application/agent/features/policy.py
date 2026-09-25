@@ -15,7 +15,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
-from core.application.errors import ResourceNotFoundError
+from core.application.errors import ApplicationValidationError, ResourceNotFoundError
 from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
 from core.database import Policy
@@ -226,6 +226,128 @@ def policy_history(call: ToolCall, args: PolicyHistoryInput) -> ToolResult:
     )
 
 
+class PolicyCompareInput(ToolInput):
+    policy_id: int = Field(gt=0, description="The newer policy (for example the renewal).")
+    other_policy_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="Policy to compare with. Omit to use the recorded prior term "
+        "(renewal, rewrite or replaced policy).",
+    )
+
+
+_LIMIT_FIELDS = (
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "deductible",
+    "descriptor",
+)
+
+
+def _prior_policy_id(session, policy_id: int) -> int | None:
+    from core.database import PolicyRelationship
+
+    relation = (
+        session.query(PolicyRelationship)
+        .filter(
+            PolicyRelationship.policy_id == policy_id,
+            PolicyRelationship.relationship_type.in_(("renewal", "rewrite", "canceled_replaced")),
+        )
+        .order_by(PolicyRelationship.id.desc())
+        .first()
+    )
+    if relation is not None and relation.related_policy_id:
+        return int(relation.related_policy_id)
+    replaced = session.query(Policy.id).filter(Policy.replaced_by_policy_id == policy_id).first()
+    return int(replaced[0]) if replaced else None
+
+
+def _coverage_key(item) -> str:
+    return f"{(item.name or '').strip().lower()}|{item.vehicle_vin or ''}"
+
+
+def policy_compare(call: ToolCall, args: PolicyCompareInput) -> ToolResult:
+    """Deterministic difference between two policies; the model only explains it."""
+
+    queries = PolicyQueryService(call.session)
+    other_id = args.other_policy_id or _prior_policy_id(call.session, args.policy_id)
+    if other_id is None:
+        raise ApplicationValidationError(
+            "No prior term is recorded for this policy. Name the policy to compare with.",
+            error_code="policy.no_prior_term",
+        )
+    new, old = (
+        queries.get_policy_detail_dto(args.policy_id),
+        queries.get_policy_detail_dto(other_id),
+    )
+    if new is None or old is None:
+        raise ResourceNotFoundError("Policy not found.")
+    summary_changes = [
+        {"field": field, "before": getattr(old, field), "after": getattr(new, field)}
+        for field in (
+            "policy_number",
+            "carrier_name",
+            "policy_type",
+            "status",
+            "effective_date",
+            "expiration_date",
+            "premium",
+            "insured_name",
+            "address",
+        )
+        if getattr(old, field) != getattr(new, field)
+    ]
+    old_cov = {_coverage_key(item): item for item in old.coverages}
+    new_cov = {_coverage_key(item): item for item in new.coverages}
+    coverage_changes = []
+    for key in sorted(set(old_cov) | set(new_cov)):
+        before, after = old_cov.get(key), new_cov.get(key)
+        label = (after or before).name + (
+            f" (VIN …{(after or before).vehicle_vin[-6:]})" if (after or before).vehicle_vin else ""
+        )
+        if before is None or after is None:
+            coverage_changes.append(
+                {"coverage": label, "change": "added" if before is None else "removed"}
+            )
+            continue
+        diffs = {
+            field: {"before": getattr(before, field), "after": getattr(after, field)}
+            for field in _LIMIT_FIELDS
+            if getattr(before, field) != getattr(after, field)
+        }
+        if diffs:
+            coverage_changes.append({"coverage": label, "change": "changed", "fields": diffs})
+
+    def vin_set(detail):
+        return {v.vin or f"{v.year} {v.make} {v.model}" for v in detail.vehicles}
+
+    def driver_set(detail):
+        return {d.full_name for d in detail.drivers}
+
+    data = {
+        "newer_policy_id": new.id,
+        "older_policy_id": old.id,
+        "summary_changes": summary_changes,
+        "coverage_changes": coverage_changes,
+        "vehicles_added": sorted(vin_set(new) - vin_set(old)),
+        "vehicles_removed": sorted(vin_set(old) - vin_set(new)),
+        "drivers_added": sorted(driver_set(new) - driver_set(old)),
+        "drivers_removed": sorted(driver_set(old) - driver_set(new)),
+    }
+    return ToolResult(
+        data=data,
+        evidence=[Evidence("policy", new.id), Evidence("policy", old.id)],
+        limitations=[
+            "Coverages are matched by name and vehicle; a renamed coverage shows as removed "
+            "and added.",
+            "Values are compared exactly as recorded; the reason for a change is not recorded.",
+        ],
+    )
+
+
 INSTRUCTIONS = """\
 Policies: use policy_search to find candidates, then policy_get for current recorded
 values and policy_history for past changes. Search results are candidates, not identity
@@ -252,6 +374,15 @@ FEATURE = FeatureSpec(
             "coverages, vehicles, drivers, additional_interests.",
             input_model=PolicyGetInput,
             handler=policy_get,
+            result_byte_limit=24_576,
+        ),
+        ToolSpec(
+            name="policy_compare",
+            label="Compared policies",
+            description="Compare a policy with its prior term (renewal) or another policy: "
+            "summary fields, coverage limits, vehicles and drivers added or removed.",
+            input_model=PolicyCompareInput,
+            handler=policy_compare,
             result_byte_limit=24_576,
         ),
         ToolSpec(
