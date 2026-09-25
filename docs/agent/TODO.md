@@ -45,7 +45,7 @@ only when its tests pass.
 - [x] Customer search and detail.
 - [x] Business overview, expiring policies, filtered lists.
 - [ ] Extraction review explanations (needs a field-level review DTO first).
-- [ ] Renewal comparison (deterministic application use case).
+- [x] Renewal comparison (`policy_compare`).
 
 ## 5. Confirmed actions
 
@@ -55,13 +55,20 @@ only when its tests pass.
 - [x] Generate one COI (holder search/add, prepare, confirm).
 - [x] Cancellation request and Statement of No Loss.
 - [x] Reports through existing jobs.
-- [ ] Gmail draft from the assistant (postponed; use the COI job page).
+- [x] Gmail draft for a generated COI (confirmed; recipients from records only).
+
+## 5b. Bitrix CRM
+
+- [x] Live deal read, search, timeline, contacts; premium sync summary.
+- [x] Confirmed timeline comment (signed with the confirming user).
+- [ ] Tasks (`task` scope), stage/field updates, notifications, outbound events.
 
 ## 6. Skills and workflows
 
 - [x] Built-in skills in `core/application/agent/knowledge/`.
 - [x] Agency skills: admin page and assistant-drafted skills saved on confirmation.
 - [x] Workflows as step-list skills that still require confirmations.
+- [x] Skill lint (no addresses or override phrases) and in-place editing.
 - [ ] Unattended or scheduled workflows (postponed for security).
 - [ ] Knowledge search over approved SOP documents.
 
@@ -69,6 +76,7 @@ only when its tests pass.
 
 - [x] 25 synthetic scenarios and `scripts/run_agent_evaluation.py` (live runs are opt-in).
 - [x] Run manifest (model, codec, registry versions, instruction hash, limits).
+- [x] Answer feedback, admin quality view, browser test for the panel.
 - [ ] Run the live evaluation with the chosen model and review answers.
 - [ ] Provider data-processing approval, then admin beta in production.
 
