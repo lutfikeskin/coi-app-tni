@@ -1,0 +1,363 @@
+"""Run lifecycle: admission, streaming, replay, cancellation, fencing, retention.
+
+A fake model drives the real Pydantic AI adapter; no provider is called.
+"""
+
+import asyncio
+from datetime import datetime, timedelta
+
+import pytest
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+from core.agent_models import AgentMessage, AgentRun, AgentSession, AgentToolCall
+from core.application.agent import service as service_module
+from core.application.agent.contracts import AgentUsage
+from core.application.agent.executor import ToolExecutor
+from core.application.agent.registry import build_default_registry
+from core.application.agent.service import AgentService
+from core.application.agent.settings import AgentSettings
+from core.application.agent.store import AgentStore, PageContext, TurnCommand, purge_agent_data
+from core.application.errors import ConflictError, ForbiddenError
+from core.database import AppUser, Policy, get_session
+from integrations.agent.pydantic_runtime import CODEC, PydanticAIRuntime
+from tests.agent_support import add_user, context_for, make_engine, seed_policies
+
+SETTINGS = AgentSettings(enabled=True, model="fake-model")
+
+
+def _returned(messages):
+    return any(part.part_kind == "tool-return" for part in messages[-1].parts)
+
+
+async def search_then_answer(messages, info):
+    if _returned(messages):
+        yield "Policy **9300217157** is active."
+        return
+    yield {0: DeltaToolCall(name="policy_search", json_args='{"query": "9300217157"}')}
+
+
+class World:
+    def __init__(self, tmp_path, stream=search_then_answer, settings=SETTINGS):
+        self.engine = make_engine(tmp_path)
+        self.ids = seed_policies(self.engine)
+        self.user_id = add_user(self.engine)
+        self.context = context_for(self.user_id)
+        self.settings = settings
+        self.stream = stream
+        self.seen_history = []
+
+    def uow(self):
+        from core.platform.unit_of_work import UnitOfWork
+
+        return UnitOfWork(self.engine)
+
+    def service(self, stream=None, settings_source=None):
+        registry = build_default_registry()
+        model_stream = stream or self.stream
+
+        async def recording(messages, info):
+            self.seen_history.append(len(messages))
+            async for chunk in model_stream(messages, info):
+                yield chunk
+
+        return AgentService(
+            unit_of_work=self.uow,
+            settings=self.settings,
+            registry=registry,
+            executor=ToolExecutor(registry, self.uow),
+            runtime_factory=lambda settings: PydanticAIRuntime(
+                FunctionModel(stream_function=recording)
+            ),
+            codec=CODEC,
+            context=self.context,
+            web_session_id=None,
+            settings_source=settings_source,
+        )
+
+    def store(self, session):
+        return AgentStore(session, self.context, self.settings)
+
+
+def command(message="Find 9300217157", version=1, key="k" * 20, **extra):
+    return TurnCommand(message=message, expected_version=version, idempotency_key=key, **extra)
+
+
+async def _turn(service, session_id, cmd):
+    admission = await service.admit(session_id, cmd)
+    return admission, [event async for event in service.stream(admission, cmd)]
+
+
+def run_turn(service, session_id, cmd):
+    return asyncio.run(_turn(service, session_id, cmd))
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+def test_complete_turn_streams_persists_and_reloads(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+
+    kinds = [event["type"] for event in events]
+    assert kinds[0] == "run.started"
+    assert kinds[-1] == "run.completed"
+    started = next(event for event in events if event["type"] == "tool.started")
+    assert started == {"type": "tool.started", "label": "Searched policies"}
+    completed = events[-1]
+    assert "<strong>9300217157</strong>" in completed["html"]
+    assert any(
+        source["href"] == f"/database/policies/{world.ids['auto']}"
+        for source in completed["sources"]
+    )
+
+    view = asyncio.run(service.load_session(session["id"]))
+    assert [message["role"] for message in view["messages"]] == ["user", "assistant"]
+    assert view["title"] == "Find 9300217157"
+    assert view["runs"][0]["status"] == "completed"
+    assert view["withheld"] is False
+
+    db = get_session(world.engine)
+    try:
+        run = db.get(AgentRun, admission.run_id)
+        assert run.native_history and run.codec == CODEC
+        assert run.model_requests == 2
+        assert run.charged_tokens == run.input_tokens + run.output_tokens
+        call = db.query(AgentToolCall).filter_by(run_id=run.id).one()
+        assert call.status == "completed" and call.tool_name == "policy_search"
+        assert "9300217157" not in call.call_id
+    finally:
+        db.close()
+
+
+def test_second_turn_replays_completed_history(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    first_request = world.seen_history[0]
+    world.seen_history.clear()
+    run_turn(service, session["id"], command("And the carrier?", version=2, key="j" * 20))
+    assert world.seen_history[0] > first_request
+
+
+def test_duplicate_key_returns_existing_run_and_conflicting_reuse_fails(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, _ = run_turn(service, session["id"], command())
+    duplicate = asyncio.run(service.admit(session["id"], command()))
+    assert duplicate.duplicate and duplicate.run_id == admission.run_id
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.admit(session["id"], command("Something else")))
+    assert caught.value.error_code == "agent.idempotency_conflict"
+
+
+def test_stale_version_and_second_active_turn_are_refused(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    with pytest.raises(ConflictError) as stale:
+        asyncio.run(service.admit(session["id"], command(version=7)))
+    assert stale.value.error_code == "agent.stale_version"
+    asyncio.run(service.admit(session["id"], command()))
+    other = asyncio.run(service.create_session())
+    with pytest.raises(ConflictError) as busy:
+        asyncio.run(service.admit(other["id"], command(key="z" * 20)))
+    assert busy.value.error_code == "agent.busy"
+
+
+def test_daily_budget_refuses_new_turns(tmp_path):
+    world = World(tmp_path, settings=AgentSettings(enabled=True, model="m", daily_tokens=10_000))
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.admit(session["id"], command()))
+    assert caught.value.error_code == "agent.daily_limit"
+
+
+def test_cancel_from_another_request_stops_the_run(world, monkeypatch):
+    monkeypatch.setattr(service_module, "WATCHDOG_SECONDS", 0.05)
+
+    async def slow(messages, info):
+        await asyncio.sleep(30)
+        yield "never"
+
+    service = world.service(stream=slow)
+    session = asyncio.run(service.create_session())
+
+    async def scenario():
+        cmd = command()
+        admission = await service.admit(session["id"], cmd)
+        other = world.service()
+
+        async def cancel_soon():
+            await asyncio.sleep(0.2)
+            await other.cancel_run(session["id"], admission.run_id)
+
+        canceller = asyncio.create_task(cancel_soon())
+        events = [event async for event in service.stream(admission, cmd)]
+        await canceller
+        return admission, events
+
+    admission, events = asyncio.run(scenario())
+    assert events[-1] == {"type": "run.cancelled", "code": "agent.cancelled"}
+    status = asyncio.run(service.run_status(session["id"], admission.run_id))
+    assert status["status"] == "cancelled"
+
+
+def test_disabled_flag_or_revoked_user_stops_work(world):
+    service = world.service(settings_source=lambda: AgentSettings())
+    with pytest.raises(ForbiddenError):
+        asyncio.run(service.create_session())
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    db = get_session(world.engine)
+    try:
+        db.get(AppUser, world.user_id).role = "operator"
+        db.commit()
+    finally:
+        db.close()
+    with pytest.raises(ForbiddenError) as caught:
+        asyncio.run(service.load_session(session["id"]))
+    assert caught.value.error_code == "agent.access_revoked"
+
+
+def test_expired_lease_is_interrupted_and_the_old_owner_is_fenced(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    with world.uow() as uow:
+        uow.session.get(AgentRun, admission.run_id).lease_expires_at = (
+            datetime.utcnow() - timedelta(seconds=1)
+        )
+        uow.commit()
+    with world.uow() as uow:
+        assert world.store(uow.session).recover() == 1
+        uow.commit()
+    with world.uow() as uow:
+        store = world.store(uow.session)
+        with pytest.raises(ConflictError):
+            store.heartbeat(admission.run_id, admission.fence)
+        with pytest.raises(ConflictError):
+            store.finalize(
+                admission.run_id,
+                admission.fence,
+                status="completed",
+                error_code=None,
+                usage=AgentUsage(),
+                text="late",
+            )
+    status = asyncio.run(service.run_status(session["id"], admission.run_id))
+    assert status == {
+        "id": admission.run_id,
+        "status": "interrupted",
+        "error_code": "agent.interrupted",
+    }
+
+
+def test_other_users_cannot_see_or_cancel_a_conversation(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    other_id = add_user(world.engine, email="other@example.com")
+    world.context = context_for(other_id)
+    stranger = world.service()
+    assert asyncio.run(stranger.list_sessions()) == []
+    for call in (
+        lambda: stranger.load_session(session["id"]),
+        lambda: stranger.cancel_run(session["id"], "missing"),
+        lambda: stranger.delete_session(session["id"]),
+    ):
+        with pytest.raises(Exception) as caught:
+            asyncio.run(call())
+        assert getattr(caught.value, "error_code", "") == "resource.not_found"
+
+
+def test_history_that_refers_to_deleted_records_is_withheld(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    db = get_session(world.engine)
+    try:
+        db.query(Policy).filter(Policy.id == world.ids["auto"]).delete()
+        db.commit()
+    finally:
+        db.close()
+    view = asyncio.run(service.load_session(session["id"]))
+    assert view["withheld"] is True
+    assert view["messages"] == []
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.admit(session["id"], command("again", version=2, key="q" * 20)))
+    assert caught.value.error_code == "agent.history_withheld"
+
+
+def test_page_context_is_resolved_on_the_server(world):
+    captured = {}
+
+    async def capture(messages, info):
+        captured["instructions"] = info.instructions
+        yield "ok"
+
+    service = world.service(stream=capture)
+    session = asyncio.run(service.create_session())
+    run_turn(
+        service,
+        session["id"],
+        command(page_context=PageContext("policy", world.ids["auto"])),
+    )
+    assert "policy 9300217157 (Rebber United Group LLC)" in captured["instructions"]
+    missing = PageContext("policy", 987654)
+    admission, _ = run_turn(
+        service, session["id"], command("hi", version=2, key="p" * 20, page_context=missing)
+    )
+    assert admission.page is None
+
+
+def test_retention_erases_old_content_and_keeps_recent(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, _ = run_turn(service, session["id"], command())
+    with world.uow() as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        run.created_at = datetime.utcnow() - timedelta(days=SETTINGS.content_days + 1)
+        uow.commit()
+    with world.uow() as uow:
+        result = purge_agent_data(uow.session, SETTINGS)
+        uow.commit()
+    assert result["messages_erased"] == 2
+    db = get_session(world.engine)
+    try:
+        assert all(m.content is None for m in db.query(AgentMessage).all())
+        assert db.get(AgentRun, admission.run_id).native_history is None
+    finally:
+        db.close()
+    with world.uow() as uow:
+        uow.session.get(AgentRun, admission.run_id).created_at = datetime.utcnow() - timedelta(
+            days=SETTINGS.metadata_days + 1
+        )
+        uow.session.get(AgentSession, session["id"]).updated_at = datetime.utcnow() - timedelta(
+            days=SETTINGS.metadata_days + 1
+        )
+        uow.commit()
+    with world.uow() as uow:
+        purge_agent_data(uow.session, SETTINGS)
+        uow.commit()
+    db = get_session(world.engine)
+    try:
+        assert db.query(AgentRun).count() == 0
+        assert db.query(AgentSession).count() == 0
+    finally:
+        db.close()
+
+
+def test_delete_removes_the_whole_conversation(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    asyncio.run(service.delete_session(session["id"]))
+    db = get_session(world.engine)
+    try:
+        for model in (AgentSession, AgentRun, AgentMessage, AgentToolCall):
+            assert db.query(model).count() == 0
+    finally:
+        db.close()
