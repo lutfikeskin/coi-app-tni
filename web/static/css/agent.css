@@ -297,3 +297,14 @@
 .agent-panel [hidden] { display: none !important; }
 .agent-message th,
 .agent-message td { overflow-wrap: normal; word-break: normal; min-width: 4ch; }
+
+/* Text printed on a document is shown in full, in a scrollable box. */
+.agent-action dd.agent-action-long {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  white-space: pre-wrap;
+}

@@ -255,3 +255,30 @@ def test_next_turn_is_told_what_the_person_confirmed(world):
     asyncio.run(_turn(follow_up, session["id"], "Is it ready?", "n" * 20, view["version"]))
     assert "coi.generate_single succeeded" in seen["prompt"]
     assert seen["prompt"].endswith("Is it ready?")
+
+
+def test_card_shows_the_full_printed_description(world):
+    long_text = "Operations: " + "hauling general freight across state lines. " * 30
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned:
+            args = {
+                "policy_id": world.ids["auto"],
+                "holder_name": "HH EXPRESS INC",
+                "description": long_text.strip(),
+            }
+            import json as _json
+
+            yield {0: DeltaToolCall(name="coi_prepare", json_args=_json.dumps(args))}
+        else:
+            yield "Prepared."
+
+    _holder(world.engine)
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI", "k" * 20, 1))
+    card = next(e for e in events if e["type"] == "action.proposed")["action"]["summary"]
+    description = next(f for f in card["fields"] if f["label"] == "Description")
+    assert description["value"] == long_text.strip()
+    assert description["long"] is True

@@ -421,3 +421,55 @@ def test_stranded_executing_actions_become_failed_with_unknown_outcome(world):
         action = uow.session.query(AgentAction).one()
         assert action.status == "failed"
         assert action.error_code == "agent.action_outcome_unknown"
+
+
+def test_failed_and_cancelled_runs_do_not_drain_the_daily_budget(world):
+    from core.agent_models import AgentBudget
+
+    async def broken(messages, info):
+        yield "partial"
+        raise RuntimeError("socket closed")
+
+    service = world.service(stream=broken)
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert events[-1]["type"] == "run.failed"
+    with world.uow() as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        budget = uow.session.get(AgentBudget, 1)
+        one_request = SETTINGS.input_tokens + SETTINGS.output_tokens
+        assert (
+            0
+            < run.charged_tokens
+            <= one_request + (run.input_tokens or 0) + (run.output_tokens or 0)
+        )
+        assert run.charged_tokens < run.reserved_tokens
+        assert budget.charged_tokens == run.charged_tokens
+
+
+def test_confirmations_do_not_count_toward_the_message_rate_limit(tmp_path):
+    world = World(tmp_path, settings=AgentSettings(enabled=True, model="m", turns_per_minute=1))
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    with world.uow() as uow:
+        store = world.store(uow.session)
+        # An action run in the same minute must not be refused by the message limit.
+        store.admit(
+            session["id"],
+            TurnCommand(
+                message="Confirmed",
+                expected_version=99,
+                idempotency_key="a" * 20,
+                kind="action",
+                action_id="x",
+            ),
+            codec=CODEC,
+            manifest={},
+        )
+        with pytest.raises(ConflictError) as caught:
+            uow.session.rollback()
+            store.admit(
+                session["id"], command("again", version=2, key="b" * 20), codec=CODEC, manifest={}
+            )
+    assert caught.value.error_code == "agent.rate_limit"

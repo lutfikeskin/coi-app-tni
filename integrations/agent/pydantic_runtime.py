@@ -7,6 +7,7 @@ execution, web access, MCP servers or other framework built-ins.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
@@ -14,6 +15,7 @@ from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
+    ModelHTTPError,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
@@ -42,6 +44,10 @@ from core.application.agent.contracts import (
 )
 
 CODEC = "pydantic_ai.messages.v1"
+# The service owns retries (SDK retries are off): one retry for transient errors.
+PROVIDER_ATTEMPTS = 2
+RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+RETRY_DELAY_SECONDS = 1.5
 
 
 def encode_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
@@ -121,17 +127,31 @@ class PydanticAIRuntime:
             per_request_input_tokens_limit=limits.input_tokens,
         )
         try:
-            async with agent.run_stream_events(
-                message,
-                message_history=decode_messages(history),
-                usage=usage,
-                usage_limits=usage_limits,
-                model_settings=settings,
-            ) as events:
-                async for event in events:
-                    mapped = self._map(event, outcome)
-                    if mapped is not None:
-                        yield mapped
+            for attempt in range(PROVIDER_ATTEMPTS):
+                started = False
+                try:
+                    async with agent.run_stream_events(
+                        message,
+                        message_history=decode_messages(history),
+                        usage=usage,
+                        usage_limits=usage_limits,
+                        model_settings=settings,
+                    ) as events:
+                        async for event in events:
+                            started = True
+                            mapped = self._map(event, outcome)
+                            if mapped is not None:
+                                yield mapped
+                    break
+                except ModelHTTPError as exc:
+                    # Retry once, and only before anything happened: no text and no tool.
+                    if (
+                        started
+                        or attempt + 1 >= PROVIDER_ATTEMPTS
+                        or exc.status_code not in RETRYABLE_STATUS
+                    ):
+                        raise
+                    await asyncio.sleep(RETRY_DELAY_SECONDS)
         except AgentRuntimeError:
             raise
         except UsageLimitExceeded as exc:
@@ -143,6 +163,9 @@ class PydanticAIRuntime:
         except UnexpectedModelBehavior as exc:
             # For example an empty or thinking-only final response after retries.
             raise AgentRuntimeError("agent.model_no_answer") from exc
+        except ModelHTTPError as exc:
+            code = "agent.provider_busy" if exc.status_code == 429 else "agent.provider_unavailable"
+            raise AgentRuntimeError(code) from exc
         except ModelAPIError as exc:
             raise AgentRuntimeError("agent.provider_unavailable") from exc
         finally:

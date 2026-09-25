@@ -52,6 +52,7 @@
     'agent.interrupted': 'The reply was interrupted.',
     'agent.empty_answer': 'The assistant returned no answer. Try rephrasing.',
     'agent.persistence_uncertain': 'The reply may not have been saved. Reload the conversation.',
+    'agent.provider_busy': 'The AI service is busy. Wait a moment and try again.',
     'agent.model_no_answer': 'The AI model returned no usable answer. Try rephrasing.',
     'agent.invalid_tool_calls': 'The assistant could not form a valid request. Try a more specific question.',
   };
@@ -167,7 +168,7 @@
       const list = el('dl');
       for (const field of fields) {
         list.appendChild(el('dt', '', field.label));
-        list.appendChild(el('dd', '', field.value ?? '—'));
+        list.appendChild(el('dd', field.long ? 'agent-action-long' : '', field.value ?? '—'));
       }
       card.appendChild(list);
     }

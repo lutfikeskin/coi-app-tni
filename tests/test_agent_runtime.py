@@ -185,3 +185,50 @@ def test_model_calling_an_unregistered_tool_never_reaches_the_application():
     _, outcome, calls = _collect(runtime)
     assert calls == []
     assert outcome.text == "cannot"
+
+
+def test_transient_provider_error_before_any_output_is_retried_once(monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    from integrations.agent import pydantic_runtime
+
+    monkeypatch.setattr(pydantic_runtime, "RETRY_DELAY_SECONDS", 0)
+    calls = {"count": 0}
+
+    async def flaky(messages, info):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise ModelHTTPError(503, "fake")
+        yield "Recovered."
+
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=flaky))
+    _, outcome, _ = _collect(runtime)
+    assert outcome.text == "Recovered."
+    assert calls["count"] == 2
+
+
+def test_provider_errors_after_output_or_repeated_are_not_retried(monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    from integrations.agent import pydantic_runtime
+
+    monkeypatch.setattr(pydantic_runtime, "RETRY_DELAY_SECONDS", 0)
+
+    async def always_busy(messages, info):
+        raise ModelHTTPError(429, "fake")
+        yield ""  # pragma: no cover
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(PydanticAIRuntime(FunctionModel(stream_function=always_busy)))
+    assert caught.value.code == "agent.provider_busy"
+
+    calls = {"count": 0}
+
+    async def fails_mid_stream(messages, info):
+        calls["count"] += 1
+        yield "partial"
+        raise ModelHTTPError(503, "fake")
+
+    with pytest.raises(AgentRuntimeError):
+        _collect(PydanticAIRuntime(FunctionModel(stream_function=fails_mid_stream)))
+    assert calls["count"] == 1

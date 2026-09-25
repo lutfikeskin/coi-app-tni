@@ -263,8 +263,10 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
                 "value": "; ".join(vehicles) if vehicles else "No specific vehicles selected",
             },
             {
+                # Printed on the certificate: always shown in full before confirmation.
                 "label": "Description",
-                "value": description if len(description) <= 400 else description[:397] + "…",
+                "value": description,
+                "long": True,
             },
         ],
         "note": " ".join(preparation.validation.warnings) or None,

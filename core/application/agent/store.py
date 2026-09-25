@@ -438,11 +438,12 @@ class AgentStore:
             .filter(
                 AgentRun.tenant_id == self.tenant_id,
                 AgentRun.user_id == self.user_id,
+                AgentRun.kind == "message",  # confirmations are not messages
                 AgentRun.created_at > now - timedelta(minutes=1),
             )
             .scalar()
         )
-        if int(recent or 0) >= self.settings.turns_per_minute:
+        if command.kind == "message" and int(recent or 0) >= self.settings.turns_per_minute:
             raise ConflictError("Too many messages. Wait a minute.", error_code="agent.rate_limit")
         if budget.day != now.date():
             budget.day = now.date()
@@ -681,18 +682,15 @@ class AgentStore:
             run.evidence = evidence_kinds.normalize([*(run.evidence or []), *evidence])
         run.status, run.error_code, run.completed_at = status, error_code, now
         run.model_requests = usage.requests
-        if usage.known and usage.requests:
-            run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
-            observed = usage.total_tokens
-            # Unknown or failed requests keep their conservative reservation.
-            charged = observed if status == "completed" else max(run.reserved_tokens, observed)
+        if usage.known:
+            if usage.requests:
+                run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
+            charged = self._charge(status, usage, run.reserved_tokens)
             if budget.day == run.created_at.date():
                 budget.charged_tokens = max(
                     0, budget.charged_tokens - (run.charged_tokens - charged)
                 )
             run.charged_tokens = charged
-        elif usage.known and run.kind == "action":
-            run.charged_tokens = 0
         self._close_tool_calls(run.id, error_code or "agent.interrupted")
         session = self.owned(run.session_id)
         session.updated_at = now
@@ -730,6 +728,22 @@ class AgentStore:
                 ],
             ),
         }
+
+    def _charge(self, status: str, usage: AgentUsage, reserved: int) -> int:
+        """Tokens to keep charged when a run ends.
+
+        Completed runs pay what the provider reported. A run that stopped early
+        may have one request in flight whose usage was never reported, so it
+        pays its reported usage plus at most one request. A run that never
+        started a request pays nothing, so failures cannot drain the budget.
+        """
+
+        if not usage.requests:
+            return 0
+        if status == "completed":
+            return usage.total_tokens
+        one_request = self.settings.input_tokens + self.settings.output_tokens
+        return min(reserved, usage.total_tokens + one_request)
 
     def run_status(self, session_id: str, run_id: str) -> dict[str, Any]:
         self.owned(session_id)
