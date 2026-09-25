@@ -100,7 +100,18 @@ class ToolCall:
     agent_session_id: str | None = None
 
 
-ToolHandler = Callable[[ToolCall, Any], ToolResult]
+@dataclass(frozen=True)
+class RemoteStep:
+    """External work (a CRM call) that runs after the unit of work has closed.
+
+    Handlers return this when they need a provider call: the database phase
+    resolves identifiers, then ``run`` executes with no transaction open.
+    """
+
+    run: Callable[[], ToolResult]
+
+
+ToolHandler = Callable[[ToolCall, Any], "ToolResult | RemoteStep"]
 
 
 @dataclass(frozen=True)

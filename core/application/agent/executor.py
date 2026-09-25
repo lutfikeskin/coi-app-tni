@@ -23,7 +23,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.application.agent.access import require_agent_access
-from core.application.agent.contracts import PreparedAction, ToolCall, ToolResult, ToolSpec
+from core.application.agent.contracts import (
+    PreparedAction,
+    RemoteStep,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+)
 from core.application.agent.registry import FeatureRegistry
 from core.application.authorization import require_capability
 from core.application.context import RequestContext
@@ -170,7 +176,10 @@ class ToolExecutor:
             )
             if spec.effect != "read":
                 uow.commit()
-            return result
+        # Provider calls never run inside an open database transaction.
+        if isinstance(result, RemoteStep):
+            result = result.run()
+        return result
 
     def _envelope(self, spec: ToolSpec, result: ToolResult) -> ToolOutcome:
         evidence = tuple(item.as_dict() for item in result.evidence)

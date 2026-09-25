@@ -43,6 +43,9 @@ class ActionSpec:
     label: str
     capabilities: tuple[Capability, ...]
     execute: ActionHandler
+    # Remote actions call an external system: they run with no database session,
+    # and the outcome is recorded in a separate short transaction afterwards.
+    remote: bool = False
 
 
 class ActionRegistry:

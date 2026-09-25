@@ -259,3 +259,20 @@ def test_assistant_admin_page_manages_skills(app_env):
         assert bad.status_code == 422 and "Check the skill fields." in bad.text
     finally:
         client.__exit__(None, None, None)
+
+
+def test_crm_deal_links_redirect_to_the_configured_portal(app_env, monkeypatch):
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    operator = _user(engine, "operator")
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", "https://tni.bitrix24.com/rest/7/secret-token/")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        response = client.get("/agent/crm/deals/102250", follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == "https://tni.bitrix24.com/crm/deal/details/102250/"
+        client.cookies.set("coi_session", operator.raw_token)
+        assert client.get("/agent/crm/deals/102250", follow_redirects=False).status_code == 403
+    finally:
+        client.__exit__(None, None, None)

@@ -247,9 +247,34 @@ class AgentService:
             store.settle_action(action_id, ok=True, outcome=result.outcome, error_code=None)
             return result
 
+        def execute_remote():
+            # Access is re-checked first; the external call runs outside any transaction.
+            with self.unit_of_work() as uow:
+                self.check_active(uow.session)
+            call = ToolCall(
+                session=None,
+                context=self.context,
+                runtime=self.app_runtime,
+                agent_session_id=session_id,
+            )
+            result = spec.execute(call, ActionRequest(action_id, payload, fingerprint))
+
+            def settle(session: Session):
+                AgentStore(session, self.context, self.settings).settle_action(
+                    action_id, ok=True, outcome=result.outcome, error_code=None
+                )
+
+            self._in_uow(settle)
+            return result
+
         status, code, text, evidence = "completed", None, "", []
         try:
-            result = await self._with_heartbeat(asyncio.to_thread(self._in_uow, execute), admission)
+            work = (
+                asyncio.to_thread(execute_remote)
+                if spec.remote
+                else asyncio.to_thread(self._in_uow, execute)
+            )
+            result = await self._with_heartbeat(work, admission)
             text = result.message
             evidence = [item.as_dict() for item in result.evidence]
         except ApplicationError as exc:

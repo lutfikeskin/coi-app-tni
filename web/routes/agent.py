@@ -7,14 +7,21 @@ from collections.abc import AsyncIterator
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from core.application.agent.service import AgentService
 from core.application.agent.store import PageContext, TurnCommand
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.application.errors import ApplicationValidationError, ForbiddenError, PayloadTooLargeError
+from core.application.errors import (
+    ApplicationValidationError,
+    ForbiddenError,
+    PayloadTooLargeError,
+    ResourceNotFoundError,
+)
+from core.platform.bitrix_config import bitrix_portal_url
+from integrations.bitrix.client import deal_url
 from web.security.authorization import require_http_capability
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -172,6 +179,20 @@ async def cancel_run(
     return _json(
         await _service(request, context).cancel_run(_check_id(session_id), _check_id(run_id))
     )
+
+
+@router.get("/crm/deals/{deal_id}")
+def crm_deal_redirect(
+    deal_id: int,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_READ)),
+):
+    """Server-built link to the Bitrix deal; the model never supplies URLs."""
+
+    url = deal_url(bitrix_portal_url(request.app.state.runtime.settings), str(deal_id))
+    if not url:
+        raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
+    return RedirectResponse(url, status_code=303)
 
 
 @router.post("/sessions/{session_id}/runs/{run_id}/feedback")

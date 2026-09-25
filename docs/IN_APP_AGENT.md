@@ -18,10 +18,21 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
+| Bitrix CRM (live) | `crm_deal_get`, `crm_deal_search`, `crm_deal_timeline`, `crm_deal_contacts`, `crm_comment_prepare` | Read, prepare (timeline comment) |
 
 "Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create PDF, Create report, Save skill). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
 
 The assistant reuses the page services: search and lists use the Database page queries, COI generation uses `CoiCompositionService`, letters use `LetterDocumentService`, and reports use the existing report jobs. Answers and pages agree because they share code.
+
+## Bitrix CRM
+
+CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one retry) and only after the database phase of the tool has closed (`RemoteStep`), so no transaction is open during a CRM call. They need `bitrix.read` (admins); posting a comment also needs `bitrix.manage`.
+
+- Reads use the existing webhook (`crm` scope; `user_basic` for people's names). A policy maps to a deal through `Policy.bitrix_deal_id`, set by the Bitrix premium sync; unlinked policies are found with `crm_deal_search`.
+- Timeline comments, activity subjects and contact fields are customer-controllable text. They are truncated, labelled as data, and never choose a write target. Requisites are never read.
+- A confirmed comment is posted with `crm.timeline.comment.add`. Bitrix attributes it to the webhook's owner, so the comment ends with "Added from TNI Ops by <user>".
+- Deal links go through `/agent/crm/deals/{id}`, which redirects to the configured portal.
+- Not yet: tasks (needs the `task` scope), stage or field updates (trigger Bitrix automation), notifications (`im` scope), and outbound events.
 
 ## Architecture
 

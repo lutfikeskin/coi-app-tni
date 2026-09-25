@@ -416,6 +416,20 @@ class AppRuntime:
             self._agent_actions = build_default_actions()
         return self._agent_actions
 
+    def crm_client(self) -> BitrixClient:
+        """Bitrix client for interactive assistant calls: short timeout, one retry.
+
+        Chat must answer within the reply deadline, so it does not reuse the sync
+        client's long retry schedule.
+        """
+
+        url = resolve_bitrix_webhook_url(self.settings)
+        if not url:
+            from core.application.errors import ResourceNotFoundError
+
+            raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
+        return BitrixClient(url, timeout=10, retry_delays=(1.0,))
+
     def agent_service(self, context: RequestContext, *, web_session_id: int | None):
         from core.application.agent.executor import ToolExecutor
         from core.application.agent.service import AgentService

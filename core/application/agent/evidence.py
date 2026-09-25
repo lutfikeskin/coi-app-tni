@@ -133,6 +133,14 @@ KINDS: dict[str, EvidenceKind] = {
         "Skill {name}",
         lambda session, identifier: (_skill_parts(identifier) or ("",))[0] or None,
     ),
+    # Live CRM records: existence is checked in Bitrix, not here; the internal
+    # route redirects to the configured portal.
+    "crm_deal": EvidenceKind(
+        Capability.BITRIX_READ,
+        lambda session, context, identifier: isinstance(identifier, int) and identifier > 0,
+        lambda identifier, params: f"/agent/crm/deals/{identifier}",
+        "Bitrix deal {name}",
+    ),
     "report_job": EvidenceKind(
         Capability.DATABASE_EXPORT,
         _job_visible,

@@ -92,6 +92,7 @@ class FeatureRegistry:
 
 def build_default_registry() -> FeatureRegistry:
     from core.application.agent.features import (
+        bitrix,
         business,
         coi,
         customer,
@@ -110,5 +111,6 @@ def build_default_registry() -> FeatureRegistry:
             documents.FEATURE,
             reports.FEATURE,
             skills.FEATURE,
+            bitrix.FEATURE,
         ]
     )
