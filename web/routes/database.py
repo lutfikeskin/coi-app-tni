@@ -968,15 +968,6 @@ def _render_vehicle_editor(
     )
 
 
-@router.get("/database/policies/{policy_id}/vehicles/edit", response_class=HTMLResponse)
-def policy_vehicles_edit(
-    policy_id: int,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    return _render_vehicle_editor(request, context, _load_policy_detail(request, policy_id))
-
-
 @router.post("/database/policies/{policy_id}/vehicles", response_class=HTMLResponse)
 async def policy_vehicles_update(
     policy_id: int,
@@ -1097,15 +1088,6 @@ def _render_driver_editor(
     )
 
 
-@router.get("/database/policies/{policy_id}/drivers/edit", response_class=HTMLResponse)
-def policy_drivers_edit(
-    policy_id: int,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    return _render_driver_editor(request, context, _load_policy_detail(request, policy_id))
-
-
 @router.post("/database/policies/{policy_id}/drivers", response_class=HTMLResponse)
 async def policy_drivers_update(
     policy_id: int,
@@ -1215,24 +1197,6 @@ def _render_coverage_editor(
         context=shell,
         status_code=status_code,
         headers={"Vary": HTMX_VARY_HEADERS},
-    )
-
-
-@router.get("/database/policies/{policy_id}/coverages/edit", response_class=HTMLResponse)
-def policy_coverages_edit(
-    policy_id: int,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    detail = _load_policy_detail(request, policy_id)
-    return _render_coverage_editor(
-        request,
-        context,
-        detail,
-        collection_error=coverage_edit_blocker(
-            coverages=detail.coverages,
-            vehicle_vins=(vehicle.vin for vehicle in detail.vehicles),
-        ),
     )
 
 
@@ -1354,15 +1318,6 @@ def _render_interest_editor(
         status_code=status_code,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
-
-
-@router.get("/database/policies/{policy_id}/interests/edit", response_class=HTMLResponse)
-def policy_interests_edit(
-    policy_id: int,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    return _render_interest_editor(request, context, _load_policy_detail(request, policy_id))
 
 
 @router.post("/database/policies/{policy_id}/interests", response_class=HTMLResponse)
@@ -1677,15 +1632,6 @@ def _render_policy_editor(
         status_code=status_code,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
-
-
-@router.get("/database/policies/{policy_id}/edit", response_class=HTMLResponse)
-def policy_edit(
-    policy_id: int,
-    request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
-):
-    return _render_policy_editor(request, context, _load_policy_detail(request, policy_id))
 
 
 @router.post("/database/policies/{policy_id}", response_class=HTMLResponse)

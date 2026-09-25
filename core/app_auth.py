@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterable
 
 from sqlalchemy.orm import Session
 
@@ -86,10 +86,14 @@ def get_or_create_login_user(
         session.add(user)
 
     if subject and user.email != normalized:
-        collision = session.query(AppUser).filter(
-            AppUser.email == normalized,
-            AppUser.id != user.id,
-        ).one_or_none()
+        collision = (
+            session.query(AppUser)
+            .filter(
+                AppUser.email == normalized,
+                AppUser.id != user.id,
+            )
+            .one_or_none()
+        )
         if collision is not None:
             raise ValueError("Google identity email is already linked to another app user.")
         user.email = normalized
@@ -162,11 +166,3 @@ def list_recent_app_users(session: Session, *, limit: int = 25) -> list[AppUser]
         .limit(limit)
         .all()
     )
-
-
-def can_access_app(user: AppUser | None) -> bool:
-    return bool(user and user.status == STATUS_APPROVED)
-
-
-def is_admin_user(user: AppUser | None) -> bool:
-    return bool(user and user.status == STATUS_APPROVED and user.role == ROLE_ADMIN)

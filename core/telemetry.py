@@ -4,10 +4,7 @@ import hashlib
 import json
 import os
 import re
-import time
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -215,39 +212,6 @@ def persist_event(
         metadata=metadata,
     )
     return payload
-
-
-@contextmanager
-def log_timing(
-    event_name: str,
-    *,
-    correlation_id: str | None = None,
-    level: str = "info",
-    metadata: dict[str, Any] | None = None,
-) -> Iterator[Callable[[], int]]:
-    started = time.perf_counter()
-    try:
-        yield lambda: int((time.perf_counter() - started) * 1000)
-    except Exception as exc:
-        log_event(
-            event_name,
-            level="error",
-            correlation_id=correlation_id,
-            status="failure",
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            message=str(exc),
-            metadata=metadata,
-        )
-        raise
-    else:
-        log_event(
-            event_name,
-            level=level,
-            correlation_id=correlation_id,
-            status="success",
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            metadata=metadata,
-        )
 
 
 class TelemetryService:

@@ -67,7 +67,7 @@ def normalize_holder_names(*raw_names: str | None) -> tuple[str, ...]:
 
 
 def format_coi_vehicle_option_label(vehicle) -> str:
-    """Streamlit-parity Lienholder multiselect label: 'Year Make Model - VIN'."""
+    """Lienholder multiselect label: 'Year Make Model - VIN'."""
     model = get_vehicle_model_for_display(vehicle)
     parts = [
         str(getattr(vehicle, "year", "") or "").strip(),

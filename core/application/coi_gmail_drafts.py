@@ -1,10 +1,7 @@
 """Web Gmail draft orchestration for generated COI jobs (single + bulk).
 
 Reuses ``CoiCompositionService`` for job/artifact access, ``COIDraftOperationService``
-for idempotent Gmail draft persistence, and ``COIDeliveryService`` for audit/telemetry,
-mirroring the Streamlit semantics in ``views/coi/coi_draft_flow.py``,
-``views/coi/preview_ui.py``, and ``views/coi/bulk_ui.py`` without any Streamlit
-session-state dependency.
+for idempotent Gmail draft persistence, and ``COIDeliveryService`` for audit/telemetry.
 """
 
 from __future__ import annotations

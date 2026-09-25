@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from core.database import init_db
-from core.db_config import build_postgres_url, engine_kwargs, is_postgres_url, resolve_database_url
+from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
 
 
 def test_resolve_database_url_defaults_to_sqlite(monkeypatch):
@@ -17,16 +17,6 @@ def test_resolve_database_url_uses_env(monkeypatch):
     assert resolve_database_url() == "postgresql+psycopg2://u:p@localhost/db"
     assert is_postgres_url(resolve_database_url())
     assert engine_kwargs(resolve_database_url())["pool_pre_ping"] is True
-
-
-def test_build_postgres_url_escapes_credentials():
-    assert build_postgres_url(
-        user="coi user",
-        password="p@ss/word",
-        host="localhost",
-        port=5432,
-        database="coi_app",
-    ) == "postgresql+psycopg2://coi+user:p%40ss%2Fword@localhost:5432/coi_app"
 
 
 def test_init_db_honors_sqlite_db_path(monkeypatch, tmp_path):

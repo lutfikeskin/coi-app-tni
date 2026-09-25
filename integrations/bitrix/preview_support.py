@@ -1,4 +1,4 @@
-"""Shared Bitrix premium preview table helpers for Streamlit and web."""
+"""Bitrix premium preview table helpers for the admin page."""
 
 from __future__ import annotations
 

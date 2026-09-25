@@ -68,7 +68,7 @@ Jobs are durable records claimed under an expiring lease. `job_outbox` provides 
 
 ## Imports and migration safety
 
-The backend database-import services support compatibility imports using a temporary source copy; the current Settings page exposes backup export but no restore/import controls. The one-time SQLite-to-PostgreSQL converter is [`scripts/migrate_sqlite_to_postgres.py`](../scripts/migrate_sqlite_to_postgres.py). It validates the source copy, requires an empty target at the current Alembic head, preserves source IDs, and records row-level lineage in `data_migration_runs` and `data_migration_row_maps`. It does not merge identities based only on names.
+There is no backup import or restore in the application. The one-time SQLite-to-PostgreSQL import finished in September 2026 and its converter was removed; `data_migration_runs` and `data_migration_row_maps` keep the row-level lineage of that import.
 
 Cutover, backup/restore, migration ordering, and recovery procedures belong in [`OPERATIONS.md`](OPERATIONS.md). Local installation and test commands belong in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
@@ -81,4 +81,4 @@ Cutover, backup/restore, migration ordering, and recovery procedures belong in [
 | Alembic history | [`alembic/versions/`](../alembic/versions/) |
 | Canonical projection and revision writes | [`core/application/policy_drafts.py`](../core/application/policy_drafts.py), [`core/application/canonical_policy_writer.py`](../core/application/canonical_policy_writer.py), [`core/application/policy_revisions.py`](../core/application/policy_revisions.py) |
 | Coverage persistence and formatting | [`core/coverage_persistence.py`](../core/coverage_persistence.py), [`core/policy_limits.py`](../core/policy_limits.py) |
-| Import and backfill behavior | [`core/legacy_postgres_migration.py`](../core/legacy_postgres_migration.py), [`core/application/policy_revision_backfill.py`](../core/application/policy_revision_backfill.py), [`scripts/`](../scripts/) |
+| Revision backfill | [`core/application/policy_revision_backfill.py`](../core/application/policy_revision_backfill.py), [`scripts/backfill_policy_revisions.py`](../scripts/backfill_policy_revisions.py) |

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -9,12 +8,10 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
-from core.audit import AuditActor, AuditService, current_audit_actor, sanitize_audit_metadata
-from core.backup_bundle import export_telemetry_payload, merge_telemetry_payload
-from core.database import AppEvent, AppUser, AuditEvent, Base, Policy, get_session, init_db
-from tests.policy_app import PolicyService
+from core.audit import AuditActor, AuditService, sanitize_audit_metadata
+from core.database import AppUser, AuditEvent, Base, Policy, init_db
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
-from core.telemetry import persist_event
+from tests.policy_app import PolicyService
 
 
 def test_init_db_creates_audit_schema_and_indexes(tmp_path):
@@ -33,7 +30,12 @@ def test_audit_migration_upgrade_and_downgrade(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'migration.db'}")
     parent_tables = [table for table in Base.metadata.sorted_tables if table.name != "audit_events"]
     Base.metadata.create_all(engine, tables=parent_tables)
-    migration_path = Path(__file__).parents[1] / "alembic" / "versions" / "d9e8f7a6b5c4_add_production_audit_events.py"
+    migration_path = (
+        Path(__file__).parents[1]
+        / "alembic"
+        / "versions"
+        / "d9e8f7a6b5c4_add_production_audit_events.py"
+    )
     spec = spec_from_file_location("audit_migration", migration_path)
     assert spec is not None and spec.loader is not None
     migration = module_from_spec(spec)
@@ -75,17 +77,6 @@ def test_audit_record_attributes_actor_and_sanitizes_metadata(mock_db_session):
         "source": "manual",
     }
     assert len(event.event_uuid) == 36
-
-
-def test_current_audit_actor_ignores_password_fallback():
-    assert current_audit_actor({"current_app_user_email": "password-user"}) is None
-    actor = current_audit_actor(
-        {
-            "current_app_user_email": "OWNER@EXAMPLE.COM",
-            "current_app_user": {"id": 7, "role": "admin"},
-        }
-    )
-    assert actor == AuditActor(7, "owner@example.com", "admin")
 
 
 def test_bulk_draft_audit_counts_are_allowlisted():
@@ -178,71 +169,3 @@ def test_policy_service_events_include_actor_and_changed_field_names(mock_db_ses
     assert event.object_id == str(policy.id)
     assert event.metadata_json["changed_fields"] == ["carrier_name"]
     assert "New Carrier" not in str(event.metadata_json)
-
-
-def test_backup_payload_round_trips_audit_events_and_deduplicates(tmp_path):
-    source_engine = init_db(str(tmp_path / "source.db"))
-    source = get_session(source_engine)
-    source_user = AppUser(email="owner@example.com", role="admin", status="approved")
-    source.add(source_user)
-    source.commit()
-    AuditService(source).record(
-        "admin.backup_exported",
-        category="admin",
-        outcome="success",
-        actor=AuditActor(source_user.id, source_user.email, source_user.role),
-    )
-    payload = export_telemetry_payload(source)
-    payload["audit_events"][0]["metadata_json"] = {
-        "source": "backup",
-        "access_token": "must-not-import",
-        "policy_number": "must-not-import",
-    }
-
-    target_engine = init_db(str(tmp_path / "target.db"))
-    target = get_session(target_engine)
-    target_user = AppUser(email="owner@example.com", role="admin", status="approved")
-    target.add(target_user)
-    target.commit()
-
-    first = merge_telemetry_payload(target, payload)
-    second = merge_telemetry_payload(target, payload)
-
-    assert first.imported_audit_events == 1
-    assert second.skipped_audit_events == 1
-    imported = target.query(AuditEvent).one()
-    assert imported.actor_user_id == target_user.id
-    assert imported.actor_email == "owner@example.com"
-    assert imported.metadata_json == {"source": "backup"}
-    source.close()
-    target.close()
-
-
-def test_backup_payload_merges_extraction_events_and_deduplicates(tmp_path):
-    source_engine = init_db(str(tmp_path / "source.db"))
-    source = get_session(source_engine)
-    persist_event(
-        source,
-        "extraction_completed",
-        category="extraction",
-        status="success",
-        correlation_id="extract_merge",
-        duration_ms=321,
-        metadata={"file_hash": "abc123def456", "source": "api"},
-    )
-    payload = export_telemetry_payload(source)
-
-    target_engine = init_db(str(tmp_path / "target.db"))
-    target = get_session(target_engine)
-
-    first = merge_telemetry_payload(target, payload)
-    second = merge_telemetry_payload(target, payload)
-
-    assert first.imported_app_events == 1
-    assert second.skipped_app_events == 1
-    imported = target.query(AppEvent).one()
-    assert imported.event_name == "extraction_completed"
-    assert imported.category == "extraction"
-    assert imported.status == "success"
-    source.close()
-    target.close()

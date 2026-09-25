@@ -4,7 +4,6 @@ import base64
 import errno
 import socket
 import ssl
-from collections.abc import MutableMapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email import policy as email_policy
@@ -65,27 +64,6 @@ def build_gmail_draft_compose_url(message_id: str, account_email: str) -> str:
     encoded_email = quote(safe_email, safe="@")
     encoded_id = quote(safe_id, safe="")
     return f"https://mail.google.com/mail/?authuser={encoded_email}#inbox?compose={encoded_id}"
-
-
-def invalidate_gmail_service_cache(session_state: MutableMapping[str, Any]) -> None:
-    """Drop any cached Gmail API client after transport or auth failures."""
-    session_state.pop("gmail_api_service_cache", None)
-
-
-def clear_gmail_draft_session_state(session_state: MutableMapping[str, Any]) -> None:
-    """Remove transient Gmail draft navigation state."""
-    session_state.pop("pending_gmail_draft_url", None)
-    invalidate_gmail_service_cache(session_state)
-    for key in list(session_state.keys()):
-        if str(key).startswith(
-            (
-                "gmail_draft_url_",
-                "gmail_draft_delivery_",
-                "gmail_draft_request_handled_",
-                "gmail_draft_error_",
-            )
-        ):
-            session_state.pop(key, None)
 
 
 def extract_draft_message_id(draft: dict[str, Any]) -> str:

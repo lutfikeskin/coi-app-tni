@@ -73,7 +73,7 @@ class SyncRunSummary:
         )
 
     def as_display(self) -> dict[str, str]:
-        """Pre-formatted strings for Streamlit metrics."""
+        """Pre-formatted strings for the sync status display."""
         return {
             "status": self.status,
             "started_at": str(self.started_at or "—"),

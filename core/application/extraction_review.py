@@ -1345,7 +1345,7 @@ def build_extraction_review_read(
     )
 
 
-# Phase E: Manual Entry mirrors Streamlit's Process Policies "Manual Entry" tab
+# Manual Entry: the Process Policies "Manual Entry" form
 # (views/process_policies.py) so a user without a PDF can still create a policy.
 MANUAL_ENTRY_POLICY_TYPES: tuple[str, ...] = (
     "personal_auto",
@@ -1388,7 +1388,7 @@ _MANUAL_ENTRY_REQUIRED_FIELDS = ("policy_number", "insured_name")
 
 
 def parse_manual_entry_form(form: Mapping[str, object]) -> dict[str, str]:
-    """Validate and normalize the manual entry form; mirrors Streamlit's field set."""
+    """Validate and normalize the manual entry form."""
     values: dict[str, str] = {}
     for key, _label, _input_type in MANUAL_ENTRY_TEXT_FIELDS:
         raw = form.get(key)

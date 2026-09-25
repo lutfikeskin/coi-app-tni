@@ -134,22 +134,13 @@ transactions and verify the invariants documented in [`DATABASE.md`](DATABASE.md
 ### Legacy imports and revision backfill
 
 The one-time SQLite-to-PostgreSQL migration was completed on Railway in
-September 2026, and the retired Streamlit app has no remaining data to migrate,
-so the converter steps in the next paragraph are historical reference only. The
-baseline revision backfill that follows is still current: run it for any
+September 2026, and the converter and reconciliation scripts were removed
+afterwards. The `data_migration_runs` and `data_migration_row_maps` tables keep
+the lineage of that import. The web application has no backup restore or import.
+
+The baseline revision backfill below is still current: run it for any
 PostgreSQL dataset whose policy terms lack baseline revisions, because canonical
 writes fail closed until it has run.
-
-The web application has no backup restore or import. For the converter, use an immutable source
-copy outside the repository and an empty PostgreSQL target already upgraded to
-the current Alembic head. Run `scripts/migrate_sqlite_to_postgres.py inventory`
-with `--bundle` or `--sqlite`, review the aggregate inventory and SHA-256, then
-use its `migrate` subcommand with the same source, an explicit `--target-url`,
-`--expected-sha256`, and `--require-empty`. Run
-`scripts/reconcile_sqlite_postgres.py` with the same source and target plus
-`--strict --json`. Keep any reports in approved private storage. The converter
-preserves source IDs and records lineage; it is not a name-based identity merge
-or a way to overwrite a populated production target.
 
 Baseline policy revisions use a separate, explicit command. With `$targetUrl`
 set to the intended database URL, preview the aggregate changes first:
