@@ -1,0 +1,174 @@
+"""Product-owned agent contracts.
+
+Business tools, the run coordinator and the browser depend on these types only.
+Model-runtime types (Pydantic AI, Google GenAI) stay in ``integrations/agent``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+from core.application.authorization import Capability
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from core.application.context import RequestContext
+
+ToolEffect = Literal["read", "prepare", "write"]
+"""``read`` never changes business state. ``prepare`` stages an immutable
+proposal that a person must confirm. ``write`` is a small audited change the
+person asked for directly (for example adding a certificate holder)."""
+
+
+class ToolInput(BaseModel):
+    """Base for every model-callable tool input: strict, no unknown fields."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """A server-created reference to an application record."""
+
+    kind: str
+    id: int | str
+
+    def as_dict(self) -> dict[str, int | str]:
+        return {"kind": self.kind, "id": self.id}
+
+
+@dataclass(frozen=True)
+class PreparedAction:
+    """An immutable proposal the person confirms outside the model."""
+
+    action_type: str
+    summary: dict[str, Any]
+    payload: dict[str, Any]
+    fingerprint: str
+    expires_in_seconds: int = 600
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    data: Any
+    evidence: Sequence[Evidence] = ()
+    status: str = "ok"
+    has_more: bool = False
+    page: int = 1
+    limitations: Sequence[str] = ()
+    action: PreparedAction | None = None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """Everything a handler may use. There is no SYSTEM fallback."""
+
+    session: Session
+    context: RequestContext
+    runtime: Any
+    agent_session_id: str | None = None
+
+
+ToolHandler = Callable[[ToolCall, Any], ToolResult]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    input_model: type[ToolInput]
+    handler: ToolHandler
+    capabilities: tuple[Capability, ...] = (Capability.POLICY_READ,)
+    effect: ToolEffect = "read"
+    version: int = 1
+    result_byte_limit: int = 16_384
+    label: str = ""
+
+    @property
+    def display_label(self) -> str:
+        return self.label or self.name.replace("_", " ").capitalize()
+
+
+@dataclass(frozen=True)
+class FeatureSpec:
+    """A reviewed bundle of tools and the guidance that explains them."""
+
+    name: str
+    tools: tuple[ToolSpec, ...]
+    instructions: str = ""
+    version: int = 1
+
+
+@dataclass(frozen=True)
+class RuntimeTool:
+    """What the model runtime sees: a name, a description and a JSON schema."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+
+@dataclass
+class AgentUsage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    requests: int = 0
+    known: bool = True
+
+    @property
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+
+@dataclass(frozen=True)
+class RuntimeLimits:
+    max_requests: int
+    max_tool_calls: int
+    request_seconds: int
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass
+class RuntimeOutcome:
+    """Filled by the runtime while it runs; read by the coordinator at the end."""
+
+    text: str = ""
+    native_messages: list[dict[str, Any]] = field(default_factory=list)
+    usage: AgentUsage = field(default_factory=AgentUsage)
+
+
+InvokeTool = Callable[[str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class AgentRuntime(Protocol):
+    """A model runtime. ``codec`` names the native-history format it writes."""
+
+    codec: str
+
+    def run(
+        self,
+        *,
+        instructions: str,
+        history: Sequence[dict[str, Any]],
+        message: str,
+        tools: Sequence[RuntimeTool],
+        invoke_tool: InvokeTool,
+        limits: RuntimeLimits,
+        outcome: RuntimeOutcome,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield product events: ``assistant.delta``, ``tool.started``, ``tool.completed``."""
+        ...
+
+
+class AgentRuntimeError(Exception):
+    """A safe, coded runtime failure. The code is shown to the user."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code

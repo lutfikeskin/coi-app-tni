@@ -1,0 +1,193 @@
+"""Pydantic AI runtime adapter.
+
+Only product events and JSON-serialized native messages leave this module. The
+adapter registers exactly the tools it is given; it never enables code
+execution, web access, MCP servers or other framework built-ins.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
+
+from pydantic_ai import Agent, RunContext, Tool
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
+from pydantic_ai.messages import (
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    ModelMessagesTypeAdapter,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+    ToolReturnPart,
+)
+from pydantic_ai.models import Model
+from pydantic_ai.settings import ModelSettings
+from pydantic_ai.usage import RunUsage, UsageLimits
+from pydantic_core import ValidationError as CoreValidationError
+
+from core.application.agent.contracts import (
+    AgentRuntimeError,
+    AgentUsage,
+    InvokeTool,
+    RuntimeLimits,
+    RuntimeOutcome,
+    RuntimeTool,
+)
+
+CODEC = "pydantic_ai.messages.v1"
+
+
+def encode_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
+    return ModelMessagesTypeAdapter.dump_python(list(messages), mode="json")
+
+
+def decode_messages(payload: Sequence[dict[str, Any]]) -> list[Any]:
+    try:
+        return ModelMessagesTypeAdapter.validate_python(list(payload))
+    except (CoreValidationError, TypeError, ValueError) as exc:
+        raise AgentRuntimeError("agent.history_incompatible") from exc
+
+
+def _tool_status(part: Any) -> str:
+    if isinstance(part, ToolReturnPart):
+        content = part.content
+        if isinstance(content, dict) and content.get("status") not in (None, "ok"):
+            return "failed"
+        return "completed"
+    return "failed"
+
+
+class PydanticAIRuntime:
+    """Runs one user turn with a fresh ``Agent`` over the supplied tools."""
+
+    codec = CODEC
+
+    def __init__(self, model: Model) -> None:
+        self._model = model
+
+    def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
+        built = []
+        for spec in tools:
+
+            async def call(ctx: RunContext[None], _name: str = spec.name, **arguments: Any):
+                return await invoke_tool(_name, ctx.tool_call_id or "", arguments)
+
+            built.append(
+                Tool.from_schema(
+                    call,
+                    name=spec.name,
+                    description=spec.description,
+                    json_schema=spec.parameters,
+                    takes_ctx=True,
+                    sequential=True,
+                )
+            )
+        return built
+
+    async def run(
+        self,
+        *,
+        instructions: str,
+        history: Sequence[dict[str, Any]],
+        message: str,
+        tools: Sequence[RuntimeTool],
+        invoke_tool: InvokeTool,
+        limits: RuntimeLimits,
+        outcome: RuntimeOutcome,
+    ) -> AsyncIterator[dict[str, Any]]:
+        agent = Agent(
+            self._model,
+            instructions=instructions,
+            tools=self._tools(tools, invoke_tool),
+            output_type=str,
+            retries=1,
+        )
+        usage = RunUsage()
+        settings = ModelSettings(
+            max_tokens=limits.output_tokens,
+            timeout=float(limits.request_seconds),
+            parallel_tool_calls=False,
+        )
+        usage_limits = UsageLimits(
+            request_limit=limits.max_requests,
+            tool_calls_limit=limits.max_tool_calls,
+            per_request_input_tokens_limit=limits.input_tokens,
+        )
+        try:
+            async with agent.run_stream_events(
+                message,
+                message_history=decode_messages(history),
+                usage=usage,
+                usage_limits=usage_limits,
+                model_settings=settings,
+            ) as events:
+                async for event in events:
+                    mapped = self._map(event, outcome)
+                    if mapped is not None:
+                        yield mapped
+        except AgentRuntimeError:
+            raise
+        except UsageLimitExceeded as exc:
+            raise AgentRuntimeError("agent.budget_exceeded") from exc
+        except ContentFilterError as exc:
+            raise AgentRuntimeError("agent.provider_refusal") from exc
+        except TimeoutError as exc:
+            raise AgentRuntimeError("agent.provider_timeout") from exc
+        except (ModelAPIError, UnexpectedModelBehavior) as exc:
+            raise AgentRuntimeError("agent.provider_unavailable") from exc
+        finally:
+            outcome.usage = AgentUsage(
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                requests=usage.requests,
+            )
+
+    @staticmethod
+    def _map(event: Any, outcome: RuntimeOutcome) -> dict[str, Any] | None:
+        if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+            if event.part.content:
+                return {"type": "assistant.delta", "text": event.part.content}
+            return None
+        if isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+            if event.delta.content_delta:
+                return {"type": "assistant.delta", "text": event.delta.content_delta}
+            return None
+        if isinstance(event, FunctionToolCallEvent):
+            return {
+                "type": "tool.started",
+                "tool": event.part.tool_name,
+                "call_id": event.part.tool_call_id,
+            }
+        if isinstance(event, FunctionToolResultEvent):
+            return {
+                "type": "tool.completed",
+                "tool": event.part.tool_name,
+                "call_id": event.part.tool_call_id,
+                "status": _tool_status(event.part),
+            }
+        if getattr(event, "event_kind", None) == "agent_run_result":
+            result = event.result
+            outcome.text = str(result.output or "")
+            outcome.native_messages = encode_messages(result.new_messages())
+            return None
+        return None
+
+
+def build_gemini_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
+    """Gemini through Pydantic AI, with SDK retries off: the service owns retries."""
+
+    from google.genai.types import HttpRetryOptions
+    from pydantic_ai.models.google import GoogleModel
+    from pydantic_ai.providers.google import GoogleProvider
+
+    if not api_key:
+        raise AgentRuntimeError("agent.provider_unconfigured")
+    provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
+    return PydanticAIRuntime(GoogleModel(model_name, provider=provider))

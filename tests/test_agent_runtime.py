@@ -1,0 +1,187 @@
+"""Pydantic AI adapter contract, exercised with a fake model (no provider calls)."""
+
+import asyncio
+import json
+
+import pytest
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+
+from core.application.agent.contracts import (
+    AgentRuntimeError,
+    RuntimeLimits,
+    RuntimeOutcome,
+    RuntimeTool,
+)
+from integrations.agent.pydantic_runtime import CODEC, PydanticAIRuntime, decode_messages
+
+LIMITS = RuntimeLimits(
+    max_requests=4, max_tool_calls=3, request_seconds=10, input_tokens=10_000, output_tokens=500
+)
+TOOL = RuntimeTool(
+    name="policy_get",
+    description="Read a policy.",
+    parameters={
+        "type": "object",
+        "properties": {"policy_id": {"type": "integer"}},
+        "required": ["policy_id"],
+        "additionalProperties": False,
+    },
+)
+
+
+def _returned(messages):
+    return any(part.part_kind == "tool-return" for part in messages[-1].parts)
+
+
+async def _stream_tool_then_text(messages, info: AgentInfo):
+    if _returned(messages):
+        for chunk in ("Policy ", "7 is ", "active."):
+            yield chunk
+        return
+    yield "Checking. "
+    yield {1: DeltaToolCall(name="policy_get", json_args='{"policy_id": 7}', tool_call_id="c1")}
+
+
+def _collect(runtime, *, history=(), tools=(TOOL,), invoke=None, limits=LIMITS, message="hi"):
+    calls = []
+
+    async def default_invoke(name, call_id, arguments):
+        calls.append((name, call_id, arguments))
+        return {"status": "ok", "data": {"id": arguments.get("policy_id")}}
+
+    outcome = RuntimeOutcome()
+
+    async def main():
+        events = []
+        async for event in runtime.run(
+            instructions="You are a test.",
+            history=list(history),
+            message=message,
+            tools=list(tools),
+            invoke_tool=invoke or default_invoke,
+            limits=limits,
+            outcome=outcome,
+        ):
+            events.append(event)
+        return events
+
+    return asyncio.run(main()), outcome, calls
+
+
+def test_full_run_streams_text_before_and_after_a_tool_call():
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=_stream_tool_then_text))
+    events, outcome, calls = _collect(runtime)
+
+    kinds = [event["type"] for event in events]
+    assert kinds.index("tool.started") < kinds.index("tool.completed")
+    assert calls == [("policy_get", "c1", {"policy_id": 7})]
+    assert outcome.text == "Policy 7 is active."
+    assert outcome.usage.requests == 2
+    assert runtime.codec == CODEC
+    completed = [event for event in events if event["type"] == "tool.completed"]
+    assert completed == [
+        {"type": "tool.completed", "tool": "policy_get", "call_id": "c1", "status": "completed"}
+    ]
+
+
+def test_native_history_round_trips_through_json_and_replays():
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=_stream_tool_then_text))
+    _, first, _ = _collect(runtime)
+    stored = json.loads(json.dumps(first.native_messages))
+    assert decode_messages(stored)
+
+    seen = {}
+
+    async def remember(messages, info):
+        seen["count"] = len(messages)
+        yield "Again."
+
+    replay = PydanticAIRuntime(FunctionModel(stream_function=remember))
+    _, second, _ = _collect(replay, history=stored, message="and now?")
+    assert second.text == "Again."
+    assert seen["count"] == len(stored) + 1
+
+
+def test_unknown_history_codec_payload_fails_closed():
+    with pytest.raises(AgentRuntimeError) as caught:
+        decode_messages([{"kind": "martian"}])
+    assert caught.value.code == "agent.history_incompatible"
+
+
+def test_failed_tool_result_is_reported_as_failed():
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=_stream_tool_then_text))
+
+    async def refuse(name, call_id, arguments):
+        return {"status": "unavailable", "data": None}
+
+    events, _, _ = _collect(runtime, invoke=refuse)
+    completed = [event for event in events if event["type"] == "tool.completed"]
+    assert completed[0]["status"] == "failed"
+
+
+def test_request_limit_ends_the_run_with_a_budget_code():
+    async def loop_forever(messages, info):
+        yield {0: DeltaToolCall(name="policy_get", json_args='{"policy_id": 1}')}
+
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=loop_forever))
+    tight = RuntimeLimits(
+        max_requests=2,
+        max_tool_calls=10,
+        request_seconds=10,
+        input_tokens=10_000,
+        output_tokens=500,
+    )
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(runtime, limits=tight)
+    assert caught.value.code == "agent.budget_exceeded"
+
+
+def test_usage_is_recorded_even_when_the_provider_fails_mid_stream():
+    async def broken(messages, info):
+        yield "partial"
+        raise RuntimeError("socket closed")
+
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=broken))
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in runtime.run(
+            instructions="x",
+            history=[],
+            message="hi",
+            tools=[],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=outcome,
+        ):
+            pass
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(main())
+    assert outcome.usage.requests == 1
+
+
+def test_only_supplied_tools_are_offered_to_the_model():
+    offered = {}
+
+    async def capture(messages, info: AgentInfo):
+        offered["names"] = sorted(tool.name for tool in info.function_tools)
+        offered["builtin"] = list(info.model_request_parameters.native_tools)
+        yield "ok"
+
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=capture))
+    _collect(runtime)
+    assert offered == {"names": ["policy_get"], "builtin": []}
+
+
+def test_model_calling_an_unregistered_tool_never_reaches_the_application():
+    async def rogue(messages, info):
+        if any(part.part_kind == "retry-prompt" for part in messages[-1].parts):
+            yield "cannot"
+            return
+        yield {0: DeltaToolCall(name="run_sql", json_args='{"sql": "drop table x"}')}
+
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=rogue))
+    _, outcome, calls = _collect(runtime)
+    assert calls == []
+    assert outcome.text == "cannot"

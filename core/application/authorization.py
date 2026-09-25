@@ -51,6 +51,7 @@ class Capability(str, Enum):
     ADMIN_SECRETS = "admin.secrets"
     ADMIN_USAGE = "admin.usage"
     ADMIN_RETENTION = "admin.retention"
+    AGENT_USE = "agent.use"
 
 
 _OPERATOR_CAPABILITIES = frozenset(
