@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+from core.agent_models import AgentBudget
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -215,9 +217,18 @@ def test_assistant_admin_page_manages_skills(app_env):
         client.cookies.set("coi_session", operator.raw_token)
         assert client.get("/admin/assistant").status_code == 403
         client.cookies.set("coi_session", admin.raw_token)
+        with UnitOfWork(engine) as uow:
+            uow.session.add(
+                AgentBudget(
+                    tenant_id=1, day=datetime.utcnow().date(), charged_tokens=1234, version=1
+                )
+            )
+            uow.commit()
         page = client.get("/admin/assistant")
         assert page.status_code == 200
         assert "coi-request-email" in page.text and "Tokens charged" in page.text
+        assert "1,234 of" in page.text
+        assert 'id="agent-panel"' in page.text
         form = {
             "_csrf": admin.csrf_token,
             "title": "Cargo certificate check",

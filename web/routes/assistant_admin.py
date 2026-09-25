@@ -36,8 +36,8 @@ def _overview(request: Request, context: RequestContext) -> dict:
             .all()
         )
         budget = session.query(AgentBudget).filter_by(tenant_id=context.tenant_id).one_or_none()
+        charged = budget.charged_tokens if budget is not None and budget.day == today else 0
         skills = SkillService(session, context).list(active_only=False)
-    charged = budget.charged_tokens if budget is not None and budget.day == today else 0
     return {
         "assistant": {
             "enabled": runtime.current_agent_settings().enabled,
