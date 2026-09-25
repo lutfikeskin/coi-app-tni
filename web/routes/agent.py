@@ -1,0 +1,236 @@
+"""In-app assistant JSON and streaming endpoints (same-origin, CSRF-protected)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from core.application.agent.service import AgentService
+from core.application.agent.store import PageContext, TurnCommand
+from core.application.authorization import Capability
+from core.application.context import RequestContext
+from core.application.errors import ApplicationValidationError, ForbiddenError, PayloadTooLargeError
+from web.security.authorization import require_http_capability
+
+router = APIRouter(prefix="/agent", tags=["agent"])
+
+MAX_BODY_BYTES = 16 * 1024
+PROTOCOL_VERSION = 1
+_KEY = r"^[A-Za-z0-9_-]{16,64}$"
+_ID = r"^[0-9a-f-]{36}$"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PageInput(_Strict):
+    resource_type: Literal["policy", "customer"] | None = None
+    resource_id: int | None = Field(default=None, gt=0)
+
+
+class TurnInput(_Strict):
+    message: str = Field(min_length=1, max_length=8000)
+    expected_version: int = Field(ge=1)
+    idempotency_key: str = Field(pattern=_KEY)
+    page_context: PageInput = Field(default_factory=PageInput)
+
+    @field_validator("message")
+    @classmethod
+    def _message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message must not be blank.")
+        return value.strip()
+
+
+class RenameInput(_Strict):
+    title: str = Field(min_length=1, max_length=80)
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Title must not be blank.")
+        return cleaned
+
+
+class ConfirmInput(_Strict):
+    idempotency_key: str = Field(pattern=_KEY)
+
+
+class EmptyInput(_Strict):
+    pass
+
+
+def agent_context(
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.AGENT_USE)),
+) -> RequestContext:
+    if not request.app.state.runtime.current_agent_settings().enabled:
+        raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
+    return context
+
+
+def _service(request: Request, context: RequestContext) -> AgentService:
+    web_session = request.state.web_session
+    return request.app.state.runtime.agent_service(
+        context, web_session_id=web_session.id if web_session is not None else None
+    )
+
+
+async def _body[T: BaseModel](request: Request, model: type[T]) -> T:
+    raw = await request.body()
+    if len(raw) > MAX_BODY_BYTES:
+        raise PayloadTooLargeError("The message is too large.", error_code="agent.too_large")
+    try:
+        return model.model_validate_json(raw or b"{}")
+    except ValidationError as exc:
+        raise ApplicationValidationError(
+            "The request is not valid.", error_code="agent.invalid_request"
+        ) from exc
+
+
+def _json(payload, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(
+        json.loads(json.dumps(payload, default=str)),
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _check_id(value: str) -> str:
+    if len(value) != 36:
+        raise ApplicationValidationError("Unknown identifier.", error_code="agent.invalid_id")
+    return value
+
+
+@router.get("/sessions")
+async def list_sessions(request: Request, context: RequestContext = Depends(agent_context)):
+    return _json({"sessions": await _service(request, context).list_sessions()})
+
+
+@router.post("/sessions")
+async def create_session(request: Request, context: RequestContext = Depends(agent_context)):
+    await _body(request, EmptyInput)
+    return _json(await _service(request, context).create_session(), status_code=201)
+
+
+@router.get("/sessions/{session_id}")
+async def load_session(
+    session_id: str, request: Request, context: RequestContext = Depends(agent_context)
+):
+    return _json(await _service(request, context).load_session(_check_id(session_id)))
+
+
+@router.post("/sessions/{session_id}/title")
+async def rename_session(
+    session_id: str, request: Request, context: RequestContext = Depends(agent_context)
+):
+    body = await _body(request, RenameInput)
+    return _json(await _service(request, context).rename_session(_check_id(session_id), body.title))
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str, request: Request, context: RequestContext = Depends(agent_context)
+):
+    await _service(request, context).delete_session(_check_id(session_id))
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/sessions/{session_id}/runs/{run_id}")
+async def run_status(
+    session_id: str,
+    run_id: str,
+    request: Request,
+    context: RequestContext = Depends(agent_context),
+):
+    return _json(
+        await _service(request, context).run_status(_check_id(session_id), _check_id(run_id))
+    )
+
+
+@router.post("/sessions/{session_id}/runs/{run_id}/cancel")
+async def cancel_run(
+    session_id: str,
+    run_id: str,
+    request: Request,
+    context: RequestContext = Depends(agent_context),
+):
+    await _body(request, EmptyInput)
+    return _json(
+        await _service(request, context).cancel_run(_check_id(session_id), _check_id(run_id))
+    )
+
+
+@router.post("/sessions/{session_id}/actions/{action_id}/confirm")
+async def confirm_action(
+    session_id: str,
+    action_id: str,
+    request: Request,
+    context: RequestContext = Depends(agent_context),
+):
+    body = await _body(request, ConfirmInput)
+    result = await _service(request, context).confirm_action(
+        _check_id(session_id), _check_id(action_id), body.idempotency_key
+    )
+    return _json(result)
+
+
+def _frame(sequence: int, run_id: str | None, event: dict) -> str:
+    kind = event["type"]
+    data = {key: value for key, value in event.items() if key != "type"}
+    envelope = {
+        "protocol_version": PROTOCOL_VERSION,
+        "run_id": run_id,
+        "sequence": sequence,
+        "type": kind,
+        "data": data,
+    }
+    return f"id: {sequence}\nevent: {kind}\ndata: {json.dumps(envelope, default=str)}\n\n"
+
+
+@router.post("/sessions/{session_id}/turns")
+async def create_turn(
+    session_id: str, request: Request, context: RequestContext = Depends(agent_context)
+):
+    body = await _body(request, TurnInput)
+    service = _service(request, context)
+    command = TurnCommand(
+        message=body.message,
+        expected_version=body.expected_version,
+        idempotency_key=body.idempotency_key,
+        page_context=PageContext(body.page_context.resource_type, body.page_context.resource_id),
+    )
+    admission = await service.admit(_check_id(session_id), command)
+    if admission.duplicate:
+        return _json(
+            {
+                "duplicate": True,
+                "run_id": admission.run_id,
+                "status": admission.status,
+                "version": admission.version,
+            }
+        )
+
+    async def events() -> AsyncIterator[str]:
+        sequence = 0
+        async for event in service.stream(admission, command):
+            sequence += 1
+            yield _frame(sequence, admission.run_id, event)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

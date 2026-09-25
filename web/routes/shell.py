@@ -156,8 +156,13 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
     else:
         initials = "OP"
 
+    agent_visible = (
+        Capability.AGENT_USE in context.capabilities
+        and request.app.state.runtime.agent_settings.enabled
+    )
     return {
         "nav_items": visible,
+        "agent_visible": agent_visible,
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),

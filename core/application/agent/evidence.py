@@ -23,6 +23,17 @@ class EvidenceKind:
     exists: Callable[[Session, RequestContext, Any], bool]
     link: Callable[[Any], str | None]
     label: str
+    describe: Callable[[Session, Any], str | None] = lambda session, identifier: None
+
+
+def _policy_name(session: Session, identifier: Any) -> str | None:
+    policy = session.get(Policy, identifier) if isinstance(identifier, int) else None
+    return policy.policy_number if policy is not None and policy.policy_number else None
+
+
+def _customer_name(session: Session, identifier: Any) -> str | None:
+    customer = session.get(Customer, identifier) if isinstance(identifier, int) else None
+    return customer.full_name if customer is not None and customer.full_name else None
 
 
 def _row_exists(model):
@@ -44,19 +55,22 @@ KINDS: dict[str, EvidenceKind] = {
         Capability.POLICY_READ,
         _row_exists(Policy),
         lambda identifier: f"/database/policies/{identifier}",
-        "Policy",
+        "Policy {name}",
+        _policy_name,
     ),
     "policy_history": EvidenceKind(
         Capability.POLICY_READ,
         _row_exists(Policy),
         lambda identifier: f"/database/policies/{identifier}/history",
-        "Policy history",
+        "History {name}",
+        _policy_name,
     ),
     "customer": EvidenceKind(
         Capability.POLICY_READ,
         _row_exists(Customer),
         lambda identifier: f"/database/customers/{identifier}",
-        "Customer",
+        "{name}",
+        _customer_name,
     ),
     "coi_job": EvidenceKind(
         Capability.COI_COMPOSE,
@@ -94,20 +108,17 @@ def authorized(session: Session, context: RequestContext, item: dict[str, Any]) 
     return kind.exists(session, context, item.get("id"))
 
 
-def links(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+def links(session: Session, items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Display links for evidence that was already authorized."""
 
     result = []
     for item in items:
         kind = KINDS[item["kind"]]
+        name = kind.describe(session, item["id"])
+        if not name and isinstance(item["id"], int):
+            name = f"#{item['id']}"
+        label = kind.label.format(name=name) if name else kind.label.format(name="").strip()
         result.append(
-            {
-                "kind": item["kind"],
-                "id": item["id"],
-                "label": f"{kind.label} {item['id']}"
-                if isinstance(item["id"], int)
-                else kind.label,
-                "href": kind.link(item["id"]),
-            }
+            {"kind": item["kind"], "id": item["id"], "label": label, "href": kind.link(item["id"])}
         )
     return result

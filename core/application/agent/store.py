@@ -241,7 +241,7 @@ class AgentStore:
                     "status": run.status,
                     "error_code": run.error_code,
                     "withheld": not permitted,
-                    "sources": evidence_kinds.links(run_evidence),
+                    "sources": evidence_kinds.links(self.db, run_evidence),
                     "actions": by_run.get(run.id, []),
                 }
             )
@@ -252,7 +252,7 @@ class AgentStore:
                 for message in messages
             ],
             runs=run_views,
-            sources=evidence_kinds.links(evidence_kinds.normalize(evidence)),
+            sources=evidence_kinds.links(self.db, evidence_kinds.normalize(evidence)),
             withheld=any(view["withheld"] for view in run_views),
         )
         return result
@@ -676,6 +676,7 @@ class AgentStore:
             "message_id": message_id,
             "version": session.version,
             "sources": evidence_kinds.links(
+                self.db,
                 [
                     item
                     for item in evidence_kinds.normalize(run.evidence or [])

@@ -1,0 +1,73 @@
+{# In-app assistant. Rendered outside #main-content so boosted navigation keeps it open. #}
+<button id="agent-launcher" class="agent-launcher" type="button" aria-controls="agent-panel"
+  aria-expanded="false" data-agent-shortcut="Ctrl+/">
+  <span class="agent-launcher-mark" aria-hidden="true">✦</span>
+  <span>Assistant</span>
+</button>
+
+<section id="agent-panel" class="agent-panel" role="dialog" aria-modal="false"
+  aria-labelledby="agent-panel-title" hidden>
+  <header class="agent-header">
+    <button id="agent-history-toggle" class="agent-icon-button" type="button" aria-controls="agent-history"
+      aria-expanded="false" title="Conversations" aria-label="Show conversations">☰</button>
+    <div class="agent-heading">
+      <h2 id="agent-panel-title">Assistant</h2>
+      <p id="agent-session-title" class="agent-session-title">New conversation</p>
+    </div>
+    <button id="agent-new" class="agent-icon-button" type="button" title="New conversation"
+      aria-label="New conversation">＋</button>
+    <button id="agent-expand" class="agent-icon-button" type="button" title="Wider panel"
+      aria-label="Toggle wider panel" aria-pressed="false">⤢</button>
+    <button id="agent-close" class="agent-icon-button" type="button" title="Close (Esc)"
+      aria-label="Close assistant">✕</button>
+  </header>
+
+  <nav id="agent-history" class="agent-history" aria-label="Conversations" hidden>
+    <ul id="agent-session-list" class="agent-session-list"></ul>
+    <form id="agent-rename-form" class="agent-rename-form" hx-boost="false" hidden>
+      <label for="agent-rename-input">Conversation name</label>
+      <input id="agent-rename-input" name="title" type="text" maxlength="80" autocomplete="off" required>
+      <div class="agent-row">
+        <button class="primary-button" type="submit">Save</button>
+        <button id="agent-rename-cancel" class="secondary-button" type="button">Cancel</button>
+      </div>
+    </form>
+  </nav>
+
+  <div id="agent-notice" class="agent-notice" role="status" aria-live="polite" hidden></div>
+
+  <div id="agent-log" class="agent-log" role="log" aria-live="polite" aria-relevant="additions"
+    aria-label="Conversation">
+    <div id="agent-empty" class="agent-empty">
+      <p class="agent-empty-title">Ask about customers, policies and certificates.</p>
+      <p class="agent-empty-body">Answers come from this application's records. Anything that changes data,
+        such as creating a COI, waits for your confirmation.</p>
+      <div class="agent-suggestions" aria-label="Suggestions">
+        <button type="button" class="agent-suggestion" data-page="policy">Summarize this policy</button>
+        <button type="button" class="agent-suggestion" data-page="policy">What changed on this policy recently?</button>
+        <button type="button" class="agent-suggestion" data-page="customer">List this customer's policies</button>
+        <button type="button" class="agent-suggestion">Which policies expire in the next 30 days?</button>
+        <button type="button" class="agent-suggestion">Give me a quick overview of the book of business</button>
+        <button type="button" class="agent-suggestion">Prepare a COI for a policy</button>
+      </div>
+    </div>
+  </div>
+
+  <form id="agent-composer" class="agent-composer" hx-boost="false" novalidate>
+    <div id="agent-context" class="agent-context" hidden>
+      <span class="agent-context-label">Context</span>
+      <span id="agent-context-text"></span>
+      <button id="agent-context-clear" type="button" class="agent-context-clear"
+        aria-label="Do not use this page as context">✕</button>
+    </div>
+    <label class="visually-hidden" for="agent-input">Message the assistant</label>
+    <textarea id="agent-input" name="message" rows="2" maxlength="8000"
+      placeholder="Ask anything… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <div class="agent-composer-actions">
+      <span id="agent-activity" class="agent-activity" aria-live="polite"></span>
+      <button id="agent-stop" class="secondary-button" type="button" hidden>Stop</button>
+      <button id="agent-send" class="primary-button" type="submit">Send</button>
+    </div>
+  </form>
+  <noscript><p class="agent-notice">The assistant needs JavaScript.</p></noscript>
+</section>

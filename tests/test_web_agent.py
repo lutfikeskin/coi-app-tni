@@ -1,0 +1,206 @@
+"""HTTP contract for the in-app assistant: access, CSRF, streaming and safety."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+from core.application.web_sessions import WebSessionService
+from core.database import AppUser, init_db
+from core.platform.unit_of_work import UnitOfWork
+from integrations.agent.pydantic_runtime import PydanticAIRuntime
+from tests.agent_support import seed_policies
+from web.app import create_app
+from web.security.rate_limit import MemoryRateLimiter
+from web.settings import WebSettings
+
+
+def _settings() -> WebSettings:
+    return WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+    )
+
+
+def _returned(messages):
+    return any(part.part_kind == "tool-return" for part in messages[-1].parts)
+
+
+async def _answer(messages, info):
+    if _returned(messages):
+        yield "Found **9300217157**. <img src=x onerror=alert(1)> [link](javascript:alert(1))"
+        return
+    yield {0: DeltaToolCall(name="policy_search", json_args='{"query": "9300217157"}')}
+
+
+def _user(engine, role: str):
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email=f"{role}@example.com", role=role, status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        created = WebSessionService(uow.session).create(int(user.id))
+        uow.commit()
+        return created
+
+
+@pytest.fixture
+def app_env(monkeypatch, tmp_path):
+    db_path = tmp_path / "agent-web.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake-model")
+    engine = init_db(str(db_path))
+    ids = seed_policies(engine)
+    return engine, ids
+
+
+def _client(stream=_answer):
+    client = TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter()))
+    client.__enter__()
+    client.app.state.runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(stream_function=stream)
+    )
+    return client
+
+
+def _headers(session):
+    return {"X-CSRF-Token": session.csrf_token, "Origin": "http://testserver"}
+
+
+def _events(text: str) -> list[dict]:
+    frames = [frame for frame in text.split("\n\n") if frame.strip()]
+    events = []
+    for frame in frames:
+        data = [line[5:].strip() for line in frame.splitlines() if line.startswith("data:")]
+        events.append(json.loads("\n".join(data)))
+    return events
+
+
+def test_shell_shows_the_panel_only_to_admins_when_enabled(app_env, monkeypatch):
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    operator = _user(engine, "operator")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        assert 'id="agent-panel"' in client.get("/dashboard").text
+        client.cookies.set("coi_session", operator.raw_token)
+        assert 'id="agent-panel"' not in client.get("/dashboard").text
+        assert client.get("/agent/sessions").status_code == 403
+    finally:
+        client.__exit__(None, None, None)
+    monkeypatch.setenv("AGENT_ENABLED", "false")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        assert 'id="agent-panel"' not in client.get("/dashboard").text
+        response = client.get("/agent/sessions")
+        assert response.status_code == 403
+        assert response.json()["error_code"] == "agent.disabled"
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_anonymous_and_missing_csrf_requests_are_refused(app_env):
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        assert client.get("/agent/sessions").status_code in {401, 303}
+        client.cookies.set("coi_session", admin.raw_token)
+        assert client.post("/agent/sessions", json={}).status_code == 403
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_full_turn_streams_safe_html_and_reloads(app_env):
+    engine, ids = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        created = client.post("/agent/sessions", json={}, headers=_headers(admin))
+        assert created.status_code == 201
+        session_id = created.json()["id"]
+        body = {
+            "message": "Find 9300217157",
+            "expected_version": 1,
+            "idempotency_key": "a" * 24,
+            "page_context": {"resource_type": "policy", "resource_id": ids["auto"]},
+        }
+        response = client.post(
+            f"/agent/sessions/{session_id}/turns", json=body, headers=_headers(admin)
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["cache-control"] == "no-store"
+        events = _events(response.text)
+        assert [event["sequence"] for event in events] == list(range(1, len(events) + 1))
+        assert events[0]["type"] == "run.started"
+        assert events[0]["data"]["page"]["resource_id"] == ids["auto"]
+        final = events[-1]
+        assert final["type"] == "run.completed"
+        html = final["data"]["html"]
+        assert "<strong>9300217157</strong>" in html
+        assert "<img" not in html and "<a" not in html
+        assert "&lt;img" in html
+        assert all(source["href"].startswith("/database/") for source in final["data"]["sources"])
+
+        duplicate = client.post(
+            f"/agent/sessions/{session_id}/turns", json=body, headers=_headers(admin)
+        )
+        assert duplicate.json()["duplicate"] is True
+
+        view = client.get(f"/agent/sessions/{session_id}").json()
+        assert [message["role"] for message in view["messages"]] == ["user", "assistant"]
+        assert "&lt;img" in view["messages"][1]["html"]
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_invalid_and_oversized_bodies_are_rejected(app_env):
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        session_id = client.post("/agent/sessions", json={}, headers=_headers(admin)).json()["id"]
+        url = f"/agent/sessions/{session_id}/turns"
+        extra = {
+            "message": "hi",
+            "expected_version": 1,
+            "idempotency_key": "b" * 20,
+            "tenant_id": 2,
+        }
+        assert client.post(url, json=extra, headers=_headers(admin)).status_code == 400
+        huge = {"message": "x" * 20_000, "expected_version": 1, "idempotency_key": "c" * 20}
+        assert client.post(url, json=huge, headers=_headers(admin)).status_code == 413
+        assert client.get("/agent/sessions/not-a-real-id").status_code == 400
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_one_admin_cannot_read_another_admins_conversation(app_env):
+    engine, _ = app_env
+    first = _user(engine, "admin")
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="second@example.com", role="admin", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        second = WebSessionService(uow.session).create(int(user.id))
+        uow.commit()
+    client = _client()
+    try:
+        client.cookies.set("coi_session", first.raw_token)
+        session_id = client.post("/agent/sessions", json={}, headers=_headers(first)).json()["id"]
+        client.cookies.set("coi_session", second.raw_token)
+        assert client.get(f"/agent/sessions/{session_id}").status_code == 404
+        assert client.get("/agent/sessions").json() == {"sessions": []}
+        response = client.delete(f"/agent/sessions/{session_id}", headers=_headers(second))
+        assert response.status_code == 404
+    finally:
+        client.__exit__(None, None, None)
