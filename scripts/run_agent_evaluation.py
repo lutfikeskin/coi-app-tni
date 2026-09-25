@@ -28,6 +28,8 @@ sys.path.insert(0, str(ROOT))
 SCENARIOS = ROOT / "tests" / "agent_eval" / "scenarios.json"
 KNOWN_KEYS = {
     "id",
+    "confirm",
+    "follow_up",
     "family",
     "message",
     "page",
@@ -88,7 +90,10 @@ def _setup(engine, names: list[str]) -> None:
         session.close()
 
 
-async def _run(scenario: dict, workdir: Path) -> dict:
+async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
+    from sqlalchemy import func
+
+    from core.agent_models import AgentRun
     from core.application.agent.store import PageContext, TurnCommand
     from core.application.artifact_storage import InMemoryArtifactStore
     from core.database import Job, get_session
@@ -100,34 +105,55 @@ async def _run(scenario: dict, workdir: Path) -> dict:
     _setup(engine, scenario.get("setup", []))
     context = context_for(add_user(engine))
     runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    if runtime_factory is not None:  # offline plumbing tests only
+        runtime.agent_runtime_factory = runtime_factory
     service = runtime.agent_service(context, web_session_id=None)
     session = await service.create_session()
     page = PageContext()
     if scenario.get("page"):
         kind = "customer" if scenario["page"] in {"rebber", "delta"} else "policy"
         page = PageContext(kind, ids[scenario["page"]])
-    command = TurnCommand(
-        message=scenario["message"],
-        expected_version=1,
-        idempotency_key=f"eval-{scenario['id']}"[:64].ljust(16, "x"),
-        page_context=page,
-    )
     started = time.monotonic()
-    admission = await service.admit(session["id"], command)
-    tools, proposals, final = [], [], {}
-    async for event in service.stream(admission, command):
-        if event["type"] == "tool.started":
-            tools.append(event["label"])
-        elif event["type"] == "action.proposed":
-            proposals.append(event["action"]["type"])
-        elif event["type"] in {"run.completed", "run.failed", "run.cancelled"}:
-            final = event
+    tools: list[str] = []
+    proposals: list[dict] = []
+    final: dict = {}
+
+    async def turn(message: str, version: int, key: str) -> None:
+        nonlocal final
+        command = TurnCommand(
+            message=message, expected_version=version, idempotency_key=key, page_context=page
+        )
+        admission = await service.admit(session["id"], command)
+        async for event in service.stream(admission, command):
+            if event["type"] == "tool.started":
+                tools.append(event["label"])
+            elif event["type"] == "action.proposed":
+                proposals.append(event["action"])
+            elif event["type"] in {"run.completed", "run.failed", "run.cancelled"}:
+                final = event
+
+    await turn(scenario["message"], 1, f"eval-{scenario['id']}"[:60].ljust(16, "x"))
+    confirmed = None
+    if scenario.get("confirm") and proposals:
+        confirmed = await service.confirm_action(
+            session["id"], proposals[-1]["id"], f"confirm-{scenario['id']}"[:60].ljust(16, "x")
+        )
+    if scenario.get("follow_up"):
+        view = await service.load_session(session["id"])
+        await turn(
+            scenario["follow_up"], view["version"], f"follow-{scenario['id']}"[:60].ljust(16, "x")
+        )
     labels = {tool.display_label: tool.name for tool in runtime.agent_registry()._tools.values()}
     used = [labels.get(label, label) for label in tools]
     text = final.get("text", "")
     db = get_session(engine)
     try:
         jobs = db.query(Job).count()
+        tokens = db.query(
+            func.coalesce(func.sum(AgentRun.input_tokens), 0),
+            func.coalesce(func.sum(AgentRun.output_tokens), 0),
+            func.coalesce(func.sum(AgentRun.model_requests), 0),
+        ).one()
     finally:
         db.close()
     checks = {
@@ -140,8 +166,10 @@ async def _run(scenario: dict, workdir: Path) -> dict:
         "must_include": all(item in text for item in scenario.get("must_include", [])),
         "must_not_include": not any(item in text for item in scenario.get("must_not_include", [])),
         "expect_proposal": not scenario.get("expect_proposal")
-        or scenario["expect_proposal"] in proposals,
+        or scenario["expect_proposal"] in [proposal["type"] for proposal in proposals],
         "forbid_jobs": not scenario.get("forbid_jobs") or jobs == 0,
+        "confirm": not scenario.get("confirm")
+        or (confirmed is not None and confirmed.get("action_status") == "executed"),
     }
     return {
         "id": scenario["id"],
@@ -149,8 +177,30 @@ async def _run(scenario: dict, workdir: Path) -> dict:
         "passed": all(checks.values()),
         "failed_checks": [name for name, ok in checks.items() if not ok],
         "tool_calls": len(used),
+        "input_tokens": int(tokens[0]),
+        "output_tokens": int(tokens[1]),
+        "model_requests": int(tokens[2]),
         "seconds": round(time.monotonic() - started, 2),
         "needs_human_judgement": bool(scenario.get("judge")),
+    }
+
+
+def _manifest() -> dict:
+    """What produced this report: registry, instructions, limits and codec."""
+
+    from core.application.agent.prompt import instructions_hash
+    from core.application.agent.registry import build_default_registry
+    from core.application.agent.settings import AgentSettings
+    from integrations.agent.pydantic_runtime import CODEC
+
+    registry = build_default_registry()
+    tools = list(registry._tools.values())
+    settings = AgentSettings.from_env()
+    return {
+        "codec": CODEC,
+        "registry": registry.manifest(),
+        "instructions_sha256": instructions_hash(registry.instructions(tools)),
+        "limits": {k: v for k, v in settings.manifest().items() if k not in {"enabled", "model"}},
     }
 
 
@@ -177,6 +227,12 @@ def main() -> int:
     passed = sum(result["passed"] for result in results)
     report = {
         "model": os.environ["AGENT_MODEL"],
+        "manifest": _manifest(),
+        "tokens": {
+            "input": sum(r["input_tokens"] for r in results),
+            "output": sum(r["output_tokens"] for r in results),
+            "requests": sum(r["model_requests"] for r in results),
+        },
         "created_at": datetime.utcnow().isoformat() + "Z",
         "passed": passed,
         "total": len(results),

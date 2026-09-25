@@ -90,6 +90,12 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
 5. To turn it off, set `AGENT_ENABLED=false`. Running replies stop at the next check. Keep the tables.
 
+## Tests
+
+- Unit and integration tests: `tests/test_agent_*.py`, `tests/test_web_agent.py` (fake model, no provider).
+- Browser: `tests/e2e/test_agent_panel.py` starts the real app with a scripted fake model (`tests/e2e/support/agent_server.py`) and checks streaming, boosted navigation, reload, and that a COI card enables only after the reply ends.
+- Live evaluation: `scripts/run_agent_evaluation.py` (27 scenarios, two multi-turn). Reports include the manifest (codec, registry versions, instruction hash, limits) and token totals.
+
 ## Not included (postponed on purpose)
 
 - Sending email or creating Gmail drafts from the assistant. The COI job page link offers drafts after generation.
