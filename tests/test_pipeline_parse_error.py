@@ -7,7 +7,6 @@ import modules.extraction.pipeline as pipeline_module
 from core.database import ExtractionRun
 from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.provider import (
-    OpaqueCacheReference,
     OpaqueDocumentReference,
     StructuredGenerationResult,
     TokenUsage,
@@ -70,9 +69,7 @@ class TestPipelineParseError:
         )
 
         transport = pipeline._provider
-        transport.get_reusable_cache.return_value = None
         transport.upload_document.return_value = OpaqueDocumentReference("document-mock")
-        transport.create_cache.return_value = None
         transport.last_call_retries.return_value = 0
         transport.retries_for.return_value = 0
         transport.generate_structured.return_value = StructuredGenerationResult(
@@ -85,11 +82,10 @@ class TestPipelineParseError:
             ),
         )
 
-        with patch.object(pipeline, "_should_attempt_cache", return_value=False):
-            data, usage, error_msg = pipeline.run(
-                b"%PDF-mock-bytes",
-                force_refresh=True,
-            )
+        data, usage, error_msg = pipeline.run(
+            b"%PDF-mock-bytes",
+            force_refresh=True,
+        )
 
         assert data is None
         assert error_msg == "Extraction Parse Error"
@@ -136,18 +132,13 @@ def _run_instrumented_pipeline(
     pipeline,
     *,
     ticks=SUCCESS_CLOCK_TICKS,
-    reusable_cache=None,
     uploaded_file=None,
-    created_cache=None,
     delete_error=None,
-    attempt_cache=True,
 ):
     from modules.extraction.document_routing import RoutingDecision
 
     transport = MagicMock()
-    transport.get_reusable_cache.return_value = reusable_cache
     transport.upload_document.return_value = uploaded_file
-    transport.create_cache.return_value = created_cache
     transport.delete_document.side_effect = delete_error
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
@@ -172,7 +163,6 @@ def _run_instrumented_pipeline(
 
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
 
     client = MagicMock()
     with (
@@ -201,7 +191,6 @@ def _run_instrumented_pipeline(
             return_value={"policy": {"policy_number": "P-1"}},
         ),
         patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.VariantTracker") as variant_cls,
         patch(
             "modules.extraction.pipeline.assemble_extraction_result",
             return_value={
@@ -219,9 +208,7 @@ def _run_instrumented_pipeline(
         ),
         patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
         patch.object(pipeline_module, "time", FakeClock(ticks)),
-        patch.object(pipeline, "_should_attempt_cache", return_value=attempt_cache),
     ):
-        variant_cls.return_value.check_and_record.return_value = {"status": "known"}
         pipeline._provider = transport
         data, usage, error = pipeline.run(b"%PDF-mock-bytes", force_refresh=True)
     return data, usage, error, transport, client
@@ -236,12 +223,9 @@ class TestPipelineDiagnosticStages:
         self, pipeline, mock_db_session
     ):
         uploaded_file = OpaqueDocumentReference("document-mock-upload")
-        created_cache = OpaqueCacheReference("cache-mock-cache")
         data, usage, error, transport, _client = _run_instrumented_pipeline(
             pipeline,
-            reusable_cache=None,
             uploaded_file=uploaded_file,
-            created_cache=created_cache,
         )
 
         assert error is None
@@ -271,68 +255,40 @@ class TestPipelineDiagnosticStages:
         step_names = [step["name"] for step in saved.steps_json]
         assert step_names.index("gemini_file_cleanup") < step_names.index("completed")
 
-        transport.get_reusable_cache.assert_called_once()
         transport.upload_document.assert_called_once_with(b"%PDF-mock-bytes")
-        transport.create_cache.assert_called_once_with(uploaded_file)
-        transport.save_cache_metadata.assert_called_once()
-        save_args = transport.save_cache_metadata.call_args.args
-        assert save_args[0] == "abc123"
-        assert save_args[2] is created_cache
+        transport.get_reusable_cache.assert_not_called()
+        transport.create_cache.assert_not_called()
+        transport.save_cache_metadata.assert_not_called()
         transport.delete_document.assert_called_once_with(uploaded_file)
 
-    @pytest.mark.parametrize(
-        ("scenario", "expected_status"),
-        [
-            ("reused", "reused"),
-            ("created", "created"),
-            ("unavailable", "unavailable"),
-        ],
-    )
-    def test_pipeline_records_safe_context_outcomes_and_uploaded_file_cleanup(
-        self, pipeline, mock_db_session, scenario, expected_status
+    def test_pipeline_records_uploaded_context_and_uploaded_file_cleanup(
+        self, pipeline, mock_db_session
     ):
-        kwargs = {}
-        if scenario == "reused":
-            kwargs["reusable_cache"] = OpaqueCacheReference("cache-reused")
-        else:
-            kwargs["uploaded_file"] = OpaqueDocumentReference("document-mock-upload")
-            kwargs["created_cache"] = (
-                OpaqueCacheReference("cache-new") if scenario == "created" else None
-            )
-        if scenario == "unavailable":
-            kwargs["attempt_cache"] = False
-
-        data, _usage, error, transport, _client = _run_instrumented_pipeline(pipeline, **kwargs)
+        uploaded_file = OpaqueDocumentReference("document-mock-upload")
+        data, _usage, error, transport, _client = _run_instrumented_pipeline(
+            pipeline, uploaded_file=uploaded_file
+        )
 
         assert error is None
         saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
         steps = _steps_by_name(saved.steps_json)
         assert steps["gemini_context"] == {
             "name": "gemini_context",
-            "status": expected_status,
+            "status": "uploaded",
             "duration_ms": 25,
         }
-
-        if scenario == "reused":
-            transport.upload_document.assert_not_called()
-            transport.create_cache.assert_not_called()
-            transport.delete_document.assert_not_called()
-            assert "gemini_file_cleanup" not in steps
-        else:
-            transport.upload_document.assert_called_once()
-            cleanup = steps["gemini_file_cleanup"]
-            assert set(cleanup) == {"name", "status", "duration_ms"}
-            assert cleanup["name"] == "gemini_file_cleanup"
-            assert cleanup["status"] == "success"
-            assert isinstance(cleanup["duration_ms"], int)
-            assert cleanup["duration_ms"] >= 0
-            transport.delete_document.assert_called_once_with(kwargs["uploaded_file"])
+        transport.upload_document.assert_called_once()
+        cleanup = steps["gemini_file_cleanup"]
+        assert set(cleanup) == {"name", "status", "duration_ms"}
+        assert cleanup["status"] == "success"
+        assert isinstance(cleanup["duration_ms"], int)
+        assert cleanup["duration_ms"] >= 0
+        transport.delete_document.assert_called_once_with(uploaded_file)
 
     def test_failed_upload_deletion_records_failed_cleanup_step(self, pipeline, mock_db_session):
         data, _usage, error, transport, _client = _run_instrumented_pipeline(
             pipeline,
             uploaded_file=OpaqueDocumentReference("document-mock-upload"),
-            created_cache=OpaqueCacheReference("cache-new"),
             delete_error=RuntimeError("delete failed"),
         )
 
@@ -358,7 +314,6 @@ class TestPipelineDiagnosticStages:
         data, _usage, error, transport, _client = _run_instrumented_pipeline(
             pipeline,
             uploaded_file=OpaqueDocumentReference("document-mock-upload"),
-            created_cache=OpaqueCacheReference("cache-new"),
         )
 
         assert error is None

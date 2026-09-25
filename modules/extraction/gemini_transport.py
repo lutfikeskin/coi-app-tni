@@ -12,8 +12,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
-from datetime import UTC, datetime
+from contextlib import contextmanager
 from typing import Any
 
 from google import genai
@@ -26,17 +25,15 @@ from core.database import get_session
 from core.logger import logger
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 
-from .extraction_contract import EXTRACTION_MODEL
-from .extraction_local_cache import ExtractionCache
 from .provider import (
-    CacheReference,
     DocumentReference,
-    OpaqueCacheReference,
     OpaqueDocumentReference,
     StructuredGenerationRequest,
     StructuredGenerationResult,
     TokenUsage,
 )
+
+SYSTEM_INSTRUCTION = "You are an expert insurance underwriter and data extraction specialist."
 
 
 class GeminiTransportError(Exception):
@@ -48,7 +45,7 @@ class GeminiTransport:
 
     ``client`` is an injection seam for offline tests.  Production callers
     provide ``api_key`` and the adapter constructs the SDK client itself.
-    Native file/cache objects remain in adapter-owned maps and are addressed by
+    Native file objects remain in an adapter-owned map and are addressed by
     opaque references everywhere else in the extraction runtime.
     """
 
@@ -71,7 +68,6 @@ class GeminiTransport:
         self.usage_service = usage_service
         self._session_factory = session_factory or self._default_session_factory()
         self._documents: dict[str, Any] = {}
-        self._caches: dict[str, Any] = {}
         self._last_call_retries = 0
         self._retries_by_correlation: dict[str, int] = {}
 
@@ -170,44 +166,6 @@ class GeminiTransport:
         self._documents[reference.token] = uploaded_file
         return reference
 
-    def create_cache(
-        self, uploaded_file: DocumentReference, ttl: str = "300s"
-    ) -> OpaqueCacheReference | None:
-        """Create a temporary context cache for an uploaded document."""
-        sdk_file = self._documents[uploaded_file.token]
-        try:
-            cache = self._client.caches.create(
-                model=EXTRACTION_MODEL,
-                config=types.CreateCachedContentConfig(
-                    display_name="insurance_extraction_ctx",
-                    system_instruction="You are an expert insurance underwriter and data extraction specialist.",
-                    contents=[sdk_file],
-                    ttl=ttl,
-                ),
-            )
-            reference = OpaqueCacheReference(self._new_reference("cache"))
-            self._caches[reference.token] = cache
-            logger.info(f"CACHE CREATED: {cache.name} (TTL: {ttl})")
-            return reference
-        except Exception as e:
-            logger.warning(f"Failed to create cache: {e}. Falling back to standard upload.")
-            return None
-
-    def save_cache_metadata(
-        self,
-        file_hash: str,
-        cache_system: ExtractionCache,
-        cache_reference: CacheReference,
-    ) -> None:
-        """Persist local cache metadata without exposing the SDK cache object."""
-        cache = self._caches[cache_reference.token]
-        cache_system.save_gemini_cache_meta(
-            file_hash=file_hash,
-            cache_name=cache.name,
-            expire_time=getattr(cache, "expire_time", None),
-            model=EXTRACTION_MODEL,
-        )
-
     def delete_document(self, document: DocumentReference) -> None:
         """Delete a temporary remote file and discard its adapter reference."""
         sdk_file = self._documents.pop(document.token, None)
@@ -228,37 +186,6 @@ class GeminiTransport:
             "500",
         ]
         return any(m in msg for m in markers)
-
-    def get_reusable_cache(
-        self, file_hash: str, cache_system: ExtractionCache
-    ) -> OpaqueCacheReference | None:
-        """Attempt to reuse a live cache for the same file hash."""
-        meta = cache_system.get_gemini_cache_meta(file_hash)
-        if not meta:
-            return None
-        if meta.get("model") != EXTRACTION_MODEL:
-            return None
-
-        cache_name = meta.get("cache_name")
-        expire_time_raw = meta.get("expire_time")
-        if not cache_name:
-            return None
-
-        if expire_time_raw:
-            with suppress(Exception):
-                expire_time = datetime.fromisoformat(expire_time_raw)
-                if datetime.now(UTC) >= expire_time:
-                    return None
-
-        try:
-            cache = self._client.caches.get(name=cache_name)
-            reference = OpaqueCacheReference(self._new_reference("cache"))
-            self._caches[reference.token] = cache
-            logger.info(f"CACHE REUSED: {cache_name}")
-            return reference
-        except Exception as e:
-            logger.info(f"Cache reuse miss: {e}")
-            return None
 
     @staticmethod
     def _thaw(value: Any) -> Any:
@@ -282,12 +209,12 @@ class GeminiTransport:
         # The baseline deliberately forces deterministic generation in the
         # adapter, regardless of any caller-facing request construction.
         config.temperature = 0.0
+        # Same instruction the former per-document context cache carried, so
+        # removing that cache does not change what the model is told.
+        config.system_instruction = SYSTEM_INSTRUCTION
 
         contents: list[Any] = []
-        if request.cache is not None:
-            cache = self._caches[request.cache.token]
-            config.cached_content = cache.name
-        elif request.document is not None:
+        if request.document is not None:
             contents.append(self._documents[request.document.token])
         contents.append(request.prompt)
         return contents, config

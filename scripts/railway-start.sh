@@ -13,7 +13,8 @@ case "${SERVICE_ROLE:-web}" in
       --port "${PORT:-8080}" \
       --workers "${WEB_UVICORN_WORKERS:-2}" \
       --proxy-headers \
-      --forwarded-allow-ips="${WEB_FORWARDED_ALLOW_IPS:-127.0.0.1}"
+      --forwarded-allow-ips="${WEB_FORWARDED_ALLOW_IPS:-127.0.0.1}" \
+      --log-config deploy/uvicorn-logging.json
     ;;
   worker)
     exec celery -A worker.celery_app worker \

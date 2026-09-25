@@ -3,9 +3,8 @@
 import json
 import os
 import tempfile
-from typing import Optional
 
-from filelock import FileLock, Timeout
+from filelock import FileLock
 
 from core.logger import logger
 
@@ -13,8 +12,8 @@ from .cache_version import CACHE_VERSION
 
 
 def extraction_result_cache_scope(
-    user_policy_type: Optional[str],
-    user_document_type: Optional[str] = None,
+    user_policy_type: str | None,
+    user_document_type: str | None = None,
 ) -> str:
     """Scope segment for local JSON extraction cache (auto vs manual selection)."""
     if not user_policy_type and not user_document_type:
@@ -31,8 +30,10 @@ class ExtractionCache:
         # opportunistic cache in the writable temporary filesystem instead of
         # beside the deployed source. It is deliberately ephemeral: extraction
         # artifacts and review data remain in their durable stores.
-        self.cache_dir = cache_dir or os.environ.get("EXTRACTION_CACHE_DIR") or os.path.join(
-            tempfile.gettempdir(), "coi-extraction-cache"
+        self.cache_dir = (
+            cache_dir
+            or os.environ.get("EXTRACTION_CACHE_DIR")
+            or os.path.join(tempfile.gettempdir(), "coi-extraction-cache")
         )
         self.index_file = os.path.join(self.cache_dir, "index.json")
         self._lock_file = f"{self.index_file}.lock"
@@ -75,7 +76,7 @@ class ExtractionCache:
         """Filesystem-safe key for cached extraction JSON (scope avoids cross-mode hits)."""
         return f"{CACHE_VERSION}_{cache_scope}_{file_hash}"
 
-    def get(self, file_hash: str, cache_scope: str = "auto") -> Optional[dict]:
+    def get(self, file_hash: str, cache_scope: str = "auto") -> dict | None:
         key = self._result_storage_key(file_hash, cache_scope)
         try:
             cache_path = os.path.join(self.cache_dir, f"{key}.json")
@@ -95,51 +96,3 @@ class ExtractionCache:
             logger.debug(f"CACHE SAVED: {key}")
         except Exception as e:
             logger.error(f"Cache Write Error: {e}")
-
-    def get_gemini_cache_meta(self, file_hash: str) -> Optional[dict]:
-        """Returns persisted Gemini cache metadata for this file hash, if any."""
-        try:
-            with self._lock():
-                return self._read_index().get(f"{CACHE_VERSION}_{file_hash}")
-        except Timeout:
-            logger.warning("Gemini cache index lock timeout; treating as cache miss")
-            return None
-        except Exception as e:
-            logger.debug(f"Gemini cache meta read error: {e}")
-            return None
-
-    def save_gemini_cache_meta(
-        self, file_hash: str, cache_name: str, expire_time: Optional[str], model: str
-    ):
-        """Persists Gemini cache metadata so repeated runs can reuse active cache."""
-        try:
-            with self._lock():
-                index = self._read_index()
-                index[f"{CACHE_VERSION}_{file_hash}"] = {
-                    "cache_name": cache_name,
-                    "expire_time": expire_time,
-                    "model": model,
-                }
-                self._atomic_write(self.index_file, index)
-        except Exception as e:
-            logger.debug(f"Gemini cache meta write error: {e}")
-
-    def mark_non_cacheable(self, file_hash: str, reason: str):
-        """Remember that this hash should skip cache-create attempts."""
-        try:
-            with self._lock():
-                index = self._read_index()
-                key = f"{CACHE_VERSION}_{file_hash}_cacheability"
-                index[key] = {"non_cacheable": True, "reason": reason}
-                self._atomic_write(self.index_file, index)
-        except Exception as e:
-            logger.debug(f"Non-cacheable marker write error: {e}")
-
-    def is_marked_non_cacheable(self, file_hash: str) -> bool:
-        try:
-            with self._lock():
-                index = self._read_index()
-                key = f"{CACHE_VERSION}_{file_hash}_cacheability"
-                return bool(index.get(key, {}).get("non_cacheable"))
-        except Exception:
-            return False

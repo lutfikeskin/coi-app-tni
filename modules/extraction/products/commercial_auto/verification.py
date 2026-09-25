@@ -5,31 +5,40 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping
+from typing import Any
 
-from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
+from core.coverage_normalization import (
+    POLICY_WIDE_AUTO_CODES,
+    normalize_extracted_coverages,
+    parse_ingestion_amount,
+)
 from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
-from core.coverage_normalization import POLICY_WIDE_AUTO_CODES, normalize_extracted_coverages, parse_ingestion_amount
+from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
 from core.policy_limits import derive_policy_limit_display
-from utils.naic_utils import normalize_naic
-from utils.vehicle_utils import normalize_vin
-
 from modules.extraction.provider import (
-    CacheReference,
     DocumentReference,
     StructuredGenerationRequest,
 )
+from modules.extraction.schemas import COVERAGE_SCHEMA
 from modules.extraction.validation import ValidationFinding, ValidationResult
 from modules.extraction.validation.result import ordered_findings
-from modules.extraction.schemas import COVERAGE_SCHEMA
-
+from utils.naic_utils import normalize_naic
+from utils.vehicle_utils import normalize_vin
 
 MAX_VERIFICATION_TARGETS = 12
 TARGETED_VERIFICATION_REQUEST_TYPE = "targeted_verification"
 VERIFICATION_RESOLUTIONS = ("CORRECTED", "UNCHANGED", "UNRESOLVED")
 _VERIFICATION_STATUSES = frozenset(
-    {"not_eligible", "corrected", "no_correction", "unusable_output", "provider_failed", "cache_hit"}
+    {
+        "not_eligible",
+        "corrected",
+        "no_correction",
+        "unusable_output",
+        "provider_failed",
+        "cache_hit",
+    }
 )
 
 # Gemini's structured-output schema uses the same upper-case type spelling as
@@ -73,7 +82,11 @@ class VerificationTarget:
     def request_value(self) -> str:
         # Eligible fields are direct scalar strings in the assembled payload.
         # Stringification is only for the transient provider prompt.
-        return json.dumps(self.current_value) if isinstance(self.current_value, dict) else str(self.current_value)
+        return (
+            json.dumps(self.current_value)
+            if isinstance(self.current_value, dict)
+            else str(self.current_value)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,12 +175,19 @@ def eligible_verification_targets(
         if len(targets) >= MAX_VERIFICATION_TARGETS:
             break
     rows = [row for row in final_result.get("coverages", []) if isinstance(row, dict)]
-    rejected = [row for row in (final_result.get("extraction_audit") or {}).get("rejected_coverages", [])
-                if isinstance(row, dict) and "forbidden limit keys" in str(row.get("reason", "")).lower()]
+    rejected = [
+        row
+        for row in (final_result.get("extraction_audit") or {}).get("rejected_coverages", [])
+        if isinstance(row, dict) and "forbidden limit keys" in str(row.get("reason", "")).lower()
+    ]
     vehicles = final_result.get("vehicles") or []
     signals = (final_result.get("extraction_audit") or {}).get("coverage_signal_audit", [])
-    statutory = [{"coverage_code": "UM_CSL"} for signal in signals
-                 if signal.get("label") == "UM_CSL" and "statutory" in str(signal.get("matched_text", "")).lower()]
+    statutory = [
+        {"coverage_code": "UM_CSL"}
+        for signal in signals
+        if signal.get("label") == "UM_CSL"
+        and "statutory" in str(signal.get("matched_text", "")).lower()
+    ]
     # A whole code group is checked together: "No Cov" can remove a wrongly
     # copied vehicle row without borrowing another vehicle's amount.
     selected_codes = set()
@@ -175,23 +195,63 @@ def eligible_verification_targets(
         code = row.get("coverage_code")
         if code not in COVERAGE_REGISTRY or code in selected_codes:
             continue
-        unresolved = re.search(r"see\s+(?:state\s+)?forms?", str(row.get("limit_descriptor") or ""), re.I)
-        partial_bi = code in {"UM_BI", "UIM_BI"} and {k for k, v in (row.get("limits") or {}).items() if v is not None} == {"per_accident"}
-        vehicle_columns = len(vehicles) > 1 and code in {"COMP", "COLL", "APD", "UM_PD", "COLL_WAIVER", "RENTAL", "TOWING"}
-        unresolved_rental = code == "RENTAL" and not re.search(r"per day|/day|daily", str(row.get("limit_descriptor") or ""), re.I)
-        policy_columns = code in POLICY_WIDE_AUTO_CODES and sum(r.get("coverage_code") == code for r in rows) > 1
-        if not (unresolved or partial_bi or vehicle_columns or unresolved_rental or policy_columns or row in rejected or row in statutory) or len(targets) >= MAX_VERIFICATION_TARGETS:
+        unresolved = re.search(
+            r"see\s+(?:state\s+)?forms?", str(row.get("limit_descriptor") or ""), re.IGNORECASE
+        )
+        partial_bi = code in {"UM_BI", "UIM_BI"} and {
+            k for k, v in (row.get("limits") or {}).items() if v is not None
+        } == {"per_accident"}
+        vehicle_columns = len(vehicles) > 1 and code in {
+            "COMP",
+            "COLL",
+            "APD",
+            "UM_PD",
+            "COLL_WAIVER",
+            "RENTAL",
+            "TOWING",
+        }
+        unresolved_rental = code == "RENTAL" and not re.search(
+            r"per day|/day|daily", str(row.get("limit_descriptor") or ""), re.IGNORECASE
+        )
+        policy_columns = (
+            code in POLICY_WIDE_AUTO_CODES and sum(r.get("coverage_code") == code for r in rows) > 1
+        )
+        if (
+            not (
+                unresolved
+                or partial_bi
+                or vehicle_columns
+                or unresolved_rental
+                or policy_columns
+                or row in rejected
+                or row in statutory
+            )
+            or len(targets) >= MAX_VERIFICATION_TARGETS
+        ):
             continue
         codes = [code]
         if code in {"UM_BI", "UM_CSL", "UIM_BI", "UIM_CSL"}:
             codes = [code.split("_")[0] + suffix for suffix in ("_BI", "_CSL")]
         selected_codes.update(codes)
-        targets.append(VerificationTarget(
-            f"target-{len(targets)}", "COVERAGE_SOURCE_CHECK", f"coverages.{code}",
-            {"allowed_codes": codes, "rows": [r for r in rows if r.get("coverage_code") in codes],
-             "source_pages": sorted({s["page_index"] + 1 for s in signals if s.get("label") in codes and isinstance(s.get("page_index"), int)}),
-             "vehicle_vins": [v.get("vin") for v in vehicles if isinstance(v, dict)]},
-        ))
+        targets.append(
+            VerificationTarget(
+                f"target-{len(targets)}",
+                "COVERAGE_SOURCE_CHECK",
+                f"coverages.{code}",
+                {
+                    "allowed_codes": codes,
+                    "rows": [r for r in rows if r.get("coverage_code") in codes],
+                    "source_pages": sorted(
+                        {
+                            s["page_index"] + 1
+                            for s in signals
+                            if s.get("label") in codes and isinstance(s.get("page_index"), int)
+                        }
+                    ),
+                    "vehicle_vins": [v.get("vin") for v in vehicles if isinstance(v, dict)],
+                },
+            )
+        )
     return tuple(targets)
 
 
@@ -199,7 +259,6 @@ def build_targeted_verification_request(
     targets: Iterable[VerificationTarget],
     *,
     document: DocumentReference | None = None,
-    cache: CacheReference | None = None,
     correlation_id: str | None = None,
     model: str = EXTRACTION_MODEL,
     thinking_level: str = THINKING_LEVEL,
@@ -208,8 +267,8 @@ def build_targeted_verification_request(
     target_list = tuple(targets)
     if not target_list or len(target_list) > MAX_VERIFICATION_TARGETS:
         raise ValueError("targeted verification requires between one and twelve targets")
-    if document is None and cache is None:
-        raise ValueError("targeted verification requires document or cache context")
+    if document is None:
+        raise ValueError("targeted verification requires the uploaded document")
     prompt_targets = [
         {
             "target_id": target.target_id,
@@ -239,9 +298,15 @@ def build_targeted_verification_request(
         schema.pop("minItems")
         schema.pop("maxItems")
         schema["items"]["properties"]["coverage_rows"] = {
-            **copy.deepcopy(COVERAGE_SCHEMA["properties"]["coverages"]), "nullable": True,
+            **copy.deepcopy(COVERAGE_SCHEMA["properties"]["coverages"]),
+            "nullable": True,
         }
-        schema["items"]["properties"]["coverage_rows"]["items"]["required"] = ["coverage_code", "limits", "deductible", "vehicle_vin"]
+        schema["items"]["properties"]["coverage_rows"]["items"]["required"] = [
+            "coverage_code",
+            "limits",
+            "deductible",
+            "vehicle_vin",
+        ]
         schema["items"]["required"].append("coverage_rows")
         codes = {code for t in coverage_targets for code in t.current_value["allowed_codes"]}
         prompt += (
@@ -266,7 +331,6 @@ def build_targeted_verification_request(
         prompt=prompt,
         response_schema=schema,
         document=document,
-        cache=cache,
         thinking_level=thinking_level,
         request_type=TARGETED_VERIFICATION_REQUEST_TYPE,
         correlation_id=correlation_id,
@@ -333,12 +397,21 @@ def _verified_coverage_rows(target: VerificationTarget, rows: Any) -> list[dict]
         vin = normalize_vin(row.get("vehicle_vin"))
         if row.get("vehicle_vin") and (vin is None or vin not in vins):
             raise ValueError("vehicle outside target")
-        baseline = next((r for r in target.current_value["rows"]
-                         if (r.get("coverage_code"), normalize_vin(r.get("vehicle_vin"))) == (row["coverage_code"], vin)), {})
+        baseline = next(
+            (
+                r
+                for r in target.current_value["rows"]
+                if (r.get("coverage_code"), normalize_vin(r.get("vehicle_vin")))
+                == (row["coverage_code"], vin)
+            ),
+            {},
+        )
         row = {**baseline, **row}
         row["vehicle_vin"] = vin
         identity = (row["coverage_code"], row["vehicle_vin"])
-        if not validate_coverage(row)[0] or (identity in identities and identities[identity] != row):
+        if not validate_coverage(row)[0] or (
+            identity in identities and identities[identity] != row
+        ):
             raise ValueError("invalid or conflicting coverage replacement")
         if identity in identities:
             continue
@@ -404,8 +477,13 @@ def parse_and_apply_targeted_verification(
                         raise ValueError("unexpected scalar correction")
                     document_value = _verified_coverage_rows(target, row.get("coverage_rows"))
                 except (ValueError, TypeError, AttributeError):
-                    return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
-            elif not _valid_document_value(target, document_value) or row.get("coverage_rows") is not None:
+                    return VerificationApplication(
+                        copy.deepcopy(original), False, "unusable_output"
+                    )
+            elif (
+                not _valid_document_value(target, document_value)
+                or row.get("coverage_rows") is not None
+            ):
                 return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
         elif document_value is not None or row.get("coverage_rows") is not None:
             # Non-correction resolutions must not smuggle an unvalidated value
@@ -435,17 +513,21 @@ def parse_and_apply_targeted_verification(
             try:
                 if target.code == "COVERAGE_SOURCE_CHECK":
                     allowed = target.current_value["allowed_codes"]
-                    candidate["coverages"] = [r for r in candidate["coverages"] if r.get("coverage_code") not in allowed] + document_value
-                    candidate.setdefault("policy", {}).update(derive_policy_limit_display(candidate["coverages"]))
-                    for rejection in candidate.get("extraction_audit", {}).get("rejected_coverages", []):
+                    candidate["coverages"] = [
+                        r for r in candidate["coverages"] if r.get("coverage_code") not in allowed
+                    ] + document_value
+                    candidate.setdefault("policy", {}).update(
+                        derive_policy_limit_display(candidate["coverages"])
+                    )
+                    for rejection in candidate.get("extraction_audit", {}).get(
+                        "rejected_coverages", []
+                    ):
                         if rejection.get("coverage_code") in allowed:
                             rejection["resolved_by_verification"] = True
                 else:
                     _set_value(candidate, target.field_path, document_value)
             except (KeyError, IndexError, TypeError, ValueError):
-                return VerificationApplication(
-                    copy.deepcopy(original), False, "unusable_output"
-                )
+                return VerificationApplication(copy.deepcopy(original), False, "unusable_output")
             corrections.append(
                 {
                     "target_id": target.target_id,
@@ -502,11 +584,7 @@ def build_verification_metadata(
         if correction.get("field_path") != target.field_path:
             continue
         page_number = correction.get("page_number")
-        if (
-            not isinstance(page_number, int)
-            or isinstance(page_number, bool)
-            or page_number < 1
-        ):
+        if not isinstance(page_number, int) or isinstance(page_number, bool) or page_number < 1:
             continue
         bounded_corrections.append(
             {
@@ -530,9 +608,7 @@ def build_verification_metadata(
             continue
         page_number = target_result.get("page_number")
         if page_number is not None and (
-            not isinstance(page_number, int)
-            or isinstance(page_number, bool)
-            or page_number < 1
+            not isinstance(page_number, int) or isinstance(page_number, bool) or page_number < 1
         ):
             continue
         bounded_target_results.append(
@@ -617,7 +693,11 @@ def _safe_prior_corrections(existing: Mapping[str, Any] | None) -> list[dict[str
     if not isinstance(existing, Mapping):
         return []
     verifier = existing.get("verifier")
-    raw = verifier.get("corrections") if isinstance(verifier, Mapping) else existing.get("corrections")
+    raw = (
+        verifier.get("corrections")
+        if isinstance(verifier, Mapping)
+        else existing.get("corrections")
+    )
     safe: list[dict[str, Any]] = []
     for correction in raw if isinstance(raw, list) else []:
         if not isinstance(correction, Mapping):
@@ -655,9 +735,7 @@ def mark_cached_verification_metadata(
     existing: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """Reset current-run telemetry while retaining safe prior corrections."""
-    metadata = build_verification_metadata(
-        (), used_in_current_run=False, status="cache_hit"
-    )
+    metadata = build_verification_metadata((), used_in_current_run=False, status="cache_hit")
     safe_corrections = _safe_prior_corrections(existing)
     prior_status = str(existing.get("status") or "") if isinstance(existing, Mapping) else ""
     if prior_status not in _VERIFICATION_STATUSES:
@@ -665,19 +743,22 @@ def mark_cached_verification_metadata(
     prior_initial = existing.get("initial_extraction") if isinstance(existing, Mapping) else None
     raw_codes = prior_initial.get("reason_codes") if isinstance(prior_initial, Mapping) else []
     raw_paths = prior_initial.get("field_paths") if isinstance(prior_initial, Mapping) else []
-    prior_codes = [
-        code for code in raw_codes if code in _ALLOWED_CODES
-    ][:MAX_VERIFICATION_TARGETS] if isinstance(raw_codes, list) else []
-    prior_paths = [
-        path
-        for path in raw_paths
-        if isinstance(path, str)
-        and any(_target_path(code, path) for code in _ALLOWED_CODES)
-    ][:MAX_VERIFICATION_TARGETS] if isinstance(raw_paths, list) else []
+    prior_codes = (
+        [code for code in raw_codes if code in _ALLOWED_CODES][:MAX_VERIFICATION_TARGETS]
+        if isinstance(raw_codes, list)
+        else []
+    )
+    prior_paths = (
+        [
+            path
+            for path in raw_paths
+            if isinstance(path, str) and any(_target_path(code, path) for code in _ALLOWED_CODES)
+        ][:MAX_VERIFICATION_TARGETS]
+        if isinstance(raw_paths, list)
+        else []
+    )
     prior_target_count = (
-        prior_initial.get("target_count")
-        if isinstance(prior_initial, Mapping)
-        else 0
+        prior_initial.get("target_count") if isinstance(prior_initial, Mapping) else 0
     )
     if not isinstance(prior_target_count, int) or isinstance(prior_target_count, bool):
         prior_target_count = 0
@@ -721,10 +802,10 @@ __all__ = [
     "VerificationTarget",
     "build_targeted_verification_request",
     "build_verification_metadata",
+    "build_verification_request",
     "eligible_verification_targets",
     "mark_cached_verification_metadata",
     "parse_and_apply_targeted_verification",
-    "select_verification_targets",
-    "build_verification_request",
     "parse_verification_response",
+    "select_verification_targets",
 ]

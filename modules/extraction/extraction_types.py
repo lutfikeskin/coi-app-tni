@@ -1,7 +1,6 @@
 """Per-request extraction state and shared messages."""
 
 from dataclasses import dataclass, field
-from typing import Optional
 
 NON_EXTRACTABLE_MESSAGES = {
     "quote": "This document is a quote/proposal and is not extractable as bound coverage.",
@@ -14,9 +13,9 @@ class ExtractionContext:
 
     file_bytes: bytes
     file_hash: str
-    user_selected_policy_type: Optional[str] = None
-    user_selected_document_type: Optional[str] = None
-    correlation_id: Optional[str] = None
+    user_selected_policy_type: str | None = None
+    user_selected_document_type: str | None = None
+    correlation_id: str | None = None
     classification_warnings: list = field(default_factory=list)
 
     classification: dict = field(default_factory=dict)
@@ -25,7 +24,6 @@ class ExtractionContext:
     usage_metadata: dict = field(default_factory=dict)
     errors: list = field(default_factory=list)
     carrier_hints: str = ""
-    variant_status: str = "known"
     extraction_run_id: int | None = None
 
     @property

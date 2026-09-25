@@ -16,7 +16,7 @@ The application runs as three process roles from the same code and image:
 
 | Role | Command | Purpose |
 |---|---|---|
-| `web` | `uvicorn web.app:app --host 0.0.0.0 --port 8080 --workers 2 --proxy-headers --forwarded-allow-ips=<proxy IPs>` | HTTP application |
+| `web` | `uvicorn web.app:app --host 0.0.0.0 --port 8080 --workers 2 --proxy-headers --forwarded-allow-ips=<proxy IPs> --log-config deploy/uvicorn-logging.json` | HTTP application |
 | `worker` | `celery -A worker.celery_app worker --loglevel=INFO --concurrency 2` | Background extraction and report jobs |
 | `scheduler` | `celery -A worker.celery_app beat --loglevel=INFO` | Periodic maintenance; run **exactly one** |
 
@@ -135,7 +135,7 @@ and ignored in production.
 | `EVENT_RETENTION_DAYS` | `90` | Telemetry event retention (`APP_EVENT_RETENTION_DAYS` is an older alias). |
 | `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Days a PDF attached to a Gmail draft operation is kept. The scheduler's `jobs.cleanup_artifacts` task clears expired PDFs every cleanup interval. |
 | `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Days a Gmail draft operation record is kept before the same task deletes it. |
-| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). INFO-level logs also go to stderr. |
+| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). When `SERVICE_ROLE` is set (web, worker, scheduler), console logs below WARNING go to stdout and WARNING and above to stderr. Scripts without `SERVICE_ROLE` log only to stderr so their stdout stays machine-readable. |
 | `EXTRACTION_CACHE_DIR` | system temp | Disposable local extraction cache. |
 
 ## Database tuning

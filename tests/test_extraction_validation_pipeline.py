@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.database import ExtractionRun
+from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
-from modules.extraction.document_routing import RoutingDecision
 
 
 def _processor():
@@ -35,23 +35,21 @@ def _decision():
 
 def _transport():
     transport = MagicMock()
-    transport.get_reusable_cache.return_value = None
     transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
-    transport.create_cache.return_value = None
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
     return transport
 
 
-def _common_patches(
-    cache, processor, transport, *, assembled_classification=None
-):
+def _common_patches(cache, processor, transport, *, assembled_classification=None):
     return [
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
         patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
         patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
-        patch("modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE),
+        patch(
+            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+        ),
         patch("modules.extraction.pipeline.get_cached_registry_json", return_value="{}"),
         patch(
             "modules.extraction.pipeline.build_carrier_context",
@@ -66,7 +64,6 @@ def _common_patches(
             return_value={"policy": {}},
         ),
         patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.VariantTracker"),
         patch(
             "modules.extraction.pipeline.assemble_extraction_result",
             return_value={
@@ -86,7 +83,6 @@ def _common_patches(
 def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock_db_session):
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
@@ -101,9 +97,7 @@ def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock
             context.__exit__(None, None, None)
 
     assert error is None
-    assert data["validation"]["summary"]["reason_code_counts"] == {
-        "MISSING_POLICY_NUMBER": 1
-    }
+    assert data["validation"]["summary"]["reason_code_counts"] == {"MISSING_POLICY_NUMBER": 1}
     assert data["validation"]["findings"][0]["field_path"] == "policy.policy_number"
     assert data["validation"]["findings"][0]["entity_key"] == "policy[0]"
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
@@ -123,7 +117,6 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
 ):
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = _transport()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
@@ -146,9 +139,7 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
             context.__exit__(None, None, None)
 
     assert error is None
-    assert data["validation"]["summary"]["reason_code_counts"] == {
-        "MISSING_POLICY_NUMBER": 1
-    }
+    assert data["validation"]["summary"]["reason_code_counts"] == {"MISSING_POLICY_NUMBER": 1}
     assert data["classification"]["policy_type"] == "personal_auto"
     transport.generate_structured.assert_not_called()
 
@@ -173,10 +164,12 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     transport = _transport()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
-    with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
-        "modules.extraction.pipeline.PdfProcessor", return_value=processor
-    ), patch(
-        "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch(
+            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+        ),
     ):
         data, usage, error = pipeline.run(
             b"%PDF-validation",
@@ -194,9 +187,7 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     }
     assert data["extraction_audit"]["classification_warnings"]
     transport.generate_structured.assert_not_called()
-    transport.get_reusable_cache.assert_not_called()
     transport.upload_document.assert_not_called()
-    transport.create_cache.assert_not_called()
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
     assert saved.resolved_policy_type == "commercial_auto"
 
@@ -221,10 +212,12 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
     transport = _transport()
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
 
-    with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
-        "modules.extraction.pipeline.PdfProcessor", return_value=processor
-    ), patch(
-        "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch(
+            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+        ),
     ):
         data, usage, error = pipeline.run(b"%PDF-validation", force_refresh=False)
 

@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 
 from celery import Celery
+from celery.signals import after_setup_logger, after_setup_task_logger
 
+from core.platform.log_streams import route_stream_handlers
 from core.platform.production import validate_production_environment
 
 
@@ -52,6 +54,15 @@ celery_app.conf.update(
     # Recycle occasionally for leak isolation; avoid 1 (cold-import every task).
     worker_max_tasks_per_child=_positive_int("CELERY_MAX_TASKS_PER_CHILD", 100),
     broker_connection_retry_on_startup=True,
+    # Let loguru write to the real stdout/stderr. With redirection on, Celery
+    # re-logged every loguru line at WARNING.
+    worker_redirect_stdouts=False,
     beat_schedule=_beat_schedule(),
 )
 celery_app.autodiscover_tasks(["worker"])
+
+
+@after_setup_logger.connect
+@after_setup_task_logger.connect
+def _route_log_streams(logger, *args, **kwargs):
+    route_stream_handlers(logger)

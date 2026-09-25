@@ -7,7 +7,6 @@ from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
 from core.telemetry import new_correlation_id, persist_event, short_hash
-from core.variant_tracker import VariantTracker
 
 from .cache_version import POLICY_TYPE_ENUM
 from .coverage_registry_minify import get_cached_registry_json
@@ -64,12 +63,6 @@ from .validation import (
 def _elapsed_ms(started_at: float) -> int:
     """Nonnegative integer milliseconds measured with the existing monotonic clock."""
     return max(0, round((time.perf_counter() - started_at) * 1000))
-
-
-def _provider_context_status(uploaded_file, active_cache) -> str:
-    if not active_cache:
-        return "unavailable"
-    return "created" if uploaded_file else "reused"
 
 
 class ExtractionPipeline:
@@ -195,17 +188,14 @@ class ExtractionPipeline:
             return outcome.data, outcome.usage, outcome.error
 
         uploaded_file = None
-        active_cache = None
         extraction_goal = None
         try:
             context_started = time.perf_counter()
-            uploaded_file, active_cache = self._prepare_provider_context(
-                file_bytes, processor, ctx, cache_system, status_callback
-            )
+            uploaded_file = self._upload_document(file_bytes, status_callback)
             self._record_run_step(
                 ctx,
                 "gemini_context",
-                _provider_context_status(uploaded_file, active_cache),
+                "uploaded",
                 duration_ms=_elapsed_ms(context_started),
             )
             if (
@@ -226,7 +216,6 @@ class ExtractionPipeline:
                 user_document_type=user_document_type,
                 classify_fn=lambda: classify_policy(
                     self._provider,
-                    active_cache=active_cache,
                     uploaded_file=uploaded_file,
                     correlation_id=ctx.correlation_id,
                 ),
@@ -249,7 +238,6 @@ class ExtractionPipeline:
                     ctx,
                     processor,
                     started_at,
-                    self._track_variant,
                 )
                 self._finish_run(
                     ctx,
@@ -288,7 +276,6 @@ class ExtractionPipeline:
             response = invoke_extraction(
                 extraction_goal,
                 transport=self._provider,
-                active_cache=active_cache,
                 uploaded_file=uploaded_file,
                 user_policy_type=user_policy_type,
                 scoped_policy_type=decision.scoped_policy_type,
@@ -348,14 +335,11 @@ class ExtractionPipeline:
                 "success",
                 duration_ms=_elapsed_ms(post_started),
             )
-            ctx.variant_status = self._track_variant(processor, ctx)
-
             if extraction_goal == "endorsement_summary":
                 final_result = {
                     "classification": ctx.classification,
                     "endorsement": ctx.extracted_data.get("endorsement", {}),
                     "policy_data_source": "endorsement_summary",
-                    "variant_status": ctx.variant_status,
                 }
             else:
                 assembly_started = time.perf_counter()
@@ -389,7 +373,6 @@ class ExtractionPipeline:
                 final_result["policy_data_source"] = ctx.usage_metadata.get(
                     "policy_data_source", "full_policy"
                 )
-                final_result["variant_status"] = ctx.variant_status
 
             # Validation must use the profile selected by routing.  The
             # provider payload is evidence, not a new routing decision.
@@ -401,7 +384,6 @@ class ExtractionPipeline:
                 initial_validation,
                 page_count=page_count,
                 uploaded_file=uploaded_file,
-                active_cache=active_cache,
             )
 
             save_started = time.perf_counter()
@@ -449,7 +431,7 @@ class ExtractionPipeline:
             return outcome.data, outcome.usage, outcome.error
 
         finally:
-            # Keep the opaque document/cache context alive through assembly,
+            # Keep the uploaded document alive through assembly,
             # verification, validation, and cache save.  Early returns still
             # clean up the uploaded file on every outcome.
             if uploaded_file is not None:
@@ -616,7 +598,6 @@ class ExtractionPipeline:
         *,
         page_count: int,
         uploaded_file,
-        active_cache,
     ) -> ValidationResult:
         """Run at most one product-owned verifier pass, then M9 once."""
         target_fn = getattr(profile, "verification_targets", None) if profile else None
@@ -660,8 +641,7 @@ class ExtractionPipeline:
         try:
             request = request_fn(
                 targets,
-                document=uploaded_file if active_cache is None else None,
-                cache=active_cache,
+                document=uploaded_file,
                 correlation_id=ctx.correlation_id,
                 model=EXTRACTION_MODEL,
             )
@@ -864,32 +844,13 @@ class ExtractionPipeline:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")
 
-    def _prepare_provider_context(self, file_bytes, processor, ctx, cache_system, status_callback):
+    def _upload_document(self, file_bytes, status_callback):
+        logger.info("Uploading document to extraction provider...")
         if status_callback:
-            status_callback(" Checking Context Cache...")
-        active_cache = self._provider.get_reusable_cache(ctx.file_hash, cache_system)
-        uploaded_file = None
-
-        if not active_cache:
-            logger.info("Uploading document to extraction provider...")
-            if status_callback:
-                status_callback(" Reading the Document...")
-            uploaded_file = self._provider.upload_document(file_bytes)
-            logger.info("Document uploaded to extraction provider")
-
-            if status_callback:
-                status_callback(" Creating Context Cache...")
-            if not cache_system.is_marked_non_cacheable(
-                ctx.file_hash
-            ) and self._should_attempt_cache(processor):
-                active_cache = self._provider.create_cache(uploaded_file)
-                if active_cache:
-                    self._provider.save_cache_metadata(ctx.file_hash, cache_system, active_cache)
-            else:
-                cache_system.mark_non_cacheable(ctx.file_hash, "document_too_small_for_cache")
-                logger.info("Skipping cache create (small/non-cacheable document).")
-
-        return uploaded_file, active_cache
+            status_callback(" Reading the Document...")
+        uploaded_file = self._provider.upload_document(file_bytes)
+        logger.info("Document uploaded to extraction provider")
+        return uploaded_file
 
     def _record_llm_usage(self, ctx, response):
         if response is None:
@@ -930,25 +891,6 @@ class ExtractionPipeline:
         ctx.usage_metadata["cost"] = (
             float(ctx.usage_metadata.get("cost") or 0.0) + response_usage["cost"]
         )
-
-    def _track_variant(self, processor: PdfProcessor, ctx: ExtractionContext) -> str:
-        try:
-            tracker = VariantTracker()
-            variant_result = tracker.check_and_record(
-                fingerprint=processor.layout_fingerprint(),
-                carrier_name=ctx.classification.get("carrier_name", "unknown"),
-                document_type=ctx.classification.get("document_type", "unknown"),
-                policy_type=ctx.classification.get("policy_type", "unknown"),
-                page_count=processor.get_page_count(),
-                file_hash=ctx.file_hash,
-            )
-            return variant_result.get("status", "known")
-        except Exception as exc:
-            logger.warning(f"VARIANT TRACKER: unable to record variant: {exc}")
-            return "known"
-
-    def _should_attempt_cache(self, processor: PdfProcessor) -> bool:
-        return len(processor.early_page_text().strip()) >= 1200
 
 
 def process_pdf(

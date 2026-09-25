@@ -7,10 +7,10 @@ not cross this module's boundary.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Mapping, Protocol
-
+from typing import Any, Protocol
 
 JsonMapping = Mapping[str, Any]
 
@@ -50,21 +50,6 @@ class OpaqueDocumentReference:
 
 
 @dataclass(frozen=True, slots=True)
-class OpaqueCacheReference:
-    """A provider-owned context-cache handle with no SDK object or provider name."""
-
-    token: str
-
-    @property
-    def id(self) -> str:
-        return self.token
-
-    @property
-    def reference_id(self) -> str:
-        return self.token
-
-
-@dataclass(frozen=True, slots=True)
 class TokenUsage:
     """Provider-neutral token counts for one structured-generation response."""
 
@@ -96,7 +81,6 @@ class StructuredGenerationRequest:
     prompt: str
     response_schema: JsonMapping
     document: OpaqueDocumentReference | None = None
-    cache: OpaqueCacheReference | None = None
     thinking_level: str = "minimal"
     response_mime_type: str = "application/json"
     request_type: str = "extraction"
@@ -110,10 +94,6 @@ class StructuredGenerationRequest:
     @property
     def document_ref(self) -> OpaqueDocumentReference | None:
         return self.document
-
-    @property
-    def cache_ref(self) -> OpaqueCacheReference | None:
-        return self.cache
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,21 +127,6 @@ class ExtractionProvider(StructuredGenerationProvider, Protocol):
 
     def delete_document(self, document: OpaqueDocumentReference) -> None: ...
 
-    def get_reusable_cache(
-        self, file_hash: str, cache_store: Any
-    ) -> OpaqueCacheReference | None: ...
-
-    def create_cache(
-        self, document: OpaqueDocumentReference, ttl: str = "300s"
-    ) -> OpaqueCacheReference | None: ...
-
-    def save_cache_metadata(
-        self,
-        file_hash: str,
-        cache_store: Any,
-        cache: OpaqueCacheReference,
-    ) -> None: ...
-
     def retries_for(self, correlation_id: str) -> int: ...
 
     def last_call_retries(self) -> int: ...
@@ -171,20 +136,15 @@ class ExtractionProvider(StructuredGenerationProvider, Protocol):
 # the boundary readable for adapters/tests while retaining the explicit names
 # above for production call sites.
 DocumentReference = OpaqueDocumentReference
-CacheReference = OpaqueCacheReference
 DocumentRef = OpaqueDocumentReference
-CacheRef = OpaqueCacheReference
 StructuredGenerationUsage = TokenUsage
 UsageMetadata = TokenUsage
 
 
 __all__ = [
-    "CacheRef",
-    "CacheReference",
     "DocumentRef",
     "DocumentReference",
     "ExtractionProvider",
-    "OpaqueCacheReference",
     "OpaqueDocumentReference",
     "StructuredGenerationProvider",
     "StructuredGenerationRequest",

@@ -16,7 +16,6 @@ from modules.extraction.products.commercial_auto.verification import (
     parse_and_apply_targeted_verification,
 )
 from modules.extraction.provider import (
-    OpaqueCacheReference,
     OpaqueDocumentReference,
     StructuredGenerationResult,
     TokenUsage,
@@ -81,7 +80,6 @@ def test_request_is_neutral_bounded_and_keeps_context_opaque():
 
     assert request.request_type == TARGETED_VERIFICATION_REQUEST_TYPE
     assert request.document == document
-    assert request.cache is None
     assert request.correlation_id == "corr-verify"
     assert request.response_schema["type"] == "ARRAY"
     assert tuple(request.response_schema["items"]["required"]) == (
@@ -152,13 +150,10 @@ def test_malformed_or_unusable_output_never_mutates_payload():
     assert accepted.accepted is True
 
 
-def test_cache_reference_is_supported_without_document_reference():
+def test_verification_request_requires_the_uploaded_document():
     target = VerificationTarget("target-0", "INVALID_NAIC", "policy.naic_number", "bad")
-    request = build_targeted_verification_request(
-        (target,), cache=OpaqueCacheReference("opaque-cache")
-    )
-    assert request.cache == OpaqueCacheReference("opaque-cache")
-    assert request.document is None
+    with pytest.raises(ValueError, match="uploaded document"):
+        build_targeted_verification_request((target,))
 
 
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
@@ -244,7 +239,6 @@ def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=
         ),
         patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
         patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.VariantTracker"),
         patch("modules.extraction.pipeline.assemble_extraction_result", return_value=assembled),
         patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
         patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
@@ -284,12 +278,9 @@ def _run_profiled_pipeline(
 ):
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = MagicMock()
-    transport.get_reusable_cache.return_value = None
     transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
-    transport.create_cache.return_value = None
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
     transport.generate_structured.return_value = verifier_response or StructuredGenerationResult(
@@ -321,12 +312,9 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
 
     cache = MagicMock()
     cache.get.return_value = None
-    cache.is_marked_non_cacheable.return_value = False
     processor = _processor()
     transport = MagicMock()
-    transport.get_reusable_cache.return_value = None
     transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
-    transport.create_cache.return_value = None
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
     transport.generate_structured.return_value = StructuredGenerationResult(
@@ -567,9 +555,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     assert error is None
     assert usage["source"] == "cache"
     assert usage["cost"] == 0
-    transport.get_reusable_cache.assert_not_called()
     transport.upload_document.assert_not_called()
-    transport.create_cache.assert_not_called()
     transport.generate_structured.assert_not_called()
     transport.delete_document.assert_not_called()
     assert data["verification"]["used_in_current_run"] is False
@@ -633,7 +619,6 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
         initial,
         page_count=2,
         uploaded_file=OpaqueDocumentReference("document-ref"),
-        active_cache=None,
     )
 
     assert profile.validation_calls == 2
@@ -689,7 +674,6 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
         initial,
         page_count=2,
         uploaded_file=OpaqueDocumentReference("document-ref"),
-        active_cache=None,
     )
 
     assert profile.validation_calls == 2
