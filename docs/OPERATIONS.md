@@ -128,12 +128,13 @@ transactions and verify the invariants documented in [`DATABASE.md`](DATABASE.md
 ### Legacy imports and revision backfill
 
 The one-time SQLite-to-PostgreSQL migration was completed on Railway in
-September 2026. The retired Streamlit app has no remaining data to migrate, so
-the steps below are historical reference only.
+September 2026, and the retired Streamlit app has no remaining data to migrate,
+so the converter steps in the next paragraph are historical reference only. The
+baseline revision backfill that follows is still current: run it for any
+PostgreSQL dataset whose policy terms lack baseline revisions, because canonical
+writes fail closed until it has run.
 
-The current Settings page exports backups but does not expose restore/import.
-Backend backup-import services and the one-time SQLite-to-PostgreSQL converter
-are separate operator workflows. For the converter, use an immutable source
+The web application has no backup restore or import. For the converter, use an immutable source
 copy outside the repository and an empty PostgreSQL target already upgraded to
 the current Alembic head. Run `scripts/migrate_sqlite_to_postgres.py inventory`
 with `--bundle` or `--sqlite`, review the aggregate inventory and SHA-256, then
