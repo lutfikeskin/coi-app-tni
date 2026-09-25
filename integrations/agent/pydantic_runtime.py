@@ -140,7 +140,10 @@ class PydanticAIRuntime:
             raise AgentRuntimeError("agent.provider_refusal") from exc
         except TimeoutError as exc:
             raise AgentRuntimeError("agent.provider_timeout") from exc
-        except (ModelAPIError, UnexpectedModelBehavior) as exc:
+        except UnexpectedModelBehavior as exc:
+            # For example an empty or thinking-only final response after retries.
+            raise AgentRuntimeError("agent.model_no_answer") from exc
+        except ModelAPIError as exc:
             raise AgentRuntimeError("agent.provider_unavailable") from exc
         finally:
             outcome.usage = AgentUsage(

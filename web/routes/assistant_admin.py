@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -25,7 +25,8 @@ MANAGE = require_http_capability(Capability.AGENT_SKILLS_MANAGE)
 def _overview(request: Request, context: RequestContext) -> dict:
     runtime = request.app.state.runtime
     settings = runtime.agent_settings
-    start = datetime.combine(date.today(), datetime.min.time())
+    today = datetime.utcnow().date()  # run and budget timestamps are UTC
+    start = datetime.combine(today, datetime.min.time())
     with runtime.unit_of_work() as uow:
         session = uow.session
         by_status = dict(
@@ -36,7 +37,7 @@ def _overview(request: Request, context: RequestContext) -> dict:
         )
         budget = session.query(AgentBudget).filter_by(tenant_id=context.tenant_id).one_or_none()
         skills = SkillService(session, context).list(active_only=False)
-    charged = budget.charged_tokens if budget is not None and budget.day == date.today() else 0
+    charged = budget.charged_tokens if budget is not None and budget.day == today else 0
     return {
         "assistant": {
             "enabled": runtime.current_agent_settings().enabled,

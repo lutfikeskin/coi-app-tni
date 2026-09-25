@@ -305,7 +305,8 @@ def test_page_context_is_resolved_on_the_server(world):
         session["id"],
         command(page_context=PageContext("policy", world.ids["auto"])),
     )
-    assert "policy 9300217157 (Rebber United Group LLC)" in captured["instructions"]
+    assert "viewing policy 9300217157 (resource_type=policy" in captured["instructions"]
+    assert "Rebber" not in captured["instructions"]
     missing = PageContext("policy", 987654)
     admission, _ = run_turn(
         service, session["id"], command("hi", version=2, key="p" * 20, page_context=missing)
@@ -361,3 +362,62 @@ def test_delete_removes_the_whole_conversation(world):
             assert db.query(model).count() == 0
     finally:
         db.close()
+
+
+def test_repeated_invalid_tool_calls_end_the_run(world):
+    async def invalid_forever(messages, info):
+        yield {0: DeltaToolCall(name="policy_get", json_args='{"policy_id": "seven"}')}
+
+    service = world.service(stream=invalid_forever)
+    session = asyncio.run(service.create_session())
+    _, events = run_turn(service, session["id"], command())
+    assert events[-1] == {"type": "run.failed", "code": "agent.invalid_tool_calls"}
+
+
+def test_retention_expired_runs_are_not_reported_as_withheld(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, _ = run_turn(service, session["id"], command())
+    with world.uow() as uow:
+        uow.session.get(AgentRun, admission.run_id).created_at = datetime.utcnow() - timedelta(
+            days=SETTINGS.content_days + 1
+        )
+        uow.commit()
+    view = asyncio.run(service.load_session(session["id"]))
+    assert view["runs"][0]["expired"] is True
+    assert view["runs"][0]["withheld"] is False
+    assert view["withheld"] is False
+
+
+def test_stranded_executing_actions_become_failed_with_unknown_outcome(world):
+    from core.agent_models import AgentAction
+    from core.application.agent.store import expire_stranded_actions
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, _ = run_turn(service, session["id"], command())
+    old = datetime.utcnow() - timedelta(hours=1)
+    with world.uow() as uow:
+        uow.session.add(
+            AgentAction(
+                tenant_id=1,
+                user_id=world.user_id,
+                session_id=session["id"],
+                run_id=admission.run_id,
+                action_type="coi.generate_single",
+                status="executing",
+                payload={"x": 1},
+                fingerprint="f" * 64,
+                expires_at=old,
+                created_at=old,
+                confirmed_at=old,
+            )
+        )
+        uow.commit()
+    with world.uow() as uow:
+        assert expire_stranded_actions(uow.session, datetime.utcnow()) == 1
+        uow.commit()
+    with world.uow() as uow:
+        action = uow.session.query(AgentAction).one()
+        assert action.status == "failed"
+        assert action.error_code == "agent.action_outcome_unknown"

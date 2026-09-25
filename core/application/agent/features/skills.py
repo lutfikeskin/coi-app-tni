@@ -13,6 +13,7 @@ from core.application.agent.actions import (
     fingerprint,
 )
 from core.application.agent.contracts import (
+    Evidence,
     FeatureSpec,
     PreparedAction,
     ToolCall,
@@ -62,6 +63,8 @@ class SkillProposeInput(ToolInput):
 def skill_load(call: ToolCall, args: SkillLoadInput) -> ToolResult:
     skill = SkillService(call.session, call.context).get(args.key)
     return ToolResult(
+        # Records exactly which version of which skill guided this reply.
+        evidence=[Evidence("skill", f"{skill.key}@{skill.sha256[:16]}")],
         data={
             "key": skill.key,
             "kind": skill.kind,

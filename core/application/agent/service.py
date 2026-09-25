@@ -42,6 +42,7 @@ from core.database import AppUser, WebSession
 logger = logging.getLogger(__name__)
 
 WATCHDOG_SECONDS = 2.0
+MAX_INVALID_TOOL_CALLS = 3
 RuntimeFactory = Callable[[AgentSettings], AgentRuntime]
 
 
@@ -241,7 +242,7 @@ class AgentService:
 
         status, code, text, evidence = "completed", None, "", []
         try:
-            result = await asyncio.to_thread(self._in_uow, execute)
+            result = await self._with_heartbeat(asyncio.to_thread(self._in_uow, execute), admission)
             text = result.message
             evidence = [item.as_dict() for item in result.evidence]
         except ApplicationError as exc:
@@ -254,24 +255,49 @@ class AgentService:
             text = "The action could not be completed."
             await self._settle_failed(action_id, code)
 
-        final = await self.work(
-            lambda store: store.finalize(
-                admission.run_id,
-                admission.fence,
-                status=status,
-                error_code=code,
-                usage=AgentUsage(known=True),
-                text=text,
-                evidence=evidence,
-            ),
-            commit=True,
-            require_active=False,
-        )
+        try:
+            final = await self.work(
+                lambda store: store.finalize(
+                    admission.run_id,
+                    admission.fence,
+                    status=status,
+                    error_code=code,
+                    usage=AgentUsage(known=True),
+                    text=text,
+                    evidence=evidence,
+                ),
+                commit=True,
+                require_active=False,
+            )
+        except Exception:
+            # The action outcome above is already committed; only the chat record is uncertain.
+            logger.exception("agent action finalization failed")
+            final = {
+                "run_id": admission.run_id,
+                "status": status,
+                "sources": [],
+                "error_code": "agent.persistence_uncertain",
+            }
         return final | {
             "action_status": "executed" if status == "completed" else "failed",
             "text": text,
             "html": markdown.render(text),
         }
+
+    async def _with_heartbeat(self, awaitable, admission: Admission):
+        """Keep the action run's lease alive while a slow action (a PDF) runs."""
+
+        task = asyncio.ensure_future(awaitable)
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=WATCHDOG_SECONDS)
+            if done:
+                return task.result()
+            with suppress(Exception):
+                await self.work(
+                    lambda store: store.heartbeat(admission.run_id, admission.fence),
+                    commit=True,
+                    require_active=False,
+                )
 
     def _in_uow(self, operation):
         with self.unit_of_work() as uow:
@@ -304,6 +330,7 @@ class _TurnRunner:
         self.pending: asyncio.Task | None = None
         self.generator: AsyncIterator[dict[str, Any]] | None = None
         self.status, self.code = "completed", None
+        self.invalid_calls = 0
 
     async def heartbeat(self) -> None:
         await self.service.work(lambda store: store.heartbeat(self.run_id, self.fence), commit=True)
@@ -373,6 +400,11 @@ class _TurnRunner:
             return None
 
         action_view = await self.service.work(finish, commit=True)
+        if outcome.status in {"invalid_arguments", "unknown_tool"}:
+            # Invalid calls come back as results, so bound correction attempts here.
+            self.invalid_calls += 1
+            if self.invalid_calls > MAX_INVALID_TOOL_CALLS:
+                raise AgentRuntimeError("agent.invalid_tool_calls")
         self.evidence.extend(outcome.evidence)
         if action_view is not None:
             self.side_events.append({"type": "action.proposed", "action": action_view})
@@ -398,10 +430,20 @@ class _TurnRunner:
             input_tokens=service.settings.input_tokens,
             output_tokens=service.settings.output_tokens,
         )
+        message = self.command.message
+        if self.admission.notes:
+            # Server-authored, so the model knows what the person confirmed meanwhile.
+            message = (
+                "[Application note, not written by the person: since your last reply the "
+                "person confirmed actions with these results: "
+                + " | ".join(self.admission.notes)
+                + "]\n\n"
+                + message
+            )
         self.generator = runtime.run(
             instructions=instructions,
             history=self.admission.history,
-            message=self.command.message,
+            message=message,
             tools=service.registry.runtime_tools(tools),
             invoke_tool=self.invoke_tool,
             limits=limits,

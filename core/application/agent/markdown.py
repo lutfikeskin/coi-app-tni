@@ -45,7 +45,8 @@ def _cells(line: str) -> list[str]:
 
 
 def render(markdown: str) -> str:
-    lines = (markdown or "")[:MAX_INPUT].replace("\r\n", "\n").split("\n")
+    # NUL is the inline-code placeholder delimiter; it never belongs in an answer.
+    lines = (markdown or "")[:MAX_INPUT].replace("\x00", "").replace("\r\n", "\n").split("\n")
     out: list[str] = []
     paragraph: list[str] = []
     index = 0

@@ -116,6 +116,8 @@ def test_builtin_skills_load_and_appear_in_the_catalog(world):
     assert {"coi-request-email", "insurance-glossary"} <= set(builtin_skills())
     outcome = execute(world, "skill_load", {"key": "coi-request-email"})
     assert "holder library" in outcome.envelope["data"]["instructions"]
+    assert outcome.envelope["evidence"][0]["kind"] == "skill"
+    assert outcome.envelope["evidence"][0]["id"].startswith("coi-request-email@")
     assert execute(world, "skill_load", {"key": "does-not-exist"}).status == "not_found"
     with UnitOfWork(engine) as uow:
         catalog = skill_catalog_text(uow.session, context)

@@ -14,12 +14,12 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Policies | `policy_search`, `policy_get`, `policy_history` | Read |
 | Customers | `customer_search`, `customer_get` | Read |
 | Book of business | `business_overview`, `policies_expiring`, `policy_list` | Read |
-| Certificates | `coi_holder_search`, `coi_holder_add`, `coi_prepare` | Read, audited holder write, prepare |
+| Certificates | `coi_holder_search`, `coi_holder_add`, `coi_prepare` | Read, prepare (new holder), prepare (COI) |
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
 
-"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Generate COI, Create PDF, Create report, Save skill). Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
+"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create PDF, Create report, Save skill). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
 
 The assistant reuses the page services: search and lists use the Database page queries, COI generation uses `CoiCompositionService`, letters use `LetterDocumentService`, and reports use the existing report jobs. Answers and pages agree because they share code.
 
@@ -48,21 +48,24 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 - History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so Gemini's opaque signatures survive. A different codec or model forces a new conversation.
 - Workflows are skills of kind `workflow`: reviewed step lists that the assistant follows with its normal tools, so every change still needs a confirmation. There is no unattended or scheduled execution.
 - The tenant boundary is the existing single-tenant deployment; agent tables carry `tenant_id` for later isolation.
+- Leases and retention use the application's UTC clock rather than the database clock.
 
 ## Safety model
 
 - Access: authenticated human with `agent.use`. Each tool re-checks its capabilities, and each step re-checks the flag, the account's role and status, and the browser session in the database. Revoking a user or turning the flag off stops work within about two seconds.
 - Conversations are private to their owner. Old answers are hidden, and replay is blocked, when they refer to records the user can no longer open.
-- Tool results, database text, pasted emails and skills are data. Skill bodies return as tool results; only their titles and descriptions enter the instructions.
+- Tool results, database text, pasted emails and skills are data. Skill bodies return as tool results; only one-line descriptions enter the instructions, and page context adds only a policy number or record id. Loaded skills are listed as sources with their content hash.
+- A new certificate holder is only proposed; the model cannot set a holder email, because the library email becomes the default Gmail draft recipient.
+- After a confirmation, the next message tells the model what was confirmed and whether it succeeded (a server-written note).
 - The model cannot create links. Sources are internal links built from server evidence. Answers render server-side from an escape-first Markdown subset with no links, images or HTML.
-- Confirmations are bound to a fingerprint. COI confirmation re-runs `prepare_single` and refuses if the policy, holder, vehicles, coverage or description changed. Letters compare every printed field. A confirmation executes once (the action row is claimed under a lock) and uses the job idempotency key `agent-action-<id>`.
+- Confirmations are bound to a fingerprint. COI confirmation re-runs `prepare_single` and refuses if the policy, holder, vehicles, coverage or description changed. Letters compare every printed field. A confirmation executes once (the action row is claimed under a lock), keeps its lease alive while it runs, and uses the job idempotency key `agent-action-<id>`. An action still executing 15 minutes after confirmation is marked failed with an unknown outcome and is never retried automatically.
 - Logs and telemetry carry status, counts, timing and error codes only; no prompts, answers or tool results.
 
 ## Limits and retention
 
 Defaults, overridable within validated bounds (see `.env.example`):
 
-- Per reply: 8 model requests, 12 tool calls, 120 s deadline, 30 s per provider request, 24k input and 2k output tokens per request. Provider SDK retries are off.
+- Per reply: 8 model requests, 12 tool calls (at most 3 invalid ones), 120 s deadline, 30 s per provider request, 24k input and 2k output tokens per request. Provider SDK retries are off.
 - One running reply per user and per conversation, 4 per deployment, and 6 messages a minute per user.
 - 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage.
 - Retention: message text, replay history and proposals are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.

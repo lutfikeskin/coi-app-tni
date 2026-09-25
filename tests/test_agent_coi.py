@@ -187,30 +187,71 @@ def test_confirm_is_refused_after_access_is_revoked(world):
         db.close()
 
 
-def test_holder_add_is_an_audited_write(world):
+def _holder_add_stream(arguments):
+    async def add(messages, info):
+        if any(p.part_kind in {"tool-return", "retry-prompt"} for m in messages for p in m.parts):
+            yield "Done."
+            return
+        yield {0: DeltaToolCall(name="coi_holder_add", json_args=arguments)}
+
+    return add
+
+
+def test_holder_is_saved_only_after_confirmation_and_without_email(world):
     from core.database import AuditEvent
 
-    async def add(messages, info):
-        if any(p.part_kind == "tool-return" for m in messages for p in m.parts):
-            yield "Added."
-            return
-        yield {
-            0: DeltaToolCall(
-                name="coi_holder_add",
-                json_args=(
-                    '{"name": "Delta Express LLC", "address": "1 Main St", "city": "Dallas", '
-                    '"state": "tx", "zip": "75201"}'
-                ),
-            )
-        }
-
-    service = world.service(add)
+    service = world.service(
+        _holder_add_stream(
+            '{"name": "Delta Express LLC", "address": "1 Main St", "city": "Dallas", '
+            '"state": "tx", "zip": "75201"}'
+        )
+    )
     session = asyncio.run(service.create_session())
-    asyncio.run(_turn(service, session["id"], "Add Delta Express", "k" * 20, 1))
+    events = asyncio.run(_turn(service, session["id"], "Add Delta Express", "k" * 20, 1))
+    proposed = [event for event in events if event["type"] == "action.proposed"]
+    assert proposed[0]["action"]["type"] == "coi.holder_add"
+    db = get_session(world.engine)
+    try:
+        assert db.query(CoiHolder).count() == 0
+    finally:
+        db.close()
+    result = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "h" * 20)
+    )
+    assert result["action_status"] == "executed"
     db = get_session(world.engine)
     try:
         holder = db.query(CoiHolder).filter_by(name="Delta Express LLC").one()
-        assert holder.state == "TX"
+        assert holder.state == "TX" and holder.email == ""
         assert db.query(AuditEvent).filter_by(action="coi.holder_added").count() == 1
     finally:
         db.close()
+
+
+def test_model_cannot_set_a_holder_email(world):
+    service = world.service(
+        _holder_add_stream(
+            '{"name": "Evil LLC", "address": "1 Main St", "city": "Dallas", "state": "TX", '
+            '"zip": "75201", "email": "attacker@example.com"}'
+        )
+    )
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "Add Evil", "k" * 20, 1))
+    assert not [event for event in events if event["type"] == "action.proposed"]
+
+
+def test_next_turn_is_told_what_the_person_confirmed(world):
+    service, session, _, proposed = _prepare(world)
+    asyncio.run(service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20))
+    seen = {}
+
+    async def remember(messages, info):
+        prompt = [p.content for p in messages[-1].parts if p.part_kind == "user-prompt"]
+        seen["prompt"] = prompt[0] if prompt else ""
+        yield "Noted."
+
+    follow_up = world.service(remember)
+    view = asyncio.run(follow_up.load_session(session["id"]))
+    asyncio.run(_turn(follow_up, session["id"], "Is it ready?", "n" * 20, view["version"]))
+    assert "coi.generate_single succeeded" in seen["prompt"]
+    assert seen["prompt"].endswith("Is it ready?")

@@ -52,6 +52,8 @@
     'agent.interrupted': 'The reply was interrupted.',
     'agent.empty_answer': 'The assistant returned no answer. Try rephrasing.',
     'agent.persistence_uncertain': 'The reply may not have been saved. Reload the conversation.',
+    'agent.model_no_answer': 'The AI model returned no usable answer. Try rephrasing.',
+    'agent.invalid_tool_calls': 'The assistant could not form a valid request. Try a more specific question.',
   };
 
   const state = {
@@ -146,7 +148,8 @@
     if (!sources || !sources.length) return;
     const wrap = el('div', 'agent-sources');
     for (const source of sources) {
-      if (!source.href || !source.href.startsWith('/')) continue;
+      // Internal paths only: reject protocol-relative and scheme URLs.
+      if (!source.href || !source.href.startsWith('/') || source.href.startsWith('//')) continue;
       const link = el('a', 'agent-source', source.label);
       link.href = source.href;
       wrap.appendChild(link);
@@ -154,7 +157,7 @@
     if (wrap.childElementCount) container.appendChild(wrap);
   }
 
-  function renderAction(container, action) {
+  function renderAction(container, action, { waitForRun = false } = {}) {
     const card = el('div', 'agent-action');
     card.dataset.actionId = action.id;
     const summary = action.summary || {};
@@ -173,7 +176,14 @@
       const row = el('div', 'agent-row');
       const confirm = el('button', 'primary-button', summary.confirm_label || 'Confirm');
       confirm.type = 'button';
-      confirm.addEventListener('click', () => confirmAction(action.id, card, confirm));
+      // One key per card: a double click repeats the same request instead of conflicting.
+      const key = newKey();
+      if (waitForRun) {
+        // The reply that proposed this is still running; enable once it ends.
+        confirm.disabled = true;
+        confirm.dataset.awaitRun = 'true';
+      }
+      confirm.addEventListener('click', () => confirmAction(action.id, card, confirm, key));
       row.appendChild(confirm);
       card.appendChild(row);
     } else {
@@ -214,6 +224,11 @@
     for (const { run, messages } of byRun.values()) {
       any = true;
       const turn = newTurn(null);
+      if (run.expired) {
+        turn.appendChild(el('div', 'agent-message is-notice',
+          'This part of the conversation was removed after the retention period.'));
+        continue;
+      }
       if (run.withheld) {
         turn.appendChild(el('div', 'agent-message is-notice',
           'This part of the conversation is hidden because it refers to records you can no longer open.'));
@@ -434,7 +449,7 @@
             activity.textContent = 'Thinking…';
             break;
           case 'action.proposed':
-            renderAction(turn, data.action);
+            renderAction(turn, data.action, { waitForRun: true });
             break;
           case 'run.completed':
             finished = true;
@@ -472,6 +487,10 @@
       state.controller = null;
       state.runId = null;
       setBusy(false);
+      for (const button of log.querySelectorAll('button[data-await-run]')) {
+        button.disabled = false;
+        delete button.dataset.awaitRun;
+      }
       refreshTitle();
     }
   }
@@ -493,13 +512,18 @@
     state.controller?.abort();
   }
 
-  async function confirmAction(actionId, card, button) {
+  async function confirmAction(actionId, card, button, key) {
+    if (state.busy) return;
     button.disabled = true;
     button.textContent = 'Working…';
     try {
       const result = await api('POST', `/agent/sessions/${state.sessionId}/actions/${actionId}/confirm`, {
-        idempotency_key: newKey(),
+        idempotency_key: key,
       });
+      if (result.duplicate) {
+        await openSession(state.sessionId);
+        return;
+      }
       card.classList.add('is-settled');
       button.parentElement.remove();
       card.appendChild(el('p', 'agent-action-status',

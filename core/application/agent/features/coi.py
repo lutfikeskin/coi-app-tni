@@ -1,8 +1,10 @@
 """Certificates of insurance: holder library, preparation and confirmed generation.
 
-The model may search and add certificate holders and *prepare* one COI. The
-PDF is generated only after the person presses the confirmation button; the
-application then rebuilds the request and requires the same fingerprint.
+The model may search the holder library, *propose* a new holder and *prepare*
+one COI. A new holder is saved and a PDF is generated only after the person
+presses the confirmation button; COI generation then rebuilds the request and
+requires the same fingerprint. The model never sets a holder email, because
+the library email becomes the default Gmail draft recipient.
 """
 
 from __future__ import annotations
@@ -11,7 +13,12 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from core.application.agent.actions import ActionRequest, ActionResult, ActionSpec
+from core.application.agent.actions import (
+    ActionRequest,
+    ActionResult,
+    ActionSpec,
+    fingerprint,
+)
 from core.application.agent.contracts import (
     Evidence,
     FeatureSpec,
@@ -28,6 +35,7 @@ from core.database import Policy
 from modules.coi.holders import build_full_address
 
 ACTION_TYPE = "coi.generate_single"
+HOLDER_ACTION_TYPE = "coi.holder_add"
 COI_CAPABILITIES = (Capability.POLICY_READ, Capability.COI_COMPOSE)
 CoiType = Literal["Additional Insured", "Certificate Holder", "Lienholder"]
 
@@ -54,14 +62,26 @@ class HolderAddInput(ToolInput):
     address: str = Field(min_length=3, max_length=200, description="Street address.")
     city: str = Field(min_length=2, max_length=80)
     state: str = Field(min_length=2, max_length=2, description="Two-letter state code.")
-    zip: str = Field(pattern=r"^\d{5}(-\d{4})?$")
-    email: str = Field(default="", max_length=200)
+    zip: str = Field(min_length=5, max_length=10, description="ZIP or ZIP+4.")
     policy_id: int | None = Field(default=None, gt=0)
 
-    @field_validator("name", "address", "city", "email")
+    @field_validator("name", "address", "city")
     @classmethod
     def _text(cls, value: str) -> str:
         return _clean(value)
+
+    @field_validator("zip")
+    @classmethod
+    def _zip(cls, value: str) -> str:
+        cleaned = value.strip()
+        digits = cleaned.replace("-", "")
+        if (
+            not digits.isdigit()
+            or len(digits) not in (5, 9)
+            or ("-" in cleaned and cleaned.index("-") != 5)
+        ):
+            raise ValueError("Use a 5-digit ZIP or ZIP+4.")
+        return cleaned
 
     @field_validator("state")
     @classmethod
@@ -129,18 +149,62 @@ def holder_search(call: ToolCall, args: HolderSearchInput) -> ToolResult:
     )
 
 
-def holder_add(call: ToolCall, args: HolderAddInput) -> ToolResult:
-    option = _query(call).add_holder(
-        name=args.name,
-        address=args.address,
-        city=args.city,
-        state=args.state,
-        zip_code=args.zip,
-        email=args.email,
-        policy_id=args.policy_id,
-    )
+def holder_propose(call: ToolCall, args: HolderAddInput) -> ToolResult:
+    service = _query(call)
+    companies = service._load_companies(policy_id=args.policy_id)
+    if any(name.casefold() == args.name.casefold() for name in companies):
+        raise ApplicationValidationError(
+            "A holder with this name already exists. Use it or choose another name.",
+            error_code="coi.holder_exists",
+        )
+    payload = {
+        "name": args.name,
+        "address": args.address,
+        "city": args.city,
+        "state": args.state,
+        "zip": args.zip,
+        "policy_id": args.policy_id,
+    }
+    address = build_full_address(args.address, args.city, args.state, args.zip).replace("\n", ", ")
     return ToolResult(
-        data={"added": True, "name": option.name, "address": option.address_summary},
+        data={"ready": True, "name": args.name, "address": address},
+        action=PreparedAction(
+            action_type=HOLDER_ACTION_TYPE,
+            summary={
+                "title": "Add this certificate holder?",
+                "confirm_label": "Add holder",
+                "fields": [
+                    {"label": "Name", "value": args.name},
+                    {"label": "Address", "value": address},
+                ],
+                "note": "Check the name and address against the request. The holder is "
+                "saved to the shared library without an email address.",
+            },
+            payload=payload,
+            fingerprint=fingerprint(payload),
+        ),
+        limitations=["The holder is not saved until the person presses Add holder."],
+    )
+
+
+def add_confirmed_holder(call: ToolCall, request: ActionRequest) -> ActionResult:
+    payload = request.payload
+    if fingerprint(payload) != request.fingerprint:
+        raise ApplicationValidationError(
+            "The stored proposal is invalid.", error_code="agent.action_invalid"
+        )
+    option = _query(call).add_holder(
+        name=payload["name"],
+        address=payload["address"],
+        city=payload["city"],
+        state=payload["state"],
+        zip_code=payload["zip"],
+        email="",
+        policy_id=payload.get("policy_id"),
+    )
+    return ActionResult(
+        message=f"Added **{option.name}** ({option.address_summary}) to the holder library.",
+        outcome={"holder": option.name},
     )
 
 
@@ -266,9 +330,10 @@ def generate_confirmed(call: ToolCall, request: ActionRequest) -> ActionResult:
 
 INSTRUCTIONS = """\
 Certificates (COI): find the policy first. Search the holder library with
-coi_holder_search and prefer an existing holder with complete_address. Add a holder with
-coi_holder_add only when none fits, and only with a street address, city, state and ZIP
-the person gave you; never invent an address. Then call coi_prepare. Additional Insured
+coi_holder_search and prefer an existing holder with complete_address. When none fits,
+propose one with coi_holder_add using the street, city, state and ZIP the person or the
+request gave; never invent an address. The holder exists only after the person presses Add
+holder; then call coi_prepare. Additional Insured
 is the usual type. After coi_prepare succeeds, summarize it briefly and tell the person to
 press Generate COI in the card. Never say the PDF exists until the application confirms.
 When an email asks for a certificate, extract the requester, the insured and the holder
@@ -288,13 +353,13 @@ FEATURE = FeatureSpec(
         ),
         ToolSpec(
             name="coi_holder_add",
-            label="Added a certificate holder",
-            description="Add a certificate holder with a complete street address, city, "
-            "two-letter state and ZIP. Search first; do not duplicate.",
+            label="Proposed a certificate holder",
+            description="Propose a new certificate holder with a complete street address, "
+            "city, two-letter state and ZIP for the person to confirm. Search first.",
             input_model=HolderAddInput,
-            handler=holder_add,
+            handler=holder_propose,
             capabilities=COI_CAPABILITIES,
-            effect="write",
+            effect="prepare",
         ),
         ToolSpec(
             name="coi_prepare",
@@ -310,6 +375,12 @@ FEATURE = FeatureSpec(
 )
 
 ACTIONS = (
+    ActionSpec(
+        action_type=HOLDER_ACTION_TYPE,
+        label="Add holder",
+        capabilities=COI_CAPABILITIES,
+        execute=add_confirmed_holder,
+    ),
     ActionSpec(
         action_type=ACTION_TYPE,
         label="Generate COI",

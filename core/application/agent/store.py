@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, update
@@ -37,10 +38,11 @@ from core.application.errors import (
     ConflictError,
     ResourceNotFoundError,
 )
-from core.database import Customer, Policy
+from core.database import Policy
 from core.telemetry import TelemetryService
 
 LEASE_SECONDS = 30
+_SAFE_LABEL = re.compile(r"[^A-Za-z0-9 ./-]")
 MAX_SESSIONS_PER_USER = 100
 LOADED_RUNS = 40
 
@@ -81,6 +83,7 @@ class Admission:
     fence: int = 0
     history: list[dict[str, Any]] = field(default_factory=list)
     page: dict[str, Any] | None = None
+    notes: tuple[str, ...] = ()
 
 
 def hash_key(value: str) -> str:
@@ -182,8 +185,11 @@ class AgentStore:
 
     # Authorization of stored content -------------------------------------
 
+    def _expired(self, run: AgentRun) -> bool:
+        return run.created_at < datetime.utcnow() - timedelta(days=self.settings.content_days)
+
     def _run_permitted(self, run: AgentRun) -> bool:
-        if run.created_at < datetime.utcnow() - timedelta(days=self.settings.content_days):
+        if self._expired(run):
             return False
         return all(
             evidence_kinds.authorized(self.db, self.context, item) for item in run.evidence or []
@@ -240,7 +246,8 @@ class AgentStore:
                     "kind": run.kind,
                     "status": run.status,
                     "error_code": run.error_code,
-                    "withheld": not permitted,
+                    "expired": self._expired(run),
+                    "withheld": not permitted and not self._expired(run),
                     "sources": evidence_kinds.links(self.db, run_evidence),
                     "actions": by_run.get(run.id, []),
                 }
@@ -320,7 +327,7 @@ class AgentStore:
                     self.db.add(
                         AgentBudget(
                             tenant_id=self.tenant_id,
-                            day=date.today(),
+                            day=datetime.utcnow().date(),
                             charged_tokens=0,
                             version=1,
                         )
@@ -351,6 +358,7 @@ class AgentStore:
             run.status, run.error_code, run.completed_at = "interrupted", "agent.interrupted", now
             run.fence += 1
             self._close_tool_calls(run.id, "agent.interrupted")
+        expire_stranded_actions(self.db, now, tenant_id=self.tenant_id)
         self.db.flush()
         return len(expired)
 
@@ -362,12 +370,13 @@ class AgentStore:
         item = {"kind": page.resource_type, "id": page.resource_id}
         if not evidence_kinds.authorized(self.db, self.context, item):
             return None
+        # Only identifiers reach the instructions; names are extraction-derived text.
         if page.resource_type == "policy":
             policy = self.db.get(Policy, page.resource_id)
-            label = f"policy {policy.policy_number or policy.id} ({policy.insured_name or 'insured not recorded'})"
+            number = _SAFE_LABEL.sub("", str(policy.policy_number or ""))[:40]
+            label = f"policy {number or '#' + str(policy.id)}"
         else:
-            customer = self.db.get(Customer, page.resource_id)
-            label = f"customer {customer.full_name or customer.id}"
+            label = f"customer #{page.resource_id}"
         return {
             "resource_type": page.resource_type,
             "resource_id": page.resource_id,
@@ -405,7 +414,8 @@ class AgentStore:
             )
         if row.status != "active":
             raise ConflictError("This conversation is closed.", error_code="agent.closed")
-        if row.version != command.expected_version:
+        # Confirmations do not depend on the transcript version.
+        if command.kind == "message" and row.version != command.expected_version:
             raise ConflictError(
                 "The conversation changed. Reload it before sending.",
                 error_code="agent.stale_version",
@@ -444,6 +454,7 @@ class AgentStore:
             )
         page = self.resolve_page(command.page_context)
         history = self.replay_history(row, codec) if command.kind == "message" else []
+        notes = self.action_notes(row) if command.kind == "message" else ()
         turn_number = (
             self.db.query(func.max(AgentRun.turn_number)).filter_by(session_id=row.id).scalar() or 0
         ) + 1
@@ -485,7 +496,42 @@ class AgentStore:
             fence=run.fence,
             history=history,
             page=page,
+            notes=notes,
         )
+
+    def action_notes(self, row: AgentSession) -> tuple[str, ...]:
+        """Outcomes of confirmations since the last message turn, for the model."""
+
+        last_message = (
+            self.db.query(func.max(AgentRun.turn_number))
+            .filter_by(session_id=row.id, kind="message")
+            .scalar()
+            or 0
+        )
+        runs = (
+            self.db.query(AgentRun)
+            .filter(
+                AgentRun.session_id == row.id,
+                AgentRun.kind == "action",
+                AgentRun.turn_number > last_message,
+                AgentRun.status.in_(("completed", "failed")),
+            )
+            .order_by(AgentRun.turn_number)
+            .all()
+        )
+        notes = []
+        for run in runs:
+            outcome = (
+                self.db.query(AgentMessage.content)
+                .filter(AgentMessage.run_id == run.id, AgentMessage.role != "user")
+                .order_by(AgentMessage.sequence.desc())
+                .limit(1)
+                .scalar()
+            )
+            action_type = (run.manifest or {}).get("action_type", "action")
+            state = "succeeded" if run.status == "completed" else "failed"
+            notes.append(f"{action_type} {state}: {(outcome or '')[:300]}")
+        return tuple(notes)
 
     # Running turn ----------------------------------------------------------
 
@@ -769,6 +815,28 @@ class AgentStore:
         return action
 
 
+STRANDED_ACTION_MINUTES = 15
+
+
+def expire_stranded_actions(session: Session, now: datetime, *, tenant_id: int | None = None):
+    """An action still executing long after confirmation lost its process.
+
+    Its effect may or may not have happened, so it is marked failed with an
+    unknown outcome rather than retried; the payload stays for reconciliation.
+    """
+
+    query = session.query(AgentAction).filter(
+        AgentAction.status == "executing",
+        AgentAction.confirmed_at <= now - timedelta(minutes=STRANDED_ACTION_MINUTES),
+    )
+    if tenant_id is not None:
+        query = query.filter(AgentAction.tenant_id == tenant_id)
+    return query.update(
+        {"status": "failed", "error_code": "agent.action_outcome_unknown"},
+        synchronize_session=False,
+    )
+
+
 def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | None = None):
     """Retention: interrupt stale runs, expire proposals, erase old content."""
 
@@ -785,6 +853,7 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
         session.query(AgentToolCall).filter_by(run_id=run.id, status="started").update(
             {"status": "cancelled", "error_code": "agent.interrupted"}, synchronize_session=False
         )
+    expire_stranded_actions(session, now)
     session.flush()
     expired_actions = (
         session.query(AgentAction)

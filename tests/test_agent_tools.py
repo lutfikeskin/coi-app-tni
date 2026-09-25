@@ -1,5 +1,7 @@
 """Registry, executor and read tools against a synthetic SQLite database."""
 
+import json
+
 import pytest
 from pydantic import ConfigDict
 
@@ -227,3 +229,27 @@ def test_whole_number_floats_are_accepted_but_strings_are_not(world):
         run(executor, context, "policy_get", {"policy_id": str(ids["auto"])}).status
         == "invalid_arguments"
     )
+
+
+def test_every_tool_schema_survives_the_gemini_transformer():
+    from pydantic_ai.profiles.google import GoogleJsonSchemaTransformer
+
+    registry = build_default_registry()
+    for tool in registry.runtime_tools(registry.visible_tools(context_for(1))):
+        schema = GoogleJsonSchemaTransformer(tool.parameters, strict=None).walk()
+        text = json.dumps(schema)
+        assert "$ref" not in text and "$defs" not in text, tool.name
+        assert '"pattern"' not in text, tool.name  # validated in Python instead
+
+        def enums(node):
+            if isinstance(node, dict):
+                if "enum" in node:
+                    yield node["enum"]
+                for value in node.values():
+                    yield from enums(value)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from enums(value)
+
+        for values in enums(schema):
+            assert all(isinstance(value, str) for value in values), tool.name

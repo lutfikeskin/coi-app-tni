@@ -51,6 +51,26 @@ def _job_visible(session: Session, context: RequestContext, identifier: Any) -> 
     return job is not None and job.actor_user_id == context.user_id
 
 
+def _skill_parts(identifier: Any) -> tuple[str, str] | None:
+    if not isinstance(identifier, str) or "@" not in identifier:
+        return None
+    key, digest = identifier.split("@", 1)
+    return key, digest
+
+
+def _skill_exists(session: Session, context: RequestContext, identifier: Any) -> bool:
+    from core.application.agent.skills import SkillService
+
+    parts = _skill_parts(identifier)
+    if parts is None:
+        return False
+    try:
+        SkillService(session, context).get(parts[0])
+    except Exception:
+        return False
+    return True
+
+
 def _artifact_key(session: Session, context: RequestContext, identifier: Any) -> bool:
     # Short-lived letter artifacts: the download route checks that bytes still exist.
     return isinstance(identifier, str) and len(identifier) == 36
@@ -105,6 +125,13 @@ KINDS: dict[str, EvidenceKind] = {
         _artifact_key,
         _letter_link("/no-loss/create"),
         "Download Statement of No Loss",
+    ),
+    "skill": EvidenceKind(
+        Capability.AGENT_USE,
+        _skill_exists,
+        lambda identifier, params: "/admin/assistant#skills",
+        "Skill {name}",
+        lambda session, identifier: (_skill_parts(identifier) or ("",))[0] or None,
     ),
     "report_job": EvidenceKind(
         Capability.DATABASE_EXPORT,
