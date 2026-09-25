@@ -117,7 +117,7 @@
         Import matches
       </button>
       <p id="bx-import-scope" class="bx-import-scope">
-        Applies to all {{ results.fetched_count }} fetched records, not only the rows shown.{% if results.protected_count %}
+        Applies to every exact match among the {{ results.fetched_count }} fetched records, not only the rows shown. Needs-review and unmatched records are left alone.{% if results.protected_count %}
         {{ results.protected_count }} premium{{ " was" if results.protected_count == 1 else "s were" }} entered here or from extraction and will not be overwritten.{% endif %}
       </p>
     </form>

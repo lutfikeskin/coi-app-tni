@@ -617,7 +617,11 @@ def test_import_bar_counts_protected_premiums_and_ignores_table_filters(monkeypa
 
     assert preview.status_code == 200
     assert "Update 1 premium and link 1 deal" in preview.text
-    assert "Applies to all 4 fetched records, not only the rows shown." in preview.text
+    assert (
+        "Applies to every exact match among the 4 fetched records, not only the rows shown."
+        in preview.text
+    )
+    assert "Needs-review and unmatched records are left alone." in preview.text
     assert (
         "1 premium was entered here or from extraction and will not be overwritten." in preview.text
     )
