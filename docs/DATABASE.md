@@ -4,7 +4,7 @@ This document describes the database behavior currently implemented by the FastA
 
 ## Runtime database setup
 
-When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `s4t5u6v7w8x9`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
+When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `w8x9y0z1a2b3`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
@@ -63,6 +63,8 @@ Previewing a certificate does not mutate a policy. A generated additional intere
 `documents` identify uploaded PDFs and their storage metadata. `extracted_fields` retain extracted and normalized field values, correction state, producing run, and bounded evidence. `extraction_runs` retain a SHA-256, contract/model identity, routing and outcome data, token/cost/latency totals, bounded steps, and optional saved entity links. They do not retain raw provider responses or PDF bytes.
 
 Audit events are append-only, user-attributed records of critical actions. Telemetry and API usage are operational records. Audit metadata, telemetry, logs, and error details must not contain raw policy documents, provider responses, policy numbers, VINs, names, addresses, OAuth credentials, API keys, or raw edit values.
+
+Assistant tables (`agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, `agent_skills`) hold private conversations, run leases and usage, safe tool-call metadata, pending proposals and agency skills. They never hold business truth; confirmed actions write through the normal services. Retention is described in [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
 
 Jobs are durable records claimed under an expiring lease. `job_outbox` provides transactional delivery records, and `artifacts` stores private artifact metadata while bytes remain behind the configured storage adapter. Browser routes authorize before serving an artifact. Gmail refresh tokens are encrypted and excluded from portable backups.
 

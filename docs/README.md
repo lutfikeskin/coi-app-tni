@@ -20,7 +20,7 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
 | Environment variables and Google OAuth setup for hosting | [`CONFIGURATION.md`](CONFIGURATION.md) |
 | Current pages and workflow behavior | [`page-contracts/README.md`](page-contracts/README.md) |
-| In-app agent blueprint and TODO | [`agent/TODO.md`](agent/TODO.md) |
+| In-app assistant: behavior, limits, activation | [`IN_APP_AGENT.md`](IN_APP_AGENT.md) (blueprint and TODO in [`agent/`](agent/TODO.md)) |
 
 ## Ownership rules
 

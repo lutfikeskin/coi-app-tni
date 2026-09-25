@@ -194,6 +194,17 @@ server configuration; do not accept browser-supplied callback or webhook URLs.
 Bound provider timeouts and response sizes, and redact credential-bearing URLs
 and provider response text from logs and persisted errors.
 
+## In-app assistant
+
+The assistant is another interface to the same services, not a second
+authorization system. It requires `agent.use` (admins only), re-checks the
+account, browser session and feature flag at every step, and runs each tool
+through `ToolExecutor` with the tool's capabilities and a short transaction.
+Model-visible text (records, emails, skills, tool results) is data, not
+instructions. Effects are only prepared by the model; a person confirms them
+through a CSRF-protected endpoint that re-validates a stored fingerprint.
+Conversations are private and expire. Details: [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
+
 ## Secrets, exports, and data movement
 
 Keep production secrets in the hosting secret store. Never put them in source

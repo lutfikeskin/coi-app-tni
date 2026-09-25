@@ -1,0 +1,97 @@
+# In-app assistant
+
+The assistant is a chat panel for staff. It answers questions from the application's records and prepares documents that a person confirms. The design contract is [`agent/BLUEPRINT.md`](agent/BLUEPRINT.md); the delivery checklist is [`agent/TODO.md`](agent/TODO.md). This page describes what is implemented.
+
+## Status
+
+- Disabled unless `AGENT_ENABLED=true`. Admin-only: only the admin role has `agent.use`.
+- Tested with a fake model. No live Gemini evaluation has been run, and production has not been enabled. Before enabling, see [Activation](#activation).
+
+## What it can do
+
+| Area | Tools | Effect |
+|---|---|---|
+| Policies | `policy_search`, `policy_get`, `policy_history` | Read |
+| Customers | `customer_search`, `customer_get` | Read |
+| Book of business | `business_overview`, `policies_expiring`, `policy_list` | Read |
+| Certificates | `coi_holder_search`, `coi_holder_add`, `coi_prepare` | Read, audited holder write, prepare |
+| Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
+| Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
+| Skills | `skill_load`, `skill_propose` | Read, prepare |
+
+"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Generate COI, Create PDF, Create report, Save skill). Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
+
+The assistant reuses the page services: search and lists use the Database page queries, COI generation uses `CoiCompositionService`, letters use `LetterDocumentService`, and reports use the existing report jobs. Answers and pages agree because they share code.
+
+## Architecture
+
+```text
+agent.js panel (outside #main-content, survives boosted navigation)
+  -> /agent routes (agent.use, CSRF, JSON bodies <= 16 KiB, SSE for a turn)
+  -> AgentService: admission, lease heartbeat, cancellation, finalize
+       -> PydanticAIRuntime (integrations/agent) -> Gemini
+       -> ToolExecutor: registered tool -> strict args -> access and capability
+          checks -> short unit of work (read-only on PostgreSQL for reads) -> bounded JSON
+       -> AgentStore: sessions, runs, messages, tool-call metadata, actions, budgets
+```
+
+- `core/application/agent/`: contracts, registry, executor, store, service, prompt, evidence links, Markdown renderer, skills, and `features/` (one module per feature).
+- `integrations/agent/pydantic_runtime.py`: the only module that imports Pydantic AI or Google types.
+- Tables: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets` (migration `v7w8x9y0z1a2`), and `agent_skills` (`w8x9y0z1a2b3`).
+
+A new capability is a feature module: input models, handlers, a `ToolSpec` per tool, and optionally an `ActionSpec` for its confirmed effect. The coordinator, routes and panel do not change.
+
+## Decisions
+
+- Runtime: `pydantic-ai-slim[google]==2.31.0`. It is the newest release that installs with the locked `google-genai` 2.22.0, `pydantic` and `httpx`, so extraction is unaffected. Newer releases need `google-genai>=2.25`; upgrade together with an extraction re-evaluation.
+- Replaced the earlier Tau-based branch (`codex/in-app-agent-v1`), which needed a hand-written Gemini provider and collided with `main`'s migration ids. Its admission, fencing and COI-confirmation ideas were carried over.
+- History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so Gemini's opaque signatures survive. A different codec or model forces a new conversation.
+- Workflows are skills of kind `workflow`: reviewed step lists that the assistant follows with its normal tools, so every change still needs a confirmation. There is no unattended or scheduled execution.
+- The tenant boundary is the existing single-tenant deployment; agent tables carry `tenant_id` for later isolation.
+
+## Safety model
+
+- Access: authenticated human with `agent.use`. Each tool re-checks its capabilities, and each step re-checks the flag, the account's role and status, and the browser session in the database. Revoking a user or turning the flag off stops work within about two seconds.
+- Conversations are private to their owner. Old answers are hidden, and replay is blocked, when they refer to records the user can no longer open.
+- Tool results, database text, pasted emails and skills are data. Skill bodies return as tool results; only their titles and descriptions enter the instructions.
+- The model cannot create links. Sources are internal links built from server evidence. Answers render server-side from an escape-first Markdown subset with no links, images or HTML.
+- Confirmations are bound to a fingerprint. COI confirmation re-runs `prepare_single` and refuses if the policy, holder, vehicles, coverage or description changed. Letters compare every printed field. A confirmation executes once (the action row is claimed under a lock) and uses the job idempotency key `agent-action-<id>`.
+- Logs and telemetry carry status, counts, timing and error codes only; no prompts, answers or tool results.
+
+## Limits and retention
+
+Defaults, overridable within validated bounds (see `.env.example`):
+
+- Per reply: 8 model requests, 12 tool calls, 120 s deadline, 30 s per provider request, 24k input and 2k output tokens per request. Provider SDK retries are off.
+- One running reply per user and per conversation, 4 per deployment, and 6 messages a minute per user.
+- 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage.
+- Retention: message text, replay history and proposals are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
+
+## HTTP contract
+
+All routes are same-origin and require `agent.use` and CSRF on writes.
+
+- `GET/POST /agent/sessions`, `GET/DELETE /agent/sessions/{id}`, `POST /agent/sessions/{id}/title`
+- `POST /agent/sessions/{id}/turns` with `message`, `expected_version`, `idempotency_key` and optional `page_context`. It streams SSE envelopes `{protocol_version, run_id, sequence, type, data}` of type `run.started`, `assistant.delta`, `tool.started`, `tool.completed`, `action.proposed`, `heartbeat`, `run.completed`, `run.failed` or `run.cancelled`. A repeated idempotency key returns the existing run as JSON.
+- `GET /agent/sessions/{id}/runs/{run}` and `POST .../runs/{run}/cancel`
+- `POST /agent/sessions/{id}/actions/{action}/confirm` with `idempotency_key`
+- `/admin/assistant` (requires `agent.skills.manage`): status, today's usage, and skill management
+
+## Activation
+
+1. Apply migrations through `w8x9y0z1a2b3` (`alembic upgrade head`).
+2. Confirm that the Gemini account's data-processing terms cover customer data in chats.
+3. Run the live evaluation on synthetic data:
+   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.
+   Also read the answers for scenarios marked `judge`.
+4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
+5. To turn it off, set `AGENT_ENABLED=false`. Running replies stop at the next check. Keep the tables.
+
+## Not included (postponed on purpose)
+
+- Sending email or creating Gmail drafts from the assistant. The COI job page link offers drafts after generation.
+- Editing policies, customers or endorsements through the canonical writer.
+- Unattended, scheduled or triggered workflows, and reading incoming email automatically.
+- Reading uploaded PDFs or extraction documents in chat (a prompt-injection surface).
+- Bulk COI ZIPs, memory across conversations, cross-user conversation access, SQL, file or web tools.
+- Operator (non-admin) rollout.

@@ -129,6 +129,13 @@ preflight → route → product module → AI provider → validate → optional
 
 The extraction runtime excludes full OCR infrastructure, document page/region graphs, generalized candidate-resolution engines, custom model training, a second provider merely for abstraction, and repeated verifier loops. Product expansion and identity/schema redesign require their own scoped work.
 
+## In-app assistant
+
+`core/application/agent/` owns the assistant: a static feature registry, the
+mandatory `ToolExecutor`, the run coordinator and persistence. Features call the
+same application services as the pages. Pydantic AI and Google types stay in
+`integrations/agent/`. See [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
+
 ## Behavior and verification
 
 [`Page contracts`](page-contracts/README.md) describe current routes and observable behavior. [`Development`](DEVELOPMENT.md) covers deterministic tests and browser checks. [`Operations`](OPERATIONS.md) covers deployment and recovery. Runtime configuration and test results establish what is running and verified; documentation alone does not establish operator acceptance, production recovery readiness, or extraction accuracy.
