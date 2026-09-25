@@ -5,16 +5,16 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import fields
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from core.collection_compare import normalize_nullish_value
 from core.coverage_normalization import coerce_limit_int
 from core.premium_metadata import parse_premium_parts
-from utils.naic_utils import resolve_naic_number
 from utils.policy_number_utils import normalize_policy_number_for_matching
 from utils.vehicle_utils import normalize_vin
 
@@ -25,6 +25,7 @@ _FALSE_TEXTS = frozenset({"false", "0", "no"})
 
 class CanonicalPolicyError(ValueError):
     """Invalid canonical policy contract input."""
+
 
 def _reject_constant(name: str) -> None:
     raise CanonicalPolicyError(f"non-JSON-safe constant in canonical JSON: {name}")
@@ -73,18 +74,12 @@ def _canonical_value(value: Any) -> Any:
         encoded: dict[str, Any] = {}
         for key, item in value.items():
             if not isinstance(key, str):
-                raise CanonicalPolicyError(
-                    "canonical mapping keys must be strings"
-                )
+                raise CanonicalPolicyError("canonical mapping keys must be strings")
             normalized_key = key.strip()
             if not normalized_key:
-                raise CanonicalPolicyError(
-                    "canonical mapping keys must be non-empty strings"
-                )
+                raise CanonicalPolicyError("canonical mapping keys must be non-empty strings")
             if normalized_key in encoded:
-                raise CanonicalPolicyError(
-                    "canonical mapping keys collide after normalization"
-                )
+                raise CanonicalPolicyError("canonical mapping keys collide after normalization")
             encoded[normalized_key] = _canonical_value(item)
         return encoded
     if isinstance(value, (list, tuple)):
@@ -299,14 +294,10 @@ def _freeze_extension_value(value: Any, *, name: str) -> Any:
         frozen: dict[str, Any] = {}
         for key, item in value.items():
             if not isinstance(key, str):
-                raise CanonicalPolicyError(
-                    f"{name} nested mapping keys must be strings"
-                )
+                raise CanonicalPolicyError(f"{name} nested mapping keys must be strings")
             normalized_key = key.strip()
             if not normalized_key:
-                raise CanonicalPolicyError(
-                    f"{name} nested mapping keys must be non-empty strings"
-                )
+                raise CanonicalPolicyError(f"{name} nested mapping keys must be non-empty strings")
             if normalized_key in frozen:
                 raise CanonicalPolicyError(
                     f"{name} has colliding nested mapping keys after normalization"
@@ -333,10 +324,6 @@ def _normalize_product_extensions(value: Any) -> Mapping[str, Any]:
             )
         normalized_key = key.strip()
         if normalized_key in normalized:
-            raise CanonicalPolicyError(
-                "product extension keys collide after normalization"
-            )
-        normalized[normalized_key] = _freeze_extension_value(
-            item, name="product_extensions"
-        )
+            raise CanonicalPolicyError("product extension keys collide after normalization")
+        normalized[normalized_key] = _freeze_extension_value(item, name="product_extensions")
     return MappingProxyType(normalized)

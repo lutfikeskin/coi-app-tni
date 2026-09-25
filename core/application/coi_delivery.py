@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from core.application.audit_telemetry_support import record_audit, record_telemetry_with_log
 from core.audit import AuditActor
-from core.coi_draft_operations import COIDraftOperationResult, validate_recipients
 from core.gmail_service import GmailDraftError
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 
@@ -73,7 +72,9 @@ class COIDeliveryService:
     def record_telemetry(self, event_name: str, **event_data: Any) -> None:
         TelemetryService(self.session).record_event(event_name, **event_data)
 
-    def record_telemetry_with_log(self, event_name: str, *, log_level: str = "info", **event_data: Any) -> None:
+    def record_telemetry_with_log(
+        self, event_name: str, *, log_level: str = "info", **event_data: Any
+    ) -> None:
         record_telemetry_with_log(
             self.session,
             event_name,
