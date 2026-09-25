@@ -18,7 +18,7 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
-| Bitrix CRM (live) | `crm_deal_get`, `crm_deal_search`, `crm_deal_timeline`, `crm_deal_contacts`, `crm_comment_prepare` | Read, prepare (timeline comment) |
+| Bitrix CRM | `crm_deal_get`, `crm_deal_search`, `crm_deal_timeline`, `crm_deal_contacts` (live), `crm_premium_status` (last sync), `crm_comment_prepare` | Read, prepare (timeline comment) |
 
 "Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create PDF, Create report, Save skill). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
 

@@ -263,3 +263,19 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     assert len(posted) == 1
     assert posted[0]["fields"]["ENTITY_ID"] == 102250
     assert "— Added from TNI Ops by user" in posted[0]["fields"]["COMMENT"]
+
+
+def test_premium_status_lists_mismatches_from_the_last_sync(world):
+    engine, ids, _, _, fake = world
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, ids["auto"])
+        policy.premium_amount, policy.bitrix_premium_amount = "18430.00", "19000.00"
+        policy.bitrix_premium, policy.premium_match_status = "$19,000.00", "auto_match"
+        uow.commit()
+    before = len(fake.calls)
+    outcome = execute(world, "crm_premium_status", {})
+    data = outcome.envelope["data"]
+    assert data["premium_mismatches"]["total"] == 1
+    assert data["premium_mismatches"]["items"][0]["crm_premium"] == "$19,000.00"
+    assert data["match_status_counts"] == {"auto_match": 1}
+    assert len(fake.calls) == before  # no live CRM call
