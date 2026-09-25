@@ -87,6 +87,8 @@ class AppRuntime:
         )
         self.agent_settings = AgentSettings.from_env()
         self.agent_runtime_factory = None
+        # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
+        self.gmail_oauth_config = None
         self._agent_registry = None
         self._agent_actions = None
 

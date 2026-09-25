@@ -14,7 +14,7 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Policies | `policy_search`, `policy_get`, `policy_history` | Read |
 | Customers | `customer_search`, `customer_get` | Read |
 | Book of business | `business_overview`, `policies_expiring`, `policy_list` | Read |
-| Certificates | `coi_holder_search`, `coi_holder_add`, `coi_prepare` | Read, prepare (new holder), prepare (COI) |
+| Certificates | `coi_holder_search`, `coi_holder_add`, `coi_prepare`, `coi_email_draft_prepare` | Read, prepare (new holder, COI, Gmail draft) |
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
@@ -109,7 +109,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 
 ## Not included (postponed on purpose)
 
-- Sending email or creating Gmail drafts from the assistant. The COI job page link offers drafts after generation.
+- Sending email. The assistant can only create a Gmail draft, after confirmation, with recipients taken from the holder library and the policy contact (the model cannot choose them).
 - Editing policies, customers or endorsements through the canonical writer.
 - Unattended, scheduled or triggered workflows, and reading incoming email automatically.
 - Reading uploaded PDFs or extraction documents in chat (a prompt-injection surface).

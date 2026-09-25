@@ -28,8 +28,47 @@ from core.coi_draft_operations import (
     RecipientValidationResult,
     validate_recipients,
 )
-from core.gmail_credentials import forget_access_token
+from core.gmail_credentials import (
+    GmailAuthorizationRequired,
+    GmailCredentialError,
+    forget_access_token,
+)
 from core.gmail_service import GmailDraftError
+
+
+def resolve_gmail_credentials(
+    runtime,
+    session,
+    user_id: int | None,
+    *,
+    oauth_config,
+    encryption_key: str | None,
+) -> tuple[dict | None, str, str]:
+    """Return (credentials_info, account_email, error); credentials_info is None on error.
+
+    Shared by the Create COI page and the assistant so both use the signed-in
+    user's own Gmail connection and nothing else.
+    """
+    if oauth_config is None:
+        return None, "", "Gmail is not configured for this deployment."
+    if user_id is None:
+        return None, "", "Sign in with Google to connect Gmail."
+    user = runtime.auth_workflow(session).current_user(user_id)
+    if user is None or not user.google_subject:
+        return None, "", "Sign in with Google to connect Gmail."
+    credentials_service = runtime.gmail_credentials(
+        session, oauth_config=oauth_config, encryption_key=encryption_key
+    )
+    try:
+        credentials_info = credentials_service.get_credentials(
+            user_id, expected_email=str(user.email), expected_subject=str(user.google_subject)
+        )
+        status = credentials_service.get_status(
+            user_id, expected_email=str(user.email), expected_subject=str(user.google_subject)
+        )
+    except (GmailAuthorizationRequired, GmailCredentialError) as exc:
+        return None, "", str(exc)
+    return credentials_info, status.authorized_email or str(user.email), ""
 
 
 @dataclass(frozen=True)

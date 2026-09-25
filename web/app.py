@@ -112,6 +112,7 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
 async def lifespan(app: FastAPI):
     settings: WebSettings = app.state.web_settings
     app.state.runtime = _build_runtime(settings)
+    app.state.runtime.gmail_oauth_config = settings.gmail_oauth_config
     install_engine_query_timing(app.state.runtime.engine)
     app.state.rate_limiter = (
         app.state.rate_limiter_override

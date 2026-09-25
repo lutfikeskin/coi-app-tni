@@ -282,3 +282,62 @@ def test_card_shows_the_full_printed_description(world):
     description = next(f for f in card["fields"] if f["label"] == "Description")
     assert description["value"] == long_text.strip()
     assert description["long"] is True
+
+
+def test_gmail_draft_uses_record_recipients_and_needs_confirmation(world, monkeypatch):
+    import json as _json
+
+    from core.application import coi_gmail_drafts
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+
+    service, session, _, proposed = _prepare(world)
+    generated = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
+    )
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+    assert job_uuid in generated["text"]
+
+    async def draft(messages, info):
+        if any(p.part_kind == "tool-return" for m in messages[-1:] for p in m.parts):
+            yield "Draft ready to confirm."
+            return
+        yield {
+            0: DeltaToolCall(
+                name="coi_email_draft_prepare", json_args=_json.dumps({"job_uuid": job_uuid})
+            )
+        }
+
+    drafter = world.service(draft)
+    view = asyncio.run(drafter.load_session(session["id"]))
+    events = asyncio.run(
+        _turn(drafter, session["id"], "Draft the email", "d" * 20, view["version"])
+    )
+    card = next(e for e in events if e["type"] == "action.proposed")["action"]
+    fields = {f["label"]: f["value"] for f in card["summary"]["fields"]}
+    assert fields["To"].startswith("Empty")  # holder has no library email
+    calls = []
+    monkeypatch.setattr(
+        coi_gmail_drafts,
+        "resolve_gmail_credentials",
+        lambda *a, **k: ({"token": "x"}, "admin@example.com", ""),
+    )
+
+    class Result:
+        status, operation_uuid = "succeeded", "op-1"
+
+    def fake_create(self, job, **kwargs):
+        calls.append((job, kwargs))
+        return Result()
+
+    monkeypatch.setattr(CoiGmailDraftService, "create_or_resume_single", fake_create)
+    assert calls == []
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert result["action_status"] == "executed"
+    assert calls[0][0] == job_uuid
+    assert calls[0][1]["recipient_text"] == "" and calls[0][1]["allow_blank_recipient"] is True
+
+
+def test_gmail_draft_tool_has_no_recipient_argument():
+    from core.application.agent.features.coi import EmailDraftInput
+
+    assert set(EmailDraftInput.model_fields) == {"job_uuid"}
