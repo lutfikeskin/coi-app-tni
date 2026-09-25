@@ -57,8 +57,9 @@ def reconcile_durable_jobs(self) -> dict[str, int]:
 def cleanup_expired_artifacts(self) -> dict[str, int]:
     """Expire overdue artifacts and delete store bytes idempotently.
 
-    Also clears Gmail draft PDFs past ``COI_DRAFT_PDF_RETENTION_DAYS`` and
-    deletes draft operation rows past ``COI_DRAFT_OPERATION_RETENTION_DAYS``.
+    Also clears Gmail draft PDFs past ``COI_DRAFT_PDF_RETENTION_DAYS``, deletes
+    draft operation rows past ``COI_DRAFT_OPERATION_RETENTION_DAYS``, and applies
+    assistant retention (``AGENT_CONTENT_DAYS`` / ``AGENT_METADATA_DAYS``).
     """
 
     from core.platform.runtime import AppRuntime
@@ -83,7 +84,29 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             # Artifact cleanup above already committed; report and retry next interval.
             logger.exception("jobs.cleanup_artifacts COI draft purge failed")
             payload["coi_draft_purge_errors"] = 1
+        payload.update(_purge_assistant_data(runtime))
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:
         runtime.engine.dispose()
+
+
+def _purge_assistant_data(runtime) -> dict[str, int]:
+    """Assistant retention runs even when the feature is off: stored chats still expire."""
+
+    from core.application.agent.store import purge_agent_data
+
+    try:
+        with runtime.unit_of_work() as uow:
+            counts = purge_agent_data(uow.session, runtime.agent_settings)
+            uow.commit()
+    except Exception:
+        logger.exception("jobs.cleanup_artifacts assistant retention failed")
+        return {"agent_purge_errors": 1}
+    return {
+        "agent_runs_interrupted": counts["runs_interrupted"],
+        "agent_actions_expired": counts["actions_expired"],
+        "agent_messages_erased": counts["messages_erased"],
+        "agent_runs_deleted": counts["runs_deleted"],
+        "agent_purge_errors": 0,
+    }

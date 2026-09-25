@@ -357,3 +357,70 @@ def test_cleanup_task_clears_expired_gmail_draft_pdfs(tmp_path, monkeypatch):
         }
     assert rows[expired_uuid] is None
     assert rows[current_uuid] == b"%PDF-1.4 test"
+
+
+def test_cleanup_task_applies_assistant_retention(tmp_path, monkeypatch):
+    from core.agent_models import AgentMessage, AgentRun, AgentSession
+    from core.database import AppUser
+    from core.platform.runtime import AppRuntime
+
+    engine = init_db(str(tmp_path / "maintain-agent.db"))
+    old = datetime.utcnow() - timedelta(days=400)
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="admin@example.com", role="admin", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        chat = AgentSession(
+            tenant_id=1,
+            user_id=user.id,
+            version=2,
+            status="active",
+            model="m",
+            codec="c",
+            created_at=old,
+            updated_at=old,
+        )
+        uow.session.add(chat)
+        uow.session.flush()
+        run = AgentRun(
+            tenant_id=1,
+            user_id=user.id,
+            session_id=chat.id,
+            turn_number=1,
+            kind="message",
+            idempotency_key="k",
+            status="completed",
+            fence=1,
+            lease_expires_at=old,
+            cancel_requested=False,
+            reserved_tokens=0,
+            charged_tokens=0,
+            model_requests=1,
+            tool_calls=0,
+            created_at=old,
+        )
+        uow.session.add(run)
+        uow.session.flush()
+        uow.session.add(
+            AgentMessage(
+                tenant_id=1,
+                session_id=chat.id,
+                run_id=run.id,
+                sequence=1,
+                role="user",
+                content="policy 123",
+            )
+        )
+        uow.commit()
+
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["agent_purge_errors"] == 0
+    assert payload["agent_runs_deleted"] == 1
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AgentMessage).count() == 0
+        assert uow.session.query(AgentSession).count() == 0
