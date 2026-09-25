@@ -109,3 +109,15 @@ def test_app_keeps_previews_in_memory_without_redis():
     store = _build_bitrix_preview_store(_settings(""))
 
     assert not isinstance(store._backend, Redis)
+
+
+def test_protected_flag_survives_the_shared_store():
+    from dataclasses import replace
+
+    backend = _SharedBackend()
+    protected = replace(_match(), premium_protected=True)
+    BitrixPreviewStore(backend=backend).put(11, [protected])
+
+    loaded = BitrixPreviewStore(backend=backend).get(11)
+
+    assert loaded.matches[0].premium_protected is True

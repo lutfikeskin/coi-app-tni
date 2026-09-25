@@ -543,3 +543,90 @@ def test_export_without_preview_is_gone(monkeypatch, tmp_path):
         response = client.get("/admin/bitrix-premiums/export.csv")
 
     assert response.status_code == 410
+
+
+def test_import_bar_counts_protected_premiums_and_ignores_table_filters(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-protected.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    protected = BitrixPremiumMatch(
+        status="auto_match",
+        reason="Exact normalized policy number match.",
+        bitrix=BitrixPremiumRecord(
+            deal_id="104",
+            policy_number="POL-4",
+            premium="$4,000.00",
+            premium_amount="4000.00",
+            premium_currency="USD",
+            has_premium=True,
+        ),
+        policy_id=4,
+        local_policy_number="POL-4",
+        local_premium="$3,500.00",
+        premium_changed=True,
+        premium_protected=True,
+        links_policy=True,
+    )
+    matches = [*_sample_matches(), protected]
+    import_mock = MagicMock()
+    import_mock.fetch_preview.return_value = matches
+    import_mock.apply_auto_matches.return_value = BitrixPremiumApplyResult(
+        updated_count=1,
+        unchanged_count=0,
+        skipped_count=2,
+        skipped_protected_count=1,
+        protected_mismatch_count=1,
+        metadata_updated_count=1,
+        failed_count=0,
+        messages=[],
+    )
+    client_mock = MagicMock()
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime, "bitrix_premium_import", lambda session, actor=None: import_mock
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        preview = client.post(
+            "/admin/bitrix-premiums/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "max_records": "200",
+                "stage_mode": "sold",
+                "premium_mode": "with_premium",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        stored = client.app.state.bitrix_preview_store.get(session.id)
+        applied = client.post(
+            "/admin/bitrix-premiums/apply",
+            data={
+                "_csrf": session.csrf_token,
+                "preview_token": stored.preview_token,
+                "confirm": "1",
+                # Filters on the table must not narrow what Import applies.
+                "status": "no_match",
+                "changed_only": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert preview.status_code == 200
+    assert "Update 1 premium and link 1 deal" in preview.text
+    assert (
+        "Applies to every exact match among the 4 fetched records, not only the rows shown."
+        in preview.text
+    )
+    assert "Needs-review and unmatched records are left alone." in preview.text
+    assert (
+        "1 premium was entered here or from extraction and will not be overwritten." in preview.text
+    )
+    assert "Yes (protected)" in preview.text
+    assert applied.status_code == 200
+    sent = import_mock.apply_auto_matches.call_args.args[0]
+    assert {match.bitrix.deal_id for match in sent} == {"101", "104"}
+    assert "1 protected premiums kept (1 differ from Bitrix)." in applied.text

@@ -18,9 +18,8 @@ from core.audit import AuditActor
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.bitrix_scheduler import run_bitrix_sync_once
 from integrations.bitrix.preview_support import (
+    apply_candidates,
     filter_matches,
-    importable_matches,
-    link_only_matches,
     match_rows,
 )
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response, wants_partial_page
@@ -439,7 +438,7 @@ def bitrix_apply_preview(
         )
         return _render_page(request, context, page, status_code=422)
 
-    importable = importable_matches(stored.matches) + link_only_matches(stored.matches)
+    importable = apply_candidates(stored.matches)
     try:
         with runtime.unit_of_work() as uow:
             result = runtime.bitrix_premium_import(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from core.application.canonical_policy_writer import CHANGE_KIND_PREMIUM_SYNC
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
+from core.application.canonical_policy_writer import CHANGE_KIND_PREMIUM_SYNC
 from core.database import (
     AuditEvent,
     ExternalPremiumSnapshot,
@@ -23,13 +23,12 @@ from integrations.bitrix.client import (
     PREMIUM_PRICE_FIELD,
     parse_bitrix_money,
 )
-from tests.baseline_fixtures import seed_policy_master_term_and_baseline
-
 from integrations.bitrix.premium_import import (
     BitrixPremiumImportService,
     BitrixPremiumMatch,
     BitrixPremiumRecord,
 )
+from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 
 def test_parse_bitrix_money_formats_usd_display():
@@ -99,9 +98,7 @@ def test_bitrix_premium_preview_matches_by_normalized_policy_number(mock_db_sess
 
 
 def test_bitrix_premium_preview_marks_premium_changed_using_canonical_compare(mock_db_session):
-    mock_db_session.add(
-        Policy(policy_number="AB-123", insured_name="Test", premium="$250.00")
-    )
+    mock_db_session.add(Policy(policy_number="AB-123", insured_name="Test", premium="$250.00"))
     mock_db_session.commit()
     service = BitrixPremiumImportService(mock_db_session)
 
@@ -172,13 +169,19 @@ def test_apply_auto_matches_updates_only_premium_and_records_audit(mock_db_sessi
     assert snapshot.applied_to_policy is True
     assert snapshot.external_deal_id == "900"
     assert policy.carrier_name == "Old Carrier"
-    event = mock_db_session.query(AuditEvent).filter_by(
-        action="integration.bitrix_premium_updated"
-    ).one()
+    event = (
+        mock_db_session.query(AuditEvent)
+        .filter_by(action="integration.bitrix_premium_updated")
+        .one()
+    )
     assert event.object_id == str(policy.id)
     assert "premium" in event.metadata_json["changed_fields"]
     # M15: Bitrix premium updates now create a PolicyRevision, not PolicyHistory.
-    revision = mock_db_session.query(PolicyRevision).order_by(PolicyRevision.revision_number.desc()).first()
+    revision = (
+        mock_db_session.query(PolicyRevision)
+        .order_by(PolicyRevision.revision_number.desc())
+        .first()
+    )
     assert revision is not None
     assert revision.change_kind == CHANGE_KIND_PREMIUM_SYNC
     assert revision.source_system == "bitrix_premium_import"
@@ -404,6 +407,79 @@ def test_apply_auto_matches_rolls_back_entire_batch_on_commit_failure(mock_db_se
     assert policy_one.premium == "$100.00"
     assert policy_two.premium == "$200.00"
     assert mock_db_session.query(ExternalPremiumSnapshot).count() == 0
-    assert mock_db_session.query(AuditEvent).filter_by(
-        action="integration.bitrix_premium_updated"
-    ).count() == 0
+    assert (
+        mock_db_session.query(AuditEvent)
+        .filter_by(action="integration.bitrix_premium_updated")
+        .count()
+        == 0
+    )
+
+
+def _record(deal_id: str, number: str, premium: str) -> BitrixPremiumRecord:
+    return BitrixPremiumRecord(
+        deal_id=deal_id,
+        policy_number=number,
+        premium=premium,
+        premium_amount=premium.strip("$").replace(",", "").split(".")[0],
+        premium_currency="USD",
+    )
+
+
+def test_preview_flags_changed_premiums_that_import_will_keep(mock_db_session):
+    from integrations.bitrix.preview_support import (
+        apply_candidates,
+        importable_matches,
+        link_only_matches,
+        protected_matches,
+    )
+
+    policies = [
+        Policy(
+            policy_number="EXT-2",
+            insured_name="A",
+            premium="$500.00",
+            premium_source=PREMIUM_SOURCE_EXTRACTION,
+        ),
+        Policy(
+            policy_number="MAN-2",
+            insured_name="B",
+            premium="$300.00",
+            premium_source=PREMIUM_SOURCE_MANUAL,
+        ),
+        Policy(
+            policy_number="BTX-2",
+            insured_name="C",
+            premium="$100.00",
+            premium_source=PREMIUM_SOURCE_BITRIX,
+        ),
+        Policy(policy_number="NEW-2", insured_name="D", premium=None),
+        Policy(
+            policy_number="SAME-2",
+            insured_name="E",
+            premium="$700.00",
+            premium_source=PREMIUM_SOURCE_MANUAL,
+        ),
+    ]
+    mock_db_session.add_all(policies)
+    mock_db_session.commit()
+    matches = BitrixPremiumImportService(mock_db_session).preview(
+        [
+            _record("1", "EXT-2", "$999.00"),
+            _record("2", "MAN-2", "$999.00"),
+            _record("3", "BTX-2", "$999.00"),
+            _record("4", "NEW-2", "$999.00"),
+            _record("5", "SAME-2", "$700.00"),
+        ]
+    )
+    by_number = {match.local_policy_number: match for match in matches}
+
+    assert by_number["EXT-2"].premium_protected is True
+    assert by_number["MAN-2"].premium_protected is True
+    assert by_number["BTX-2"].premium_protected is False
+    assert by_number["NEW-2"].premium_protected is False
+    assert by_number["SAME-2"].premium_protected is False
+    assert {m.local_policy_number for m in importable_matches(matches)} == {"BTX-2", "NEW-2"}
+    assert {m.local_policy_number for m in protected_matches(matches)} == {"EXT-2", "MAN-2"}
+    assert {m.local_policy_number for m in link_only_matches(matches)} == {"SAME-2"}
+    # Import still sends protected matches so their deal link and people are recorded.
+    assert len(apply_candidates(matches)) == 5
