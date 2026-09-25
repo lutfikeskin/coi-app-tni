@@ -14,13 +14,13 @@ from core.application.policy_revisions import PolicyRevisionService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
+from core.application.usage_service import UsageService
 from core.audit import AuditService
 from core.coi_draft_operations import COIDraftOperationService
 from core.database import Base, Policy, create_engine
 from core.extraction_service import ExtractionService
 from core.gmail_credentials import GmailCredentialService
 from core.platform import AppRuntime, RuntimeSettings
-from core.services import UsageService
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixPremiumImportService
 

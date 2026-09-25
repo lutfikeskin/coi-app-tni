@@ -15,7 +15,7 @@ Edit policy scalar and collection data, inspect historical changes, and delete a
 
 ## Current behavior
 
-- Policy detail is read at `GET /database/policies/{policy_id}`. Separate GET/POST editors exist for details, vehicles, drivers, coverages, interests, and delete confirmation.
+- Policy detail is read at `GET /database/policies/{policy_id}`, which renders the editors for details, vehicles, drivers, coverages, and interests inline. Each section saves through its own POST route; delete confirmation has its own GET/POST pair.
 - Editors submit CSRF and the current policy version. Successful changes return refreshed canonical detail/history; invalid values or version conflicts return the editor with submitted values.
 - `GET /database/policies/{policy_id}/history` renders history timeline/change detail. An unchanged save does not create a new historical revision.
 - `GET/POST /database/policies/{policy_id}/delete` shows and processes explicit confirmation. The backend reports whether an extraction-only customer profile is removed or a linked profile is retained.

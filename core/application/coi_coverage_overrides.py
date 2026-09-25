@@ -1,4 +1,4 @@
-"""Shared COI coverage override helpers (web + Streamlit).
+"""Shared COI coverage override helpers for Create COI.
 
 GL preset expansion, Lienholder cargo disable, and reefer gating live here —
 never in web routes or presenters.
@@ -25,8 +25,7 @@ from modules.coi.constants import (
     GL_PRESET_AGGREGATE,
 )
 
-
-# Full Streamlit-parity options including Custom (Wave 4 Increment 6).
+# Full option set, including Custom.
 WEB_GL_LIMITS_OPTIONS = GL_LIMITS_OPTIONS
 
 
@@ -43,7 +42,7 @@ def has_meaningful_limit(value: Any) -> bool:
 
 
 def coverage_include_default(policy_flag: Any, limit_value: Any) -> bool:
-    """Match Streamlit checkbox default: policy flag or meaningful limit."""
+    """Default checkbox state: policy flag or a meaningful limit."""
     if policy_flag is True:
         return True
     if policy_flag is False:
@@ -76,7 +75,7 @@ def default_gl_limits_choice(policy) -> str:
 
 
 def default_gl_custom_values(payload: dict[str, Any] | None = None) -> dict[str, str]:
-    """Streamlit-parity defaults for the six Custom GL ACORD fields."""
+    """Defaults for the six Custom GL ACORD fields."""
     data = payload or {}
     values: dict[str, str] = {}
     for _key, payload_key, _label, fallback in GL_CUSTOM_FIELD_SPECS:
@@ -115,7 +114,7 @@ def resolve_gl_limits_preset(choice: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class CoiCoverageFormInput:
-    """Operator coverage choices from Create COI (web or Streamlit)."""
+    """Operator coverage choices from Create COI."""
 
     has_general_liability: bool = False
     gl_limits_preset: str = GL_LIMITS_DEFAULT

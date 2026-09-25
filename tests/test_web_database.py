@@ -1753,7 +1753,7 @@ def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
     )
 
 
-def test_policy_edit_fragment_contains_canonical_values_version_and_csrf(monkeypatch, tmp_path):
+def test_policy_detail_editor_contains_canonical_values_version_and_csrf(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-edit.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -1764,7 +1764,7 @@ def test_policy_edit_fragment_contains_canonical_values_version_and_csrf(monkeyp
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         response = client.get(
-            f"/database/policies/{policy_id}/edit",
+            f"/database/policies/{policy_id}",
             headers={"HX-Request": "true"},
         )
 
@@ -1774,7 +1774,6 @@ def test_policy_edit_fragment_contains_canonical_values_version_and_csrf(monkeyp
     assert f'name="_csrf" value="{session.csrf_token}"' in response.text
     assert 'name="insured_name" value="Fleet 2 LLC"' in response.text
     assert 'class="review-field-input"' in response.text
-    assert "<html" not in response.text
 
 
 @pytest.mark.parametrize("premium, amount", [("$2,500.00", "2500"), ("0", "0"), ("", None)])
@@ -1942,7 +1941,7 @@ def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_coll
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}/vehicles/edit",
+            f"/database/policies/{policy_id}",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2061,7 +2060,7 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}/drivers/edit",
+            f"/database/policies/{policy_id}",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2195,7 +2194,7 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}/coverages/edit",
+            f"/database/policies/{policy_id}",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2331,9 +2330,7 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         detail = client.get(f"/database/policies/{policy_id}")
-        editor = client.get(
-            f"/database/policies/{policy_id}/interests/edit", headers={"HX-Request": "true"}
-        )
+        editor = client.get(f"/database/policies/{policy_id}", headers={"HX-Request": "true"})
         response = client.post(
             f"/database/policies/{policy_id}/interests",
             data=form,

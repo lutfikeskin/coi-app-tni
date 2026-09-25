@@ -275,7 +275,7 @@ def parse_vehicle_year(value) -> int | None:
 
 
 def sanitize_vehicle_editor_rows(rows: list) -> list:
-    """Normalize vehicle numeric fields before Streamlit/pyarrow data editors."""
+    """Normalize vehicle numeric fields before they reach the vehicle editors."""
     out = []
     for row in rows:
         if not isinstance(row, dict):

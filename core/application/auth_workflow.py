@@ -18,7 +18,6 @@ from core.gmail_service import (
     consume_oauth_state,
     create_oauth_state,
     exchange_code_for_credentials,
-    invalidate_gmail_service_cache,
     verify_google_identity,
 )
 
@@ -229,7 +228,3 @@ class AuthWorkflowService:
             credentials_info=credentials_info,
             identity=identity,
         )
-
-    @staticmethod
-    def invalidate_gmail_cache(session_state) -> None:
-        invalidate_gmail_service_cache(session_state)

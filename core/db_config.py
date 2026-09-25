@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from urllib.parse import quote_plus
 
 from core.platform.production import application_environment, require_postgres_url
 
@@ -24,19 +23,6 @@ def resolve_database_url(db_name: str = "insurance_data.db") -> str:
 
 def is_postgres_url(url: str) -> bool:
     return url.startswith(("postgresql", "postgres+"))
-
-
-def build_postgres_url(
-    *,
-    user: str,
-    password: str,
-    host: str,
-    port: str | int,
-    database: str,
-) -> str:
-    safe_user = quote_plus(user)
-    safe_password = quote_plus(password)
-    return f"postgresql+psycopg2://{safe_user}:{safe_password}@{host}:{port}/{database}"
 
 
 def engine_kwargs(url: str) -> dict:

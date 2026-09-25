@@ -10,8 +10,8 @@ from core.application.coi_workflow import (
     has_meaningful_limit,
     safe_coi_pdf_filename,
 )
+from core.coi_payload import COIService
 from core.display_format import format_limit_for_pdf
-from core.services import COIService
 from modules.coi import COIGenerator
 from modules.coi.generator import (
     _build_other_policy_limit_plan,
@@ -84,7 +84,9 @@ def _base_holder(**overrides):
 
 
 def _pdf_text(pdf_bytes: bytes) -> str:
-    return "\n".join(page.extract_text() or "" for page in pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages)
+    return "\n".join(
+        page.extract_text() or "" for page in pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages
+    )
 
 
 def _gl_widget_values(pdf_bytes: bytes) -> dict[str, object]:
@@ -328,6 +330,7 @@ def test_cargo_reefer_fitz_failure_restores_cargo_limit_field(monkeypatch):
     holder_desc = _holder_description_text(pdf)
     assert "Reefer Breakdown" in holder_desc
 
+
 def _holder_description_text(pdf_bytes: bytes) -> str:
     import fitz
 
@@ -343,6 +346,7 @@ def _holder_description_text(pdf_bytes: bytes) -> str:
     finally:
         doc.close()
     return ""
+
 
 def test_cargo_without_reefer_keeps_single_limit_layout():
     gen = COIGenerator(template_path="data/COI Example.pdf")
@@ -486,14 +490,28 @@ def test_gl_limits_use_standard_defaults_without_policy_override():
 def test_bulk_generation_logic_uses_safe_filenames():
     gen = COIGenerator(template_path="data/COI Example.pdf")
     selected_companies = {
-        "Comp A": {"name": "Comp A", "address": "Addr A", "city": "City A", "state": "SA", "zip": "11111"},
-        "Comp B": {"name": "Comp B", "address": "Addr B", "city": "City B", "state": "SB", "zip": "22222"},
+        "Comp A": {
+            "name": "Comp A",
+            "address": "Addr A",
+            "city": "City A",
+            "state": "SA",
+            "zip": "11111",
+        },
+        "Comp B": {
+            "name": "Comp B",
+            "address": "Addr B",
+            "city": "City B",
+            "state": "SB",
+            "zip": "22222",
+        },
     }
 
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w") as zf:
         for comp_data in selected_companies.values():
-            pdf = gen.generate_coi(_base_policy(), {**comp_data, "description": "Standard Description"})
+            pdf = gen.generate_coi(
+                _base_policy(), {**comp_data, "description": "Standard Description"}
+            )
             assert pdf
             zf.writestr(
                 safe_coi_pdf_filename("Test Insured", comp_data.get("name", "")),

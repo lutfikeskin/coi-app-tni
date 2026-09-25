@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -c requirements.lock -r requirements.txt
+      - run: pip install -c requirements.lock -r requirements-dev.txt
       - run: pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
 
   chromium-e2e:
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -c requirements.lock -r requirements.txt
+      - run: pip install -c requirements.lock -r requirements-dev.txt
       - run: alembic upgrade head
       - name: Run PostgreSQL lifecycle and writer suites
         run: >-

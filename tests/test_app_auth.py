@@ -1,13 +1,12 @@
 from core.app_auth import (
-    AuthConfig,
     ROLE_ADMIN,
     STATUS_APPROVED,
     STATUS_DENIED,
     STATUS_PENDING,
+    AuthConfig,
     approve_user,
     deny_user,
     get_or_create_login_user,
-    is_admin_user,
     parse_csv_config,
 )
 from core.database import AppUser
@@ -35,7 +34,6 @@ def test_admin_email_is_auto_approved_and_admin(mock_db_session):
     assert user.email == "owner@example.com"
     assert user.status == STATUS_APPROVED
     assert user.role == ROLE_ADMIN
-    assert is_admin_user(user)
 
 
 def test_allowed_domain_is_auto_approved(mock_db_session):

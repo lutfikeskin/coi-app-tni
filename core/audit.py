@@ -7,7 +7,6 @@ import json
 import os
 import re
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -81,25 +80,6 @@ class AuditFilterOptions:
     outcomes: list[str]
     users: list[str]
     object_types: list[str]
-
-
-def current_audit_actor(session_state: Mapping[str, Any]) -> AuditActor | None:
-    def state_get(key: str, default: Any = None) -> Any:
-        getter = getattr(session_state, "get", None)
-        if callable(getter):
-            return getter(key, default)
-        return getattr(session_state, key, default)
-
-    user = state_get("current_app_user") or {}
-    email = str(state_get("current_app_user_email") or user.get("email") or "").strip().lower()
-    if not email or email == "password-user":
-        return None
-    user_id = user.get("id")
-    try:
-        user_id = int(user_id) if user_id is not None else None
-    except (TypeError, ValueError):
-        user_id = None
-    return AuditActor(user_id=user_id, email=email, role=str(user.get("role") or "user"))
 
 
 def sanitize_audit_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] | None:

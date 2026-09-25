@@ -16,7 +16,6 @@ from core.gmail_service import (
     build_authorization_url,
     build_gmail_draft_compose_url,
     build_gmail_service,
-    clear_gmail_draft_session_state,
     consume_oauth_state,
     create_draft_body,
     create_gmail_draft,
@@ -284,30 +283,6 @@ def test_build_gmail_draft_compose_url_rejects_empty_message_id():
 def test_build_gmail_draft_compose_url_rejects_empty_account_email():
     with pytest.raises(GmailDraftError, match="account email is missing"):
         build_gmail_draft_compose_url("abc123", "")
-
-
-def test_clear_gmail_draft_session_state_removes_pending_and_legacy_urls():
-    state = {
-        "pending_gmail_draft_url": "https://mail.google.test/pending",
-        "gmail_draft_url_single_current_1": "https://mail.google.test/old",
-        "gmail_draft_delivery_single_current_1": {"request_id": "request-1"},
-        "gmail_draft_request_handled_single_current_1": "request-1",
-        "gmail_draft_error_single_current_1": "failed",
-        "gmail_api_service_cache": {"service": object()},
-        "gmail_credentials": {"token": "keep-auth-cleanup-separate"},
-        "unrelated": "keep",
-    }
-
-    clear_gmail_draft_session_state(state)
-
-    assert "pending_gmail_draft_url" not in state
-    assert "gmail_draft_url_single_current_1" not in state
-    assert "gmail_draft_delivery_single_current_1" not in state
-    assert "gmail_draft_request_handled_single_current_1" not in state
-    assert "gmail_draft_error_single_current_1" not in state
-    assert "gmail_api_service_cache" not in state
-    assert state["gmail_credentials"]["token"] == "keep-auth-cleanup-separate"
-    assert state["unrelated"] == "keep"
 
 
 def test_extract_draft_message_id_reads_message_id():

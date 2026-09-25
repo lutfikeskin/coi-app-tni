@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from core.database import AppEvent, ApiUsage, get_session, init_db
-from core.services import UsageService
-from core.telemetry import TelemetryService, log_timing, persist_event, private_hash, redact_payload
 from core.application.telemetry_queries import build_window, coi_stats, extraction_stats
+from core.application.usage_service import UsageService
+from core.database import ApiUsage, AppEvent, get_session, init_db
+from core.telemetry import TelemetryService, persist_event, private_hash, redact_payload
 
 
 def test_redact_payload_masks_sensitive_fields(monkeypatch):
@@ -193,12 +193,6 @@ def test_extraction_stats_counts_persisted_events(tmp_path):
     assert stats["failed"] == 1
     assert stats["total"] >= 2
     session.close()
-
-
-def test_log_timing_yields_elapsed_callable():
-    with log_timing("unit_test_timing") as elapsed_ms:
-        assert callable(elapsed_ms)
-        assert elapsed_ms() >= 0
 
 
 def test_usage_service_records_failed_usage(tmp_path):

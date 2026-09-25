@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 from urllib.parse import urlsplit
 
 from core.gmail_service import GmailOAuthConfig
@@ -104,12 +104,8 @@ class WebSettings:
     def extraction_jobs_enabled(self) -> bool:
         return self.extraction_jobs_inline_enabled or self.extraction_jobs_celery_enabled
 
-    @property
-    def durable_jobs_dispatch_enabled(self) -> bool:
-        return self.report_jobs_enabled or self.extraction_jobs_enabled
-
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> "WebSettings":
+    def from_env(cls, env: Mapping[str, str] | None = None) -> WebSettings:
         source = env if env is not None else os.environ
         environment = application_environment(source)
         public_origin = (source.get("WEB_PUBLIC_ORIGIN") or "http://127.0.0.1:8080").rstrip("/")
@@ -198,16 +194,14 @@ class WebSettings:
             s3_region=(source.get("WEB_S3_REGION") or "us-east-1").strip() or "us-east-1",
             s3_prefix=(source.get("WEB_S3_PREFIX") or "artifacts").strip() or "artifacts",
             local_password=local_password,
-            local_admin_email=(
-                source.get("WEB_LOCAL_ADMIN_EMAIL") or "local-admin@localhost"
-            ).strip().lower(),
+            local_admin_email=(source.get("WEB_LOCAL_ADMIN_EMAIL") or "local-admin@localhost")
+            .strip()
+            .lower(),
             google_client_id=(source.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip(),
             google_client_secret=(source.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip(),
             google_redirect_uri=(source.get("GOOGLE_OAUTH_REDIRECT_URI") or "").strip(),
             gmail_redirect_uri=(source.get("GMAIL_OAUTH_REDIRECT_URI") or "").strip(),
-            gmail_token_encryption_key=(
-                source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
-            ).strip(),
+            gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
             gemini_api_key=gemini_api_key,
             asset_version=asset_version,
         )

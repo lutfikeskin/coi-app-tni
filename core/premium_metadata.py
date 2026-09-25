@@ -60,20 +60,5 @@ def should_apply_bitrix_premium(policy) -> bool:
     return str(getattr(policy, "premium_source", "") or "") == PREMIUM_SOURCE_BITRIX
 
 
-def infer_backfill_premium_source(policy) -> str | None:
-    """Infer premium_source for legacy rows during backfill."""
-    premium = str(getattr(policy, "premium", "") or "").strip()
-    if not premium:
-        return None
-    if getattr(policy, "premium_source", None):
-        return None
-    field_confidences = getattr(policy, "field_confidences", None) or {}
-    if isinstance(field_confidences, dict) and "premium" in field_confidences:
-        return PREMIUM_SOURCE_EXTRACTION
-    if getattr(policy, "premium_audit_flag", None):
-        return PREMIUM_SOURCE_EXTRACTION
-    return PREMIUM_SOURCE_LEGACY
-
-
 def utcnow() -> datetime:
     return datetime.utcnow()
