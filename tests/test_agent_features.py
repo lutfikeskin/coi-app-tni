@@ -1,0 +1,174 @@
+"""Business reads, confirmed reports and skills (fake model, synthetic data)."""
+
+import asyncio
+import json
+
+import pytest
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+from core.agent_models import AgentSkill
+from core.application.agent.executor import ToolExecutor
+from core.application.agent.registry import build_default_registry
+from core.application.agent.skills import SkillService, builtin_skills, skill_catalog_text
+from core.application.agent.store import TurnCommand
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.authorization import UserRole
+from core.application.errors import ForbiddenError
+from core.database import AuditEvent, Job, get_session
+from core.platform.runtime import AppRuntime
+from core.platform.unit_of_work import UnitOfWork
+from integrations.agent.pydantic_runtime import PydanticAIRuntime
+from tests.agent_support import add_user, context_for, make_engine, seed_policies
+
+ALL = set(build_default_registry().manifest()["tools"])
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake-model")
+    engine = make_engine(tmp_path)
+    ids = seed_policies(engine)
+    user_id = add_user(engine)
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    return engine, ids, context_for(user_id), runtime
+
+
+def execute(world, name, args):
+    engine, _, context, runtime = world
+    executor = ToolExecutor(build_default_registry(), lambda: UnitOfWork(engine), runtime)
+    return executor.execute(name, args, context=context, allowed=ALL)
+
+
+def one_tool_stream(name, args, final="Done."):
+    async def stream(messages, info):
+        if any(p.part_kind == "tool-return" for m in messages for p in m.parts):
+            yield final
+            return
+        yield {0: DeltaToolCall(name=name, json_args=json.dumps(args))}
+
+    return stream
+
+
+def run_and_confirm(world, name, args):
+    _, _, context, runtime = world
+    runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(stream_function=one_tool_stream(name, args))
+    )
+    service = runtime.agent_service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+    command = TurnCommand(message="go", expected_version=1, idempotency_key="k" * 20)
+
+    async def turn():
+        admission = await service.admit(session["id"], command)
+        return [event async for event in service.stream(admission, command)]
+
+    events = asyncio.run(turn())
+    proposed = [event for event in events if event["type"] == "action.proposed"]
+    assert proposed, events
+    return asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
+    ), proposed[0]["action"]
+
+
+def test_business_overview_matches_dashboard_queries(world):
+    outcome = execute(world, "business_overview", {})
+    data = outcome.envelope["data"]
+    assert data["policies"]["total"] == 3
+    assert data["policies"]["expiring_within_30_days"] == 1
+    assert data["top_carriers"][0] == {"carrier": "Progressive", "policies": 2}
+    assert data["premium_total_estimate"] == 18430.0
+    assert outcome.envelope["limitations"]
+
+
+def test_policies_expiring_uses_the_shared_window(world):
+    _, ids, _, _ = world
+    data = execute(world, "policies_expiring", {"days": 30}).envelope["data"]
+    assert data["total"] == 1
+    assert data["policies"][0]["policy_id"] == ids["auto"]
+    assert data["policies"][0]["days_until_expiration"] == 20
+    assert execute(world, "policies_expiring", {"days": 400}).status == "invalid_arguments"
+
+
+def test_policy_list_filters_by_status(world):
+    data = execute(world, "policy_list", {"status": "expired"}).envelope["data"]
+    assert data["total"] == 1 and data["policies"][0]["policy_number"] == "DF-0001"
+
+
+def test_report_is_queued_only_after_confirmation(world):
+    engine = world[0]
+    result, action = run_and_confirm(
+        world, "report_prepare", {"kind": "expiring_policies", "days": 60}
+    )
+    assert action["summary"]["confirm_label"] == "Create report"
+    assert result["action_status"] == "executed"
+    session = get_session(engine)
+    try:
+        job = session.query(Job).one()
+        assert job.request_json == {"days": 60, "report_format": "xlsx"}
+        assert job.idempotency_key == f"agent-action-{action['id']}"
+    finally:
+        session.close()
+
+
+def test_builtin_skills_load_and_appear_in_the_catalog(world):
+    engine, _, context, _ = world
+    assert {"coi-request-email", "insurance-glossary"} <= set(builtin_skills())
+    outcome = execute(world, "skill_load", {"key": "coi-request-email"})
+    assert "holder library" in outcome.envelope["data"]["instructions"]
+    assert execute(world, "skill_load", {"key": "does-not-exist"}).status == "not_found"
+    with UnitOfWork(engine) as uow:
+        catalog = skill_catalog_text(uow.session, context)
+    assert "- coi-request-email (workflow):" in catalog
+    assert "holder library" not in catalog  # bodies stay out of the instructions
+
+
+def test_assistant_drafted_skill_is_saved_after_confirmation(world):
+    engine = world[0]
+    args = {
+        "title": "Weekly renewal sweep",
+        "description": "Use every Monday to review policies expiring in 45 days.",
+        "kind": "workflow",
+        "instructions": "1. Call policies_expiring with days 45.\n2. Flag missing agents.",
+    }
+    result, _ = run_and_confirm(world, "skill_propose", args)
+    assert result["action_status"] == "executed"
+    session = get_session(engine)
+    try:
+        skill = session.query(AgentSkill).one()
+        assert skill.key == "weekly-renewal-sweep" and skill.status == "active"
+        assert session.query(AuditEvent).filter_by(action="agent.skill_created").count() == 1
+    finally:
+        session.close()
+    loaded = execute(world, "skill_load", {"key": "weekly-renewal-sweep"})
+    assert "policies_expiring" in loaded.envelope["data"]["instructions"]
+
+
+def test_skill_management_requires_the_capability(world):
+    engine = world[0]
+    with UnitOfWork(engine) as uow:
+        operator = SkillService(uow.session, context_for(99, UserRole.OPERATOR))
+        with pytest.raises(ForbiddenError):
+            operator.create(
+                key="abc-def",
+                kind="guide",
+                title="Title",
+                description="A long enough description.",
+                body="x" * 30,
+            )
+
+
+def test_disabled_skills_are_not_loadable(world):
+    engine, _, context, _ = world
+    with UnitOfWork(engine) as uow:
+        service = SkillService(uow.session, context)
+        created = service.create(
+            key="old-steps",
+            kind="guide",
+            title="Old steps",
+            description="Retired guidance for testing.",
+            body="y" * 40,
+        )
+        service.set_status(created.id, "disabled")
+        uow.commit()
+    assert execute(world, "skill_load", {"key": "old-steps"}).status == "not_found"

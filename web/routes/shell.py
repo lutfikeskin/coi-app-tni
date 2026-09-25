@@ -67,6 +67,7 @@ NAV_ITEMS = (
         "document",
     ),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
+    NavItem("Assistant", "/admin/assistant", Capability.AGENT_SKILLS_MANAGE, "admin", "activity"),
 )
 
 
@@ -82,6 +83,7 @@ PAGE_TITLES = {
     "/admin/evaluation-corpus": "Evaluation Corpus",
     "/admin/audit-log": "Audit Log",
     "/admin/settings": "Settings",
+    "/admin/assistant": "Assistant",
 }
 
 

@@ -19,7 +19,7 @@ from tests.agent_support import context_for
 pytestmark = pytest.mark.postgres
 
 PREVIOUS_HEAD = "u6v7w8x9y0z1"
-AGENT_HEAD = "v7w8x9y0z1a2"
+AGENT_HEAD = "w8x9y0z1a2b3"
 SETTINGS = AgentSettings(enabled=True, model="fake-model")
 
 
@@ -44,6 +44,7 @@ def test_previous_head_upgrades_downgrades_and_upgrades_again(
             "agent_tool_calls",
             "agent_actions",
             "agent_budgets",
+            "agent_skills",
         } <= tables
         with engine.connect() as connection:
             assert connection.execute(text("SELECT tenant_id FROM agent_budgets")).scalar() == 1

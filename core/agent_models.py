@@ -244,3 +244,38 @@ class AgentBudget(Base):
     day = Column(Date, nullable=False)
     charged_tokens = Column(Integer, nullable=False, default=0)
     version = Column(Integer, nullable=False, default=1)
+
+
+class AgentSkill(Base):
+    """Agency-authored guidance or workflow text the assistant loads by key.
+
+    A skill is data: it cannot add tools, grant capabilities or skip confirmations.
+    """
+
+    __tablename__ = "agent_skills"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "key", name="uq_agent_skills_key"),
+        CheckConstraint("kind IN ('guide', 'workflow')", name="ck_agent_skills_kind"),
+        CheckConstraint("status IN ('active', 'disabled')", name="ck_agent_skills_status"),
+        CheckConstraint("version > 0", name="ck_agent_skills_version"),
+        Index("ix_agent_skills_tenant_status", "tenant_id", "status"),
+    )
+
+    id = Column(String(36), primary_key=True, default=new_id)
+    tenant_id = Column(Integer, nullable=False)
+    key = Column(String(64), nullable=False)
+    kind = Column(String(16), nullable=False, default="guide")
+    title = Column(String(120), nullable=False)
+    description = Column(String(300), nullable=False)
+    body = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False, default="active")
+    version = Column(Integer, nullable=False, default=1)
+    content_sha256 = Column(String(64), nullable=False)
+    created_by_user_id = Column(
+        Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by_user_id = Column(
+        Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)

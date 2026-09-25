@@ -204,3 +204,31 @@ def test_one_admin_cannot_read_another_admins_conversation(app_env):
         assert response.status_code == 404
     finally:
         client.__exit__(None, None, None)
+
+
+def test_assistant_admin_page_manages_skills(app_env):
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    operator = _user(engine, "operator")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", operator.raw_token)
+        assert client.get("/admin/assistant").status_code == 403
+        client.cookies.set("coi_session", admin.raw_token)
+        page = client.get("/admin/assistant")
+        assert page.status_code == 200
+        assert "coi-request-email" in page.text and "Tokens charged" in page.text
+        form = {
+            "_csrf": admin.csrf_token,
+            "title": "Cargo certificate check",
+            "description": "Use when a holder asks for cargo limits on a certificate.",
+            "kind": "workflow",
+            "body": "1. Find the cargo policy.\n2. Read coverages.\n3. Prepare the COI.",
+        }
+        created = client.post("/admin/assistant/skills", data=form, follow_redirects=False)
+        assert created.status_code == 303
+        assert "cargo-certificate-check" in client.get("/admin/assistant").text
+        bad = client.post("/admin/assistant/skills", data={**form, "body": "short"})
+        assert bad.status_code == 422 and "Check the skill fields." in bad.text
+    finally:
+        client.__exit__(None, None, None)

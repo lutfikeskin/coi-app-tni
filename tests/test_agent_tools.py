@@ -217,3 +217,13 @@ def test_default_registry_manifest_is_stable():
     manifest = build_default_registry().manifest()
     assert set(manifest["tools"]) >= READ_TOOLS
     assert len(manifest["instructions_sha256"]) == 64
+
+
+def test_whole_number_floats_are_accepted_but_strings_are_not(world):
+    _, ids, context, _, executor = world
+    assert run(executor, context, "policy_get", {"policy_id": float(ids["auto"])}).status == "ok"
+    assert run(executor, context, "policy_get", {"policy_id": 1.5}).status == "invalid_arguments"
+    assert (
+        run(executor, context, "policy_get", {"policy_id": str(ids["auto"])}).status
+        == "invalid_arguments"
+    )

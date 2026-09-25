@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from core.application.authorization import Capability
 
@@ -25,10 +25,29 @@ proposal that a person must confirm. ``write`` is a small audited change the
 person asked for directly (for example adding a certificate holder)."""
 
 
+def _whole_numbers(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, list):
+        return [_whole_numbers(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _whole_numbers(item) for key, item in value.items()}
+    return value
+
+
 class ToolInput(BaseModel):
-    """Base for every model-callable tool input: strict, no unknown fields."""
+    """Base for every model-callable tool input: strict, no unknown fields.
+
+    Some providers send whole numbers as floats (``7.0``); those become ints
+    before strict validation. Strings are never coerced to numbers.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_numbers(cls, data: Any) -> Any:
+        return _whole_numbers(data)
 
 
 @dataclass(frozen=True)

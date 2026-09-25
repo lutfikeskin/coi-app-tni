@@ -2368,3 +2368,19 @@
   padding-top: 16px;
   border-top: 1px solid var(--border-soft);
 }
+
+/* Assistant administration */
+.assistant-table-wrap { overflow-x: auto; margin: 12px 0 20px; }
+.assistant-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.assistant-table th,
+.assistant-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; }
+.assistant-table th { color: var(--ink-muted); font-weight: 600; font-size: 12px; }
+.assistant-table summary { cursor: pointer; font-weight: 600; color: var(--ink-strong); }
+.assistant-skill-body { max-height: 260px; overflow: auto; padding: 8px; border-radius: var(--radius-md); background: var(--surface-sunken); white-space: pre-wrap; font-size: 12px; }
+.assistant-inline-form { display: inline-block; margin: 0 4px 4px 0; }
+.assistant-skill-form { display: grid; gap: 10px; max-width: 720px; }
+.assistant-skill-form h3 { margin: 0; font-size: 14px; }
+.assistant-skill-form label { display: grid; gap: 4px; color: var(--ink-secondary); font-size: 12.5px; }
+.assistant-skill-form input,
+.assistant-skill-form select,
+.assistant-skill-form textarea { padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font: inherit; color: var(--ink); }

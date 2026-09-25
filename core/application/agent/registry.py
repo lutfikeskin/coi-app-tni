@@ -91,6 +91,15 @@ class FeatureRegistry:
 
 
 def build_default_registry() -> FeatureRegistry:
-    from core.application.agent.features import coi, customer, policy
+    from core.application.agent.features import business, coi, customer, policy, reports, skills
 
-    return FeatureRegistry([policy.FEATURE, customer.FEATURE, coi.FEATURE])
+    return FeatureRegistry(
+        [
+            policy.FEATURE,
+            customer.FEATURE,
+            business.FEATURE,
+            coi.FEATURE,
+            reports.FEATURE,
+            skills.FEATURE,
+        ]
+    )

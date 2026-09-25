@@ -1,0 +1,95 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+<div class="settings-page assistant-admin">
+  {{ ui.page_header("assistant-heading", "Administration", "Assistant", "Status, today's usage and the skills the assistant can follow.") }}
+
+  <nav class="settings-section-nav" aria-label="Assistant sections">
+    <a href="#status">Status</a>
+    <a href="#usage">Usage</a>
+    <a href="#skills">Skills</a>
+  </nav>
+
+  {% if notice %}
+  <div class="form-notice notice-{{ 'error' if notice.kind == 'error' else 'success' }}" role="alert">
+    {% for message in notice.messages %}<p>{{ message }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
+  <section class="surface-card settings-section" id="status" aria-labelledby="assistant-status-heading">
+    <div class="settings-section-heading">
+      <div><span class="settings-kicker">Configuration</span><h2 id="assistant-status-heading">Status</h2></div>
+      <span class="status-badge status-{{ 'success' if assistant.enabled else 'warning' }}">{{ 'On' if assistant.enabled else 'Off' }}</span>
+    </div>
+    <p>The assistant is turned on with <code>AGENT_ENABLED</code> and <code>AGENT_MODEL</code> in the deployment environment. Only admins can use it during the beta.</p>
+    <dl class="settings-detail-list">
+      <div><dt>Model</dt><dd>{{ assistant.model }}</dd></div>
+      <div><dt>Gemini credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (GEMINI_API_KEY)' }}</dd></div>
+      <div><dt>Per reply</dt><dd>{{ assistant.limits.max_requests }} model requests, {{ assistant.limits.max_tool_calls }} tool calls, {{ assistant.limits.deadline_seconds }} s</dd></div>
+      <div><dt>Retention</dt><dd>Messages {{ assistant.limits.content_days }} days, metadata {{ assistant.limits.metadata_days }} days</dd></div>
+      <div><dt>Tools</dt><dd>{{ assistant.tools | join(', ') }}</dd></div>
+    </dl>
+  </section>
+
+  <section class="surface-card settings-section" id="usage" aria-labelledby="assistant-usage-heading">
+    <div class="settings-section-heading">
+      <div><span class="settings-kicker">Today</span><h2 id="assistant-usage-heading">Usage</h2></div>
+    </div>
+    <dl class="settings-detail-list">
+      <div><dt>Replies</dt><dd>{{ usage.runs }}{% if usage.by_status %} ({% for name, count in usage.by_status.items() %}{{ count }} {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}</dd></div>
+      <div><dt>Tokens charged</dt><dd>{{ '{:,}'.format(usage.tokens) }} of {{ '{:,}'.format(usage.daily_tokens) }} daily limit</dd></div>
+    </dl>
+  </section>
+
+  <section class="surface-card settings-section" id="skills" aria-labelledby="assistant-skills-heading">
+    <div class="settings-section-heading">
+      <div><span class="settings-kicker">Guidance</span><h2 id="assistant-skills-heading">Skills</h2></div>
+    </div>
+    <p>Skills are written procedures the assistant loads when a request matches. They cannot grant permissions or skip confirmations. You can also ask the assistant to draft one and press <b>Save skill</b>.</p>
+    <div class="assistant-table-wrap">
+      <table class="assistant-table">
+        <thead><tr><th>Name</th><th>Key</th><th>Type</th><th>Source</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>
+          {% for skill in skills %}
+          <tr>
+            <td><details><summary>{{ skill.title }}</summary><p>{{ skill.description }}</p><pre class="assistant-skill-body">{{ skill.body }}</pre></details></td>
+            <td><code>{{ skill.key }}</code></td>
+            <td>{{ skill.kind }}</td>
+            <td>{{ skill.source }}{% if skill.source == 'agency' %} · v{{ skill.version }}{% endif %}</td>
+            <td>{{ skill.status }}</td>
+            <td>
+              {% if skill.source == 'agency' %}
+              <form method="post" action="/admin/assistant/skills/{{ skill.id }}/status" hx-boost="false" class="assistant-inline-form">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="status" value="{{ 'disabled' if skill.status == 'active' else 'active' }}">
+                <button class="secondary-button" type="submit">{{ 'Disable' if skill.status == 'active' else 'Enable' }}</button>
+              </form>
+              <form method="post" action="/admin/assistant/skills/{{ skill.id }}/delete" hx-boost="false" class="assistant-inline-form">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <button class="secondary-button" type="submit">Delete</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <form method="post" action="/admin/assistant/skills" hx-boost="false" class="assistant-skill-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <h3>Add a skill</h3>
+      <label>Name <input name="title" required maxlength="120" value="{{ form.title or '' }}"></label>
+      <label>Use when <input name="description" required maxlength="300" value="{{ form.description or '' }}" placeholder="One sentence the assistant uses to pick this skill"></label>
+      <label>Type
+        <select name="kind">
+          <option value="workflow" {% if form.kind != 'guide' %}selected{% endif %}>Workflow (numbered steps)</option>
+          <option value="guide" {% if form.kind == 'guide' %}selected{% endif %}>Guide (reference text)</option>
+        </select>
+      </label>
+      <label>Steps or guidance <textarea name="body" rows="8" required maxlength="6000">{{ form.body or '' }}</textarea></label>
+      <div><button class="primary-button" type="submit">Add skill</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}
