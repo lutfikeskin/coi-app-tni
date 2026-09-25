@@ -14,7 +14,9 @@ Historical presentation baseline:
 feat/htmx-jinja-migration
 ```
 
-`main` is FastAPI / Jinja / HTMX, deployed on Railway. Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. Do not develop on `legacy/streamlit`.
+`main` is FastAPI / Jinja / HTMX, deployed on Railway. Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. `legacy/streamlit` is retired and unused; do not develop on it.
+
+Railway is the current production host. The company plans to move to self-hosting on its own private servers, so keep deployment and configuration host-neutral.
 
 Reusable subagents should remain role-specific and implementation-agnostic. They are expected to read this file, the active ExecPlan, the current task, and the repository before acting.
 
@@ -65,7 +67,9 @@ Copy `.env.example` to `.env` and set `GEMINI_API_KEY` and `APP_PASSWORD`
 - Upload PDFs through Process Policies (10-page cap). Use Force refresh on
   re-upload to bypass the local extraction cache.
 - `WEB_REPORT_JOBS_INLINE=true` runs report jobs in-process; also dev-only.
-- With no `DATABASE_URL` the app uses local SQLite (`SQLITE_DB_PATH`).
+- With no `DATABASE_URL` the app uses local SQLite (`SQLITE_DB_PATH`). SQLite is
+  only for temporary local development and feature testing; it is never a
+  production or data-migration source.
 
 ### Full local stack (PostgreSQL + Redis + MinIO)
 
