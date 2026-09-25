@@ -112,8 +112,6 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
             Capability.ADMIN_SECRETS,
             Capability.ADMIN_USAGE,
             Capability.ADMIN_RETENTION,
-            Capability.ADMIN_BACKUP,
-            Capability.ADMIN_RESTORE,
         }
     )
     usage_status = "Usage unavailable"

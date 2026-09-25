@@ -15,7 +15,6 @@ from starlette.responses import Response
 from core.application.bitrix_preview_store import BitrixPreviewStore
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
-from core.application.prepared_backup_store import PreparedBackupStore
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.config import RuntimeSettings
 from core.platform.production import validate_production_environment
@@ -138,6 +137,16 @@ class _StaticAssetRevalidateMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def _build_bitrix_preview_store(settings: WebSettings) -> BitrixPreviewStore:
+    # Web runs several processes; Redis lets a preview fetched in one be applied
+    # from another. Production startup already requires REDIS_URL.
+    if settings.redis_url:
+        from redis import Redis
+
+        return BitrixPreviewStore(backend=Redis.from_url(settings.redis_url, decode_responses=True))
+    return BitrixPreviewStore()
+
+
 def create_app(
     settings: WebSettings | None = None,
     *,
@@ -152,9 +161,8 @@ def create_app(
     )
     app.state.web_settings = web_settings
     app.state.rate_limiter_override = rate_limiter
-    app.state.bitrix_preview_store = BitrixPreviewStore()
+    app.state.bitrix_preview_store = _build_bitrix_preview_store(web_settings)
     app.state.shell_status_cache = ShellStatusCache()
-    app.state.prepared_backup_store = PreparedBackupStore()
     install_security_middleware(app, web_settings)
     install_error_handlers(app)
     app.add_middleware(_StaticAssetRevalidateMiddleware)

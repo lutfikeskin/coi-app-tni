@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
@@ -558,3 +560,90 @@ def test_google_callback_gmail_store_failure_does_not_block_login(monkeypatch, t
     with UnitOfWork(engine) as uow:
         event = uow.session.query(AuditEvent).filter_by(action="gmail.connect").one()
         assert event.outcome == "failure"
+
+
+def test_google_reauth_login_requests_sign_in_age(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "auth-google-reauth.db"))
+
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        normal = client.get("/auth/login?next=/dashboard", follow_redirects=False)
+        reauth = client.get("/auth/login?next=/admin/settings&reauth=1", follow_redirects=False)
+
+    assert "claims" not in parse_qs(urlparse(normal.headers["location"]).query)
+    claims = parse_qs(urlparse(reauth.headers["location"]).query)["claims"][0]
+    assert json.loads(claims) == {"id_token": {"auth_time": {"essential": True}}}
+
+
+def _signed_in_admin(engine):
+    from core.application.web_sessions import WebSessionService
+
+    with UnitOfWork(engine) as uow:
+        user = AppUser(email="admin@example.com", role="admin", status="approved")
+        uow.session.add(user)
+        uow.session.flush()
+        created = WebSessionService(uow.session).create(int(user.id))
+        uow.commit()
+        return created
+
+
+def _reauth_callback(monkeypatch, tmp_path, name, authenticated_at):
+    db_path = tmp_path / name
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+    engine = init_db(str(db_path))
+    existing = _signed_in_admin(engine)
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="admin@example.com",
+            name="Admin User",
+            subject="google-subject-1",
+            issuer="https://accounts.google.com",
+            authenticated_at=authenticated_at,
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", existing.raw_token)
+        login = client.get("/auth/login?next=/admin/settings&reauth=1", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(
+            f"/auth/callback?code=test-code&state={state}",
+            follow_redirects=False,
+        )
+    return engine, callback
+
+
+def test_reauth_with_stale_google_sign_in_is_refused(monkeypatch, tmp_path):
+    engine, callback = _reauth_callback(
+        monkeypatch,
+        tmp_path,
+        "auth-reauth-stale.db",
+        datetime.utcnow() - timedelta(hours=3),
+    )
+
+    assert callback.status_code == 403
+    assert "Sign out of your Google account" in callback.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(WebSession).count() == 1
+
+
+def test_reauth_with_fresh_google_sign_in_records_its_time(monkeypatch, tmp_path):
+    signed_in_at = datetime.utcnow() - timedelta(minutes=2)
+    engine, callback = _reauth_callback(monkeypatch, tmp_path, "auth-reauth-fresh.db", signed_in_at)
+
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "/admin/settings"
+    with UnitOfWork(engine) as uow:
+        newest = uow.session.query(WebSession).order_by(WebSession.id.desc()).first()
+        assert uow.session.query(WebSession).count() == 2
+        assert abs((newest.recently_authenticated_at - signed_in_at).total_seconds()) < 1
+
+
+def test_google_auth_time_claim_is_parsed_as_naive_utc():
+    from web.security.google_oidc import _auth_time
+
+    assert _auth_time(0) == datetime(1970, 1, 1)
+    assert _auth_time("123") is None
+    assert _auth_time(True) is None
+    assert _auth_time(None) is None

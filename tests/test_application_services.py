@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from sqlalchemy import event
 
-from core.application import backup_service as backup_service_module
 from core.application.admin_service import AdminService
-from core.application.backup_service import BackupService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import (
     COIGeneratedInterest,
@@ -26,7 +23,6 @@ from core.application.policy_service_support import compute_completeness_score
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditActor
-from core.backup_bundle import BackupBundleError
 from core.database import (
     AdditionalInterest,
     ApiUsage,
@@ -45,7 +41,6 @@ from core.database import (
     init_db,
 )
 from core.history_model import PolicyHistory
-from core.platform.runtime import AppRuntime
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 from tests.policy_app import PolicyService
 
@@ -1016,141 +1011,6 @@ def _source_db_bytes(tmp_path, policy_number="OPS-IMPORT") -> bytes:
         session.close()
         engine.dispose()
     return source_path.read_bytes()
-
-
-def test_backup_service_previews_merges_database_bytes_and_cleans_temp(
-    mock_db_session,
-    tmp_path,
-    monkeypatch,
-):
-    created_paths: list[str] = []
-    real_mkstemp = backup_service_module.tempfile.mkstemp
-
-    def fake_mkstemp(*, suffix):
-        fd, path = real_mkstemp(suffix=suffix, dir=tmp_path)
-        created_paths.append(path)
-        return fd, path
-
-    monkeypatch.setattr(backup_service_module.tempfile, "mkstemp", fake_mkstemp)
-    service = BackupService(mock_db_session)
-    data = _source_db_bytes(tmp_path)
-
-    preview = service.preview_database_import(data)
-    result = service.merge_database_import(data)
-
-    assert preview.policy_count == 1
-    assert result.imported_policies == 1
-    assert mock_db_session.query(Policy).filter_by(policy_number="OPS-IMPORT").count() == 1
-    assert created_paths
-    assert all(not Path(path).exists() for path in created_paths)
-    assert mock_db_session.query(AppEvent).filter_by(event_name="admin_database_merge").count() == 1
-    assert (
-        mock_db_session.query(AuditEvent).filter_by(action="admin.database_imported").count() == 1
-    )
-
-
-def test_backup_export_audit_uses_fresh_session_after_close(mock_db_session):
-    """Mirrors settings download on_click: closed modal session must not block audit writes."""
-    actor = AuditActor(user_id=1, email="admin@example.com", role="admin")
-    engine = mock_db_session.get_bind()
-    runtime = AppRuntime(engine=engine)
-
-    stale = BackupService(mock_db_session, actor=actor)
-    stale.record_backup_export(
-        "admin.backup_exported",
-        "success",
-        {"source": "unified_backup"},
-    )
-    mock_db_session.close()
-
-    with runtime.session_scope() as fresh_session:
-        runtime.backup(fresh_session, actor=actor).record_backup_export(
-            "admin.holder_exported",
-            "success",
-            {"source": "holder_library"},
-        )
-
-    verify = get_session(engine)
-    try:
-        actions = {
-            row.action
-            for row in verify.query(AuditEvent).filter(
-                AuditEvent.action.in_(("admin.backup_exported", "admin.holder_exported"))
-            )
-        }
-        assert actions == {"admin.backup_exported", "admin.holder_exported"}
-    finally:
-        verify.close()
-
-
-def test_prepare_unified_backup_file_writes_disk_not_session_bytes(tmp_path):
-    """Prepared backup metadata is path-only; zip bytes live on disk until cleanup."""
-    db_path = tmp_path / "insurance_data.db"
-    engine = init_db(str(db_path))
-    cache_dir = tmp_path / "backups"
-    session = get_session(engine)
-    try:
-        service = BackupService(
-            session,
-            db_path=db_path,
-            prepared_backup_dir=cache_dir,
-        )
-        prepared = service.prepare_unified_backup_file()
-        session_meta = {
-            "path": str(prepared.path),
-            "filename": prepared.filename,
-            "size_bytes": prepared.size_bytes,
-        }
-        assert "zip_bytes" not in session_meta
-        assert all(not isinstance(value, (bytes, bytearray)) for value in session_meta.values())
-        assert prepared.path.is_file()
-        assert prepared.path.parent == cache_dir
-        assert prepared.size_bytes == prepared.path.stat().st_size
-        assert prepared.size_bytes > 0
-
-        read_back = service.read_prepared_backup_bytes(prepared.path)
-        assert len(read_back) == prepared.size_bytes
-
-        service.cleanup_prepared_backup(prepared.path)
-        assert not prepared.path.exists()
-        service.cleanup_prepared_backup(prepared.path)  # idempotent
-    finally:
-        session.close()
-        engine.dispose()
-
-
-def test_prepare_unified_backup_file_enforces_size_ceiling(tmp_path, monkeypatch):
-    db_path = tmp_path / "insurance_data.db"
-    engine = init_db(str(db_path))
-    session = get_session(engine)
-    try:
-        service = BackupService(
-            session,
-            db_path=db_path,
-            prepared_backup_dir=tmp_path / "backups",
-        )
-        monkeypatch.setattr(
-            service,
-            "build_unified_backup",
-            lambda: b"x" * 100,
-        )
-        with pytest.raises(BackupBundleError, match="exceeds"):
-            service.prepare_unified_backup_file(max_bytes=50)
-    finally:
-        session.close()
-        engine.dispose()
-
-
-def test_backup_service_unified_import_failure_records_audit_and_telemetry(mock_db_session):
-    service = BackupService(mock_db_session)
-
-    with pytest.raises(BackupBundleError):
-        service.import_unified_backup(b"not a zip")
-
-    assert mock_db_session.query(AuditEvent).filter_by(action="admin.backup_imported").count() == 1
-    assert (
-        mock_db_session.query(AppEvent).filter_by(event_name="admin_app_backup_merge").count() == 1
-    )
 
 
 def test_telemetry_query_service_builds_dashboard_counts(mock_db_session):

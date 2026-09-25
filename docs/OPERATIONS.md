@@ -224,13 +224,7 @@ checks were intentionally skipped.
 
 ## Backups, restore, and incidents
 
-The administrator settings page can prepare, download, or discard a sanitized
-application backup. It does not currently provide restore/import controls.
-Web backup actions require `ADMIN_BACKUP`, authenticated session ownership,
-CSRF on posts, and an audit record on download. Prepared files are stored under
-`.cache/backups` with a process-local session registry. They expire after
-30 minutes and are removed after download or discard. A token from another
-session or process cannot retrieve the prepared backup.
+The web application does not create or restore backups.
 
 Infrastructure backups, PostgreSQL point-in-time recovery, bucket versioning,
 and restore ownership are managed by the hosting and storage operators. Test a

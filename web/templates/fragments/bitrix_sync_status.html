@@ -4,18 +4,6 @@
       <h2 id="bitrix-sync-heading">Bitrix sync</h2>
       <p class="bx-sync-flags">
         <span class="bx-tip" tabindex="0">
-          <span class="bx-chip {% if bitrix.auto_sync_enabled %}bx-chip-on{% else %}bx-chip-off{% endif %}">
-            {% if bitrix.auto_sync_enabled %}On · every {{ bitrix.interval_hours }}h{% else %}Off{% endif %}
-          </span>
-          <span class="bx-tip-pop" role="tooltip">
-            {% if bitrix.auto_sync_enabled %}
-            Runs on a schedule while the app is up. Writes exact policy matches. Premiums entered here or from extraction stay as they are.
-            {% else %}
-            Scheduled sync is off. Set BITRIX_AUTO_SYNC=1 to turn it on, or use Sync now.
-            {% endif %}
-          </span>
-        </span>
-        <span class="bx-tip" tabindex="0">
           <span class="bx-chip {% if bitrix.webhook_configured %}bx-chip-on{% else %}bx-chip-off{% endif %}">
             {% if bitrix.webhook_configured %}Connected{% else %}Not connected{% endif %}
           </span>

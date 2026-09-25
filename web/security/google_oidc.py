@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 import httpx
@@ -31,6 +33,10 @@ class GoogleIdentity:
     access_token: str | None = None
     refresh_token: str | None = None
     granted_scopes: tuple[str, ...] = ()
+    # Naive UTC time of the actual Google sign-in. Google sends ``auth_time``
+    # only when it is requested and "Session age claims" is enabled for the
+    # OAuth client in Google Auth Platform; otherwise this is None.
+    authenticated_at: datetime | None = None
 
 
 def gmail_scope_granted(scopes: tuple[str, ...]) -> bool:
@@ -44,6 +50,7 @@ def build_google_authorization_url(
     code_challenge: str,
     nonce: str,
     request_gmail: bool = False,
+    request_auth_time: bool = False,
 ) -> str:
     params = {
         "client_id": settings.google_client_id,
@@ -63,7 +70,17 @@ def build_google_authorization_url(
         params["scope"] = f"{_LOGIN_SCOPES} {GMAIL_COMPOSE_SCOPE}"
         params["access_type"] = "offline"
         params["include_granted_scopes"] = "true"
+    if request_auth_time:
+        # Google cannot force a password prompt; the sign-in age lets the app
+        # refuse a re-sign-in that reused an old Google session.
+        params["claims"] = json.dumps({"id_token": {"auth_time": {"essential": True}}})
     return f"{_GOOGLE_AUTHORIZATION_ENDPOINT}?{urlencode(params)}"
+
+
+def _auth_time(value: object) -> datetime | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return datetime.fromtimestamp(value, tz=UTC).replace(tzinfo=None)
 
 
 async def exchange_google_callback(
@@ -119,4 +136,5 @@ async def exchange_google_callback(
         access_token=str(token.get("access_token") or "") or None,
         refresh_token=str(token.get("refresh_token") or "") or None,
         granted_scopes=tuple(str(token.get("scope") or "").split()),
+        authenticated_at=_auth_time(claims.get("auth_time")),
     )

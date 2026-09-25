@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
 
 from core.audit import DEFAULT_AUDIT_RETENTION_DAYS
 from core.telemetry import DEFAULT_EVENT_RETENTION_DAYS
@@ -39,10 +39,6 @@ def _bounded_int(value: str | None, default: int, *, minimum: int, maximum: int)
     return parsed
 
 
-def _truthy(value: str | None) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 @dataclass(frozen=True)
 class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
@@ -50,7 +46,6 @@ class RuntimeSettings:
     gemini_api_key: str = ""
     gmail_token_encryption_key: str = ""
     bitrix_webhook_url: str = ""
-    bitrix_auto_sync: bool = False
     bitrix_sync_interval_hours: int = 6
     admin_emails: tuple[str, ...] = field(default_factory=tuple)
     auto_approved_domains: tuple[str, ...] = field(default_factory=tuple)
@@ -59,15 +54,12 @@ class RuntimeSettings:
     coi_holders_path: Path | None = None
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> "RuntimeSettings":
+    def from_env(cls, env: Mapping[str, str] | None = None) -> RuntimeSettings:
         source = env if env is not None else os.environ
         return cls(
             gemini_api_key=(source.get("GEMINI_API_KEY") or "").strip(),
-            gmail_token_encryption_key=(
-                source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or ""
-            ).strip(),
+            gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
             bitrix_webhook_url=(source.get("BITRIX_WEBHOOK_URL") or "").strip(),
-            bitrix_auto_sync=_truthy(source.get("BITRIX_AUTO_SYNC")),
             bitrix_sync_interval_hours=_bounded_int(
                 source.get("BITRIX_SYNC_INTERVAL_HOURS"),
                 6,

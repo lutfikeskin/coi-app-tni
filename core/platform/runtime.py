@@ -11,47 +11,46 @@ from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
 from core.application.artifact_storage import ArtifactStore
-from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
-from core.platform.production import validate_production_environment
 from core.application.auth_workflow import AuthWorkflowService
-from core.application.backup_service import BackupService
+from core.application.bitrix_sync import BitrixSyncService
 from core.application.coi_composition import CoiCompositionService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_gmail_drafts import CoiGmailDraftService
 from core.application.coi_query import CoiQueryService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.context import RequestContext
-from core.application.extraction_runs import ExtractionRunService
-from core.application.extraction_quality import ExtractionQualityService
-from core.application.identity_service import IdentityService
-from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher, JobDispatcher
-from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
-from core.application.policy_revisions import PolicyRevisionService
-from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
-from core.application.portfolio import PortfolioService
-from core.application.job_maintenance import JobMaintenanceService
-from core.application.job_operations import JobOperationsService
-from core.application.report_jobs import InlineOutboxDrainer, ReportJobExecutor, ReportJobService
 from core.application.extraction_jobs import (
     ExtractionJobExecutor,
     ExtractionJobService,
     RoutedJobExecutor,
 )
+from core.application.extraction_quality import ExtractionQualityService
+from core.application.extraction_runs import ExtractionRunService
+from core.application.identity_service import IdentityService
+from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher, JobDispatcher
+from core.application.job_maintenance import JobMaintenanceService
+from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import MalwareScanner, build_malware_scanner
+from core.application.policy_review import PolicyReviewService
+from core.application.policy_revisions import PolicyRevisionService
+from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
+from core.application.portfolio import PortfolioService
+from core.application.report_jobs import InlineOutboxDrainer, ReportJobExecutor, ReportJobService
 from core.application.telemetry_queries import TelemetryQueryService
+from core.application.usage_service import UsageService
+from core.application.web_auth_attempts import WebAuthAttemptService
+from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor, AuditService
 from core.coi_draft_operations import COIDraftOperationService
 from core.database import get_db_engine, get_session
 from core.extraction_service import ExtractionService
 from core.gmail_credentials import GmailCredentialService
+from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from core.platform.production import validate_production_environment
 from core.platform.unit_of_work import UnitOfWork
-from core.application.bitrix_sync import BitrixSyncService
-from core.application.usage_service import UsageService
-from core.application.web_auth_attempts import WebAuthAttemptService
-from core.application.web_sessions import WebSessionService
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
 
@@ -329,7 +328,9 @@ class AppRuntime:
             composition=self.coi_composition(session, actor=actor),
             draft_operations=self.coi_draft_operations(session),
             delivery=self.coi_delivery(session, actor=actor),
-            actor_user_id=actor_user_id if actor_user_id is not None else (actor.user_id if actor else None),
+            actor_user_id=actor_user_id
+            if actor_user_id is not None
+            else (actor.user_id if actor else None),
         )
 
     def admin(
@@ -344,20 +345,6 @@ class AppRuntime:
             actor=actor,
             context=context,
             settings=self.settings,
-        )
-
-    def backup(
-        self,
-        session,
-        actor: AuditActor | None = None,
-        *,
-        context: RequestContext | None = None,
-    ) -> BackupService:
-        return BackupService(
-            session,
-            actor=actor,
-            context=context,
-            target_engine=self.engine,
         )
 
     def audit(self, session) -> AuditService:
@@ -390,5 +377,9 @@ class AppRuntime:
         *,
         interval_hours: int | None = None,
     ) -> BitrixSyncService:
-        hours = interval_hours if interval_hours is not None else self.settings.bitrix_sync_interval_hours
+        hours = (
+            interval_hours
+            if interval_hours is not None
+            else self.settings.bitrix_sync_interval_hours
+        )
         return BitrixSyncService(session, actor=actor, interval_hours=hours)

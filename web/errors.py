@@ -13,12 +13,13 @@ from core.application.errors import (
     ForbiddenError,
     PayloadTooLargeError,
     ProviderUnavailableError,
+    ReauthenticationRequiredError,
     ResourceNotFoundError,
     UnauthorizedError,
     UnsupportedMediaError,
 )
 from web.dto.errors import ErrorResponse, FieldErrorResponse
-from web.security.unauthorized import unauthorized_response
+from web.security.unauthorized import reauthentication_response, unauthorized_response
 
 
 def _correlation_id(request: Request) -> str:
@@ -52,6 +53,8 @@ def install_error_handlers(app: FastAPI) -> None:
     async def application_error(request: Request, exc: ApplicationError) -> Response:
         if isinstance(exc, UnauthorizedError):
             return unauthorized_response(request, correlation_id=_correlation_id(request))
+        if isinstance(exc, ReauthenticationRequiredError):
+            return reauthentication_response(request, correlation_id=_correlation_id(request))
         return _response(
             request,
             _application_status(exc),

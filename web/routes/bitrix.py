@@ -48,11 +48,7 @@ def _actor(context: RequestContext) -> AuditActor | None:
 
 
 def _preview_store(request: Request) -> BitrixPreviewStore:
-    store = getattr(request.app.state, "bitrix_preview_store", None)
-    if store is None:
-        store = BitrixPreviewStore()
-        request.app.state.bitrix_preview_store = store
-    return store
+    return request.app.state.bitrix_preview_store
 
 
 def _truthy(value: str | bool | None) -> bool:

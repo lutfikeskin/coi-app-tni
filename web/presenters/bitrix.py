@@ -38,8 +38,6 @@ MAX_MAX_RECORDS = 10000
 
 @dataclass(frozen=True)
 class BitrixSyncStatusView:
-    auto_sync_enabled: bool
-    interval_hours: int
     webhook_configured: bool
     sync_running: bool
     status: str
@@ -124,8 +122,6 @@ def present_bitrix_sync_status(
 ) -> BitrixSyncStatusView:
     display = summary.as_display()
     return BitrixSyncStatusView(
-        auto_sync_enabled=bool(settings.bitrix_auto_sync),
-        interval_hours=int(settings.bitrix_sync_interval_hours),
         webhook_configured=bool(resolve_bitrix_webhook_url(settings)),
         sync_running=sync_running,
         status=display["status"],

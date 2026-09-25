@@ -10,7 +10,7 @@ from core.application.dto.operations import ArtifactStatus, JobStatus
 from core.application.job_maintenance import JobMaintenanceService
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
-from core.database import Artifact, AppUser, Job, JobOutbox, init_db
+from core.database import AppUser, Artifact, Job, JobOutbox, init_db
 from core.platform.unit_of_work import UnitOfWork
 from worker.celery_app import celery_app
 from worker.tasks import cleanup_expired_artifacts, reconcile_durable_jobs
@@ -318,3 +318,42 @@ def test_celery_maintenance_tasks_run_eagerly(tmp_path, monkeypatch):
     assert celery_app.conf.beat_schedule["reconcile-durable-jobs"]["schedule"] == 120.0
     assert celery_app.conf.worker_max_tasks_per_child == 100
     assert "cleanup-expired-artifacts" in celery_app.conf.beat_schedule
+
+
+def test_cleanup_task_clears_expired_gmail_draft_pdfs(tmp_path, monkeypatch):
+    from core.coi_draft_operations import COIDraftOperationService
+    from core.database import COIEmailOperation
+    from core.platform.runtime import AppRuntime
+
+    engine = init_db(str(tmp_path / "maintain-drafts.db"))
+    with UnitOfWork(engine) as uow:
+        service = COIDraftOperationService(uow.session)
+        values = {
+            "sender_email": "agent@example.com",
+            "recipient_text": "holder@example.com",
+            "subject": "COI",
+            "body_text": "Attached",
+            "attachment_bytes": b"%PDF-1.4 test",
+            "attachment_filename": "coi.pdf",
+        }
+        expired = service.enqueue(holder_name="Expired", **values)
+        current = service.enqueue(holder_name="Current", **values)
+        expired.attachment_expires_at = datetime.utcnow() - timedelta(days=1)
+        expired_uuid, current_uuid = expired.operation_uuid, current.operation_uuid
+        uow.session.commit()
+
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["coi_draft_pdfs_cleared"] == 1
+    assert payload["coi_draft_purge_errors"] == 0
+    with UnitOfWork(engine) as uow:
+        rows = {
+            row.operation_uuid: row.attachment_pdf
+            for row in uow.session.query(COIEmailOperation).all()
+        }
+    assert rows[expired_uuid] is None
+    assert rows[current_uuid] == b"%PDF-1.4 test"
