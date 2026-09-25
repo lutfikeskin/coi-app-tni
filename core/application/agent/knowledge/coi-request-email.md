@@ -16,8 +16,11 @@ Use when the person pastes an email asking for a certificate of insurance.
    ZIP, propose the holder with coi_holder_add and stop until the person presses Add
    holder. Never guess an address, and point out if the email's company name or address
    differs from an existing holder.
-4. Prepare the COI with the requested type (Additional Insured when they ask to be added).
-5. Summarize: policy, holder, type, and anything the email asked for that the certificate
+4. Check before preparing: read policy_get coverages and compare them with the coverage
+   lines the email names; compare the email's company name and address with the library
+   holder; check that the policy is active. List every mismatch.
+5. Prepare the COI with the requested type (Additional Insured when they ask to be added).
+6. Summarize: policy, holder, type, and anything the email asked for that the certificate
    does not cover (for example a coverage line that is not on this policy).
-6. Remind the person to press Generate COI, then open the job page to download it or
-   create a Gmail draft to the requester.
+7. Remind the person to press Generate COI. After it is generated, offer a Gmail draft
+   with coi_email_draft_prepare.

@@ -321,3 +321,16 @@
 }
 .agent-feedback-button:hover,
 .agent-feedback-button[aria-pressed="true"] { opacity: 1; border-color: var(--border); }
+
+.agent-hints { display: flex; flex-wrap: wrap; gap: 4px; }
+.agent-hint {
+  padding: 2px 8px;
+  border: 1px solid var(--warning);
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.agent-hint:hover { background: var(--surface); }

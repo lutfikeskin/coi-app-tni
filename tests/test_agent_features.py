@@ -217,3 +217,23 @@ def test_letter_is_refused_when_the_policy_changed(world):
     result = asyncio.run(service.confirm_action(session["id"], action["id"], "z" * 20))
     assert result["action_status"] == "failed"
     assert "changed" in result["text"]
+
+
+def test_page_hints_flag_what_needs_attention(world):
+    from datetime import date
+
+    from core.application.agent.hints import page_hints
+    from core.database import Policy
+
+    engine, ids, _, _ = world
+    with UnitOfWork(engine) as uow:
+        hints = page_hints(uow.session, "policy", ids["auto"])
+        texts = [hint["text"] for hint in hints]
+        assert (
+            texts[0]
+            == f"Expires in {(uow.session.get(Policy, ids['auto']).expiration_date - date.today()).days} days"
+        )
+        assert "Insured address incomplete" in texts
+        assert all(hint["question"].endswith("?") for hint in hints)
+        assert page_hints(uow.session, "customer", ids["rebber"])[0]["text"].startswith("1 policy")
+        assert page_hints(uow.session, "policy", 999_999) == []

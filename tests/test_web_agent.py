@@ -276,3 +276,17 @@ def test_crm_deal_links_redirect_to_the_configured_portal(app_env, monkeypatch):
         assert client.get("/agent/crm/deals/102250", follow_redirects=False).status_code == 403
     finally:
         client.__exit__(None, None, None)
+
+
+def test_page_hints_route_requires_access_and_returns_hints(app_env):
+    engine, ids = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        hints = client.get(f"/agent/hints/policy/{ids['auto']}").json()["hints"]
+        assert hints and "question" in hints[0]
+        assert client.get("/agent/hints/policy/999999").json() == {"hints": []}
+        assert client.get("/agent/hints/vehicle/1").status_code == 422
+    finally:
+        client.__exit__(None, None, None)

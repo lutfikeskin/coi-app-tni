@@ -181,6 +181,16 @@ async def cancel_run(
     )
 
 
+@router.get("/hints/{resource_type}/{resource_id}")
+async def hints(
+    resource_type: Literal["policy", "customer"],
+    resource_id: int,
+    request: Request,
+    context: RequestContext = Depends(agent_context),
+):
+    return _json({"hints": await _service(request, context).page_hints(resource_type, resource_id)})
+
+
 @router.get("/crm/deals/{deal_id}")
 def crm_deal_redirect(
     deal_id: int,

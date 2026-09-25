@@ -165,6 +165,18 @@ class AgentService:
             lambda store: store.set_feedback(session_id, run_id, rating, comment), commit=True
         )
 
+    async def page_hints(self, resource_type: str, resource_id: int) -> list[dict[str, Any]]:
+        from core.application.agent import evidence as evidence_kinds
+        from core.application.agent.hints import page_hints
+
+        def hints(store: AgentStore) -> list[dict[str, Any]]:
+            item = {"kind": resource_type, "id": resource_id}
+            if not evidence_kinds.authorized(store.db, self.context, item):
+                return []
+            return page_hints(store.db, resource_type, resource_id)
+
+        return await self.work(hints)
+
     async def cancel_run(self, session_id: str, run_id: str) -> dict[str, Any]:
         return await self.work(
             lambda store: store.cancel(session_id, run_id), commit=True, require_active=False

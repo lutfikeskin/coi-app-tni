@@ -131,6 +131,40 @@
     return { resource_type: match[1] === 'policies' ? 'policy' : 'customer', resource_id: Number(match[2]) };
   }
 
+  const hintsBox = $('agent-hints');
+  const hintCache = new Map();
+
+  async function refreshHints() {
+    const page = state.useContext ? state.pageContext : null;
+    hintsBox.replaceChildren();
+    hintsBox.hidden = true;
+    if (!page || panel.hidden) return;
+    const key = `${page.resource_type}/${page.resource_id}`;
+    let hints = hintCache.get(key);
+    if (!hints) {
+      try {
+        hints = (await api('GET', `/agent/hints/${key}`)).hints || [];
+      } catch (_) {
+        hints = [];
+      }
+      hintCache.set(key, hints);
+    }
+    // The page may have changed while loading.
+    const now = state.useContext ? state.pageContext : null;
+    if (!now || `${now.resource_type}/${now.resource_id}` !== key) return;
+    for (const hint of hints) {
+      const chip = el('button', 'agent-hint', hint.text);
+      chip.type = 'button';
+      chip.title = hint.question;
+      chip.addEventListener('click', () => {
+        input.value = hint.question;
+        input.focus();
+      });
+      hintsBox.appendChild(chip);
+    }
+    hintsBox.hidden = hints.length === 0;
+  }
+
   function refreshContext() {
     const page = detectPage();
     const changed = JSON.stringify(page) !== JSON.stringify(state.pageContext);
@@ -142,6 +176,7 @@
     for (const button of document.querySelectorAll('.agent-suggestion[data-page]')) {
       button.hidden = !page || button.dataset.page !== page.resource_type;
     }
+    refreshHints();
   }
 
   // ---------- rendering ----------
@@ -608,6 +643,7 @@
   $('agent-context-clear').addEventListener('click', () => {
     state.useContext = false;
     contextChip.hidden = true;
+    refreshHints();
   });
   $('agent-rename-cancel').addEventListener('click', () => { renameForm.hidden = true; });
   renameForm.addEventListener('submit', async (event) => {
@@ -641,8 +677,9 @@
   stopButton.addEventListener('click', stop);
   for (const button of document.querySelectorAll('.agent-suggestion')) {
     button.addEventListener('click', () => {
-      input.value = button.textContent.trim();
+      input.value = button.dataset.prefill ?? button.textContent.trim();
       input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
     });
   }
   panel.addEventListener('keydown', (event) => {

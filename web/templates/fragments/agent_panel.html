@@ -49,11 +49,14 @@
         <button type="button" class="agent-suggestion">Which policies expire in the next 30 days?</button>
         <button type="button" class="agent-suggestion">Give me a quick overview of the book of business</button>
         <button type="button" class="agent-suggestion">Prepare a COI for a policy</button>
+        <button type="button" class="agent-suggestion"
+          data-prefill="Here is a COI request email. Please handle it:&#10;&#10;">Handle a COI request email</button>
       </div>
     </div>
   </div>
 
   <form id="agent-composer" class="agent-composer" hx-boost="false" novalidate>
+    <div id="agent-hints" class="agent-hints" aria-label="Worth a look" hidden></div>
     <div id="agent-context" class="agent-context" hidden>
       <span class="agent-context-label">Context</span>
       <span id="agent-context-text"></span>
