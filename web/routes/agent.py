@@ -68,6 +68,11 @@ class EmptyInput(_Strict):
     pass
 
 
+class FeedbackInput(_Strict):
+    rating: Literal["up", "down"]
+    comment: str | None = Field(default=None, max_length=500)
+
+
 def agent_context(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.AGENT_USE)),
@@ -166,6 +171,21 @@ async def cancel_run(
     await _body(request, EmptyInput)
     return _json(
         await _service(request, context).cancel_run(_check_id(session_id), _check_id(run_id))
+    )
+
+
+@router.post("/sessions/{session_id}/runs/{run_id}/feedback")
+async def run_feedback(
+    session_id: str,
+    run_id: str,
+    request: Request,
+    context: RequestContext = Depends(agent_context),
+):
+    body = await _body(request, FeedbackInput)
+    return _json(
+        await _service(request, context).set_feedback(
+            _check_id(session_id), _check_id(run_id), body.rating, body.comment
+        )
     )
 
 

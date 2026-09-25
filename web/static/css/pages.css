@@ -2384,3 +2384,5 @@
 .assistant-skill-form input,
 .assistant-skill-form select,
 .assistant-skill-form textarea { padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font: inherit; color: var(--ink); }
+.assistant-feedback-list { margin: 0; padding-left: 18px; font-size: 13px; }
+.assistant-feedback-list span { color: var(--ink-muted); margin-right: 6px; }

@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 
 from core.agent_models import AgentBudget, AgentRun
+from core.application.agent.insights import assistant_insights
 from core.application.agent.skills import SkillService, slugify
 from core.application.authorization import Capability
 from core.application.context import RequestContext
@@ -38,7 +39,9 @@ def _overview(request: Request, context: RequestContext) -> dict:
         budget = session.query(AgentBudget).filter_by(tenant_id=context.tenant_id).one_or_none()
         charged = budget.charged_tokens if budget is not None and budget.day == today else 0
         skills = SkillService(session, context).list(active_only=False)
+        insights = assistant_insights(session, int(context.tenant_id))
     return {
+        "insights": insights,
         "assistant": {
             "enabled": runtime.current_agent_settings().enabled,
             "model": settings.model or "Not set",

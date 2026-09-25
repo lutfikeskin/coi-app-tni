@@ -201,6 +201,35 @@
     container.appendChild(card);
   }
 
+  function renderFeedback(container, runId, current) {
+    const row = el('div', 'agent-feedback');
+    const sessionId = state.sessionId;
+    const choose = async (rating) => {
+      let comment = null;
+      if (rating === 'down') {
+        comment = window.prompt('What was wrong? (optional, seen by assistant admins)') || null;
+      }
+      try {
+        await api('POST', `/agent/sessions/${sessionId}/runs/${runId}/feedback`, { rating, comment });
+        for (const button of row.querySelectorAll('button')) {
+          button.setAttribute('aria-pressed', String(button.dataset.rating === rating));
+        }
+      } catch (error) {
+        showNotice(friendly(error.code, error.message), true);
+      }
+    };
+    for (const [rating, symbol, label] of [['up', '👍', 'Helpful'], ['down', '👎', 'Not helpful']]) {
+      const button = el('button', 'agent-feedback-button', symbol);
+      button.type = 'button';
+      button.dataset.rating = rating;
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-pressed', String(current === rating));
+      button.addEventListener('click', () => choose(rating));
+      row.appendChild(button);
+    }
+    container.appendChild(row);
+  }
+
   function renderAssistantHtml(node, html) {
     // The server escapes all text and emits only a fixed Markdown subset.
     node.classList.remove('is-streaming');
@@ -253,6 +282,7 @@
       }
       for (const action of run.actions || []) renderAction(turn, action);
       renderSources(turn, run.sources);
+      if (run.kind === 'message' && run.status === 'completed') renderFeedback(turn, run.id, run.feedback);
     }
     empty.hidden = any;
     scrollDown();
@@ -457,6 +487,7 @@
             if (typeof data.version === 'number') state.version = data.version;
             renderAssistantHtml(answer, data.html || '');
             renderSources(turn, data.sources);
+            if (state.runId) renderFeedback(turn, state.runId, null);
             break;
           case 'run.cancelled':
             finished = true;

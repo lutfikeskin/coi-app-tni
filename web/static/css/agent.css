@@ -308,3 +308,16 @@
   background: var(--surface);
   white-space: pre-wrap;
 }
+
+.agent-feedback { display: flex; gap: 4px; margin-top: 6px; }
+.agent-feedback-button {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 12px;
+  opacity: 0.55;
+  cursor: pointer;
+}
+.agent-feedback-button:hover,
+.agent-feedback-button[aria-pressed="true"] { opacity: 1; border-color: var(--border); }

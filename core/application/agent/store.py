@@ -247,6 +247,7 @@ class AgentStore:
                     "status": run.status,
                     "error_code": run.error_code,
                     "expired": self._expired(run),
+                    "feedback": run.feedback,
                     "withheld": not permitted and not self._expired(run),
                     "sources": evidence_kinds.links(self.db, run_evidence),
                     "actions": by_run.get(run.id, []),
@@ -756,6 +757,25 @@ class AgentStore:
             raise ResourceNotFoundError("That reply is unavailable.")
         return {"id": run.id, "status": run.status, "error_code": run.error_code}
 
+    def set_feedback(
+        self, session_id: str, run_id: str, rating: str, comment: str | None
+    ) -> dict[str, Any]:
+        self.owned(session_id)
+        run = (
+            self.db.query(AgentRun)
+            .filter_by(
+                id=run_id, session_id=session_id, tenant_id=self.tenant_id, user_id=self.user_id
+            )
+            .one_or_none()
+        )
+        if run is None or run.status != "completed" or run.kind != "message":
+            raise ResourceNotFoundError("That answer is unavailable.")
+        run.feedback = rating
+        run.feedback_comment = (comment or "").strip()[:500] or None
+        run.feedback_at = datetime.utcnow()
+        self.db.flush()
+        return {"run_id": run.id, "feedback": run.feedback}
+
     def cancel(self, session_id: str, run_id: str) -> dict[str, Any]:
         self.owned(session_id)
         run = (
@@ -888,7 +908,13 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
         (AgentAction.payload.is_not(None)) | (AgentAction.summary.is_not(None)),
     ).update({"payload": None, "summary": None, "outcome": None}, synchronize_session=False)
     session.query(AgentRun).filter(AgentRun.id.in_(old_runs)).update(
-        {"page_context": None, "evidence": None, "native_history": None, "request_digest": None},
+        {
+            "page_context": None,
+            "evidence": None,
+            "native_history": None,
+            "request_digest": None,
+            "feedback_comment": None,
+        },
         synchronize_session=False,
     )
     old_sessions = session.query(AgentRun.session_id).filter(AgentRun.id.in_(old_runs))

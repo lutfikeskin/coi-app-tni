@@ -157,7 +157,23 @@ def test_full_turn_streams_safe_html_and_reloads(app_env):
         )
         assert duplicate.json()["duplicate"] is True
 
+        run_id = events[0]["run_id"]
+        feedback_url = f"/agent/sessions/{session_id}/runs/{run_id}/feedback"
+        rated = client.post(
+            feedback_url,
+            json={"rating": "down", "comment": "Missed CG-7713"},
+            headers=_headers(admin),
+        )
+        assert rated.status_code == 200 and rated.json()["feedback"] == "down"
+        assert (
+            client.post(feedback_url, json={"rating": "meh"}, headers=_headers(admin)).status_code
+            == 400
+        )
+        page = client.get("/admin/assistant")
+        assert "Missed CG-7713" in page.text and "Reply time" in page.text
+
         view = client.get(f"/agent/sessions/{session_id}").json()
+        assert view["runs"][0]["feedback"] == "down"
         assert [message["role"] for message in view["messages"]] == ["user", "assistant"]
         assert "&lt;img" in view["messages"][1]["html"]
     finally:

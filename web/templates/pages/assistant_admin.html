@@ -7,6 +7,7 @@
   <nav class="settings-section-nav" aria-label="Assistant sections">
     <a href="#status">Status</a>
     <a href="#usage">Usage</a>
+    <a href="#quality">Quality</a>
     <a href="#skills">Skills</a>
   </nav>
 
@@ -39,6 +40,41 @@
       <div><dt>Replies</dt><dd>{{ usage.runs }}{% if usage.by_status %} ({% for name, count in usage.by_status.items() %}{{ count }} {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}</dd></div>
       <div><dt>Tokens charged</dt><dd>{{ '{:,}'.format(usage.tokens) }} of {{ '{:,}'.format(usage.daily_tokens) }} daily limit</dd></div>
     </dl>
+  </section>
+
+  <section class="surface-card settings-section" id="quality" aria-labelledby="assistant-quality-heading">
+    <div class="settings-section-heading">
+      <div><span class="settings-kicker">Last {{ insights.days }} days</span><h2 id="assistant-quality-heading">Quality</h2></div>
+      {% if insights.failure_rate is not none %}<span class="status-badge status-{{ 'warning' if insights.failure_rate > 0.1 else 'success' }}">{{ '%.0f' | format(insights.failure_rate * 100) }}% failed</span>{% endif %}
+    </div>
+    <dl class="settings-detail-list">
+      <div><dt>Replies</dt><dd>{{ insights.replies }} replies, {{ insights.confirmations }} confirmations</dd></div>
+      <div><dt>Reply time</dt><dd>{% if insights.latency_p50 is not none %}median {{ '%.1f' | format(insights.latency_p50) }} s, 95th percentile {{ '%.1f' | format(insights.latency_p95) }} s{% else %}No completed replies yet{% endif %}</dd></div>
+      <div><dt>Feedback</dt><dd>👍 {{ insights.feedback.get('up', 0) }} · 👎 {{ insights.feedback.get('down', 0) }}</dd></div>
+      <div><dt>Errors</dt><dd>{% for code, count in insights.errors %}<code>{{ code }}</code> {{ count }}{% if not loop.last %}, {% endif %}{% else %}None{% endfor %}</dd></div>
+    </dl>
+    {% if insights.tools %}
+    <div class="assistant-table-wrap">
+      <table class="assistant-table">
+        <thead><tr><th>Tool</th><th>Calls</th><th>Failed or refused</th></tr></thead>
+        <tbody>{% for name, row in insights.tools %}<tr><td><code>{{ name }}</code></td><td>{{ row.calls }}</td><td>{{ row.failed }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if insights.users %}
+    <div class="assistant-table-wrap">
+      <table class="assistant-table">
+        <thead><tr><th>User</th><th>Runs</th><th>Tokens</th></tr></thead>
+        <tbody>{% for user in insights.users %}<tr><td>{{ user.email }}</td><td>{{ user.runs }}</td><td>{{ '{:,}'.format(user.tokens) }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% if insights.negative_feedback %}
+    <h3>Recent 👎 feedback</h3>
+    <ul class="assistant-feedback-list">
+      {% for item in insights.negative_feedback %}<li><span>{{ item.at.strftime('%b %d %H:%M') }} · {{ item.email }}</span> {{ item.comment or 'No comment' }}</li>{% endfor %}
+    </ul>
+    {% endif %}
   </section>
 
   <section class="surface-card settings-section" id="skills" aria-labelledby="assistant-skills-heading">

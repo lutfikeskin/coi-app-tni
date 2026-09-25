@@ -81,6 +81,9 @@ class AgentRun(Base):
             name="ck_agent_runs_counters",
         ),
         CheckConstraint("kind IN ('message', 'action')", name="ck_agent_runs_kind"),
+        CheckConstraint(
+            "feedback IS NULL OR feedback IN ('up', 'down')", name="ck_agent_runs_feedback"
+        ),
         Index(
             "uq_agent_runs_active_session",
             "session_id",
@@ -126,6 +129,9 @@ class AgentRun(Base):
     tool_calls = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)
+    feedback = Column(String(8), nullable=True)
+    feedback_comment = Column(String(500), nullable=True)
+    feedback_at = Column(DateTime, nullable=True)
 
 
 class AgentMessage(Base):

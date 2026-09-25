@@ -158,6 +158,13 @@ class AgentService:
 
         return await self.work(status, commit=True)
 
+    async def set_feedback(
+        self, session_id: str, run_id: str, rating: str, comment: str | None
+    ) -> dict[str, Any]:
+        return await self.work(
+            lambda store: store.set_feedback(session_id, run_id, rating, comment), commit=True
+        )
+
     async def cancel_run(self, session_id: str, run_id: str) -> dict[str, Any]:
         return await self.work(
             lambda store: store.cancel(session_id, run_id), commit=True, require_active=False
