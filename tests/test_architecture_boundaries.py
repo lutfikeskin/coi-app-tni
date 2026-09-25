@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,4 +150,16 @@ def test_web_routes_and_presenters_do_not_import_identity_or_provider_adapters()
                 module = node.module or ""
                 if module in forbidden_modules:
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}: from {module}")
+    assert offenders == []
+
+
+def test_web_routes_pass_the_request_context_to_the_admin_service():
+    # require_capability refuses a missing context, so an admin service built
+    # without one would reject every call.
+    offenders = []
+    for path in _python_files(ROOT / "web"):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"runtime\.admin\((?P<args>[^)]*)\)", text):
+            if "context=" not in match.group("args"):
+                offenders.append(f"{path.relative_to(ROOT)}: {match.group(0)}")
     assert offenders == []

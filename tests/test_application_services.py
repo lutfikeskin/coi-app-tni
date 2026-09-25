@@ -907,15 +907,19 @@ def test_admin_service_resets_usage_and_records_events(mock_db_session):
     )
     mock_db_session.commit()
 
-    result = AdminService(mock_db_session).reset_daily_usage_meter()
+    result = AdminService(mock_db_session, context=_system_context()).reset_daily_usage_meter()
 
     assert result.success is True
     assert mock_db_session.query(ApiUsage).count() == 0
     assert mock_db_session.query(AppEvent).filter_by(event_name="admin_usage_reset").count() == 1
 
 
+def _system_context() -> RequestContext:
+    return RequestContext.system(correlation_id="test")
+
+
 def test_admin_service_can_skip_empty_retention_audit(mock_db_session):
-    result = AdminService(mock_db_session).purge_audit(
+    result = AdminService(mock_db_session, context=_system_context()).purge_audit(
         retention_days=365,
         record_when_empty=False,
     )
@@ -932,7 +936,7 @@ def test_admin_service_approves_denies_users_and_records_audit(mock_db_session):
     mock_db_session.add_all([admin, pending, denied_candidate])
     mock_db_session.commit()
 
-    service = AdminService(mock_db_session)
+    service = AdminService(mock_db_session, context=_system_context())
     overview = service.user_approval_overview("owner@example.com")
 
     assert {user.email for user in overview.pending} == {
@@ -955,7 +959,9 @@ def test_admin_service_approves_denies_users_and_records_audit(mock_db_session):
 def test_admin_service_records_api_key_update(mock_db_session):
     actor = AuditActor(user_id=None, email="owner@example.com", role="admin")
 
-    result = AdminService(mock_db_session, actor=actor).record_api_key_updated()
+    result = AdminService(
+        mock_db_session, actor=actor, context=_system_context()
+    ).record_api_key_updated()
 
     event = mock_db_session.query(AuditEvent).filter_by(action="admin.api_key_updated").one()
     assert result.success is True

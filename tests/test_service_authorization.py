@@ -20,13 +20,14 @@ def _admin_context() -> RequestContext:
     return RequestContext.from_actor(AuditActor(user_id=1, email="admin@example.com", role="admin"))
 
 
-def test_require_capability_allows_legacy_none_and_rejects_operator_admin_action():
-    require_capability(None, Capability.ADMIN_USERS)
+def test_require_capability_rejects_missing_context_and_operator_admin_action():
+    for context in (None, _operator_context()):
+        with pytest.raises(ForbiddenError) as exc_info:
+            require_capability(context, Capability.ADMIN_USERS)
+        assert exc_info.value.error_code == "auth.missing_capability"
 
-    with pytest.raises(ForbiddenError) as exc_info:
-        require_capability(_operator_context(), Capability.ADMIN_USERS)
-
-    assert exc_info.value.error_code == "auth.missing_capability"
+    require_capability(_admin_context(), Capability.ADMIN_USERS)
+    require_capability(RequestContext.system(correlation_id="job-1"), Capability.ADMIN_USERS)
 
 
 def test_evaluation_corpus_write_is_admin_only_by_default():
@@ -60,8 +61,15 @@ def test_admin_service_accepts_admin_context_and_derives_audit_actor(mock_db_ses
     assert event.actor_email == "admin@example.com"
 
 
-def test_admin_service_preserves_legacy_streamlit_compatibility(mock_db_session):
-    result = AdminService(mock_db_session).purge_audit(
+def test_admin_service_without_a_context_is_refused(mock_db_session):
+    with pytest.raises(ForbiddenError):
+        AdminService(mock_db_session).purge_audit(retention_days=365, record_when_empty=False)
+
+
+def test_admin_service_accepts_the_system_context_for_background_work(mock_db_session):
+    context = RequestContext.system(correlation_id="job-1")
+
+    result = AdminService(mock_db_session, context=context).purge_audit(
         retention_days=365,
         record_when_empty=False,
     )
