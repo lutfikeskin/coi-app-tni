@@ -172,3 +172,46 @@ def test_disabled_skills_are_not_loadable(world):
         service.set_status(created.id, "disabled")
         uow.commit()
     assert execute(world, "skill_load", {"key": "old-steps"}).status == "not_found"
+
+
+def test_letter_is_generated_after_confirmation_with_a_download_link(world):
+    _, ids, _, _ = world
+    result, action = run_and_confirm(
+        world,
+        "letter_prepare",
+        {"kind": "cancellation", "policy_id": ids["auto"], "cancellation_date": "2026-10-01"},
+    )
+    labels = {field["label"]: field["value"] for field in action["summary"]["fields"]}
+    assert labels["Cancellation date"] == "2026-10-01"
+    assert result["action_status"] == "executed"
+    download = next(s for s in result["sources"] if s["kind"] == "cancellation_letter")
+    assert download["href"].startswith("/cancellation/create/artifact/")
+    assert f"policy_id={ids['auto']}" in download["href"]
+
+
+def test_letter_is_refused_when_the_policy_changed(world):
+    engine, ids, context, runtime = world
+    from core.database import Policy
+
+    runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(
+            stream_function=one_tool_stream(
+                "letter_prepare", {"kind": "no_loss", "policy_id": ids["auto"]}
+            )
+        )
+    )
+    service = runtime.agent_service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+    command = TurnCommand(message="go", expected_version=1, idempotency_key="k" * 20)
+
+    async def turn():
+        admission = await service.admit(session["id"], command)
+        return [event async for event in service.stream(admission, command)]
+
+    action = next(e for e in asyncio.run(turn()) if e["type"] == "action.proposed")["action"]
+    with UnitOfWork(engine) as uow:
+        uow.session.get(Policy, ids["auto"]).carrier_name = "Another Carrier"
+        uow.commit()
+    result = asyncio.run(service.confirm_action(session["id"], action["id"], "z" * 20))
+    assert result["action_status"] == "failed"
+    assert "changed" in result["text"]

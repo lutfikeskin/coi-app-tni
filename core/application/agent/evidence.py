@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,7 @@ from core.database import Customer, Job, Policy
 class EvidenceKind:
     capability: Capability
     exists: Callable[[Session, RequestContext, Any], bool]
-    link: Callable[[Any], str | None]
+    link: Callable[[Any, dict[str, str]], str | None]
     label: str
     describe: Callable[[Session, Any], str | None] = lambda session, identifier: None
 
@@ -50,38 +51,65 @@ def _job_visible(session: Session, context: RequestContext, identifier: Any) -> 
     return job is not None and job.actor_user_id == context.user_id
 
 
+def _artifact_key(session: Session, context: RequestContext, identifier: Any) -> bool:
+    # Short-lived letter artifacts: the download route checks that bytes still exist.
+    return isinstance(identifier, str) and len(identifier) == 36
+
+
+def _letter_link(prefix: str):
+    def link(identifier: Any, params: dict[str, str]) -> str:
+        query = urlencode(
+            {key: params.get(key, "") for key in ("policy_id", "insured_name", "correlation_id")}
+        )
+        return f"{prefix}/artifact/{identifier}/download?{query}"
+
+    return link
+
+
 KINDS: dict[str, EvidenceKind] = {
     "policy": EvidenceKind(
         Capability.POLICY_READ,
         _row_exists(Policy),
-        lambda identifier: f"/database/policies/{identifier}",
+        lambda identifier, params: f"/database/policies/{identifier}",
         "Policy {name}",
         _policy_name,
     ),
     "policy_history": EvidenceKind(
         Capability.POLICY_READ,
         _row_exists(Policy),
-        lambda identifier: f"/database/policies/{identifier}/history",
+        lambda identifier, params: f"/database/policies/{identifier}/history",
         "History {name}",
         _policy_name,
     ),
     "customer": EvidenceKind(
         Capability.POLICY_READ,
         _row_exists(Customer),
-        lambda identifier: f"/database/customers/{identifier}",
+        lambda identifier, params: f"/database/customers/{identifier}",
         "{name}",
         _customer_name,
     ),
     "coi_job": EvidenceKind(
         Capability.COI_COMPOSE,
         _job_visible,
-        lambda identifier: f"/coi/create/jobs/{identifier}",
+        lambda identifier, params: f"/coi/create/jobs/{identifier}",
         "Generated COI",
+    ),
+    "cancellation_letter": EvidenceKind(
+        Capability.CANCELLATION_COMPOSE,
+        _artifact_key,
+        _letter_link("/cancellation/create"),
+        "Download cancellation request",
+    ),
+    "no_loss_letter": EvidenceKind(
+        Capability.NO_LOSS_COMPOSE,
+        _artifact_key,
+        _letter_link("/no-loss/create"),
+        "Download Statement of No Loss",
     ),
     "report_job": EvidenceKind(
         Capability.DATABASE_EXPORT,
         _job_visible,
-        lambda identifier: "/database/reports",
+        lambda identifier, params: "/database/reports",
         "Report",
     ),
 }
@@ -97,7 +125,11 @@ def normalize(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         if kind not in KINDS or (kind, identifier) in seen:
             continue
         seen.add((kind, identifier))
-        result.append({"kind": kind, "id": identifier})
+        entry: dict[str, Any] = {"kind": kind, "id": identifier}
+        params = item.get("params")
+        if isinstance(params, dict):
+            entry["params"] = {str(key): str(value) for key, value in params.items()}
+        result.append(entry)
     return result
 
 
@@ -119,6 +151,11 @@ def links(session: Session, items: Iterable[dict[str, Any]]) -> list[dict[str, A
             name = f"#{item['id']}"
         label = kind.label.format(name=name) if name else kind.label.format(name="").strip()
         result.append(
-            {"kind": item["kind"], "id": item["id"], "label": label, "href": kind.link(item["id"])}
+            {
+                "kind": item["kind"],
+                "id": item["id"],
+                "label": label,
+                "href": kind.link(item["id"], item.get("params") or {}),
+            }
         )
     return result

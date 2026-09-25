@@ -52,13 +52,20 @@ class ToolInput(BaseModel):
 
 @dataclass(frozen=True)
 class Evidence:
-    """A server-created reference to an application record."""
+    """A server-created reference to an application record.
+
+    ``params`` holds server-built link parameters (never model text).
+    """
 
     kind: str
     id: int | str
+    params: tuple[tuple[str, str], ...] = ()
 
-    def as_dict(self) -> dict[str, int | str]:
-        return {"kind": self.kind, "id": self.id}
+    def as_dict(self) -> dict[str, Any]:
+        item: dict[str, Any] = {"kind": self.kind, "id": self.id}
+        if self.params:
+            item["params"] = dict(self.params)
+        return item
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import date
 from urllib.parse import urlencode
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -18,8 +17,7 @@ from core.application.document_issuances import (
 )
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
-from core.telemetry import new_correlation_id
-from modules.no_loss import NoLossGenerator
+from core.application.letter_documents import LetterDocumentService
 from modules.no_loss.generator import safe_no_loss_pdf_filename
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
 from web.pdfjs import pdfjs_available
@@ -263,93 +261,29 @@ def _build_no_loss_preview(
 ) -> NoLossPreviewPanel:
     """Generate a Statement of No Loss preview and return a panel."""
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(
-            uow.session, actor=context.actor
-        ).get_policy_by_id(policy_id)
-        if policy is None:
-            return NoLossPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=("That policy was not found.",),
-                warnings=(),
-                has_last_good=False,
-            )
-
-        base_payload = request.app.state.runtime.coi_workflow(
+        letter = LetterDocumentService(
             uow.session,
+            request.app.state.runtime.artifact_store(),
             actor=context.actor,
-        ).build_generation_payload(policy)
-        payload = dict(base_payload)
-        payload.update(overlay)
-
-        validation_errors: list[str] = []
-        if not str(payload.get("insured_name") or "").strip():
-            validation_errors.append("Insured name is required.")
-        if not str(payload.get("policy_number") or "").strip():
-            validation_errors.append("Policy number is required.")
-        if validation_errors:
-            return NoLossPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=tuple(validation_errors),
-                warnings=(),
-                has_last_good=False,
-            )
-
-        try:
-            pdf = NoLossGenerator().generate(payload)
-            generation_error = None
-        except Exception as exc:
-            pdf = None
-            generation_error = str(exc)
-
-        if pdf is None or generation_error:
-            return NoLossPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=(generation_error or "The Statement of No Loss could not be generated.",),
-                warnings=(),
-                has_last_good=False,
-            )
-
-        preview_key = str(uuid4())
-        request.app.state.runtime.artifact_store().put(
-            preview_key,
-            pdf,
-            content_type="application/pdf",
+        ).generate("no_loss", policy_id, overlay)
+        if letter.ok:
+            uow.commit()
+    if not letter.ok:
+        return NoLossPreviewPanel(
+            ok=False,
+            preview_href="",
+            download_href="",
+            filename="",
+            errors=letter.errors,
+            warnings=(),
+            has_last_good=False,
         )
-        correlation_id = new_correlation_id("no_loss")
-        delivery = request.app.state.runtime.coi_delivery(uow.session, actor=context.actor)
-        policy_id_for_url = int(policy.id)
-        delivery.record_coi_audit(
-            "no_loss.generated",
-            "success",
-            policy_id=policy_id_for_url,
-            correlation_id=correlation_id,
-            category="document",
-            metadata={
-                "source": "no_loss_pdf",
-                "byte_count": len(pdf),
-            },
-        )
-        uow.commit()
-
-    filename = safe_no_loss_pdf_filename(
-        str(payload.get("insured_name") or ""),
-        str(payload.get("policy_number") or ""),
-    )
     return present_preview(
-        preview_key=preview_key,
-        filename=filename,
-        policy_id=policy_id_for_url,
-        insured_name=str(payload.get("insured_name") or ""),
-        correlation_id=correlation_id,
+        preview_key=letter.preview_key,
+        filename=letter.filename,
+        policy_id=letter.policy_id,
+        insured_name=letter.insured_name,
+        correlation_id=letter.correlation_id,
     )
 
 

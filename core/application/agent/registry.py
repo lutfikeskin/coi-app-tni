@@ -91,7 +91,15 @@ class FeatureRegistry:
 
 
 def build_default_registry() -> FeatureRegistry:
-    from core.application.agent.features import business, coi, customer, policy, reports, skills
+    from core.application.agent.features import (
+        business,
+        coi,
+        customer,
+        documents,
+        policy,
+        reports,
+        skills,
+    )
 
     return FeatureRegistry(
         [
@@ -99,6 +107,7 @@ def build_default_registry() -> FeatureRegistry:
             customer.FEATURE,
             business.FEATURE,
             coi.FEATURE,
+            documents.FEATURE,
             reports.FEATURE,
             skills.FEATURE,
         ]
