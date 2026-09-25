@@ -55,7 +55,11 @@ def reconcile_durable_jobs(self) -> dict[str, int]:
 
 @celery_app.task(name="jobs.cleanup_artifacts", bind=True, max_retries=0)
 def cleanup_expired_artifacts(self) -> dict[str, int]:
-    """Expire overdue artifacts and delete store bytes idempotently."""
+    """Expire overdue artifacts and delete store bytes idempotently.
+
+    Also clears Gmail draft PDFs past ``COI_DRAFT_PDF_RETENTION_DAYS`` and
+    deletes draft operation rows past ``COI_DRAFT_OPERATION_RETENTION_DAYS``.
+    """
 
     from core.platform.runtime import AppRuntime
 
@@ -66,7 +70,19 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             "artifacts_expired": counters.artifacts_expired,
             "artifacts_deleted": counters.artifacts_deleted,
             "artifact_errors": counters.artifact_errors,
+            "coi_draft_pdfs_cleared": 0,
+            "coi_draft_operations_deleted": 0,
+            "coi_draft_purge_errors": 0,
         }
+        try:
+            with runtime.unit_of_work() as uow:
+                cleared, deleted = runtime.coi_draft_operations(uow.session).purge_expired()
+            payload["coi_draft_pdfs_cleared"] = int(cleared or 0)
+            payload["coi_draft_operations_deleted"] = int(deleted or 0)
+        except Exception:
+            # Artifact cleanup above already committed; report and retry next interval.
+            logger.exception("jobs.cleanup_artifacts COI draft purge failed")
+            payload["coi_draft_purge_errors"] = 1
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:

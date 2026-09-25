@@ -51,4 +51,5 @@ extend-immutable-calls = [
     "fastapi.Form",
     "fastapi.File",
     "web.security.authorization.require_http_capability",
+    "web.security.authorization.require_recent_http_capability",
 ]

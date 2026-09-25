@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
-from core.application.bitrix_sync import BITRIX_PREMIUM_INTEGRATION, BitrixSyncResult, RUNNING
+from core.application.bitrix_sync import BITRIX_PREMIUM_INTEGRATION, RUNNING, BitrixSyncResult
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, IntegrationSyncRun, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -119,7 +119,6 @@ def test_admin_bitrix_page_shows_status_without_webhook_secret(monkeypatch, tmp_
     db_path = tmp_path / "bitrix-status.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
-    monkeypatch.setenv("BITRIX_AUTO_SYNC", "1")
     session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
@@ -129,7 +128,7 @@ def test_admin_bitrix_page_shows_status_without_webhook_secret(monkeypatch, tmp_
     assert response.status_code == 200
     assert "Bitrix sync" in response.text
     assert "Connected" in response.text
-    assert "On" in response.text
+    assert "BITRIX_AUTO_SYNC" not in response.text
     assert "Sync now" in response.text
     assert "Never run" in response.text
     assert "Fetch from Bitrix" in response.text
@@ -269,7 +268,7 @@ def test_sync_now_blocks_active_run(monkeypatch, tmp_path):
         uow.session.add(
             IntegrationSyncRun(
                 integration=BITRIX_PREMIUM_INTEGRATION,
-                started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                started_at=datetime.now(UTC).replace(tzinfo=None),
                 status=RUNNING,
                 fetched=0,
                 auto_matched=0,

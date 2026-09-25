@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -35,7 +35,9 @@ def test_unit_of_work_requires_explicit_commit():
         uow.session.add(Policy(policy_number="UOW-ROLLBACK", insured_name="Rollback"))
 
     with UnitOfWork(engine) as uow:
-        assert uow.session.query(Policy).filter_by(policy_number="UOW-ROLLBACK").one_or_none() is None
+        assert (
+            uow.session.query(Policy).filter_by(policy_number="UOW-ROLLBACK").one_or_none() is None
+        )
 
 
 def test_unit_of_work_explicit_commit_persists_and_closes():
@@ -64,7 +66,10 @@ def test_unit_of_work_rolls_back_on_exception():
             raise RuntimeError("abort")
 
     with UnitOfWork(engine) as verification:
-        assert verification.session.query(Policy).filter_by(policy_number="UOW-ERROR").one_or_none() is None
+        assert (
+            verification.session.query(Policy).filter_by(policy_number="UOW-ERROR").one_or_none()
+            is None
+        )
 
 
 def test_runtime_creates_unit_of_work():
@@ -85,7 +90,7 @@ def test_role_normalization_and_capability_defaults():
 
 def test_request_context_preserves_legacy_actor_fields_and_adds_capabilities():
     actor = AuditActor(user_id=7, email="USER@EXAMPLE.COM", role="user")
-    recent_auth = datetime.now(timezone.utc)
+    recent_auth = datetime.now(UTC)
 
     context = RequestContext.from_actor(
         actor,
@@ -114,9 +119,9 @@ def test_request_context_admin_and_system_capabilities():
 
     assert admin.is_admin is True
     assert admin.role is UserRole.ADMIN
-    assert admin.has_capability(Capability.ADMIN_RESTORE)
+    assert admin.has_capability(Capability.ADMIN_RETENTION)
     assert system.role is UserRole.SYSTEM
-    assert system.has_capability(Capability.ADMIN_RESTORE)
+    assert system.has_capability(Capability.ADMIN_RETENTION)
 
 
 def test_application_error_contains_safe_structured_fields():
@@ -154,7 +159,7 @@ def test_page_result_rejects_invalid_bounds(kwargs, message):
 
 
 def test_job_and_artifact_descriptors_are_detached_and_validated():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     job_id = uuid4()
     job = JobSnapshot(
         job_id=job_id,
@@ -184,7 +189,7 @@ def test_job_and_artifact_descriptors_are_detached_and_validated():
 
 
 def test_operation_descriptors_reject_invalid_values():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     with pytest.raises(ValueError, match="progress_current cannot exceed"):
         JobSnapshot(

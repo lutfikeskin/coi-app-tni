@@ -10,7 +10,7 @@ When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database 
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-When `DATABASE_URL` is absent, local development uses SQLite. `init_db()` creates the SQLAlchemy metadata and applies additive compatibility upgrades to legacy SQLite files. SQLite schema bootstrap is serialized with an exclusive lock. SQLite compatibility does not replace the Alembic history used by PostgreSQL.
+When `DATABASE_URL` is absent, local development uses SQLite. SQLite is only for temporary local development and feature testing. `init_db()` creates the SQLAlchemy metadata and applies additive compatibility upgrades to legacy SQLite files. SQLite schema bootstrap is serialized with an exclusive lock. SQLite compatibility does not replace the Alembic history used by PostgreSQL.
 
 Application code obtains sessions through `get_db_engine()` and the application runtime/session services. Provider calls and other external work must stay outside open database transactions; the caller owns commit and rollback boundaries.
 

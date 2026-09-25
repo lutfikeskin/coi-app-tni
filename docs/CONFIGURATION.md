@@ -42,6 +42,7 @@ Unless a row says otherwise, give all three roles the same environment.
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
 | `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
+| `TELEMETRY_HASH_SALT` | web, worker | **Secret.** Random value (32+ characters) that salts the hashes of policy numbers, VINs, names, and addresses in telemetry. Use the same value on both roles. Without it the hashes are unsalted and guessable values can be recovered. |
 
 `APP_PASSWORD` must be **empty** in production; local password login is
 rejected there.
@@ -102,7 +103,7 @@ In the Google Cloud project that owns the OAuth client:
 | `PORT` | `8080` | Listen port (used by the checked-in start script). |
 | `WEB_SESSION_ABSOLUTE_HOURS` | `8` | Maximum session lifetime (max 168). |
 | `WEB_SESSION_IDLE_MINUTES` | `60` | Idle timeout (max 1440). |
-| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent for sensitive admin actions (max 120). |
+| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up (see SECURITY.md). |
 | `WEB_MUTATION_RATE_LIMIT` | `60` | Write requests allowed per user per minute. Shared across web workers only when `REDIS_URL` is set. |
 | `WEB_EXTRACTION_UPLOAD_MAX_BYTES` | 25 MiB | Maximum upload size per PDF (max 100 MiB). |
 | `WEB_REPORT_SYNC_ROW_LIMIT` | `500` | Reports larger than this run as background jobs. |
@@ -121,7 +122,6 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
 | `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day once reached. |
-
 | `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker and scheduler** roles. The web role derives it from the two flags above, but the scheduler's `jobs.reconcile` task reads this variable directly; without it, recovered jobs run inside the beat process instead of being published to workers. |
 
 `WEB_EXTRACTION_JOBS_INLINE` and `WEB_REPORT_JOBS_INLINE` are development-only
@@ -133,9 +133,8 @@ and ignored in production.
 |---|---|---|
 | `AUDIT_RETENTION_DAYS` | `365` | Audit log retention. |
 | `EVENT_RETENTION_DAYS` | `90` | Telemetry event retention (`APP_EVENT_RETENTION_DAYS` is an older alias). |
-| `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Expiry recorded on PDFs attached to Gmail draft operations. **The purge is not scheduled yet**: nothing in the current release deletes expired PDFs or operation rows, so they remain until a cleanup is added. Treat the database as holding these PDFs indefinitely for now. |
-| `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Same, for Gmail draft operation records. |
-| `TELEMETRY_HASH_SALT` | empty | **Secret.** Salt for hashing identifiers in telemetry. Set a random value in production. |
+| `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Days a PDF attached to a Gmail draft operation is kept. The scheduler's `jobs.cleanup_artifacts` task clears expired PDFs every cleanup interval. |
+| `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Days a Gmail draft operation record is kept before the same task deletes it. |
 | `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). When `SERVICE_ROLE` is set (web, worker, scheduler), console logs below WARNING go to stdout and WARNING and above to stderr. Scripts without `SERVICE_ROLE` log only to stderr so their stdout stays machine-readable. |
 | `EXTRACTION_CACHE_DIR` | system temp | Disposable local extraction cache. |
 
@@ -154,8 +153,7 @@ Size PostgreSQL `max_connections` for
 | Variable | Default | Description |
 |---|---|---|
 | `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. The webhook needs the `crm` scope, plus `user_basic` (or `user`) to show sales manager and agent names. Only the web service reads it. |
-| `BITRIX_AUTO_SYNC` | off | Reserved. Scheduled Bitrix sync is **not wired into any process** in the current release; only the manual Sync action runs imports. Leave unset. |
-| `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Reserved, see above. |
+| `BITRIX_SYNC_INTERVAL_HOURS` | `6` | A Bitrix sync run still marked running after twice this many hours is treated as stale and closed. Bitrix sync runs only from the manual Sync now action. |
 | `COI_HOLDERS_PATH` | bundled file | Path to a custom certificate-holder library file. |
 
 ## Development only
