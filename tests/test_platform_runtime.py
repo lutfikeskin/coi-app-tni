@@ -4,25 +4,24 @@ import pytest
 from cryptography.fernet import Fernet
 
 from core.application.admin_service import AdminService
-from core.application.backup_service import BackupService
+from core.application.bitrix_sync import BitrixSyncService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
-from core.coi_draft_operations import COIDraftOperationService
-from core.gmail_credentials import GmailCredentialService
-from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
-from core.application.policy_revisions import PolicyRevisionService
-from core.application.policy_review import PolicyReviewService
 from core.application.database_reports import DatabaseReportService
 from core.application.identity_service import IdentityService
+from core.application.policy_review import PolicyReviewService
+from core.application.policy_revisions import PolicyRevisionService
+from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
 from core.application.portfolio import PortfolioService
 from core.application.telemetry_queries import TelemetryQueryService
 from core.audit import AuditService
+from core.coi_draft_operations import COIDraftOperationService
 from core.database import Base, Policy, create_engine
-from core.platform import AppRuntime, RuntimeSettings
 from core.extraction_service import ExtractionService
+from core.gmail_credentials import GmailCredentialService
+from core.platform import AppRuntime, RuntimeSettings
 from core.services import UsageService
 from core.telemetry import TelemetryService
-from core.application.bitrix_sync import BitrixSyncService
 from integrations.bitrix import BitrixPremiumImportService
 
 
@@ -32,7 +31,6 @@ def test_runtime_settings_parse_env_values():
             "GEMINI_API_KEY": " key ",
             "GMAIL_TOKEN_ENCRYPTION_KEY": " secret ",
             "BITRIX_WEBHOOK_URL": " https://example.bitrix24.com/rest/1/token/ ",
-            "BITRIX_AUTO_SYNC": "1",
             "BITRIX_SYNC_INTERVAL_HOURS": "12",
             "ADMIN_EMAILS": "a@example.com, b@example.com ,,",
             "AUTO_APPROVED_DOMAINS": "example.com,agency.test",
@@ -45,7 +43,6 @@ def test_runtime_settings_parse_env_values():
     assert settings.gemini_api_key == "key"
     assert settings.gmail_token_encryption_key == "secret"
     assert settings.bitrix_webhook_url == "https://example.bitrix24.com/rest/1/token/"
-    assert settings.bitrix_auto_sync is True
     assert settings.bitrix_sync_interval_hours == 12
     assert settings.admin_emails == ("a@example.com", "b@example.com")
     assert settings.auto_approved_domains == ("example.com", "agency.test")
@@ -107,7 +104,6 @@ def test_runtime_service_factories(mock_db_session):
     assert isinstance(runtime.coi_draft_operations(mock_db_session), COIDraftOperationService)
     assert isinstance(runtime.coi_delivery(mock_db_session), COIDeliveryService)
     assert isinstance(runtime.admin(mock_db_session), AdminService)
-    assert isinstance(runtime.backup(mock_db_session), BackupService)
     assert isinstance(runtime.audit(mock_db_session), AuditService)
     assert isinstance(runtime.telemetry(mock_db_session), TelemetryService)
     assert isinstance(runtime.telemetry_queries(mock_db_session), TelemetryQueryService)

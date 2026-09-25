@@ -1,16 +1,18 @@
-"""Process-local Bitrix premium preview cache keyed by web session."""
+"""Bitrix premium preview cache keyed by web session."""
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from integrations.bitrix.premium_import import BitrixPremiumMatch, BitrixPremiumRecord
 
 PREVIEW_TTL = timedelta(minutes=30)
+PREVIEW_KEY_PREFIX = "coi:bitrix-preview:"
 
 
 @dataclass(frozen=True)
@@ -89,13 +91,55 @@ def deserialize_match(payload: dict[str, Any]) -> BitrixPremiumMatch:
     )
 
 
-class BitrixPreviewStore:
-    """In-process preview cache. Single-worker admin use until durable PC-06 ids exist."""
+class BitrixPreviewBackend(Protocol):
+    """Minimal key/value interface; a sync ``redis.Redis`` client satisfies it."""
 
-    def __init__(self, *, ttl: timedelta = PREVIEW_TTL) -> None:
-        self._ttl = ttl
+    def get(self, key: str) -> str | bytes | None: ...
+
+    def set(self, key: str, value: str, ex: int | None = None) -> object: ...
+
+    def delete(self, key: str) -> object: ...
+
+
+class _MemoryBackend:
+    """Process-local backend for local development and tests only."""
+
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._entries: dict[int, dict[str, Any]] = {}
+        self._values: dict[str, str] = {}
+
+    def get(self, key: str) -> str | None:
+        with self._lock:
+            return self._values.get(key)
+
+    def set(self, key: str, value: str, ex: int | None = None) -> None:
+        with self._lock:
+            self._values[key] = value
+
+    def delete(self, key: str) -> None:
+        with self._lock:
+            self._values.pop(key, None)
+
+
+class BitrixPreviewStore:
+    """Bitrix preview cache keyed by web session.
+
+    Production passes a Redis client so every web process sees the same
+    preview; without one, previews live in this process only.
+    """
+
+    def __init__(
+        self,
+        *,
+        ttl: timedelta = PREVIEW_TTL,
+        backend: BitrixPreviewBackend | None = None,
+    ) -> None:
+        self._ttl = ttl
+        self._backend: BitrixPreviewBackend = backend if backend is not None else _MemoryBackend()
+
+    @staticmethod
+    def _key(web_session_id: int) -> str:
+        return f"{PREVIEW_KEY_PREFIX}{int(web_session_id)}"
 
     def put(
         self,
@@ -113,8 +157,11 @@ class BitrixPreviewStore:
             "criteria": dict(criteria or {}),
             "fetched_at": fetched_at.isoformat(),
         }
-        with self._lock:
-            self._entries[int(web_session_id)] = payload
+        self._backend.set(
+            self._key(web_session_id),
+            json.dumps(payload),
+            ex=max(1, int(self._ttl.total_seconds())),
+        )
         return StoredBitrixPreview(
             preview_token=token,
             matches=list(matches),
@@ -128,23 +175,21 @@ class BitrixPreviewStore:
         *,
         now: datetime | None = None,
     ) -> StoredBitrixPreview | None:
-        with self._lock:
-            payload = self._entries.get(int(web_session_id))
-            if payload is None:
-                return None
-            fetched_at = datetime.fromisoformat(str(payload["fetched_at"]))
-            current = now or datetime.utcnow()
-            if current - fetched_at > self._ttl:
-                self._entries.pop(int(web_session_id), None)
-                return None
-            matches = [deserialize_match(item) for item in payload["matches"]]
-            return StoredBitrixPreview(
-                preview_token=str(payload["preview_token"]),
-                matches=matches,
-                criteria=dict(payload.get("criteria") or {}),
-                fetched_at=fetched_at,
-            )
+        raw = self._backend.get(self._key(web_session_id))
+        if raw is None:
+            return None
+        payload = json.loads(raw)
+        fetched_at = datetime.fromisoformat(str(payload["fetched_at"]))
+        current = now or datetime.utcnow()
+        if current - fetched_at > self._ttl:
+            self.clear(web_session_id)
+            return None
+        return StoredBitrixPreview(
+            preview_token=str(payload["preview_token"]),
+            matches=[deserialize_match(item) for item in payload["matches"]],
+            criteria=dict(payload.get("criteria") or {}),
+            fetched_at=fetched_at,
+        )
 
     def clear(self, web_session_id: int) -> None:
-        with self._lock:
-            self._entries.pop(int(web_session_id), None)
+        self._backend.delete(self._key(web_session_id))

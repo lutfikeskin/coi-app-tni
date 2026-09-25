@@ -2191,8 +2191,7 @@
 }
 
 .settings-user-row,
-.settings-operation-list article,
-.settings-backup-ready {
+.settings-operation-list article {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2204,16 +2203,14 @@
 }
 
 .settings-user-row>div:first-child,
-.settings-operation-list article>div,
-.settings-backup-ready>div:first-child {
+.settings-operation-list article>div {
   display: grid;
   gap: 3px;
   min-width: 0;
 }
 
 .settings-user-row span,
-.settings-operation-list span,
-.settings-backup-ready small {
+.settings-operation-list span {
   color: var(--ink-secondary);
   font-size: .82rem;
 }
@@ -2341,10 +2338,6 @@
   color: var(--ink-secondary);
 }
 
-.settings-backup-ready .status-badge {
-  width: fit-content;
-}
-
 @media (max-width: 760px) {
   .settings-section-nav {
     position: static;
@@ -2356,7 +2349,6 @@
 
   .settings-user-row,
   .settings-operation-list article,
-  .settings-backup-ready,
   .settings-confirm-form {
     align-items: stretch;
     flex-direction: column;

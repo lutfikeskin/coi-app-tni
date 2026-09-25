@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Request
@@ -46,9 +46,10 @@ def _set_login_csrf(response, token: str, request: Request) -> None:
 
 
 @router.get("/", response_class=HTMLResponse)
-def auth_gate(request: Request, next: str | None = None):
+def auth_gate(request: Request, next: str | None = None, reauth: str | None = None):
     context = request.state.context
-    if context.user_id is not None:
+    reauthenticating = reauth == "1"
+    if context.user_id is not None and not reauthenticating:
         return RedirectResponse(safe_return_target(next), status_code=303)
 
     csrf_token = _login_csrf(request)
@@ -62,6 +63,7 @@ def auth_gate(request: Request, next: str | None = None):
             "google_enabled": bool(settings.google_client_id and settings.google_client_secret),
             "local_login_enabled": bool(settings.local_password and not settings.is_production),
             "error": request.query_params.get("error"),
+            "reauth": reauthenticating,
         },
     )
     _set_login_csrf(response, csrf_token, request)
@@ -69,7 +71,7 @@ def auth_gate(request: Request, next: str | None = None):
 
 
 @router.get("/auth/login")
-def google_login(request: Request, next: str | None = None):
+def google_login(request: Request, next: str | None = None, reauth: str | None = None):
     settings = request.app.state.web_settings
     if not (
         settings.google_client_id and settings.google_client_secret and settings.google_redirect_uri
@@ -87,6 +89,7 @@ def google_login(request: Request, next: str | None = None):
             code_challenge=attempt.code_challenge,
             nonce=attempt.nonce,
             request_gmail=settings.gmail_oauth_config is not None,
+            request_auth_time=reauth == "1",
         ),
         status_code=302,
     )
@@ -142,6 +145,21 @@ async def google_callback(
             code_verifier=attempt.code_verifier,
             nonce=attempt.nonce,
         )
+        if _reused_stale_google_sign_in(request, identity):
+            response = templates.TemplateResponse(
+                request=request,
+                name="auth/error.html",
+                context={
+                    "message": (
+                        "Your Google sign-in is older than "
+                        f"{settings.recent_auth_minutes} minutes. Sign out of your Google "
+                        "account, sign in again, then retry the action."
+                    )
+                },
+                status_code=403,
+            )
+            response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
+            return response
         with runtime.unit_of_work() as uow:
             workflow = runtime.auth_workflow(uow.session)
             resolution = workflow.resolve_google_login(
@@ -191,7 +209,7 @@ async def google_callback(
                     uow.session,
                     absolute_hours=settings.session_absolute_hours,
                     idle_minutes=settings.session_idle_minutes,
-                ).create(user_id)
+                ).create(user_id, authenticated_at=identity.authenticated_at)
             uow.commit()
     except Exception:
         response = templates.TemplateResponse(
@@ -220,6 +238,17 @@ async def google_callback(
         )
     response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
     return response
+
+
+def _reused_stale_google_sign_in(request: Request, identity) -> bool:
+    """True when a signed-in user re-signed in with a Google session that is too old.
+
+    Only decidable when Google reports ``auth_time`` (see GoogleIdentity).
+    """
+    if identity.authenticated_at is None or request.state.context.user_id is None:
+        return False
+    window = timedelta(minutes=request.app.state.web_settings.recent_auth_minutes)
+    return datetime.utcnow() - identity.authenticated_at > window
 
 
 def _store_login_gmail_consent(request: Request, identity, actor: AuditActor) -> None:

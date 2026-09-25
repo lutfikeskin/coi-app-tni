@@ -45,6 +45,20 @@ revocation state. Defaults are an eight-hour absolute lifetime, a 60-minute
 idle lifetime, and a 15-minute recent-auth window; `WEB_SESSION_*` settings
 bound these values.
 
+Settings actions that change user access, reset usage, or purge retained data
+require a sign-in within the recent-auth window. An older session is sent
+through sign-in again (Google in production, the local password form in
+development) and a new session is issued. Google does not support forcing a
+password prompt, so this step-up only proves a current Google session unless
+Google reports when the person actually signed in: the re-sign-in requests the
+`auth_time` claim, and when Google returns it the new session's recent-auth
+time is that sign-in time, and a re-sign-in whose Google sign-in is older than
+the window is refused. Google returns `auth_time` only after "Session age
+claims" is enabled under Settings > Advanced Settings in Google Auth Platform,
+which requires the OAuth app to be in production and verified. Until then,
+someone at an unlocked browser with a signed-in Google account can pass the
+step-up by choosing the account.
+
 Production uses the `__Host-coi_session` cookie with `Secure`, `HttpOnly`,
 `SameSite=Lax`, path `/`, and no domain. Development uses `coi_session` so the
 local HTTP server can run. Logout revokes the database session and clears the
@@ -186,12 +200,9 @@ portable backups, or browser storage. This includes OIDC credentials, Gmail
 encryption keys and refresh tokens, Gemini keys, Bitrix webhooks, session and
 CSRF material, database, Redis, and S3 credentials.
 
-Admin backup and restore actions are capability-protected and audited. Prepared
-backup files are short-lived process-local files; downloads and imports are
-separate operations. The current Settings page exposes backup export only;
-restore/import services have no browser route. Sanitize exported CSV and XLSX cell values to prevent
-spreadsheet formula injection, and keep uploaded backup data in temporary files
-until validation and merge complete.
+The web application has no backup or restore actions; database and bucket
+backups are handled by the hosting environment. Sanitize exported CSV and XLSX
+cell values to prevent spreadsheet formula injection.
 
 ## Logging, audit, and telemetry
 

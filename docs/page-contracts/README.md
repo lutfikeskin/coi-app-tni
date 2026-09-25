@@ -48,7 +48,7 @@ Every route enforces its capability on the server. Hidden navigation is not an a
 | FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies |
 | FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI |
 | FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI |
-| FC-06 | [Backup export and restore boundary](flows/06-backup-restore.md) | Settings |
+| FC-06 | [Backup and restore boundary](flows/06-backup-restore.md) | Hosting (no web surface) |
 
 ## Registered route groups
 

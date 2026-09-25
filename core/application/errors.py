@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,12 @@ class UnauthorizedError(ApplicationError):
 
 class ForbiddenError(ApplicationError):
     default_error_code = "auth.forbidden"
+
+
+class ReauthenticationRequiredError(ForbiddenError):
+    """The session is valid but its sign-in is too old for this action."""
+
+    default_error_code = "auth.reauthentication_required"
 
 
 class ResourceNotFoundError(ApplicationError):
