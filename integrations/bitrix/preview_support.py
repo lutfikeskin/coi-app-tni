@@ -19,7 +19,7 @@ def match_rows(matches: list[BitrixPremiumMatch]) -> list[dict]:
                 "Local Premium": match.local_premium or "",
                 "Bitrix Premium": match.bitrix.premium or "",
                 "Bitrix Has Premium": "Yes" if match.bitrix.has_premium else "No",
-                "Changed": "Yes" if match.premium_changed else "No",
+                "Changed": _changed_label(match),
                 "Carrier": match.bitrix.carrier_name or "",
                 "Stage": match.bitrix.stage_name or match.bitrix.stage_id or "",
                 "Expiration": match.bitrix.expiration_date or "",
@@ -44,13 +44,13 @@ def filter_matches(
     return filtered
 
 
-def link_only_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
-    """Uniquely linked deals that bring no premium change, only link and people."""
-    importable = {id(match) for match in importable_matches(matches)}
-    return [match for match in matches if match.links_policy and id(match) not in importable]
+def _changed_label(match: BitrixPremiumMatch) -> str:
+    if match.premium_protected:
+        return "Yes (protected)"
+    return "Yes" if match.premium_changed else "No"
 
 
-def importable_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
+def _premium_candidates(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
     return [
         match
         for match in matches
@@ -59,3 +59,28 @@ def importable_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumM
         and match.bitrix.has_premium
         and match.policy_id is not None
     ]
+
+
+def importable_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
+    """Exact matches whose local premium will be replaced by the Bitrix amount."""
+    return [match for match in _premium_candidates(matches) if not match.premium_protected]
+
+
+def protected_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
+    """Exact matches with a different Bitrix amount whose local premium is kept."""
+    return [match for match in _premium_candidates(matches) if match.premium_protected]
+
+
+def link_only_matches(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
+    """Uniquely linked deals that bring no premium change, only link and people."""
+    premium = {id(match) for match in _premium_candidates(matches)}
+    return [match for match in matches if match.links_policy and id(match) not in premium]
+
+
+def apply_candidates(matches: list[BitrixPremiumMatch]) -> list[BitrixPremiumMatch]:
+    """Every fetched match Import sends to apply, regardless of the table filters.
+
+    Protected matches are included so their deal link and people are still
+    recorded; apply keeps their premium.
+    """
+    return importable_matches(matches) + protected_matches(matches) + link_only_matches(matches)

@@ -105,6 +105,9 @@ class BitrixPremiumMatch:
     local_policy_number: str | None = None
     local_premium: str | None = None
     premium_changed: bool = False
+    # The Bitrix amount differs, but the local premium was entered manually
+    # or by extraction, so import keeps it (see should_apply_bitrix_premium).
+    premium_protected: bool = False
     # One local policy and one Bitrix deal share this number, so the deal link and
     # deal people can be stored even when the premium itself is not imported.
     links_policy: bool = False
@@ -400,6 +403,7 @@ class BitrixPremiumImportService:
                 continue
             local_premium = policy.premium or ""
             premium_changed = premium_values_differ(local_premium, record.premium)
+            premium_protected = premium_changed and not should_apply_bitrix_premium(policy)
             status = self.AUTO_MATCH
             reason = "Exact normalized policy number match."
             if duplicate_counts[normalized] > 1:
@@ -414,6 +418,7 @@ class BitrixPremiumImportService:
                     local_policy_number=policy.policy_number,
                     local_premium=local_premium or None,
                     premium_changed=premium_changed,
+                    premium_protected=premium_protected,
                     links_policy=complete and status == self.AUTO_MATCH,
                 )
             )

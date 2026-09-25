@@ -24,6 +24,7 @@ from integrations.bitrix.preview_support import (
     importable_matches,
     link_only_matches,
     match_rows,
+    protected_matches,
 )
 
 SYNC_ACTION = "/admin/bitrix-premiums/sync"
@@ -92,6 +93,7 @@ class BitrixPreviewResultsView:
     needs_review_count: int
     no_match_count: int
     ready_to_import_count: int
+    protected_count: int
     link_only_count: int
     visible_count: int
     rows: tuple[BitrixPreviewRowView, ...]
@@ -180,9 +182,10 @@ def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
 
     extras: list[str] = []
     if result.skipped_protected_count:
-        extras.append(f"{result.skipped_protected_count:,} already set here")
-    if result.protected_mismatch_count:
-        extras.append(f"{result.protected_mismatch_count:,} CRM mismatch")
+        kept = f"{result.skipped_protected_count:,} protected premiums kept"
+        if result.protected_mismatch_count:
+            kept += f" ({result.protected_mismatch_count:,} differ from Bitrix)"
+        extras.append(kept)
     if result.failed_count:
         extras.append(f"{result.failed_count:,} failed")
     if extras:
@@ -277,6 +280,7 @@ def present_bitrix_preview_results(
         needs_review_count=int(counts.get("needs_review", 0)),
         no_match_count=int(counts.get("no_match", 0)),
         ready_to_import_count=len(importable),
+        protected_count=len(protected_matches(matches)),
         link_only_count=len(link_only_matches(matches)),
         visible_count=len(filtered),
         rows=_row_views(filtered),

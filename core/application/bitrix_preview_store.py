@@ -32,6 +32,7 @@ def serialize_match(match: BitrixPremiumMatch) -> dict[str, Any]:
         "local_policy_number": match.local_policy_number,
         "local_premium": match.local_premium,
         "premium_changed": match.premium_changed,
+        "premium_protected": match.premium_protected,
         "links_policy": match.links_policy,
         "bitrix": {
             "deal_id": record.deal_id,
@@ -87,6 +88,7 @@ def deserialize_match(payload: dict[str, Any]) -> BitrixPremiumMatch:
         local_policy_number=payload.get("local_policy_number"),
         local_premium=payload.get("local_premium"),
         premium_changed=bool(payload.get("premium_changed")),
+        premium_protected=bool(payload.get("premium_protected")),
         links_policy=bool(payload.get("links_policy")),
     )
 

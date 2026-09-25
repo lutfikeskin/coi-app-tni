@@ -2736,6 +2736,13 @@ progress::-moz-progress-bar {
   margin-left: auto;
 }
 
+.bx-import-scope {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: .82rem;
+}
+
 /* Loading indicator */
 .bx-loading {
   display: inline-flex;
