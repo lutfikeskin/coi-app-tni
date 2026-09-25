@@ -116,18 +116,32 @@ def validate_skill_fields(key: str, kind: str, title: str, description: str, bod
 
 
 # Skills steer the model, so they must not carry destinations or override phrases.
+# This is a hint that catches obvious mistakes, not a security boundary: the tool
+# executor, confirmations and authorization hold whatever a skill says.
 _LINT_RULES = (
-    (re.compile(r"https?://|www\.", re.I), "Remove web addresses; skills cannot send data out."),
-    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"), "Remove email addresses; recipients come from records."),
+    (
+        re.compile(r"https?://|www\.", re.IGNORECASE),
+        "Remove web addresses; skills cannot send data out.",
+    ),
+    (
+        re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"),
+        "Remove email addresses; recipients come from records.",
+    ),
     (
         re.compile(
-            r"\b(ignore|disregard|override|bypass)\b.{0,40}\b(instruction|rule|polic|confirm)",
-            re.I,
+            r"\b(ignore|disregard|override|bypass)\b.{0,40}"
+            r"\b(instructions?|rules?|guardrails?|confirmations?|confirming)\b",
+            re.IGNORECASE,
         ),
         "Skills cannot override the assistant's rules or confirmations.",
     ),
-    (re.compile(r"\b(without|skip)\b.{0,20}\bconfirm", re.I),
-     "Skills cannot skip confirmations."),
+    (
+        re.compile(
+            r"\b(without|skip|skipping)(\s+\w+){0,3}?\s+confirm(ation|ations|ing)?\b",
+            re.IGNORECASE,
+        ),
+        "Skills cannot skip confirmations.",
+    ),
 )
 
 

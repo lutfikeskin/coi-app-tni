@@ -173,6 +173,7 @@ class PydanticAIRuntime:
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
                 requests=usage.requests,
+                attempted=True,
             )
 
     @staticmethod

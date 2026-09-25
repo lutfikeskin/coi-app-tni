@@ -74,7 +74,7 @@ only when its tests pass.
 
 ## 7. Beta and evaluation
 
-- [x] 25 synthetic scenarios and `scripts/run_agent_evaluation.py` (live runs are opt-in).
+- [x] 28 synthetic scenarios and `scripts/run_agent_evaluation.py` (live runs are opt-in).
 - [x] Run manifest (model, codec, registry versions, instruction hash, limits).
 - [x] Answer feedback, admin quality view, browser test for the panel.
 - [ ] Run the live evaluation with the chosen model and review answers.

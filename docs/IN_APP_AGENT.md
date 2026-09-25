@@ -28,9 +28,9 @@ The assistant reuses the page services: search and lists use the Database page q
 
 CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one retry) and only after the database phase of the tool has closed (`RemoteStep`), so no transaction is open during a CRM call. They need `bitrix.read` (admins); posting a comment also needs `bitrix.manage`.
 
-- Reads use the existing webhook (`crm` scope; `user_basic` for people's names). A policy maps to a deal through `Policy.bitrix_deal_id`, set by the Bitrix premium sync; unlinked policies are found with `crm_deal_search`.
+- Reads use the existing webhook (`crm` scope; `user_basic` for people's names). People's names come from one `batch` request; deal stage and carrier lists are cached in-process for 10 minutes to stay under Bitrix's 2 requests a second. A policy maps to a deal through `Policy.bitrix_deal_id`, set by the Bitrix premium sync; unlinked policies are found with `crm_deal_search`.
 - Timeline comments, activity subjects and contact fields are customer-controllable text. They are truncated, labelled as data, and never choose a write target. Requisites are never read.
-- A confirmed comment is posted with `crm.timeline.comment.add`. Bitrix attributes it to the webhook's owner, so the comment ends with "Added from TNI Ops by <user>".
+- Before the comment card is shown, the deal is read from Bitrix: a missing deal is refused, and the card shows the deal title and linked policy numbers. A confirmed comment is posted with `crm.timeline.comment.add`. If Bitrix accepted it but saving the result failed, the confirmation reports an unknown outcome and is never retried. Bitrix attributes it to the webhook's owner, so the comment ends with "Added from TNI Ops by <user>".
 - Deal links go through `/agent/crm/deals/{id}`, which redirects to the configured portal.
 - Not yet: tasks (needs the `task` scope), stage or field updates (trigger Bitrix automation), notifications (`im` scope), and outbound events.
 
@@ -77,8 +77,9 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 Defaults, overridable within validated bounds (see `.env.example`):
 
 - Per reply: 8 model requests, 12 tool calls (at most 3 invalid ones), 120 s deadline, 30 s per provider request, 24k input and 2k output tokens per request. Provider SDK retries are off.
-- One running reply per user and per conversation, 4 per deployment, and 6 messages a minute per user.
-- 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage.
+- One running reply per user and per conversation, 4 per deployment, 6 messages and 10 confirmations a minute per user.
+- A provider error (429 or 5xx) is retried once only before anything was streamed. After a tool call it fails the reply; proposals already staged in that reply stay on screen and can still be confirmed.
+- 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage. A reply that stopped early pays its reported usage plus at most one request, because a request sent without an answer may still be billed.
 - Retention: message text, replay history and proposals are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
 
 ## HTTP contract

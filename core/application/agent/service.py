@@ -46,6 +46,10 @@ MAX_INVALID_TOOL_CALLS = 3
 RuntimeFactory = Callable[[AgentSettings], AgentRuntime]
 
 
+class _OutcomeUnknownError(Exception):
+    """A remote action succeeded but its outcome could not be recorded."""
+
+
 class AgentService:
     """One instance per HTTP request; never shared across callers."""
 
@@ -276,7 +280,11 @@ class AgentService:
                     action_id, ok=True, outcome=result.outcome, error_code=None
                 )
 
-            self._in_uow(settle)
+            try:
+                self._in_uow(settle)
+            except Exception as exc:
+                # The external effect happened; never invite a retry that repeats it.
+                raise _OutcomeUnknownError from exc
             return result
 
         status, code, text, evidence = "completed", None, "", []
@@ -289,6 +297,14 @@ class AgentService:
             result = await self._with_heartbeat(work, admission)
             text = result.message
             evidence = [item.as_dict() for item in result.evidence]
+        except _OutcomeUnknownError:
+            # Left executing: the stranded-action sweep records an unknown outcome.
+            logger.exception("agent remote action outcome not recorded")
+            status, code = "failed", "agent.action_outcome_unknown"
+            text = (
+                "The request reached the other system, but saving the result failed. "
+                "Check it there before trying again."
+            )
         except ApplicationError as exc:
             status, code = "failed", exc.error_code
             text = exc.detail

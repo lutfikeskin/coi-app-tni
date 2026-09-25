@@ -156,6 +156,8 @@ class AgentUsage:
     output_tokens: int = 0
     requests: int = 0
     known: bool = True
+    # True once the runtime sent a request, even if no response ever completed.
+    attempted: bool = False
 
     @property
     def total_tokens(self) -> int:

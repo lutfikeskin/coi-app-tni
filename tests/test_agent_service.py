@@ -473,3 +473,44 @@ def test_confirmations_do_not_count_toward_the_message_rate_limit(tmp_path):
                 session["id"], command("again", version=2, key="b" * 20), codec=CODEC, manifest={}
             )
     assert caught.value.error_code == "agent.rate_limit"
+
+
+def test_a_run_whose_request_got_no_answer_is_still_charged(world):
+    async def silent(messages, info):
+        raise RuntimeError("connection reset before any response")
+        yield  # pragma: no cover
+
+    service = world.service(stream=silent)
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert events[-1]["type"] == "run.failed"
+    with world.uow() as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        assert run.charged_tokens > 0  # the provider may bill a request it never answered
+
+
+def test_confirmations_have_their_own_rate_limit(world, monkeypatch):
+    from core.application.agent import store as store_module
+
+    monkeypatch.setattr(store_module, "ACTIONS_PER_MINUTE", 1)
+    service = world.service()
+    session = asyncio.run(service.create_session())
+
+    def action(key):
+        return TurnCommand(
+            message="Confirmed",
+            expected_version=99,
+            idempotency_key=key * 20,
+            kind="action",
+            action_id="x",
+        )
+
+    with world.uow() as uow:
+        admission = world.store(uow.session).admit(
+            session["id"], action("a"), codec=CODEC, manifest={}
+        )
+        uow.session.get(AgentRun, admission.run_id).status = "completed"
+        uow.commit()
+    with world.uow() as uow, pytest.raises(ConflictError) as caught:
+        world.store(uow.session).admit(session["id"], action("b"), codec=CODEC, manifest={})
+    assert caught.value.error_code == "agent.rate_limit"

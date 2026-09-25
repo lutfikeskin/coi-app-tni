@@ -16,6 +16,7 @@ from core.application.agent.contracts import (
     ToolSpec,
 )
 from core.application.agent.executor import ToolExecutor
+from core.application.agent.features.bitrix import clear_option_cache
 from core.application.agent.registry import FeatureRegistry, build_default_registry
 from core.application.agent.store import TurnCommand
 from core.application.artifact_storage import InMemoryArtifactStore
@@ -84,6 +85,14 @@ class FakeBitrix:
             }
         if method == "user.get":
             return {"result": [{"ID": payload["ID"], "NAME": "Agent", "LAST_NAME": payload["ID"]}]}
+        if method == "batch":
+            results = {}
+            for key, command in payload["cmd"].items():
+                name, _, query = command.partition("?")
+                assert name == "user.get"
+                uid = query.removeprefix("ID=")
+                results[key] = [{"ID": uid, "NAME": "Agent", "LAST_NAME": uid}]
+            return {"result": {"result": results, "result_error": []}}
         if method == "crm.item.list":
             matches = "=ufCrm_1666791591446" in payload["filter"]
             return {"result": {"items": [DEAL] if matches else []}}
@@ -125,6 +134,7 @@ class FakeBitrix:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
+    clear_option_cache()
     monkeypatch.setenv("AGENT_ENABLED", "true")
     monkeypatch.setenv("AGENT_MODEL", "fake")
     engine = make_engine(tmp_path)
@@ -263,6 +273,25 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     assert len(posted) == 1
     assert posted[0]["fields"]["ENTITY_ID"] == 102250
     assert "— Added from TNI Ops by user" in posted[0]["fields"]["COMMENT"]
+    labels = {field["label"]: field["value"] for field in action["summary"]["fields"]}
+    assert labels["Deal"] == "Rebber United Group - Auto (#102250)"
+    assert labels["Linked policies"]
+
+
+def test_comment_for_a_missing_deal_is_not_staged(world):
+    outcome = execute(world, "crm_comment_prepare", {"deal_id": 555, "text": "Called the insured."})
+    assert outcome.status == "not_found"
+    assert outcome.action is None
+
+
+def test_names_are_batched_and_options_cached(world):
+    fake = world[4]
+    execute(world, "crm_deal_get", {"deal_id": 102250})
+    execute(world, "crm_deal_timeline", {"deal_id": 102250})
+    methods = [method for method, _ in fake.calls]
+    assert "user.get" not in methods
+    assert methods.count("crm.status.list") == 1
+    assert methods.count("crm.item.fields") == 1
 
 
 def test_premium_status_lists_mismatches_from_the_last_sync(world):
@@ -279,3 +308,41 @@ def test_premium_status_lists_mismatches_from_the_last_sync(world):
     assert data["premium_mismatches"]["items"][0]["crm_premium"] == "$19,000.00"
     assert data["match_status_counts"] == {"auto_match": 1}
     assert len(fake.calls) == before  # no live CRM call
+
+
+def test_a_posted_comment_whose_result_cannot_be_saved_is_not_retried(world, monkeypatch):
+    from core.agent_models import AgentAction
+    from core.application.agent.store import AgentStore
+
+    _, ids, context, runtime, fake = world
+    engine = world[0]
+
+    async def stream(messages, info):
+        if any(p.part_kind == "tool-return" for m in messages for p in m.parts):
+            yield "Drafted."
+            return
+        args = {"policy_id": ids["auto"], "text": "Sent updated COI."}
+        yield {0: DeltaToolCall(name="crm_comment_prepare", json_args=json.dumps(args))}
+
+    runtime.agent_runtime_factory = lambda s: PydanticAIRuntime(
+        FunctionModel(stream_function=stream)
+    )
+    service = runtime.agent_service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+    command = TurnCommand(message="Note it", expected_version=1, idempotency_key="k" * 20)
+
+    async def turn():
+        admission = await service.admit(session["id"], command)
+        return [event async for event in service.stream(admission, command)]
+
+    action = next(e for e in asyncio.run(turn()) if e["type"] == "action.proposed")["action"]
+
+    def broken_settle(self, *args, **kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(AgentStore, "settle_action", broken_settle)
+    result = asyncio.run(service.confirm_action(session["id"], action["id"], "c" * 20))
+    assert result["error_code"] == "agent.action_outcome_unknown"
+    assert len([m for m, _ in fake.calls if m == "crm.timeline.comment.add"]) == 1
+    with UnitOfWork(engine) as uow:
+        assert uow.session.get(AgentAction, action["id"]).status == "executing"

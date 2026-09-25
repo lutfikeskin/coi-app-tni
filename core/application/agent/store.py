@@ -42,6 +42,7 @@ from core.database import Policy
 from core.telemetry import TelemetryService
 
 LEASE_SECONDS = 30
+ACTIONS_PER_MINUTE = 10
 _SAFE_LABEL = re.compile(r"[^A-Za-z0-9 ./-]")
 MAX_SESSIONS_PER_USER = 100
 LOADED_RUNS = 40
@@ -446,6 +447,20 @@ class AgentStore:
         )
         if command.kind == "message" and int(recent or 0) >= self.settings.turns_per_minute:
             raise ConflictError("Too many messages. Wait a minute.", error_code="agent.rate_limit")
+        confirmations = (
+            self.db.query(func.count(AgentRun.id))
+            .filter(
+                AgentRun.tenant_id == self.tenant_id,
+                AgentRun.user_id == self.user_id,
+                AgentRun.kind == "action",
+                AgentRun.created_at > now - timedelta(minutes=1),
+            )
+            .scalar()
+        )
+        if command.kind == "action" and int(confirmations or 0) >= ACTIONS_PER_MINUTE:
+            raise ConflictError(
+                "Too many confirmations. Wait a minute.", error_code="agent.rate_limit"
+            )
         if budget.day != now.date():
             budget.day = now.date()
             budget.charged_tokens = sum(run.reserved_tokens for run in running.all())
@@ -734,12 +749,12 @@ class AgentStore:
         """Tokens to keep charged when a run ends.
 
         Completed runs pay what the provider reported. A run that stopped early
-        may have one request in flight whose usage was never reported, so it
-        pays its reported usage plus at most one request. A run that never
-        started a request pays nothing, so failures cannot drain the budget.
+        may have one request in flight whose usage was never reported (the
+        provider bills it even when stopped), so it pays its reported usage plus
+        at most one request. Only a run that never reached the model pays nothing.
         """
 
-        if not usage.requests:
+        if not usage.requests and not usage.attempted:
             return 0
         if status == "completed":
             return usage.total_tokens

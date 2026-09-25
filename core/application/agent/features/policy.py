@@ -307,8 +307,9 @@ def policy_compare(call: ToolCall, args: PolicyCompareInput) -> ToolResult:
     coverage_changes = []
     for key in sorted(set(old_cov) | set(new_cov)):
         before, after = old_cov.get(key), new_cov.get(key)
-        label = (after or before).name + (
-            f" (VIN …{(after or before).vehicle_vin[-6:]})" if (after or before).vehicle_vin else ""
+        current = after or before
+        label = (current.name or "Coverage") + (
+            f" (VIN …{current.vehicle_vin[-6:]})" if current.vehicle_vin else ""
         )
         if before is None or after is None:
             coverage_changes.append(

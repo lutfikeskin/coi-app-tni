@@ -8,6 +8,9 @@ role, one email and one phone. Requisites (tax or bank details) are never read.
 
 from __future__ import annotations
 
+import hashlib
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -56,6 +59,7 @@ COMMENT_ACTION = "crm.timeline_comment"
 CONTACT_ENTITY_TYPE_ID = 3
 COMPANY_ENTITY_TYPE_ID = 4
 TEXT_LIMIT = 300
+PREMIUM_SCAN_LIMIT = 5000
 DEAL_SELECT = [
     "id",
     "title",
@@ -146,11 +150,58 @@ def _resolve_deal(call: ToolCall, ref: DealRef) -> tuple[int, list[int]]:
     return deal_id, linked
 
 
+# Stage and field option lists change rarely; each costs a Bitrix request (2/s limit).
+OPTIONS_TTL_SECONDS = 600
+_options_cache: dict[tuple[str, str], tuple[float, dict[str, str]]] = {}
+_options_lock = threading.Lock()
+
+
+def _cached(client: BitrixClient, name: str, load: Callable[[], dict[str, str]]) -> dict[str, str]:
+    key = (hashlib.sha256(client.webhook_url.encode()).hexdigest(), name)
+    now = time.monotonic()
+    with _options_lock:
+        hit = _options_cache.get(key)
+        if hit is not None and now - hit[0] < OPTIONS_TTL_SECONDS:
+            return hit[1]
+    value = load()
+    with _options_lock:
+        _options_cache[key] = (now, value)
+    return value
+
+
+def clear_option_cache() -> None:
+    with _options_lock:
+        _options_cache.clear()
+
+
+def _stages(client: BitrixClient) -> dict[str, str]:
+    return _cached(client, "stages", client.stage_options)
+
+
+def _carriers(client: BitrixClient) -> dict[str, str]:
+    return _cached(client, "carriers", lambda: client.enum_options(NEW_INSURANCE_COMPANY_FIELD))
+
+
 def _people(client: BitrixClient, ids: list[Any]) -> dict[str, str]:
+    """Display names for Bitrix user ids in one ``batch`` request."""
+
+    wanted = list(dict.fromkeys(str(v) for v in ids if str(v or "").isdigit() and str(v) != "0"))
+    if not wanted:
+        return {}
+    commands = {f"u{uid}": f"user.get?ID={uid}" for uid in wanted[:50]}
     try:
-        return client.user_names(ids)
+        data = client.call("batch", {"halt": 0, "cmd": commands}).get("result") or {}
     except BitrixApiError:
         return {}  # webhook without user_basic: names stay unknown
+    names: dict[str, str] = {}
+    results = data.get("result") or {}
+    for rows in results.values() if isinstance(results, dict) else []:
+        for row in rows or []:
+            parts = (str(row.get("NAME") or "").strip(), str(row.get("LAST_NAME") or "").strip())
+            name = " ".join(part for part in parts if part)
+            if name:
+                names[str(row.get("ID"))] = name
+    return names
 
 
 def _first(values: Any) -> str | None:
@@ -193,8 +244,8 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
         names = _people(client, [item.get(SALES_MANAGER_FIELD), item.get(RESPONSIBLE_AGENT_FIELD)])
         view = _deal_view(
             item,
-            client.stage_options(),
-            client.enum_options(NEW_INSURANCE_COMPANY_FIELD),
+            _stages(client),
+            _carriers(client),
             names,
         )
         view["linked_policy_ids"] = linked
@@ -219,7 +270,7 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
                 found.setdefault(int(item["id"]), item)
             if found:
                 break
-        stages = client.stage_options() if found else {}
+        stages = _stages(client) if found else {}
         items = [
             {
                 "deal_id": deal_id,
@@ -290,7 +341,7 @@ def crm_deal_timeline(call: ToolCall, args: DealRef) -> RemoteStep:
             or {}
         )
         stage_rows = history.get("items", []) if isinstance(history, dict) else history
-        stages = client.stage_options()
+        stages = _stages(client)
         names = _people(
             client,
             [row.get("RESPONSIBLE_ID") for row in activities[:10]]
@@ -423,23 +474,34 @@ def crm_premium_status(call: ToolCall, args: PremiumStatusInput) -> ToolResult:
         .all()
     )
     rows = (
-        session.query(Policy)
+        session.query(
+            Policy.id,
+            Policy.policy_number,
+            Policy.premium,
+            Policy.premium_amount,
+            Policy.bitrix_premium,
+            Policy.bitrix_premium_amount,
+            Policy.premium_source,
+            Policy.premium_synced_at,
+        )
         .filter(Policy.bitrix_premium_amount.is_not(None), Policy.premium_amount.is_not(None))
-        .order_by(Policy.premium_synced_at.desc())
+        .order_by(Policy.premium_synced_at.desc(), Policy.id.desc())
+        .limit(PREMIUM_SCAN_LIMIT + 1)
         .all()
     )
+    scan_capped = len(rows) > PREMIUM_SCAN_LIMIT
     mismatches = []
-    for policy in rows:
-        crm, recorded = _amount(policy.bitrix_premium_amount), _amount(policy.premium_amount)
+    for row in rows[:PREMIUM_SCAN_LIMIT]:
+        crm, recorded = _amount(row.bitrix_premium_amount), _amount(row.premium_amount)
         if crm is not None and recorded is not None and crm != recorded:
             mismatches.append(
                 {
-                    "policy_id": policy.id,
-                    "policy_number": policy.policy_number,
-                    "recorded_premium": policy.premium,
-                    "crm_premium": policy.bitrix_premium,
-                    "premium_source": policy.premium_source,
-                    "synced_at": policy.premium_synced_at,
+                    "policy_id": row.id,
+                    "policy_number": row.policy_number,
+                    "recorded_premium": row.premium,
+                    "crm_premium": row.bitrix_premium,
+                    "premium_source": row.premium_source,
+                    "synced_at": row.premium_synced_at,
                 }
             )
     review = (
@@ -467,34 +529,65 @@ def crm_premium_status(call: ToolCall, args: PremiumStatusInput) -> ToolResult:
         limitations=[
             "From the last Bitrix premium sync, not a live CRM read; run Sync now on the "
             "Bitrix Premiums page for fresh data.",
+            *(
+                [f"Only the {PREMIUM_SCAN_LIMIT} most recently synced policies were compared."]
+                if scan_capped
+                else []
+            ),
         ],
     )
 
 
-def crm_comment_prepare(call: ToolCall, args: CommentInput) -> ToolResult:
+def crm_comment_prepare(call: ToolCall, args: CommentInput) -> RemoteStep:
     deal_id, linked = _resolve_deal(call, args)
+    numbers = [
+        number
+        for (number,) in call.session.query(Policy.policy_number)
+        .filter(Policy.id.in_(linked))
+        .order_by(Policy.id)
+        if number
+    ][:5]
     signer = call.context.user_email or f"user {call.context.user_id}"
     comment = f"{args.text.strip()}\n\n— Added from TNI Ops by {signer}"
-    payload = {"deal_id": deal_id, "comment": comment}
-    return ToolResult(
-        data={"ready": True, "deal_id": deal_id},
-        evidence=[Evidence("crm_deal", deal_id), *(Evidence("policy", pid) for pid in linked)],
-        action=PreparedAction(
-            action_type=COMMENT_ACTION,
-            summary={
-                "title": "Add this comment to the Bitrix deal?",
-                "confirm_label": "Add comment",
-                "fields": [
-                    {"label": "Deal", "value": f"#{deal_id}"},
-                    {"label": "Comment", "value": comment, "long": True},
-                ],
-                "note": "Everyone who can see the deal in Bitrix will see this comment.",
-            },
-            payload=payload,
-            fingerprint=fingerprint(payload),
-        ),
-        limitations=["Nothing is posted until the person presses Add comment."],
-    )
+
+    def work(client: BitrixClient) -> ToolResult:
+        # Show the person which deal this lands on; a mistyped id must not stage.
+        result = (
+            client.call("crm.item.get", {"entityTypeId": DEAL_ENTITY_TYPE_ID, "id": deal_id}).get(
+                "result"
+            )
+            or {}
+        )
+        item = result.get("item")
+        if not item:
+            raise ResourceNotFoundError("That deal was not found in Bitrix.")
+        title = _text(item.get("title"), 160) or f"Deal #{deal_id}"
+        crm_number = _text(item.get(NEW_POLICY_NUMBER_FIELD), 60)
+        payload = {"deal_id": deal_id, "comment": comment}
+        fields = [{"label": "Deal", "value": f"{title} (#{deal_id})"}]
+        if numbers:
+            fields.append({"label": "Linked policies", "value": ", ".join(numbers)})
+        elif crm_number:
+            fields.append({"label": "Policy number in CRM", "value": crm_number})
+        fields.append({"label": "Comment", "value": comment, "long": True})
+        return ToolResult(
+            data={"ready": True, "deal_id": deal_id, "deal_title": title},
+            evidence=[Evidence("crm_deal", deal_id), *(Evidence("policy", pid) for pid in linked)],
+            action=PreparedAction(
+                action_type=COMMENT_ACTION,
+                summary={
+                    "title": "Add this comment to the Bitrix deal?",
+                    "confirm_label": "Add comment",
+                    "fields": fields,
+                    "note": "Everyone who can see the deal in Bitrix will see this comment.",
+                },
+                payload=payload,
+                fingerprint=fingerprint(payload),
+            ),
+            limitations=[_UNTRUSTED, "Nothing is posted until the person presses Add comment."],
+        )
+
+    return _remote(call, work)
 
 
 def post_comment(call: ToolCall, request: ActionRequest) -> ActionResult:
