@@ -341,3 +341,42 @@ def test_gmail_draft_tool_has_no_recipient_argument():
     from core.application.agent.features.coi import EmailDraftInput
 
     assert set(EmailDraftInput.model_fields) == {"job_uuid"}
+
+
+def test_issuance_history_lists_certificates_by_policy_and_holder(world):
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.platform.unit_of_work import UnitOfWork
+
+    service, session, _, proposed = _prepare(world)
+    asyncio.run(service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20))
+    from core.database import DocumentIssuance, Policy
+
+    with UnitOfWork(world.engine) as uow:
+        policy = uow.session.get(Policy, world.ids["auto"])
+        uow.session.add(
+            DocumentIssuance(
+                tenant_id=1,
+                policy_id=policy.id,
+                holder_name="HH EXPRESS INC",
+                holder_name_key="hh express inc",
+                interest_type="Additional Insured",
+                delivery_channel="single_pdf",
+                actor_email="admin@example.com",
+            )
+        )
+        uow.commit()
+    registry = build_default_registry()
+    executor = ToolExecutor(registry, lambda: UnitOfWork(world.engine), world.runtime)
+    outcome = executor.execute(
+        "coi_issuance_history",
+        {"holder": "HH Express"},
+        context=world.context,
+        allowed={"coi_issuance_history"},
+    )
+    assert outcome.status == "ok"
+    assert outcome.envelope["data"]["issuances"][0]["holder"] == "HH EXPRESS INC"
+    missing = executor.execute(
+        "coi_issuance_history", {}, context=world.context, allowed={"coi_issuance_history"}
+    )
+    assert missing.status == "invalid_arguments"

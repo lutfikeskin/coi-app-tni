@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from core.application.agent.actions import (
     ActionRequest,
@@ -331,6 +331,57 @@ def generate_confirmed(call: ToolCall, request: ActionRequest) -> ActionResult:
     )
 
 
+class IssuanceInput(ToolInput):
+    policy_id: int | None = Field(default=None, gt=0)
+    holder: str | None = Field(
+        default=None, min_length=2, max_length=120, description="Holder name or part of it."
+    )
+    limit: int = Field(default=15, ge=1, le=40)
+
+    @model_validator(mode="after")
+    def _some_filter(self):
+        if self.policy_id is None and not self.holder:
+            raise ValueError("Give a policy_id, a holder, or both.")
+        return self
+
+
+def issuance_history(call: ToolCall, args: IssuanceInput) -> ToolResult:
+    """Certificates and letters issued, from the append-only issuance log."""
+
+    from core.application.document_issuances import holder_name_key
+    from core.database import DocumentIssuance
+
+    query = call.session.query(DocumentIssuance).filter(
+        DocumentIssuance.tenant_id == int(call.context.tenant_id)
+    )
+    if args.policy_id is not None:
+        query = query.filter(DocumentIssuance.policy_id == args.policy_id)
+    if args.holder:
+        needle = holder_name_key(args.holder).replace("%", "").replace("_", "")
+        query = query.filter(DocumentIssuance.holder_name_key.contains(needle))
+    total = query.count()
+    rows = query.order_by(DocumentIssuance.issued_at.desc()).limit(args.limit).all()
+    items = [
+        {
+            "issued_at": row.issued_at,
+            "document": row.document_kind,
+            "holder": row.holder_name,
+            "type": row.interest_type,
+            "channel": row.delivery_channel,
+            "policy_id": row.policy_id,
+            "issued_by": row.actor_email,
+        }
+        for row in rows
+    ]
+    policy_ids = sorted({row.policy_id for row in rows if row.policy_id})
+    return ToolResult(
+        data={"total": total, "returned": len(items), "issuances": items},
+        evidence=[Evidence("policy", pid) for pid in policy_ids],
+        has_more=total > len(items),
+        limitations=["The log starts when issuance tracking was added; older issues are absent."],
+    )
+
+
 DRAFT_ACTION_TYPE = "coi.gmail_draft"
 DRAFT_CAPABILITIES = (Capability.POLICY_READ, Capability.COI_COMPOSE, Capability.GMAIL_CONNECT)
 
@@ -462,6 +513,15 @@ FEATURE = FeatureSpec(
             handler=holder_propose,
             capabilities=COI_CAPABILITIES,
             effect="prepare",
+        ),
+        ToolSpec(
+            name="coi_issuance_history",
+            label="Checked certificate history",
+            description="Which certificates or letters were issued, to whom, when and how; "
+            "filter by policy and/or holder name.",
+            input_model=IssuanceInput,
+            handler=issuance_history,
+            capabilities=COI_CAPABILITIES,
         ),
         ToolSpec(
             name="coi_email_draft_prepare",

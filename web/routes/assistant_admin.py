@@ -106,6 +106,28 @@ def create_skill(
     return RedirectResponse("/admin/assistant#skills", status_code=303)
 
 
+@router.post("/admin/assistant/skills/{skill_id}/edit", response_class=HTMLResponse)
+def edit_skill(
+    skill_id: str,
+    request: Request,
+    title: str = Form(""),
+    description: str = Form(""),
+    kind: str = Form("workflow"),
+    body: str = Form(""),
+    context: RequestContext = Depends(MANAGE),
+):
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            SkillService(uow.session, context).update(
+                skill_id, title=title, description=description, body=body, kind=kind
+            )
+            uow.commit()
+    except ApplicationError as exc:
+        messages = [exc.detail, *(f"{item.field}: {item.message}" for item in exc.field_errors)]
+        return _render(request, context, notice={"kind": "error", "messages": messages}, status=422)
+    return RedirectResponse("/admin/assistant#skills", status_code=303)
+
+
 @router.post("/admin/assistant/skills/{skill_id}/status")
 def set_skill_status(
     skill_id: str,

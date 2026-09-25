@@ -255,6 +255,18 @@ def test_assistant_admin_page_manages_skills(app_env):
         created = client.post("/admin/assistant/skills", data=form, follow_redirects=False)
         assert created.status_code == 303
         assert "cargo-certificate-check" in client.get("/admin/assistant").text
+        with UnitOfWork(engine) as uow:
+            from core.agent_models import AgentSkill
+
+            skill_id = uow.session.query(AgentSkill.id).scalar()
+        edited = client.post(
+            f"/admin/assistant/skills/{skill_id}/edit",
+            data={**form, "body": form["body"] + "\n4. Offer a Gmail draft."},
+            follow_redirects=False,
+        )
+        assert edited.status_code == 303
+        page = client.get("/admin/assistant").text
+        assert "4. Offer a Gmail draft." in page and "v2" in page
         bad = client.post("/admin/assistant/skills", data={**form, "body": "short"})
         assert bad.status_code == 422 and "Check the skill fields." in bad.text
     finally:

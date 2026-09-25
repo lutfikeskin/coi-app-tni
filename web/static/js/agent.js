@@ -222,6 +222,7 @@
       confirm.addEventListener('click', () => confirmAction(action.id, card, confirm, key));
       row.appendChild(confirm);
       card.appendChild(row);
+      scheduleExpiry(card, row, action.expires_at);
     } else {
       card.classList.add('is-settled');
       const labels = {
@@ -232,12 +233,52 @@
         executing: 'Working…',
       };
       card.appendChild(el('p', 'agent-action-status', labels[action.status] || action.status));
+      if (action.status === 'expired') card.appendChild(prepareAgainButton());
     }
     container.appendChild(card);
   }
 
-  function renderFeedback(container, runId, current) {
+  function prepareAgainButton() {
+    const button = el('button', 'secondary-button', 'Prepare again');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      input.value = 'Please prepare that again with current details.';
+      input.focus();
+    });
+    return button;
+  }
+
+  function scheduleExpiry(card, row, expiresAt) {
+    if (!expiresAt) return;
+    // Server times are UTC without a zone suffix.
+    const text = /[zZ]|[+-]\d\d:?\d\d$/.test(expiresAt) ? expiresAt : `${expiresAt}Z`;
+    const delay = Date.parse(text) - Date.now();
+    if (Number.isNaN(delay)) return;
+    window.setTimeout(() => {
+      if (!row.isConnected || card.classList.contains('is-settled')) return;
+      row.remove();
+      card.classList.add('is-settled');
+      card.appendChild(el('p', 'agent-action-status', 'This proposal expired.'));
+      card.appendChild(prepareAgainButton());
+    }, Math.max(0, delay));
+  }
+
+  function renderFeedback(container, runId, current, answerNode) {
     const row = el('div', 'agent-feedback');
+    if (answerNode && navigator.clipboard) {
+      const copy = el('button', 'agent-feedback-button', 'Copy');
+      copy.type = 'button';
+      copy.setAttribute('aria-label', 'Copy answer');
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(answerNode.innerText);
+          copy.textContent = 'Copied';
+        } catch (_) {
+          copy.textContent = 'Copy failed';
+        }
+      });
+      row.appendChild(copy);
+    }
     const sessionId = state.sessionId;
     const choose = async (rating) => {
       let comment = null;
@@ -317,7 +358,10 @@
       }
       for (const action of run.actions || []) renderAction(turn, action);
       renderSources(turn, run.sources);
-      if (run.kind === 'message' && run.status === 'completed') renderFeedback(turn, run.id, run.feedback);
+      if (run.kind === 'message' && run.status === 'completed') {
+        const answers = turn.querySelectorAll('.agent-message.is-assistant');
+        renderFeedback(turn, run.id, run.feedback, answers[answers.length - 1]);
+      }
     }
     empty.hidden = any;
     scrollDown();
@@ -522,7 +566,7 @@
             if (typeof data.version === 'number') state.version = data.version;
             renderAssistantHtml(answer, data.html || '');
             renderSources(turn, data.sources);
-            if (state.runId) renderFeedback(turn, state.runId, null);
+            if (state.runId) renderFeedback(turn, state.runId, null, answer);
             break;
           case 'run.cancelled':
             finished = true;

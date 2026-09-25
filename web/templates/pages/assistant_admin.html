@@ -104,6 +104,22 @@
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <button class="secondary-button" type="submit">Delete</button>
               </form>
+              <details class="assistant-skill-edit">
+                <summary>Edit</summary>
+                <form method="post" action="/admin/assistant/skills/{{ skill.id }}/edit" hx-boost="false" class="assistant-skill-form">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <label>Name <input name="title" required maxlength="120" value="{{ skill.title }}"></label>
+                  <label>Use when <input name="description" required maxlength="300" value="{{ skill.description }}"></label>
+                  <label>Type
+                    <select name="kind">
+                      <option value="workflow" {% if skill.kind == 'workflow' %}selected{% endif %}>Workflow</option>
+                      <option value="guide" {% if skill.kind == 'guide' %}selected{% endif %}>Guide</option>
+                    </select>
+                  </label>
+                  <label>Steps or guidance <textarea name="body" rows="8" required maxlength="6000">{{ skill.body }}</textarea></label>
+                  <div><button class="primary-button" type="submit">Save changes</button></div>
+                </form>
+              </details>
               {% endif %}
             </td>
           </tr>
