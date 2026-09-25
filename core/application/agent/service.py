@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from core.application.agent import markdown
 from core.application.agent.access import require_agent_access
-from core.application.agent.actions import ActionRegistry
+from core.application.agent.actions import ActionRegistry, ActionRequest
 from core.application.agent.contracts import (
     AgentRuntime,
     AgentRuntimeError,
@@ -234,7 +234,7 @@ class AgentService:
                 runtime=self.app_runtime,
                 agent_session_id=session_id,
             )
-            result = spec.execute(call, payload, fingerprint)
+            result = spec.execute(call, ActionRequest(action_id, payload, fingerprint))
             store = AgentStore(session, self.context, self.settings)
             store.settle_action(action_id, ok=True, outcome=result.outcome, error_code=None)
             return result

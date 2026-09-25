@@ -6,4 +6,6 @@ from core.application.agent.actions import ActionRegistry
 
 
 def build_default_actions() -> ActionRegistry:
-    return ActionRegistry([])
+    from core.application.agent.features import coi
+
+    return ActionRegistry([*coi.ACTIONS])

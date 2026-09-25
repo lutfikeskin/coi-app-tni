@@ -25,7 +25,16 @@ class ActionResult:
     outcome: dict[str, Any] = field(default_factory=dict)
 
 
-ActionHandler = Callable[[ToolCall, dict[str, Any], str], ActionResult]
+ActionHandler = Callable[[ToolCall, "ActionRequest"], ActionResult]
+
+
+@dataclass(frozen=True)
+class ActionRequest:
+    """The stored proposal. ``payload`` is exactly what the person reviewed."""
+
+    action_id: str
+    payload: dict[str, Any]
+    fingerprint: str
 
 
 @dataclass(frozen=True)

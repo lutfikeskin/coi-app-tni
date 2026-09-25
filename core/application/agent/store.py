@@ -681,7 +681,7 @@ class AgentStore:
                     item
                     for item in evidence_kinds.normalize(run.evidence or [])
                     if evidence_kinds.authorized(self.db, self.context, item)
-                ]
+                ],
             ),
         }
 

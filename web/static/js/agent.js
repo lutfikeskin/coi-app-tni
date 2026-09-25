@@ -502,6 +502,8 @@
       });
       card.classList.add('is-settled');
       button.parentElement.remove();
+      card.appendChild(el('p', 'agent-action-status',
+        result.action_status === 'executed' ? 'Done.' : 'This action failed.'));
       if (typeof result.version === 'number') state.version = result.version;
       const turn = newTurn(null);
       const node = el('div', result.action_status === 'executed' ? 'agent-message is-assistant' : 'agent-message is-notice');
