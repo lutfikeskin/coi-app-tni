@@ -111,7 +111,8 @@ scheduler process so periodic maintenance tasks are not duplicated.
 All three roles write INFO and DEBUG logs to stdout and WARNING and above to
 stderr, so hosts that label stderr as errors (Railway does) show severity
 correctly. `core/platform/log_streams.py` implements the split for loguru,
-Celery, and the Uvicorn log config.
+Celery, and the Uvicorn log config. Command-line scripts (no `SERVICE_ROLE`)
+keep every log line on stderr because several print JSON reports on stdout.
 
 ## Database and schema changes
 

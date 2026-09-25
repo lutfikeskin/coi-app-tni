@@ -18,15 +18,21 @@ logger.remove()
 _CONSOLE_FORMAT = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
 _WARNING_NO = logger.level("WARNING").no
 
-# INFO to stdout and WARNING+ to stderr, so hosts that treat stderr as errors
-# (Railway) label log lines correctly. See core/platform/log_streams.py.
-logger.add(
-    sys.stdout,
-    format=_CONSOLE_FORMAT,
-    level="INFO",
-    filter=lambda record: record["level"].no < _WARNING_NO,
-)
-logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="WARNING")
+
+if (os.environ.get("SERVICE_ROLE") or "").strip():
+    # web/worker/scheduler: INFO to stdout and WARNING+ to stderr, so hosts that
+    # treat stderr as errors (Railway) label lines correctly. See
+    # core/platform/log_streams.py.
+    logger.add(
+        sys.stdout,
+        format=_CONSOLE_FORMAT,
+        level="INFO",
+        filter=lambda record: record["level"].no < _WARNING_NO,
+    )
+    logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="WARNING")
+else:
+    # CLI scripts print JSON reports on stdout; keep all logs on stderr.
+    logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="INFO")
 
 logger.add(
     os.path.join(LOG_DIR, "app.log"),

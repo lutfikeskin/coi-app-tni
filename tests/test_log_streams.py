@@ -76,3 +76,37 @@ def test_start_script_passes_the_uvicorn_log_config():
     script = (ROOT / "scripts" / "railway-start.sh").read_text(encoding="utf-8")
 
     assert "--log-config deploy/uvicorn-logging.json" in script
+
+
+def _loguru_streams(service_role: str | None) -> tuple[str, str]:
+    import os
+    import subprocess
+
+    env = {key: value for key, value in os.environ.items() if key != "SERVICE_ROLE"}
+    if service_role:
+        env["SERVICE_ROLE"] = service_role
+    code = "from core.logger import logger; logger.info('INFO-LINE'); logger.warning('WARN-LINE')"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout, result.stderr
+
+
+def test_cli_processes_keep_logs_off_stdout():
+    # Scripts such as run_extraction_evaluation.py print JSON on stdout.
+    stdout, stderr = _loguru_streams(None)
+
+    assert stdout == ""
+    assert "INFO-LINE" in stderr and "WARN-LINE" in stderr
+
+
+def test_service_processes_split_loguru_by_level():
+    stdout, stderr = _loguru_streams("worker")
+
+    assert "INFO-LINE" in stdout and "WARN-LINE" not in stdout
+    assert "WARN-LINE" in stderr and "INFO-LINE" not in stderr

@@ -136,7 +136,7 @@ and ignored in production.
 | `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Expiry recorded on PDFs attached to Gmail draft operations. **The purge is not scheduled yet**: nothing in the current release deletes expired PDFs or operation rows, so they remain until a cleanup is added. Treat the database as holding these PDFs indefinitely for now. |
 | `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Same, for Gmail draft operation records. |
 | `TELEMETRY_HASH_SALT` | empty | **Secret.** Salt for hashing identifiers in telemetry. Set a random value in production. |
-| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). Console logs go to stdout below WARNING and to stderr from WARNING up. |
+| `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). When `SERVICE_ROLE` is set (web, worker, scheduler), console logs below WARNING go to stdout and WARNING and above to stderr. Scripts without `SERVICE_ROLE` log only to stderr so their stdout stays machine-readable. |
 | `EXTRACTION_CACHE_DIR` | system temp | Disposable local extraction cache. |
 
 ## Database tuning
