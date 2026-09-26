@@ -52,6 +52,8 @@ class AgentSession(Base):
     version = Column(Integer, nullable=False, default=1)
     status = Column(String(16), nullable=False, default="active")
     title = Column(String(80), nullable=True)
+    # When the title was set; retention erases it as content from that time.
+    title_set_at = Column(DateTime, nullable=True)
     model = Column(String(128), nullable=False)
     codec = Column(String(64), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -101,6 +103,7 @@ class AgentRun(Base):
         ),
         Index("ix_agent_runs_status_lease", "status", "lease_expires_at"),
         Index("ix_agent_runs_user_created", "tenant_id", "user_id", "created_at"),
+        Index("ix_agent_runs_created", "created_at"),  # retention sweeps
     )
 
     id = Column(String(36), primary_key=True, default=new_id)

@@ -53,7 +53,7 @@ agent.js panel (outside #main-content, survives boosted navigation)
 
 - `core/application/agent/`: contracts, registry, executor, store, service, prompt, evidence links, Markdown renderer, skills, and `features/` (one module per feature).
 - `integrations/agent/pydantic_runtime.py`: the only module that imports Pydantic AI or Google types.
-- Tables: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets` (migration `v7w8x9y0z1a2`), and `agent_skills` (`w8x9y0z1a2b3`). Answer feedback columns on `agent_runs` come from `x9y0z1a2b3c4`.
+- Tables: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets` (migration `v7w8x9y0z1a2`), and `agent_skills` (`w8x9y0z1a2b3`). Answer feedback columns on `agent_runs` come from `x9y0z1a2b3c4`; `agent_sessions.title_set_at` and the `agent_runs(created_at)` index from `y0z1a2b3c4d5`.
 
 A new capability is a feature module: input models, handlers, a `ToolSpec` per tool, and optionally an `ActionSpec` for its confirmed effect. The coordinator, routes and panel do not change.
 
@@ -86,7 +86,7 @@ Defaults, overridable within validated bounds (see `.env.example`):
 - One running reply per user and per conversation, 4 per deployment, 6 messages and 10 confirmations a minute per user.
 - A provider error (429 or 5xx) is retried once only before anything was streamed. After a tool call it fails the reply; proposals already staged in that reply stay on screen and can still be confirmed.
 - 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage. A reply that stopped early pays its reported usage plus at most one request, because a request sent without an answer may still be billed. A reply whose process died (lease expired) is charged the same way when it is recovered, on the next admission, conversation load or cleanup run, so restarts do not leave reservations behind.
-- Retention: message text, replay history, proposals and feedback comments are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
+- Retention: message text, replay history, proposals and feedback comments are erased after `AGENT_CONTENT_DAYS` (30). A conversation title (the first message, or a name typed on rename) is erased 30 days after it was set, even while the conversation is in use; the panel then shows "New conversation". Run metadata is deleted after `AGENT_METADATA_DAYS` (180), in batches of 500 runs, at most 20 batches per cleanup run. The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
 
 ## HTTP contract
 
@@ -103,7 +103,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 
 ## Activation
 
-1. Apply migrations through `x9y0z1a2b3c4` (`alembic upgrade head`).
+1. Apply migrations through `y0z1a2b3c4d5` (`alembic upgrade head`).
 2. Confirm that the Gemini account's data-processing terms cover customer data in chats.
 3. Run the live evaluation on synthetic data:
    `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.

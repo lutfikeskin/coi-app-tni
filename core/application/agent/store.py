@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, update
+from sqlalchemy import delete, func, null, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -167,8 +167,8 @@ class AgentStore:
     def rename(self, session_id: str, title: str) -> dict[str, Any]:
         row = self.owned(session_id, lock=True)
         row.title = title
+        row.title_set_at = row.updated_at = datetime.utcnow()
         row.version += 1
-        row.updated_at = datetime.utcnow()
         self.db.flush()
         return self.summary(row)
 
@@ -465,7 +465,7 @@ class AgentStore:
         row.version += 1
         row.updated_at = now
         if not row.title and command.kind == "message":
-            row.title = title_from_message(command.message)
+            row.title, row.title_set_at = title_from_message(command.message), now
         budget.charged_tokens += reservation
         run = AgentRun(
             tenant_id=self.tenant_id,
@@ -936,8 +936,26 @@ def expire_stranded_actions(session: Session, now: datetime, *, tenant_id: int |
     )
 
 
+PURGE_BATCH = 500
+PURGE_MAX_BATCHES = 20
+
+
+def _delete_runs(session: Session, run_ids: list[str]) -> int:
+    for model in (AgentMessage, AgentToolCall, AgentAction):
+        session.query(model).filter(model.run_id.in_(run_ids)).delete(synchronize_session=False)
+    return (
+        session.query(AgentRun).filter(AgentRun.id.in_(run_ids)).delete(synchronize_session=False)
+    )
+
+
 def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | None = None):
-    """Retention: interrupt stale runs, expire proposals, erase old content."""
+    """Retention: interrupt stale runs, expire proposals, erase old content.
+
+    Every step touches only rows that still hold something to remove, so a
+    sweep of an already-clean database writes nothing. Deletes run in batches
+    of ``PURGE_BATCH`` ids, at most ``PURGE_MAX_BATCHES`` per call; a backlog
+    drains over successive scheduled cleanups.
+    """
 
     now = now or datetime.utcnow()
     stale = interrupt_expired_runs(session, settings, now)
@@ -949,60 +967,87 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
         .update({"status": "expired", "payload": None}, synchronize_session=False)
     )
     content_cutoff = now - timedelta(days=settings.content_days)
+    # request_digest is set on every admitted run and cleared only here, so it
+    # marks the runs whose content is still present. JSON columns are set to
+    # SQL NULL (not JSON null) so the same check works for them.
     old_runs = session.query(AgentRun.id).filter(
-        AgentRun.created_at < content_cutoff, AgentRun.status != "running"
+        AgentRun.created_at < content_cutoff,
+        AgentRun.status != "running",
+        AgentRun.request_digest.is_not(None),
     )
     erased = (
         session.query(AgentMessage)
         .filter(AgentMessage.run_id.in_(old_runs), AgentMessage.content.is_not(None))
         .update({"content": None}, synchronize_session=False)
     )
-    session.query(AgentAction).filter(
-        AgentAction.run_id.in_(old_runs),
-        (AgentAction.payload.is_not(None)) | (AgentAction.summary.is_not(None)),
-    ).update({"payload": None, "summary": None, "outcome": None}, synchronize_session=False)
-    session.query(AgentRun).filter(AgentRun.id.in_(old_runs)).update(
-        {
-            "page_context": None,
-            "evidence": None,
-            "native_history": None,
-            "request_digest": None,
-            "feedback_comment": None,
-        },
-        synchronize_session=False,
+    session.query(AgentAction).filter(AgentAction.run_id.in_(old_runs)).update(
+        {"payload": null(), "summary": null(), "outcome": null()}, synchronize_session=False
     )
-    old_sessions = session.query(AgentRun.session_id).filter(AgentRun.id.in_(old_runs))
-    session.query(AgentSession).filter(
-        AgentSession.id.in_(old_sessions), AgentSession.updated_at < content_cutoff
-    ).update({"title": None}, synchronize_session=False)
+    runs_erased = (
+        session.query(AgentRun)
+        .filter(AgentRun.id.in_(old_runs))
+        .update(
+            {
+                "page_context": null(),
+                "evidence": null(),
+                "native_history": null(),
+                "request_digest": None,
+                "feedback_comment": None,
+            },
+            synchronize_session=False,
+        )
+    )
+    # Titles are content (usually the first message, or a name the user typed)
+    # and expire from the time they were set, whether or not the conversation
+    # is still in use. The panel shows "New conversation" for an erased title.
+    titles_erased = (
+        session.query(AgentSession)
+        .filter(
+            AgentSession.title.is_not(None),
+            func.coalesce(AgentSession.title_set_at, AgentSession.created_at) < content_cutoff,
+        )
+        .update({"title": None, "title_set_at": None}, synchronize_session=False)
+    )
     metadata_cutoff = now - timedelta(days=settings.metadata_days)
-    doomed = [
-        run_id
-        for (run_id,) in session.query(AgentRun.id).filter(
-            AgentRun.created_at < metadata_cutoff, AgentRun.status != "running"
+    deleted_runs = 0
+    for _ in range(PURGE_MAX_BATCHES):
+        doomed = [
+            run_id
+            for (run_id,) in session.query(AgentRun.id)
+            .filter(AgentRun.created_at < metadata_cutoff, AgentRun.status != "running")
+            .order_by(AgentRun.created_at)
+            .limit(PURGE_BATCH)
+        ]
+        if not doomed:
+            break
+        deleted_runs += _delete_runs(session, doomed)
+    sessions_deleted = 0
+    for _ in range(PURGE_MAX_BATCHES):
+        empty_sessions = [
+            session_id
+            for (session_id,) in session.query(AgentSession.id)
+            .filter(
+                AgentSession.updated_at < metadata_cutoff,
+                ~AgentSession.id.in_(session.query(AgentRun.session_id)),
+            )
+            .limit(PURGE_BATCH)
+        ]
+        if not empty_sessions:
+            break
+        session.query(AgentAction).filter(AgentAction.session_id.in_(empty_sessions)).delete(
+            synchronize_session=False
         )
-    ]
-    for model in (AgentMessage, AgentToolCall, AgentAction):
-        session.query(model).filter(model.run_id.in_(doomed)).delete(synchronize_session=False)
-    deleted_runs = (
-        session.query(AgentRun).filter(AgentRun.id.in_(doomed)).delete(synchronize_session=False)
-    )
-    empty_sessions = [
-        session_id
-        for (session_id,) in session.query(AgentSession.id).filter(
-            AgentSession.updated_at < metadata_cutoff,
-            ~AgentSession.id.in_(session.query(AgentRun.session_id)),
+        sessions_deleted += (
+            session.query(AgentSession)
+            .filter(AgentSession.id.in_(empty_sessions))
+            .delete(synchronize_session=False)
         )
-    ]
-    session.query(AgentAction).filter(AgentAction.session_id.in_(empty_sessions)).delete(
-        synchronize_session=False
-    )
-    session.query(AgentSession).filter(AgentSession.id.in_(empty_sessions)).delete(
-        synchronize_session=False
-    )
     return {
         "runs_interrupted": stale,
         "actions_expired": expired_actions,
         "messages_erased": erased,
+        "runs_erased": runs_erased,
+        "titles_erased": titles_erased,
         "runs_deleted": deleted_runs,
+        "sessions_deleted": sessions_deleted,
     }

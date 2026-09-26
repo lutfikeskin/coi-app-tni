@@ -107,6 +107,9 @@ def _purge_assistant_data(runtime) -> dict[str, int]:
         "agent_runs_interrupted": counts["runs_interrupted"],
         "agent_actions_expired": counts["actions_expired"],
         "agent_messages_erased": counts["messages_erased"],
+        "agent_runs_erased": counts["runs_erased"],
+        "agent_titles_erased": counts["titles_erased"],
         "agent_runs_deleted": counts["runs_deleted"],
+        "agent_sessions_deleted": counts["sessions_deleted"],
         "agent_purge_errors": 0,
     }

@@ -11,6 +11,7 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from core.agent_models import AgentBudget, AgentMessage, AgentRun, AgentSession, AgentToolCall
 from core.application.agent import service as service_module
+from core.application.agent import store as store_module
 from core.application.agent.contracts import AgentUsage
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.registry import build_default_registry
@@ -406,12 +407,18 @@ def test_retention_erases_old_content_and_keeps_recent(world):
         result = purge_agent_data(uow.session, SETTINGS)
         uow.commit()
     assert result["messages_erased"] == 2
+    assert result["runs_erased"] == 1
     db = get_session(world.engine)
     try:
         assert all(m.content is None for m in db.query(AgentMessage).all())
         assert db.get(AgentRun, admission.run_id).native_history is None
     finally:
         db.close()
+    # A second sweep finds nothing left to erase (M10).
+    with world.uow() as uow:
+        again = purge_agent_data(uow.session, SETTINGS)
+        uow.commit()
+    assert (again["messages_erased"], again["runs_erased"], again["titles_erased"]) == (0, 0, 0)
     with world.uow() as uow:
         uow.session.get(AgentRun, admission.run_id).created_at = datetime.utcnow() - timedelta(
             days=SETTINGS.metadata_days + 1
@@ -427,6 +434,79 @@ def test_retention_erases_old_content_and_keeps_recent(world):
     try:
         assert db.query(AgentRun).count() == 0
         assert db.query(AgentSession).count() == 0
+    finally:
+        db.close()
+
+
+def _set_title_age(world, session_id, days):
+    with world.uow() as uow:
+        uow.session.get(AgentSession, session_id).title_set_at = datetime.utcnow() - timedelta(
+            days=days
+        )
+        uow.commit()
+
+
+def _purge(world):
+    with world.uow() as uow:
+        result = purge_agent_data(uow.session, SETTINGS)
+        uow.commit()
+    return result
+
+
+def test_retention_erases_titles_from_when_they_were_set_even_in_active_chats(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    assert asyncio.run(service.load_session(session["id"]))["title"] == "Find 9300217157"
+
+    # The first message (and so the title) is old; the conversation is still in use.
+    _set_title_age(world, session["id"], SETTINGS.content_days + 1)
+    with world.uow() as uow:
+        uow.session.get(AgentSession, session["id"]).updated_at = datetime.utcnow()
+        uow.commit()
+    assert _purge(world)["titles_erased"] == 1
+    assert asyncio.run(service.load_session(session["id"]))["title"] == "New conversation"
+
+    # A rename is content too: it expires from the rename, not from the first message.
+    asyncio.run(service.rename_session(session["id"], "Rebber renewal"))
+    assert _purge(world)["titles_erased"] == 0
+    assert asyncio.run(service.load_session(session["id"]))["title"] == "Rebber renewal"
+    _set_title_age(world, session["id"], SETTINGS.content_days + 1)
+    assert _purge(world)["titles_erased"] == 1
+    assert asyncio.run(service.load_session(session["id"]))["title"] == "New conversation"
+
+
+def test_retention_deletes_in_bounded_batches(world, monkeypatch):
+    monkeypatch.setattr(store_module, "PURGE_BATCH", 2)
+    monkeypatch.setattr(store_module, "PURGE_MAX_BATCHES", 2)
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    for turn in range(1, 6):
+        run_turn(
+            service, session["id"], command(f"turn {turn}", version=turn, key=f"batch-{turn}" * 3)
+        )
+    old = datetime.utcnow() - timedelta(days=SETTINGS.metadata_days + 1)
+    with world.uow() as uow:
+        for run in uow.session.query(AgentRun).all():
+            run.created_at = old
+        uow.session.get(AgentSession, session["id"]).updated_at = old
+        uow.commit()
+
+    first = _purge(world)
+    assert (first["runs_deleted"], first["sessions_deleted"]) == (4, 0)
+    db = get_session(world.engine)
+    try:
+        assert db.query(AgentRun).count() == 1
+        assert db.query(AgentMessage).count() == 2  # the surviving run's pair
+    finally:
+        db.close()
+    second = _purge(world)
+    assert (second["runs_deleted"], second["sessions_deleted"]) == (1, 1)
+    db = get_session(world.engine)
+    try:
+        assert db.query(AgentRun).count() == 0
+        assert db.query(AgentSession).count() == 0
+        assert db.query(AgentMessage).count() == 0
     finally:
         db.close()
 

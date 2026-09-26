@@ -7,7 +7,7 @@ only when its tests pass.
 ## 0. Setup
 
 - [x] Decide runtime: rebuilt on `main` with Pydantic AI; Tau branch kept for reference only.
-- [x] New migrations chained after `u6v7w8x9y0z1` (`v7w8x9y0z1a2`, `w8x9y0z1a2b3`).
+- [x] New migrations chained after `u6v7w8x9y0z1` (`v7w8x9y0z1a2`, `w8x9y0z1a2b3`, `x9y0z1a2b3c4`, `y0z1a2b3c4d5`).
 - [x] Runtime spike with a fake model: tool calls, full-run streaming, history round-trip, limits, no auto-registered tools.
 - [x] Pin `pydantic-ai-slim[google]==2.31.0`; no shared dependency changed.
 
@@ -79,8 +79,8 @@ only when its tests pass.
 - [x] Answer feedback, admin quality view, browser test for the panel.
 - [ ] Run the live evaluation with the chosen model and review answers.
 - [ ] Provider data-processing approval, then admin beta in production.
-- [x] Fix the High findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2) and M1, M2.
-- [ ] Fix the remaining Phase 1 findings (M4, M5, M6, M10) and decide M3 and M7.
+- [x] Fix the High findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2) and M1, M2, M6, M10.
+- [ ] Fix the remaining Phase 1 findings (M4, M5) and decide M3 and M7.
 
 ## Later
 
