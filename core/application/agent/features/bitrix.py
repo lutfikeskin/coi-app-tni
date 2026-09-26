@@ -32,6 +32,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.text import collapse_lines, link_or_markup_problem
 from core.application.authorization import Capability
 from core.application.errors import (
     ApplicationValidationError,
@@ -124,7 +125,23 @@ class DealSearchInput(ToolInput):
 
 
 class CommentInput(DealRef):
-    text: str = Field(min_length=3, max_length=1000, description="Comment to add to the deal.")
+    text: str = Field(
+        min_length=3,
+        max_length=1000,
+        description="Plain-text comment to add to the deal. No links or [tags].",
+    )
+
+    @field_validator("text")
+    @classmethod
+    def _plain(cls, value: str) -> str:
+        # Bitrix renders BBCode and loads linked images when staff open the deal.
+        problem = link_or_markup_problem(value)
+        if problem:
+            raise ValueError(problem)
+        collapsed = collapse_lines(value)
+        if len(collapsed) < 3:
+            raise ValueError("Write a comment of at least 3 characters.")
+        return collapsed
 
 
 def _resolve_deal(call: ToolCall, ref: DealRef) -> tuple[int, list[int]]:

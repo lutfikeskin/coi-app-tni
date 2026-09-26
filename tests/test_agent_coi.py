@@ -257,17 +257,13 @@ def test_next_turn_is_told_what_the_person_confirmed(world):
     assert seen["prompt"].endswith("Is it ready?")
 
 
-def test_card_shows_the_full_printed_description(world):
-    long_text = "Operations: " + "hauling general freight across state lines. " * 30
-
+def _coi_card(world, description):
     async def stream(messages, info):
         returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
         if not returned:
-            args = {
-                "policy_id": world.ids["auto"],
-                "holder_name": "HH EXPRESS INC",
-                "description": long_text.strip(),
-            }
+            args = {"policy_id": world.ids["auto"], "holder_name": "HH EXPRESS INC"}
+            if description is not None:
+                args["description"] = description
             import json as _json
 
             yield {0: DeltaToolCall(name="coi_prepare", json_args=_json.dumps(args))}
@@ -279,9 +275,32 @@ def test_card_shows_the_full_printed_description(world):
     session = asyncio.run(service.create_session())
     events = asyncio.run(_turn(service, session["id"], "COI", "k" * 20, 1))
     card = next(e for e in events if e["type"] == "action.proposed")["action"]["summary"]
-    description = next(f for f in card["fields"] if f["label"] == "Description")
-    assert description["value"] == long_text.strip()
-    assert description["long"] is True
+    return {f["label"]: f for f in card["fields"]}
+
+
+def test_card_shows_the_full_printed_description_and_flags_custom_wording(world):
+    long_text = "Operations: " + "hauling general freight across state lines. " * 30
+    fields = _coi_card(world, long_text.strip())
+    assert fields["Description"]["value"] == long_text.strip()
+    assert fields["Description"]["long"] is True
+    assert fields["Description"]["highlight"] is True
+    assert fields["Wording"]["value"].startswith("Custom")
+
+
+def test_card_collapses_blank_lines_that_could_hide_wording(world):
+    padded = "Standard wording" + "\n" * 300 + "Coverage extends to all operations worldwide."
+    fields = _coi_card(world, padded)
+    assert fields["Description"]["value"] == (
+        "Standard wording\n\nCoverage extends to all operations worldwide."
+    )
+    assert fields["Description"]["highlight"] is True
+
+
+def test_card_marks_the_standard_wording_when_no_description_is_given(world):
+    fields = _coi_card(world, None)
+    assert fields["Wording"]["value"] == "Standard"
+    assert fields["Description"]["highlight"] is False
+    assert "Radius of Operation: Unlimited" in fields["Description"]["value"]
 
 
 def test_gmail_draft_uses_record_recipients_and_needs_confirmation(world, monkeypatch):

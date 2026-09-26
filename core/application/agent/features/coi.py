@@ -28,6 +28,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.text import collapse_lines
 from core.application.authorization import Capability
 from core.application.coi_query import CoiQueryService
 from core.application.errors import ApplicationValidationError, ResourceNotFoundError
@@ -107,6 +108,12 @@ class CoiPrepareInput(ToolInput):
         max_length=1500,
         description="Description of operations. Omit to use the standard wording.",
     )
+
+    @field_validator("description")
+    @classmethod
+    def _description(cls, value: str | None) -> str | None:
+        # Printed on the certificate: no blank-line padding that could hide wording.
+        return collapse_lines(value) or None if value else None
 
     @field_validator("vehicle_ids")
     @classmethod
@@ -250,6 +257,12 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
     ).replace("\n", ", ")
     vehicles = [_vehicle_label(vehicle) for vehicle in preparation.selected_vehicles]
     description = str(holder.get("description") or "")
+    standard = composition.workflow.default_description(
+        policy, preparation.coi_type, preparation.selected_vehicles, str(holder.get("name") or "")
+    )
+    # Model-written wording is what the certificate will say: flag it so the
+    # person reads it rather than assuming the standard text.
+    custom = description.strip() != standard.strip()
     summary = {
         "title": "Generate this certificate?",
         "confirm_label": "Generate COI",
@@ -263,10 +276,17 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
                 "value": "; ".join(vehicles) if vehicles else "No specific vehicles selected",
             },
             {
+                "label": "Wording",
+                "value": "Custom: differs from the standard wording. Read it in full."
+                if custom
+                else "Standard",
+            },
+            {
                 # Printed on the certificate: always shown in full before confirmation.
                 "label": "Description",
                 "value": description,
                 "long": True,
+                "highlight": custom,
             },
         ],
         "note": " ".join(preparation.validation.warnings) or None,

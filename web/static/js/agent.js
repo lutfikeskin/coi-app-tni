@@ -203,7 +203,8 @@
       const list = el('dl');
       for (const field of fields) {
         list.appendChild(el('dt', '', field.label));
-        list.appendChild(el('dd', field.long ? 'agent-action-long' : '', field.value ?? '—'));
+        const classes = [field.long ? 'agent-action-long' : '', field.highlight ? 'is-custom' : ''];
+        list.appendChild(el('dd', classes.filter(Boolean).join(' '), field.value ?? '—'));
       }
       card.appendChild(list);
     }

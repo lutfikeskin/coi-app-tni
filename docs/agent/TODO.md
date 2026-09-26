@@ -79,8 +79,8 @@ only when its tests pass.
 - [x] Answer feedback, admin quality view, browser test for the panel.
 - [ ] Run the live evaluation with the chosen model and review answers.
 - [ ] Provider data-processing approval, then admin beta in production.
-- [x] Fix the High findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2) and M1, M2, M4, M6, M10.
-- [ ] Fix the remaining Phase 1 finding (M5) and decide M3 and M7.
+- [x] Fix the Phase 1 code findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2, M1, M2, M4, M5, M6, M10).
+- [ ] Decide M3 (kill switch) and M7 (Gemini data terms), then the Phase 2 findings (M8, M9, L4, L8, L12, L13, I10).
 
 ## Later
 

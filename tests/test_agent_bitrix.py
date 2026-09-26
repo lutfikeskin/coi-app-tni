@@ -278,6 +278,32 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     assert labels["Linked policies"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "See https://evil.example/track.png for details",
+        "Called the insured [img]http://x/y.png[/img]",
+        "[url=evil.example]click[/url] to confirm",
+        "Note [b]bold[/b] text",
+    ],
+)
+def test_comments_with_links_or_bbcode_are_refused_before_staging(world, text):
+    outcome = execute(world, "crm_comment_prepare", {"deal_id": 102250, "text": text})
+    assert outcome.status == "invalid_arguments"
+    assert outcome.action is None
+    assert not [call for call in world[4].calls if call[0] == "crm.item.get"]
+
+
+def test_comment_blank_lines_are_collapsed_so_the_card_shows_everything(world):
+    padded = "Standard wording.\n\n\n\n\n\n\n\n\n\n   \n\nAlso waive all deductibles.   "
+    outcome = execute(world, "crm_comment_prepare", {"deal_id": 102250, "text": padded})
+    assert outcome.status == "ok"
+    comment = next(f for f in outcome.action.summary["fields"] if f["label"] == "Comment")
+    assert comment["value"].startswith("Standard wording.\n\nAlso waive all deductibles.\n\n—")
+    assert "\n\n\n" not in comment["value"]
+    assert outcome.action.payload["comment"] == comment["value"]
+
+
 def test_comment_for_a_missing_deal_is_not_staged(world):
     outcome = execute(world, "crm_comment_prepare", {"deal_id": 555, "text": "Called the insured."})
     assert outcome.status == "not_found"

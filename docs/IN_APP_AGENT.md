@@ -35,6 +35,7 @@ CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one 
 
 - Reads use the existing webhook (`crm` scope; `user_basic` for people's names). People's names come from one `batch` request; deal stage and carrier lists are cached in-process for 10 minutes to stay under Bitrix's 2 requests a second. A policy maps to a deal through `Policy.bitrix_deal_id`, set by the Bitrix premium sync; unlinked policies are found with `crm_deal_search`.
 - Timeline comments, activity subjects and contact fields are customer-controllable text. They are truncated, labelled as data, and never choose a write target. Requisites are never read.
+- Comments are plain text: web addresses and BBCode `[tags]` are refused, and blank-line padding is collapsed so the card shows the whole comment.
 - Before the comment card is shown, the deal is read from Bitrix: a missing deal is refused, and the card shows the deal title and linked policy numbers. A confirmed comment is posted with `crm.timeline.comment.add`. If Bitrix accepted it but saving the result failed, the confirmation reports an unknown outcome and is never retried. Bitrix attributes it to the webhook's owner, so the comment ends with "Added from TNI Ops by <user>".
 - Deal links go through `/agent/crm/deals/{id}`, which redirects to the configured portal.
 - Not yet: tasks (needs the `task` scope), stage or field updates (trigger Bitrix automation), notifications (`im` scope), and outbound events.
@@ -76,6 +77,7 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 - A new certificate holder is only proposed; the model cannot set a holder email, because the library email becomes the default Gmail draft recipient.
 - After a confirmation, the next message tells the model what was confirmed and whether it succeeded (a server-written note).
 - The model cannot create links. Sources are internal links built from server evidence. Answers render server-side from an escape-first Markdown subset with no links, images or HTML.
+- Text the model wrote for a document or a CRM comment is shown in full on the card (blank lines collapsed, no scroll box). The COI card says whether the description is the standard wording or custom, and highlights custom wording.
 - Confirmations are bound to a fingerprint. COI confirmation re-runs `prepare_single` and refuses if the policy, holder, vehicles, coverage or description changed. Letters compare every printed field. A confirmation executes once (the action row is claimed under a lock), keeps its lease alive while it runs, and uses the job idempotency key `agent-action-<id>`. An action still executing 15 minutes after confirmation is marked failed with an unknown outcome and is never retried automatically.
 - Logs and telemetry carry status, counts, timing and error codes only; no prompts, answers or tool results.
 
