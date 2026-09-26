@@ -346,23 +346,10 @@ class AgentStore:
         """Mark runs whose owner stopped heartbeating as interrupted."""
 
         now = datetime.utcnow()
-        expired = (
-            self.db.query(AgentRun)
-            .filter(
-                AgentRun.tenant_id == self.tenant_id,
-                AgentRun.status == "running",
-                AgentRun.lease_expires_at <= now,
-            )
-            .with_for_update()
-            .all()
-        )
-        for run in expired:
-            run.status, run.error_code, run.completed_at = "interrupted", "agent.interrupted", now
-            run.fence += 1
-            self._close_tool_calls(run.id, "agent.interrupted")
+        count = interrupt_expired_runs(self.db, self.settings, now, tenant_id=self.tenant_id)
         expire_stranded_actions(self.db, now, tenant_id=self.tenant_id)
         self.db.flush()
-        return len(expired)
+        return count
 
     def resolve_page(self, page: PageContext) -> dict[str, Any] | None:
         if page.resource_type is None and page.resource_id is None:
@@ -867,6 +854,69 @@ class AgentStore:
 STRANDED_ACTION_MINUTES = 15
 
 
+def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
+    """Tokens an interrupted run keeps: what it recorded plus at most one request.
+
+    Its process died without reporting usage, so one request may have been in
+    flight. Bounded by the reservation, as in ``AgentStore._charge``.
+    """
+
+    if not run.reserved_tokens:
+        return 0
+    recorded = (run.input_tokens or 0) + (run.output_tokens or 0)
+    return min(run.reserved_tokens, recorded + settings.input_tokens + settings.output_tokens)
+
+
+def interrupt_expired_runs(
+    session: Session, settings: AgentSettings, now: datetime, *, tenant_id: int | None = None
+) -> int:
+    """Interrupt runs whose lease expired and release the rest of their reservation.
+
+    Locks the tenant's budget row before its run rows, the order ``admit`` and
+    ``finalize`` use, so the refund cannot race a concurrent admission.
+    """
+
+    tenants = session.query(AgentRun.tenant_id).filter(
+        AgentRun.status == "running", AgentRun.lease_expires_at <= now
+    )
+    if tenant_id is not None:
+        tenants = tenants.filter(AgentRun.tenant_id == tenant_id)
+    count = 0
+    for (tenant,) in tenants.distinct().order_by(AgentRun.tenant_id):
+        session.execute(
+            update(AgentBudget)
+            .where(AgentBudget.tenant_id == tenant)
+            .values(version=AgentBudget.version + 1)
+        )
+        budget = session.query(AgentBudget).filter_by(tenant_id=tenant).populate_existing().first()
+        expired = (
+            session.query(AgentRun)
+            .filter(
+                AgentRun.tenant_id == tenant,
+                AgentRun.status == "running",
+                AgentRun.lease_expires_at <= now,
+            )
+            .with_for_update()
+            .all()
+        )
+        for run in expired:
+            run.status, run.error_code, run.completed_at = "interrupted", "agent.interrupted", now
+            run.fence += 1
+            session.query(AgentToolCall).filter_by(run_id=run.id, status="started").update(
+                {"status": "cancelled", "error_code": "agent.interrupted"},
+                synchronize_session=False,
+            )
+            charged = interrupted_charge(run, settings)
+            # Only the day the reservation was booked still holds it.
+            if budget is not None and budget.day == run.created_at.date():
+                budget.charged_tokens = max(
+                    0, budget.charged_tokens - (run.charged_tokens - charged)
+                )
+            run.charged_tokens = charged
+        count += len(expired)
+    return count
+
+
 def expire_stranded_actions(session: Session, now: datetime, *, tenant_id: int | None = None):
     """An action still executing long after confirmation lost its process.
 
@@ -890,18 +940,7 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
     """Retention: interrupt stale runs, expire proposals, erase old content."""
 
     now = now or datetime.utcnow()
-    stale = (
-        session.query(AgentRun)
-        .filter(AgentRun.status == "running", AgentRun.lease_expires_at <= now)
-        .with_for_update()
-        .all()
-    )
-    for run in stale:
-        run.status, run.error_code, run.completed_at = "interrupted", "agent.interrupted", now
-        run.fence += 1
-        session.query(AgentToolCall).filter_by(run_id=run.id, status="started").update(
-            {"status": "cancelled", "error_code": "agent.interrupted"}, synchronize_session=False
-        )
+    stale = interrupt_expired_runs(session, settings, now)
     expire_stranded_actions(session, now)
     session.flush()
     expired_actions = (
@@ -962,7 +1001,7 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
         synchronize_session=False
     )
     return {
-        "runs_interrupted": len(stale),
+        "runs_interrupted": stale,
         "actions_expired": expired_actions,
         "messages_erased": erased,
         "runs_deleted": deleted_runs,

@@ -1,7 +1,8 @@
 # In-app assistant security audit
 
 Audit of branch `feat/in-app-agent` at commit `2056a60`, against `main`.
-Date: September 25, 2026. Status: findings recorded, **no fixes applied yet**.
+Date: September 25, 2026. Status: findings recorded; **H1 and H2 fixed** (see each
+finding), the rest open.
 
 The assistant is not ready for production as-is. There are 0 Critical, 2 High, 10 Medium,
 16 Low and 10 informational findings. No way was found to bypass authorization or the
@@ -36,6 +37,11 @@ it follows from the code but was not executed.
   - Refuse to start when `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or any `GMAIL_*` is set.
   - Build the engine from an explicit `sqlite:///` URL in a temporary folder.
   - Add a test.
+- **Status: fixed.** `main()` refuses a live run while any of those settings is set
+  (`refused_live_settings`). `make_engine` now calls `init_sqlite_db`, which builds the
+  engine for the given file and never consults `DATABASE_URL`; the same applies to every
+  agent test that uses it. Tests: `test_live_runner_refuses_production_settings`,
+  `test_synthetic_engine_ignores_database_url` in `tests/test_agent_eval_scenarios.py`.
 
 ### H2. Interrupted replies never release their token reservation
 
@@ -55,6 +61,16 @@ it follows from the code but was not executed.
   - Do this under the budget lock (budget row before run rows), and only for the day
     the reservation was booked.
   - Add a test.
+- **Status: fixed.** `interrupt_expired_runs` in `store.py` is shared by `recover()` and
+  `purge_agent_data`. Per tenant it locks the budget row, then the expired run rows,
+  charges `interrupted_charge` (recorded usage plus one request, capped at the
+  reservation) and refunds the difference when the budget row is still on the booking
+  day. Tests in `tests/test_agent_service.py`:
+  `test_interrupted_run_releases_all_but_one_request_of_its_reservation`,
+  `test_cleanup_task_releases_interrupted_reservations_too`,
+  `test_interrupted_run_from_an_earlier_day_does_not_touch_todays_budget`. Verified on
+  SQLite; the PostgreSQL probe was not re-run. A run that outlives midnight still keeps
+  its reservation in the new day (L16).
 
 ## Medium
 

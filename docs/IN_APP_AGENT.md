@@ -85,7 +85,7 @@ Defaults, overridable within validated bounds (see `.env.example`):
 - Per reply: 8 model requests, 12 tool calls (at most 3 invalid ones), 120 s deadline, 30 s per provider request, 24k input and 2k output tokens per request. Provider SDK retries are off.
 - One running reply per user and per conversation, 4 per deployment, 6 messages and 10 confirmations a minute per user.
 - A provider error (429 or 5xx) is retried once only before anything was streamed. After a tool call it fails the reply; proposals already staged in that reply stay on screen and can still be confirmed.
-- 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage. A reply that stopped early pays its reported usage plus at most one request, because a request sent without an answer may still be billed.
+- 2,000,000 tokens a day for the deployment. Admission reserves the worst case, and completion charges actual usage. A reply that stopped early pays its reported usage plus at most one request, because a request sent without an answer may still be billed. A reply whose process died (lease expired) is charged the same way when it is recovered, on the next admission, conversation load or cleanup run, so restarts do not leave reservations behind.
 - Retention: message text, replay history, proposals and feedback comments are erased after `AGENT_CONTENT_DAYS` (30). Run metadata is deleted after `AGENT_METADATA_DAYS` (180). The scheduled `jobs.cleanup_artifacts` task applies retention even when the feature is off. Audit events for holder adds, skills and generated documents follow audit retention.
 
 ## HTTP contract
@@ -107,6 +107,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 2. Confirm that the Gemini account's data-processing terms cover customer data in chats.
 3. Run the live evaluation on synthetic data:
    `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.
+   Run it from a shell without `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*`; the script refuses to start while any of them is set, and builds its own SQLite database per scenario.
    Also read the answers for scenarios marked `judge`.
 4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
 5. To turn it off, set `AGENT_ENABLED=false`. Running replies stop at the next check. Keep the tables.

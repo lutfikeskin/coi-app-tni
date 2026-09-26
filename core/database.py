@@ -1578,8 +1578,17 @@ def init_db(db_name="insurance_data.db"):
 
         verify_postgres_schema(engine)
         return engine
+    return init_sqlite_db(url)
 
-    sqlite_db_name = _sqlite_db_name_from_url(url)
+
+def init_sqlite_db(db_name: str):
+    """Create a SQLite engine and schema for exactly this file, ignoring DATABASE_URL.
+
+    For synthetic test and evaluation databases that must never be redirected
+    to a configured server database. ``db_name`` is a file path or a
+    ``sqlite:`` URL.
+    """
+    sqlite_db_name = _sqlite_db_name_from_url(db_name) if db_name.startswith("sqlite:") else db_name
     engine = _create_sqlite_engine(sqlite_db_name)
     with engine.connect() as connection:
         if engine.dialect.name == "sqlite":

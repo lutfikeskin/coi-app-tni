@@ -16,13 +16,14 @@ from core.database import (
     Policy,
     Vehicle,
     get_session,
-    init_db,
+    init_sqlite_db,
 )
 from core.platform.unit_of_work import UnitOfWork
 
 
 def make_engine(tmp_path):
-    return init_db(str(tmp_path / "agent.db"))
+    """A synthetic SQLite database in ``tmp_path``; DATABASE_URL is ignored."""
+    return init_sqlite_db(str(tmp_path / "agent.db"))
 
 
 def unit_of_work_factory(engine):

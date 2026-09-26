@@ -6,6 +6,9 @@ an inventory; it never calls a provider. With it (plus ``GEMINI_API_KEY`` and
 and deterministic checks are scored. Reports hold aggregate results and
 scenario ids only, and land under the ignored ``artifacts/`` directory.
 
+A live run refuses to start while ``DATABASE_URL``, ``BITRIX_WEBHOOK_URL`` or
+any ``GMAIL_*`` setting is present, so it can never touch production records.
+
     python scripts/run_agent_evaluation.py
     AGENT_EVAL_ALLOW_LIVE=1 AGENT_MODEL=<model> python scripts/run_agent_evaluation.py
 """
@@ -19,6 +22,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -44,6 +48,22 @@ KNOWN_KEYS = {
     "forbid_jobs",
     "judge",
 }
+
+
+# A live run must not see a server database or real CRM / mailbox settings: it
+# inserts synthetic customers, policies and users and sends what it reads to
+# the model. DATABASE_URL would take priority over SQLITE_DB_PATH.
+REFUSED_LIVE_SETTINGS = ("DATABASE_URL", "BITRIX_WEBHOOK_URL")
+
+
+def refused_live_settings(env: Mapping[str, str]) -> list[str]:
+    """Names of production-like settings that block a live evaluation."""
+
+    return sorted(
+        name
+        for name, value in env.items()
+        if value.strip() and (name in REFUSED_LIVE_SETTINGS or name.startswith("GMAIL_"))
+    )
 
 
 def load_scenarios() -> list[dict]:
@@ -223,6 +243,12 @@ def main() -> int:
     if os.environ.get("AGENT_EVAL_ALLOW_LIVE") != "1":
         print("Live evaluation not requested (set AGENT_EVAL_ALLOW_LIVE=1). No provider calls.")
         return 0
+    refused = refused_live_settings(os.environ)
+    if refused:
+        print(
+            "Refusing a live run while these are set (synthetic data only): " + ", ".join(refused)
+        )
+        return 2
     os.environ.setdefault("AGENT_ENABLED", "true")
     if not os.environ.get("AGENT_MODEL") or not os.environ.get("GEMINI_API_KEY"):
         print("AGENT_MODEL and GEMINI_API_KEY are required for a live run.")
@@ -230,7 +256,7 @@ def main() -> int:
     results = []
     for scenario in scenarios:
         with tempfile.TemporaryDirectory() as workdir:
-            os.environ["SQLITE_DB_PATH"] = str(Path(workdir) / "agent.db")
+            # _run builds its own SQLite engine in workdir; nothing reads env for it.
             results.append(asyncio.run(_run(scenario, Path(workdir))))
         status = (
             "PASS" if results[-1]["passed"] else "FAIL " + ",".join(results[-1]["failed_checks"])

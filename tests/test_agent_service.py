@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-from core.agent_models import AgentMessage, AgentRun, AgentSession, AgentToolCall
+from core.agent_models import AgentBudget, AgentMessage, AgentRun, AgentSession, AgentToolCall
 from core.application.agent import service as service_module
 from core.application.agent.contracts import AgentUsage
 from core.application.agent.executor import ToolExecutor
@@ -254,6 +254,86 @@ def test_expired_lease_is_interrupted_and_the_old_owner_is_fenced(world):
         "status": "interrupted",
         "error_code": "agent.interrupted",
     }
+
+
+def _expire_lease(world, run_id):
+    with world.uow() as uow:
+        uow.session.get(AgentRun, run_id).lease_expires_at = datetime.utcnow() - timedelta(
+            seconds=1
+        )
+        uow.commit()
+
+
+def _budget_and_run(world, run_id):
+    db = get_session(world.engine)
+    try:
+        budget = db.query(AgentBudget).one()
+        run = db.get(AgentRun, run_id)
+        return budget.charged_tokens, run.status, run.charged_tokens
+    finally:
+        db.close()
+
+
+def test_interrupted_run_releases_all_but_one_request_of_its_reservation(tmp_path):
+    # Two full reservations would exceed this budget; one plus an interrupted
+    # run's remainder fits.
+    settings = AgentSettings(enabled=True, model="fake-model", daily_tokens=250_000)
+    one_request = settings.input_tokens + settings.output_tokens
+    world = World(tmp_path, settings=settings)
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    assert _budget_and_run(world, admission.run_id) == (
+        settings.reservation_tokens,
+        "running",
+        settings.reservation_tokens,
+    )
+
+    _expire_lease(world, admission.run_id)
+    with world.uow() as uow:
+        assert world.store(uow.session).recover() == 1
+        uow.commit()
+    assert _budget_and_run(world, admission.run_id) == (one_request, "interrupted", one_request)
+
+    # A second recovery pass changes nothing.
+    with world.uow() as uow:
+        assert world.store(uow.session).recover() == 0
+        uow.commit()
+    assert _budget_and_run(world, admission.run_id) == (one_request, "interrupted", one_request)
+
+    second = asyncio.run(service.create_session())
+    asyncio.run(service.admit(second["id"], command(key="m" * 20)))
+    assert _budget_and_run(world, admission.run_id)[0] == one_request + settings.reservation_tokens
+
+
+def test_cleanup_task_releases_interrupted_reservations_too(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    _expire_lease(world, admission.run_id)
+    with world.uow() as uow:
+        result = purge_agent_data(uow.session, SETTINGS)
+        uow.commit()
+    assert result["runs_interrupted"] == 1
+    one_request = SETTINGS.input_tokens + SETTINGS.output_tokens
+    assert _budget_and_run(world, admission.run_id) == (one_request, "interrupted", one_request)
+
+
+def test_interrupted_run_from_an_earlier_day_does_not_touch_todays_budget(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    with world.uow() as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        run.created_at = datetime.utcnow() - timedelta(days=1)
+        run.lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        uow.commit()
+    with world.uow() as uow:
+        assert world.store(uow.session).recover() == 1
+        uow.commit()
+    charged, status, run_charged = _budget_and_run(world, admission.run_id)
+    assert (status, run_charged) == ("interrupted", SETTINGS.input_tokens + SETTINGS.output_tokens)
+    assert charged == SETTINGS.reservation_tokens  # today's row was never refunded for it
 
 
 def test_other_users_cannot_see_or_cancel_a_conversation(world):

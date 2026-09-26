@@ -1,6 +1,6 @@
 """The evaluation scenario file stays valid against the registered tools."""
 
-from scripts.run_agent_evaluation import load_scenarios, main
+from scripts.run_agent_evaluation import load_scenarios, main, refused_live_settings
 
 
 def test_scenarios_reference_registered_tools_and_are_unique():
@@ -13,6 +13,37 @@ def test_runner_makes_no_provider_calls_without_opt_in(monkeypatch, capsys):
     monkeypatch.delenv("AGENT_EVAL_ALLOW_LIVE", raising=False)
     assert main() == 0
     assert "No provider calls" in capsys.readouterr().out
+
+
+def test_live_runner_refuses_production_settings(monkeypatch, capsys):
+    """A live run never sees a server database, the CRM or a mailbox."""
+
+    monkeypatch.setenv("AGENT_EVAL_ALLOW_LIVE", "1")
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    monkeypatch.setenv("GEMINI_API_KEY", "not-a-real-key")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg2://coi_app:x@localhost:5432/coi_app")
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", "https://example.bitrix24.com/rest/1/token/")
+    monkeypatch.setenv("GMAIL_TOKEN_ENCRYPTION_KEY", "k")
+    assert main() == 2
+    out = capsys.readouterr().out
+    assert "Refusing a live run" in out
+    for name in ("DATABASE_URL", "BITRIX_WEBHOOK_URL", "GMAIL_TOKEN_ENCRYPTION_KEY"):
+        assert name in out
+    assert "postgresql" not in out and "token" not in out.replace("GMAIL_TOKEN", "")
+
+
+def test_refused_live_settings_ignores_blank_values():
+    env = {"DATABASE_URL": "  ", "GMAIL_CONNECT": "", "GEMINI_API_KEY": "x", "GMAIL_X": "1"}
+    assert refused_live_settings(env) == ["GMAIL_X"]
+
+
+def test_synthetic_engine_ignores_database_url(tmp_path, monkeypatch):
+    from tests.agent_support import make_engine
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg2://coi_app:x@localhost:5432/coi_app")
+    engine = make_engine(tmp_path)
+    assert engine.url.drivername == "sqlite"
+    assert (tmp_path / "agent.db").exists()
 
 
 def test_multi_turn_confirm_scenario_runs_end_to_end_with_a_fake_model(tmp_path, monkeypatch):
