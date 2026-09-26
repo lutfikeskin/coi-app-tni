@@ -19,6 +19,12 @@ def test_resolve_database_url_uses_env(monkeypatch):
     assert engine_kwargs(resolve_database_url())["pool_pre_ping"] is True
 
 
+def test_postgres_engines_hide_bound_parameters_in_errors():
+    # Error text otherwise quotes searched names, VINs, policy numbers and chat text.
+    assert engine_kwargs("postgresql+psycopg2://u:p@localhost/db")["hide_parameters"] is True
+    assert "hide_parameters" not in engine_kwargs("sqlite:///x.db")
+
+
 def test_init_db_honors_sqlite_db_path(monkeypatch, tmp_path):
     database_path = tmp_path / "configured" / "coi.db"
     database_path.parent.mkdir()

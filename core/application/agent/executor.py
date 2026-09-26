@@ -30,6 +30,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.logs import log_failure
 from core.application.agent.registry import FeatureRegistry
 from core.application.authorization import require_capability
 from core.application.context import RequestContext
@@ -144,8 +145,8 @@ class ToolExecutor:
                 "The request could not be completed.",
                 error_code=exc.error_code,
             )
-        except Exception:
-            logger.exception("agent tool failed", extra={"agent_tool": name})
+        except Exception as exc:
+            log_failure(logger, "agent tool failed", exc, agent_tool=name)
             return _failure(name, "tool_failed", "The tool failed. Try a narrower request.")
         return self._envelope(spec, result)
 

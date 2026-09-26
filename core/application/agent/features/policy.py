@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 
@@ -202,6 +202,26 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
     )
 
 
+# History changes carry whole old and new driver lists. The model sees the same
+# driver fields as ``policy_get``; license numbers never reach it.
+_HISTORY_DRIVER_FIELDS = ("full_name", "is_excluded")
+_HISTORY_HIDDEN_KEYS = frozenset({"license_number"})
+
+
+def _scrub_history_value(field: str, value: Any) -> Any:
+    if isinstance(value, dict):
+        if field == "drivers":
+            return {key: value.get(key) for key in _HISTORY_DRIVER_FIELDS if key in value}
+        return {
+            key: _scrub_history_value(field, item)
+            for key, item in value.items()
+            if key not in _HISTORY_HIDDEN_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_history_value(field, item) for item in value]
+    return value
+
+
 def policy_history(call: ToolCall, args: PolicyHistoryInput) -> ToolResult:
     result = PolicyQueryService(call.session).list_policy_history(
         args.policy_id, page=args.page, page_size=args.limit
@@ -211,6 +231,14 @@ def policy_history(call: ToolCall, args: PolicyHistoryInput) -> ToolResult:
     entries = []
     for entry in result.items:
         item = asdict(entry)
+        item["changes"] = [
+            {
+                **change,
+                "old_value": _scrub_history_value(change["field"], change["old_value"]),
+                "new_value": _scrub_history_value(change["field"], change["new_value"]),
+            }
+            for change in item["changes"]
+        ]
         item["authority"] = (
             "canonical_revision" if entry.entry_key.startswith("revision") else "legacy_history"
         )

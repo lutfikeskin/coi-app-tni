@@ -30,6 +30,7 @@ from core.application.agent.contracts import (
     ToolCall,
 )
 from core.application.agent.executor import ToolExecutor
+from core.application.agent.logs import log_failure
 from core.application.agent.prompt import build_instructions, instructions_hash
 from core.application.agent.registry import FeatureRegistry
 from core.application.agent.settings import AgentSettings
@@ -297,9 +298,9 @@ class AgentService:
             result = await self._with_heartbeat(work, admission)
             text = result.message
             evidence = [item.as_dict() for item in result.evidence]
-        except _OutcomeUnknownError:
+        except _OutcomeUnknownError as exc:
             # Left executing: the stranded-action sweep records an unknown outcome.
-            logger.exception("agent remote action outcome not recorded")
+            log_failure(logger, "agent remote action outcome not recorded", exc)
             status, code = "failed", "agent.action_outcome_unknown"
             text = (
                 "The request reached the other system, but saving the result failed. "
@@ -309,8 +310,8 @@ class AgentService:
             status, code = "failed", exc.error_code
             text = exc.detail
             await self._settle_failed(action_id, code)
-        except Exception:
-            logger.exception("agent action failed")
+        except Exception as exc:
+            log_failure(logger, "agent action failed", exc)
             status, code = "failed", "agent.action_failed"
             text = "The action could not be completed."
             await self._settle_failed(action_id, code)
@@ -329,9 +330,9 @@ class AgentService:
                 commit=True,
                 require_active=False,
             )
-        except Exception:
+        except Exception as exc:
             # The action outcome above is already committed; only the chat record is uncertain.
-            logger.exception("agent action finalization failed")
+            log_failure(logger, "agent action finalization failed", exc)
             final = {
                 "run_id": admission.run_id,
                 "status": status,
@@ -558,8 +559,8 @@ class _TurnRunner:
                 commit=True,
                 require_active=False,
             )
-        except Exception:
-            logger.exception("agent run finalization failed")
+        except Exception as exc:
+            log_failure(logger, "agent run finalization failed", exc)
             return None
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
@@ -584,8 +585,8 @@ class _TurnRunner:
         except ApplicationError as exc:
             self.status = "cancelled" if exc.error_code == "agent.cancelled" else "failed"
             self.code = exc.error_code
-        except Exception:
-            logger.exception("agent run failed")
+        except Exception as exc:
+            log_failure(logger, "agent run failed", exc)
             self.status, self.code = "failed", "agent.provider_unavailable"
         final = await self._finalize()
         if final is None:

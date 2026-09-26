@@ -94,6 +94,64 @@ def test_policy_history_reads_through_the_shared_query(world):
     assert outcome.envelope["evidence"] == [{"kind": "policy_history", "id": ids["auto"]}]
 
 
+def test_policy_history_omits_license_numbers_from_driver_changes(world):
+    """A driver change replays whole driver lists; the model gets the policy_get fields."""
+
+    from core.database import PolicyMaster, PolicyTerm
+    from tests.test_policy_history_query import _make_revision
+
+    engine, ids, context, _, executor = world
+    session = get_session(engine)
+    try:
+        master = PolicyMaster(
+            tenant_id=1,
+            policy_number_raw="9300217157",
+            policy_number_normalized="9300217157",
+            lob_code="ca",
+        )
+        session.add(master)
+        session.flush()
+        term = PolicyTerm(tenant_id=1, policy_master_id=master.id, term_sequence=1)
+        session.add(term)
+        session.flush()
+        policy = session.get(Policy, ids["auto"])
+        policy.policy_term_id, policy.policy_master_id = term.id, master.id
+        before = {"full_name": "Ayaz Driver", "license_number": "D1234567", "is_excluded": False}
+        after = {"full_name": "Sam Driver", "license_number": "D7654321", "is_excluded": True}
+        first = _make_revision(session, term, 1, {"drivers": [before]}, None, "issuance", ["$"])
+        _make_revision(session, term, 2, {"drivers": [after]}, first.id, "endorsement", ["drivers"])
+        session.commit()
+    finally:
+        session.close()
+
+    outcome = run(executor, context, "policy_history", {"policy_id": ids["auto"]})
+    assert outcome.status == "ok"
+    entries = outcome.envelope["data"]["entries"]
+    change = next(c for e in entries for c in e["changes"] if c["field"] == "drivers")
+    assert change["old_value"] == [{"full_name": "Ayaz Driver", "is_excluded": False}]
+    assert change["new_value"] == [{"full_name": "Sam Driver", "is_excluded": True}]
+    assert "D1234567" not in str(outcome.envelope) and "D7654321" not in str(outcome.envelope)
+
+
+def test_tool_failures_log_the_exception_type_but_not_its_text(world, caplog):
+    engine, _, context, _, _ = world
+
+    class Empty(ToolInput):
+        pass
+
+    def explode(call, args):
+        raise RuntimeError("SELECT ... WHERE name = 'Rebber United' AND vin = '1FUJHHDR0LLLH1234'")
+
+    registry = FeatureRegistry([FeatureSpec("boom", (ToolSpec("boom_read", "x", Empty, explode),))])
+    executor = ToolExecutor(registry, unit_of_work_factory(engine))
+    with caplog.at_level("ERROR", logger="core.application.agent.executor"):
+        outcome = run(executor, context, "boom_read", {}, allowed={"boom_read"})
+    assert outcome.status == "tool_failed"
+    assert "agent tool failed: RuntimeError" in caplog.text
+    assert "explode" in caplog.text  # the frame is still there
+    assert "Rebber" not in caplog.text and "1FUJHHDR0LLLH1234" not in caplog.text
+
+
 def test_customer_search_and_get(world):
     _, ids, context, _, executor = world
     found = run(executor, context, "customer_search", {"query": "rebber"})
