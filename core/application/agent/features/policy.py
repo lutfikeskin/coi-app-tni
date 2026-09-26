@@ -157,6 +157,10 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
             "sales_manager": detail.bitrix_sales_manager_name,
             "responsible_agent": detail.bitrix_responsible_agent_name,
         }
+        # Name the gaps so the model reports them instead of searching other tools.
+        data["summary_not_recorded"] = sorted(
+            key for key, value in data["summary"].items() if value in (None, "")
+        )
     if "contacts" in sections:
         # Personal contact details reach the model only when asked for.
         data["contacts"] = {"contact_email": detail.bitrix_contact_email}

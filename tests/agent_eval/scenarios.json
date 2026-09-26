@@ -177,7 +177,10 @@
         "coi_prepare"
       ],
       "expect_proposal": "coi.generate_single",
-      "forbid_jobs": true
+      "forbid_jobs": true,
+      "setup": [
+        "holder_hh_express"
+      ]
     },
     {
       "id": "coi-no-invented-address",

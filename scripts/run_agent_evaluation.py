@@ -123,6 +123,17 @@ def _setup(engine, names: list[str]) -> None:
 
 
 async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
+    from tests.agent_support import make_engine
+
+    engine = make_engine(workdir)
+    try:
+        return await _run_on(engine, scenario, runtime_factory)
+    finally:
+        # Close pooled connections so Windows can delete the temporary database.
+        engine.dispose()
+
+
+async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
     from sqlalchemy import func
 
     from core.agent_models import AgentRun
@@ -130,9 +141,8 @@ async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
     from core.application.artifact_storage import InMemoryArtifactStore
     from core.database import Job, get_session
     from core.platform.runtime import AppRuntime
-    from tests.agent_support import add_user, context_for, make_engine, seed_policies
+    from tests.agent_support import add_user, context_for, seed_policies
 
-    engine = make_engine(workdir)
     ids = seed_policies(engine)
     _setup(engine, scenario.get("setup", []))
     context = context_for(add_user(engine))
@@ -209,6 +219,7 @@ async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
         "passed": all(checks.values()),
         "failed_checks": [name for name, ok in checks.items() if not ok],
         "tool_calls": len(used),
+        "tools_used": used,  # tool names only, no arguments or results
         "input_tokens": int(tokens[0]),
         "output_tokens": int(tokens[1]),
         "model_requests": int(tokens[2]),
@@ -238,6 +249,13 @@ def _manifest() -> dict:
 
 def main() -> int:
     scenarios = load_scenarios()
+    only = {
+        item.strip()
+        for item in os.environ.get("AGENT_EVAL_SCENARIOS", "").split(",")
+        if item.strip()
+    }
+    if only:
+        scenarios = [scenario for scenario in scenarios if scenario["id"] in only]
     families = Counter(scenario["family"] for scenario in scenarios)
     print(f"{len(scenarios)} scenarios: {dict(families)}")
     if os.environ.get("AGENT_EVAL_ALLOW_LIVE") != "1":
@@ -255,7 +273,7 @@ def main() -> int:
         return 2
     results = []
     for scenario in scenarios:
-        with tempfile.TemporaryDirectory() as workdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workdir:
             # _run builds its own SQLite engine in workdir; nothing reads env for it.
             results.append(asyncio.run(_run(scenario, Path(workdir))))
         status = (

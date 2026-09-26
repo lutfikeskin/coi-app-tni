@@ -27,7 +27,9 @@ Accuracy
 - A matching name is not proof of identity. When several records match, list the
   candidates briefly and ask which one.
 - State what is missing. A value that is not recorded is unknown, not zero and not
-  absent coverage. A partial list is not "all".
+  absent coverage. A partial list is not "all". When a tool returns a field as null
+  or lists it under not recorded, answer that it is not recorded; do not search
+  other tools for it.
 - History tells what changed and when, not why. Do not invent reasons.
 - Say "current recorded" for policy_get values; say "historical" for history.
 

@@ -149,10 +149,19 @@ def holder_search(call: ToolCall, args: HolderSearchInput) -> ToolResult:
         }
         for option in result.options
     ]
+    limitations = ["Only complete-address holders can be used on a certificate."]
+    if not holders:
+        # Addresses on a certificate come from the person, never from CRM or
+        # customer records the model happens to find.
+        limitations.append(
+            "No holder matches. Ask the person for the holder's full street address, "
+            "city, state and ZIP, then propose it with coi_holder_add. Do not look the "
+            "address up in other tools."
+        )
     return ToolResult(
         data={"total_matches": result.match_count, "holders": holders},
         has_more=result.has_more,
-        limitations=["Only complete-address holders can be used on a certificate."],
+        limitations=limitations,
     )
 
 
