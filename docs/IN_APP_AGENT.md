@@ -20,7 +20,7 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
 | Bitrix CRM | `crm_deal_get`, `crm_deal_search`, `crm_deal_timeline`, `crm_deal_contacts` (live), `crm_premium_status` (last sync), `crm_comment_prepare` | Read, prepare (timeline comment) |
 
-"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create Gmail draft, Create PDF, Create report, Save skill, Add comment). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool.
+"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create Gmail draft, Create PDF, Create report, Save skill, Add comment). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool. A saved skill starts disabled; an admin enables it on `/admin/assistant`.
 
 Around the chat:
 
@@ -63,7 +63,8 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 - Replaced the earlier Tau-based branch (`codex/in-app-agent-v1`), which needed a hand-written Gemini provider and collided with `main`'s migration ids. Its admission, fencing and COI-confirmation ideas were carried over.
 - History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so Gemini's opaque signatures survive. A different codec or model forces a new conversation.
 - Workflows are skills of kind `workflow`: reviewed step lists that the assistant follows with its normal tools, so every change still needs a confirmation. There is no unattended or scheduled execution.
-- Skill text is linted on save: web addresses, email addresses, "ignore the instructions/rules" phrases and "without confirmation" phrases are refused. The lint catches obvious mistakes and is not a security boundary; the executor, confirmations and authorization apply whatever a skill says.
+- Assistant-drafted skills are saved disabled. They are not loadable and not in any user's instructions until an admin has read and enabled them on `/admin/assistant`; every skill change there needs a recent sign-in (`WEB_RECENT_AUTH_MINUTES`).
+- Skill text (title, description and body) is linted on save: web addresses, email addresses, "ignore the instructions/rules" phrases and "without confirmation" phrases are refused. The lint catches obvious mistakes and is not a security boundary; the executor, confirmations and authorization apply whatever a skill says.
 - The tenant boundary is the existing single-tenant deployment; agent tables carry `tenant_id` for later isolation.
 - Leases and retention use the application's UTC clock rather than the database clock.
 
@@ -71,7 +72,7 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 
 - Access: authenticated human with `agent.use`. Each tool re-checks its capabilities, and each step re-checks the flag, the account's role and status, and the browser session in the database. Revoking a user or turning the flag off stops work within about two seconds.
 - Conversations are private to their owner. Old answers are hidden, and replay is blocked, when they refer to records the user can no longer open.
-- Tool results, database text, pasted emails and skills are data. Skill bodies return as tool results; only one-line descriptions enter the instructions, and page context adds only a policy number or record id. Loaded skills are listed as sources with their content hash.
+- Tool results, database text, pasted emails and skills are data. Skill descriptions and bodies return as tool results; only keys, kinds and short titles enter the instructions, and page context adds only a policy number or record id. Loaded skills are listed as sources with their content hash.
 - A new certificate holder is only proposed; the model cannot set a holder email, because the library email becomes the default Gmail draft recipient.
 - After a confirmation, the next message tells the model what was confirmed and whether it succeeded (a server-written note).
 - The model cannot create links. Sources are internal links built from server evidence. Answers render server-side from an escape-first Markdown subset with no links, images or HTML.
@@ -99,7 +100,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 - `POST /agent/sessions/{id}/runs/{run}/feedback` with `rating` (`up` or `down`) and optional `comment`
 - `GET /agent/hints/{policy|customer}/{id}`: page hints as JSON
 - `GET /agent/crm/deals/{id}` (requires `bitrix.read`): redirects to the deal in the configured Bitrix portal
-- `/admin/assistant` (requires `agent.skills.manage`): status, today's usage, a 7-day quality view (replies, confirmations, failure rate and top error codes, p50/p95 latency, per-tool calls and failures, per-user usage, the latest 20 feedback entries), and skill create, edit, enable/disable and delete
+- `/admin/assistant` (requires `agent.skills.manage`): status, today's usage, a 7-day quality view (replies, confirmations, failure rate and top error codes, p50/p95 latency, per-tool calls and failures, per-user usage, the latest 20 feedback entries), and skill create, edit, enable/disable and delete (changes need a recent sign-in)
 
 ## Activation
 

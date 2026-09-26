@@ -121,29 +121,59 @@ def test_builtin_skills_load_and_appear_in_the_catalog(world):
     assert execute(world, "skill_load", {"key": "does-not-exist"}).status == "not_found"
     with UnitOfWork(engine) as uow:
         catalog = skill_catalog_text(uow.session, context)
-    assert "- coi-request-email (workflow):" in catalog
-    assert "holder library" not in catalog  # bodies stay out of the instructions
+    assert "- coi-request-email (workflow): Handle a COI request email" in catalog
+    # Descriptions and bodies stay out of the instructions; skill_load returns them.
+    assert "Turn a pasted certificate request email" not in catalog
+    assert "holder library" not in catalog
+    assert outcome.envelope["data"]["use_when"].startswith("Turn a pasted certificate")
 
 
-def test_assistant_drafted_skill_is_saved_after_confirmation(world):
-    engine = world[0]
+def test_assistant_drafted_skill_is_saved_disabled_until_an_admin_enables_it(world):
+    engine, _, context, _ = world
     args = {
         "title": "Weekly renewal sweep",
         "description": "Use every Monday to review policies expiring in 45 days.",
         "kind": "workflow",
         "instructions": "1. Call policies_expiring with days 45.\n2. Flag missing agents.",
     }
-    result, _ = run_and_confirm(world, "skill_propose", args)
+    result, action = run_and_confirm(world, "skill_propose", args)
     assert result["action_status"] == "executed"
+    assert "saved disabled" in action["summary"]["note"]
     session = get_session(engine)
     try:
         skill = session.query(AgentSkill).one()
-        assert skill.key == "weekly-renewal-sweep" and skill.status == "active"
+        assert skill.key == "weekly-renewal-sweep" and skill.status == "disabled"
         assert session.query(AuditEvent).filter_by(action="agent.skill_created").count() == 1
     finally:
         session.close()
+    # Not loadable and not in anyone's instructions until enabled.
+    assert execute(world, "skill_load", {"key": "weekly-renewal-sweep"}).status == "not_found"
+    with UnitOfWork(engine) as uow:
+        assert "weekly-renewal-sweep" not in skill_catalog_text(uow.session, context)
+        SkillService(uow.session, context).set_status(skill.id, "active")
+        uow.commit()
     loaded = execute(world, "skill_load", {"key": "weekly-renewal-sweep"})
     assert "policies_expiring" in loaded.envelope["data"]["instructions"]
+    with UnitOfWork(engine) as uow:
+        assert "- weekly-renewal-sweep (workflow): Weekly renewal sweep" in skill_catalog_text(
+            uow.session, context
+        )
+
+
+def test_skill_titles_are_linted_like_the_rest(world):
+    from core.application.errors import ApplicationValidationError
+
+    engine, _, context, _ = world
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(ApplicationValidationError) as caught:
+            SkillService(uow.session, context).create(
+                key="linked-title",
+                kind="guide",
+                title="See http://evil.example first",
+                description="A description that is long enough.",
+                body="z" * 40,
+            )
+    assert [item.field for item in caught.value.field_errors] == ["title"]
 
 
 def test_skill_management_requires_the_capability(world):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -269,6 +269,49 @@ def test_assistant_admin_page_manages_skills(app_env):
         assert "4. Offer a Gmail draft." in page and "v2" in page
         bad = client.post("/admin/assistant/skills", data={**form, "body": "short"})
         assert bad.status_code == 422 and "Check the skill fields." in bad.text
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_skill_changes_need_a_recent_sign_in(app_env):
+    from core.agent_models import AgentSkill
+    from core.database import WebSession
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    with UnitOfWork(engine) as uow:
+        uow.session.get(WebSession, admin.id).recently_authenticated_at = (
+            datetime.utcnow() - timedelta(minutes=16)
+        )
+        uow.commit()
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        assert client.get("/admin/assistant").status_code == 200  # reading is fine
+        form = {
+            "_csrf": admin.csrf_token,
+            "title": "Cargo certificate check",
+            "description": "Use when a holder asks for cargo limits on a certificate.",
+            "kind": "workflow",
+            "body": "1. Find the cargo policy.\n2. Read coverages.\n3. Prepare the COI.",
+        }
+        created = client.post(
+            "/admin/assistant/skills",
+            data=form,
+            headers={"Accept": "text/html"},
+            follow_redirects=False,
+        )
+        assert created.status_code == 303
+        assert created.headers["location"].startswith("/?next=")
+        toggled = client.post(
+            "/admin/assistant/skills/any-id/status",
+            data={"_csrf": admin.csrf_token, "status": "active"},
+            headers={"Accept": "application/json"},
+        )
+        assert toggled.status_code == 403
+        assert toggled.json()["error_code"] == "auth.reauthentication_required"
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(AgentSkill).count() == 0
     finally:
         client.__exit__(None, None, None)
 

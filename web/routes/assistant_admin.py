@@ -16,11 +16,13 @@ from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.errors import ApplicationError
 from web.routes.shell import build_shell_context
-from web.security.authorization import require_http_capability
+from web.security.authorization import require_http_capability, require_recent_http_capability
 
 router = APIRouter(tags=["assistant-admin"])
 templates = Jinja2Templates(directory="web/templates")
 MANAGE = require_http_capability(Capability.AGENT_SKILLS_MANAGE)
+# Skill text steers every user's assistant, so changing it needs a recent sign-in.
+MANAGE_RECENT = require_recent_http_capability(Capability.AGENT_SKILLS_MANAGE)
 
 
 def _overview(request: Request, context: RequestContext) -> dict:
@@ -81,7 +83,7 @@ def create_skill(
     kind: str = Form("workflow"),
     body: str = Form(""),
     key: str = Form(""),
-    context: RequestContext = Depends(MANAGE),
+    context: RequestContext = Depends(MANAGE_RECENT),
 ):
     form = {"title": title, "description": description, "kind": kind, "body": body, "key": key}
     try:
@@ -114,7 +116,7 @@ def edit_skill(
     description: str = Form(""),
     kind: str = Form("workflow"),
     body: str = Form(""),
-    context: RequestContext = Depends(MANAGE),
+    context: RequestContext = Depends(MANAGE_RECENT),
 ):
     try:
         with request.app.state.runtime.unit_of_work() as uow:
@@ -133,7 +135,7 @@ def set_skill_status(
     skill_id: str,
     request: Request,
     status: str = Form(...),
-    context: RequestContext = Depends(MANAGE),
+    context: RequestContext = Depends(MANAGE_RECENT),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         SkillService(uow.session, context).set_status(skill_id, status)
@@ -142,7 +144,7 @@ def set_skill_status(
 
 
 @router.post("/admin/assistant/skills/{skill_id}/delete")
-def delete_skill(skill_id: str, request: Request, context: RequestContext = Depends(MANAGE)):
+def delete_skill(skill_id: str, request: Request, context: RequestContext = Depends(MANAGE_RECENT)):
     with request.app.state.runtime.unit_of_work() as uow:
         SkillService(uow.session, context).delete(skill_id)
         uow.commit()

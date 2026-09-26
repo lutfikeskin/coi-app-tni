@@ -69,6 +69,7 @@ def skill_load(call: ToolCall, args: SkillLoadInput) -> ToolResult:
             "key": skill.key,
             "kind": skill.kind,
             "title": skill.title,
+            "use_when": skill.description,
             "source": skill.source,
             "version": skill.version,
             "instructions": skill.body,
@@ -108,8 +109,10 @@ def skill_propose(call: ToolCall, args: SkillProposeInput) -> ToolResult:
                     {"label": "Use when", "value": payload["description"]},
                     {"label": "Steps", "value": payload["body"]},
                 ],
-                "note": "Saved skills are available to every assistant user in this "
-                "agency. They cannot add permissions or skip confirmations.",
+                "note": "The skill is saved disabled. An admin reads it under "
+                "Administration > Assistant and enables it; only then can every "
+                "assistant user in this agency load it. Skills cannot add permissions "
+                "or skip confirmations.",
             },
             payload=payload,
             fingerprint=fingerprint(payload),
@@ -121,16 +124,22 @@ def save_skill(call: ToolCall, request: ActionRequest) -> ActionResult:
     payload = request.payload
     if fingerprint(payload) != request.fingerprint:
         raise ValueError("Stored skill proposal does not match its fingerprint.")
+    # Drafted text may come from an email or CRM record the assistant read, so it
+    # never becomes a standing instruction until an admin has read it.
     skill = SkillService(call.session, call.context).create(
         key=payload["key"],
         kind=payload["kind"],
         title=payload["title"],
         description=payload["description"],
         body=payload["body"],
+        status="disabled",
     )
     return ActionResult(
-        message=f"Saved the skill **{skill.title}** (`{skill.key}`). It is active now.",
-        outcome={"key": skill.key, "id": skill.id},
+        message=(
+            f"Saved the skill **{skill.title}** (`{skill.key}`) as disabled. "
+            "An admin can review and enable it under Administration > Assistant."
+        ),
+        outcome={"key": skill.key, "id": skill.id, "status": skill.status},
     )
 
 
@@ -138,7 +147,7 @@ INSTRUCTIONS = """\
 Skills: the Skills list below names reviewed guides and workflows. Load one with
 skill_load before following it. When the person asks to save a repeatable procedure,
 draft it with skill_propose using numbered steps that rely only on the tools you have;
-the person saves it with the button."""
+the person saves it with the button, and an admin enables it before anyone can load it."""
 
 FEATURE = FeatureSpec(
     name="skills",

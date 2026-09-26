@@ -66,7 +66,7 @@ only when its tests pass.
 ## 6. Skills and workflows
 
 - [x] Built-in skills in `core/application/agent/knowledge/`.
-- [x] Agency skills: admin page and assistant-drafted skills saved on confirmation.
+- [x] Agency skills: admin page and assistant-drafted skills saved (disabled) on confirmation.
 - [x] Workflows as step-list skills that still require confirmations.
 - [x] Skill lint (no addresses or override phrases) and in-place editing.
 - [ ] Unattended or scheduled workflows (postponed for security).
@@ -79,8 +79,8 @@ only when its tests pass.
 - [x] Answer feedback, admin quality view, browser test for the panel.
 - [ ] Run the live evaluation with the chosen model and review answers.
 - [ ] Provider data-processing approval, then admin beta in production.
-- [x] Fix the High findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2) and M1, M2, M6, M10.
-- [ ] Fix the remaining Phase 1 findings (M4, M5) and decide M3 and M7.
+- [x] Fix the High findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2) and M1, M2, M4, M6, M10.
+- [ ] Fix the remaining Phase 1 finding (M5) and decide M3 and M7.
 
 ## Later
 
