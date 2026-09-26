@@ -79,6 +79,7 @@ only when its tests pass.
 - [x] Answer feedback, admin quality view, browser test for the panel.
 - [ ] Run the live evaluation with the chosen model and review answers.
 - [ ] Provider data-processing approval, then admin beta in production.
+- [ ] Fix the Phase 1 findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2, M1, M2, M4, M5, M6, M10) and decide M3 and M7.
 
 ## Later
 
