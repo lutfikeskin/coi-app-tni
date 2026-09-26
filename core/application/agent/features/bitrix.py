@@ -393,7 +393,10 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
         found: dict[int, dict] = {}
         # Service requests carry the same policy number; they are read with
         # crm_service_requests, so search covers policy deals only.
-        for match in ({f"={NEW_POLICY_NUMBER_FIELD}": query}, {"%title": query}):
+        # A title match only counts on deals that carry a policy number: that drops
+        # the pipeline's leads (most General deals) but keeps sold and canceled policies.
+        by_title = {"%title": query, f"!{NEW_POLICY_NUMBER_FIELD}": ""}
+        for match in ({f"={NEW_POLICY_NUMBER_FIELD}": query}, by_title):
             filter_ = {"categoryId": GENERAL_CATEGORY_ID, **match}
             for item in client.iter_deal_items(select=DEAL_SELECT, filter_=filter_, max_records=10):
                 found.setdefault(int(item["id"]), item)

@@ -85,9 +85,12 @@ STAGES = [
 
 def _matches(item, filter_):
     for key, value in filter_.items():
-        op, field = (key[0], key[1:]) if key[0] in "=@%" else ("=", key)
+        op, field = (key[0], key[1:]) if key[0] in "=@%!" else ("=", key)
         actual = item.get(field)
-        if op == "@":
+        if op == "!":
+            if str(actual or "") == str(value):
+                return False
+        elif op == "@":
             wanted = {str(v) for v in value}
             got = {str(v) for v in actual} if isinstance(actual, list) else {str(actual)}
             if not wanted & got:
@@ -206,6 +209,9 @@ class FakeBitrix:
         raise AssertionError(method)
 
 
+_ORIGINAL_ANSWER = FakeBitrix.answer
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     clear_option_cache()
@@ -264,6 +270,26 @@ def test_search_returns_policy_deals_only(world):
     assert [d["deal_id"] for d in outcome.envelope["data"]["deals"]] == [102250]
     lists = [payload for method, payload in fake.calls if method == "crm.item.list"]
     assert all(payload["filter"]["categoryId"] == 0 for payload in lists)
+
+
+LEAD = {"id": 55501, "categoryId": 0, "title": "Rebber United Group - new lead", "stageId": "NEW"}
+
+
+def test_title_search_skips_leads_without_a_policy_number(world, monkeypatch):
+    fake = world[4]
+    monkeypatch.setattr(
+        FakeBitrix,
+        "answer",
+        lambda self, method, payload: (
+            {"result": {"items": [d for d in [DEAL, LEAD] if _matches(d, payload["filter"])]}}
+            if method == "crm.item.list"
+            else _ORIGINAL_ANSWER(self, method, payload)
+        ),
+    )
+    outcome = execute(world, "crm_deal_search", {"query": "Rebber United"})
+    assert [d["deal_id"] for d in outcome.envelope["data"]["deals"]] == [102250]
+    title_query = [p for m, p in fake.calls if m == "crm.item.list"][-1]["filter"]
+    assert title_query["!ufCrm_1666791591446"] == "" and title_query["categoryId"] == 0
 
 
 def test_service_requests_for_a_policy_match_by_policy_number(world):
