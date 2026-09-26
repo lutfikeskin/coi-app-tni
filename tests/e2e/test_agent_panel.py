@@ -148,4 +148,5 @@ def test_coi_card_enables_after_the_reply_and_generates_once(agent_page, agent_s
     expect(
         agent_page.locator(".agent-action .agent-action-status", has_text="Done.")
     ).to_be_visible()
-    expect(agent_page.locator(".agent-source", has_text="Generated COI")).to_be_visible()
+    expect(agent_page.locator(".agent-source", has_text="View COI PDF")).to_be_visible()
+    expect(agent_page.locator(".agent-source", has_text="Download COI")).to_be_visible()

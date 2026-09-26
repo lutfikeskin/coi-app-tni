@@ -101,6 +101,8 @@ def test_prepare_stages_a_proposal_without_creating_a_job(world):
     labels = {field["label"]: field["value"] for field in summary["fields"]}
     assert labels["Policy"].startswith("9300217157")
     assert "Chattanooga" in labels["Holder"]
+    # Coverages are the policy-derived defaults Create COI starts with.
+    assert "Auto Liability" in labels["Coverages"]
     session = get_session(world.engine)
     try:
         assert session.query(Job).count() == 0
@@ -116,7 +118,11 @@ def test_confirm_generates_once_and_links_the_job(world):
     result = asyncio.run(service.confirm_action(session["id"], action_id, "c" * 20))
     assert result["action_status"] == "executed"
     assert "is ready" in result["text"]
-    assert any(source["href"].startswith("/coi/create/jobs/") for source in result["sources"])
+    sources = {source["label"]: source for source in result["sources"]}
+    assert sources["View COI PDF"]["href"].endswith("/preview")
+    assert sources["View COI PDF"]["new_tab"] is True
+    assert sources["Download COI"]["href"].endswith("/artifact")
+    assert sources["Download COI"]["new_tab"] is False
     with pytest.raises(ConflictError) as again:
         asyncio.run(service.confirm_action(session["id"], action_id, "d" * 20))
     assert again.value.error_code == "agent.action_executed"
@@ -127,6 +133,17 @@ def test_confirm_generates_once_and_links_the_job(world):
         jobs = db.query(Job).all()
         assert len(jobs) == 1 and jobs[0].status == "succeeded"
         assert jobs[0].actor_user_id == world.user_id
+        # The certificate carries the same coverage lines as the Create COI page.
+        from core.application.coi_query import CoiQueryService
+        from core.database import Policy
+
+        expected = CoiQueryService(db, actor=world.context.actor).default_coverage_input(
+            db.get(Policy, world.ids["auto"])
+        )
+        request = jobs[0].request_json
+        assert request["has_auto_liability"] is expected.has_auto_liability is True
+        assert request["has_general_liability"] is expected.has_general_liability
+        assert request["has_cargo"] is expected.has_cargo
     finally:
         db.close()
     view = asyncio.run(service.load_session(session["id"]))

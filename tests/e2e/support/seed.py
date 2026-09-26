@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from core.database import (
     AccountPartyRole,
     AppUser,
     Base,
+    Coverage,
     Customer,
     ExtractionRun,
     Party,
@@ -31,8 +32,8 @@ from core.database import (
 )
 from core.db_config import engine_kwargs
 from core.history_model import PolicyHistory
-from core.postgres_schema import verify_postgres_schema
 from core.platform.unit_of_work import UnitOfWork
+from core.postgres_schema import verify_postgres_schema
 
 LOCAL_PASSWORD = "development-secret"
 LOCAL_ADMIN_EMAIL = "local-admin@localhost"
@@ -107,9 +108,7 @@ def seed_e2e_database(
                 table.name
                 for table in Base.metadata.sorted_tables
                 if table.name not in {"data_migration_runs", "data_migration_row_maps"}
-                and connection.execute(
-                    select(func.count()).select_from(table)
-                ).scalar_one()
+                and connection.execute(select(func.count()).select_from(table)).scalar_one()
             ]
         if populated:
             engine.dispose()
@@ -158,8 +157,15 @@ def seed_e2e_database(
             customer_id=customer_id,
             updated_at=datetime(2026, 7, 15, 12, 0),
         )
-        policy.vehicles.append(
-            Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17)
+        policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="1" * 17))
+        # An auto liability limit, so the certificate's coverages validate.
+        policy.coverages.append(
+            Coverage(
+                coverage_code="AUTO_LIAB_CSL",
+                family="auto_liability",
+                type="Auto Liability",
+                combined_single_limit=1_000_000,
+            )
         )
         uow.session.add(policy)
         uow.session.flush()
@@ -183,7 +189,11 @@ def seed_e2e_database(
                     event_type="POLICY_UPDATED",
                     policy_version=1,
                     changes=[
-                        {"field": "carrier_name", "old_value": "Old Mutual", "new_value": "Example Mutual"}
+                        {
+                            "field": "carrier_name",
+                            "old_value": "Old Mutual",
+                            "new_value": "Example Mutual",
+                        }
                     ],
                 ),
             ]
@@ -236,12 +246,8 @@ def seed_e2e_database(
             assignment_account_ids.append(int(account.id))
         uow.commit()
 
-    operator = _create_session(
-        engine, email=OPERATOR_EMAIL, role="user", name="E2E Operator"
-    )
-    admin = _create_session(
-        engine, email=ADMIN_EMAIL, role="admin", name="E2E Administrator"
-    )
+    operator = _create_session(engine, email=OPERATOR_EMAIL, role="user", name="E2E Operator")
+    admin = _create_session(engine, email=ADMIN_EMAIL, role="admin", name="E2E Administrator")
     # Pre-create the local-admin user so password login reuses a known admin row.
     _create_session(
         engine,
@@ -256,9 +262,7 @@ def seed_e2e_database(
     with UnitOfWork(engine) as uow:
         user = uow.session.query(AppUser).filter_by(email=LOCAL_ADMIN_EMAIL).one()
         actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
-        created = ExtractionJobService(
-            uow.session, store, actor=actor
-        ).create_process_pdf_job(
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
             content=pdf,
             filename="e2e-review.pdf",
             content_type="application/pdf",
@@ -275,8 +279,8 @@ def seed_e2e_database(
             correlation_id=correlation_id,
             document_sha256=sha,
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         session.add(run)

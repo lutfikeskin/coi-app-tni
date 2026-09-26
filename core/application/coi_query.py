@@ -236,6 +236,38 @@ class CoiQueryService:
             missing_policy=missing_policy,
         )
 
+    def default_coverage_input(
+        self,
+        policy,
+        *,
+        coi_type: str = DEFAULT_COI_TYPE,
+        selected_vehicle_ids: tuple[int, ...] | list[int] | None = None,
+    ) -> CoiCoverageFormInput:
+        """The coverage choices Create COI starts with, as generation input.
+
+        Callers that generate without the form (the assistant) use this so
+        their certificates carry the same policy-derived coverages.
+        """
+
+        defaults = self.compose_defaults(
+            policy, coi_type=coi_type, selected_vehicle_ids=selected_vehicle_ids
+        )
+        return CoiCoverageFormInput(
+            has_general_liability=defaults.has_general_liability,
+            gl_limits_preset=defaults.gl_limits_preset,
+            gl_custom_values={field.name: field.value for field in defaults.gl_custom_fields},
+            has_auto_liability=defaults.has_auto_liability,
+            liability_limit=defaults.liability_limit,
+            has_cargo=defaults.has_cargo,
+            cargo_limit=defaults.cargo_limit,
+            cargo_deductible=defaults.cargo_deductible,
+            has_reefer=defaults.has_reefer,
+            reefer_limit=defaults.reefer_limit,
+            reefer_deductible=defaults.reefer_deductible,
+            comp_deductible=defaults.comp_deductible,
+            coll_deductible=defaults.coll_deductible,
+        )
+
     def compose_defaults(
         self,
         policy,

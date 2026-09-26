@@ -97,9 +97,20 @@ def seed_policies(engine) -> dict[str, int]:
         session.flush()
         session.add_all(
             [
-                Coverage(policy_id=auto.id, type="Auto Liability", combined_single_limit=1_000_000),
+                # Family and code are what the COI limit resolver reads.
                 Coverage(
-                    policy_id=auto.id, vehicle_id=truck.id, type="Physical Damage", deductible=2_500
+                    policy_id=auto.id,
+                    coverage_code="AUTO_LIAB_CSL",
+                    family="auto_liability",
+                    type="Auto Liability",
+                    combined_single_limit=1_000_000,
+                ),
+                Coverage(
+                    policy_id=auto.id,
+                    vehicle_id=truck.id,
+                    family="physical_damage",
+                    type="Physical Damage",
+                    deductible=2_500,
                 ),
                 Driver(policy_id=auto.id, full_name="Ayaz Driver", license_number="D1234567"),
                 AdditionalInterest(

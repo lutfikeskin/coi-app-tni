@@ -25,6 +25,8 @@ class EvidenceKind:
     link: Callable[[Any, dict[str, str]], str | None]
     label: str
     describe: Callable[[Session, Any], str | None] = lambda session, identifier: None
+    # Leaves the app or opens a file: the panel opens it in a new tab.
+    new_tab: bool = False
 
 
 def _policy_name(session: Session, identifier: Any) -> str | None:
@@ -111,8 +113,15 @@ KINDS: dict[str, EvidenceKind] = {
     "coi_job": EvidenceKind(
         Capability.COI_COMPOSE,
         _job_visible,
-        lambda identifier, params: f"/coi/create/jobs/{identifier}",
-        "Generated COI",
+        lambda identifier, params: f"/coi/create/jobs/{identifier}/preview",
+        "View COI PDF",
+        new_tab=True,
+    ),
+    "coi_download": EvidenceKind(
+        Capability.COI_COMPOSE,
+        _job_visible,
+        lambda identifier, params: f"/coi/create/jobs/{identifier}/artifact",
+        "Download COI",
     ),
     "cancellation_letter": EvidenceKind(
         Capability.CANCELLATION_COMPOSE,
@@ -140,6 +149,7 @@ KINDS: dict[str, EvidenceKind] = {
         lambda session, context, identifier: isinstance(identifier, int) and identifier > 0,
         lambda identifier, params: f"/agent/crm/deals/{identifier}",
         "Bitrix deal {name}",
+        new_tab=True,
     ),
     "report_job": EvidenceKind(
         Capability.DATABASE_EXPORT,
@@ -191,6 +201,7 @@ def links(session: Session, items: Iterable[dict[str, Any]]) -> list[dict[str, A
                 "id": item["id"],
                 "label": label,
                 "href": kind.link(item["id"], item.get("params") or {}),
+                "new_tab": kind.new_tab,
             }
         )
     return result

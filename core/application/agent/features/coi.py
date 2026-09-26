@@ -221,7 +221,41 @@ def _vehicle_label(vehicle) -> str:
     return f"{' '.join(parts) or 'Vehicle'} ({vin})"
 
 
+def _policy_coverage(call: ToolCall, policy_id: int, coi_type: str, vehicle_ids):
+    """The coverage lines Create COI would start with for this policy.
+
+    The assistant never chooses coverages: the certificate carries the same
+    policy-derived lines as the page, and the fingerprint covers them, so a
+    policy change between prepare and confirm is refused.
+    """
+
+    queries = call.runtime.coi_query(call.session, actor=call.context.actor)
+    policy = queries.portfolio.get_policy_by_id(int(policy_id))
+    if policy is None:
+        raise ResourceNotFoundError("That policy was not found.")
+    return queries.default_coverage_input(
+        policy, coi_type=coi_type, selected_vehicle_ids=list(vehicle_ids or [])
+    )
+
+
+def _coverage_label(coverage) -> str:
+    lines = []
+    if coverage.has_general_liability:
+        lines.append(f"General Liability {coverage.gl_limits_preset}".rstrip())
+    if coverage.has_auto_liability:
+        lines.append(f"Auto Liability {coverage.liability_limit}".rstrip())
+    if coverage.has_cargo:
+        deductible = (
+            f" (deductible {coverage.cargo_deductible})" if coverage.cargo_deductible else ""
+        )
+        lines.append(f"Cargo {coverage.cargo_limit}{deductible}")
+    if coverage.has_reefer:
+        lines.append(f"Reefer {coverage.reefer_limit}".rstrip())
+    return "; ".join(lines) if lines else "None recorded on the policy"
+
+
 def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
+    coverage = _policy_coverage(call, args.policy_id, args.coi_type, args.vehicle_ids)
     composition = call.runtime.coi_composition(call.session, actor=call.context.actor)
     preparation = composition.prepare_single(
         policy_id=args.policy_id,
@@ -229,6 +263,7 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
         coi_type=args.coi_type,
         vehicle_ids=args.vehicle_ids,
         description=args.description,
+        coverage=coverage,
     )
     policy: Policy = preparation.policy
     holder = preparation.holder
@@ -275,6 +310,7 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
                 "label": "Vehicles",
                 "value": "; ".join(vehicles) if vehicles else "No specific vehicles selected",
             },
+            {"label": "Coverages", "value": _coverage_label(coverage)},
             {
                 "label": "Wording",
                 "value": "Custom: differs from the standard wording. Read it in full."
@@ -306,6 +342,7 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
             "holder_address": address,
             "coi_type": preparation.coi_type,
             "vehicles": vehicles,
+            "coverages": _coverage_label(coverage),
             "description": description,
             "warnings": list(preparation.validation.warnings),
         },
@@ -322,13 +359,16 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
 
 def generate_confirmed(call: ToolCall, request: ActionRequest) -> ActionResult:
     payload = request.payload
+    vehicle_ids = [int(item) for item in payload.get("vehicle_ids") or []]
+    coverage = _policy_coverage(call, payload["policy_id"], str(payload["coi_type"]), vehicle_ids)
     composition = call.runtime.coi_composition(call.session, actor=call.context.actor)
     outcome = composition.generate_single(
         policy_id=int(payload["policy_id"]),
         holder_name=str(payload["holder_name"]),
         coi_type=str(payload["coi_type"]),
-        vehicle_ids=[int(item) for item in payload.get("vehicle_ids") or []],
+        vehicle_ids=vehicle_ids,
         description=payload.get("description"),
+        coverage=coverage,
         idempotency_key=f"agent-action-{request.action_id}",
         expected_fingerprint=request.fingerprint,
     )
@@ -342,11 +382,15 @@ def generate_confirmed(call: ToolCall, request: ActionRequest) -> ActionResult:
         raise ResourceNotFoundError("The certificate could not be generated.")
     return ActionResult(
         message=(
-            f"The certificate **{job.filename}** is ready (job `{job.job_uuid}`). Open it "
-            "below to download it, or ask me to prepare a Gmail draft. The download link "
-            "expires soon."
+            f"The certificate **{job.filename}** is ready (job `{job.job_uuid}`). Use "
+            "**View COI PDF** or **Download COI** below, or ask me to prepare a Gmail "
+            "draft. The links expire soon."
         ),
-        evidence=[Evidence("coi_job", job.job_uuid), Evidence("policy", int(job.policy_id))],
+        evidence=[
+            Evidence("coi_job", job.job_uuid),
+            Evidence("coi_download", job.job_uuid),
+            Evidence("policy", int(job.policy_id)),
+        ],
         outcome={"job_uuid": job.job_uuid, "filename": job.filename},
     )
 
@@ -557,7 +601,8 @@ FEATURE = FeatureSpec(
             name="coi_prepare",
             label="Prepared a certificate",
             description="Validate one COI for a policy and a library holder and show the "
-            "person a confirmation card. Does not create the PDF.",
+            "person a confirmation card. Coverages come from the policy, as on the Create "
+            "COI page. Does not create the PDF.",
             input_model=CoiPrepareInput,
             handler=coi_prepare,
             capabilities=COI_CAPABILITIES,

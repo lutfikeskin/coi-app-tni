@@ -188,6 +188,14 @@
       if (!source.href || !source.href.startsWith('/') || source.href.startsWith('//')) continue;
       const link = el('a', 'agent-source', source.label);
       link.href = source.href;
+      // Plain navigation: a boosted request would try to swap a PDF or an
+      // external redirect into the page.
+      link.setAttribute('hx-boost', 'false');
+      if (source.new_tab) {
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.title = 'Opens in a new tab';
+      }
       wrap.appendChild(link);
     }
     if (wrap.childElementCount) container.appendChild(wrap);
