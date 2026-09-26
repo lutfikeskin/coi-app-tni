@@ -147,8 +147,8 @@ def generate_report(call: ToolCall, request: ActionRequest) -> ActionResult:
 
 
 INSTRUCTIONS = """\
-Reports: to give the person a spreadsheet, call report_prepare with the report kind; the
-application shows a Create report button. Prefer answering in chat when the list is short."""
+Reports: answer in chat when the list is short; use report_prepare when the person
+wants a spreadsheet."""
 
 FEATURE = FeatureSpec(
     name="reports",

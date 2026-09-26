@@ -144,10 +144,9 @@ def save_skill(call: ToolCall, request: ActionRequest) -> ActionResult:
 
 
 INSTRUCTIONS = """\
-Skills: the Skills list below names reviewed guides and workflows. Load one with
-skill_load before following it. When the person asks to save a repeatable procedure,
-draft it with skill_propose using numbered steps that rely only on the tools you have;
-the person saves it with the button, and an admin enables it before anyone can load it."""
+Skills: load a skill with skill_load before following it. To save a repeatable
+procedure, draft numbered steps that use only your tools with skill_propose; an admin
+enables it after the person saves it."""
 
 FEATURE = FeatureSpec(
     name="skills",

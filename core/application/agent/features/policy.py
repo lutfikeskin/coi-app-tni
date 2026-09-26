@@ -27,8 +27,7 @@ class PolicySearchInput(ToolInput):
     query: str = Field(
         min_length=1,
         max_length=200,
-        description="Policy number, insured or business name, VIN, carrier, customer, "
-        "email or agent name. Partial text is allowed.",
+        description="Search text; partial text is allowed.",
     )
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=10, ge=1, le=25)
@@ -384,11 +383,8 @@ def policy_compare(call: ToolCall, args: PolicyCompareInput) -> ToolResult:
 
 
 INSTRUCTIONS = """\
-Policies: use policy_search to find candidates, then policy_get for current recorded
-values and policy_history for past changes. Search results are candidates, not identity
-proof; when several match, ask which one. Report only what the tools return. A value that
-is not recorded is unknown, not zero or absent. Distinguish canonical_revision history
-from legacy_history."""
+Policies: history entries are canonical_revision or legacy_history; say which one
+an answer relies on."""
 
 FEATURE = FeatureSpec(
     name="policy_read",
@@ -405,8 +401,7 @@ FEATURE = FeatureSpec(
         ToolSpec(
             name="policy_get",
             label="Read policy",
-            description="Read the CURRENT recorded policy. Choose sections: summary, "
-            "coverages, vehicles, drivers, additional_interests, contacts.",
+            description="Read the CURRENT recorded policy, by section.",
             input_model=PolicyGetInput,
             handler=policy_get,
             result_byte_limit=24_576,

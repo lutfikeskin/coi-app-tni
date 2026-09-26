@@ -175,10 +175,8 @@ def policy_list(call: ToolCall, args: PolicyListInput) -> ToolResult:
 
 
 INSTRUCTIONS = """\
-Business: business_overview answers portfolio questions (counts, carriers, policy types,
-upcoming expirations). policies_expiring lists active policies ending within N days.
-policy_list filters and sorts the policy list like the Database page. Quote totals from
-the tools; do not add up pages yourself unless every page was retrieved."""
+Business: quote totals from the tools; do not add up pages yourself unless every
+page was retrieved."""
 
 FEATURE = FeatureSpec(
     name="business_read",

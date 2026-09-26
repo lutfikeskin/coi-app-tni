@@ -196,9 +196,8 @@ def generate_letter(call: ToolCall, request: ActionRequest) -> ActionResult:
 
 
 INSTRUCTIONS = """\
-Documents: letter_prepare prepares a cancellation request or a Statement of No Loss for one
-policy. The letter uses the policy record; if a detail is wrong, the policy must be edited
-first. The person presses Create PDF to generate it."""
+Letters: they use the policy record as it is; if a detail is wrong, the policy must be
+edited first. The person presses Create PDF."""
 
 FEATURE = FeatureSpec(
     name="documents",

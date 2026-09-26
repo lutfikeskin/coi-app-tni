@@ -131,8 +131,7 @@ def customer_get(call: ToolCall, args: CustomerGetInput) -> ToolResult:
 
 
 INSTRUCTIONS = """\
-Customers: use customer_search to find a customer and customer_get for their details and
-policies. A customer can hold several policies; do not assume one."""
+Customers: a customer can hold several policies; do not assume one."""
 
 FEATURE = FeatureSpec(
     name="customer_read",
