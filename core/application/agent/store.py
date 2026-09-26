@@ -858,13 +858,19 @@ def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
     """Tokens an interrupted run keeps: what it recorded plus at most one request.
 
     Its process died without reporting usage, so one request may have been in
-    flight. Bounded by the reservation, as in ``AgentStore._charge``.
+    flight. Bounded by the reservation, as in ``AgentStore._charge``. The
+    request size comes from the limits the run was admitted under (its
+    manifest), since the recovering process may run with different settings.
     """
 
     if not run.reserved_tokens:
         return 0
+    limits = (run.manifest or {}).get("limits") or {}
+    one_request = int(limits.get("input_tokens") or settings.input_tokens) + int(
+        limits.get("output_tokens") or settings.output_tokens
+    )
     recorded = (run.input_tokens or 0) + (run.output_tokens or 0)
-    return min(run.reserved_tokens, recorded + settings.input_tokens + settings.output_tokens)
+    return min(run.reserved_tokens, recorded + one_request)
 
 
 def interrupt_expired_runs(

@@ -170,3 +170,8 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env["AGENT_MAX_REQUESTS"] = "999"
     with pytest.raises(ValueError, match="AGENT_MAX_REQUESTS"):
         validate_production_environment(production_env)
+    # A budget below one turn's reservation would refuse every message.
+    production_env["AGENT_MAX_REQUESTS"] = "8"
+    production_env["AGENT_DAILY_TOKENS"] = "100000"
+    with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS"):
+        validate_production_environment(production_env)

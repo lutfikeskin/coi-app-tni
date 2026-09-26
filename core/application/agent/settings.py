@@ -64,6 +64,14 @@ class AgentSettings:
         settings = cls(**values)  # type: ignore[arg-type]
         if settings.metadata_days < settings.content_days:
             raise ValueError("AGENT_METADATA_DAYS must be at least AGENT_CONTENT_DAYS")
+        if settings.daily_tokens < settings.reservation_tokens:
+            # Admission reserves the worst case of one turn; a smaller budget
+            # would refuse every message.
+            raise ValueError(
+                "AGENT_DAILY_TOKENS must be at least one turn's reservation, "
+                f"AGENT_MAX_REQUESTS x (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS) = "
+                f"{settings.reservation_tokens}"
+            )
         if settings.enabled and not settings.model:
             raise ValueError("AGENT_ENABLED=true requires AGENT_MODEL")
         return settings

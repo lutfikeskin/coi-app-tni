@@ -273,6 +273,39 @@ def test_assistant_admin_page_manages_skills(app_env):
         client.__exit__(None, None, None)
 
 
+def test_admin_usage_counts_only_this_tenants_replies(app_env):
+    from core.agent_models import AgentRun, AgentSession
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    with UnitOfWork(engine) as uow:
+        user_id = uow.session.query(AppUser.id).filter_by(email="admin@example.com").scalar()
+        # Another tenant's reply today (SQLite does not enforce the owner FK).
+        uow.session.add(
+            AgentSession(id="s-other", tenant_id=2, user_id=user_id, model="m", codec="c")
+        )
+        uow.session.add(
+            AgentRun(
+                tenant_id=2,
+                user_id=user_id,
+                session_id="s-other",
+                turn_number=1,
+                idempotency_key="k",
+                status="completed",
+                lease_expires_at=datetime.utcnow(),
+                created_at=datetime.utcnow(),
+            )
+        )
+        uow.commit()
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        page = client.get("/admin/assistant").text
+    finally:
+        client.__exit__(None, None, None)
+    assert "<dt>Replies</dt><dd>0</dd>" in page
+
+
 def test_skill_changes_need_a_recent_sign_in(app_env):
     from core.agent_models import AgentSkill
     from core.database import WebSession

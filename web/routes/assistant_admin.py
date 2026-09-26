@@ -34,7 +34,7 @@ def _overview(request: Request, context: RequestContext) -> dict:
         session = uow.session
         by_status = dict(
             session.query(AgentRun.status, func.count(AgentRun.id))
-            .filter(AgentRun.created_at >= start)
+            .filter(AgentRun.tenant_id == context.tenant_id, AgentRun.created_at >= start)
             .group_by(AgentRun.status)
             .all()
         )

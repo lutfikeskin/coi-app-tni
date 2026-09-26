@@ -307,6 +307,24 @@ def test_interrupted_run_releases_all_but_one_request_of_its_reservation(tmp_pat
     assert _budget_and_run(world, admission.run_id)[0] == one_request + settings.reservation_tokens
 
 
+def test_interrupted_charge_uses_the_limits_the_run_was_admitted_under():
+    from types import SimpleNamespace
+
+    # The recovering process runs with bigger limits than the run's own.
+    bigger = AgentSettings(enabled=True, model="m", input_tokens=100_000, output_tokens=10_000)
+    run = SimpleNamespace(
+        reserved_tokens=208_384,
+        input_tokens=None,
+        output_tokens=None,
+        manifest={"limits": {"input_tokens": 24_000, "output_tokens": 2_048}},
+    )
+    assert store_module.interrupted_charge(run, bigger) == 26_048
+    run.manifest = {"protocol": 1}  # no recorded limits: fall back to settings
+    assert store_module.interrupted_charge(run, bigger) == 110_000
+    run.reserved_tokens = 0  # confirmations reserve nothing
+    assert store_module.interrupted_charge(run, bigger) == 0
+
+
 def test_cleanup_task_releases_interrupted_reservations_too(world):
     service = world.service()
     session = asyncio.run(service.create_session())
