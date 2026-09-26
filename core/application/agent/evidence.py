@@ -151,6 +151,14 @@ KINDS: dict[str, EvidenceKind] = {
         "Bitrix deal {name}",
         new_tab=True,
     ),
+    "crm_service_request": EvidenceKind(
+        Capability.BITRIX_READ,
+        lambda session, context, identifier: isinstance(identifier, int) and identifier > 0,
+        lambda identifier, params: f"/agent/crm/deals/{identifier}",
+        "Service request #{name}",
+        lambda session, identifier: str(identifier),
+        new_tab=True,
+    ),
     "report_job": EvidenceKind(
         Capability.DATABASE_EXPORT,
         _job_visible,

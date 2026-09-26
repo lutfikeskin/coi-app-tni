@@ -61,6 +61,7 @@ only when its tests pass.
 
 - [x] Live deal read, search, timeline, contacts; premium sync summary.
 - [x] Confirmed timeline comment (signed with the confirming user).
+- [x] General and Customer Service pipelines kept apart; customer service requests per policy or customer (`crm_service_requests`).
 - [ ] Tasks (`task` scope), stage/field updates, notifications, outbound events.
 
 ## 6. Skills and workflows
