@@ -59,8 +59,10 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
             == "0px"
         )
         admin_page.evaluate("window.scrollTo(0, 0)")
-        admin_page.screenshot(path=str(tmp_path / f"policy-fields-{width}.png"))
+        admin_page.screenshot(path=str(tmp_path / f"policy-fields-{width}.png"), caret="initial")
         section = admin_page.locator("#policy-coverages")
+        # The seeded policy carries its own coverage rows; count relative to them.
+        existing = section.locator("[data-coverage-row]").count()
         section.get_by_role("button", name="Add coverage", exact=True).click()
         row = section.locator("[data-coverage-row]").last
         row.get_by_role("combobox", name="New coverage type").select_option("COMP")
@@ -81,14 +83,14 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
             assert field.bounding_box() == before
         assert admin_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         section.scroll_into_view_if_needed()
-        admin_page.screenshot(path=str(tmp_path / f"coverage-editor-{width}.png"))
+        admin_page.screenshot(path=str(tmp_path / f"coverage-editor-{width}.png"), caret="initial")
         row.get_by_role("button", name="Remove coverage", exact=True).click()
-        expect(section.locator("[data-coverage-row]")).to_have_count(0)
+        expect(section.locator("[data-coverage-row]")).to_have_count(existing)
         section.get_by_role("button", name="Add coverage", exact=True).click()
-        expect(section.locator("[data-coverage-row]")).to_have_count(1)
+        expect(section.locator("[data-coverage-row]")).to_have_count(existing + 1)
         section.get_by_role("link", name="Cancel", exact=True).click()
         expect(section.get_by_role("button", name="Save coverages")).to_be_visible()
-        expect(section.locator("[data-coverage-row]")).to_have_count(0)
+        expect(section.locator("[data-coverage-row]")).to_have_count(existing)
     # Use a revision-backed fixture for writes; the list fixture is legacy history.
     engine = create_engine(e2e_env["database_url"])
     with UnitOfWork(engine) as uow:
