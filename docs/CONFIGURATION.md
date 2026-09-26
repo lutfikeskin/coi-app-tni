@@ -162,7 +162,7 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and `GEMINI_API_KEY` on the web service. Setting it back to `false` stops new and running replies without a deploy. |
+| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and `GEMINI_API_KEY` on the web service. Setting it back to `false` takes effect when the service restarts (a variable change on the host restarts it); running replies then stop. |
 | `AGENT_MODEL` | empty | Gemini model name for the assistant. Changing it starts new conversations. |
 | `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000, 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |

@@ -71,7 +71,7 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 
 ## Safety model
 
-- Access: authenticated human with `agent.use`. Each tool re-checks its capabilities, and each step re-checks the flag, the account's role and status, and the browser session in the database. Revoking a user or turning the flag off stops work within about two seconds.
+- Access: authenticated human with `agent.use`. Each tool re-checks its capabilities, and each step re-checks the flag, the account's role and status, and the browser session in the database. Revoking a user stops their work within about two seconds. Turning the flag off takes effect when the web service restarts.
 - Conversations are private to their owner. Old answers are hidden, and replay is blocked, when they refer to records the user can no longer open.
 - Tool results, database text, pasted emails and skills are data. Skill descriptions and bodies return as tool results; only keys, kinds and short titles enter the instructions, and page context adds only a policy number or record id. Loaded skills are listed as sources with their content hash.
 - A new certificate holder is only proposed; the model cannot set a holder email, because the library email becomes the default Gmail draft recipient.
@@ -113,7 +113,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
    Run it from a shell without `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*`; the script refuses to start while any of them is set, and builds its own SQLite database per scenario.
    Also read the answers for scenarios marked `judge`.
 4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
-5. To turn it off, set `AGENT_ENABLED=false`. Running replies stop at the next check. Keep the tables.
+5. To turn it off, set `AGENT_ENABLED=false` and let the service restart (changing the variable on the host does this). Replies running at that moment are interrupted and their token reservation is released. Keep the tables.
 
 ## Tests
 
