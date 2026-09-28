@@ -158,6 +158,24 @@ def test_single_bulk_switching_downloads_and_records_current_holders(admin_page,
         assert {row.name for row in uow.session.query(AdditionalInterest).filter_by(policy_id=policy_b)} == {"Switch Holder A", "Switch Holder B"}
 
 
+def test_bulk_gmail_drafts_after_zip_reuses_generated_package(admin_page, base_url, coi_switching_data):
+    _, (policy_a, _) = coi_switching_data
+    page = admin_page
+    _check_preview(page, lambda: page.goto(
+        f"{base_url}/coi/create?policy_id={policy_a}"
+        "&holder=Switch%20Holder%20A&holder=Switch%20Holder%20B&mode=bulk"),
+        "Switch Insured A", "Switch Holder A")
+    # The native ZIP post sends the description with CRLF; the HTMX draft post sends LF.
+    with page.expect_download():
+        page.get_by_role("button", name="Generate ZIP", exact=True).click()
+    with page.expect_response(lambda response: response.url.endswith("/coi/create/generate")) as pending:
+        page.get_by_role("button", name="Gmail Drafts", exact=True).click()
+    response = pending.value
+    assert response.status == 200, response.text()
+    assert "text/html" in response.headers["content-type"]
+    expect(page.locator(".global-errors")).to_have_text("")
+
+
 def test_preview_ignores_response_when_form_changes_before_debounce(admin_page, base_url, coi_switching_data):
     _, (policy_a, _) = coi_switching_data
     page = admin_page
