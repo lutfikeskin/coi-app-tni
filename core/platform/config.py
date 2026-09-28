@@ -27,6 +27,22 @@ def resolve_event_retention_days(source: Mapping[str, str]) -> int:
     return DEFAULT_EVENT_RETENTION_DAYS
 
 
+DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS = 120
+# Queued or running PDF extraction jobs one user may have at once.
+DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER = 25
+
+
+def gemini_request_timeout_seconds(env: Mapping[str, str] | None = None) -> int:
+    """Per-request Gemini deadline; must stay below the worker soft time limit."""
+    source = env if env is not None else os.environ
+    return _bounded_int(
+        source.get("GEMINI_REQUEST_TIMEOUT_SECONDS"),
+        DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS,
+        minimum=1,
+        maximum=600,
+    )
+
+
 def _bounded_int(value: str | None, default: int, *, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value or "")
@@ -44,6 +60,8 @@ class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
 
     gemini_api_key: str = ""
+    gemini_request_timeout_seconds: int = DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS
+    extraction_max_outstanding_jobs_per_user: int = DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
     gmail_token_encryption_key: str = ""
     bitrix_webhook_url: str = ""
     bitrix_sync_interval_hours: int = 6
@@ -58,6 +76,13 @@ class RuntimeSettings:
         source = env if env is not None else os.environ
         return cls(
             gemini_api_key=(source.get("GEMINI_API_KEY") or "").strip(),
+            gemini_request_timeout_seconds=gemini_request_timeout_seconds(source),
+            extraction_max_outstanding_jobs_per_user=_bounded_int(
+                source.get("EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER"),
+                DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER,
+                minimum=1,
+                maximum=10_000,
+            ),
             gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
             bitrix_webhook_url=(source.get("BITRIX_WEBHOOK_URL") or "").strip(),
             bitrix_sync_interval_hours=_bounded_int(

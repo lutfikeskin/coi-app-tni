@@ -28,6 +28,15 @@ from core.application.errors import (
     ResourceNotFoundError,
 )
 from core.application.job_operations import JobOperationsService
+
+try:
+    from celery.exceptions import SoftTimeLimitExceeded
+except ImportError:  # pragma: no cover - celery is optional for web-only installs
+
+    class SoftTimeLimitExceeded(Exception):  # type: ignore[no-redef]
+        """Placeholder when Celery is not installed; never raised."""
+
+
 from core.audit import AuditActor, AuditService
 from core.database import AppUser, Job
 from core.platform.unit_of_work import UnitOfWork
@@ -355,6 +364,19 @@ class ReportJobExecutor:
                 )
                 uow.commit()
             return True
+        except SoftTimeLimitExceeded:
+            if stored is not None:
+                with contextlib.suppress(Exception):
+                    self.artifact_store.delete(storage_key)
+            with UnitOfWork(self.engine) as uow:
+                operations = JobOperationsService(uow.session, actor=actor, now=self._now)
+                operations.mark_failed(
+                    claim,
+                    error_code="report_timeout",
+                    safe_error_message="The report took too long to generate.",
+                )
+                uow.commit()
+            return False
         except Exception:
             if stored is not None:
                 with contextlib.suppress(Exception):

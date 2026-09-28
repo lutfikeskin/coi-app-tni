@@ -1174,3 +1174,68 @@ def test_portfolio_records_database_export(mock_db_session):
     assert event.metadata_json["format"] == "excel"
     assert event.metadata_json["policy_count"] == 12
     assert event.object_id == "current_view"
+
+
+def test_usage_service_reserves_settles_and_releases_budget(mock_db_session):
+    from core.application.usage_service import UsageService
+    from core.database import ApiUsage
+
+    service = UsageService(mock_db_session)
+
+    def reserve(correlation_id):
+        return service.reserve_usage(
+            model_name="gemini-2.5-flash",
+            request_type="extraction",
+            correlation_id=correlation_id,
+            daily_limit=1.0,
+            reserved_cost=0.4,
+        )
+
+    first, second, third = reserve("r1"), reserve("r2"), reserve("r3")
+    assert first.status == "reserved" and first.cost == 0.4
+    assert service.get_daily_usage() == pytest.approx(1.2)
+    # Reservations count as spend: the next check-and-reserve is refused.
+    assert reserve("r4") is None
+    assert service.is_over_budget(daily_limit=1.0) is True
+
+    settled = service.settle_usage(
+        second.id,
+        model_name="gemini-2.5-flash",
+        input_tokens=1_000_000,
+        output_tokens=0,
+        status="success",
+        correlation_id="r2",
+        latency_ms=12,
+    )
+    assert settled.id == second.id
+    assert settled.status == "success"
+    assert settled.cost == pytest.approx(0.30)
+    assert settled.total_tokens == 1_000_000
+
+    service.release_usage(third.id)
+    assert mock_db_session.get(ApiUsage, third.id) is None
+    assert service.get_daily_usage() == pytest.approx(0.7)
+
+    failed = service.settle_usage(
+        first.id,
+        model_name="gemini-2.5-flash",
+        input_tokens=0,
+        output_tokens=0,
+        status="failure",
+        correlation_id="r1",
+        error_message="RuntimeError",
+    )
+    assert failed.cost == 0.0
+    assert mock_db_session.query(ApiUsage).count() == 2
+
+    # Settling a reservation that no longer exists still records the outcome.
+    orphan = service.settle_usage(
+        999_999,
+        model_name="gemini-2.5-flash",
+        input_tokens=10,
+        output_tokens=1,
+        status="success",
+        correlation_id="orphan",
+    )
+    assert orphan.id != 999_999
+    assert mock_db_session.query(ApiUsage).filter_by(correlation_id="orphan").count() == 1

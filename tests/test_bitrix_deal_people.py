@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock
 
 from alembic.migration import MigrationContext
@@ -30,7 +31,19 @@ from integrations.bitrix.premium_import import (
 WEBHOOK = "https://tni.bitrix24.com/rest/7/secret-token/"
 
 
+def _json_chunks(payload, chunk_size=None):
+    import json as _json
+
+    if payload is None:
+        return iter(())
+    body = _json.dumps(payload).encode("utf-8")
+    size = chunk_size or len(body) or 1
+    return iter(body[i : i + size] for i in range(0, len(body), size))
+
+
 class _FakeResponse:
+    headers: ClassVar[dict] = {}
+
     def __init__(self, payload):
         self._payload = payload
 
@@ -40,13 +53,19 @@ class _FakeResponse:
     def json(self):
         return self._payload
 
+    def iter_content(self, chunk_size=None):
+        return _json_chunks(self._payload, chunk_size)
+
+    def close(self):
+        return None
+
 
 class _FakeSession:
     def __init__(self, handler):
         self.handler = handler
         self.calls: list[tuple[str, dict]] = []
 
-    def post(self, url, json=None, timeout=None):
+    def post(self, url, json=None, timeout=None, **kwargs):
         method = url.rsplit("/", 1)[-1].removesuffix(".json")
         self.calls.append((method, json))
         return _FakeResponse(self.handler(method, json))
@@ -293,9 +312,13 @@ def test_http_errors_do_not_expose_the_webhook_token():
 
     class _Unauthorized:
         status_code = 401
+        headers: ClassVar[dict] = {}
 
         def json(self):
             return {"error": "insufficient_scope"}
+
+        def iter_content(self, chunk_size=None):
+            return _json_chunks(self.json(), chunk_size)
 
         def raise_for_status(self):
             raise requests.HTTPError(
@@ -316,12 +339,19 @@ def test_http_errors_do_not_expose_the_webhook_token():
 
 
 class _StatusResponse:
-    def __init__(self, status_code, payload):
+    def __init__(self, status_code, payload, headers=None):
         self.status_code = status_code
         self._payload = payload
+        self.headers = dict(headers or {})
 
     def json(self):
         return self._payload
+
+    def iter_content(self, chunk_size=None):
+        return _json_chunks(self._payload, chunk_size)
+
+    def close(self):
+        return None
 
     def raise_for_status(self):
         import requests
@@ -545,3 +575,96 @@ def test_manual_preview_offers_link_only_deals():
 
     assert importable_matches(matches) == [premium]
     assert link_only_matches(matches) == [link_only]
+
+
+def test_client_stops_following_a_cursor_that_repeats_or_does_not_advance():
+    session = MagicMock()
+    # The endpoint keeps answering the same page with the same cursor.
+    session.post.return_value = _StatusResponse(
+        200, {"result": {"items": [{"id": 1}, {"id": 2}]}, "next": 50}
+    )
+    client = BitrixClient(WEBHOOK, http_session=session, sleep=lambda _: None)
+
+    items = list(client.iter_deal_items(select=["id"]))
+
+    assert len(items) == 4  # start=0 then start=50, whose "next" is 50 again
+    assert session.post.call_count == 2
+    assert client.last_list_truncated is True
+
+    # A cursor that moves backwards is refused too.
+    session.post.side_effect = [
+        _StatusResponse(200, {"result": {"items": [{"id": 1}]}, "next": 50}),
+        _StatusResponse(200, {"result": {"items": [{"id": 2}]}, "next": 10}),
+        _StatusResponse(200, {"result": {"items": [{"id": 3}]}, "next": 60}),
+    ]
+    assert len(list(client.iter_deal_items(select=["id"]))) == 2
+    assert client.last_list_truncated is True
+
+
+def test_client_stops_on_an_empty_page_that_still_advertises_more():
+    session = MagicMock()
+    session.post.side_effect = [
+        _StatusResponse(200, {"result": {"items": [{"id": 1}]}, "next": 50}),
+        _StatusResponse(200, {"result": {"items": []}, "next": 100}),
+        _StatusResponse(200, {"result": {"items": [{"id": 9}]}}),
+    ]
+    client = BitrixClient(WEBHOOK, http_session=session, sleep=lambda _: None)
+
+    assert [item["id"] for item in client.iter_deal_items(select=["id"])] == [1]
+    assert session.post.call_count == 2
+    assert client.last_list_truncated is True
+
+
+def test_client_caps_pages_and_uncapped_record_requests(monkeypatch):
+    from integrations.bitrix import client as client_module
+
+    session = MagicMock()
+
+    def _page(url, json=None, timeout=None, **kwargs):
+        start = int(json["start"])
+        return _StatusResponse(
+            200, {"result": {"items": [{"id": start + 1}, {"id": start + 2}]}, "next": start + 2}
+        )
+
+    session.post.side_effect = _page
+    client = BitrixClient(WEBHOOK, http_session=session, sleep=lambda _: None)
+
+    assert len(list(client.iter_deal_items(select=["id"], max_pages=3))) == 6
+    assert session.post.call_count == 3
+    assert client.last_list_truncated is True
+
+    # max_records=None is not "unbounded": the module ceiling applies.
+    monkeypatch.setattr(client_module, "DEAL_LIST_MAX_RECORDS", 5)
+    session.post.reset_mock()
+    assert len(list(client.iter_deal_items(select=["id"], max_records=None))) == 5
+    assert client.last_list_truncated is True
+    assert len(list(client.iter_deal_items(select=["id"], max_records=50))) == 5
+
+
+def test_client_refuses_oversized_responses_before_decoding():
+    import pytest
+
+    from integrations.bitrix.client import MAX_RESPONSE_BYTES
+
+    session = MagicMock()
+    client = BitrixClient(WEBHOOK, http_session=session, sleep=lambda _: None)
+
+    session.post.return_value = _StatusResponse(
+        200, {"result": []}, headers={"Content-Length": str(MAX_RESPONSE_BYTES + 1)}
+    )
+    with pytest.raises(BitrixApiError, match="exceeded"):
+        client.call("profile")
+    assert session.post.call_count == 1  # not retried
+
+    class _Flood(_StatusResponse):
+        def iter_content(self, chunk_size=None):
+            while True:
+                yield b"[" * (chunk_size or 65536)
+
+    session.post.return_value = _Flood(200, None)
+    with pytest.raises(BitrixApiError, match="exceeded"):
+        client.call("profile")
+
+    session.post.return_value = _StatusResponse(200, {"result": {"ok": True}})
+    assert client.call("profile") == {"result": {"ok": True}}
+    assert session.post.call_args.kwargs["stream"] is True

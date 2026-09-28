@@ -359,6 +359,140 @@ def test_cleanup_task_clears_expired_gmail_draft_pdfs(tmp_path, monkeypatch):
     assert rows[current_uuid] == b"%PDF-1.4 test"
 
 
+def test_renew_lease_extends_expiry_and_is_fenced_by_lease_token(tmp_path):
+    import pytest
+
+    from core.application.job_operations import DEFAULT_JOB_LEASE_SECONDS, JobLeaseLostError
+
+    engine = init_db(str(tmp_path / "maintain-renew.db"))
+    actor = _seed_actor(engine)
+    clock = {"now": datetime(2026, 7, 15, 12, 0, 0)}
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        job, _ = ops.create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-renew",
+            idempotency_key="lease-renew",
+        )
+        uow.commit()
+        job_uuid = job.job_uuid
+
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        claim = ops.claim(job_uuid, lease_owner="worker-a", lease_seconds=30)
+        uow.commit()
+    assert claim is not None
+    assert claim.lease_expires_at == clock["now"] + timedelta(seconds=30)
+
+    # Renewing inside the lease pushes expiry forward from "now" and heartbeats.
+    clock["now"] += timedelta(seconds=20)
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        renewed = ops.renew_lease(claim)
+        uow.commit()
+    assert renewed.lease_token == claim.lease_token
+    assert renewed.lease_expires_at == clock["now"] + timedelta(seconds=DEFAULT_JOB_LEASE_SECONDS)
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(Job).filter(Job.job_uuid == job_uuid).one()
+        assert row.lease_expires_at == renewed.lease_expires_at
+        assert row.heartbeat_at == clock["now"]
+        assert row.status == JobStatus.RUNNING.value
+
+    # Maintenance leaves the renewed job alone: it is not stale.
+    clock["now"] += timedelta(seconds=60)
+    counters = JobMaintenanceService(
+        engine,
+        InMemoryArtifactStore(),
+        job_dispatcher=RecordingDispatcher(),
+        now=lambda: clock["now"],
+    ).reconcile()
+    assert counters.jobs_requeued == 0
+
+    # Once the lease truly lapses and another worker claims, the old token
+    # can no longer renew.
+    clock["now"] += timedelta(seconds=DEFAULT_JOB_LEASE_SECONDS)
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        second = ops.claim(job_uuid, lease_owner="worker-b")
+        uow.commit()
+    assert second is not None
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        with pytest.raises(JobLeaseLostError):
+            ops.renew_lease(claim)
+
+
+def test_cleanup_task_purges_expired_extraction_cache_files(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from core.platform.runtime import AppRuntime
+    from modules.extraction.extraction_local_cache import ExtractionCache
+
+    cache_dir = tmp_path / "extraction-cache"
+    monkeypatch.setenv("EXTRACTION_CACHE_DIR", str(cache_dir))
+    cache = ExtractionCache()
+    cache.save("e" * 64, {"ok": True})
+    cache.save("f" * 64, {"ok": True})
+    stale = cache_dir / f"{cache._result_storage_key('f' * 64, 'auto')}.json"
+    old = time.time() - 48 * 3600
+    os.utime(stale, (old, old))
+
+    engine = init_db(str(tmp_path / "maintain-cache.db"))
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["extraction_cache_files_purged"] == 1
+    assert payload["extraction_cache_purge_errors"] == 0
+    assert not stale.exists()
+    assert cache.get("e" * 64) == {"ok": True}
+
+
+def test_cleanup_task_settles_stale_budget_reservations(tmp_path, monkeypatch):
+    from core.application.usage_service import UsageService
+    from core.database import ApiUsage
+    from core.platform.runtime import AppRuntime
+
+    engine = init_db(str(tmp_path / "maintain-reservations.db"))
+    with UnitOfWork(engine) as uow:
+        service = UsageService(uow.session)
+        stale = service.reserve_usage(
+            model_name="m",
+            request_type="extract",
+            correlation_id="old",
+            daily_limit=10.0,
+            reserved_cost=0.05,
+        )
+        live = service.reserve_usage(
+            model_name="m",
+            request_type="extract",
+            correlation_id="new",
+            daily_limit=10.0,
+            reserved_cost=0.05,
+        )
+        stale.timestamp = datetime.utcnow() - timedelta(hours=2)
+        stale_id, live_id = stale.id, live.id
+        uow.commit()
+
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["usage_reservations_expired"] == 1
+    assert payload["usage_reservation_errors"] == 0
+    with UnitOfWork(engine) as uow:
+        rows = {row.id: (row.status, row.cost) for row in uow.session.query(ApiUsage).all()}
+        assert rows[stale_id] == ("interrupted", 0.0)
+        assert rows[live_id] == ("reserved", 0.05)
+        assert UsageService(uow.session).get_daily_usage() == 0.05
+
+
 def test_cleanup_task_purges_expired_sign_in_attempts(tmp_path, monkeypatch):
     from core.application.web_auth_attempts import WebAuthAttemptService
     from core.database import WebAuthAttempt

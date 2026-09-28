@@ -2,15 +2,23 @@ import hashlib
 import io
 import json
 import re
+
 import pypdf
+
 from core.logger import logger
+
+# Stop decoding page text past this many characters. Real policy pages are a
+# few thousand characters each; a crafted stream cannot grow the string
+# without bound.
+EXTRACTED_TEXT_CHAR_BUDGET = 200_000
+
 
 class PdfProcessor:
     """
     Handles all PDF manipulation logic: hashing, dimension reading, and slicing.
     Isolates pypdf dependency from the main pipeline.
     """
-    
+
     def __init__(self, file_bytes: bytes):
         self.file_bytes = file_bytes
         self._reader = None
@@ -71,10 +79,9 @@ class PdfProcessor:
         try:
             dims = []
             for page in self.reader.pages:
-                dims.append({
-                    "width": float(page.mediabox.width), 
-                    "height": float(page.mediabox.height)
-                })
+                dims.append(
+                    {"width": float(page.mediabox.width), "height": float(page.mediabox.height)}
+                )
             return dims
         except Exception as e:
             logger.error(f"Error getting dimensions: {e}")
@@ -88,23 +95,25 @@ class PdfProcessor:
         try:
             writer = pypdf.PdfWriter()
             total_pages = len(self.reader.pages)
-            
+
             valid_pages = [p for p in page_indices if 0 <= p < total_pages]
-            
+
             if not valid_pages:
                 # Fallback: if no valid pages, return the first page to avoid empty PDF error
                 # or maybe just return self.file_bytes?
                 # For safety in extraction, a single page is better than a full doc crash
-                logger.warning(f"PdfProcessor found no valid pages to slice for indices {page_indices}. Fallback to page 0.")
+                logger.warning(
+                    f"PdfProcessor found no valid pages to slice for indices {page_indices}. Fallback to page 0."
+                )
                 valid_pages = [0]
-            
+
             for p in valid_pages:
                 writer.add_page(self.reader.pages[p])
-            
+
             out_buffer = io.BytesIO()
             writer.write(out_buffer)
             return out_buffer.getvalue()
-            
+
         except Exception as e:
             logger.error(f"PdfProcessor Error: {e}")
             # Fallback to full document on critical slicing error
@@ -124,19 +133,23 @@ class PdfProcessor:
 
     def extract_text(self, page_indices: list[int]) -> str:
         """
-        Extracts raw text from specific pages. 
+        Extracts raw text from specific pages.
         Returns empty string if no text found (scanned).
         """
         try:
             full_text = []
+            remaining = EXTRACTED_TEXT_CHAR_BUDGET
             total_pages = len(self.reader.pages)
             valid_pages = [p for p in page_indices if 0 <= p < total_pages]
-            
+
             for p_idx in valid_pages:
+                if remaining <= 0:
+                    break
                 text = self.reader.pages[p_idx].extract_text()
                 if text:
-                    full_text.append(text)
-            
+                    full_text.append(text[:remaining])
+                    remaining -= len(text) + 2
+
             return "\n\n".join(full_text)
         except Exception as e:
             logger.error(f"Text Extraction Error: {e}")

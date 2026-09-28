@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from core.application.context import RequestContext
+from core.application.errors import PayloadTooLargeError
+from core.application.evaluation_corpus import CORPUS_UPLOAD_MAX_FILES
 from core.audit import AuditActor
+from web.routes.process_policies import EXTRACTION_UPLOAD_MAX_FILES
 from web.security.cookies import clear_session_cookie
 from web.security.rate_limit import RateLimitResult, rate_limit_key
 from web.security.unauthorized import unauthorized_response
@@ -42,6 +47,12 @@ _SAME_ORIGIN_PDF_CSP = (
 )
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _PREAUTH_MUTATIONS = frozenset({"/auth/local-login"})
+# Multipart framing, text fields and the CSRF token on top of the PDF bytes.
+_UPLOAD_FORM_OVERHEAD_BYTES = 1024 * 1024
+# The CSRF fallback parses multipart bodies before the route sees them; bound
+# that parse to what the largest upload form may legitimately send.
+_CSRF_FORM_MAX_FILES = max(EXTRACTION_UPLOAD_MAX_FILES, CORPUS_UPLOAD_MAX_FILES) + 1
+_CSRF_FORM_MAX_FIELDS = 50
 # Anonymous GETs that write a row per call (a sign-in attempt) or redeem one.
 _PREAUTH_RATE_LIMITED_GETS = frozenset({"/auth/login", "/auth/callback"})
 
@@ -140,6 +151,130 @@ def _apply_security_headers(
         response.headers["Content-Security-Policy"] = _SAME_ORIGIN_PDF_CSP
     if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+
+class RequestBodyTooLargeError(HTTPException):
+    """Raised from the guarded ASGI receive once a body passes its byte cap.
+
+    It subclasses ``HTTPException`` so FastAPI re-raises it untouched from its
+    own form parsing and the shared 413 handler renders it inside routes;
+    ``BodyLimitMiddleware`` renders it when middleware parsed the body.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        super().__init__(
+            status_code=413, detail=f"The request body is limited to {max_bytes} bytes."
+        )
+        self.max_bytes = max_bytes
+
+
+def _declared_content_length(scope: Scope) -> int | None:
+    for name, value in scope.get("headers") or ():
+        if name.lower() == b"content-length":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
+async def _receive_nothing() -> Message:
+    return {"type": "http.disconnect"}
+
+
+class BodyLimitMiddleware:
+    """Pure-ASGI request body ceiling applied before any body is buffered.
+
+    A declared ``Content-Length`` above the cap is refused without reading the
+    body. Otherwise the ASGI ``receive`` is wrapped and the running byte count
+    is checked per chunk, so chunked bodies and lying clients are cut off as
+    soon as the cap is crossed instead of being drained into memory or the
+    multipart spool.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        settings: WebSettings,
+        path_max_bytes: Mapping[str, int],
+    ) -> None:
+        self.app = app
+        self.settings = settings
+        self.default_max_bytes = settings.max_request_bytes
+        self.path_max_bytes = dict(path_max_bytes)
+
+    def max_bytes_for(self, path: str) -> int:
+        return self.path_max_bytes.get(path, self.default_max_bytes)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        max_bytes = self.max_bytes_for(scope.get("path") or "")
+        declared = _declared_content_length(scope)
+        if declared is not None and declared > max_bytes:
+            await self._reject(scope, send, max_bytes)
+            return
+
+        received = 0
+        response_started = False
+
+        async def guarded_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body") or b"")
+                if received > max_bytes:
+                    raise RequestBodyTooLargeError(max_bytes)
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, guarded_receive, guarded_send)
+        except RequestBodyTooLargeError:
+            if response_started:
+                raise
+            await self._reject(scope, send, max_bytes)
+
+    async def _reject(self, scope: Scope, send: Send, max_bytes: int) -> None:
+        headers = {
+            name.decode("latin-1").lower(): value.decode("latin-1")
+            for name, value in scope.get("headers") or ()
+        }
+        request_id = _safe_identifier(headers.get("x-request-id"))
+        correlation_id = _safe_identifier(headers.get("x-correlation-id"))
+        response = _safe_error(
+            413,
+            "The request body is too large.",
+            PayloadTooLargeError.default_error_code,
+            correlation_id,
+        )
+        _apply_security_headers(
+            response,
+            request_id=request_id,
+            correlation_id=correlation_id,
+            settings=self.settings,
+        )
+        await response(scope, _receive_nothing, send)
+
+
+def upload_request_limits(settings: WebSettings) -> dict[str, int]:
+    """Per-path body caps for the multi-file upload routes."""
+    per_file = settings.extraction_upload_max_bytes
+    return {
+        "/policies/process/uploads": (
+            EXTRACTION_UPLOAD_MAX_FILES * per_file + _UPLOAD_FORM_OVERHEAD_BYTES
+        ),
+        "/admin/evaluation-corpus/uploads": (
+            CORPUS_UPLOAD_MAX_FILES * per_file + _UPLOAD_FORM_OVERHEAD_BYTES
+        ),
+    }
 
 
 def install_security_middleware(app, settings: WebSettings) -> None:
@@ -255,7 +390,9 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                     form = parse_qs((await request.body()).decode("utf-8", errors="replace"))
                     supplied_token = (form.get("_csrf") or [None])[0]
                 elif not supplied_token and content_type == "multipart/form-data":
-                    form = await request.form()
+                    form = await request.form(
+                        max_files=_CSRF_FORM_MAX_FILES, max_fields=_CSRF_FORM_MAX_FIELDS
+                    )
                     raw_token_value = form.get("_csrf")
                     supplied_token = None if raw_token_value is None else str(raw_token_value)
                 with request.app.state.runtime.unit_of_work() as uow:
@@ -289,3 +426,11 @@ def install_security_middleware(app, settings: WebSettings) -> None:
             # session in a shared browser's disk or back/forward cache.
             response.headers["Cache-Control"] = "private, no-store"
         return response
+
+    # Added last so it wraps request_security: the byte cap must run before the
+    # CSRF fallback buffers a body or spools a multipart form.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        settings=settings,
+        path_max_bytes=upload_request_limits(settings),
+    )

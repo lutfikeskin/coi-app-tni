@@ -202,7 +202,12 @@ class AppRuntime:
         session,
         actor: AuditActor | None = None,
     ) -> ExtractionJobService:
-        return ExtractionJobService(session, self._artifact_store, actor=actor)
+        return ExtractionJobService(
+            session,
+            self._artifact_store,
+            actor=actor,
+            max_outstanding_jobs_per_user=self.settings.extraction_max_outstanding_jobs_per_user,
+        )
 
     def artifact_store(self) -> ArtifactStore:
         return self._artifact_store

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
-from typing import Callable, Iterable
 from uuid import UUID, uuid4
 
 from sqlalchemy import or_
@@ -24,6 +24,10 @@ from core.application.errors import (
 )
 from core.audit import AuditActor, AuditService
 from core.database import Artifact, Job, JobOutbox
+
+# Longer than the Celery hard time limit (worker/celery_app.py), so a job that
+# is still executing can never be requeued by lease maintenance.
+DEFAULT_JOB_LEASE_SECONDS = 900
 
 
 class JobIdempotencyConflictError(ValueError):
@@ -170,7 +174,7 @@ class JobOperationsService:
         job_uuid: str,
         *,
         lease_owner: str,
-        lease_seconds: int = 300,
+        lease_seconds: int = DEFAULT_JOB_LEASE_SECONDS,
     ) -> JobClaim | None:
         now = self._now()
         token = uuid4()
@@ -219,6 +223,43 @@ class JobOperationsService:
             lease_owner=lease_owner,
             lease_expires_at=expires_at,
             attempt_count=int(job.attempt_count),
+        )
+
+    def renew_lease(
+        self,
+        claim: JobClaim,
+        *,
+        lease_seconds: int = DEFAULT_JOB_LEASE_SECONDS,
+    ) -> JobClaim:
+        """Extend a running job's lease and heartbeat, fenced by its lease token."""
+
+        now = self._now()
+        expires_at = now + timedelta(seconds=lease_seconds)
+        changed = (
+            self.session.query(Job)
+            .filter(
+                Job.job_uuid == str(claim.job_id),
+                Job.status == JobStatus.RUNNING.value,
+                Job.lease_token == str(claim.lease_token),
+            )
+            .update(
+                {
+                    Job.lease_expires_at: expires_at,
+                    Job.heartbeat_at: now,
+                    Job.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        if changed != 1:
+            raise JobLeaseLostError("The job lease is no longer owned by this worker.")
+        self.session.flush()
+        return JobClaim(
+            job_id=claim.job_id,
+            lease_token=claim.lease_token,
+            lease_owner=claim.lease_owner,
+            lease_expires_at=expires_at,
+            attempt_count=claim.attempt_count,
         )
 
     def claim_outbox(
@@ -300,7 +341,9 @@ class JobOperationsService:
             .update(
                 {
                     JobOutbox.status: "dispatched" if accepted else "failed",
-                    JobOutbox.last_error_code: None if accepted else (error_code or "dispatch_failed")[:100],
+                    JobOutbox.last_error_code: None
+                    if accepted
+                    else (error_code or "dispatch_failed")[:100],
                     JobOutbox.dispatched_at: now if accepted else None,
                     JobOutbox.updated_at: now,
                     JobOutbox.lease_owner: None,

@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
-from core.application.job_operations import JobOperationsService
 from core.application.report_jobs import ReportJobService
 from core.audit import AuditActor
 from core.database import AppUser, Job, JobOutbox, Policy, init_db
@@ -83,3 +82,23 @@ def test_inline_dispatcher_wraps_outbox_drainer(tmp_path):
     runtime = AppRuntime(engine=engine)
     dispatcher = InlineJobDispatcher(runtime.inline_outbox_drainer())
     assert isinstance(dispatcher, InlineJobDispatcher)
+
+
+def test_celery_task_time_limits_nest_inside_the_job_lease(monkeypatch):
+    import pytest
+
+    from core.application.job_operations import DEFAULT_JOB_LEASE_SECONDS
+    from worker.celery_app import _task_time_limits
+
+    soft = celery_app.conf.task_soft_time_limit
+    hard = celery_app.conf.task_time_limit
+    assert (soft, hard) == (600, 660)
+    assert soft < hard < DEFAULT_JOB_LEASE_SECONDS
+
+    monkeypatch.setenv("CELERY_TASK_SOFT_TIME_LIMIT", "100")
+    monkeypatch.setenv("CELERY_TASK_TIME_LIMIT", "50")
+    assert _task_time_limits() == (100, 160)
+
+    monkeypatch.setenv("CELERY_TASK_TIME_LIMIT", str(DEFAULT_JOB_LEASE_SECONDS))
+    with pytest.raises(RuntimeError, match="job lease"):
+        _task_time_limits()
