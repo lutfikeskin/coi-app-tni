@@ -720,6 +720,7 @@ class IdentityService:
         account = self.session.get(Account, policy.account_id) if policy.account_id else None
         role = None
         if account is not None:
+            self._require_same_tenant(int(account.tenant_id), tenant, "account")
             role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(
@@ -795,6 +796,14 @@ class IdentityService:
             confidence="confirmed" if customer else "unassigned",
             match_reason="Commercial named insured account linked",
         )
+
+    @staticmethod
+    def _require_same_tenant(existing: int, expected: int, kind: str) -> None:
+        """Refuse to bridge across tenants; the identity graph must stay in one tenant."""
+        if int(existing) != int(expected):
+            raise ApplicationValidationError(
+                f"The customer's existing {kind} belongs to another tenant and cannot be linked."
+            )
 
     def _ensure_customer_person_party(
         self, customer: Customer, *, tenant_id: int = DEFAULT_TENANT_ID
@@ -887,6 +896,7 @@ class IdentityService:
             party = self.session.get(Party, customer.party_id)
             if party is None:
                 return None
+            self._require_same_tenant(int(party.tenant_id), tenant_id, "party")
             role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(party_id=party.id, is_primary=True)
@@ -933,6 +943,7 @@ class IdentityService:
             account = self.session.get(Account, customer.account_id)
             if account is None:
                 return None
+            self._require_same_tenant(int(account.tenant_id), tenant_id, "account")
             role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(account_id=account.id, is_primary=True)

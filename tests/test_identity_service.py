@@ -569,3 +569,45 @@ def test_partial_bridge_creates_the_account_in_the_party_tenant(mock_db_session)
     account = mock_db_session.get(Account, resolution.account_id)
     role = mock_db_session.query(AccountPartyRole).filter_by(account_id=account.id).one()
     assert (int(account.tenant_id), int(role.tenant_id)) == (2, 2)
+
+
+def test_partial_bridge_refuses_a_party_from_another_tenant(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-1")
+    policy.policy_master.tenant_id = 2
+    party = Party(
+        tenant_id=1,
+        party_type="person",
+        legal_name="Ivo Sand",
+        display_name="Ivo Sand",
+        status="active",
+    )
+    customer = Customer(full_name="Ivo Sand", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_after_customer_link(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    assert mock_db_session.query(Account).filter_by(tenant_id=2).count() == 0
+
+
+def test_partial_bridge_refuses_an_account_from_another_tenant(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-2")
+    policy.policy_master.tenant_id = 2
+    account = Account(tenant_id=1, account_type="personal", display_name="Old", status="active")
+    mock_db_session.add(account)
+    mock_db_session.flush()
+    customer = Customer(full_name="Old Account", account_id=account.id)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_after_customer_link(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    assert mock_db_session.query(Party).filter_by(tenant_id=2).count() == 0
