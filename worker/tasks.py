@@ -75,6 +75,8 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             "coi_draft_purge_errors": 0,
             "extraction_cache_files_purged": 0,
             "extraction_cache_purge_errors": 0,
+            "usage_reservations_expired": 0,
+            "usage_reservation_errors": 0,
         }
         try:
             with runtime.unit_of_work() as uow:
@@ -92,6 +94,13 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
         except Exception:
             logger.exception("jobs.cleanup_artifacts extraction cache purge failed")
             payload["extraction_cache_purge_errors"] = 1
+        try:
+            with runtime.unit_of_work() as uow:
+                expired = runtime.usage(uow.session).expire_stale_reservations()
+            payload["usage_reservations_expired"] = int(expired or 0)
+        except Exception:
+            logger.exception("jobs.cleanup_artifacts usage reservation sweep failed")
+            payload["usage_reservation_errors"] = 1
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:

@@ -450,3 +450,44 @@ def test_cleanup_task_purges_expired_extraction_cache_files(tmp_path, monkeypatc
     assert payload["extraction_cache_purge_errors"] == 0
     assert not stale.exists()
     assert cache.get("e" * 64) == {"ok": True}
+
+
+def test_cleanup_task_settles_stale_budget_reservations(tmp_path, monkeypatch):
+    from core.application.usage_service import UsageService
+    from core.database import ApiUsage
+    from core.platform.runtime import AppRuntime
+
+    engine = init_db(str(tmp_path / "maintain-reservations.db"))
+    with UnitOfWork(engine) as uow:
+        service = UsageService(uow.session)
+        stale = service.reserve_usage(
+            model_name="m",
+            request_type="extract",
+            correlation_id="old",
+            daily_limit=10.0,
+            reserved_cost=0.05,
+        )
+        live = service.reserve_usage(
+            model_name="m",
+            request_type="extract",
+            correlation_id="new",
+            daily_limit=10.0,
+            reserved_cost=0.05,
+        )
+        stale.timestamp = datetime.utcnow() - timedelta(hours=2)
+        stale_id, live_id = stale.id, live.id
+        uow.commit()
+
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["usage_reservations_expired"] == 1
+    assert payload["usage_reservation_errors"] == 0
+    with UnitOfWork(engine) as uow:
+        rows = {row.id: (row.status, row.cost) for row in uow.session.query(ApiUsage).all()}
+        assert rows[stale_id] == ("interrupted", 0.0)
+        assert rows[live_id] == ("reserved", 0.05)
+        assert UsageService(uow.session).get_daily_usage() == 0.05

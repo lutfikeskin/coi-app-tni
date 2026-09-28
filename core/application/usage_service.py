@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
@@ -187,6 +187,28 @@ class UsageService:
         usage.latency_ms = latency_ms
         self.session.commit()
         return usage
+
+    def expire_stale_reservations(
+        self, *, max_age: timedelta = timedelta(hours=1), now: datetime | None = None
+    ) -> int:
+        """Settle reservations left behind by a process that died mid-call.
+
+        A reservation older than ``max_age`` (well past the provider timeout and
+        the Celery hard limit) can no longer be settled by its caller. It is
+        recorded as ``interrupted`` with zero cost so it stops counting against
+        the day's budget while the attempt stays visible.
+        """
+        cutoff = (now or datetime.utcnow()) - max_age
+        updated = (
+            self.session.query(ApiUsage)
+            .filter(ApiUsage.status == RESERVED_STATUS, ApiUsage.timestamp < cutoff)
+            .update(
+                {ApiUsage.status: "interrupted", ApiUsage.cost: 0.0},
+                synchronize_session=False,
+            )
+        )
+        self.session.commit()
+        return int(updated or 0)
 
     def release_usage(self, reservation_id: int) -> None:
         """Drop a reservation for a call that never produced billable work."""
