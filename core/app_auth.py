@@ -15,6 +15,10 @@ STATUS_PENDING = "pending"
 STATUS_DENIED = "denied"
 
 
+class IdentityRebindError(ValueError):
+    """A verified Google identity matched an account bound to a different subject."""
+
+
 @dataclass(frozen=True)
 class AuthConfig:
     admin_emails: set[str]
@@ -74,6 +78,17 @@ def get_or_create_login_user(
         user = session.query(AppUser).filter(AppUser.google_subject == subject).one_or_none()
     if user is None:
         user = session.query(AppUser).filter(AppUser.email == normalized).one_or_none()
+        if (
+            user is not None
+            and subject
+            and (user.google_subject or "").strip()
+            and user.google_subject != subject
+        ):
+            # An address can be reissued to a new person. Their new Google
+            # identity must not inherit the old account by email match alone.
+            raise IdentityRebindError(
+                "This email address is already linked to a different Google identity."
+            )
     if user is None:
         user = AppUser(
             email=normalized,

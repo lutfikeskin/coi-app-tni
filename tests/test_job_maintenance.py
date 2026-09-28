@@ -357,3 +357,34 @@ def test_cleanup_task_clears_expired_gmail_draft_pdfs(tmp_path, monkeypatch):
         }
     assert rows[expired_uuid] is None
     assert rows[current_uuid] == b"%PDF-1.4 test"
+
+
+def test_cleanup_task_purges_expired_sign_in_attempts(tmp_path, monkeypatch):
+    from core.application.web_auth_attempts import WebAuthAttemptService
+    from core.database import WebAuthAttempt
+    from core.platform.runtime import AppRuntime
+
+    engine = init_db(str(tmp_path / "maintain-auth-attempts.db"))
+    now = datetime.utcnow()
+    with UnitOfWork(engine) as uow:
+        service = WebAuthAttemptService(uow.session)
+        service.create(return_to="/", now=now - timedelta(hours=3))  # abandoned, old
+        consumed = service.create(return_to="/", now=now - timedelta(hours=3))
+        service.consume(
+            state=consumed.state,
+            browser_binding=consumed.browser_binding,
+            now=now - timedelta(hours=3),
+        )
+        service.create(return_to="/", now=now)  # live
+        uow.commit()
+
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["auth_attempts_deleted"] == 2
+    assert payload["auth_attempt_purge_errors"] == 0
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(WebAuthAttempt).count() == 1

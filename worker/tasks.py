@@ -73,6 +73,8 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             "coi_draft_pdfs_cleared": 0,
             "coi_draft_operations_deleted": 0,
             "coi_draft_purge_errors": 0,
+            "auth_attempts_deleted": 0,
+            "auth_attempt_purge_errors": 0,
         }
         try:
             with runtime.unit_of_work() as uow:
@@ -83,6 +85,14 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             # Artifact cleanup above already committed; report and retry next interval.
             logger.exception("jobs.cleanup_artifacts COI draft purge failed")
             payload["coi_draft_purge_errors"] = 1
+        try:
+            with runtime.unit_of_work() as uow:
+                deleted = runtime.web_auth_attempts(uow.session).purge_expired()
+                uow.commit()
+            payload["auth_attempts_deleted"] = int(deleted or 0)
+        except Exception:
+            logger.exception("jobs.cleanup_artifacts auth attempt purge failed")
+            payload["auth_attempt_purge_errors"] = 1
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:

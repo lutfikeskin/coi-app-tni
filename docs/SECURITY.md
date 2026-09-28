@@ -57,7 +57,23 @@ the window is refused. Google returns `auth_time` only after "Session age
 claims" is enabled under Settings > Advanced Settings in Google Auth Platform,
 which requires the OAuth app to be in production and verified. Until then,
 someone at an unlocked browser with a signed-in Google account can pass the
-step-up by choosing the account.
+step-up by choosing the account. Set `WEB_REQUIRE_GOOGLE_AUTH_TIME=true` once
+the claim is enabled: a sign-in without it then starts outside the recent-auth
+window and a step-up re-sign-in without it is refused, so the step-up can no
+longer be passed by account selection alone.
+
+A verified Google identity binds to an account by subject. An account already
+bound to one subject is never re-bound to another by email match; that sign-in
+is refused and recorded as a failed login, so an address reissued to a new
+person does not inherit the previous holder's approval or role.
+
+Anonymous sign-in starts and callbacks are rate limited per client address
+(`WEB_AUTH_RATE_LIMIT`), and the scheduled cleanup task deletes sign-in
+attempts an hour after they expire.
+
+Responses rendered for a signed-in browser carry `Cache-Control: private,
+no-store`, and logout sends `Clear-Site-Data: "cache"`, so policy and customer
+pages do not survive in a shared browser's cache after sign-out.
 
 Production uses the `__Host-coi_session` cookie with `Secure`, `HttpOnly`,
 `SameSite=Lax`, path `/`, and no domain. Development uses `coi_session` so the
