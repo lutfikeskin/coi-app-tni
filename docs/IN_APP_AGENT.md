@@ -1,11 +1,11 @@
 # In-app assistant
 
-The assistant is a chat panel for staff. It answers questions from the application's records and prepares documents that a person confirms. The design contract is [`agent/BLUEPRINT.md`](agent/BLUEPRINT.md); the delivery checklist is [`agent/TODO.md`](agent/TODO.md). This page describes what is implemented.
+The assistant is a chat panel for staff. It answers questions from the application's records and prepares documents that a person confirms. The delivery checklist is [`agent/TODO.md`](agent/TODO.md) and the security review is [`agent/SECURITY_AUDIT.md`](agent/SECURITY_AUDIT.md). This page describes what is implemented.
 
 ## Status
 
 - Disabled unless `AGENT_ENABLED=true`. Admin-only: only the admin role has `agent.use`.
-- Tested with a fake model. No live Gemini evaluation has been run, and production has not been enabled. Before enabling, see [Activation](#activation).
+- Merged into `main` on September 28, 2026 (PR #80). Tested with a fake model; the live evaluation on synthetic data passed 28 of 28 scenarios on `gemini-3.5-flash`. Production has not been enabled. Before enabling, see [Activation](#activation).
 
 ## What it can do
 

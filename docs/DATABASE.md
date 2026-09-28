@@ -1,6 +1,6 @@
 # Database
 
-This document describes the database behavior currently implemented by the FastAPI application. The runtime schema is defined by the SQLAlchemy models in [`core/database.py`](../core/database.py) and [`core/history_model.py`](../core/history_model.py), and by the revisions in [`alembic/versions/`](../alembic/versions/). The SQL file in [`docs/database/`](database/) is a separate design baseline; it is not an executable schema migration.
+This document describes the database behavior currently implemented by the FastAPI application. The runtime schema is defined by the SQLAlchemy models in [`core/database.py`](../core/database.py) and [`core/history_model.py`](../core/history_model.py), and by the revisions in [`alembic/versions/`](../alembic/versions/).
 
 ## Runtime database setup
 
@@ -18,13 +18,14 @@ Existing Alembic revisions are immutable. Every PostgreSQL schema change require
 
 ## Data model
 
-The current ORM metadata contains 43 tables, including the late-loaded `policy_history` model. The principal groups are:
+The current ORM metadata contains 51 tables, including the late-loaded `policy_history` model. The principal groups are:
 
 - Identity and access: `app_users`, `web_sessions`, `web_auth_attempts`, `oauth_states`, `gmail_oauth_credentials`, `customers`, `customer_entities`, `parties`, `party_aliases`, `accounts`, `account_party_roles`, and `account_assignment_decisions`.
 - Policy identity and operations: `policy_masters`, `policy_terms`, `policies`, `policy_history`, `policy_links`, `policy_relationships`, `policy_transactions`, `policy_endorsements`, `vehicles`, `drivers`, `coverages`, `additional_interests`, and `coi_holders`.
 - Source and extraction evidence: `documents`, `extracted_fields`, `extraction_runs`, `policy_revisions`, `policy_revision_changes`, and `document_links`.
-- Delivery and integrations: `document_issuances`, `integration_sync_runs`, `external_premium_snapshots`, and `coi_email_operations`.
+- Delivery and integrations: `document_issuances`, `letter_previews`, `integration_sync_runs`, `external_premium_snapshots`, and `coi_email_operations`.
 - Jobs, artifacts, audit, and telemetry: `jobs`, `job_outbox`, `artifacts`, `audit_events`, `app_events`, `api_usage`, `data_migration_runs`, and `data_migration_row_maps`.
+- In-app assistant: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, and `agent_skills`.
 
 Some legacy tables predate tenant-aware relationships. Newer application services validate tenant ownership explicitly, and tenant-scoped composite foreign keys protect revision provenance. Do not infer tenant identity from a default in a caller; pass and validate it at the application boundary.
 

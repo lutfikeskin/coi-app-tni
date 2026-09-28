@@ -130,9 +130,11 @@ the in-process limiter.
 ## Input validation and errors
 
 Parse forms and query parameters through explicit route models or bounded
-parsers, then apply business validation in application services. Enforce upload
-count and byte limits, report row and byte limits, idempotency keys, optimistic
-versions, and exact confirmation values for destructive policy deletion.
+parsers, then apply business validation in application services. Request bodies
+other than PDF uploads are capped by `WEB_MAX_REQUEST_BYTES` (1 MiB by default)
+and refused before they are read. Enforce upload count and byte limits, report
+row and byte limits, idempotency keys, optimistic versions, and exact
+confirmation values for destructive policy deletion.
 
 Central error handlers return a safe message, stable error code, correlation
 ID, and field errors where appropriate. Do not return stack traces, SQL,
