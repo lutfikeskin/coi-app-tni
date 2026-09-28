@@ -23,6 +23,7 @@ from core.application.coi_workflow import build_coi_email_body, build_coi_email_
 from core.application.dto.coi import CoiCompositionJobRead
 from core.application.errors import ApplicationValidationError, ResourceNotFoundError
 from core.coi_draft_operations import (
+    RECONCILABLE_STATUSES,
     COIDraftOperationResult,
     COIDraftOperationService,
     RecipientValidationResult,
@@ -263,11 +264,21 @@ class CoiGmailDraftService:
         account_email: str,
     ) -> COIDraftOperationResult:
         detail = self._single_job(job_uuid)
-        operation = self.draft_operations.get(operation_uuid)
-        if operation is None or operation.policy_id != detail.policy_id:
-            raise ResourceNotFoundError("Gmail draft operation was not found.")
-        reconciled = self.draft_operations.reconcile(
+        # Scope the lookup to this actor and policy so one operator cannot
+        # reconcile (or learn the state of) another operator's draft.
+        operation = self.draft_operations.get_for_actor(
             operation_uuid,
+            actor_user_id=self.actor_user_id,
+            policy_id=detail.policy_id,
+        )
+        if operation is None:
+            raise ResourceNotFoundError("Gmail draft operation was not found.")
+        if operation.status != "succeeded" and operation.status not in RECONCILABLE_STATUSES:
+            raise ApplicationValidationError(
+                "Only ambiguous or failed Gmail draft operations can be reconciled."
+            )
+        reconciled = self.draft_operations.reconcile_operation(
+            operation,
             credentials_info=credentials_info,
             account_email=account_email,
         )

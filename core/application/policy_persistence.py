@@ -267,6 +267,7 @@ class PolicyPersistenceService:
         *,
         resolver: CustomerResolver,
         review_identity: ReviewIdentityDecision | None = None,
+        tenant_id: int | None = None,
     ) -> tuple[bool, str | None]:
         insured_name = self._insured_name_from_payload(policy, extraction_result)
         if not insured_name:
@@ -284,6 +285,7 @@ class PolicyPersistenceService:
                 deny_customer_match=decision.deny_customer_match,
                 create_customer_name=decision.create_customer_name,
                 extraction_result=extraction_result,
+                tenant_id=tenant_id,
             )
         existing_customer = (
             self.session.get(Customer, policy.customer_id) if policy.customer_id else None
@@ -1122,6 +1124,7 @@ class PolicyPersistenceService:
                         dict(sidecar),
                         resolver=resolver,
                         review_identity=review_identity,
+                        tenant_id=tenant_id,
                     )
                     if not ok:
                         return CanonicalProjectionResult(
@@ -1320,6 +1323,7 @@ class PolicyPersistenceService:
             dict(payload),
             resolver=resolver,
             review_identity=review_identity,
+            tenant_id=int(policy_term.tenant_id),
         )
         if not ok:
             return CanonicalProjectionResult(success=False, message=error_message or "")
@@ -1465,6 +1469,7 @@ class PolicyPersistenceService:
                 dict(payload),
                 resolver=resolver,
                 review_identity=review_identity,
+                tenant_id=int(policy_term.tenant_id),
             )
             if not ok:
                 return CanonicalProjectionResult(success=False, message=error_message or "")

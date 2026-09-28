@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
-from core.application.bitrix_preview_store import BitrixPreviewStore
+from core.application.bitrix_preview_store import (
+    BitrixPreviewStore,
+    deserialize_match,
+    serialize_match,
+)
 from integrations.bitrix.premium_import import BitrixPremiumMatch, BitrixPremiumRecord
 from web.app import _build_bitrix_preview_store
 from web.settings import WebSettings
@@ -121,3 +126,23 @@ def test_protected_flag_survives_the_shared_store():
     loaded = BitrixPreviewStore(backend=backend).get(11)
 
     assert loaded.matches[0].premium_protected is True
+
+
+def test_policy_version_survives_the_shared_store():
+    backend = _SharedBackend()
+    store = BitrixPreviewStore(backend=backend)
+    versioned = replace(_match(), policy_version=3)
+    store.put(11, [versioned])
+
+    loaded = BitrixPreviewStore(backend=backend).get(11)
+
+    assert loaded is not None
+    assert loaded.matches[0].policy_version == 3
+
+
+def test_preview_saved_before_policy_version_existed_deserializes_as_unversioned():
+    payload = serialize_match(_match())
+    assert payload["policy_version"] is None
+    payload.pop("policy_version")
+
+    assert deserialize_match(payload).policy_version is None

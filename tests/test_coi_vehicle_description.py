@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 
-import utils.vehicle_utils as vehicle_utils
 from core.application.coi_workflow import _format_vehicle_for_description
 from core.coi_payload import format_coi_vehicle_label
+from utils import vehicle_utils
 
 
 def test_coi_vehicle_label_includes_stored_model():
@@ -24,7 +24,10 @@ def test_lienholder_vehicle_description_includes_decoded_model(monkeypatch):
 
     monkeypatch.setattr(vehicle_utils, "decode_vin_nhtsa", lambda vin: {"Model": "SPRINTER"})
 
-    assert _format_vehicle_for_description(vehicle) == "2020 MERCEDES-BENZ Sprinter (VIN: WD4PF0CD0KP000000)"
+    assert (
+        _format_vehicle_for_description(vehicle)
+        == "2020 MERCEDES-BENZ Sprinter (VIN: WD4PF0CD0KP000000)"
+    )
 
 
 def test_coi_vehicle_label_does_not_decode_invalid_vin(monkeypatch):
@@ -59,3 +62,15 @@ def test_format_coi_vehicle_option_label_streamlit_parity():
     assert options[0].id == 7
     assert options[0].selected is True
     assert options[0].label == label
+
+
+def test_coi_vehicle_label_skips_decode_when_vin_decode_disabled(monkeypatch):
+    vehicle = SimpleNamespace(year=2020, make="MERCEDES-BENZ", model=None, vin="WD4PF0CD0KP000000")
+    monkeypatch.setenv("VIN_DECODE_ENABLED", "false")
+    monkeypatch.setattr(
+        vehicle_utils.requests,
+        "get",
+        lambda url, timeout: (_ for _ in ()).throw(AssertionError("NHTSA must not be called")),
+    )
+
+    assert format_coi_vehicle_label(vehicle) == "2020 MERCEDES-BENZ WD4PF0CD0KP000000"

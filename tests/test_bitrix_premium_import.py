@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
 from core.application.canonical_policy_writer import CHANGE_KIND_PREMIUM_SYNC
 from core.database import (
@@ -483,3 +485,72 @@ def test_preview_flags_changed_premiums_that_import_will_keep(mock_db_session):
     assert {m.local_policy_number for m in link_only_matches(matches)} == {"SAME-2"}
     # Import still sends protected matches so their deal link and people are recorded.
     assert len(apply_candidates(matches)) == 5
+
+
+def test_preview_records_policy_version_and_apply_skips_a_stale_preview(mock_db_session):
+    policy = Policy(
+        policy_number="STALE-1",
+        insured_name="Stale Insured",
+        carrier_name="Carrier",
+        premium="$300.00",
+    )
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="901",
+                policy_number="STALE-1",
+                premium="$425.00",
+                premium_amount="425",
+                premium_currency="USD",
+            )
+        ]
+    )
+    assert len(matches) == 1
+    assert matches[0].status == BitrixPremiumImportService.AUTO_MATCH
+    assert matches[0].policy_version == int(policy.version)
+
+    # Someone edits the policy between the preview and the confirm click.
+    policy.version = int(policy.version) + 1
+    policy.premium = "$999.00"
+    mock_db_session.commit()
+
+    result = service.apply_auto_matches(matches)
+
+    mock_db_session.refresh(policy)
+    assert result.updated_count == 0
+    assert result.failed_count == 0
+    assert result.skipped_count == 1
+    assert any("changed since the preview; fetch again" in m for m in result.messages)
+    assert policy.premium == "$999.00"
+    assert policy.bitrix_deal_id is None
+
+
+def test_apply_accepts_matches_without_a_recorded_policy_version(mock_db_session):
+    policy = Policy(policy_number="LEGACY-PREVIEW-1", insured_name="Insured", carrier_name="C")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, policy)
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="902",
+                policy_number="LEGACY-PREVIEW-1",
+                premium="$425.00",
+                premium_amount="425",
+                premium_currency="USD",
+            )
+        ]
+    )
+    legacy = [replace(match, policy_version=None) for match in matches]
+
+    result = service.apply_auto_matches(legacy)
+
+    mock_db_session.refresh(policy)
+    assert result.updated_count == 1
+    assert result.skipped_count == 0
+    assert policy.premium == "$425.00"

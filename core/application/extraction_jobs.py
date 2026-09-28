@@ -2147,6 +2147,7 @@ class ExtractionJobExecutor:
                     str(request_payload.get("requested_document_type") or "").strip() or None
                 ),
                 correlation_id=correlation_id,
+                actor_user_id=actor.user_id if actor is not None else None,
             )
             data, usage, error = self._unpack_result(result)
             # Persist the extraction result only in a fresh transaction opened
@@ -2279,6 +2280,7 @@ class ExtractionJobExecutor:
         user_policy_type: str | None,
         user_document_type: str | None = None,
         correlation_id: str,
+        actor_user_id: int | None = None,
     ):
         if self._process_pdf is not None:
             return self._process_pdf(
@@ -2289,6 +2291,7 @@ class ExtractionJobExecutor:
                 user_document_type=user_document_type,
                 correlation_id=correlation_id,
                 session=session,
+                actor_user_id=actor_user_id,
             )
         return ExtractionService(session).process_pdf(
             content,
@@ -2297,6 +2300,7 @@ class ExtractionJobExecutor:
             user_policy_type=user_policy_type,
             user_document_type=user_document_type,
             correlation_id=correlation_id,
+            actor_user_id=actor_user_id,
         )
 
     def _run_extraction_standalone(
@@ -2307,6 +2311,7 @@ class ExtractionJobExecutor:
         user_policy_type: str | None,
         correlation_id: str,
         user_document_type: str | None = None,
+        actor_user_id: int | None = None,
     ):
         """Run provider work on a short-lived session, not the job UoW."""
         extraction_session = get_session(self.engine)
@@ -2318,6 +2323,7 @@ class ExtractionJobExecutor:
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
                 correlation_id=correlation_id,
+                actor_user_id=actor_user_id,
             )
             # The extraction pipeline owns lifecycle persistence.  Do not
             # commit here: a best-effort lifecycle failure may have left this

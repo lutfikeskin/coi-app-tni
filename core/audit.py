@@ -15,6 +15,7 @@ from sqlalchemy import and_
 
 from core.database import AuditEvent
 from core.logger import logger
+from core.spreadsheet_safety import spreadsheet_safe_row
 from core.telemetry import redact_payload, redact_value
 
 DEFAULT_AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
@@ -269,19 +270,21 @@ class AuditService:
                 break
             for row in rows:
                 writer.writerow(
-                    {
-                        "event_uuid": row.event_uuid,
-                        "timestamp": row.timestamp.isoformat(),
-                        "actor_email": row.actor_email or "system",
-                        "actor_role": row.actor_role or "",
-                        "action": row.action,
-                        "category": row.category,
-                        "outcome": row.outcome,
-                        "correlation_id": row.correlation_id or "",
-                        "object_type": row.object_type or "",
-                        "object_id": row.object_id or "",
-                        "metadata": json.dumps(row.metadata_json or {}, sort_keys=True),
-                    }
+                    spreadsheet_safe_row(
+                        {
+                            "event_uuid": row.event_uuid,
+                            "timestamp": row.timestamp.isoformat(),
+                            "actor_email": row.actor_email or "system",
+                            "actor_role": row.actor_role or "",
+                            "action": row.action,
+                            "category": row.category,
+                            "outcome": row.outcome,
+                            "correlation_id": row.correlation_id or "",
+                            "object_type": row.object_type or "",
+                            "object_id": row.object_id or "",
+                            "metadata": json.dumps(row.metadata_json or {}, sort_keys=True),
+                        }
+                    )
                 )
             if len(rows) < filters["per_page"]:
                 break

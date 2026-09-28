@@ -7,7 +7,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import core.coi_draft_operations as operations_module
-from core.database import COIEmailOperation, Customer, DocumentIssuance
+from core.application.web_sessions import WebSessionService
+from core.coi_draft_operations import COIDraftOperationService
+from core.database import AppUser, COIEmailOperation, Customer, DocumentIssuance
 from core.gmail_service import GmailDraftAmbiguousError, GmailDraftError
 from core.platform.unit_of_work import UnitOfWork
 from tests.test_web_coi_gmail import (
@@ -356,3 +358,99 @@ def test_bulk_confirm_does_not_fetch_artifact_bytes(monkeypatch, tmp_path):
         )
         assert confirmed.status_code == 200
         assert fetches == []
+
+
+def _second_operator(engine, *, email: str = "other@example.com"):
+    with UnitOfWork(engine) as uow:
+        user = AppUser(
+            email=email,
+            role="user",
+            status="approved",
+            google_subject="google-subject-2",
+            google_issuer="https://accounts.google.com",
+        )
+        uow.session.add(user)
+        uow.session.flush()
+        user_id = int(user.id)
+        created = WebSessionService(uow.session).create(user_id)
+        uow.commit()
+        return user_id, created
+
+
+def _ambiguous_operation(engine, *, actor_user_id: int, policy_id: int) -> str:
+    with UnitOfWork(engine) as uow:
+        operation = COIDraftOperationService(uow.session).enqueue(
+            sender_email="operator@example.com",
+            recipient_text="holder@example.com",
+            subject="COI",
+            body_text="Attached",
+            attachment_bytes=b"%PDF-1.4 test",
+            attachment_filename="coi.pdf",
+            holder_name="Acme Logistics",
+            policy_id=policy_id,
+            actor_user_id=actor_user_id,
+        )
+        operation.status = "ambiguous"
+        uow.commit()
+        return operation.operation_uuid
+
+
+def test_operator_cannot_reconcile_another_operators_draft(monkeypatch, tmp_path):
+    engine, owner_id, _owner_session, policy_id = _setup(monkeypatch, tmp_path, "reconcile.db")
+    other_id, other_session = _second_operator(engine)
+    _connect_gmail(engine, other_id, email="other@example.com", google_subject="google-subject-2")
+    _patch_gmail_transport(monkeypatch)
+    lookups = []
+    monkeypatch.setattr(
+        operations_module,
+        "find_gmail_draft_by_message_id",
+        lambda gmail_service, message_id: (
+            lookups.append(message_id) or {"id": "draft-9", "message": {"id": "msg-9"}}
+        ),
+    )
+    foreign_uuid = _ambiguous_operation(engine, actor_user_id=owner_id, policy_id=policy_id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", other_session.raw_token)
+        job_url = _generate_single_coi_job(client, other_session, policy_id)
+        response = client.post(
+            f"{job_url}/gmail-draft/reconcile",
+            data={"_csrf": other_session.csrf_token, "operation_uuid": foreign_uuid},
+            headers={"X-CSRF-Token": other_session.csrf_token},
+        )
+
+    assert response.status_code == 200
+    assert "Gmail draft operation was not found." in response.text
+    assert lookups == []
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(COIEmailOperation).filter_by(operation_uuid=foreign_uuid).one()
+        assert row.status == "ambiguous"
+        assert row.actor_user_id == owner_id
+
+
+def test_owner_can_reconcile_own_ambiguous_draft(monkeypatch, tmp_path):
+    engine, owner_id, session, policy_id = _setup(monkeypatch, tmp_path, "reconcile-own.db")
+    _connect_gmail(engine, owner_id)
+    _patch_gmail_transport(monkeypatch)
+    monkeypatch.setattr(
+        operations_module,
+        "find_gmail_draft_by_message_id",
+        lambda gmail_service, message_id: {"id": "draft-9", "message": {"id": "msg-9"}},
+    )
+    own_uuid = _ambiguous_operation(engine, actor_user_id=owner_id, policy_id=policy_id)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        job_url = _generate_single_coi_job(client, session, policy_id)
+        response = client.post(
+            f"{job_url}/gmail-draft/reconcile",
+            data={"_csrf": session.csrf_token, "operation_uuid": own_uuid},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+
+    assert response.status_code == 200
+    assert "Gmail draft operation was not found." not in response.text
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(COIEmailOperation).filter_by(operation_uuid=own_uuid).one()
+        assert row.status == "succeeded"
+        assert row.provider_draft_id == "draft-9"

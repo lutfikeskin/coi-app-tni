@@ -895,6 +895,8 @@ class ExtractionRun(Base):
     __table_args__ = (
         Index("ix_extraction_runs_document_status", "document_sha256", "status"),
         Index("ix_extraction_runs_completed_status", "completed_at", "status"),
+        # Operator-scoped run history (Process Policies) reads by actor, newest first.
+        Index("ix_extraction_runs_actor_started", "actor_user_id", "started_at"),
         # Tenant-safe composite FK target for policy-revision provenance.
         Index("uq_extraction_runs_tenant_id", "tenant_id", "id", unique=True),
     )
@@ -928,6 +930,12 @@ class ExtractionRun(Base):
     quality_flags_json = Column(JSON, nullable=True)
     document_id = Column(Integer, ForeignKey("documents.id"), nullable=True, index=True)
     policy_id = Column(Integer, ForeignKey("policies.id"), nullable=True, index=True)
+    # Who started the run; NULL for system/legacy runs, which only telemetry readers see.
+    actor_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="SET NULL", name="fk_extraction_runs_actor_user_id"),
+        nullable=True,
+    )
 
     document = relationship(
         "Document", back_populates="extraction_runs", foreign_keys=[document_id]
@@ -1560,6 +1568,18 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
             text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_extraction_runs_tenant_id "
                 "ON extraction_runs (tenant_id, id)"
+            )
+        )
+        # Operator attribution for run history. The FK itself arrives only via
+        # `alembic upgrade head`; legacy SQLite files get the nullable column and
+        # its index additively so scoped listing works.
+        run_cols = {c["name"] for c in insp.get_columns("extraction_runs")}
+        if "actor_user_id" not in run_cols:
+            connection.execute(text("ALTER TABLE extraction_runs ADD COLUMN actor_user_id INTEGER"))
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_extraction_runs_actor_started "
+                "ON extraction_runs (actor_user_id, started_at)"
             )
         )
 

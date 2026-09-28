@@ -34,6 +34,7 @@ def serialize_match(match: BitrixPremiumMatch) -> dict[str, Any]:
         "premium_changed": match.premium_changed,
         "premium_protected": match.premium_protected,
         "links_policy": match.links_policy,
+        "policy_version": match.policy_version,
         "bitrix": {
             "deal_id": record.deal_id,
             "policy_number": record.policy_number,
@@ -90,6 +91,9 @@ def deserialize_match(payload: dict[str, Any]) -> BitrixPremiumMatch:
         premium_changed=bool(payload.get("premium_changed")),
         premium_protected=bool(payload.get("premium_protected")),
         links_policy=bool(payload.get("links_policy")),
+        policy_version=(
+            int(payload["policy_version"]) if payload.get("policy_version") is not None else None
+        ),
     )
 
 

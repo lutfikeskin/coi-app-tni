@@ -112,6 +112,7 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_REPORT_SYNC_BYTE_LIMIT` | `5000000` | Same, by output size. |
 | `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. |
 | `AUTO_APPROVED_DOMAINS` | empty | Comma-separated email domains whose users are approved automatically on first sign-in. Others wait for admin approval. |
+| `VIN_DECODE_ENABLED` | `true` | Look up vehicle model and body class through the public NHTSA vPIC API when extraction leaves them blank. This sends full VINs to NHTSA (see SECURITY.md). Set to `false` to keep VINs in-house; missing models then stay blank. |
 
 ## Background jobs
 

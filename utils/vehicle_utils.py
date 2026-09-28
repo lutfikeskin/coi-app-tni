@@ -1,11 +1,15 @@
 import logging
 import math
+import os
 import re
 from functools import lru_cache
 
 import requests
 
 logger = logging.getLogger(__name__)
+
+# Values of VIN_DECODE_ENABLED that switch the NHTSA lookup off.
+_FALSE_FLAG_VALUES = frozenset({"0", "false", "no", "off"})
 
 NULLISH_VIN_VALUES = {"", "NULL", "NONE", "N/A", "NA", "NAN", "-"}
 VIN_PATTERN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$", re.IGNORECASE)
@@ -175,14 +179,26 @@ def _decode_vin_nhtsa_cached(vin):
             return info or None
 
     except Exception as e:
-        logger.debug("NHTSA VIN decode failed for %s: %s", vin, e)
+        # The VIN itself is an identifier and must never reach the logs.
+        logger.debug("NHTSA VIN decode failed: %s", type(e).__name__)
         return None
 
     return None
 
 
+def vin_decode_enabled() -> bool:
+    """Whether VINs may be sent to the public NHTSA vPIC API (``VIN_DECODE_ENABLED``)."""
+    raw = os.getenv("VIN_DECODE_ENABLED", "true").strip().lower()
+    return raw not in _FALSE_FLAG_VALUES
+
+
 def decode_vin_nhtsa(vin):
-    """Decode a valid VIN through NHTSA vPIC, returning None for invalid/offline cases."""
+    """Decode a valid VIN through NHTSA vPIC, returning None for invalid/offline cases.
+
+    Returns None without any network call when ``VIN_DECODE_ENABLED`` is false.
+    """
+    if not vin_decode_enabled():
+        return None
     normalized_vin = normalize_vin(vin)
     if not normalized_vin:
         return None
