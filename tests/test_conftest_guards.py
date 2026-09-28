@@ -70,6 +70,8 @@ def test_guard_reads_process_environment_by_default(monkeypatch):
         "postgresql+psycopg2:///postgres?host=shared-db.example.com",
         "postgresql+psycopg2:///postgres?hostaddr=10.0.0.5",
         "postgresql+psycopg2:///postgres?host=localhost&host=shared-db.example.com",
+        "postgresql+psycopg2:///postgres?host=/var/run/postgresql,shared-db.example.com",
+        "postgresql+psycopg2:///postgres?hostaddr=127.0.0.1,10.0.0.5",
     ],
 )
 def test_query_string_hosts_do_not_pass_as_local_sockets(url):

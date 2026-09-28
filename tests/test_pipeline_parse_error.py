@@ -136,6 +136,7 @@ def _run_instrumented_pipeline(
     delete_error=None,
     invoke_error=None,
     cache_save_error=None,
+    retries_error=None,
 ):
     from modules.extraction.document_routing import RoutingDecision
 
@@ -145,6 +146,7 @@ def _run_instrumented_pipeline(
     transport.provider_file_name.return_value = "files/orphaned-mock"
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
+    transport.retries_for.side_effect = retries_error
 
     processor = MagicMock()
     processor.get_hash.return_value = "abc123"
@@ -363,4 +365,16 @@ def test_soft_time_limit_escapes_best_effort_handlers(pipeline):
             pipeline,
             uploaded_file=SimpleNamespace(name="files/mock"),
             cache_save_error=pipeline_module.SoftTimeLimitExceeded(),
+        )
+
+
+def test_soft_time_limit_escapes_retry_bookkeeping(pipeline):
+    """The best-effort retry lookups must not swallow the soft limit either."""
+    import pytest
+
+    with pytest.raises(pipeline_module.SoftTimeLimitExceeded):
+        _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock"),
+            retries_error=pipeline_module.SoftTimeLimitExceeded(),
         )

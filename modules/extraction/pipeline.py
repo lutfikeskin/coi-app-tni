@@ -14,6 +14,19 @@ from core.application.extraction_runs import ExtractionRunService
 from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
+
+
+@contextlib.contextmanager
+def _best_effort():
+    """Ignore failures of optional bookkeeping, but never the worker's soft limit."""
+    try:
+        yield
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:
+        logger.debug(f"best-effort step skipped: {type(exc).__name__}")
+
+
 from core.telemetry import new_correlation_id, persist_event, short_hash
 
 from .cache_version import POLICY_TYPE_ENUM
@@ -684,7 +697,7 @@ class ExtractionPipeline:
             return initial_validation
 
         retry_before = 0
-        with contextlib.suppress(Exception):
+        with _best_effort():
             retry_before = self._safe_nonnegative_int(
                 self._provider.retries_for(ctx.correlation_id)
             )
@@ -746,7 +759,7 @@ class ExtractionPipeline:
                 "retries": self._retry_count(ctx.correlation_id, retry_before),
             }
             if attempted:
-                with contextlib.suppress(Exception):
+                with _best_effort():
                     ctx.usage_metadata["llm_retries"] = max(
                         self._safe_nonnegative_int(ctx.usage_metadata.get("llm_retries")),
                         self._safe_nonnegative_int(self._provider.retries_for(ctx.correlation_id)),

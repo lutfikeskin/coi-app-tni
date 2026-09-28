@@ -642,3 +642,39 @@ def test_commercial_contact_party_from_another_tenant_is_refused(mock_db_session
         mock_db_session.query(AccountPartyRole).filter_by(role_code="servicing_contact").count()
         == 0
     )
+
+
+def test_reused_bridge_role_pointing_at_another_tenant_is_refused(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-4")
+    policy.policy_master.tenant_id = 2
+    party = Party(
+        tenant_id=2,
+        party_type="person",
+        legal_name="Kai Mo",
+        display_name="Kai Mo",
+        status="active",
+    )
+    old_account = Account(tenant_id=1, account_type="personal", display_name="Kai", status="active")
+    mock_db_session.add_all([party, old_account])
+    mock_db_session.flush()
+    mock_db_session.add(
+        AccountPartyRole(
+            tenant_id=1,
+            account_id=old_account.id,
+            party_id=party.id,
+            role_code="named_insured",
+            is_primary=True,
+        )
+    )
+    customer = Customer(full_name="Kai Mo", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_after_customer_link(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    mock_db_session.rollback()
+    assert customer.account_id is None

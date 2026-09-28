@@ -904,6 +904,10 @@ class IdentityService:
                 .first()
             )
             if role and role.account_id:
+                linked_account = self.session.get(Account, role.account_id)
+                self._require_same_tenant(int(role.tenant_id), tenant_id, "role")
+                if linked_account is not None:
+                    self._require_same_tenant(int(linked_account.tenant_id), tenant_id, "account")
                 customer.account_id = role.account_id
                 policy.account_id = role.account_id
                 return AccountResolution(
@@ -951,6 +955,10 @@ class IdentityService:
                 .first()
             )
             if role and role.party_id:
+                linked_party = self.session.get(Party, role.party_id)
+                self._require_same_tenant(int(role.tenant_id), tenant_id, "role")
+                if linked_party is not None:
+                    self._require_same_tenant(int(linked_party.tenant_id), tenant_id, "party")
                 customer.party_id = role.party_id
                 policy.account_id = account.id
                 return AccountResolution(

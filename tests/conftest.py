@@ -57,10 +57,10 @@ def is_disposable_postgres_url(url_text: str, env=None) -> bool:
     query_hosts = []
     for key in ("host", "hostaddr"):
         value = url.query.get(key)
-        if isinstance(value, (tuple, list)):
-            query_hosts.extend(str(item) for item in value)
-        elif value:
-            query_hosts.append(str(value))
+        values = value if isinstance(value, (tuple, list)) else ([value] if value else [])
+        for item in values:
+            # libpq accepts a comma-separated failover list; every entry counts.
+            query_hosts.extend(part for part in str(item).split(",") if part.strip())
     return all(
         entry.strip().lower() in LOCAL_DATABASE_HOSTS or entry.strip().startswith("/")
         for entry in query_hosts
