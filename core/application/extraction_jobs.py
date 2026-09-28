@@ -79,6 +79,15 @@ from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
+
+try:
+    from celery.exceptions import SoftTimeLimitExceeded
+except ImportError:  # pragma: no cover - celery is optional for web-only installs
+
+    class SoftTimeLimitExceeded(Exception):  # type: ignore[no-redef]
+        """Placeholder when Celery is not installed; never raised."""
+
+
 from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
 from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
@@ -2235,6 +2244,27 @@ class ExtractionJobExecutor:
                     claim,
                     error_code="invalid_pdf",
                     safe_error_message=str(exc)[:500],
+                )
+                uow.commit()
+            return False
+        except SoftTimeLimitExceeded:
+            # The worker's soft time limit interrupted this attempt. Terminal:
+            # the same input would run out of time again.
+            logger.error(
+                "extraction.job_execution_timeout job_uuid={job_uuid} stage={stage} "
+                "error_code=extraction_timeout",
+                job_uuid=job_uuid,
+                stage=stage,
+            )
+            if result_storage_key is not None:
+                with contextlib.suppress(Exception):
+                    self.artifact_store.delete(result_storage_key)
+            with UnitOfWork(self.engine) as uow:
+                operations = JobOperationsService(uow.session, actor=actor, now=self._now)
+                operations.mark_failed(
+                    claim,
+                    error_code="extraction_timeout",
+                    safe_error_message="The document took too long to extract.",
                 )
                 uow.commit()
             return False

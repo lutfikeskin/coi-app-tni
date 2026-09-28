@@ -20,9 +20,10 @@ from google.genai import types
 from sqlalchemy.engine import Engine
 
 from core.application.usage_service import UsageService
-from core.constants import DEFAULT_DAILY_BUDGET
+from core.constants import DEFAULT_DAILY_BUDGET, GEMINI_MAX_OUTPUT_TOKENS
 from core.database import get_session
 from core.logger import logger
+from core.platform.config import gemini_request_timeout_seconds
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 
 from .provider import (
@@ -56,13 +57,24 @@ class GeminiTransport:
         *,
         api_key: str | None = None,
         session_factory: Callable[[], Any] | None = None,
+        request_timeout_seconds: int | None = None,
     ):
         if usage_service is None:
             raise TypeError("usage_service is required")
         if client is None:
             if api_key is None:
                 raise TypeError("api_key is required when client is not injected")
-            client = genai.Client(api_key=api_key)
+            timeout_seconds = (
+                request_timeout_seconds
+                if request_timeout_seconds is not None
+                else gemini_request_timeout_seconds()
+            )
+            # Every upload/generate/delete call inherits this deadline, so a
+            # stalled provider cannot hold a worker past the task time limit.
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),
+            )
 
         self._client = client
         self.usage_service = usage_service
@@ -174,12 +186,15 @@ class GeminiTransport:
         self._client.files.delete(name=sdk_file.name)
 
     def _is_retryable_error(self, exc: Exception) -> bool:
-        msg = str(exc).lower()
+        # The SDK surfaces the HTTP client's deadline as e.g. httpx.ReadTimeout
+        # whose text may not contain "timeout"; match the class name as well.
+        msg = f"{type(exc).__name__} {exc}".lower()
         markers = [
             "429",
             "rate limit",
             "resource exhausted",
             "timeout",
+            "timed out",
             "temporarily unavailable",
             "internal error",
             "503",
@@ -205,6 +220,7 @@ class GeminiTransport:
             response_mime_type=request.response_mime_type,
             response_schema=self._thaw(request.response_schema),
             thinking_config=types.ThinkingConfig(thinking_level=request.thinking_level),
+            max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
         )
         # The baseline deliberately forces deterministic generation in the
         # adapter, regardless of any caller-facing request construction.

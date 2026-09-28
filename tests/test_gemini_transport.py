@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from core.application.usage_service import UsageService
-from core.constants import DEFAULT_DAILY_BUDGET
+from core.constants import DEFAULT_DAILY_BUDGET, GEMINI_MAX_OUTPUT_TOKENS
 from core.database import ApiUsage, get_session
 from modules.extraction.extraction_contract import (
     EXTRACTION_MODEL,
@@ -71,8 +71,24 @@ def test_transport_constructs_client_only_when_not_injected():
     with patch("modules.extraction.gemini_transport.genai.Client") as client_cls:
         created = GeminiTransport(api_key="test-key", usage_service=usage)
 
-    client_cls.assert_called_once_with(api_key="test-key")
+    client_cls.assert_called_once()
+    assert client_cls.call_args.kwargs["api_key"] == "test-key"
+    # Default deadline (120 s) applies to every SDK call, in milliseconds.
+    assert client_cls.call_args.kwargs["http_options"].timeout == 120_000
     assert created._client is client_cls.return_value
+
+
+def test_transport_request_timeout_is_configurable(monkeypatch):
+    usage = FakeUsageService()
+
+    with patch("modules.extraction.gemini_transport.genai.Client") as client_cls:
+        GeminiTransport(api_key="test-key", usage_service=usage, request_timeout_seconds=7)
+    assert client_cls.call_args.kwargs["http_options"].timeout == 7_000
+
+    monkeypatch.setenv("GEMINI_REQUEST_TIMEOUT_SECONDS", "45")
+    with patch("modules.extraction.gemini_transport.genai.Client") as client_cls:
+        GeminiTransport(api_key="test-key", usage_service=usage)
+    assert client_cls.call_args.kwargs["http_options"].timeout == 45_000
 
 
 def test_upload_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
@@ -120,6 +136,7 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage():
         "required": ["policy_type"],
     }
     assert config.temperature == 0.0
+    assert config.max_output_tokens == GEMINI_MAX_OUTPUT_TOKENS
     assert config.system_instruction == (
         "You are an expert insurance underwriter and data extraction specialist."
     )

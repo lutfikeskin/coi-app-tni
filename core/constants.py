@@ -1,15 +1,14 @@
 import os
 
-
 POLICY_TYPES = [
-    "personal_auto", 
-    "commercial_auto", 
-    "general_liability", 
-    "bop", 
-    "commercial_package", 
-    "umbrella", 
-    "motor_truck_cargo", 
-    "unknown"
+    "personal_auto",
+    "commercial_auto",
+    "general_liability",
+    "bop",
+    "commercial_package",
+    "umbrella",
+    "motor_truck_cargo",
+    "unknown",
 ]
 
 STATUS_OPTIONS = ["Active", "Pending", "Quote", "Expired", "Cancelled"]
@@ -32,17 +31,21 @@ VEHICLE_TYPES = [
 ]
 
 INTEREST_TYPES = [
-    "Loss Payee", 
-    "Additional Insured", 
-    "Lienholder", 
-    "Certificate Holder", 
-    "Mortgagee", 
-    "Other"
+    "Loss Payee",
+    "Additional Insured",
+    "Lienholder",
+    "Certificate Holder",
+    "Mortgagee",
+    "Other",
 ]
 
 VIN_REGEX = "^[A-HJ-NPR-Z0-9]{17}$"
 
 DEFAULT_DAILY_BUDGET = float(os.getenv("EXTRACTION_DAILY_BUDGET", "2.5"))
+
+# Ceiling on structured-generation output so one response cannot grow without
+# bound; well above the largest extraction schema seen in evaluation.
+GEMINI_MAX_OUTPUT_TOKENS = 32768
 
 # Policy list/search (Database table, COI, Dashboard pickers)
 POLICY_SEARCH_PAGE_LIMIT = 100

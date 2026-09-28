@@ -7,6 +7,7 @@ import os
 from celery import Celery
 from celery.signals import after_setup_logger, after_setup_task_logger
 
+from core.application.job_operations import DEFAULT_JOB_LEASE_SECONDS
 from core.platform.log_streams import route_stream_handlers
 from core.platform.production import validate_production_environment
 
@@ -27,6 +28,25 @@ def _positive_int(name: str, default: int) -> int:
     return value if value > 0 else default
 
 
+def _task_time_limits() -> tuple[int, int]:
+    """Return (soft, hard) task limits nested inside the durable job lease.
+
+    Provider timeout < soft limit < hard limit < job lease, so a runaway task is
+    interrupted (soft), then killed (hard), before maintenance can hand its job
+    to a second worker.
+    """
+    soft = _positive_int("CELERY_TASK_SOFT_TIME_LIMIT", 600)
+    hard = _positive_int("CELERY_TASK_TIME_LIMIT", 660)
+    if hard <= soft:
+        hard = soft + 60
+    if hard >= DEFAULT_JOB_LEASE_SECONDS:
+        raise RuntimeError(
+            "CELERY_TASK_TIME_LIMIT must stay below the durable job lease "
+            f"({DEFAULT_JOB_LEASE_SECONDS}s) so expired leases are never live work."
+        )
+    return soft, hard
+
+
 def _beat_schedule() -> dict[str, dict[str, object]]:
     reconcile_seconds = _positive_int("WEB_JOB_RECONCILE_INTERVAL_SECONDS", 120)
     cleanup_seconds = _positive_int("WEB_JOB_CLEANUP_INTERVAL_SECONDS", 300)
@@ -42,6 +62,8 @@ def _beat_schedule() -> dict[str, dict[str, object]]:
     }
 
 
+_SOFT_TIME_LIMIT, _TIME_LIMIT = _task_time_limits()
+
 celery_app = Celery("coi_jobs", broker=_broker_url(), backend=_broker_url())
 celery_app.conf.update(
     task_serializer="json",
@@ -49,6 +71,8 @@ celery_app.conf.update(
     result_serializer="json",
     task_track_started=True,
     task_acks_late=True,
+    task_soft_time_limit=_SOFT_TIME_LIMIT,
+    task_time_limit=_TIME_LIMIT,
     worker_prefetch_multiplier=1,
     worker_concurrency=_positive_int("CELERY_WORKER_CONCURRENCY", 2),
     # Recycle occasionally for leak isolation; avoid 1 (cold-import every task).

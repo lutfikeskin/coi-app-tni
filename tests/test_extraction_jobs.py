@@ -2120,3 +2120,30 @@ def test_executor_cancels_in_precheck_scope_without_calling_extraction(tmp_path,
         assert job.status == JobStatus.CANCELLED.value
         assert job.error_code == "cancelled"
         assert uow.session.query(ExtractionRun).count() == 0
+
+
+def test_executor_soft_time_limit_marks_job_failed_with_timeout_code(tmp_path):
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    engine = init_db(str(tmp_path / "extract-soft-timeout.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="soft-timeout")
+
+    def slow_process_pdf(content, api_key, **kwargs):
+        raise SoftTimeLimitExceeded()
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=slow_process_pdf,
+    )
+    assert executor.execute(job_uuid) is False
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.status == JobStatus.FAILED.value
+        assert job.error_code == "extraction_timeout"
+        assert job.error_detail == "The document took too long to extract."
+        assert job.lease_token is None

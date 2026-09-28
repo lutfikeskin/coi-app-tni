@@ -357,3 +357,67 @@ def test_cleanup_task_clears_expired_gmail_draft_pdfs(tmp_path, monkeypatch):
         }
     assert rows[expired_uuid] is None
     assert rows[current_uuid] == b"%PDF-1.4 test"
+
+
+def test_renew_lease_extends_expiry_and_is_fenced_by_lease_token(tmp_path):
+    import pytest
+
+    from core.application.job_operations import DEFAULT_JOB_LEASE_SECONDS, JobLeaseLostError
+
+    engine = init_db(str(tmp_path / "maintain-renew.db"))
+    actor = _seed_actor(engine)
+    clock = {"now": datetime(2026, 7, 15, 12, 0, 0)}
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        job, _ = ops.create_with_outbox(
+            job_type="database.expiring_policies",
+            request_json={"days": 30},
+            request_fingerprint="fp-renew",
+            idempotency_key="lease-renew",
+        )
+        uow.commit()
+        job_uuid = job.job_uuid
+
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        claim = ops.claim(job_uuid, lease_owner="worker-a", lease_seconds=30)
+        uow.commit()
+    assert claim is not None
+    assert claim.lease_expires_at == clock["now"] + timedelta(seconds=30)
+
+    # Renewing inside the lease pushes expiry forward from "now" and heartbeats.
+    clock["now"] += timedelta(seconds=20)
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        renewed = ops.renew_lease(claim)
+        uow.commit()
+    assert renewed.lease_token == claim.lease_token
+    assert renewed.lease_expires_at == clock["now"] + timedelta(seconds=DEFAULT_JOB_LEASE_SECONDS)
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(Job).filter(Job.job_uuid == job_uuid).one()
+        assert row.lease_expires_at == renewed.lease_expires_at
+        assert row.heartbeat_at == clock["now"]
+        assert row.status == JobStatus.RUNNING.value
+
+    # Maintenance leaves the renewed job alone: it is not stale.
+    clock["now"] += timedelta(seconds=60)
+    counters = JobMaintenanceService(
+        engine,
+        InMemoryArtifactStore(),
+        job_dispatcher=RecordingDispatcher(),
+        now=lambda: clock["now"],
+    ).reconcile()
+    assert counters.jobs_requeued == 0
+
+    # Once the lease truly lapses and another worker claims, the old token
+    # can no longer renew.
+    clock["now"] += timedelta(seconds=DEFAULT_JOB_LEASE_SECONDS)
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        second = ops.claim(job_uuid, lease_owner="worker-b")
+        uow.commit()
+    assert second is not None
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
+        with pytest.raises(JobLeaseLostError):
+            ops.renew_lease(claim)
