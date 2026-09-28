@@ -11,7 +11,7 @@
 
 ## Goal and boundaries
 
-Manage pending user access, view extraction configuration and usage, and purge retained telemetry or audit events. The page does not expose secret editing, backups, or restore; database and object-storage backups belong to the hosting environment (FC-06).
+Manage pending user access, view extraction configuration and usage, and purge retained telemetry or audit events. The page does not expose secret editing, backups, or restore; database and object-storage backups belong to the hosting environment (see [Operations](../../OPERATIONS.md#backups-restore-and-incidents)).
 
 ## Current behavior
 
@@ -30,4 +30,4 @@ Each route enforces the corresponding admin capability and CSRF protects posts. 
 
 ## Dependencies
 
-Uses PC-01 for the shell. FC-06 records that backups are a hosting responsibility. Audit and telemetry services own the records affected by retention cleanup.
+Uses PC-01 for the shell. Audit and telemetry services own the records affected by retention cleanup.

@@ -1,8 +1,7 @@
 # Configuration reference
 
 This page lists the environment variables the application reads, what each
-one controls, and which service processes need it. It is written for
-operators hosting the application on their own infrastructure. Process
+one controls, and which service processes need it. Process
 topology, health checks, and backups are covered in
 [`OPERATIONS.md`](OPERATIONS.md); security controls are in
 [`SECURITY.md`](SECURITY.md).
@@ -118,6 +117,7 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_AUTH_RATE_LIMIT` | `20` | Anonymous `GET /auth/login` and `/auth/callback` requests allowed per client address per minute. Each sign-in start writes a row, so this bounds that table alongside the scheduled purge. |
 | `WEB_REQUIRE_GOOGLE_AUTH_TIME` | `false` | When `true`, a Google sign-in that does not report `auth_time` is never treated as recent: the session starts outside the recent-auth window, and a step-up re-sign-in without the claim is refused. Turn on after enabling "Session age claims" for the OAuth app. |
 | `WEB_EXTRACTION_UPLOAD_MAX_BYTES` | 25 MiB | Maximum upload size per PDF (max 100 MiB). |
+| `WEB_MAX_REQUEST_BYTES` | 1 MiB | Maximum body size for every other request (forms, JSON). Larger bodies are refused before they are read (max 100 MiB). |
 | `WEB_REPORT_SYNC_ROW_LIMIT` | `500` | Reports larger than this run as background jobs. |
 | `WEB_REPORT_SYNC_BYTE_LIMIT` | `5000000` | Same, by output size. |
 | `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. Railway fills it from `RAILWAY_GIT_COMMIT_SHA` when unset; every other host must set it. |
@@ -135,6 +135,9 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
 | `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day once reached. |
+| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below the worker's task time limit. Read by web and worker. |
+| `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
+| `EXTRACTION_CACHE_TTL_HOURS` | `24` | How long a local extraction result stays reusable in `EXTRACTION_CACHE_DIR`. |
 | `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker and scheduler** roles. The web role derives it from the two flags above, but the scheduler's `jobs.reconcile` task reads this variable directly; without it, recovered jobs run inside the beat process instead of being published to workers. |
 
 `WEB_EXTRACTION_JOBS_INLINE` and `WEB_REPORT_JOBS_INLINE` are development-only
@@ -192,6 +195,11 @@ never overspent by a case). `RAILWAY_GIT_COMMIT_SHA` is set automatically on
 Railway only; use `WEB_ASSET_VERSION` elsewhere.
 
 ## Minimal production example
+
+For the single-server compose layout, start from
+[`deploy/env.production.example`](../deploy/env.production.example), which also
+holds the `POSTGRES_*` and `MINIO_ROOT_*` values the containers need. For any
+other host, the application itself needs only the values below.
 
 ```dotenv
 APP_ENV=production

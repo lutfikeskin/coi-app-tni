@@ -82,8 +82,9 @@ cookie. Expired, revoked, or no-longer-approved sessions are rejected.
 
 Gmail authorization does not grant application access. When Gmail is
 configured, Google sign-in also requests the Gmail compose scope so one consent
-screen covers both; the grant is stored only for an approved user, and a
-declined scope or storage failure never blocks sign-in. The separate
+screen covers both. The grant is stored for approved and pending users,
+because Google issues the refresh token only on first consent, and never for a
+denied user. A declined scope or storage failure never blocks sign-in. The separate
 `/gmail/connect` flow remains for reconnecting. Its OAuth state is bound to the
 actor and web session. Refresh tokens are encrypted before being stored, and
 access or ID tokens are not persisted as application credentials.
@@ -130,9 +131,11 @@ the in-process limiter.
 ## Input validation and errors
 
 Parse forms and query parameters through explicit route models or bounded
-parsers, then apply business validation in application services. Enforce upload
-count and byte limits, report row and byte limits, idempotency keys, optimistic
-versions, and exact confirmation values for destructive policy deletion.
+parsers, then apply business validation in application services. Request bodies
+other than PDF uploads are capped by `WEB_MAX_REQUEST_BYTES` (1 MiB by default)
+and refused before they are read. Enforce upload count and byte limits, report
+row and byte limits, idempotency keys, optimistic versions, and exact
+confirmation values for destructive policy deletion.
 
 Central error handlers return a safe message, stable error code, correlation
 ID, and field errors where appropriate. Do not return stack traces, SQL,

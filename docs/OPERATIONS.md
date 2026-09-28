@@ -135,6 +135,23 @@ host such as a Hetzner VM: Caddy (TLS termination), `web`, `worker`, one
 reads every application setting from `.env.production` in the repository root
 (gitignored). Nothing except Caddy publishes a port.
 
+First-time setup:
+
+1. Install Docker Engine with the compose plugin on the host, point the DNS
+   record at it, and open ports 80 and 443.
+2. `cp deploy/env.production.example .env.production`, then replace every
+   `CHANGE` value. The template also holds `POSTGRES_*` and `MINIO_ROOT_*`,
+   which the compose file needs to create the database and bucket; the
+   application's `DATABASE_URL` and `WEB_S3_*` values must agree with them.
+3. Put the public hostname in `deploy/Caddyfile` and register both Google
+   redirect URIs for it.
+4. `docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build`.
+   The first start waits for clamd to download its signatures (several
+   minutes).
+5. `docker compose -f deploy/docker-compose.production.yml exec web python scripts/check_operational_dependencies.py`
+   must report every component as ok, then sign in with a Google account listed
+   in `ADMIN_EMAILS`.
+
 Points that differ from Railway:
 
 - **Private network.** The compose file gives PostgreSQL, Redis, MinIO, and

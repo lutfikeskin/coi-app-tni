@@ -17,7 +17,7 @@ Current user-facing contracts for the FastAPI, Jinja, and HTMX presentation of t
 | Anonymous | Sign-in and access-status surfaces only |
 | Pending or denied user | Access-status surfaces only |
 | Operator | Dashboard, Process Policies, Database, document creation, and permitted policy actions |
-| Admin | Operator access plus Bitrix Premiums, Telemetry, Evaluation Corpus, Audit Log, and Settings |
+| Admin | Operator access plus Bitrix Premiums, Telemetry, Evaluation Corpus, Audit Log, Settings, and the assistant when enabled |
 
 Every route enforces its capability on the server. Hidden navigation is not an authorization boundary.
 
@@ -39,6 +39,8 @@ Every route enforces its capability on the server. Hidden navigation is not an a
 | PC-11 | [Create Cancellation](pages/11-create-cancellation.md) | `/cancellation/create*` |
 | PC-12 | [Evaluation Corpus](pages/12-evaluation-corpus.md) | `/admin/evaluation-corpus*` |
 
+The in-app assistant panel (`/agent/*`) and its admin page (`/admin/assistant*`) are documented in [`IN_APP_AGENT.md`](../IN_APP_AGENT.md) rather than a page contract; both are admin-only and off unless `AGENT_ENABLED=true`.
+
 ## Shared-flow contracts
 
 | ID | Flow | Used by |
@@ -48,7 +50,6 @@ Every route enforces its capability on the server. Hidden navigation is not an a
 | FC-03 | [Extraction upload, review, and save](flows/03-extraction-upload-review-save.md) | Process Policies |
 | FC-04 | [COI compose, preview, and delivery](flows/04-coi-compose-preview-delivery.md) | Create COI |
 | FC-05 | [Gmail connection](flows/05-gmail-connection.md) | Shell, Create COI |
-| FC-06 | [Backup and restore boundary](flows/06-backup-restore.md) | Hosting (no web surface) |
 
 ## Registered route groups
 
