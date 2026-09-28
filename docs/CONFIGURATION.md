@@ -32,8 +32,9 @@ Unless a row says otherwise, give all three roles the same environment.
 |---|---|---|
 | `APP_ENV` | all | `production`, `development`, or `test`. `production` enables the strict checks below and disables development-only features. |
 | `SERVICE_ROLE` | all | `web`, `worker`, or `scheduler`. Must match the process being started. |
-| `DATABASE_URL` | all | **Secret.** PostgreSQL SQLAlchemy URL, e.g. `postgresql+psycopg2://user:pass@host:5432/coi_app`. Production refuses SQLite. |
-| `REDIS_URL` | all | **Secret.** Celery broker, `redis://` or `rediss://`. |
+| `DATABASE_URL` | all | **Secret.** PostgreSQL SQLAlchemy URL, e.g. `postgresql+psycopg2://user:pass@host:5432/coi_app?sslmode=require`. Production refuses SQLite and requires `sslmode=require`, `verify-ca`, or `verify-full` unless the host ends in `.railway.internal` or `.internal` (private network) or `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is set. |
+| `REDIS_URL` | all | **Secret.** Celery broker and rate-limit store. Production requires `rediss://` (TLS, certificate verification on) with the same private-network exception as `DATABASE_URL`. |
+| `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL` and `REDIS_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (VPC peering, sidecar tunnel). |
 | `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
 | `WEB_PUBLIC_ORIGIN` | web | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks. |
 | `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy. |
@@ -42,7 +43,7 @@ Unless a row says otherwise, give all three roles the same environment.
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
 | `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
-| `TELEMETRY_HASH_SALT` | web, worker | **Secret.** Random value (32+ characters) that salts the hashes of policy numbers, VINs, names, and addresses in telemetry. Use the same value on both roles. Without it the hashes are unsalted and guessable values can be recovered. |
+| `TELEMETRY_HASH_SALT` | all | **Secret.** Random value of at least 32 characters used as the HMAC-SHA256 key for the pseudonymous policy-number, VIN, name, and address hashes in telemetry and audit metadata. Production startup fails when it is missing or shorter than 32 characters. Use the same value on every role so hashes correlate. |
 
 `APP_PASSWORD` must be **empty** in production; local password login is
 rejected there.
@@ -169,8 +170,10 @@ use `WEB_ASSET_VERSION` elsewhere.
 ```dotenv
 APP_ENV=production
 SERVICE_ROLE=web            # worker / scheduler for the other processes
-DATABASE_URL=postgresql+psycopg2://coi_app:***@db.internal:5432/coi_app
-REDIS_URL=redis://redis.internal:6379/0
+DATABASE_URL=postgresql+psycopg2://coi_app:***@db.example.net:5432/coi_app?sslmode=verify-full
+REDIS_URL=rediss://default:***@redis.example.net:6380/0
+# Private-network hosts (*.internal, *.railway.internal) may use plaintext
+# postgresql://... and redis://... without ALLOW_PLAINTEXT_PRIVATE_NETWORK.
 WEB_S3_BUCKET=coi-artifacts
 WEB_S3_ENDPOINT_URL=https://minio.internal
 WEB_S3_ACCESS_KEY=***

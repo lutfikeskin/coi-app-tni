@@ -73,10 +73,17 @@ Run the side-effect-free validator before starting each production process:
 With `APP_ENV=production`, validation requires:
 
 - `SERVICE_ROLE` set to exactly `web`, `worker`, or `scheduler`;
-- an explicit PostgreSQL `DATABASE_URL`;
-- an explicit `REDIS_URL` using `redis://` or `rediss://`;
-- `WEB_S3_BUCKET` for durable artifact storage; and
+- an explicit PostgreSQL `DATABASE_URL` with `sslmode=require`, `verify-ca`,
+  or `verify-full`;
+- an explicit `REDIS_URL` using `rediss://`;
+- `WEB_S3_BUCKET` for durable artifact storage;
+- `TELEMETRY_HASH_SALT` of at least 32 characters; and
 - `WEB_FORWARDED_ALLOW_IPS` for the web role.
+
+Hosts ending in `.railway.internal` or `.internal` are private-network
+transports and may use plaintext `postgresql://` and `redis://` URLs. For any
+other host, `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is the only way to skip the
+TLS requirement; set it only when the transport is independently isolated.
 
 `WEB_PUBLIC_ORIGIN` must be an absolute HTTPS origin in production, and
 `APP_PASSWORD` must be empty. If `WEB_S3_ENDPOINT_URL` is set, it must be an
