@@ -4,29 +4,26 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from accuracy_harness import fixture_inventory
-from modules.extraction.evaluation import cli as evaluation_script
-from modules.extraction.evaluation import live_runner as evaluation_live
-from modules.extraction.evaluation import report as evaluation_report
+
 from modules.extraction.evaluation import (
     COHORT_AUTHORITY,
     DEFAULT_BASELINE_REPORT,
-    METRICS_CONTRACT,
     M07_DIAGNOSTIC_PROTOCOL_VERSION,
     M07_DIAGNOSTIC_STAGES,
+    METRICS_CONTRACT,
     REPORT_SCHEMA_VERSION,
     _baseline_comparison,
-    _cache_identity_changed,
-    _cohort_metrics,
     _cohort_m07_stage_aggregates,
+    _cohort_metrics,
     _contract_identity,
     _default_max_cases,
     _durable_run_usage,
     _live_cases,
-    _metric_deltas,
     _m07_stage_aggregates,
+    _metric_deltas,
     _nearest_rank_percentile,
+    _persist_report,
     _public_live_metrics,
     _public_m07_gate,
     _public_readiness,
@@ -34,14 +31,14 @@ from modules.extraction.evaluation import (
     _render_markdown,
     _report_identity,
     _run_m07_gate,
-    _safe_m07_stage_aggregates,
     _safe_repeat_metrics,
-    _semantic_contract_changed,
     _summarize_cases,
     _summarize_checks,
     _tracked_baseline_payload,
-    _persist_report,
 )
+from modules.extraction.evaluation import cli as evaluation_script
+from modules.extraction.evaluation import live_runner as evaluation_live
+from modules.extraction.evaluation import report as evaluation_report
 
 
 def test_evaluation_usage_includes_routing_and_extraction_run_totals():
@@ -237,9 +234,7 @@ def _sample_report(generated_at: str, field_accuracy: float) -> dict:
     }
 
 
-def test_persist_report_writes_history_latest_markdown_and_baseline_delta(
-    tmp_path, monkeypatch
-):
+def test_persist_report_writes_history_latest_markdown_and_baseline_delta(tmp_path, monkeypatch):
     first = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     first_paths = _persist_report(first, tmp_path)
 
@@ -254,9 +249,9 @@ def test_persist_report_writes_history_latest_markdown_and_baseline_delta(
     assert second["baseline_comparison"]["semantic_contract_changed"] is False
     assert second["baseline_comparison"]["cache_identity_changed"] is False
     assert second["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
-    assert "Baseline comparison" in Path(
-        second["artifacts"]["latest_markdown"]
-    ).read_text(encoding="utf-8")
+    assert "Baseline comparison" in Path(second["artifacts"]["latest_markdown"]).read_text(
+        encoding="utf-8"
+    )
 
 
 def test_nearest_rank_p95_does_not_understate_small_samples():
@@ -271,7 +266,7 @@ def test_private_case_ids_hash_paths_instead_of_persisting_names(tmp_path, monke
     (private_root / "document.json").write_text("{}", encoding="utf-8")
     (private_root / "document.pdf").write_bytes(b"%PDF-1.7")
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(tmp_path))
-    monkeypatch.setattr(evaluation_live, "fixture_inventory", lambda: [])
+    monkeypatch.setattr(evaluation_live, "fixture_inventory", list)
 
     cases = _live_cases("private")
 
@@ -311,9 +306,7 @@ def test_release_default_includes_every_sanitized_and_private_case(tmp_path, mon
     assert _default_max_cases("release") == len(cases)
 
 
-def test_readiness_only_configured_report_is_not_used_as_live_baseline(
-    tmp_path, monkeypatch
-):
+def test_readiness_only_configured_report_is_not_used_as_live_baseline(tmp_path, monkeypatch):
     live = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     live_paths = _persist_report(live, tmp_path)
     readiness = _sample_report("2026-07-19T11:00:00+00:00", 0.0)
@@ -330,9 +323,7 @@ def test_readiness_only_configured_report_is_not_used_as_live_baseline(
     current = _sample_report("2026-07-19T13:00:00+00:00", 0.9)
     _persist_report(current, tmp_path)
 
-    assert current["baseline_comparison"]["report"] == Path(
-        live_paths["history"]
-    ).name
+    assert current["baseline_comparison"]["report"] == Path(live_paths["history"]).name
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
 
 
@@ -355,15 +346,11 @@ def test_incomplete_configured_report_is_not_used_as_baseline(tmp_path, monkeypa
     current["metrics"]["complete_case_set"] = True
     _persist_report(current, tmp_path)
 
-    assert current["baseline_comparison"]["report"] == Path(
-        complete_paths["history"]
-    ).name
+    assert current["baseline_comparison"]["report"] == Path(complete_paths["history"]).name
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
 
 
-def test_configured_report_without_completeness_marker_is_not_a_baseline(
-    tmp_path, monkeypatch
-):
+def test_configured_report_without_completeness_marker_is_not_a_baseline(tmp_path, monkeypatch):
     legacy = _sample_report("2026-07-19T10:00:00+00:00", 0.2)
     legacy["metrics"].pop("complete_case_set")
     legacy_paths = _persist_report(legacy, tmp_path)
@@ -398,17 +385,12 @@ def test_schema3_default_baseline_is_not_compared_to_schema4(tmp_path, monkeypat
     _persist_report(current, tmp_path)
 
     assert current["schema_version"] == REPORT_SCHEMA_VERSION
-    assert (
-        schema3["contract"]["config_fingerprint"]
-        == current["contract"]["config_fingerprint"]
-    )
+    assert schema3["contract"]["config_fingerprint"] == current["contract"]["config_fingerprint"]
     assert schema3["contract"]["cache_version"] == current["contract"]["cache_version"]
     assert "baseline_comparison" not in current
 
 
-def test_configured_schema3_baseline_is_not_compared_to_schema4(
-    tmp_path, monkeypatch
-):
+def test_configured_schema3_baseline_is_not_compared_to_schema4(tmp_path, monkeypatch):
     schema3 = _schema3_live_report("2026-07-19T10:00:00+00:00", 0.8)
     paths = _persist_report(schema3, tmp_path)
     monkeypatch.setenv("ACCURACY_BASELINE_REPORT", paths["history"])
@@ -417,17 +399,12 @@ def test_configured_schema3_baseline_is_not_compared_to_schema4(
     current["metrics"]["coverage"]["precision"] = 0.5
     _persist_report(current, tmp_path)
 
-    assert (
-        schema3["contract"]["config_fingerprint"]
-        == current["contract"]["config_fingerprint"]
-    )
+    assert schema3["contract"]["config_fingerprint"] == current["contract"]["config_fingerprint"]
     assert schema3["contract"]["cache_version"] == current["contract"]["cache_version"]
     assert "baseline_comparison" not in current
 
 
-def test_default_tracked_schema4_is_used_when_history_has_newer_schema3(
-    tmp_path, monkeypatch
-):
+def test_default_tracked_schema4_is_used_when_history_has_newer_schema3(tmp_path, monkeypatch):
     compatible = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     compatible_paths = _persist_report(compatible, tmp_path)
     schema3 = _schema3_live_report("2026-07-19T11:00:00+00:00", 0.2)
@@ -443,9 +420,7 @@ def test_default_tracked_schema4_is_used_when_history_has_newer_schema3(
     current["metrics"]["coverage"]["precision"] = 0.5
     _persist_report(current, tmp_path)
 
-    assert current["baseline_comparison"]["report"] == Path(
-        compatible_paths["history"]
-    ).name
+    assert current["baseline_comparison"]["report"] == Path(compatible_paths["history"]).name
     assert current["baseline_comparison"]["semantic_contract_changed"] is False
     assert current["baseline_comparison"]["cache_identity_changed"] is False
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
@@ -524,8 +499,7 @@ def test_markdown_labels_correction_burden_as_golden_reference_proxy():
     assert "Critical scalars: `6` / `6` (`1.0`)" in markdown
     assert "Collections: `2` / `2` (`1.0`)" in markdown
     assert (
-        "Correction burden (golden-reference proxy, not observed reviewer corrections)"
-        in markdown
+        "Correction burden (golden-reference proxy, not observed reviewer corrections)" in markdown
     )
 
 
@@ -560,12 +534,7 @@ def test_sanitized_live_cases_use_available_manifest_fixtures_only(monkeypatch):
 
 def test_metrics_contract_does_not_claim_observed_reviewer_corrections():
     assert METRICS_CONTRACT["correction_burden"]["source"] == "golden_reference_proxy"
-    assert (
-        METRICS_CONTRACT["correction_burden"][
-            "observed_reviewer_corrections_available"
-        ]
-        is False
-    )
+    assert METRICS_CONTRACT["correction_burden"]["observed_reviewer_corrections_available"] is False
     assert METRICS_CONTRACT["critical_scalars"]["category"] == "policy"
     assert METRICS_CONTRACT["collections"]["category"] == "collection_count"
     assert METRICS_CONTRACT["coverage"]["metrics"] == ["precision", "recall"]
@@ -586,9 +555,7 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     report_path = tmp_path / "extraction_accuracy_readiness.json"
     report = json.loads(report_path.read_text(encoding="utf-8"))
     serialized = report_path.read_text(encoding="utf-8")
-    markdown = (tmp_path / "extraction_accuracy_readiness.md").read_text(
-        encoding="utf-8"
-    )
+    markdown = (tmp_path / "extraction_accuracy_readiness.md").read_text(encoding="utf-8")
 
     assert report["live_execution"] is False
     assert "metrics" not in report
@@ -620,9 +587,7 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     assert "Correction burden" not in markdown
 
 
-def test_cache_only_identity_change_is_not_semantic_contract_change(
-    tmp_path, monkeypatch
-):
+def test_cache_only_identity_change_is_not_semantic_contract_change(tmp_path, monkeypatch):
     first = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
     first["contract"]["cache_version"] = "v_auto_cacheaaa"
     first_paths = _persist_report(first, tmp_path)
@@ -632,18 +597,11 @@ def test_cache_only_identity_change_is_not_semantic_contract_change(
     second["contract"]["cache_version"] = "v_auto_cachebbb"
     _persist_report(second, tmp_path)
 
-    assert (
-        first["contract"]["config_fingerprint"]
-        == second["contract"]["config_fingerprint"]
-    )
+    assert first["contract"]["config_fingerprint"] == second["contract"]["config_fingerprint"]
     assert second["baseline_comparison"]["semantic_contract_changed"] is False
     assert second["baseline_comparison"]["cache_identity_changed"] is True
-    assert Path(first_paths["history"]).name != Path(
-        second["artifacts"]["history"]
-    ).name
-    assert _report_identity(first["contract"]) != _report_identity(
-        second["contract"]
-    )
+    assert Path(first_paths["history"]).name != Path(second["artifacts"]["history"]).name
+    assert _report_identity(first["contract"]) != _report_identity(second["contract"])
 
     for key, value in (
         ("version", "changed-contract"),
@@ -667,9 +625,7 @@ def _gate_metrics(
     p95_duration_ms: int = 100,
     complete_case_set: bool = True,
 ) -> dict:
-    metrics = _sample_report("2026-07-19T10:00:00+00:00", field_accuracy)[
-        "metrics"
-    ]
+    metrics = _sample_report("2026-07-19T10:00:00+00:00", field_accuracy)["metrics"]
     metrics["critical_error_count"] = critical_error_count
     metrics["p95_duration_ms"] = p95_duration_ms
     metrics["available_case_count"] = metrics["case_count"]
@@ -692,15 +648,11 @@ def test_quality_gate_accepts_inherited_one_critical_error_and_rejects_regressio
     assert parity["inherited_critical_parity"] is True
     assert "zero" not in json.dumps(parity).lower()
 
-    critical_regression = _quality_gate(
-        _gate_metrics(critical_error_count=2), baseline
-    )
+    critical_regression = _quality_gate(_gate_metrics(critical_error_count=2), baseline)
     assert critical_regression["passed"] is False
     assert "critical_error_count" in critical_regression["regressions"]
 
-    accuracy_regression = _quality_gate(
-        _gate_metrics(field_accuracy=0.7), baseline
-    )
+    accuracy_regression = _quality_gate(_gate_metrics(field_accuracy=0.7), baseline)
     assert accuracy_regression["passed"] is False
     assert "field_accuracy" in accuracy_regression["regressions"]
 
@@ -713,9 +665,7 @@ def test_quality_gate_accepts_inherited_one_critical_error_and_rejects_regressio
     assert "semantic_contract_changed" in semantic_regression["regressions"]
 
 
-def test_m07_gate_runs_three_isolated_cold_and_warm_trials_with_primer(
-    tmp_path, monkeypatch
-):
+def test_m07_gate_runs_three_isolated_cold_and_warm_trials_with_primer(tmp_path, monkeypatch):
     baseline_metrics = _gate_metrics()
     baseline = _gate_report(baseline_metrics)
     current = _gate_report(_gate_metrics())
@@ -865,19 +815,13 @@ def test_m07_gate_persists_only_safe_repeat_aggregates(tmp_path, monkeypatch):
         ([100, 100, 100], [180, 180, 100], "warm_latency_regression"),
     ],
 )
-def test_m07_gate_compares_separate_median_latency_series(
-    cold, warm, reason
-):
+def test_m07_gate_compares_separate_median_latency_series(cold, warm, reason):
     baseline = _gate_report(_gate_metrics(p95_duration_ms=100))
     current = _gate_report(_gate_metrics(p95_duration_ms=100))
     directories = iter(
-        [f"cold-{index}" for index in range(3)]
-        + [f"warm-{index}" for index in range(3)]
+        [f"cold-{index}" for index in range(3)] + [f"warm-{index}" for index in range(3)]
     )
-    values = iter(
-        cold
-        + [value for duration in warm for value in (100, duration)]
-    )
+    values = iter(cold + [value for duration in warm for value in (100, duration)])
 
     def runner(api_key, max_cases, **kwargs):
         result = dict(_gate_metrics(p95_duration_ms=next(values)))
@@ -922,12 +866,41 @@ def test_m07_gate_stops_after_completed_sample_reaches_cost_cap():
         cleanup=lambda _path: None,
     )
 
-    assert len(calls) == 2
-    assert calls == [1.0, 0.4]
+    # The first sample spent 0.6 of the 1.0 cap; a second sample of the same
+    # size cannot fit, so it never starts and the cap is not overspent.
+    assert calls == [1.0]
     assert gate["provider_cost"] == {
         "authorized_cap_usd": 1.0,
-        "aggregate_spent_usd": 1.2,
+        "aggregate_spent_usd": 0.6,
     }
+    assert "provider_cost_cap_reached" in gate["decision"]["reasons"]
+    assert gate["decision"]["passed"] is False
+
+
+def test_m07_gate_reserves_the_per_case_ceiling_before_the_first_sample(monkeypatch):
+    baseline = _gate_report(_gate_metrics())
+    current = _gate_report(_gate_metrics())
+    calls = []
+
+    def runner(api_key, max_cases, **kwargs):
+        calls.append(kwargs["max_provider_cost_usd"])
+        return dict(_gate_metrics())
+
+    # 5 cases x 0.30 USD ceiling = 1.50 USD reserve, above the 1.00 USD cap.
+    monkeypatch.setenv("ACCURACY_MAX_CASE_COST_USD", "0.30")
+    gate, _ = _run_m07_gate(
+        current_report=current,
+        baseline=baseline,
+        api_key="environment-only-key",
+        max_cases=5,
+        authorized_cap_usd=1.0,
+        runner=runner,
+        directory_factory=lambda: "cold-1",
+        cleanup=lambda _path: None,
+    )
+
+    assert calls == []
+    assert gate["provider_cost"]["aggregate_spent_usd"] == 0.0
     assert "provider_cost_cap_reached" in gate["decision"]["reasons"]
     assert gate["decision"]["passed"] is False
 
@@ -991,16 +964,71 @@ def test_run_live_cases_stops_mid_cohort_after_completed_fixture_reaches_cost_ca
         max_provider_cost_usd=1.0,
     )
 
-    assert len(calls) == 2
-    assert [call[1:] for call in calls] == [
-        ("environment-only-key", True),
-        ("environment-only-key", True),
-    ]
+    # The first case spent 0.6 of the 1.0 cap. The second case is reserved at
+    # the same size, cannot fit, and never reaches the provider.
+    assert [call[1:] for call in calls] == [("environment-only-key", True)]
     assert report["available_case_count"] == 3
-    assert report["case_count"] == 2
+    assert report["case_count"] == 1
     assert report["complete_case_set"] is False
     assert report["cost_cap_reached"] is True
-    assert report["estimated_cost"] == 1.2
+    assert report["estimated_cost"] == 0.6
+
+
+def test_run_live_cases_never_starts_a_case_the_remaining_budget_cannot_cover(
+    tmp_path, monkeypatch
+):
+    golden_path = tmp_path / "golden.json"
+    pdf_path = tmp_path / "fixture.pdf"
+    golden_path.write_text(json.dumps({"_meta": {"carrier": "default"}}), encoding="utf-8")
+    pdf_path.write_bytes(b"%PDF-fake")
+    cases = [
+        {
+            "tier": "sanitized",
+            "golden_path": str(golden_path),
+            "pdf_path": str(pdf_path),
+            "carrier": "default",
+            "document_type": "commercial_auto",
+            "policy_type": "commercial_auto",
+        }
+    ]
+    calls = []
+
+    def process_pdf(pdf_bytes, *, api_key, force_refresh):
+        calls.append(api_key)
+        return ({"fake": "extraction-result"}, {"duration_ms": 100, "cost": 0.01}, None)
+
+    from modules import extraction
+
+    monkeypatch.setattr(evaluation_live, "_live_cases", lambda _tier: cases)
+    monkeypatch.setattr(extraction, "process_pdf", process_pdf)
+
+    # The configured per-case ceiling (0.10) exceeds the remaining budget (0.05).
+    monkeypatch.setenv("ACCURACY_MAX_CASE_COST_USD", "0.10")
+    report = evaluation_live._run_live_cases(
+        "environment-only-key",
+        max_cases=1,
+        max_provider_cost_usd=0.05,
+    )
+
+    assert calls == []
+    assert report["case_count"] == 0
+    assert report["cost_cap_reached"] is True
+    assert report["complete_case_set"] is False
+    assert report["estimated_cost"] == 0.0
+
+    # Invalid or non-positive ceilings fall back to the 0.05 default, which fits.
+    monkeypatch.setenv("ACCURACY_MAX_CASE_COST_USD", "not-a-number")
+    assert evaluation_live._max_case_cost_usd() == 0.05
+    monkeypatch.setenv("ACCURACY_MAX_CASE_COST_USD", "-1")
+    assert evaluation_live._max_case_cost_usd() == 0.05
+    monkeypatch.delenv("ACCURACY_MAX_CASE_COST_USD")
+    report = evaluation_live._run_live_cases(
+        "environment-only-key",
+        max_cases=1,
+        max_provider_cost_usd=0.05,
+    )
+    assert calls == ["environment-only-key"]
+    assert report["case_count"] == 1
 
 
 @pytest.mark.parametrize(
@@ -1051,9 +1079,7 @@ def test_m07_gate_blocks_invalid_protocol_configuration_before_provider_call(
     assert evaluation_script.main() == 1
 
     report = json.loads(
-        (tmp_path / "extraction_accuracy_readiness.json").read_text(
-            encoding="utf-8"
-        )
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
     )
     assert expected_reason in report["m07_live_gate"]["decision"]["reasons"]
     assert report["live_execution"] is False
@@ -1129,10 +1155,7 @@ def test_authorized_m07_main_exit_requires_complete_inherited_parity_and_latency
             "inherited_critical_parity": passed,
         },
         "quality": {"passed": passed, "regressions": []},
-        "samples": [
-            {"complete_case_set": passed}
-            for _ in range(6 if passed else 5)
-        ],
+        "samples": [{"complete_case_set": passed} for _ in range(6 if passed else 5)],
         "latency": {
             "cold": {"median_p95_duration_ms": 100},
             "warm": {"median_p95_duration_ms": 100},
@@ -1183,9 +1206,7 @@ def test_ordinary_non_gate_live_invalid_cost_cap_blocks_before_runner(
         evaluation_script.main()
 
 
-def test_ordinary_non_gate_live_forwards_valid_cost_cap(
-    tmp_path, monkeypatch
-):
+def test_ordinary_non_gate_live_forwards_valid_cost_cap(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
     monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
@@ -1229,9 +1250,7 @@ def test_ordinary_non_gate_live_forwards_valid_cost_cap(
     }
 
 
-def test_ordinary_non_gate_live_persists_incomplete_cost_cap_result(
-    tmp_path, monkeypatch
-):
+def test_ordinary_non_gate_live_persists_incomplete_cost_cap_result(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
     monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
@@ -1258,9 +1277,7 @@ def test_ordinary_non_gate_live_persists_incomplete_cost_cap_result(
     assert evaluation_script.main() == 0
 
     report = json.loads(
-        (tmp_path / "extraction_accuracy_readiness.json").read_text(
-            encoding="utf-8"
-        )
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
     )
     assert report["metrics"]["cost_cap_reached"] is True
     assert report["metrics"]["complete_case_set"] is False
@@ -1268,9 +1285,7 @@ def test_ordinary_non_gate_live_persists_incomplete_cost_cap_result(
     assert report["metrics"]["available_case_count"] == 2
 
 
-def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(
-    tmp_path, monkeypatch
-):
+def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
     monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
@@ -1302,9 +1317,7 @@ def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(
     assert evaluation_script.main() == 1
 
 
-def test_m07_gate_blocks_without_authorization_or_provider_call(
-    tmp_path, monkeypatch
-):
+def test_m07_gate_blocks_without_authorization_or_provider_call(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
@@ -1328,9 +1341,7 @@ def test_m07_gate_blocks_without_authorization_or_provider_call(
 
     assert evaluation_script.main() == 1
     report = json.loads(
-        (tmp_path / "extraction_accuracy_readiness.json").read_text(
-            encoding="utf-8"
-        )
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
     )
     reasons = report["m07_live_gate"]["decision"]["reasons"]
     assert "live_authorization_required" in reasons
@@ -1569,9 +1580,7 @@ def test_unset_env_uses_tracked_baseline_not_history(tmp_path, monkeypatch):
     monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
     tracked = _sample_report("2026-07-19T09:00:00+00:00", 0.5)
     tracked_path = tmp_path / "accuracy_baseline.json"
-    tracked_path.write_text(
-        json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8"
-    )
+    tracked_path.write_text(json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8")
     monkeypatch.setattr(evaluation_report, "DEFAULT_BASELINE_REPORT", tracked_path)
 
     history = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
@@ -1587,9 +1596,7 @@ def test_unset_env_uses_tracked_baseline_not_history(tmp_path, monkeypatch):
 def test_explicit_baseline_env_overrides_tracked_default(tmp_path, monkeypatch):
     tracked = _sample_report("2026-07-19T09:00:00+00:00", 0.5)
     tracked_path = tmp_path / "accuracy_baseline.json"
-    tracked_path.write_text(
-        json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8"
-    )
+    tracked_path.write_text(json.dumps(_tracked_baseline_payload(tracked)), encoding="utf-8")
     monkeypatch.setattr(evaluation_report, "DEFAULT_BASELINE_REPORT", tracked_path)
 
     override = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
@@ -1599,9 +1606,7 @@ def test_explicit_baseline_env_overrides_tracked_default(tmp_path, monkeypatch):
     current = _sample_report("2026-07-19T12:00:00+00:00", 0.9)
     _persist_report(current, tmp_path)
 
-    assert current["baseline_comparison"]["report"] == Path(
-        override_paths["history"]
-    ).name
+    assert current["baseline_comparison"]["report"] == Path(override_paths["history"]).name
     assert current["baseline_comparison"]["metric_deltas"]["field_accuracy"] == 0.1
 
 
@@ -1630,9 +1635,7 @@ def test_tracked_baseline_payload_omits_identifiers_and_values():
     ]
     report["metrics"]["by_field"] = {"policy.policy_number": {"accuracy": 1.0}}
     report["metrics"]["cohorts"] = {"by_carrier": {"geico": {"case_count": 1}}}
-    report["artifacts"] = {
-        "history": "artifacts/extraction_evaluations/named-fixture.json"
-    }
+    report["artifacts"] = {"history": "artifacts/extraction_evaluations/named-fixture.json"}
     report["readiness"]["missing_or_invalid_fixture_ids"] = ["named-fixture"]
 
     payload = _tracked_baseline_payload(report)
@@ -1739,9 +1742,7 @@ def test_m07_stage_aggregates_filter_invalid_durable_steps():
     cohort = _cohort_m07_stage_aggregates(
         [
             aggregates,
-            _m07_stage_aggregates(
-                [{"name": "cache_lookup", "status": "hit", "duration_ms": 30}]
-            ),
+            _m07_stage_aggregates([{"name": "cache_lookup", "status": "hit", "duration_ms": 30}]),
         ]
     )
     assert cohort["cache_lookup"] == {
@@ -1751,14 +1752,10 @@ def test_m07_stage_aggregates_filter_invalid_durable_steps():
     }
 
 
-def test_non_gate_evaluation_does_not_publish_stage_aggregates(
-    tmp_path, monkeypatch
-):
+def test_non_gate_evaluation_does_not_publish_stage_aggregates(tmp_path, monkeypatch):
     golden_path = tmp_path / "golden.json"
     pdf_path = tmp_path / "fixture.pdf"
-    golden_path.write_text(
-        json.dumps({"_meta": {"carrier": "default"}}), encoding="utf-8"
-    )
+    golden_path.write_text(json.dumps({"_meta": {"carrier": "default"}}), encoding="utf-8")
     pdf_path.write_bytes(b"%PDF-fake")
 
     def process_pdf(pdf_bytes, *, api_key, force_refresh):
@@ -1799,9 +1796,7 @@ def test_non_gate_evaluation_does_not_publish_stage_aggregates(
     )
     monkeypatch.setattr(extraction, "process_pdf", process_pdf)
 
-    report = evaluation_live._run_live_cases(
-        "environment-only-key", max_cases=1
-    )
+    report = evaluation_live._run_live_cases("environment-only-key", max_cases=1)
 
     assert "diagnostic_stage_aggregates" not in report
     assert report["p95_duration_ms"] == _nearest_rank_percentile([100], 0.95)
@@ -1844,25 +1839,19 @@ def test_public_m07_gate_serializes_only_complete_safe_stage_aggregates():
         api_key="environment-only-key",
         max_cases=1,
         authorized_cap_usd=10.0,
-        runner=_diagnostic_gate_runner(
-            [{"diagnostic_stage_aggregates": aggregates}] * 9
-        ),
+        runner=_diagnostic_gate_runner([{"diagnostic_stage_aggregates": aggregates}] * 9),
         directory_factory=lambda: next(directories),
         cleanup=lambda _path: None,
     )
 
-    assert gate["diagnostic"] == {
-        "protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION
-    }
+    assert gate["diagnostic"] == {"protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION}
     for sample in gate["samples"]:
         assert sample["diagnostic_stage_aggregates"] == aggregates
 
     public = _public_m07_gate(gate)
 
     assert public["protocol_version"] == 1
-    assert public["diagnostic"] == {
-        "protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION
-    }
+    assert public["diagnostic"] == {"protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION}
     assert len(public["samples"]) == 9
     for sample in public["samples"]:
         assert sample["diagnostic_stage_aggregates"] == aggregates
@@ -1899,9 +1888,7 @@ def test_public_m07_gate_serializes_only_complete_safe_stage_aggregates():
     assert partial["samples"][0]["diagnostic_stage_aggregates"] == {}
 
 
-def test_m07_stage_aggregate_sanitization_drops_sensitive_sentinels(
-    tmp_path, monkeypatch
-):
+def test_m07_stage_aggregate_sanitization_drops_sensitive_sentinels(tmp_path, monkeypatch):
     metrics = _gate_metrics()
     metrics["raw_provider_response"] = "provider-sensitive"
     sentinel_aggregates = {
@@ -2055,9 +2042,7 @@ def test_m07_diagnostics_do_not_change_latency_or_quality_decision():
     assert diagnostic_gate["decision"]["passed"] is True
 
 
-def test_authorized_m07_main_sets_live_execution_before_gate_invocation(
-    tmp_path, monkeypatch
-):
+def test_authorized_m07_main_sets_live_execution_before_gate_invocation(tmp_path, monkeypatch):
     _configure_authorized_m07_main(monkeypatch, tmp_path)
     captured = {}
 
@@ -2172,9 +2157,7 @@ def test_m07_diagnostic_mode_passes_when_safe_aggregates_present():
         api_key="environment-only-key",
         max_cases=1,
         authorized_cap_usd=10.0,
-        runner=_diagnostic_gate_runner(
-            [{"diagnostic_stage_aggregates": aggregates}] * 9
-        ),
+        runner=_diagnostic_gate_runner([{"diagnostic_stage_aggregates": aggregates}] * 9),
         directory_factory=lambda: next(directories),
         cleanup=lambda _path: None,
         steps_lookup=lambda _run_id: [],
@@ -2242,12 +2225,10 @@ def test_m07_gate_quality_parity_covers_all_nine_samples(regressed_role):
     current = _gate_report(_gate_metrics(p95_duration_ms=100))
     variants = [{}, {}, {}]
     for ordinal in range(1, 4):
-        primer = {"field_accuracy": 0.7} if (
-            regressed_role == "primer" and ordinal == 2
-        ) else {}
-        measured = {"field_accuracy": 0.7} if (
-            regressed_role == "measured" and ordinal == 2
-        ) else {}
+        primer = {"field_accuracy": 0.7} if (regressed_role == "primer" and ordinal == 2) else {}
+        measured = (
+            {"field_accuracy": 0.7} if (regressed_role == "measured" and ordinal == 2) else {}
+        )
         variants.extend([primer, measured])
     directories = iter(f"dir-{index}" for index in range(9))
 
@@ -2272,9 +2253,7 @@ def test_m07_gate_quality_parity_covers_all_nine_samples(regressed_role):
     assert gate["latency"]["warm"]["median_p95_duration_ms"] == 100
 
 
-def test_m07_gate_authorization_and_cost_cap_remain_provider_free(
-    tmp_path, monkeypatch
-):
+def test_m07_gate_authorization_and_cost_cap_remain_provider_free(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
     monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
@@ -2293,9 +2272,7 @@ def test_m07_gate_authorization_and_cost_cap_remain_provider_free(
     monkeypatch.setattr(
         evaluation_script,
         "_run_live_cases",
-        lambda *_args, **_kwargs: pytest.fail(
-            "no provider call is authorized"
-        ),
+        lambda *_args, **_kwargs: pytest.fail("no provider call is authorized"),
     )
     monkeypatch.setattr(
         evaluation_script,
@@ -2306,9 +2283,7 @@ def test_m07_gate_authorization_and_cost_cap_remain_provider_free(
     assert evaluation_script.main() == 1
 
     report = json.loads(
-        (tmp_path / "extraction_accuracy_readiness.json").read_text(
-            encoding="utf-8"
-        )
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
     )
     reasons = report["m07_live_gate"]["decision"]["reasons"]
     for expected in (
