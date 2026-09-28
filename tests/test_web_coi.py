@@ -2244,3 +2244,40 @@ def test_coi_and_gmail_use_policy_tenant_holders(tmp_path, tenant_id, legacy):
         uow.session.query(CoiHolder).filter_by(tenant_id=tenant_id).delete()
         with pytest.raises(ApplicationValidationError, match="not in the library"):
             composition.generate_preview(**request)
+
+
+def test_generate_idempotency_ignores_description_line_endings(tmp_path):
+    """A native CRLF post and an HTMX LF post of one form reuse the same job."""
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.application.coi_composition import CoiCompositionService
+    from core.database import CoiHolder
+
+    engine = init_db(str(tmp_path / "line-endings.db"))
+    policy_id = _seed_policy(engine)
+    with UnitOfWork(engine) as uow:
+        for name in ("Line Holder A", "Line Holder B"):
+            uow.session.add(CoiHolder(tenant_id=1, name=name, name_key=name.casefold()))
+        uow.session.flush()
+        composition = CoiCompositionService(
+            uow.session,
+            InMemoryArtifactStore(),
+            holders_path=tmp_path / "empty.json",
+            generator_factory=_CapturingGenerator,
+        )
+        bulk = {"policy_id": policy_id, "holder_names": ["Line Holder A", "Line Holder B"]}
+        native = composition.generate_bulk(
+            **bulk, idempotency_key="bulk", description="Radius\r\nHolder clause"
+        )
+        htmx = composition.generate_bulk(
+            **bulk, idempotency_key="bulk", description="Radius\nHolder clause"
+        )
+        assert htmx.job.job_uuid == native.job.job_uuid
+
+        single = {"policy_id": policy_id, "holder_name": "Line Holder A"}
+        native = composition.generate_single(
+            **single, idempotency_key="single", description="Radius\r\nHolder clause"
+        )
+        htmx = composition.generate_single(
+            **single, idempotency_key="single", description="Radius\nHolder clause"
+        )
+        assert htmx.job.job_uuid == native.job.job_uuid

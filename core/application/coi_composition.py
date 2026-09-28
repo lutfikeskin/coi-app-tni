@@ -68,6 +68,12 @@ MAX_BULK_HOLDERS = 25
 _PREVIEW_RESULT_SLOT = "preview"
 
 
+def _clean_description(description: str | None) -> str:
+    # Native form posts send textarea newlines as CRLF; HTMX sends LF. Normalize
+    # so one idempotency key matches the same certificate from either path.
+    return (description or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 def coi_generate_request_fingerprint(payload: dict[str, object]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -381,7 +387,7 @@ class CoiCompositionService:
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
             "mode": "bulk",
-            "description": str(description or "").strip(),
+            "description": _clean_description(description),
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
@@ -690,7 +696,7 @@ class CoiCompositionService:
         selected_vehicles: list | None = None,
     ) -> dict:
         data = dict(holder or {})
-        text = (description or "").strip()
+        text = _clean_description(description)
         if not text:
             text = self.workflow.default_description(
                 policy,
