@@ -3,28 +3,40 @@ import os
 from pathlib import Path
 
 import pytest
+from accuracy_config import (
+    CARRIER_FIELD_WEIGHTS,
+    VARIABLE_COUNT_TOLERANCE,
+)
 
 from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
 from core.extraction_canonical import canonicalize_extraction_payload
 from core.extraction_compare import (
     LIMIT_FIELDS,
     compare_extraction,
+    compare_extraction_details,
     get_compare_mode,
-    normalize,
 )
 from modules.extraction import process_pdf
-from accuracy_config import (
-    CARRIER_FIELD_WEIGHTS,
-    VARIABLE_COUNT_TOLERANCE,
-)
 
 DATA_DIR = Path("tests/data")
+
+# The pytest workflow prints field names and statuses only. Private and
+# release corpora are evaluated through the script, whose report serializer
+# never carries expected or extracted values.
+PYTEST_ACCURACY_TIERS = {"sanitized"}
 
 
 def get_golden_pairs():
     from modules.extraction.evaluation.live_runner import _live_cases
-    return [(str(case["pdf_path"]), str(case["golden_path"]))
-            for case in _live_cases(os.getenv("ACCURACY_TIER", "sanitized"))]
+
+    tier = os.getenv("ACCURACY_TIER", "sanitized")
+    if tier not in PYTEST_ACCURACY_TIERS:
+        raise RuntimeError(
+            "tests/test_accuracy.py runs the sanitized tier only; evaluate the private or "
+            "release tier with scripts/run_extraction_evaluation.py, whose report contains "
+            "field names and statuses without values."
+        )
+    return [(str(case["pdf_path"]), str(case["golden_path"])) for case in _live_cases(tier)]
 
 
 def get_carrier_config(golden_data):
@@ -73,16 +85,21 @@ def test_extraction_accuracy(pdf_path, json_path):
 
     extracted = canonicalize_extraction_payload(result)
     golden_canon = canonicalize_extraction_payload(golden)
-    critical_errors, warnings = compare_extraction(
+    comparison = compare_extraction_details(
         extracted,
         golden_canon,
         carrier_config=get_carrier_config(golden),
     )
 
-    for warning in warnings:
-        print(f"WARN {warning}")
+    # safe_dict() carries field, category and status only: no expected or
+    # extracted values reach stdout or the assertion message.
+    checks = [check.safe_dict() for check in comparison.checks]
+    for check in checks:
+        if check["status"] != "correct":
+            print(f"{check['status'].upper()} {check['field']}")
 
-    assert not critical_errors, "\n".join(critical_errors)
+    critical = [check for check in checks if check["status"] == "critical"]
+    assert not critical, "\n".join(f"{check['field']}: {check['status']}" for check in critical)
 
 
 def test_ontology_golden_fixture_acord_and_codes():
@@ -114,14 +131,16 @@ def test_golden_coverage_limits_are_normalized():
         for index, row in enumerate(golden.get("coverages") or []):
             assert isinstance(row, dict), f"{json_path}: coverages[{index}] must be an object"
             limits = row.get("limits") or {}
-            assert isinstance(limits, dict), f"{json_path}: coverages[{index}].limits must be an object"
+            assert isinstance(limits, dict), (
+                f"{json_path}: coverages[{index}].limits must be an object"
+            )
 
             has_numeric_contract = False
             for field in LIMIT_FIELDS:
                 value = limits.get(field)
-                assert value is None or (
-                    isinstance(value, int) and not isinstance(value, bool)
-                ), f"{json_path}: {row.get('coverage_code')}.{field} must be int or null"
+                assert value is None or (isinstance(value, int) and not isinstance(value, bool)), (
+                    f"{json_path}: {row.get('coverage_code')}.{field} must be int or null"
+                )
                 has_numeric_contract = has_numeric_contract or value is not None
 
             if "deductible" in row:
@@ -132,9 +151,13 @@ def test_golden_coverage_limits_are_normalized():
                 has_numeric_contract = has_numeric_contract or deductible is not None
 
             if has_numeric_contract:
-                assert row.get("coverage_code"), f"{json_path}: coverages[{index}] missing coverage_code"
+                assert row.get("coverage_code"), (
+                    f"{json_path}: coverages[{index}] missing coverage_code"
+                )
                 assert row.get("family"), f"{json_path}: {row.get('coverage_code')} missing family"
-                assert row.get("limit_structure"), f"{json_path}: {row.get('coverage_code')} missing limit_structure"
+                assert row.get("limit_structure"), (
+                    f"{json_path}: {row.get('coverage_code')} missing limit_structure"
+                )
                 if row.get("coverage_code") in COVERAGE_REGISTRY:
                     valid, reason = validate_coverage(row)
                     assert valid, f"{json_path}: {reason}"

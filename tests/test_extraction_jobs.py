@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import socket
+import struct
+import threading
+import time
 from datetime import datetime
 from io import BytesIO
 
@@ -33,6 +37,7 @@ from core.application.malware_scan import (
     AllowAllMalwareScanner,
     FailClosedMalwareScanner,
     MalwareScannerUnavailableError,
+    MalwareScanResult,
     build_malware_scanner,
 )
 from core.application.pdf_upload import validate_pdf_structure
@@ -365,10 +370,187 @@ def _execute_with_payload(engine, store, job_uuid: str, payload: dict) -> None:
     assert executor.execute(job_uuid) is True
 
 
-def test_build_malware_scanner_allows_all_until_scanner_wired():
-    assert isinstance(build_malware_scanner(environment="development"), AllowAllMalwareScanner)
-    assert isinstance(build_malware_scanner(environment="test"), AllowAllMalwareScanner)
-    assert isinstance(build_malware_scanner(environment="production"), AllowAllMalwareScanner)
+def test_build_malware_scanner_fails_closed_in_production_unless_explicitly_accepted():
+    from core.application.malware_scan import ClamdMalwareScanner
+
+    assert isinstance(
+        build_malware_scanner(environment="development", env={}), AllowAllMalwareScanner
+    )
+    assert isinstance(build_malware_scanner(environment="test", env={}), AllowAllMalwareScanner)
+    assert isinstance(
+        build_malware_scanner(environment="production", env={}), FailClosedMalwareScanner
+    )
+    assert isinstance(
+        build_malware_scanner(environment="production", env={"MALWARE_SCAN_ACCEPT_ALLOW_ALL": "1"}),
+        AllowAllMalwareScanner,
+    )
+    assert isinstance(
+        build_malware_scanner(
+            environment="production", env={"MALWARE_SCAN_ACCEPT_ALLOW_ALL": "true"}
+        ),
+        FailClosedMalwareScanner,
+    )
+    scanner = build_malware_scanner(
+        environment="development",
+        env={
+            "MALWARE_SCANNER_URL": "tcp://clamd.internal:3311",
+            "MALWARE_SCANNER_TIMEOUT_SECONDS": "5",
+        },
+    )
+    assert isinstance(scanner, ClamdMalwareScanner)
+    assert (scanner.host, scanner.port, scanner.timeout_seconds) == ("clamd.internal", 3311, 5.0)
+    default_port = build_malware_scanner(
+        environment="production", env={"MALWARE_SCANNER_URL": "tcp://clamd.internal"}
+    )
+    assert isinstance(default_port, ClamdMalwareScanner) and default_port.port == 3310
+
+
+@pytest.mark.parametrize(
+    "env,setting",
+    [
+        ({"MALWARE_SCANNER_URL": "http://clamd.internal:3310"}, "MALWARE_SCANNER_URL"),
+        ({"MALWARE_SCANNER_URL": "tcp://clamd.internal:notaport"}, "MALWARE_SCANNER_URL"),
+        ({"MALWARE_SCANNER_URL": "tcp://user:secret@clamd.internal:3310"}, "MALWARE_SCANNER_URL"),
+        ({"MALWARE_SCANNER_URL": "tcp://clamd.internal:3310/path"}, "MALWARE_SCANNER_URL"),
+        (
+            {
+                "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
+                "MALWARE_SCANNER_TIMEOUT_SECONDS": "0",
+            },
+            "MALWARE_SCANNER_TIMEOUT_SECONDS",
+        ),
+        (
+            {
+                "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
+                "MALWARE_SCANNER_TIMEOUT_SECONDS": "soon",
+            },
+            "MALWARE_SCANNER_TIMEOUT_SECONDS",
+        ),
+    ],
+)
+def test_malware_scanner_settings_errors_name_the_setting_only(env, setting):
+    from core.application.malware_scan import validate_malware_scanner_settings
+
+    with pytest.raises(ValueError, match=setting) as caught:
+        validate_malware_scanner_settings(env)
+    assert "secret" not in str(caught.value)
+    assert "clamd.internal" not in str(caught.value)
+    with pytest.raises(ValueError, match=setting):
+        build_malware_scanner(environment="production", env=env)
+
+
+class _FakeClamd:
+    """Minimal clamd INSTREAM endpoint on 127.0.0.1 for adapter tests."""
+
+    def __init__(self, reply: bytes | None, *, hang_seconds: float = 0.0) -> None:
+        self.reply = reply
+        self.hang_seconds = hang_seconds
+        self.commands: list[bytes] = []
+        self.received: list[bytes] = []
+        self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(1)
+        self.port = int(self._server.getsockname()[1])
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        try:
+            conn, _ = self._server.accept()
+        except OSError:
+            return
+        with conn:
+            conn.settimeout(5)
+            data = b""
+            while b"\0" not in data:
+                more = conn.recv(1024)
+                if not more:
+                    return
+                data += more
+            command, _, data = data.partition(b"\0")
+            self.commands.append(command)
+            payload = bytearray()
+            while True:
+                while len(data) < 4:
+                    data += conn.recv(65536)
+                (length,) = struct.unpack("!I", data[:4])
+                data = data[4:]
+                if length == 0:
+                    break
+                while len(data) < length:
+                    data += conn.recv(65536)
+                payload.extend(data[:length])
+                data = data[length:]
+            self.received.append(bytes(payload))
+            if self.hang_seconds:
+                time.sleep(self.hang_seconds)
+                return
+            if self.reply is not None:
+                conn.sendall(self.reply)
+
+    def close(self) -> None:
+        self._server.close()
+        self._thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    "reply,clean,detail",
+    [
+        (b"stream: OK\0", True, "clean"),
+        (b"stream: Eicar-Test-Signature FOUND\0", False, "Eicar-Test-Signature"),
+    ],
+)
+def test_clamd_scanner_streams_content_and_reads_the_verdict(reply, clean, detail):
+    from core.application.malware_scan import ClamdMalwareScanner
+
+    content = b"%PDF-1.4 " + bytes(range(256)) * 700  # spans more than one 64 KiB chunk
+    server = _FakeClamd(reply)
+    try:
+        scanner = ClamdMalwareScanner("127.0.0.1", server.port, timeout_seconds=5)
+        result = scanner.scan(storage_key="quarantine/upload.pdf", content=content, sha256="a" * 64)
+    finally:
+        server.close()
+    assert result == MalwareScanResult(clean=clean, scanner_name="clamd", detail=detail)
+    assert server.commands == [b"zINSTREAM"]
+    assert server.received == [content]
+
+
+@pytest.mark.parametrize(
+    "reply", [b"INSTREAM size limit exceeded. ERROR\0", b"", b"stream: something else\0"]
+)
+def test_clamd_scanner_fails_closed_on_unexpected_replies(reply):
+    from core.application.malware_scan import ClamdMalwareScanner
+
+    server = _FakeClamd(reply)
+    try:
+        scanner = ClamdMalwareScanner("127.0.0.1", server.port, timeout_seconds=5)
+        with pytest.raises(MalwareScannerUnavailableError) as caught:
+            scanner.scan(storage_key="quarantine/upload.pdf", content=b"%PDF-1.4", sha256="a" * 64)
+    finally:
+        server.close()
+    assert "quarantine" not in str(caught.value)
+
+
+def test_clamd_scanner_fails_closed_when_unreachable_or_slow():
+    from core.application.malware_scan import ClamdMalwareScanner
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.bind(("127.0.0.1", 0))
+    closed_port = int(probe.getsockname()[1])
+    probe.close()
+    with pytest.raises(MalwareScannerUnavailableError):
+        ClamdMalwareScanner("127.0.0.1", closed_port, timeout_seconds=1).scan(
+            storage_key="quarantine/upload.pdf", content=b"%PDF-1.4", sha256="a" * 64
+        )
+
+    server = _FakeClamd(None, hang_seconds=1.5)
+    try:
+        with pytest.raises(MalwareScannerUnavailableError):
+            ClamdMalwareScanner("127.0.0.1", server.port, timeout_seconds=0.3).scan(
+                storage_key="quarantine/upload.pdf", content=b"%PDF-1.4", sha256="a" * 64
+            )
+    finally:
+        server.close()
 
 
 def test_create_process_pdf_job_idempotent(tmp_path):

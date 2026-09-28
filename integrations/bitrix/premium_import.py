@@ -623,7 +623,7 @@ class BitrixPremiumImportService:
             metadata={
                 "source": "bitrix",
                 "changed_fields": [change.get("field") for change in changes],
-                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id)}",
             },
         )
 
@@ -637,7 +637,7 @@ class BitrixPremiumImportService:
             object_id=policy.id,
             metadata={
                 "source": "bitrix",
-                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id)}",
                 "premium_protected": True,
             },
         )

@@ -15,6 +15,46 @@ from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
 from core.postgres_schema import verify_postgres_schema
 from modules.extraction.extraction_types import ExtractionContext
 
+DISPOSABLE_DATABASE_PREFIX = "coi_pytest_"
+DISPOSABLE_DATABASE_SUFFIX = "_test"
+LOCAL_DATABASE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+POSTGRES_TESTS_ALLOW_ANY_VAR = "COI_POSTGRES_TESTS_ALLOW_ANY"
+DISPOSABLE_DATABASE_RULE = (
+    "PostgreSQL tests only run against a disposable database: the database name "
+    f"must start with '{DISPOSABLE_DATABASE_PREFIX}' or end with "
+    f"'{DISPOSABLE_DATABASE_SUFFIX}', or the host must be local "
+    f"({', '.join(sorted(LOCAL_DATABASE_HOSTS))}), or {POSTGRES_TESTS_ALLOW_ANY_VAR}=1 "
+    "must be set explicitly."
+)
+
+
+def is_disposable_postgres_url(url_text: str, env=None) -> bool:
+    """Return True when a test may mutate and clean up this database.
+
+    Parse failures count as non-disposable so the caller's failure text can
+    stay free of the URL itself.
+    """
+    source = os.environ if env is None else env
+    if (source.get(POSTGRES_TESTS_ALLOW_ANY_VAR) or "").strip() == "1":
+        return True
+    try:
+        url = make_url(url_text)
+    except Exception:
+        return False
+    database = (url.database or "").strip()
+    host = (url.host or "").strip().lower()
+    if database.startswith(DISPOSABLE_DATABASE_PREFIX) or database.endswith(
+        DISPOSABLE_DATABASE_SUFFIX
+    ):
+        return True
+    return host in LOCAL_DATABASE_HOSTS
+
+
+def assert_disposable_postgres_url(url_text: str, *, setting: str, env=None) -> None:
+    """Fail the test unless the URL is disposable; the message names the rule only."""
+    if not is_disposable_postgres_url(url_text, env):
+        pytest.fail(f"{setting} refused: {DISPOSABLE_DATABASE_RULE}", pytrace=False)
+
 
 def pytest_configure(config):
     config.addinivalue_line(
@@ -57,6 +97,7 @@ def postgres_engine():
     url = resolve_database_url()
     if not is_postgres_url(url):
         pytest.skip("DATABASE_URL not set to PostgreSQL")
+    assert_disposable_postgres_url(url, setting="DATABASE_URL")
     engine = create_engine(url, **engine_kwargs(url))
     verify_postgres_schema(engine)
     with engine.connect() as connection:
@@ -90,6 +131,8 @@ def postgres_database_factory():
         pytest.skip("DATABASE_URL not set to PostgreSQL")
     if not admin_url_text or not is_postgres_url(admin_url_text):
         pytest.skip("POSTGRES_ADMIN_URL not set to a PostgreSQL administration database")
+    assert_disposable_postgres_url(target_url_text, setting="DATABASE_URL")
+    assert_disposable_postgres_url(admin_url_text, setting="POSTGRES_ADMIN_URL")
 
     target_url = make_url(target_url_text)
     if not target_url.username:

@@ -73,10 +73,19 @@ Run the side-effect-free validator before starting each production process:
 With `APP_ENV=production`, validation requires:
 
 - `SERVICE_ROLE` set to exactly `web`, `worker`, or `scheduler`;
-- an explicit PostgreSQL `DATABASE_URL`;
-- an explicit `REDIS_URL` using `redis://` or `rediss://`;
-- `WEB_S3_BUCKET` for durable artifact storage; and
+- an explicit PostgreSQL `DATABASE_URL` with `sslmode=require`, `verify-ca`,
+  or `verify-full`;
+- an explicit `REDIS_URL` using `rediss://`;
+- `WEB_S3_BUCKET` for durable artifact storage;
+- `TELEMETRY_HASH_SALT` of at least 32 characters;
+- `MALWARE_SCANNER_URL` (`tcp://host:3310`, clamd) or the explicit
+  `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1`; and
 - `WEB_FORWARDED_ALLOW_IPS` for the web role.
+
+Hosts ending in `.railway.internal` or `.internal` are private-network
+transports and may use plaintext `postgresql://` and `redis://` URLs. For any
+other host, `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is the only way to skip the
+TLS requirement; set it only when the transport is independently isolated.
 
 `WEB_PUBLIC_ORIGIN` must be an absolute HTTPS origin in production, and
 `APP_PASSWORD` must be empty. If `WEB_S3_ENDPOINT_URL` is set, it must be an
@@ -156,6 +165,37 @@ adds revisions and change metadata in one transaction, preserves the policy
 projection, and reports aggregate counts. Recovery after a committed backfill
 uses an approved backup restore, not manual deletion of revision rows.
 
+### Certificate holder library import
+
+`data/coi_holders.json` is a legacy seed of certificate-holder contacts. It
+is still tracked in git and copied into the image, and the web application
+merges it with the `coi_holders` table for tenant 1 at runtime. Move the
+records into the database so the file can leave the repository:
+
+1. Preview counts without writing. The command needs an explicit target and
+   never reads an ambient `DATABASE_URL`:
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl --dry-run
+   ```
+
+2. Import. The command is idempotent: holders are matched on the same
+   identity the UI uses (case-insensitive name per tenant), existing rows are
+   skipped, and only counts are printed:
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl
+   ```
+
+3. Verify in the UI: open Create COI and confirm the certificate-holder
+   picker shows the `imported + existing` total from the dry-run. A second
+   run must report `imported=0`.
+
+4. In a follow-up change, delete `data/coi_holders.json` from the
+   repository. The merge in `modules/coi/holders.py` tolerates a missing
+   file; set `COI_HOLDERS_PATH` only if a private file library is still
+   wanted.
+
 ## Jobs and workers
 
 Job rows and outbox rows in PostgreSQL are the durable source of truth. Redis
@@ -196,11 +236,15 @@ review save or discard. COI previews and generated COI artifacts expire after
 idempotent and records a deletion error when storage cannot be reached.
 
 Uploads are size-limited, checked for PDF magic bytes and content type, hashed,
-and stored as quarantined artifacts. The current scanner factory uses the
-`allow_all` scanner in every environment. The `FailClosedMalwareScanner`
-adapter exists for explicit injection and tests, but no external malware
-scanner service is configured by this repository. Do not describe the current
-upload path as malware scanned or fail-closed.
+and stored as quarantined artifacts. With `MALWARE_SCANNER_URL` set, the
+extraction worker streams each upload to clamd (INSTREAM) before promotion: an
+`OK` verdict promotes it, `FOUND` rejects it, and an unreachable, slow, or
+ambiguous scanner fails closed (the job ends with `malware_scan_unavailable`
+and the artifact is rejected). Without a scanner URL, production refuses to
+start unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` records the decision to promote
+uploads unscanned; development and test use the allow-all scanner. Run clamd
+(for example the `clamav/clamav` image) as a private service and keep its
+signatures updated; readiness does not check it.
 
 ## Health and dependency checks
 

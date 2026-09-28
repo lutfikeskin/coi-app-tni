@@ -7,21 +7,23 @@ import math
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from contextlib import contextmanager
-from typing import Any, Callable
+from typing import Any
 
 from .contract import (
+    _FROZEN_QUALITY_PATHS,
     M07_DIAGNOSTIC_PROTOCOL_VERSION,
     M07_DIAGNOSTIC_STAGES,
     M07_PROTOCOL_ID,
     M07_PROTOCOL_VERSION,
     M07_REPEAT_COUNT,
-    _FROZEN_QUALITY_PATHS,
     _cache_identity_changed,
     _semantic_contract_changed,
 )
-from .live_runner import _run_live_cases
+from .live_runner import _max_case_cost_usd, _run_live_cases
 from .report import _nearest_rank_percentile, _nested_metric, _quality_gate
+
 
 def _m07_stage_aggregates(steps: Any) -> dict[str, dict[str, int]]:
     """Aggregate one run's declared diagnostic stages from durable steps.
@@ -40,11 +42,7 @@ def _m07_stage_aggregates(steps: Any) -> dict[str, dict[str, int]]:
         if stage not in M07_DIAGNOSTIC_STAGES or stage in counted:
             continue
         duration = entry.get("duration_ms")
-        if (
-            isinstance(duration, bool)
-            or not isinstance(duration, int)
-            or duration < 0
-        ):
+        if isinstance(duration, bool) or not isinstance(duration, int) or duration < 0:
             continue
         counted.add(stage)
         aggregates[stage] = {
@@ -89,11 +87,7 @@ def _safe_m07_stage_aggregates(value: Any) -> dict[str, dict[str, int]]:
             "maximum_duration_ms",
         ):
             item = entry.get(key)
-            if (
-                isinstance(item, bool)
-                or not isinstance(item, int)
-                or item < 0
-            ):
+            if isinstance(item, bool) or not isinstance(item, int) or item < 0:
                 fields = []
                 break
             fields.append(item)
@@ -104,6 +98,7 @@ def _safe_m07_stage_aggregates(value: Any) -> dict[str, dict[str, int]]:
                 "maximum_duration_ms": fields[2],
             }
     return safe
+
 
 def _safe_repeat_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
     safe: dict[str, Any] = {}
@@ -130,17 +125,14 @@ def _safe_repeat_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
             safe[key] = metrics[key]
     return safe
 
+
 @contextmanager
 def _isolated_cache_directory(
     directory_factory: Callable[[], str] | None = None,
     cleanup: Callable[[str], None] | None = None,
 ):
-    directory_factory = directory_factory or (
-        lambda: tempfile.mkdtemp(prefix="m07-gate-cache-")
-    )
-    cleanup = cleanup or (
-        lambda path: shutil.rmtree(path, ignore_errors=True)
-    )
+    directory_factory = directory_factory or (lambda: tempfile.mkdtemp(prefix="m07-gate-cache-"))
+    cleanup = cleanup or (lambda path: shutil.rmtree(path, ignore_errors=True))
     previous = os.environ.get("EXTRACTION_CACHE_DIR")
     cache_directory = str(directory_factory())
     os.environ["EXTRACTION_CACHE_DIR"] = cache_directory
@@ -182,9 +174,7 @@ def _repeat_sample(
         "estimated_cost": round(_safe_number(metrics.get("estimated_cost")), 6),
         "p95_duration_ms": p95,
         "diagnostic_stage_aggregates": (
-            _safe_m07_stage_aggregates(
-                metrics.get("diagnostic_stage_aggregates")
-            )
+            _safe_m07_stage_aggregates(metrics.get("diagnostic_stage_aggregates"))
             if complete_case_set
             else {}
         ),
@@ -211,14 +201,12 @@ def _invoke_gate_runner(
     except (TypeError, ValueError):
         parameters = {}
     accepts_kwargs = any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD
-        for parameter in parameters.values()
+        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
     )
     if not accepts_kwargs and parameters:
-        kwargs = {
-            name: value for name, value in kwargs.items() if name in parameters
-        }
+        kwargs = {name: value for name, value in kwargs.items() if name in parameters}
     return runner(api_key, max_cases, **kwargs)
+
 
 def _run_m07_gate(
     *,
@@ -252,9 +240,7 @@ def _run_m07_gate(
             "protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION,
         },
         "cohort": {
-            "manifest_fingerprint": current_report.get("cohort", {}).get(
-                "manifest_fingerprint"
-            ),
+            "manifest_fingerprint": current_report.get("cohort", {}).get("manifest_fingerprint"),
             "case_count": max_cases,
         },
         "baseline": {
@@ -293,9 +279,7 @@ def _run_m07_gate(
         reasons.append("semantic_contract_changed")
     baseline_metrics = (baseline or {}).get("metrics") or {}
     baseline_p95 = baseline_metrics.get("p95_duration_ms")
-    if not isinstance(baseline_p95, (int, float)) or isinstance(
-        baseline_p95, bool
-    ):
+    if not isinstance(baseline_p95, (int, float)) or isinstance(baseline_p95, bool):
         reasons.append("latency_baseline_unavailable")
 
     if reasons:
@@ -303,6 +287,7 @@ def _run_m07_gate(
         return gate, None
 
     aggregate_spent = 0.0
+    sample_costs: list[float] = []
     measured_results: list[tuple[str, dict[str, Any]]] = []
     all_sample_results: list[tuple[str, dict[str, Any]]] = []
     stop = False
@@ -310,6 +295,17 @@ def _run_m07_gate(
     def run_sample(condition: str, ordinal: int, role: str) -> None:
         nonlocal aggregate_spent, stop
         remaining = max(0.0, authorized_cap_usd - aggregate_spent)
+        # Reserve the worst plausible sample cost (largest completed sample, or
+        # the per-case ceiling times the cohort size) before invoking the
+        # runner, so the authorized cap is never exceeded by a whole sample.
+        reserve = max(
+            max(sample_costs, default=0.0),
+            _max_case_cost_usd() * max(1, int(max_cases)),
+        )
+        if aggregate_spent + reserve > authorized_cap_usd:
+            reasons.append("provider_cost_cap_reached")
+            stop = True
+            return
         try:
             result = _invoke_gate_runner(
                 runner,
@@ -333,10 +329,10 @@ def _run_m07_gate(
                 "p95_duration_ms": None,
             }
             reasons.append("sample_execution_error")
-        aggregate_spent += max(0.0, _safe_number(result.get("estimated_cost")))
-        gate["samples"].append(
-            _repeat_sample(condition, ordinal, role, result)
-        )
+        sample_cost = max(0.0, _safe_number(result.get("estimated_cost")))
+        aggregate_spent += sample_cost
+        sample_costs.append(sample_cost)
+        gate["samples"].append(_repeat_sample(condition, ordinal, role, result))
         all_sample_results.append((condition, result))
         if role == "measured":
             measured_results.append((condition, result))
@@ -346,11 +342,8 @@ def _run_m07_gate(
         if result.get("complete_case_set") is not True:
             reasons.append("incomplete_sample")
             stop = True
-        elif (
-            steps_lookup is not None
-            and not _safe_m07_stage_aggregates(
-                result.get("diagnostic_stage_aggregates")
-            )
+        elif steps_lookup is not None and not _safe_m07_stage_aggregates(
+            result.get("diagnostic_stage_aggregates")
         ):
             # An otherwise complete diagnostic sample without sanitized stage
             # aggregates is non-diagnostic: record one privacy-safe failure
@@ -388,11 +381,7 @@ def _run_m07_gate(
         for _condition, result in all_sample_results
     ]
     quality_regressions = list(
-        dict.fromkeys(
-            reason
-            for result in quality_results
-            for reason in result["regressions"]
-        )
+        dict.fromkeys(reason for result in quality_results for reason in result["regressions"])
     )
     quality_passed = (
         sample_count == expected_sample_count
@@ -433,9 +422,7 @@ def _run_m07_gate(
         if median > baseline_p95:
             reasons.append(f"{condition}_latency_regression")
 
-    gate["provider_cost"]["aggregate_spent_usd"] = round(
-        aggregate_spent, 6
-    )
+    gate["provider_cost"]["aggregate_spent_usd"] = round(aggregate_spent, 6)
     gate["decision"] = {
         "passed": not reasons,
         "reasons": list(dict.fromkeys(reasons)),

@@ -10,12 +10,14 @@ def _env(*, app_env: str = "production") -> dict[str, str]:
         "APP_ENV": app_env,
         "SERVICE_ROLE": "web",
         "WEB_FORWARDED_ALLOW_IPS": "127.0.0.1",
-        "DATABASE_URL": "postgresql+psycopg2://user:password@db.example/coi",
-        "REDIS_URL": "redis://:password@redis.example:6379/0",
+        "DATABASE_URL": "postgresql+psycopg2://user:password@db.example/coi?sslmode=require",
+        "REDIS_URL": "rediss://:password@redis.example:6379/0",
         "WEB_S3_BUCKET": "private-bucket",
         "WEB_S3_ENDPOINT_URL": "https://objects.example",
         "WEB_S3_ACCESS_KEY": "access",
         "WEB_S3_SECRET_KEY": "secret",
+        "TELEMETRY_HASH_SALT": "unit-test-salt-0123456789abcdef0123456789",
+        "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
     }
 
 
