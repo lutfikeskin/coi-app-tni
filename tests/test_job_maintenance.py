@@ -421,3 +421,32 @@ def test_renew_lease_extends_expiry_and_is_fenced_by_lease_token(tmp_path):
         ops = JobOperationsService(uow.session, actor=actor, now=lambda: clock["now"])
         with pytest.raises(JobLeaseLostError):
             ops.renew_lease(claim)
+
+
+def test_cleanup_task_purges_expired_extraction_cache_files(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from core.platform.runtime import AppRuntime
+    from modules.extraction.extraction_local_cache import ExtractionCache
+
+    cache_dir = tmp_path / "extraction-cache"
+    monkeypatch.setenv("EXTRACTION_CACHE_DIR", str(cache_dir))
+    cache = ExtractionCache()
+    cache.save("e" * 64, {"ok": True})
+    cache.save("f" * 64, {"ok": True})
+    stale = cache_dir / f"{cache._result_storage_key('f' * 64, 'auto')}.json"
+    old = time.time() - 48 * 3600
+    os.utime(stale, (old, old))
+
+    engine = init_db(str(tmp_path / "maintain-cache.db"))
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    monkeypatch.setattr("core.platform.runtime.AppRuntime", lambda: runtime)
+    celery_app.conf.task_always_eager = True
+
+    payload = cleanup_expired_artifacts()
+
+    assert payload["extraction_cache_files_purged"] == 1
+    assert payload["extraction_cache_purge_errors"] == 0
+    assert not stale.exists()
+    assert cache.get("e" * 64) == {"ok": True}

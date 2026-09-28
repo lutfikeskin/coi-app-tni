@@ -73,6 +73,8 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             "coi_draft_pdfs_cleared": 0,
             "coi_draft_operations_deleted": 0,
             "coi_draft_purge_errors": 0,
+            "extraction_cache_files_purged": 0,
+            "extraction_cache_purge_errors": 0,
         }
         try:
             with runtime.unit_of_work() as uow:
@@ -83,6 +85,13 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             # Artifact cleanup above already committed; report and retry next interval.
             logger.exception("jobs.cleanup_artifacts COI draft purge failed")
             payload["coi_draft_purge_errors"] = 1
+        try:
+            from modules.extraction.extraction_local_cache import ExtractionCache
+
+            payload["extraction_cache_files_purged"] = int(ExtractionCache().purge_expired())
+        except Exception:
+            logger.exception("jobs.cleanup_artifacts extraction cache purge failed")
+            payload["extraction_cache_purge_errors"] = 1
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:

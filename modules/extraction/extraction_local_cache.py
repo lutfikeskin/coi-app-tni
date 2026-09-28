@@ -3,12 +3,27 @@
 import json
 import os
 import tempfile
+import time
 
 from filelock import FileLock
 
 from core.logger import logger
 
 from .cache_version import CACHE_VERSION
+
+# Cached results hold full extraction payloads. They are only an
+# optimisation, so anything older than this is a miss and is deleted.
+DEFAULT_CACHE_TTL_HOURS = 24.0
+_TMP_PREFIX = ".tmp_extract_"
+
+
+def cache_ttl_hours() -> float:
+    raw = (os.environ.get("EXTRACTION_CACHE_TTL_HOURS") or "").strip()
+    try:
+        value = float(raw) if raw else DEFAULT_CACHE_TTL_HOURS
+    except ValueError:
+        return DEFAULT_CACHE_TTL_HOURS
+    return value if value > 0 else DEFAULT_CACHE_TTL_HOURS
 
 
 def extraction_result_cache_scope(
@@ -25,7 +40,7 @@ def extraction_result_cache_scope(
 
 
 class ExtractionCache:
-    def __init__(self, cache_dir: str | None = None):
+    def __init__(self, cache_dir: str | None = None, *, ttl_hours: float | None = None):
         # Railway runs application code from a read-only image layer. Keep this
         # opportunistic cache in the writable temporary filesystem instead of
         # beside the deployed source. It is deliberately ephemeral: extraction
@@ -37,13 +52,44 @@ class ExtractionCache:
         )
         self.index_file = os.path.join(self.cache_dir, "index.json")
         self._lock_file = f"{self.index_file}.lock"
+        self.ttl_seconds = (ttl_hours if ttl_hours is not None else cache_ttl_hours()) * 3600.0
         self._ensure_cache_exists()
 
     def _ensure_cache_exists(self):
         if not os.path.exists(self.cache_dir):
-            os.makedirs(self.cache_dir, exist_ok=True)
+            # Owner-only: the directory holds full extraction payloads.
+            os.makedirs(self.cache_dir, mode=0o700, exist_ok=True)
         if not os.path.exists(self.index_file):
             self._atomic_write(self.index_file, {})
+
+    def _is_expired(self, path: str, *, now: float | None = None) -> bool:
+        age = (now if now is not None else time.time()) - os.path.getmtime(path)
+        return age > self.ttl_seconds
+
+    def purge_expired(self) -> int:
+        """Delete cached results and leftover temp files older than the TTL."""
+        removed = 0
+        now = time.time()
+        try:
+            entries = list(os.scandir(self.cache_dir))
+        except OSError as exc:
+            logger.warning(f"Cache purge skipped: {type(exc).__name__}")
+            return 0
+        for entry in entries:
+            name = entry.name
+            is_result = name.endswith(".json") and name != "index.json"
+            is_temp = name.startswith(_TMP_PREFIX)
+            if not (is_result or is_temp) or not entry.is_file():
+                continue
+            try:
+                if self._is_expired(entry.path, now=now):
+                    os.unlink(entry.path)
+                    removed += 1
+            except OSError as exc:
+                logger.warning(f"Cache purge skipped one file: {type(exc).__name__}")
+        if removed:
+            logger.info(f"CACHE PURGED: {removed} expired files")
+        return removed
 
     def _lock(self):
         return FileLock(self._lock_file, timeout=5)
@@ -81,6 +127,10 @@ class ExtractionCache:
         try:
             cache_path = os.path.join(self.cache_dir, f"{key}.json")
             if os.path.exists(cache_path):
+                if self._is_expired(cache_path):
+                    os.unlink(cache_path)
+                    logger.info(f"CACHE EXPIRED: {key}")
+                    return None
                 with open(cache_path, "r", encoding="utf-8") as f:
                     logger.info(f"CACHE HIT: {key}")
                     return json.load(f)
