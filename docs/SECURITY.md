@@ -82,8 +82,9 @@ cookie. Expired, revoked, or no-longer-approved sessions are rejected.
 
 Gmail authorization does not grant application access. When Gmail is
 configured, Google sign-in also requests the Gmail compose scope so one consent
-screen covers both; the grant is stored only for an approved user, and a
-declined scope or storage failure never blocks sign-in. The separate
+screen covers both. The grant is stored for approved and pending users,
+because Google issues the refresh token only on first consent, and never for a
+denied user. A declined scope or storage failure never blocks sign-in. The separate
 `/gmail/connect` flow remains for reconnecting. Its OAuth state is bound to the
 actor and web session. Refresh tokens are encrypted before being stored, and
 access or ID tokens are not persisted as application credentials.
