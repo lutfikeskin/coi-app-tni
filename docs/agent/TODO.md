@@ -1,80 +1,94 @@
 # In-app agent TODO
 
-Source: [`BLUEPRINT.md`](BLUEPRINT.md) (September 16, 2026). Work top to bottom.
-Every item must keep the blueprint's security, persistence and evidence
-boundaries. An item is done only when its tests pass.
+Source: [`BLUEPRINT.md`](BLUEPRINT.md) (September 16, 2026). Current behavior:
+[`../IN_APP_AGENT.md`](../IN_APP_AGENT.md). Work top to bottom. An item is done
+only when its tests pass.
 
 ## 0. Setup
 
-- [ ] Decide: revive `codex/in-app-agent-v1` (Tau) or rebuild on main with Pydantic AI. Record an ADR.
-- [ ] Give the old branch's migrations new ids chained after main's head `u6v7w8x9y0z1`.
-- [ ] Runtime spike with a fake provider: tool calls, full-run streaming, history round-trip, cancel, budgets, no auto-registered tools.
-- [ ] Pin the runtime and check it does not break `google-genai` / Pydantic used by extraction.
+- [x] Decide runtime: rebuilt on `main` with Pydantic AI; Tau branch kept for reference only.
+- [x] New migrations chained after main's `ab12cd34ef56` (`v7w8x9y0z1a2`, `w8x9y0z1a2b3`, `x9y0z1a2b3c4`, `y0z1a2b3c4d5`, `z1a2b3c4d5e6`).
+- [x] Runtime spike with a fake model: tool calls, full-run streaming, history round-trip, limits, no auto-registered tools.
+- [x] Pin `pydantic-ai-slim[google]==2.31.0`; no shared dependency changed.
 
 ## 1. Foundation (read-only)
 
-- [ ] `agent.use` capability; agent disabled by default.
-- [ ] Context-required, fail-closed read entrypoints (no `None` or SYSTEM context).
-- [ ] Static feature registry and one mandatory tool executor (validate → authorize → budget → short UoW → bounded DTO).
-- [ ] Sync SQLAlchemy work in one thread per tool call; no DB session open during model calls.
-- [ ] Tools: `policy_search`, `policy_get`, `policy_history`.
-- [ ] Server-owned evidence references; the model never writes URLs.
-- [ ] Explicit missingness: recorded / not_recorded / not_retrieved / not_applicable / unverified.
+- [x] `agent.use` capability; agent disabled by default.
+- [x] Fail-closed access check (no `None` or SYSTEM context).
+- [x] Static feature registry and one mandatory tool executor.
+- [x] One short unit of work per tool call; none open during model calls; read-only on PostgreSQL.
+- [x] Tools: `policy_search`, `policy_get`, `policy_history`.
+- [x] Server-owned evidence links.
+- [x] Missing values reported as not recorded / not retrieved.
 
 ## 2. Durable runs and conversations
 
-- [ ] Tables: sessions, runs, messages, tool calls (plus budgets if needed).
-- [ ] Atomic admission: idempotency key, request hash, one active run per session (partial unique index).
-- [ ] Lease, heartbeat, fencing; stale workers cannot finalize.
-- [ ] Cross-process cancellation through PostgreSQL.
-- [ ] Versioned native-history codec; unknown codecs fail safely.
-- [ ] Retention (proposed 30 days) and session delete cascade.
-- [ ] Reauthorize old context before replay; block the conversation if access was lost.
+- [x] Tables: sessions, runs, messages, tool calls, budgets, actions.
+- [x] Atomic admission: idempotency key, request digest, one running run per session and user.
+- [x] Lease, heartbeat, fencing.
+- [x] Cross-process cancellation through the database.
+- [x] Versioned native-history codec; incompatible history forces a new conversation.
+- [x] Retention (30 / 180 days) in the scheduled cleanup task; delete cascades.
+- [x] Reauthorize stored evidence before display and replay.
 
-## 3. Drawer UI and streaming
+## 3. Panel and streaming
 
-- [ ] `/agent` routes with CSRF, origin and rate limits.
-- [ ] Drawer in the existing shell; HTMX 4 lifecycle safe; works with the agent off.
-- [ ] Fetch-based SSE parser (chunk boundaries, UTF-8, multiline).
-- [ ] Product event protocol: run.started, assistant.delta, tool.started, tool.completed, run.completed, run.failed, run.cancelled.
-- [ ] Sanitized Markdown, internal source links only, no remote images or HTML.
-- [ ] Page context: the current policy/customer is pinned per run.
+- [x] `/agent` routes with CSRF and strict bodies.
+- [x] Panel outside `#main-content`; survives boosted navigation.
+- [x] Fetch-based SSE parser.
+- [x] Product event protocol.
+- [x] Server-rendered Markdown subset; internal links only.
+- [x] Page context for policy and customer pages.
 
 ## 4. More reads
 
-- [ ] Customer search and detail.
-- [ ] Business overview: counts, expiring policies (shared date window and timezone), recent activity.
+- [x] Customer search and detail.
+- [x] Business overview, expiring policies, filtered lists.
 - [ ] Extraction review explanations (needs a field-level review DTO first).
-- [ ] Renewal comparison (deterministic application use case).
-- [ ] Read-only COI context (no auto-selected policy, form defaults are not facts).
+- [x] Renewal comparison (`policy_compare`).
 
 ## 5. Confirmed actions
 
-- [ ] Actions table: immutable proposal, hash, expiry, preconditions.
-- [ ] Prepare tool → UI shows exact change → user confirms with CSRF → app reauthorizes and executes.
-- [ ] No model-callable confirm/execute tool.
-- [ ] First action: generate one COI (holder search/add, prepare, confirm).
-- [ ] Other documents: cancellation, no-loss, reports through existing jobs.
-- [ ] External effects (Gmail drafts, email) through jobs/outbox with idempotency keys.
+- [x] Actions table, fingerprint, expiry, single execution.
+- [x] Prepare → card → confirm with CSRF → reauthorize → execute.
+- [x] No model-callable confirm/execute tool.
+- [x] Generate one COI (holder search/add, prepare, confirm).
+- [x] Cancellation request and Statement of No Loss.
+- [x] Reports through existing jobs.
+- [x] Gmail draft for a generated COI (confirmed; recipients from records only).
+
+## 5b. Bitrix CRM
+
+- [x] Live deal read, search, timeline, contacts; premium sync summary.
+- [x] Confirmed timeline comment (signed with the confirming user).
+- [x] General and Customer Service pipelines kept apart; customer service requests per policy or customer (`crm_service_requests`).
+- [ ] Tasks (`task` scope), stage/field updates, notifications, outbound events.
 
 ## 6. Skills and workflows
 
-- [ ] Source-controlled `DOMAIN_MAP.md` and reviewed skills loaded by ID.
-- [ ] User-created skills: versioned, admin-reviewed instruction text; cannot grant permissions or add tools.
-- [ ] Workflows: code-defined steps over existing tools with required human approval.
-- [ ] Knowledge search over approved SOPs (Postgres full text first).
+- [x] Built-in skills in `core/application/agent/knowledge/`.
+- [x] Agency skills: admin page and assistant-drafted skills saved (disabled) on confirmation.
+- [x] Workflows as step-list skills that still require confirmations.
+- [x] Skill lint (no addresses or override phrases) and in-place editing.
+- [ ] Unattended or scheduled workflows (postponed for security).
+- [ ] Knowledge search over approved SOP documents.
 
 ## 7. Beta and evaluation
 
-- [ ] 20–30 synthetic evaluation scenarios; deterministic security and concurrency tests.
-- [ ] Run manifest (commit, model, prompt hash, tool versions).
-- [ ] Metrics: task success, unsupported claims, denials, latency, tokens, cost.
-- [ ] Admin-only beta; provider data-processing approval; retention approval.
+- [x] 28 synthetic scenarios and `scripts/run_agent_evaluation.py` (live runs are opt-in).
+- [x] Run manifest (model, codec, registry versions, instruction hash, limits).
+- [x] Answer feedback, admin quality view, browser test for the panel.
+- [ ] Run the live evaluation with the chosen model and review answers.
+- [x] Provider data-processing approval (Gemini paid tier; audit M7).
+- [ ] Admin beta in production.
+- [x] Fix the Phase 1 code findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2, M1, M2, M4, M5, M6, M10).
+- [x] Decide M3 (restart to disable; docs corrected) and M7 (paid tier covers the data).
+- [ ] Phase 2 findings before operator rollout (M8, M9, L4, L8, L12, L13, I10).
 
 ## Later
 
-- Incoming COI requests from email (see roadmap).
-- Proactive suggestions, MCP facade, more models or agents only after evaluation shows value.
+- Incoming COI requests from the Sales mailbox (see roadmap).
+- Operator rollout, proactive suggestions, MCP facade, more models only after evaluation shows value.
 
 ## Never
 

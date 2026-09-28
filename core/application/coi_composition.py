@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy.orm import Session
@@ -41,6 +42,7 @@ from core.application.dto.coi import (
 from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
 from core.application.errors import (
     ApplicationValidationError,
+    ConflictError,
     FieldError,
     ResourceNotFoundError,
 )
@@ -75,6 +77,18 @@ def coi_generate_request_fingerprint(payload: dict[str, object]) -> str:
 class CoiGenerateOutcome:
     validation: CoiValidationResult
     job: CoiCompositionJobRead | None = None
+
+
+@dataclass(frozen=True)
+class CoiPreparation:
+    validation: CoiValidationResult
+    request_json: dict[str, object]
+    fingerprint: str
+    policy: Any
+    payload: dict
+    holder: dict
+    coi_type: str
+    selected_vehicles: tuple
 
 
 @dataclass(frozen=True)
@@ -119,21 +133,26 @@ class CoiCompositionService:
         )
         self.delivery = COIDeliveryService(session, actor=actor)
 
-    def generate_single(
+    def prepare_single(
         self,
         *,
         policy_id: int,
         holder_name: str,
         coi_type: str = DEFAULT_COI_TYPE,
-        idempotency_key: str,
         desc_font_size: int = 8,
         coverage: CoiCoverageFormInput | None = None,
         description: str | None = None,
         vehicle_ids: list[int] | tuple[int, ...] | None = None,
         insured_overrides: dict | None = None,
         holder_overrides: dict | None = None,
-    ) -> CoiGenerateOutcome:
-        key = self._require_idempotency_key(idempotency_key)
+    ) -> CoiPreparation:
+        """Resolve and validate one certificate without creating a job or PDF.
+
+        ``fingerprint`` hashes the exact generation request, so a later
+        confirmation can prove that policy, holder, vehicles, coverage and
+        description are unchanged.
+        """
+
         cleaned_type = self._clean_coi_type(coi_type)
         holder_key = (holder_name or "").strip()
         if not holder_key:
@@ -175,9 +194,6 @@ class CoiCompositionService:
             errors=tuple(errors),
             warnings=tuple(warnings),
         )
-        if errors:
-            return CoiGenerateOutcome(validation=validation)
-
         request_json: dict[str, object] = {
             "policy_id": int(policy.id),
             "customer_email": policy_contact_email(policy),
@@ -191,20 +207,66 @@ class CoiCompositionService:
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
+        return CoiPreparation(
+            validation=validation,
+            request_json=request_json,
+            fingerprint=coi_generate_request_fingerprint(request_json),
+            policy=policy,
+            payload=payload,
+            holder=holder,
+            coi_type=cleaned_type,
+            selected_vehicles=tuple(selected_vehicles),
+        )
+
+    def generate_single(
+        self,
+        *,
+        policy_id: int,
+        holder_name: str,
+        coi_type: str = DEFAULT_COI_TYPE,
+        idempotency_key: str,
+        desc_font_size: int = 8,
+        coverage: CoiCoverageFormInput | None = None,
+        description: str | None = None,
+        vehicle_ids: list[int] | tuple[int, ...] | None = None,
+        insured_overrides: dict | None = None,
+        holder_overrides: dict | None = None,
+        expected_fingerprint: str | None = None,
+    ) -> CoiGenerateOutcome:
+        key = self._require_idempotency_key(idempotency_key)
+        preparation = self.prepare_single(
+            policy_id=policy_id,
+            holder_name=holder_name,
+            coi_type=coi_type,
+            desc_font_size=desc_font_size,
+            coverage=coverage,
+            description=description,
+            vehicle_ids=vehicle_ids,
+            insured_overrides=insured_overrides,
+            holder_overrides=holder_overrides,
+        )
+        validation = preparation.validation
+        if validation.errors:
+            return CoiGenerateOutcome(validation=validation)
+        if expected_fingerprint is not None and preparation.fingerprint != expected_fingerprint:
+            raise ConflictError(
+                "The certificate details changed after it was prepared. Prepare it again.",
+                error_code="coi.preparation_changed",
+            )
         return self._create_and_run_job(
             job_type=COI_GENERATE_PDF_JOB_TYPE,
-            request_json=request_json,
+            request_json=preparation.request_json,
             idempotency_key=key,
             validation=validation,
             execute=lambda job: self._execute_generate_single(
                 job,
-                policy=policy,
-                payload=payload,
-                holder=holder,
-                coi_type=cleaned_type,
+                policy=preparation.policy,
+                payload=preparation.payload,
+                holder=preparation.holder,
+                coi_type=preparation.coi_type,
                 desc_font_size=int(desc_font_size),
                 warnings=validation.warnings,
-                selected_vehicle_count=len(selected_vehicles),
+                selected_vehicle_count=len(preparation.selected_vehicles),
             ),
         )
 

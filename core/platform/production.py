@@ -125,6 +125,19 @@ def validate_production_environment(
         raise ValueError(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
+    _validate_assistant(source, configured_role)
+
+
+def _validate_assistant(source: Mapping[str, str], configured_role: str) -> None:
+    from core.application.agent.settings import AgentSettings
+
+    settings = AgentSettings.from_env(source)
+    if (
+        settings.enabled
+        and configured_role == "web"
+        and not (source.get("GEMINI_API_KEY") or "").strip()
+    ):
+        raise ValueError("AGENT_ENABLED=true requires GEMINI_API_KEY on the web service.")
 
 
 def main() -> int:

@@ -107,17 +107,12 @@ def present_preview(
     errors: tuple[str, ...] = (),
     warnings: tuple[str, ...] = (),
 ) -> NoLossPreviewPanel:
-    download_qs = urlencode(
-        {
-            "policy_id": str(policy_id),
-            "insured_name": str(insured_name or ""),
-            "correlation_id": correlation_id,
-        }
-    )
+    # The stored preview carries the policy, insured name and correlation id;
+    # the download URL identifies only the preview.
     return NoLossPreviewPanel(
         ok=not errors,
         preview_href=f"/no-loss/create/artifact/{preview_key}",
-        download_href=f"/no-loss/create/artifact/{preview_key}/download?{download_qs}",
+        download_href=f"/no-loss/create/artifact/{preview_key}/download",
         filename=filename,
         errors=errors,
         warnings=warnings,

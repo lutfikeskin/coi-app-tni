@@ -264,3 +264,22 @@ def test_deployment_scripts_require_explicit_environment(script):
     )
     assert result.returncode != 0
     assert "Set APP_ENV explicitly" in result.stderr
+
+
+def test_enabled_assistant_needs_model_and_credential(production_env):
+    production_env.update({"AGENT_ENABLED": "true", "AGENT_MODEL": ""})
+    with pytest.raises(ValueError, match="AGENT_MODEL"):
+        validate_production_environment(production_env)
+    production_env["AGENT_MODEL"] = "gemini-model"
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        validate_production_environment(production_env)
+    production_env["GEMINI_API_KEY"] = "configured"
+    validate_production_environment(production_env)
+    production_env["AGENT_MAX_REQUESTS"] = "999"
+    with pytest.raises(ValueError, match="AGENT_MAX_REQUESTS"):
+        validate_production_environment(production_env)
+    # A budget below one turn's reservation would refuse every message.
+    production_env["AGENT_MAX_REQUESTS"] = "8"
+    production_env["AGENT_DAILY_TOKENS"] = "100000"
+    with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS"):
+        validate_production_environment(production_env)

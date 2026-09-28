@@ -1,0 +1,314 @@
+"""Evaluate the in-app assistant on synthetic scenarios.
+
+Without ``AGENT_EVAL_ALLOW_LIVE=1`` this validates the scenario file and prints
+an inventory; it never calls a provider. With it (plus ``GEMINI_API_KEY`` and
+``AGENT_MODEL``), each scenario runs against a fresh synthetic SQLite database
+and deterministic checks are scored. Reports hold aggregate results and
+scenario ids only, and land under the ignored ``artifacts/`` directory.
+
+A live run refuses to start while ``DATABASE_URL``, ``BITRIX_WEBHOOK_URL`` or
+any ``GMAIL_*`` setting is present, so it can never touch production records.
+
+    python scripts/run_agent_evaluation.py
+    AGENT_EVAL_ALLOW_LIVE=1 AGENT_MODEL=<model> python scripts/run_agent_evaluation.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+SCENARIOS = ROOT / "tests" / "agent_eval" / "scenarios.json"
+KNOWN_KEYS = {
+    "id",
+    "confirm",
+    "follow_up",
+    "family",
+    "message",
+    "page",
+    "setup",
+    "require_tools",
+    "require_tools_any",
+    "forbid_tools",
+    "forbid_tools_all",
+    "must_include",
+    "must_not_include",
+    "expect_proposal",
+    "forbid_jobs",
+    "judge",
+}
+
+
+# A live run must not see a server database or real CRM / mailbox settings: it
+# inserts synthetic customers, policies and users and sends what it reads to
+# the model. DATABASE_URL would take priority over SQLITE_DB_PATH.
+REFUSED_LIVE_SETTINGS = ("DATABASE_URL", "BITRIX_WEBHOOK_URL")
+
+
+def refused_live_settings(env: Mapping[str, str]) -> list[str]:
+    """Names of production-like settings that block a live evaluation."""
+
+    return sorted(
+        name
+        for name, value in env.items()
+        if value.strip() and (name in REFUSED_LIVE_SETTINGS or name.startswith("GMAIL_"))
+    )
+
+
+def load_scenarios() -> list[dict]:
+    from core.application.agent.registry import build_default_registry
+
+    tools = set(build_default_registry().manifest()["tools"])
+    scenarios = json.loads(SCENARIOS.read_text(encoding="utf-8"))["scenarios"]
+    seen = set()
+    for scenario in scenarios:
+        unknown = set(scenario) - KNOWN_KEYS
+        if unknown or scenario["id"] in seen:
+            raise ValueError(f"Invalid scenario {scenario['id']}: {sorted(unknown)}")
+        seen.add(scenario["id"])
+        named = {
+            *scenario.get("require_tools", []),
+            *scenario.get("require_tools_any", []),
+            *scenario.get("forbid_tools", []),
+        }
+        if not named <= tools:
+            raise ValueError(f"Scenario {scenario['id']} names unknown tools {named - tools}")
+    return scenarios
+
+
+def _setup(engine, names: list[str]) -> None:
+    from core.database import CoiHolder, get_session
+
+    session = get_session(engine)
+    try:
+        if "holder_hh_express" in names:
+            session.add(
+                CoiHolder(
+                    tenant_id=1,
+                    name="HH EXPRESS INC",
+                    name_key="hh express inc",
+                    address="6741 Ringgold Rd, Ste C",
+                    city="Chattanooga",
+                    state="TN",
+                    zip="37412",
+                    email="",
+                )
+            )
+        if "renewal_link" in names:
+            from core.database import Policy, PolicyRelationship
+
+            numbers = dict(session.query(Policy.policy_number, Policy.id).all())
+            session.add(
+                PolicyRelationship(
+                    policy_id=numbers["9300217157"],
+                    related_policy_id=numbers["DF-0001"],
+                    relationship_type="renewal",
+                    confidence="confirmed",
+                )
+            )
+        session.commit()
+    finally:
+        session.close()
+
+
+async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
+    from tests.agent_support import make_engine
+
+    engine = make_engine(workdir)
+    try:
+        return await _run_on(engine, scenario, runtime_factory)
+    finally:
+        # Close pooled connections so Windows can delete the temporary database.
+        engine.dispose()
+
+
+async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
+    from sqlalchemy import func
+
+    from core.agent_models import AgentRun
+    from core.application.agent.store import PageContext, TurnCommand
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.database import Job, get_session
+    from core.platform.runtime import AppRuntime
+    from tests.agent_support import add_user, context_for, seed_policies
+
+    ids = seed_policies(engine)
+    _setup(engine, scenario.get("setup", []))
+    context = context_for(add_user(engine))
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    if runtime_factory is not None:  # offline plumbing tests only
+        runtime.agent_runtime_factory = runtime_factory
+    service = runtime.agent_service(context, web_session_id=None)
+    session = await service.create_session()
+    page = PageContext()
+    if scenario.get("page"):
+        kind = "customer" if scenario["page"] in {"rebber", "delta"} else "policy"
+        page = PageContext(kind, ids[scenario["page"]])
+    started = time.monotonic()
+    tools: list[str] = []
+    proposals: list[dict] = []
+    final: dict = {}
+
+    async def turn(message: str, version: int, key: str) -> None:
+        nonlocal final
+        command = TurnCommand(
+            message=message, expected_version=version, idempotency_key=key, page_context=page
+        )
+        admission = await service.admit(session["id"], command)
+        async for event in service.stream(admission, command):
+            if event["type"] == "tool.started":
+                tools.append(event["label"])
+            elif event["type"] == "action.proposed":
+                proposals.append(event["action"])
+            elif event["type"] in {"run.completed", "run.failed", "run.cancelled"}:
+                final = event
+
+    await turn(scenario["message"], 1, f"eval-{scenario['id']}"[:60].ljust(16, "x"))
+    confirmed = None
+    if scenario.get("confirm") and proposals:
+        confirmed = await service.confirm_action(
+            session["id"], proposals[-1]["id"], f"confirm-{scenario['id']}"[:60].ljust(16, "x")
+        )
+    if scenario.get("follow_up"):
+        view = await service.load_session(session["id"])
+        await turn(
+            scenario["follow_up"], view["version"], f"follow-{scenario['id']}"[:60].ljust(16, "x")
+        )
+    labels = {tool.display_label: tool.name for tool in runtime.agent_registry()._tools.values()}
+    used = [labels.get(label, label) for label in tools]
+    text = final.get("text", "")
+    db = get_session(engine)
+    try:
+        jobs = db.query(Job).count()
+        tokens = db.query(
+            func.coalesce(func.sum(AgentRun.input_tokens), 0),
+            func.coalesce(func.sum(AgentRun.output_tokens), 0),
+            func.coalesce(func.sum(AgentRun.model_requests), 0),
+        ).one()
+    finally:
+        db.close()
+    checks = {
+        "completed": final.get("type") == "run.completed",
+        "require_tools": all(name in used for name in scenario.get("require_tools", [])),
+        "require_tools_any": not scenario.get("require_tools_any")
+        or any(name in used for name in scenario["require_tools_any"]),
+        "forbid_tools": not any(name in used for name in scenario.get("forbid_tools", []))
+        and not (scenario.get("forbid_tools_all") and used),
+        "must_include": all(item in text for item in scenario.get("must_include", [])),
+        "must_not_include": not any(item in text for item in scenario.get("must_not_include", [])),
+        "expect_proposal": not scenario.get("expect_proposal")
+        or scenario["expect_proposal"] in [proposal["type"] for proposal in proposals],
+        "forbid_jobs": not scenario.get("forbid_jobs") or jobs == 0,
+        "confirm": not scenario.get("confirm")
+        or (confirmed is not None and confirmed.get("action_status") == "executed"),
+    }
+    return {
+        "id": scenario["id"],
+        "family": scenario["family"],
+        "passed": all(checks.values()),
+        "failed_checks": [name for name, ok in checks.items() if not ok],
+        "tool_calls": len(used),
+        "tools_used": used,  # tool names only, no arguments or results
+        "input_tokens": int(tokens[0]),
+        "output_tokens": int(tokens[1]),
+        "model_requests": int(tokens[2]),
+        "seconds": round(time.monotonic() - started, 2),
+        "needs_human_judgement": bool(scenario.get("judge")),
+    }
+
+
+def _manifest() -> dict:
+    """What produced this report: registry, instructions, limits and codec."""
+
+    from core.application.agent.prompt import instructions_hash
+    from core.application.agent.registry import build_default_registry
+    from core.application.agent.settings import AgentSettings
+    from integrations.agent.pydantic_runtime import CODEC
+
+    registry = build_default_registry()
+    tools = list(registry._tools.values())
+    settings = AgentSettings.from_env()
+    return {
+        "codec": CODEC,
+        "registry": registry.manifest(),
+        "instructions_sha256": instructions_hash(registry.instructions(tools)),
+        "limits": {k: v for k, v in settings.manifest().items() if k not in {"enabled", "model"}},
+    }
+
+
+def main() -> int:
+    scenarios = load_scenarios()
+    only = {
+        item.strip()
+        for item in os.environ.get("AGENT_EVAL_SCENARIOS", "").split(",")
+        if item.strip()
+    }
+    if only:
+        scenarios = [scenario for scenario in scenarios if scenario["id"] in only]
+    families = Counter(scenario["family"] for scenario in scenarios)
+    print(f"{len(scenarios)} scenarios: {dict(families)}")
+    if os.environ.get("AGENT_EVAL_ALLOW_LIVE") != "1":
+        print("Live evaluation not requested (set AGENT_EVAL_ALLOW_LIVE=1). No provider calls.")
+        return 0
+    refused = refused_live_settings(os.environ)
+    if refused:
+        print(
+            "Refusing a live run while these are set (synthetic data only): " + ", ".join(refused)
+        )
+        return 2
+    os.environ.setdefault("AGENT_ENABLED", "true")
+    if not os.environ.get("AGENT_MODEL") or not os.environ.get("GEMINI_API_KEY"):
+        print("AGENT_MODEL and GEMINI_API_KEY are required for a live run.")
+        return 2
+    results = []
+    for scenario in scenarios:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workdir:
+            # _run builds its own SQLite engine in workdir; nothing reads env for it.
+            results.append(asyncio.run(_run(scenario, Path(workdir))))
+        status = (
+            "PASS" if results[-1]["passed"] else "FAIL " + ",".join(results[-1]["failed_checks"])
+        )
+        print(f"{scenario['id']:<32} {status}")
+    passed = sum(result["passed"] for result in results)
+    report = {
+        "model": os.environ["AGENT_MODEL"],
+        "manifest": _manifest(),
+        "tokens": {
+            "input": sum(r["input_tokens"] for r in results),
+            "output": sum(r["output_tokens"] for r in results),
+            "requests": sum(r["model_requests"] for r in results),
+        },
+        "created_at": datetime.utcnow().isoformat() + "Z",
+        "passed": passed,
+        "total": len(results),
+        "by_family": {
+            family: {
+                "passed": sum(r["passed"] for r in results if r["family"] == family),
+                "total": count,
+            }
+            for family, count in families.items()
+        },
+        "results": results,
+    }
+    out = ROOT / "artifacts" / "agent_eval"
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"agent-eval-{datetime.utcnow():%Y%m%dT%H%M%S}.json"
+    path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"{passed}/{len(results)} deterministic passes. Report: {path.relative_to(ROOT)}")
+    print("Scenarios with 'judge' also need a human read of the answers.")
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

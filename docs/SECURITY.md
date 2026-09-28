@@ -188,7 +188,11 @@ Extraction source, result, and review-draft artifacts expire after 24 hours by
 default and are deleted after successful save or discard. COI preview and
 generated artifacts expire after 10 minutes. Report artifacts expire after one
 hour. The scheduled cleanup task is idempotent and records storage deletion
-failures.
+failures. Cancellation request and Statement of No Loss previews are recorded in
+`letter_previews`, bound to the person who generated them, and expire after
+one hour; their preview and download routes refuse other people's previews
+and expired ones, take the issuance details from the stored row rather than
+the URL, and record at most one document issuance per preview.
 
 Malware scanning is a clamd INSTREAM adapter selected by
 `MALWARE_SCANNER_URL`. Uploads leave quarantine only on an explicit `OK`;
@@ -220,6 +224,17 @@ API (`vpic.nhtsa.dot.gov`) over HTTPS whenever `VIN_DECODE_ENABLED` is on (the
 default). No other field travels with the VIN, results are cached in process,
 and decode failures log only the exception class. Set `VIN_DECODE_ENABLED=false`
 to keep VINs inside the deployment.
+
+## In-app assistant
+
+The assistant is another interface to the same services, not a second
+authorization system. It requires `agent.use` (admins only), re-checks the
+account, browser session and feature flag at every step, and runs each tool
+through `ToolExecutor` with the tool's capabilities and a short transaction.
+Model-visible text (records, emails, skills, tool results) is data, not
+instructions. Effects are only prepared by the model; a person confirms them
+through a CSRF-protected endpoint that re-validates a stored fingerprint.
+Conversations are private and expire. Details: [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
 
 ## Secrets, exports, and data movement
 

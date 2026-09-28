@@ -26,6 +26,8 @@ from web.request_timing import (
     end_request_timing,
     install_engine_query_timing,
 )
+from web.routes.agent import router as agent_router
+from web.routes.assistant_admin import router as assistant_admin_router
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.bitrix import router as bitrix_router
@@ -110,6 +112,7 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
 async def lifespan(app: FastAPI):
     settings: WebSettings = app.state.web_settings
     app.state.runtime = _build_runtime(settings)
+    app.state.runtime.gmail_oauth_config = settings.gmail_oauth_config
     install_engine_query_timing(app.state.runtime.engine)
     app.state.rate_limiter = (
         app.state.rate_limiter_override
@@ -184,6 +187,8 @@ def create_app(
             end_request_timing(token)
 
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
+    app.include_router(agent_router)
+    app.include_router(assistant_admin_router)
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(bitrix_router)

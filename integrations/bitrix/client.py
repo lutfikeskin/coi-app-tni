@@ -21,6 +21,16 @@ NEW_INSURANCE_COMPANY_FIELD = "ufCrm_1670578847414"
 # Bitrix's standard "Responsible" field, labeled "Sales manager" on the deal card.
 SALES_MANAGER_FIELD = "assignedById"
 RESPONSIBLE_AGENT_FIELD = "ufCrm_1671636465"
+# Deal pipelines ("categories"). General holds one deal per policy; Customer
+# Service holds one deal per customer request, carrying the related policy's
+# New policy # and the same contact as its General deal.
+GENERAL_CATEGORY_ID = 0
+SERVICE_CATEGORY_ID = 6
+SERVICE_SUBJECT_FIELD = "ufCrm_1760091956"
+SERVICE_DESCRIPTION_FIELD = "ufCrm_1760092036"
+SERVICE_SOURCE_FIELD = "ufCrm_1760093470920"
+SERVICE_RESULT_FIELD = "ufCrm_1760093556607"
+SERVICE_REFERENCE_FIELD = "ufCrm_1760619877"
 CONTACT_LOOKUP_CHUNK = 50
 # Bitrix24 REST allows about 2 requests per second per portal and answers
 # QUERY_LIMIT_EXCEEDED (HTTP 503) when the bucket is full. Stay under it and
@@ -237,6 +247,17 @@ class BitrixClient:
             if str(row.get("ENTITY_ID") or "").startswith("DEAL_STAGE")
             and row.get("STATUS_ID") is not None
             and str(row.get("NAME") or "").strip()
+        }
+
+    def deal_stage_semantics(self) -> dict[str, str]:
+        """Stage id to Bitrix's meaning: process (open), success, failure or apology."""
+
+        result = self.call("crm.status.list").get("result") or []
+        return {
+            str(row.get("STATUS_ID")): str((row.get("EXTRA") or {}).get("SEMANTICS") or "process")
+            for row in result
+            if str(row.get("ENTITY_ID") or "").startswith("DEAL_STAGE")
+            and row.get("STATUS_ID") is not None
         }
 
     def sold_stage_ids(self) -> list[str]:

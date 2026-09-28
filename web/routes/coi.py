@@ -22,12 +22,12 @@ from core.application.coi_coverage_overrides import (
     parse_holder_overrides,
     parse_insured_overrides,
 )
+from core.application.coi_gmail_drafts import resolve_gmail_credentials
 from core.application.coi_query import normalize_holder_names
 from core.application.context import RequestContext
 from core.application.dto.coi import COI_DESC_FONT_DEFAULT, COI_DESC_FONT_SIZES, CoiPageRead
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
 from core.application.job_operations import JobIdempotencyConflictError
-from core.gmail_credentials import GmailAuthorizationRequired, GmailCredentialError
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response
 from web.pdfjs import pdfjs_available
 from web.presenters.coi import (
@@ -411,34 +411,13 @@ def _resolve_gmail_credentials(
 ) -> tuple[dict | None, str, str]:
     """Return (credentials_info, account_email, error). credentials_info is None on any error."""
     settings = request.app.state.web_settings
-    config = settings.gmail_oauth_config
-    if config is None:
-        return None, "", "Gmail is not configured for this deployment."
-    if context.user_id is None:
-        return None, "", "Sign in with Google to connect Gmail."
-    runtime = request.app.state.runtime
-    user = runtime.auth_workflow(session).current_user(context.user_id)
-    if user is None or not user.google_subject:
-        return None, "", "Sign in with Google to connect Gmail."
-    credentials_service = runtime.gmail_credentials(
+    return resolve_gmail_credentials(
+        request.app.state.runtime,
         session,
-        oauth_config=config,
+        context.user_id,
+        oauth_config=settings.gmail_oauth_config,
         encryption_key=settings.gmail_token_encryption_key,
     )
-    try:
-        credentials_info = credentials_service.get_credentials(
-            context.user_id,
-            expected_email=str(user.email),
-            expected_subject=str(user.google_subject),
-        )
-        status = credentials_service.get_status(
-            context.user_id,
-            expected_email=str(user.email),
-            expected_subject=str(user.google_subject),
-        )
-    except (GmailAuthorizationRequired, GmailCredentialError) as exc:
-        return None, "", str(exc)
-    return credentials_info, status.authorized_email or str(user.email), ""
 
 
 def _gmail_validation_error(request: Request, messages):

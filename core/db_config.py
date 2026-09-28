@@ -26,10 +26,15 @@ def is_postgres_url(url: str) -> bool:
 
 
 def engine_kwargs(url: str) -> dict:
-    """Pool settings for server databases; empty for SQLite."""
+    """Pool settings for server databases; empty for SQLite.
+
+    ``hide_parameters`` keeps bound values (names, VINs, policy numbers, chat
+    text) out of database error messages, and so out of logs.
+    """
     if is_postgres_url(url):
         return {
             "pool_pre_ping": True,
+            "hide_parameters": True,
             "pool_size": int(os.getenv("DB_POOL_SIZE", "5")),
             "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", "10")),
         }

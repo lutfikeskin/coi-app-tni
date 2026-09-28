@@ -1,0 +1,428 @@
+"""Policy lookup, current detail and recorded history."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any, Literal
+
+from pydantic import Field, field_validator
+
+from core.application.agent.contracts import (
+    Evidence,
+    FeatureSpec,
+    ToolCall,
+    ToolInput,
+    ToolResult,
+    ToolSpec,
+)
+from core.application.errors import ApplicationValidationError, ResourceNotFoundError
+from core.application.policy_lifecycle import resolve_policy_status
+from core.application.policy_query import PolicyQueryService
+from core.database import Policy
+
+Section = Literal["summary", "coverages", "vehicles", "drivers", "additional_interests", "contacts"]
+
+
+class PolicySearchInput(ToolInput):
+    query: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Search text; partial text is allowed.",
+    )
+    page: int = Field(default=1, ge=1, le=50)
+    limit: int = Field(default=10, ge=1, le=25)
+
+    @field_validator("query")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("query must not be blank")
+        return cleaned
+
+
+class PolicyGetInput(ToolInput):
+    policy_id: int = Field(gt=0, description="Application policy id from policy_search.")
+    sections: list[Section] = Field(
+        default_factory=lambda: ["summary"],
+        min_length=1,
+        max_length=5,
+        description="Which parts to read. Omitted sections are not retrieved.",
+    )
+    page: int = Field(default=1, ge=1, le=50, description="Page for list sections.")
+    limit: int = Field(default=15, ge=1, le=40, description="Rows per list section.")
+
+
+class PolicyHistoryInput(ToolInput):
+    policy_id: int = Field(gt=0)
+    page: int = Field(default=1, ge=1, le=50)
+    limit: int = Field(default=10, ge=1, le=25)
+
+
+def policy_row(policy: Policy) -> dict:
+    return {
+        "policy_id": policy.id,
+        "policy_number": policy.policy_number,
+        "insured_name": policy.insured_name,
+        "business_name": policy.business_name,
+        "carrier_name": policy.carrier_name,
+        "policy_type": policy.policy_type,
+        "status": resolve_policy_status(policy),
+        "effective_date": policy.effective_date,
+        "expiration_date": policy.expiration_date,
+        "customer_id": policy.customer_id,
+    }
+
+
+def policy_search(call: ToolCall, args: PolicySearchInput) -> ToolResult:
+    queries = PolicyQueryService(call.session)
+    base = queries._database_policy_query(args.query)
+    total = base.count()
+    rows = (
+        base.order_by(
+            queries._relevance_rank(args.query), Policy.updated_at.desc(), Policy.id.desc()
+        )
+        .offset((args.page - 1) * args.limit)
+        .limit(args.limit)
+        .all()
+    )
+    compact = PolicyQueryService._compact_policy_number(args.query)
+    items = []
+    for policy in rows:
+        item = policy_row(policy)
+        item["exact_policy_number_match"] = bool(compact) and (
+            PolicyQueryService._compact_policy_number(policy.policy_number or "") == compact
+        )
+        items.append(item)
+    has_more = args.page * args.limit < total
+    limitations = []
+    if total > 1:
+        limitations.append("Several records match. Confirm which one the person means.")
+    return ToolResult(
+        data={"total_matches": total, "returned": len(items), "policies": items},
+        evidence=[Evidence("policy", policy.id) for policy in rows],
+        has_more=has_more,
+        page=args.page,
+        limitations=limitations,
+    )
+
+
+def _page(items: tuple, page: int, limit: int) -> tuple[list, dict]:
+    start = (page - 1) * limit
+    chunk = list(items[start : start + limit])
+    return chunk, {
+        "total": len(items),
+        "returned": len(chunk),
+        "page": page,
+        "has_more": start + limit < len(items),
+    }
+
+
+def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
+    detail = PolicyQueryService(call.session).get_policy_detail_dto(args.policy_id)
+    if detail is None:
+        raise ResourceNotFoundError("Policy not found.")
+    policy = call.session.get(Policy, args.policy_id)
+    sections = list(dict.fromkeys(args.sections))
+    data: dict = {
+        "policy_id": detail.id,
+        "record_version": detail.version,
+        "policy_term_id": policy.policy_term_id if policy is not None else None,
+        "sections_retrieved": sections,
+        "collection_counts": {
+            "coverages": len(detail.coverages),
+            "vehicles": len(detail.vehicles),
+            "drivers": len(detail.drivers),
+            "additional_interests": len(detail.additional_interests),
+        },
+    }
+    has_more = False
+    if "summary" in sections:
+        data["summary"] = {
+            "policy_number": detail.policy_number,
+            "insured_name": detail.insured_name,
+            "business_name": detail.business_name,
+            "insured_address": detail.address or None,
+            "carrier_name": detail.carrier_name,
+            "underwriter_name": detail.underwriter_name,
+            "naic_number": detail.naic_number,
+            "policy_type": detail.policy_type,
+            "status": detail.status,
+            "effective_date": detail.effective_date,
+            "expiration_date": detail.expiration_date,
+            "premium_as_recorded": detail.premium,
+            "premium_currency": policy.premium_currency if policy is not None else None,
+            "financial_responsibility_name": detail.financial_responsibility_name,
+            "sales_manager": detail.bitrix_sales_manager_name,
+            "responsible_agent": detail.bitrix_responsible_agent_name,
+        }
+        # Name the gaps so the model reports them instead of searching other tools.
+        data["summary_not_recorded"] = sorted(
+            key for key, value in data["summary"].items() if value in (None, "")
+        )
+    if "contacts" in sections:
+        # Personal contact details reach the model only when asked for.
+        data["contacts"] = {"contact_email": detail.bitrix_contact_email}
+    list_sections = {
+        "coverages": lambda: tuple(
+            {key: value for key, value in asdict(item).items() if value not in (None, "")}
+            for item in detail.coverages
+        ),
+        "vehicles": lambda: tuple(
+            {
+                "year": item.year,
+                "make": item.make,
+                "model": item.model,
+                "vin": item.vin,
+                "vehicle_type": item.vehicle_type,
+                "gvw": item.gvw,
+            }
+            for item in detail.vehicles
+        ),
+        # License numbers are omitted on purpose: they are rarely needed and sensitive.
+        "drivers": lambda: tuple(
+            {"full_name": item.full_name, "is_excluded": item.is_excluded}
+            for item in detail.drivers
+        ),
+        "additional_interests": lambda: tuple(asdict(item) for item in detail.additional_interests),
+    }
+    for section, build in list_sections.items():
+        if section in sections:
+            rows, meta = _page(build(), args.page, args.limit)
+            data[section] = {"items": rows, **meta}
+            has_more = has_more or meta["has_more"]
+    limitations = [
+        "An empty recorded value means not recorded, not that the coverage is absent.",
+    ]
+    if detail.premium:
+        limitations.append("premium_as_recorded is shown exactly as stored.")
+    return ToolResult(
+        data=data,
+        evidence=[Evidence("policy", detail.id)],
+        has_more=has_more,
+        page=args.page,
+        limitations=limitations,
+    )
+
+
+# History changes carry whole old and new driver lists. The model sees the same
+# driver fields as ``policy_get``; license numbers never reach it.
+_HISTORY_DRIVER_FIELDS = ("full_name", "is_excluded")
+_HISTORY_HIDDEN_KEYS = frozenset({"license_number"})
+
+
+def _scrub_history_value(field: str, value: Any) -> Any:
+    if isinstance(value, dict):
+        if field == "drivers":
+            return {key: value.get(key) for key in _HISTORY_DRIVER_FIELDS if key in value}
+        return {
+            key: _scrub_history_value(field, item)
+            for key, item in value.items()
+            if key not in _HISTORY_HIDDEN_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_history_value(field, item) for item in value]
+    return value
+
+
+def policy_history(call: ToolCall, args: PolicyHistoryInput) -> ToolResult:
+    result = PolicyQueryService(call.session).list_policy_history(
+        args.policy_id, page=args.page, page_size=args.limit
+    )
+    if result is None:
+        raise ResourceNotFoundError("Policy not found.")
+    entries = []
+    for entry in result.items:
+        item = asdict(entry)
+        item["changes"] = [
+            {
+                **change,
+                "old_value": _scrub_history_value(change["field"], change["old_value"]),
+                "new_value": _scrub_history_value(change["field"], change["new_value"]),
+            }
+            for change in item["changes"]
+        ]
+        item["authority"] = (
+            "canonical_revision" if entry.entry_key.startswith("revision") else "legacy_history"
+        )
+        entries.append(item)
+    has_more = args.page * args.limit < result.total_items
+    return ToolResult(
+        data={"total_entries": result.total_items, "entries": entries},
+        evidence=[Evidence("policy_history", args.policy_id)],
+        has_more=has_more,
+        page=args.page,
+        limitations=[
+            "History records what changed and when. It does not establish why.",
+            "legacy_history entries predate revision tracking and may be incomplete.",
+        ],
+    )
+
+
+class PolicyCompareInput(ToolInput):
+    policy_id: int = Field(gt=0, description="The newer policy (for example the renewal).")
+    other_policy_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="Policy to compare with. Omit to use the recorded prior term "
+        "(renewal, rewrite or replaced policy).",
+    )
+
+
+_LIMIT_FIELDS = (
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "deductible",
+    "descriptor",
+)
+
+
+def _prior_policy_id(session, policy_id: int) -> int | None:
+    from core.database import PolicyRelationship
+
+    relation = (
+        session.query(PolicyRelationship)
+        .filter(
+            PolicyRelationship.policy_id == policy_id,
+            PolicyRelationship.relationship_type.in_(("renewal", "rewrite", "canceled_replaced")),
+        )
+        .order_by(PolicyRelationship.id.desc())
+        .first()
+    )
+    if relation is not None and relation.related_policy_id:
+        return int(relation.related_policy_id)
+    replaced = session.query(Policy.id).filter(Policy.replaced_by_policy_id == policy_id).first()
+    return int(replaced[0]) if replaced else None
+
+
+def _coverage_key(item) -> str:
+    return f"{(item.name or '').strip().lower()}|{item.vehicle_vin or ''}"
+
+
+def policy_compare(call: ToolCall, args: PolicyCompareInput) -> ToolResult:
+    """Deterministic difference between two policies; the model only explains it."""
+
+    queries = PolicyQueryService(call.session)
+    other_id = args.other_policy_id or _prior_policy_id(call.session, args.policy_id)
+    if other_id is None:
+        raise ApplicationValidationError(
+            "No prior term is recorded for this policy. Name the policy to compare with.",
+            error_code="policy.no_prior_term",
+        )
+    new, old = (
+        queries.get_policy_detail_dto(args.policy_id),
+        queries.get_policy_detail_dto(other_id),
+    )
+    if new is None or old is None:
+        raise ResourceNotFoundError("Policy not found.")
+    summary_changes = [
+        {"field": field, "before": getattr(old, field), "after": getattr(new, field)}
+        for field in (
+            "policy_number",
+            "carrier_name",
+            "policy_type",
+            "status",
+            "effective_date",
+            "expiration_date",
+            "premium",
+            "insured_name",
+            "address",
+        )
+        if getattr(old, field) != getattr(new, field)
+    ]
+    old_cov = {_coverage_key(item): item for item in old.coverages}
+    new_cov = {_coverage_key(item): item for item in new.coverages}
+    coverage_changes = []
+    for key in sorted(set(old_cov) | set(new_cov)):
+        before, after = old_cov.get(key), new_cov.get(key)
+        current = after or before
+        label = (current.name or "Coverage") + (
+            f" (VIN …{current.vehicle_vin[-6:]})" if current.vehicle_vin else ""
+        )
+        if before is None or after is None:
+            coverage_changes.append(
+                {"coverage": label, "change": "added" if before is None else "removed"}
+            )
+            continue
+        diffs = {
+            field: {"before": getattr(before, field), "after": getattr(after, field)}
+            for field in _LIMIT_FIELDS
+            if getattr(before, field) != getattr(after, field)
+        }
+        if diffs:
+            coverage_changes.append({"coverage": label, "change": "changed", "fields": diffs})
+
+    def vin_set(detail):
+        return {v.vin or f"{v.year} {v.make} {v.model}" for v in detail.vehicles}
+
+    def driver_set(detail):
+        return {d.full_name for d in detail.drivers}
+
+    data = {
+        "newer_policy_id": new.id,
+        "older_policy_id": old.id,
+        "summary_changes": summary_changes,
+        "coverage_changes": coverage_changes,
+        "vehicles_added": sorted(vin_set(new) - vin_set(old)),
+        "vehicles_removed": sorted(vin_set(old) - vin_set(new)),
+        "drivers_added": sorted(driver_set(new) - driver_set(old)),
+        "drivers_removed": sorted(driver_set(old) - driver_set(new)),
+    }
+    return ToolResult(
+        data=data,
+        evidence=[Evidence("policy", new.id), Evidence("policy", old.id)],
+        limitations=[
+            "Coverages are matched by name and vehicle; a renamed coverage shows as removed "
+            "and added.",
+            "Values are compared exactly as recorded; the reason for a change is not recorded.",
+        ],
+    )
+
+
+INSTRUCTIONS = """\
+Policies: history entries are canonical_revision or legacy_history; say which one
+an answer relies on."""
+
+FEATURE = FeatureSpec(
+    name="policy_read",
+    instructions=INSTRUCTIONS,
+    tools=(
+        ToolSpec(
+            name="policy_search",
+            label="Searched policies",
+            description="Find policies by number, insured or business name, VIN, carrier, "
+            "customer, email or agent. Returns candidates with total_matches.",
+            input_model=PolicySearchInput,
+            handler=policy_search,
+        ),
+        ToolSpec(
+            name="policy_get",
+            label="Read policy",
+            description="Read the CURRENT recorded policy, by section.",
+            input_model=PolicyGetInput,
+            handler=policy_get,
+            result_byte_limit=24_576,
+        ),
+        ToolSpec(
+            name="policy_compare",
+            label="Compared policies",
+            description="Compare a policy with its prior term (renewal) or another policy: "
+            "summary fields, coverage limits, vehicles and drivers added or removed.",
+            input_model=PolicyCompareInput,
+            handler=policy_compare,
+            result_byte_limit=24_576,
+        ),
+        ToolSpec(
+            name="policy_history",
+            label="Read policy history",
+            description="Read recorded changes to a policy with before/after values, "
+            "source and time. Does not explain why a change happened.",
+            input_model=PolicyHistoryInput,
+            handler=policy_history,
+            result_byte_limit=24_576,
+        ),
+    ),
+)

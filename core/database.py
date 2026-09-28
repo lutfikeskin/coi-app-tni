@@ -1296,6 +1296,42 @@ class DocumentIssuance(Base):
     additional_interest = relationship("AdditionalInterest")
 
 
+class LetterPreview(Base):
+    """A generated cancellation or No Loss PDF awaiting download.
+
+    The bytes live behind the artifact store under ``storage_key``; this row
+    binds them to the person who generated them, records the policy the
+    letter was built from, and expires them.
+    """
+
+    __tablename__ = "letter_previews"
+    __table_args__ = (
+        CheckConstraint("kind IN ('cancellation', 'no_loss')", name="ck_letter_previews_kind"),
+        CheckConstraint("byte_count >= 0", name="ck_letter_previews_byte_count_nonnegative"),
+        UniqueConstraint("preview_uuid", name="uq_letter_previews_uuid"),
+        UniqueConstraint("storage_key", name="uq_letter_previews_storage_key"),
+        Index("ix_letter_previews_owner_kind", "created_by_user_id", "kind"),
+        Index("ix_letter_previews_expiry", "expires_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    preview_uuid = Column(String(36), nullable=False)
+    kind = Column(String(16), nullable=False)
+    storage_key = Column(String(500), nullable=False)
+    filename = Column(String(255), nullable=False)
+    byte_count = Column(Integer, nullable=False)
+    sha256 = Column(String(64), nullable=False)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    insured_name = Column(String, nullable=False, default="", server_default="")
+    correlation_id = Column(String(64), nullable=False)
+    created_by_user_id = Column(
+        Integer, ForeignKey("app_users.id", ondelete="CASCADE"), nullable=True
+    )
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = Column(DateTime, nullable=False)
+    issued_at = Column(DateTime, nullable=True)
+
+
 class Coverage(Base):
     __tablename__ = "coverages"
 
@@ -1598,7 +1634,6 @@ def init_db(db_name="insurance_data.db"):
 
         verify_postgres_schema(engine)
         return engine
-
     return _init_sqlite_engine(_sqlite_db_name_from_url(url))
 
 
@@ -1663,3 +1698,6 @@ def get_session(engine):
 from core import history_model
 
 PolicyHistory = history_model.PolicyHistory
+
+# Register the assistant tables with the shared metadata. Do not move.
+from core import agent_models  # noqa: F401

@@ -4,26 +4,19 @@ from __future__ import annotations
 
 from datetime import date
 from urllib.parse import urlencode
-from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.application.document_issuances import (
-    DOCUMENT_KIND_CANCELLATION,
-    record_document_issuance,
-)
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
-from core.telemetry import new_correlation_id
-from modules.cancellation import CancellationGenerator
+from core.application.letter_documents import LetterDocumentService
 from modules.cancellation.generator import (
     agency_code_for_carrier,
     default_account_type_label,
-    safe_cancellation_pdf_filename,
 )
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
 from web.pdfjs import pdfjs_available
@@ -307,93 +300,29 @@ def _build_cancellation_preview(
 ) -> CancellationPreviewPanel:
     """Generate a cancellation request preview and return a panel."""
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(
-            uow.session, actor=context.actor
-        ).get_policy_by_id(policy_id)
-        if policy is None:
-            return CancellationPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=("That policy was not found.",),
-                warnings=(),
-                has_last_good=False,
-            )
-
-        base_payload = request.app.state.runtime.coi_workflow(
+        letter = LetterDocumentService(
             uow.session,
+            request.app.state.runtime.artifact_store(),
             actor=context.actor,
-        ).build_generation_payload(policy)
-        payload = dict(base_payload)
-        payload.update(overlay)
-
-        validation_errors: list[str] = []
-        if not str(payload.get("insured_name") or "").strip():
-            validation_errors.append("Insured name is required.")
-        if not str(payload.get("policy_number") or "").strip():
-            validation_errors.append("Policy number is required.")
-        if validation_errors:
-            return CancellationPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=tuple(validation_errors),
-                warnings=(),
-                has_last_good=False,
-            )
-
-        try:
-            pdf = CancellationGenerator().generate(payload)
-            generation_error = None
-        except Exception as exc:
-            pdf = None
-            generation_error = str(exc)
-
-        if pdf is None or generation_error:
-            return CancellationPreviewPanel(
-                ok=False,
-                preview_href="",
-                download_href="",
-                filename="",
-                errors=(generation_error or "The cancellation request could not be generated.",),
-                warnings=(),
-                has_last_good=False,
-            )
-
-        preview_key = str(uuid4())
-        request.app.state.runtime.artifact_store().put(
-            preview_key,
-            pdf,
-            content_type="application/pdf",
+        ).generate("cancellation", policy_id, overlay)
+        if letter.ok:
+            uow.commit()
+    if not letter.ok:
+        return CancellationPreviewPanel(
+            ok=False,
+            preview_href="",
+            download_href="",
+            filename="",
+            errors=letter.errors,
+            warnings=(),
+            has_last_good=False,
         )
-        correlation_id = new_correlation_id("cancellation")
-        delivery = request.app.state.runtime.coi_delivery(uow.session, actor=context.actor)
-        policy_id_for_url = int(policy.id)
-        delivery.record_coi_audit(
-            "cancellation.generated",
-            "success",
-            policy_id=policy_id_for_url,
-            correlation_id=correlation_id,
-            category="document",
-            metadata={
-                "source": "cancellation_pdf",
-                "byte_count": len(pdf),
-            },
-        )
-        uow.commit()
-
-    filename = safe_cancellation_pdf_filename(
-        str(payload.get("insured_name") or ""),
-        str(payload.get("policy_number") or ""),
-    )
     return present_preview(
-        preview_key=preview_key,
-        filename=filename,
-        policy_id=policy_id_for_url,
-        insured_name=str(payload.get("insured_name") or ""),
-        correlation_id=correlation_id,
+        preview_key=letter.preview_key,
+        filename=letter.filename,
+        policy_id=letter.policy_id,
+        insured_name=letter.insured_name,
+        correlation_id=letter.correlation_id,
     )
 
 
@@ -460,18 +389,20 @@ def cancellation_artifact(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
 ):
-    try:
-        pdf = request.app.state.runtime.artifact_store().get(key)
-    except Exception as exc:
-        raise ResourceNotFoundError("That preview is no longer available.") from exc
+    with request.app.state.runtime.unit_of_work() as uow:
+        loaded = LetterDocumentService(
+            uow.session, request.app.state.runtime.artifact_store(), actor=context.actor
+        ).load("cancellation", key)
+    if loaded is None:
+        raise ResourceNotFoundError("That preview is no longer available.")
     return Response(
-        content=bytes(pdf),
+        content=loaded.pdf,
         media_type="application/pdf",
         headers={
             "Content-Disposition": "inline",
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
-            "Content-Length": str(len(pdf)),
+            "Content-Length": str(len(loaded.pdf)),
         },
     )
 
@@ -480,56 +411,27 @@ def cancellation_artifact(
 def cancellation_download(
     key: str,
     request: Request,
-    policy_id: str = Query(...),
-    insured_name: str = Query(""),
-    correlation_id: str = Query(""),
     context: RequestContext = Depends(require_http_capability(Capability.CANCELLATION_COMPOSE)),
 ):
-    parsed_id = _parse_policy_id(policy_id)
-    if parsed_id is None:
-        raise ApplicationValidationError("A valid policy id is required.")
+    """Serve the stored PDF and record its first download as an issuance.
 
-    try:
-        pdf = request.app.state.runtime.artifact_store().get(key)
-    except Exception as exc:
-        raise ResourceNotFoundError("That preview is no longer available.") from exc
-
-    filename = safe_cancellation_pdf_filename(insured_name, str(parsed_id))
-
+    Every detail of the issuance comes from the stored preview, so the URL
+    carries nothing but the preview id.
+    """
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(
-            uow.session, actor=context.actor
-        ).get_policy_by_id(parsed_id)
-        if policy is None:
-            raise ResourceNotFoundError("That policy was not found.")
-
-        delivery = request.app.state.runtime.coi_delivery(uow.session, actor=context.actor)
-        delivery.record_coi_audit(
-            "cancellation.downloaded",
-            "success",
-            policy_id=policy.id,
-            correlation_id=correlation_id,
-            category="document",
-            metadata={
-                "source": "cancellation_pdf",
-                "byte_count": len(pdf),
-                "artifact_key": key,
-            },
+        service = LetterDocumentService(
+            uow.session, request.app.state.runtime.artifact_store(), actor=context.actor
         )
-        record_document_issuance(
-            uow.session,
-            policy=policy,
-            document_kind=DOCUMENT_KIND_CANCELLATION,
-            holder_name=insured_name,
-            delivery_channel="single_pdf",
-            actor_user_id=context.actor.user_id if context.actor else None,
-            actor_email=context.actor.email if context.actor else None,
-            correlation_id=correlation_id,
-        )
-        uow.commit()
+        loaded = service.load("cancellation", key)
+        if loaded is None:
+            raise ResourceNotFoundError("That preview is no longer available.")
+        if service.record_download(loaded):
+            uow.commit()
+        pdf = loaded.pdf
+        filename = loaded.filename
 
     return Response(
-        content=bytes(pdf),
+        content=pdf,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',

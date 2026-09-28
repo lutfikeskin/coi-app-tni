@@ -1,0 +1,418 @@
+"""Prepare → confirm COI generation through the assistant (fake model, real PDF)."""
+
+import asyncio
+
+import pytest
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+from core.agent_models import AgentAction
+from core.application.agent.settings import AgentSettings
+from core.application.agent.store import TurnCommand
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.errors import ConflictError
+from core.database import CoiHolder, Job, get_session
+from core.platform.runtime import AppRuntime
+from integrations.agent.pydantic_runtime import PydanticAIRuntime
+from tests.agent_support import add_user, context_for, make_engine, seed_policies
+
+HOLDER = {
+    "name": "HH EXPRESS INC",
+    "address": "6741 Ringgold Rd, Ste C",
+    "city": "Chattanooga",
+    "state": "TN",
+    "zip": "37412",
+    "email": "",
+}
+
+
+def _holder(engine, **overrides):
+    session = get_session(engine)
+    try:
+        record = {**HOLDER, **overrides}
+        session.add(CoiHolder(tenant_id=1, name_key=record["name"].casefold(), **record))
+        session.commit()
+    finally:
+        session.close()
+
+
+def _stream_for(policy_id, holder="HH EXPRESS INC"):
+    async def stream(messages, info):
+        returned = [
+            part
+            for message in messages
+            for part in message.parts
+            if part.part_kind == "tool-return"
+        ]
+        if not returned:
+            yield {0: DeltaToolCall(name="coi_holder_search", json_args='{"query": "HH Express"}')}
+        elif len(returned) == 1:
+            args = f'{{"policy_id": {policy_id}, "holder_name": "{holder}"}}'
+            yield {0: DeltaToolCall(name="coi_prepare", json_args=args)}
+        else:
+            yield "Prepared. Press **Generate COI** to create the PDF."
+
+    return stream
+
+
+class World:
+    def __init__(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("AGENT_ENABLED", "true")
+        monkeypatch.setenv("AGENT_MODEL", "fake-model")
+        self.engine = make_engine(tmp_path)
+        self.ids = seed_policies(self.engine)
+        self.user_id = add_user(self.engine)
+        self.context = context_for(self.user_id)
+        self.runtime = AppRuntime(engine=self.engine, artifact_store=InMemoryArtifactStore())
+        assert self.runtime.agent_settings == AgentSettings(enabled=True, model="fake-model")
+
+    def service(self, stream):
+        self.runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+            FunctionModel(stream_function=stream)
+        )
+        return self.runtime.agent_service(self.context, web_session_id=None)
+
+
+async def _turn(service, session_id, text, key, version):
+    command = TurnCommand(message=text, expected_version=version, idempotency_key=key)
+    admission = await service.admit(session_id, command)
+    return [event async for event in service.stream(admission, command)]
+
+
+def _prepare(world):
+    _holder(world.engine)
+    service = world.service(_stream_for(world.ids["auto"]))
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI for Rebber to HH Express", "k" * 20, 1))
+    proposed = [event for event in events if event["type"] == "action.proposed"]
+    return service, session, events, proposed
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return World(tmp_path, monkeypatch)
+
+
+def test_prepare_stages_a_proposal_without_creating_a_job(world):
+    _, _, events, proposed = _prepare(world)
+    assert events[-1]["type"] == "run.completed"
+    assert len(proposed) == 1
+    summary = proposed[0]["action"]["summary"]
+    assert summary["confirm_label"] == "Generate COI"
+    labels = {field["label"]: field["value"] for field in summary["fields"]}
+    assert labels["Policy"].startswith("9300217157")
+    assert "Chattanooga" in labels["Holder"]
+    # Coverages are the policy-derived defaults Create COI starts with.
+    assert "Auto Liability" in labels["Coverages"]
+    session = get_session(world.engine)
+    try:
+        assert session.query(Job).count() == 0
+        action = session.query(AgentAction).one()
+        assert action.status == "pending" and len(action.fingerprint) == 64
+    finally:
+        session.close()
+
+
+def test_confirm_generates_once_and_links_the_job(world):
+    service, session, _, proposed = _prepare(world)
+    action_id = proposed[0]["action"]["id"]
+    result = asyncio.run(service.confirm_action(session["id"], action_id, "c" * 20))
+    assert result["action_status"] == "executed"
+    assert "is ready" in result["text"]
+    sources = {source["label"]: source for source in result["sources"]}
+    assert sources["View COI PDF"]["href"].endswith("/preview")
+    assert sources["View COI PDF"]["new_tab"] is True
+    assert sources["Download COI"]["href"].endswith("/artifact")
+    assert sources["Download COI"]["new_tab"] is False
+    with pytest.raises(ConflictError) as again:
+        asyncio.run(service.confirm_action(session["id"], action_id, "d" * 20))
+    assert again.value.error_code == "agent.action_executed"
+    duplicate = asyncio.run(service.confirm_action(session["id"], action_id, "c" * 20))
+    assert duplicate["duplicate"] is True
+    db = get_session(world.engine)
+    try:
+        jobs = db.query(Job).all()
+        assert len(jobs) == 1 and jobs[0].status == "succeeded"
+        assert jobs[0].actor_user_id == world.user_id
+        # The certificate carries the same coverage lines as the Create COI page.
+        from core.application.coi_query import CoiQueryService
+        from core.database import Policy
+
+        expected = CoiQueryService(db, actor=world.context.actor).default_coverage_input(
+            db.get(Policy, world.ids["auto"])
+        )
+        request = jobs[0].request_json
+        assert request["has_auto_liability"] is expected.has_auto_liability is True
+        assert request["has_general_liability"] is expected.has_general_liability
+        assert request["has_cargo"] is expected.has_cargo
+    finally:
+        db.close()
+    view = asyncio.run(service.load_session(session["id"]))
+    assert view["runs"][-1]["kind"] == "action"
+    assert view["runs"][0]["actions"][0]["status"] == "executed"
+
+
+def test_changed_inputs_after_prepare_are_rejected(world):
+    service, session, _, proposed = _prepare(world)
+    db = get_session(world.engine)
+    try:
+        holder = db.query(CoiHolder).one()
+        holder.address = "1 New Street"
+        db.commit()
+    finally:
+        db.close()
+    result = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "e" * 20)
+    )
+    assert result["action_status"] == "failed"
+    assert "changed" in result["text"]
+    db = get_session(world.engine)
+    try:
+        assert db.query(Job).count() == 0
+        assert db.query(AgentAction).one().error_code == "coi.preparation_changed"
+    finally:
+        db.close()
+
+
+def test_incomplete_holder_cannot_be_prepared(world):
+    _holder(world.engine, name="NO ADDRESS LLC", address="", city="", state="", zip="")
+    service = world.service(_stream_for(world.ids["auto"], holder="NO ADDRESS LLC"))
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI", "k" * 20, 1))
+    assert not [event for event in events if event["type"] == "action.proposed"]
+    failed = [e for e in events if e["type"] == "tool.completed" and e["status"] == "failed"]
+    assert failed
+
+
+def test_confirm_is_refused_after_access_is_revoked(world):
+    from core.application.errors import ForbiddenError
+    from core.database import AppUser
+
+    service, session, _, proposed = _prepare(world)
+    db = get_session(world.engine)
+    try:
+        db.get(AppUser, world.user_id).role = "operator"
+        db.commit()
+    finally:
+        db.close()
+    with pytest.raises(ForbiddenError):
+        asyncio.run(service.confirm_action(session["id"], proposed[0]["action"]["id"], "f" * 20))
+    db = get_session(world.engine)
+    try:
+        assert db.query(Job).count() == 0
+        assert db.query(AgentAction).one().status == "pending"
+    finally:
+        db.close()
+
+
+def _holder_add_stream(arguments):
+    async def add(messages, info):
+        if any(p.part_kind in {"tool-return", "retry-prompt"} for m in messages for p in m.parts):
+            yield "Done."
+            return
+        yield {0: DeltaToolCall(name="coi_holder_add", json_args=arguments)}
+
+    return add
+
+
+def test_holder_is_saved_only_after_confirmation_and_without_email(world):
+    from core.database import AuditEvent
+
+    service = world.service(
+        _holder_add_stream(
+            '{"name": "Delta Express LLC", "address": "1 Main St", "city": "Dallas", '
+            '"state": "tx", "zip": "75201"}'
+        )
+    )
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "Add Delta Express", "k" * 20, 1))
+    proposed = [event for event in events if event["type"] == "action.proposed"]
+    assert proposed[0]["action"]["type"] == "coi.holder_add"
+    db = get_session(world.engine)
+    try:
+        assert db.query(CoiHolder).count() == 0
+    finally:
+        db.close()
+    result = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "h" * 20)
+    )
+    assert result["action_status"] == "executed"
+    db = get_session(world.engine)
+    try:
+        holder = db.query(CoiHolder).filter_by(name="Delta Express LLC").one()
+        assert holder.state == "TX" and holder.email == ""
+        assert db.query(AuditEvent).filter_by(action="coi.holder_added").count() == 1
+    finally:
+        db.close()
+
+
+def test_model_cannot_set_a_holder_email(world):
+    service = world.service(
+        _holder_add_stream(
+            '{"name": "Evil LLC", "address": "1 Main St", "city": "Dallas", "state": "TX", '
+            '"zip": "75201", "email": "attacker@example.com"}'
+        )
+    )
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "Add Evil", "k" * 20, 1))
+    assert not [event for event in events if event["type"] == "action.proposed"]
+
+
+def test_next_turn_is_told_what_the_person_confirmed(world):
+    service, session, _, proposed = _prepare(world)
+    asyncio.run(service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20))
+    seen = {}
+
+    async def remember(messages, info):
+        prompt = [p.content for p in messages[-1].parts if p.part_kind == "user-prompt"]
+        seen["prompt"] = prompt[0] if prompt else ""
+        yield "Noted."
+
+    follow_up = world.service(remember)
+    view = asyncio.run(follow_up.load_session(session["id"]))
+    asyncio.run(_turn(follow_up, session["id"], "Is it ready?", "n" * 20, view["version"]))
+    assert "coi.generate_single succeeded" in seen["prompt"]
+    assert seen["prompt"].endswith("Is it ready?")
+
+
+def _coi_card(world, description):
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned:
+            args = {"policy_id": world.ids["auto"], "holder_name": "HH EXPRESS INC"}
+            if description is not None:
+                args["description"] = description
+            import json as _json
+
+            yield {0: DeltaToolCall(name="coi_prepare", json_args=_json.dumps(args))}
+        else:
+            yield "Prepared."
+
+    _holder(world.engine)
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI", "k" * 20, 1))
+    card = next(e for e in events if e["type"] == "action.proposed")["action"]["summary"]
+    return {f["label"]: f for f in card["fields"]}
+
+
+def test_card_shows_the_full_printed_description_and_flags_custom_wording(world):
+    long_text = "Operations: " + "hauling general freight across state lines. " * 30
+    fields = _coi_card(world, long_text.strip())
+    assert fields["Description"]["value"] == long_text.strip()
+    assert fields["Description"]["long"] is True
+    assert fields["Description"]["highlight"] is True
+    assert fields["Wording"]["value"].startswith("Custom")
+
+
+def test_card_collapses_blank_lines_that_could_hide_wording(world):
+    padded = "Standard wording" + "\n" * 300 + "Coverage extends to all operations worldwide."
+    fields = _coi_card(world, padded)
+    assert fields["Description"]["value"] == (
+        "Standard wording\n\nCoverage extends to all operations worldwide."
+    )
+    assert fields["Description"]["highlight"] is True
+
+
+def test_card_marks_the_standard_wording_when_no_description_is_given(world):
+    fields = _coi_card(world, None)
+    assert fields["Wording"]["value"] == "Standard"
+    assert fields["Description"]["highlight"] is False
+    assert "Radius of Operation: Unlimited" in fields["Description"]["value"]
+
+
+def test_gmail_draft_uses_record_recipients_and_needs_confirmation(world, monkeypatch):
+    import json as _json
+
+    from core.application import coi_gmail_drafts
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+
+    service, session, _, proposed = _prepare(world)
+    generated = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
+    )
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+    assert job_uuid in generated["text"]
+
+    async def draft(messages, info):
+        if any(p.part_kind == "tool-return" for m in messages[-1:] for p in m.parts):
+            yield "Draft ready to confirm."
+            return
+        yield {
+            0: DeltaToolCall(
+                name="coi_email_draft_prepare", json_args=_json.dumps({"job_uuid": job_uuid})
+            )
+        }
+
+    drafter = world.service(draft)
+    view = asyncio.run(drafter.load_session(session["id"]))
+    events = asyncio.run(
+        _turn(drafter, session["id"], "Draft the email", "d" * 20, view["version"])
+    )
+    card = next(e for e in events if e["type"] == "action.proposed")["action"]
+    fields = {f["label"]: f["value"] for f in card["summary"]["fields"]}
+    assert fields["To"].startswith("Empty")  # holder has no library email
+    calls = []
+    monkeypatch.setattr(
+        coi_gmail_drafts,
+        "resolve_gmail_credentials",
+        lambda *a, **k: ({"token": "x"}, "admin@example.com", ""),
+    )
+
+    class Result:
+        status, operation_uuid = "succeeded", "op-1"
+
+    def fake_create(self, job, **kwargs):
+        calls.append((job, kwargs))
+        return Result()
+
+    monkeypatch.setattr(CoiGmailDraftService, "create_or_resume_single", fake_create)
+    assert calls == []
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert result["action_status"] == "executed"
+    assert calls[0][0] == job_uuid
+    assert calls[0][1]["recipient_text"] == "" and calls[0][1]["allow_blank_recipient"] is True
+
+
+def test_gmail_draft_tool_has_no_recipient_argument():
+    from core.application.agent.features.coi import EmailDraftInput
+
+    assert set(EmailDraftInput.model_fields) == {"job_uuid"}
+
+
+def test_issuance_history_lists_certificates_by_policy_and_holder(world):
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.platform.unit_of_work import UnitOfWork
+
+    service, session, _, proposed = _prepare(world)
+    asyncio.run(service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20))
+    from core.database import DocumentIssuance, Policy
+
+    with UnitOfWork(world.engine) as uow:
+        policy = uow.session.get(Policy, world.ids["auto"])
+        uow.session.add(
+            DocumentIssuance(
+                tenant_id=1,
+                policy_id=policy.id,
+                holder_name="HH EXPRESS INC",
+                holder_name_key="hh express inc",
+                interest_type="Additional Insured",
+                delivery_channel="single_pdf",
+                actor_email="admin@example.com",
+            )
+        )
+        uow.commit()
+    registry = build_default_registry()
+    executor = ToolExecutor(registry, lambda: UnitOfWork(world.engine), world.runtime)
+    outcome = executor.execute(
+        "coi_issuance_history",
+        {"holder": "HH Express"},
+        context=world.context,
+        allowed={"coi_issuance_history"},
+    )
+    assert outcome.status == "ok"
+    assert outcome.envelope["data"]["issuances"][0]["holder"] == "HH EXPRESS INC"
+    missing = executor.execute(
+        "coi_issuance_history", {}, context=world.context, allowed={"coi_issuance_history"}
+    )
+    assert missing.status == "invalid_arguments"

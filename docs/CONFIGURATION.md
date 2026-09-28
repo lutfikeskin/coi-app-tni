@@ -169,6 +169,18 @@ Size PostgreSQL `max_connections` for
 | `BITRIX_SYNC_INTERVAL_HOURS` | `6` | A Bitrix sync run still marked running after twice this many hours is treated as stale and closed. Bitrix sync runs only from the manual Sync now action. |
 | `COI_HOLDERS_PATH` | bundled file | Path to a custom certificate-holder library file. |
 
+## In-app assistant
+
+Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
+
+| Variable | Default | Description |
+|---|---|---|
+| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and `GEMINI_API_KEY` on the web service. Setting it back to `false` takes effect when the service restarts (a variable change on the host restarts it); running replies then stop. |
+| `AGENT_MODEL` | empty | Gemini model name for the assistant. Changing it starts new conversations. |
+| `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000, 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
+| `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
+| `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |
+
 ## Development only
 
 Not used in production: `APP_PASSWORD`, `WEB_LOCAL_ADMIN_EMAIL`,
