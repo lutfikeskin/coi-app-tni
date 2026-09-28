@@ -202,6 +202,62 @@ def test_invalid_and_oversized_bodies_are_rejected(app_env):
         client.__exit__(None, None, None)
 
 
+def test_oversized_bodies_are_refused_before_they_are_buffered(app_env):
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        session_id = client.post("/agent/sessions", json={}, headers=_headers(admin)).json()["id"]
+        url = f"/agent/sessions/{session_id}/turns"
+        headers = {**_headers(admin), "Content-Type": "application/json"}
+
+        # A declared length above the cap is refused without reading the stream.
+        consumed: list[int] = []
+
+        def _never_read():
+            consumed.append(1)
+            yield b"{}"
+
+        declared = client.post(
+            url, content=_never_read(), headers={**headers, "Content-Length": "999999"}
+        )
+        assert declared.status_code == 413
+        assert consumed == []
+
+        # A chunked body with no length is refused once it crosses the cap.
+        def _endless():
+            for _ in range(200):
+                yield b"x" * 1024
+
+        streamed = client.post(url, content=_endless(), headers=headers)
+        assert streamed.status_code == 413
+
+        malformed = client.post(url, content=b"{}", headers={**headers, "Content-Length": "abc"})
+        assert malformed.status_code == 400
+    finally:
+        client.__exit__(None, None, None)
+
+
+@pytest.mark.anyio
+async def test_body_reader_stops_pulling_chunks_once_the_cap_is_crossed():
+    from starlette.requests import Request
+
+    from core.application.errors import PayloadTooLargeError
+    from web.routes.agent import MAX_BODY_BYTES, _bounded_body
+
+    pulled: list[int] = []
+
+    async def receive():
+        pulled.append(1)
+        return {"type": "http.request", "body": b"x" * 1024, "more_body": True}
+
+    scope = {"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b""}
+    with pytest.raises(PayloadTooLargeError):
+        await _bounded_body(Request(scope, receive))
+    assert len(pulled) <= MAX_BODY_BYTES // 1024 + 1
+
+
 def test_one_admin_cannot_read_another_admins_conversation(app_env):
     engine, _ = app_env
     first = _user(engine, "admin")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -19,6 +20,8 @@ from modules.cancellation import CancellationGenerator
 from modules.cancellation.generator import safe_cancellation_pdf_filename
 from modules.no_loss import NoLossGenerator
 from modules.no_loss.generator import safe_no_loss_pdf_filename
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,10 @@ class LetterDocumentService:
         return payload
 
     @staticmethod
+    def _failure_message(letter: LetterKind, correlation_id: str) -> str:
+        return f"The {letter.title} could not be generated. Reference {correlation_id}."
+
+    @staticmethod
     def validate(payload: dict) -> tuple[str, ...]:
         errors = []
         if not str(payload.get("insured_name") or "").strip():
@@ -114,19 +121,38 @@ class LetterDocumentService:
         errors = self.validate(payload)
         if errors:
             return GeneratedLetter(errors=errors)
+        correlation_id = new_correlation_id(kind)
         try:
             pdf = letter.generator().generate(payload)
-            generation_error = None
         except Exception as exc:
-            pdf = None
-            generation_error = str(exc)
-        if pdf is None or generation_error:
-            return GeneratedLetter(
-                errors=(generation_error or f"The {letter.title} could not be generated.",)
+            # Generator failures can carry template paths and parser internals.
+            # Keep the diagnostic server-side, keyed by the correlation id the
+            # user sees, and hand back a fixed message.
+            logger.error(
+                "letter generation failed",
+                extra={
+                    "event": "letter.generation_failed",
+                    "correlation_id": correlation_id,
+                    "kind": kind,
+                    "policy_id": int(policy.id),
+                    "error_type": type(exc).__name__,
+                },
+                exc_info=exc,
             )
+            return GeneratedLetter(errors=(self._failure_message(letter, correlation_id),))
+        if not pdf:
+            logger.error(
+                "letter generation returned no content",
+                extra={
+                    "event": "letter.generation_failed",
+                    "correlation_id": correlation_id,
+                    "kind": kind,
+                    "policy_id": int(policy.id),
+                },
+            )
+            return GeneratedLetter(errors=(self._failure_message(letter, correlation_id),))
         preview_key = str(uuid4())
         self.artifact_store.put(preview_key, pdf, content_type="application/pdf")
-        correlation_id = new_correlation_id(kind)
         COIDeliveryService(self.session, actor=self.actor).record_coi_audit(
             letter.audit_action,
             "success",

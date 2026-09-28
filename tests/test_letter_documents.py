@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
+
 from fastapi.testclient import TestClient
 
 from core.application.artifact_storage import InMemoryArtifactStore
-from core.application.letter_documents import LetterDocumentService
+from core.application.letter_documents import LETTER_KINDS, LetterDocumentService
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, AuditEvent, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -34,6 +37,37 @@ def test_service_generates_audits_and_validates(tmp_path):
     assert {"cancellation.generated", "no_loss.generated"} <= audits
     assert missing.errors == ("That policy was not found.",)
     assert blank.errors == ("Insured name is required.",)
+
+
+def test_generator_failures_hide_internal_details(tmp_path, monkeypatch, caplog):
+    engine = init_db(str(tmp_path / "letters-fail.db"))
+    ids = seed_policies(engine)
+    store = InMemoryArtifactStore()
+    sentinel = "/srv/app/secret/templates/cancellation.pdf"
+
+    class _Broken:
+        def generate(self, payload):
+            raise FileNotFoundError(f"No such file: {sentinel}")
+
+    broken = replace(LETTER_KINDS["cancellation"], generator=_Broken)
+    monkeypatch.setitem(LETTER_KINDS, "cancellation", broken)
+    with caplog.at_level(logging.ERROR, logger="core.application.letter_documents"):
+        with UnitOfWork(engine) as uow:
+            letter = LetterDocumentService(uow.session, store).generate(
+                "cancellation", ids["auto"], {}
+            )
+    assert not letter.ok
+    (message,) = letter.errors
+    assert sentinel not in message
+    assert "FileNotFoundError" not in message
+    assert message.startswith(
+        "The Cancellation request could not be generated. Reference cancellation_"
+    )
+    reference = message.rsplit(" ", 1)[1].rstrip(".")
+    failures = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert failures and failures[0].correlation_id == reference
+    assert failures[0].exc_info is not None
+    assert letter.preview_key == ""
 
 
 def test_cancellation_preview_route_uses_the_service(tmp_path, monkeypatch):

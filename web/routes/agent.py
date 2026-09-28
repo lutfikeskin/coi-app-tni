@@ -96,10 +96,36 @@ def _service(request: Request, context: RequestContext) -> AgentService:
     )
 
 
+def _too_large() -> PayloadTooLargeError:
+    return PayloadTooLargeError("The message is too large.", error_code="agent.too_large")
+
+
+async def _bounded_body(request: Request) -> bytes:
+    """Read the request body without buffering more than ``MAX_BODY_BYTES``.
+
+    A declared ``Content-Length`` above the cap is refused before any of the
+    stream is consumed; otherwise the stream is read incrementally and abandoned
+    as soon as the cumulative size crosses the cap.
+    """
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > MAX_BODY_BYTES:
+                raise _too_large()
+        except ValueError as exc:
+            raise ApplicationValidationError(
+                "The request is not valid.", error_code="agent.invalid_request"
+            ) from exc
+    buffer = bytearray()
+    async for chunk in request.stream():
+        buffer.extend(chunk)
+        if len(buffer) > MAX_BODY_BYTES:
+            raise _too_large()
+    return bytes(buffer)
+
+
 async def _body[T: BaseModel](request: Request, model: type[T]) -> T:
-    raw = await request.body()
-    if len(raw) > MAX_BODY_BYTES:
-        raise PayloadTooLargeError("The message is too large.", error_code="agent.too_large")
+    raw = await _bounded_body(request)
     try:
         return model.model_validate_json(raw or b"{}")
     except ValidationError as exc:
