@@ -82,13 +82,19 @@ def _gmail_identity_session(engine, *, email: str = "operator@example.com"):
         return user_id, created
 
 
-def _connect_gmail(engine, user_id: int, *, email: str = "operator@example.com") -> None:
+def _connect_gmail(
+    engine,
+    user_id: int,
+    *,
+    email: str = "operator@example.com",
+    google_subject: str = "google-subject-1",
+) -> None:
     with UnitOfWork(engine) as uow:
         uow.session.add(
             GmailOAuthCredential(
                 app_user_id=user_id,
                 authorized_email=email,
-                google_subject="google-subject-1",
+                google_subject=google_subject,
                 encrypted_refresh_token=Fernet(_ENCRYPTION_KEY.encode("ascii")).encrypt(
                     b"refresh-token"
                 ),

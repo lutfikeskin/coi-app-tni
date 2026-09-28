@@ -76,12 +76,21 @@ def _session(engine, *, role: str, email: str):
         return created
 
 
-def _seed_run(engine, *, correlation_id: str = "corr-process-1") -> int:
+def _seed_run(
+    engine,
+    *,
+    correlation_id: str = "corr-process-1",
+    actor_email: str | None = None,
+) -> int:
     sha = "a" * 64
     with UnitOfWork(engine) as uow:
+        actor_user_id = None
+        if actor_email is not None:
+            actor_user_id = int(uow.session.query(AppUser).filter_by(email=actor_email).one().id)
         run = ExtractionRun(
             correlation_id=correlation_id,
             document_sha256=sha,
+            actor_user_id=actor_user_id,
             requested_policy_type="AL",
             resolved_policy_type="AL",
             document_type="policy",
@@ -1239,7 +1248,7 @@ def test_operator_seeded_run_list_and_detail(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
     session = _session(engine, role="user", email="operator@example.com")
-    run_id = _seed_run(engine)
+    run_id = _seed_run(engine, actor_email="operator@example.com")
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -2772,3 +2781,51 @@ def test_upload_over_outstanding_cap_is_reported_as_a_rejected_file(monkeypatch,
     assert queue_page.status_code == 200
     assert "1 file(s) were rejected" in queue_page.text
     assert len(dispatched) == 1
+
+
+def test_run_history_is_scoped_to_the_operator_unless_telemetry_reader(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-scoped.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    operator = _session(engine, role="user", email="operator@example.com")
+    other = _session(engine, role="user", email="other@example.com")
+    admin = _session(engine, role="admin", email="admin@example.com")
+    own_run = _seed_run(engine, correlation_id="corr-own-1", actor_email="operator@example.com")
+    foreign_run = _seed_run(
+        engine, correlation_id="corr-foreign-1", actor_email="other@example.com"
+    )
+    legacy_run = _seed_run(engine, correlation_id="corr-legacy-1")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", operator.raw_token)
+        operator_list = client.get("/policies/process")
+        operator_own = client.get(f"/policies/process/runs/{own_run}")
+        operator_foreign = client.get(f"/policies/process/runs/{foreign_run}")
+        operator_legacy = client.get(f"/policies/process/runs/{legacy_run}")
+
+        client.cookies.set("coi_session", other.raw_token)
+        other_list = client.get("/policies/process")
+
+        client.cookies.set("coi_session", admin.raw_token)
+        admin_list = client.get("/policies/process")
+        admin_foreign = client.get(f"/policies/process/runs/{foreign_run}")
+        admin_legacy = client.get(f"/policies/process/runs/{legacy_run}")
+
+    assert operator_list.status_code == 200
+    assert f"Run #{own_run}" in operator_list.text
+    assert f"Run #{foreign_run}" not in operator_list.text
+    assert f"Run #{legacy_run}" not in operator_list.text
+    assert "corr-foreign-1" not in operator_list.text
+    assert operator_own.status_code == 200
+    assert operator_foreign.status_code == 404
+    assert operator_legacy.status_code == 404
+
+    assert other_list.status_code == 200
+    assert f"Run #{foreign_run}" in other_list.text
+    assert f"Run #{own_run}" not in other_list.text
+
+    assert admin_list.status_code == 200
+    for run_id in (own_run, foreign_run, legacy_run):
+        assert f"Run #{run_id}" in admin_list.text
+    assert admin_foreign.status_code == 200
+    assert admin_legacy.status_code == 200

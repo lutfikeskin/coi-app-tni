@@ -414,3 +414,43 @@ def test_reconcile_runs_gmail_lookup_outside_an_open_transaction(mock_db_session
 
     assert result.status == "succeeded"
     assert seen == [True]
+
+
+def test_get_for_actor_requires_matching_actor_and_policy(mock_db_session):
+    service = COIDraftOperationService(mock_db_session)
+    owned = _enqueue(service, actor_user_id=7, policy_id=3)
+    anonymous = _enqueue(service, holder_name="Other", actor_user_id=None, policy_id=3)
+
+    assert service.get_for_actor(owned.operation_uuid, actor_user_id=7, policy_id=3) is owned
+    assert service.get_for_actor(owned.operation_uuid, actor_user_id=8, policy_id=3) is None
+    assert service.get_for_actor(owned.operation_uuid, actor_user_id=None, policy_id=3) is None
+    assert service.get_for_actor(owned.operation_uuid, actor_user_id=7, policy_id=4) is None
+    assert (
+        service.get_for_actor(anonymous.operation_uuid, actor_user_id=None, policy_id=3)
+        is anonymous
+    )
+    assert service.get_for_actor(anonymous.operation_uuid, actor_user_id=7, policy_id=3) is None
+
+
+def test_reconcile_rejects_operations_that_are_not_ambiguous_or_failed(
+    mock_db_session, monkeypatch
+):
+    service = COIDraftOperationService(mock_db_session)
+    operation = _enqueue(service)
+    calls = []
+    monkeypatch.setattr(
+        operations_module,
+        "find_gmail_draft_by_message_id",
+        lambda gmail_service, message_id: calls.append(message_id),
+    )
+
+    with pytest.raises(ValueError, match="ambiguous or failed"):
+        service.reconcile(
+            operation.operation_uuid,
+            credentials_info={"token": "token"},
+            account_email="agent@example.com",
+            gmail_service=object(),
+        )
+
+    assert calls == []
+    assert service.get(operation.operation_uuid).status == "queued"

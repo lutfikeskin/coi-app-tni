@@ -17,6 +17,7 @@ from core.application.context import RequestContext
 from core.audit import AuditActor
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.bitrix_scheduler import run_bitrix_sync_once
+from core.spreadsheet_safety import spreadsheet_safe_row
 from integrations.bitrix.preview_support import (
     apply_candidates,
     filter_matches,
@@ -388,7 +389,7 @@ def bitrix_export_preview(
     )
     writer = csv.DictWriter(buffer, fieldnames=fieldnames)
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows(spreadsheet_safe_row(row) for row in rows)
     return Response(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",

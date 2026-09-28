@@ -87,6 +87,7 @@ class ExtractionPipeline:
         user_policy_type: str | None = None,
         user_document_type: str | None = None,
         correlation_id: str | None = None,
+        actor_user_id: int | None = None,
     ) -> tuple[dict | None, dict, str | None]:
         if user_policy_type is not None and user_policy_type not in POLICY_TYPE_ENUM:
             return None, {"source": "error", "cost": 0}, "Invalid policy type"
@@ -118,6 +119,7 @@ class ExtractionPipeline:
                 correlation_id=ctx.correlation_id,
                 document_sha256=ctx.file_hash,
                 requested_policy_type=user_policy_type,
+                actor_user_id=actor_user_id,
             )
             ctx.extraction_run_id = run.id
             self._record_run_step(ctx, "validated", "success")

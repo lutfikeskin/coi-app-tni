@@ -1,7 +1,5 @@
 """Shared extraction entry point for UI and integration callers."""
 
-from typing import Optional
-
 from modules.extraction.entry import process_pdf
 
 
@@ -15,9 +13,10 @@ class ExtractionService:
         api_key,
         status_callback=None,
         force_refresh: bool = False,
-        user_policy_type: Optional[str] = None,
-        user_document_type: Optional[str] = None,
-        correlation_id: Optional[str] = None,
+        user_policy_type: str | None = None,
+        user_document_type: str | None = None,
+        correlation_id: str | None = None,
+        actor_user_id: int | None = None,
     ):
         return process_pdf(
             file_bytes,
@@ -28,4 +27,5 @@ class ExtractionService:
             user_document_type=user_document_type,
             correlation_id=correlation_id,
             session=self.session,
+            actor_user_id=actor_user_id,
         )
