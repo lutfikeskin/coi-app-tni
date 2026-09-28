@@ -165,6 +165,9 @@ def test_import_script_is_idempotent_against_sqlite(tmp_path, capsys):
 
     assert main([]) == EXIT_ENVIRONMENT
     assert main(["--path", str(seed)]) == EXIT_ENVIRONMENT
+    # The seed file is gone from the repository: a missing or omitted path is an error, not zero rows.
+    assert main(["--db-url", db_url]) == EXIT_ENVIRONMENT
+    assert main(["--db-url", db_url, "--path", str(tmp_path / "absent.json")]) == EXIT_ENVIRONMENT
 
     assert main(["--db-url", db_url, "--path", str(seed), "--dry-run"]) == EXIT_COMPLETED
     out = capsys.readouterr().out

@@ -283,3 +283,21 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env["AGENT_DAILY_TOKENS"] = "100000"
     with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS"):
         validate_production_environment(production_env)
+
+
+def test_scheduler_does_not_need_malware_scanner_settings(production_env):
+    production_env.pop("MALWARE_SCANNER_URL", None)
+    production_env.pop("MALWARE_SCAN_ACCEPT_ALLOW_ALL", None)
+    production_env["SERVICE_ROLE"] = "scheduler"
+    validate_production_environment(production_env)
+    production_env["SERVICE_ROLE"] = "worker"
+    with pytest.raises(ValueError, match="MALWARE_SCANNER_URL"):
+        validate_production_environment(production_env)
+
+
+@pytest.mark.parametrize("value", ["inf", "nan", "-1", "0"])
+def test_non_finite_or_non_positive_scanner_timeouts_are_refused(production_env, value):
+    production_env["MALWARE_SCANNER_URL"] = "tcp://clamd.internal:3310"
+    production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = value
+    with pytest.raises(ValueError, match="MALWARE_SCANNER_TIMEOUT_SECONDS"):
+        validate_production_environment(production_env)

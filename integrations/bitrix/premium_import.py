@@ -166,9 +166,13 @@ def _still_matches(policy: Policy, match: BitrixPremiumMatch) -> bool:
 
 
 def _preview_is_current(policy: Policy, match: BitrixPremiumMatch) -> bool:
-    """False when the policy was edited after the preview that produced ``match``."""
+    """False when the policy was edited after the preview that produced ``match``.
+
+    A preview without a recorded version predates the guard and cannot prove
+    freshness, so it must be fetched again.
+    """
     if match.policy_version is None:
-        return True
+        return False
     return int(policy.version or 0) == int(match.policy_version)
 
 

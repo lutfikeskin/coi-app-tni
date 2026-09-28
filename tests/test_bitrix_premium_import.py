@@ -529,7 +529,7 @@ def test_preview_records_policy_version_and_apply_skips_a_stale_preview(mock_db_
     assert policy.bitrix_deal_id is None
 
 
-def test_apply_accepts_matches_without_a_recorded_policy_version(mock_db_session):
+def test_apply_refuses_matches_without_a_recorded_policy_version(mock_db_session):
     policy = Policy(policy_number="LEGACY-PREVIEW-1", insured_name="Insured", carrier_name="C")
     mock_db_session.add(policy)
     mock_db_session.commit()
@@ -550,7 +550,9 @@ def test_apply_accepts_matches_without_a_recorded_policy_version(mock_db_session
 
     result = service.apply_auto_matches(legacy)
 
+    # A preview stored before versions existed cannot prove it is current.
     mock_db_session.refresh(policy)
-    assert result.updated_count == 1
-    assert result.skipped_count == 0
-    assert policy.premium == "$425.00"
+    assert result.updated_count == 0
+    assert result.skipped_count == 1
+    assert any("fetch again" in m for m in result.messages)
+    assert policy.premium != "$425.00"

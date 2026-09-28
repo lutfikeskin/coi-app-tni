@@ -134,6 +134,7 @@ def _run_instrumented_pipeline(
     ticks=SUCCESS_CLOCK_TICKS,
     uploaded_file=None,
     delete_error=None,
+    invoke_error=None,
 ):
     from modules.extraction.document_routing import RoutingDecision
 
@@ -186,6 +187,7 @@ def _run_instrumented_pipeline(
         patch(
             "modules.extraction.pipeline.invoke_extraction",
             return_value=StructuredGenerationResult(text='{"policy": {}}'),
+            side_effect=invoke_error,
         ),
         patch(
             "modules.extraction.pipeline.parse_json_response",
@@ -335,4 +337,16 @@ class TestPipelineDiagnosticStages:
         assert data["classification"] == {"policy_type": "commercial_auto"}
         transport.delete_document.assert_called_once_with(
             OpaqueDocumentReference("document-mock-upload")
+        )
+
+
+def test_soft_time_limit_escapes_the_pipeline(pipeline):
+    """The worker's soft limit must reach the executor, not become an error result."""
+    import pytest
+
+    with pytest.raises(pipeline_module.SoftTimeLimitExceeded):
+        _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock"),
+            invoke_error=pipeline_module.SoftTimeLimitExceeded(),
         )

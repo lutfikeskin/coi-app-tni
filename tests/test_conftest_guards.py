@@ -19,6 +19,7 @@ from tests.conftest import (
         "postgresql+psycopg2://app:secret@localhost:5432/coi_app",
         "postgresql+psycopg2://app:secret@127.0.0.1:5432/coi_app",
         "postgresql+psycopg2://app:secret@[::1]:5432/coi_app",
+        "postgresql+psycopg2:///postgres",
     ],
 )
 def test_disposable_urls_are_accepted(url):

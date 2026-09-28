@@ -120,7 +120,8 @@ def validate_production_environment(
     # Imported here so this module stays importable without the application layer.
     from core.application.malware_scan import validate_malware_scanner_settings
 
-    validate_malware_scanner_settings(source)
+    if configured_role in {"web", "worker"}:
+        validate_malware_scanner_settings(source)
     if configured_role == "web" and not (source.get("WEB_FORWARDED_ALLOW_IPS") or "").strip():
         raise ValueError(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."

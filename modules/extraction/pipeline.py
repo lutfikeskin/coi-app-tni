@@ -1,6 +1,14 @@
 import contextlib
 import time
 
+try:
+    from celery.exceptions import SoftTimeLimitExceeded
+except ImportError:  # pragma: no cover - celery is a runtime dependency of the worker only
+
+    class SoftTimeLimitExceeded(Exception):  # type: ignore[no-redef]
+        """Placeholder so the pipeline imports without Celery."""
+
+
 from core.application.errors import UnsupportedMediaError
 from core.application.extraction_runs import ExtractionRunService
 from core.application.pdf_upload import validate_pdf_page_count
@@ -427,6 +435,11 @@ class ExtractionPipeline:
             final_result["_source_document_sha256"] = ctx.file_hash
             return outcome.data, outcome.usage, outcome.error
 
+        except SoftTimeLimitExceeded:
+            # The worker's soft limit is a terminal signal for the job, not an
+            # extraction outcome: let the executor mark the job timed out.
+            self._fail_run(ctx, "SoftTimeLimitExceeded", None)
+            raise
         except Exception as e:
             outcome = exception_outcome(self.session, ctx, started_at, e)
             self._fail_run(ctx, type(e).__name__, outcome.usage)

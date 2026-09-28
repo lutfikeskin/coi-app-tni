@@ -519,3 +519,53 @@ def test_apply_review_identity_gives_legacy_customer_a_person_party_in_policy_te
     party = mock_db_session.get(Party, legacy.party_id)
     assert party is not None
     assert (party.party_type, party.status, int(party.tenant_id)) == ("person", "active", 1)
+
+
+def test_customer_link_bridge_stays_in_the_policy_tenant(mock_db_session):
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-TENANT-2")
+    policy.policy_master.tenant_id = 2  # the policy lives in tenant 2
+    mock_db_session.flush()
+    customer = Customer(full_name="Nia Okafor")
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    resolution = IdentityService(mock_db_session).sync_after_customer_link(
+        policy, {"policy": {}, "classification": {}}, customer=customer
+    )
+    mock_db_session.commit()
+
+    assert resolution is not None
+    party = mock_db_session.get(Party, resolution.party_id)
+    account = mock_db_session.get(Account, resolution.account_id)
+    role = (
+        mock_db_session.query(AccountPartyRole)
+        .filter_by(account_id=account.id, party_id=party.id)
+        .one()
+    )
+    assert (int(party.tenant_id), int(account.tenant_id), int(role.tenant_id)) == (2, 2, 2)
+
+
+def test_partial_bridge_creates_the_account_in_the_party_tenant(mock_db_session):
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-PARTIAL-2")
+    policy.policy_master.tenant_id = 2  # the policy lives in tenant 2
+    mock_db_session.flush()
+    party = Party(
+        tenant_id=2,
+        party_type="person",
+        legal_name="Rae Lin",
+        display_name="Rae Lin",
+        status="active",
+    )
+    customer = Customer(full_name="Rae Lin", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    resolution = IdentityService(mock_db_session).sync_after_customer_link(
+        policy, {"policy": {}, "classification": {}}, customer=customer
+    )
+    mock_db_session.commit()
+
+    assert resolution is not None and resolution.party_id == party.id
+    account = mock_db_session.get(Account, resolution.account_id)
+    role = mock_db_session.query(AccountPartyRole).filter_by(account_id=account.id).one()
+    assert (int(account.tenant_id), int(role.tenant_id)) == (2, 2)

@@ -47,7 +47,8 @@ def is_disposable_postgres_url(url_text: str, env=None) -> bool:
         DISPOSABLE_DATABASE_SUFFIX
     ):
         return True
-    return host in LOCAL_DATABASE_HOSTS
+    # No host means a local Unix socket (postgresql+psycopg2:///postgres).
+    return host == "" or host in LOCAL_DATABASE_HOSTS
 
 
 def assert_disposable_postgres_url(url_text: str, *, setting: str, env=None) -> None:
