@@ -4,34 +4,89 @@ import zipfile
 import pandas as pd
 
 from core.display_format import format_coverage_limit
+from core.spreadsheet_safety import neutralize_spreadsheet_cell
 
 POLICY_COLUMNS = [
-    "carrier_name", "naic_number", "policy_number", "effective_date", "expiration_date",
-    "account_type", "policy_type", "status", "classification_confidence", "classification_signals",
-    "insured_name", "business_name", "insured_address", "insured_city", "insured_state_code", "insured_zip",
-    "premium", "state", "financial_responsibility_name",
-    "liability_limit", "general_liability_limit", "cargo_limit", "cargo_deductible",
-    "has_full_collision", "has_general_liability", "has_auto_liability",
+    "carrier_name",
+    "naic_number",
+    "policy_number",
+    "effective_date",
+    "expiration_date",
+    "account_type",
+    "policy_type",
+    "status",
+    "classification_confidence",
+    "classification_signals",
+    "insured_name",
+    "business_name",
+    "insured_address",
+    "insured_city",
+    "insured_state_code",
+    "insured_zip",
+    "premium",
+    "state",
+    "financial_responsibility_name",
+    "liability_limit",
+    "general_liability_limit",
+    "cargo_limit",
+    "cargo_deductible",
+    "has_full_collision",
+    "has_general_liability",
+    "has_auto_liability",
 ]
-VEHICLE_COLUMNS = ["year", "make", "model", "vin", "gvw", "type", "chassis", "body", "policy_number"]
+VEHICLE_COLUMNS = [
+    "year",
+    "make",
+    "model",
+    "vin",
+    "gvw",
+    "type",
+    "chassis",
+    "body",
+    "policy_number",
+]
 COVERAGE_COLUMNS = [
-    "policy_number", "type", "coverage_code", "family",
-    "per_person", "per_accident", "per_occurrence",
-    "combined_single_limit", "aggregate", "deductible", "limit_display",
+    "policy_number",
+    "type",
+    "coverage_code",
+    "family",
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "deductible",
+    "limit_display",
 ]
 DRIVER_COLUMNS = ["full_name", "license_number", "is_excluded", "policy_number"]
 
 EXPIRING_POLICY_COLUMNS = [
-    "policy_number", "insured_name", "carrier_name", "effective_date",
-    "expiration_date", "days_remaining",
+    "policy_number",
+    "insured_name",
+    "carrier_name",
+    "effective_date",
+    "expiration_date",
+    "days_remaining",
 ]
 CUSTOMER_DIRECTORY_COLUMNS = [
-    "full_name", "business_entities", "total_policies", "active_policies",
-    "expired_policies", "canceled_policies", "replaced_policies", "created_at",
+    "full_name",
+    "business_entities",
+    "total_policies",
+    "active_policies",
+    "expired_policies",
+    "canceled_policies",
+    "replaced_policies",
+    "created_at",
 ]
 ADDITIONAL_INTEREST_COLUMNS = [
-    "policy_number", "insured_name", "interest_name", "interest_type",
-    "interest_address", "effective_date", "expiration_date", "status",
+    "policy_number",
+    "insured_name",
+    "interest_name",
+    "interest_type",
+    "interest_address",
+    "effective_date",
+    "expiration_date",
+    "status",
 ]
 
 
@@ -72,9 +127,7 @@ def _split_policy_export_frames(policies_data):
 
 
 def _neutralize_spreadsheet_formula(value):
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{value}"
-    return value
+    return neutralize_spreadsheet_cell(value)
 
 
 def _spreadsheet_safe(df: pd.DataFrame) -> pd.DataFrame:
@@ -120,12 +173,14 @@ def create_excel_report(policies_data):
 
 def create_policy_csv_bundle(policies_data) -> bytes:
     df_policy, df_vehicles, df_coverages, df_drivers = _split_policy_export_frames(policies_data)
-    return _zip_csv_files({
-        "summary.csv": _dataframe_to_csv_bytes(df_policy),
-        "vehicles.csv": _dataframe_to_csv_bytes(df_vehicles),
-        "coverages.csv": _dataframe_to_csv_bytes(df_coverages),
-        "drivers.csv": _dataframe_to_csv_bytes(df_drivers),
-    })
+    return _zip_csv_files(
+        {
+            "summary.csv": _dataframe_to_csv_bytes(df_policy),
+            "vehicles.csv": _dataframe_to_csv_bytes(df_vehicles),
+            "coverages.csv": _dataframe_to_csv_bytes(df_coverages),
+            "drivers.csv": _dataframe_to_csv_bytes(df_drivers),
+        }
+    )
 
 
 def create_portfolio_summary_excel(dashboard_data) -> bytes:
@@ -141,11 +196,13 @@ def create_portfolio_summary_excel(dashboard_data) -> bytes:
 
 def create_portfolio_summary_csv(dashboard_data) -> bytes:
     overview, carriers, timeline = _portfolio_summary_frames(dashboard_data)
-    return _zip_csv_files({
-        "overview.csv": _dataframe_to_csv_bytes(overview),
-        "carrier_distribution.csv": _dataframe_to_csv_bytes(carriers),
-        "expiration_timeline.csv": _dataframe_to_csv_bytes(timeline),
-    })
+    return _zip_csv_files(
+        {
+            "overview.csv": _dataframe_to_csv_bytes(overview),
+            "carrier_distribution.csv": _dataframe_to_csv_bytes(carriers),
+            "expiration_timeline.csv": _dataframe_to_csv_bytes(timeline),
+        }
+    )
 
 
 def _portfolio_summary_frames(dashboard_data):
@@ -158,10 +215,16 @@ def _portfolio_summary_frames(dashboard_data):
         ]
     )
     carriers = pd.DataFrame(
-        [{"carrier_name": name, "policy_count": count} for name, count in dashboard_data.carrier_distribution.items()]
+        [
+            {"carrier_name": name, "policy_count": count}
+            for name, count in dashboard_data.carrier_distribution.items()
+        ]
     )
     timeline = pd.DataFrame(
-        [{"month": month, "expiring_count": count} for month, count in dashboard_data.expiration_timeline.items()]
+        [
+            {"month": month, "expiring_count": count}
+            for month, count in dashboard_data.expiration_timeline.items()
+        ]
     )
     return overview, carriers, timeline
 
@@ -196,7 +259,7 @@ def create_additional_interests_excel(rows) -> bytes:
     df = pd.DataFrame(rows).reindex(columns=ADDITIONAL_INTEREST_COLUMNS)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name="Additional Interests", index=False)
+        _spreadsheet_safe(df).to_excel(writer, sheet_name="Additional Interests", index=False)
     return output.getvalue()
 
 

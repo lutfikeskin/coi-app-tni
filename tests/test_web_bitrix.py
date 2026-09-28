@@ -630,3 +630,61 @@ def test_import_bar_counts_protected_premiums_and_ignores_table_filters(monkeypa
     sent = import_mock.apply_auto_matches.call_args.args[0]
     assert {match.bitrix.deal_id for match in sent} == {"101", "104"}
     assert "1 protected premiums kept (1 differ from Bitrix)." in applied.text
+
+
+def test_export_csv_neutralizes_spreadsheet_formulas(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-export-formula.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    matches = [
+        BitrixPremiumMatch(
+            status="auto_match",
+            reason="Exact policy number match.",
+            bitrix=BitrixPremiumRecord(
+                deal_id="101",
+                policy_number="POL-1",
+                premium="$1,000.00",
+                premium_amount="1000.00",
+                premium_currency="USD",
+                has_premium=True,
+                carrier_name='=HYPERLINK("http://evil.example","click")',
+                stage_name="Sold",
+            ),
+            policy_id=1,
+            local_policy_number="POL-1",
+            local_premium="$900.00",
+            premium_changed=True,
+        )
+    ]
+
+    client_mock = MagicMock()
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    import_mock = MagicMock()
+    import_mock.fetch_preview.return_value = matches
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime,
+            "bitrix_premium_import",
+            lambda session, actor=None: import_mock,
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        client.post(
+            "/admin/bitrix-premiums/preview",
+            data={
+                "_csrf": session.csrf_token,
+                "max_records": "200",
+                "stage_mode": "sold",
+                "premium_mode": "with_premium",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        response = client.get("/admin/bitrix-premiums/export.csv")
+
+    assert response.status_code == 200
+    assert "'=HYPERLINK(" in response.text
+    assert ",=HYPERLINK(" not in response.text
+    assert '"=HYPERLINK(' not in response.text
