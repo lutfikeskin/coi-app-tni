@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import ClassVar
 
 import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -104,11 +105,20 @@ def _matches(item, filter_):
 
 
 class _Response:
+    # Mirrors the parts of a streamed requests.Response the client reads.
+    headers: ClassVar[dict] = {}
+
     def __init__(self, payload, status=200):
         self._payload, self.status_code = payload, status
 
     def json(self):
         return self._payload
+
+    def iter_content(self, chunk_size=None):
+        yield json.dumps(self._payload).encode("utf-8")
+
+    def close(self):
+        return None
 
     def raise_for_status(self):
         return None
@@ -119,7 +129,7 @@ class FakeBitrix:
         self.calls: list[tuple[str, dict]] = []
         self.fail = fail
 
-    def post(self, url, json=None, timeout=None):
+    def post(self, url, json=None, timeout=None, **kwargs):
         assert "secret-token" in url
         method = url.rsplit("/", 1)[-1].removesuffix(".json")
         self.calls.append((method, json))
