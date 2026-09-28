@@ -194,6 +194,12 @@ server configuration; do not accept browser-supplied callback or webhook URLs.
 Bound provider timeouts and response sizes, and redact credential-bearing URLs
 and provider response text from logs and persisted errors.
 
+Vehicle model and body-class backfill sends full VINs to the public NHTSA vPIC
+API (`vpic.nhtsa.dot.gov`) over HTTPS whenever `VIN_DECODE_ENABLED` is on (the
+default). No other field travels with the VIN, results are cached in process,
+and decode failures log only the exception class. Set `VIN_DECODE_ENABLED=false`
+to keep VINs inside the deployment.
+
 ## Secrets, exports, and data movement
 
 Keep production secrets in the hosting secret store. Never put them in source

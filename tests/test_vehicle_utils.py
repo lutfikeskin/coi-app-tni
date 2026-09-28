@@ -2,9 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import utils.vehicle_utils as vehicle_utils
+from utils import vehicle_utils
 from utils.vehicle_display import normalize_vehicle_record
-
 
 VALID_VIN = "1HGCM82633A004352"
 
@@ -104,13 +103,11 @@ def test_decode_vin_nhtsa_uses_cache_for_repeated_valid_vin(monkeypatch):
 @pytest.mark.parametrize(
     "response",
     [
-        SimpleNamespace(status_code=500, json=lambda: {}),
+        SimpleNamespace(status_code=500, json=dict),
         SimpleNamespace(status_code=200, json=lambda: {"Results": []}),
     ],
 )
-def test_decode_vin_nhtsa_returns_none_for_empty_or_failed_responses(
-    monkeypatch, response
-):
+def test_decode_vin_nhtsa_returns_none_for_empty_or_failed_responses(monkeypatch, response):
     monkeypatch.setattr(vehicle_utils.requests, "get", lambda url, timeout: response)
 
     assert vehicle_utils.decode_vin_nhtsa(VALID_VIN) is None
@@ -341,3 +338,35 @@ def test_normalize_vehicle_record_persists_backfilled_make_model_and_vin(monkeyp
     assert normalized["vin"] == "WD4PF0CD0KP000000"
     assert normalized["type"] == "Cargo Van"
     assert normalized["vehicle_type"] == "Cargo Van"
+
+
+def test_decode_vin_nhtsa_skips_network_when_disabled(monkeypatch):
+    monkeypatch.setenv("VIN_DECODE_ENABLED", "false")
+    monkeypatch.setattr(
+        vehicle_utils.requests,
+        "get",
+        lambda url, timeout: (_ for _ in ()).throw(AssertionError("NHTSA must not be called")),
+    )
+    assert vehicle_utils.vin_decode_enabled() is False
+    assert vehicle_utils.decode_vin_nhtsa(VALID_VIN) is None
+    assert vehicle_utils.get_vehicle_model_for_display({"model": "", "vin": VALID_VIN}) == ""
+
+
+@pytest.mark.parametrize("raw", ["true", "1", "yes", "", "TRUE"])
+def test_vin_decode_enabled_defaults_to_on(monkeypatch, raw):
+    monkeypatch.setenv("VIN_DECODE_ENABLED", raw)
+    assert vehicle_utils.vin_decode_enabled() is True
+    monkeypatch.delenv("VIN_DECODE_ENABLED")
+    assert vehicle_utils.vin_decode_enabled() is True
+
+
+def test_decode_vin_nhtsa_failure_log_omits_the_vin(monkeypatch, caplog):
+    monkeypatch.setattr(
+        vehicle_utils.requests,
+        "get",
+        lambda url, timeout: (_ for _ in ()).throw(RuntimeError(f"offline {VALID_VIN}")),
+    )
+    with caplog.at_level("DEBUG", logger=vehicle_utils.logger.name):
+        assert vehicle_utils.decode_vin_nhtsa(VALID_VIN) is None
+    assert VALID_VIN not in caplog.text
+    assert "RuntimeError" in caplog.text
