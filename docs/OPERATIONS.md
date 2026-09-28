@@ -156,6 +156,37 @@ adds revisions and change metadata in one transaction, preserves the policy
 projection, and reports aggregate counts. Recovery after a committed backfill
 uses an approved backup restore, not manual deletion of revision rows.
 
+### Certificate holder library import
+
+`data/coi_holders.json` is a legacy seed of certificate-holder contacts. It
+is still tracked in git and copied into the image, and the web application
+merges it with the `coi_holders` table for tenant 1 at runtime. Move the
+records into the database so the file can leave the repository:
+
+1. Preview counts without writing. The command needs an explicit target and
+   never reads an ambient `DATABASE_URL`:
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl --dry-run
+   ```
+
+2. Import. The command is idempotent: holders are matched on the same
+   identity the UI uses (case-insensitive name per tenant), existing rows are
+   skipped, and only counts are printed:
+
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl
+   ```
+
+3. Verify in the UI: open Create COI and confirm the certificate-holder
+   picker shows the `imported + existing` total from the dry-run. A second
+   run must report `imported=0`.
+
+4. In a follow-up change, delete `data/coi_holders.json` from the
+   repository. The merge in `modules/coi/holders.py` tolerates a missing
+   file; set `COI_HOLDERS_PATH` only if a private file library is still
+   wanted.
+
 ## Jobs and workers
 
 Job rows and outbox rows in PostgreSQL are the durable source of truth. Redis
