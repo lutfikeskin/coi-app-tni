@@ -1,6 +1,6 @@
 """record the acting user on extraction runs
 
-Revision ID: v7w8x9y0z1a2
+Revision ID: ab12cd34ef56
 Revises: u6v7w8x9y0z1
 
 Adds a nullable ``actor_user_id`` to ``extraction_runs`` so the Process
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "v7w8x9y0z1a2"
+revision = "ab12cd34ef56"
 down_revision = "u6v7w8x9y0z1"
 branch_labels = None
 depends_on = None

@@ -42,7 +42,7 @@ def _load_migration(name: str):
 
 def test_extraction_run_actor_migration_upgrade_and_downgrade(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'actor-migration.db'}")
-    migration = _load_migration("v7w8x9y0z1a2_add_extraction_run_actor.py")
+    migration = _load_migration("ab12cd34ef56_add_extraction_run_actor.py")
     assert migration.down_revision == "u6v7w8x9y0z1"
 
     with engine.begin() as connection:
