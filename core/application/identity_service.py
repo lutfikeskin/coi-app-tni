@@ -810,6 +810,7 @@ class IdentityService:
     ) -> Party:
         party = self.session.get(Party, customer.party_id) if customer.party_id else None
         if party is not None and party.party_type == "person":
+            self._require_same_tenant(int(party.tenant_id), tenant_id, "party")
             return party
         display_name = (customer.full_name or "").strip()
         if not display_name:

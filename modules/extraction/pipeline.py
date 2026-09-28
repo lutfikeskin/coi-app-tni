@@ -131,6 +131,8 @@ class ExtractionPipeline:
             )
             ctx.extraction_run_id = run.id
             self._record_run_step(ctx, "validated", "success")
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run persistence unavailable: {exc}")
@@ -405,6 +407,8 @@ class ExtractionPipeline:
                     "success",
                     duration_ms=_elapsed_ms(save_started),
                 )
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as e:
                 logger.error(f"Failed to save cache: {e}")
                 self._record_run_step(
@@ -460,6 +464,8 @@ class ExtractionPipeline:
         try:
             self._provider.delete_document(uploaded_file)
             cleanup_status = "success"
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             cleanup_status = "failed"
             self._warn_orphaned_provider_document(ctx, uploaded_file)
@@ -489,6 +495,8 @@ class ExtractionPipeline:
                 status="failed",
                 metadata=metadata,
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             logger.warning(
                 "gemini_file_cleanup_failed correlation_id={} provider_file_name={}",
@@ -586,10 +594,14 @@ class ExtractionPipeline:
     def _retry_count(self, correlation_id: str, before: int = 0) -> int:
         try:
             cumulative = self._safe_nonnegative_int(self._provider.retries_for(correlation_id))
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             cumulative = 0
         try:
             last_call = self._safe_nonnegative_int(self._provider.last_call_retries())
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             last_call = 0
         return max(0, cumulative - before, last_call)
@@ -649,6 +661,8 @@ class ExtractionPipeline:
 
         try:
             targets = tuple(target_fn(final_result, initial_validation))
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             targets = ()
         if not targets:
@@ -715,6 +729,8 @@ class ExtractionPipeline:
                 status = str(getattr(application, "status", "no_correction"))
             else:
                 status = "unusable_output"
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             # A provider failure or unusable response is a completed one-pass
             # attempt.  Keep the assembled payload untouched and still perform
@@ -811,6 +827,8 @@ class ExtractionPipeline:
                 duration_ms=duration_ms,
                 metadata=metadata,
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run step unavailable: {exc}")
@@ -870,6 +888,8 @@ class ExtractionPipeline:
                     "config_fingerprint": extraction_contract_fingerprint(),
                 },
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run finish unavailable: {exc}")
@@ -882,6 +902,8 @@ class ExtractionPipeline:
                 ctx.extraction_run_id, "completed", "failed", metadata={"error_class": error_class}
             )
             self.run_service.fail_pipeline_run(ctx.extraction_run_id, error_class, usage)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")

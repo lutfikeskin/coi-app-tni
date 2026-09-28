@@ -611,3 +611,34 @@ def test_partial_bridge_refuses_an_account_from_another_tenant(mock_db_session):
             policy, {"policy": {}, "classification": {}}, customer=customer
         )
     assert mock_db_session.query(Party).filter_by(tenant_id=2).count() == 0
+
+
+def test_commercial_contact_party_from_another_tenant_is_refused(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-3")
+    policy.policy_master.tenant_id = 2
+    account = mock_db_session.get(Account, policy.account_id)
+    account.tenant_id = 2
+    for role in account.roles:
+        role.tenant_id = 2
+        role.party.tenant_id = 2
+    party = Party(
+        tenant_id=1,
+        party_type="person",
+        legal_name="Uma Ro",
+        display_name="Uma Ro",
+        status="active",
+    )
+    customer = Customer(full_name="Uma Ro", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_commercial_named_insured(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    assert (
+        mock_db_session.query(AccountPartyRole).filter_by(role_code="servicing_contact").count()
+        == 0
+    )

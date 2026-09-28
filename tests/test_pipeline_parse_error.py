@@ -135,6 +135,7 @@ def _run_instrumented_pipeline(
     uploaded_file=None,
     delete_error=None,
     invoke_error=None,
+    cache_save_error=None,
 ):
     from modules.extraction.document_routing import RoutingDecision
 
@@ -165,6 +166,7 @@ def _run_instrumented_pipeline(
 
     cache = MagicMock()
     cache.get.return_value = None
+    cache.save.side_effect = cache_save_error
 
     client = MagicMock()
     with (
@@ -349,4 +351,16 @@ def test_soft_time_limit_escapes_the_pipeline(pipeline):
             pipeline,
             uploaded_file=SimpleNamespace(name="files/mock"),
             invoke_error=pipeline_module.SoftTimeLimitExceeded(),
+        )
+
+
+def test_soft_time_limit_escapes_best_effort_handlers(pipeline):
+    """A soft limit during the cache save must not turn into a successful result."""
+    import pytest
+
+    with pytest.raises(pipeline_module.SoftTimeLimitExceeded):
+        _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock"),
+            cache_save_error=pipeline_module.SoftTimeLimitExceeded(),
         )
