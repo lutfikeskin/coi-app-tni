@@ -647,3 +647,172 @@ def test_google_auth_time_claim_is_parsed_as_naive_utc():
     assert _auth_time("123") is None
     assert _auth_time(True) is None
     assert _auth_time(None) is None
+
+
+def test_logout_tells_the_browser_to_clear_its_cache(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-logout-cache.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    existing = _signed_in_admin(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", existing.raw_token)
+        response = client.post(
+            "/auth/logout",
+            data={"_csrf": existing.csrf_token},
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["Clear-Site-Data"] == '"cache"'
+
+
+def test_google_callback_refuses_to_rebind_an_account_to_a_new_subject(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-google-rebind.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+    engine = init_db(str(db_path))
+    with UnitOfWork(engine) as uow:
+        uow.session.add(
+            AppUser(
+                email="admin@example.com",
+                role="admin",
+                status="approved",
+                google_subject="google-subject-original",
+                google_issuer="https://accounts.google.com",
+            )
+        )
+        uow.commit()
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="admin@example.com",
+            name="Newcomer",
+            subject="google-subject-newcomer",
+            issuer="https://accounts.google.com",
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(_google_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        login = client.get("/auth/login?next=/dashboard", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(
+            f"/auth/callback?code=test-code&state={state}",
+            follow_redirects=False,
+        )
+
+    assert callback.status_code == 403
+    assert "linked to a different Google account" in callback.text
+    assert "set-cookie" not in callback.headers or "coi_session=" not in callback.headers.get(
+        "set-cookie", ""
+    )
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).one()
+        assert user.google_subject == "google-subject-original"
+        assert uow.session.query(WebSession).count() == 0
+        failure = uow.session.query(AuditEvent).filter_by(action="auth.login").one()
+        assert failure.outcome == "failure"
+        assert failure.metadata_json["reason_code"] == "subject_mismatch"
+
+
+def test_anonymous_sign_in_starts_are_rate_limited(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-login-rate.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        google_client_id="google-client-id",
+        google_client_secret="google-client-secret",
+        google_redirect_uri="http://testserver/auth/callback",
+        auth_rate_limit=3,
+    )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        statuses = [client.get("/auth/login", follow_redirects=False).status_code for _ in range(4)]
+        limited = client.get("/auth/login", follow_redirects=False)
+
+    assert statuses == [302, 302, 302, 429]
+    assert limited.status_code == 429
+    assert limited.json()["error_code"] == "rate_limit.exceeded"
+    assert limited.headers["Retry-After"]
+    with UnitOfWork(init_db(str(db_path))) as uow:
+        assert uow.session.query(WebAuthAttempt).count() == 3
+
+
+def test_login_without_auth_time_is_not_recent_when_the_claim_is_required(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-require-auth-time.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        google_client_id="google-client-id",
+        google_client_secret="google-client-secret",
+        google_redirect_uri="http://testserver/auth/callback",
+        require_google_auth_time=True,
+    )
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="admin@example.com",
+            name="Admin User",
+            subject="google-subject-1",
+            issuer="https://accounts.google.com",
+            authenticated_at=None,
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        login = client.get("/auth/login?next=/dashboard", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(
+            f"/auth/callback?code=test-code&state={state}", follow_redirects=False
+        )
+
+    assert callback.status_code == 303
+    with UnitOfWork(init_db(str(db_path))) as uow:
+        session = uow.session.query(WebSession).one()
+        age = datetime.utcnow() - session.recently_authenticated_at
+        assert age > timedelta(minutes=settings.recent_auth_minutes)
+
+
+def test_step_up_without_auth_time_is_refused_when_the_claim_is_required(monkeypatch, tmp_path):
+    db_path = tmp_path / "auth-require-auth-time-reauth.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
+    engine = init_db(str(db_path))
+    existing = _signed_in_admin(engine)
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        google_client_id="google-client-id",
+        google_client_secret="google-client-secret",
+        google_redirect_uri="http://testserver/auth/callback",
+        require_google_auth_time=True,
+    )
+
+    async def fake_exchange(*args, **kwargs):
+        return GoogleIdentity(
+            email="admin@example.com",
+            name="Admin User",
+            subject="google-subject-1",
+            issuer="https://accounts.google.com",
+            authenticated_at=None,
+        )
+
+    monkeypatch.setattr("web.routes.auth.exchange_google_callback", fake_exchange)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", existing.raw_token)
+        login = client.get("/auth/login?next=/admin/settings&reauth=1", follow_redirects=False)
+        state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
+        callback = client.get(
+            f"/auth/callback?code=test-code&state={state}", follow_redirects=False
+        )
+
+    assert callback.status_code == 403
+    assert "Session age claims" in callback.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(WebSession).count() == 1
