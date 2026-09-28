@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Iterable
@@ -39,6 +40,12 @@ RETRY_DELAYS_SECONDS = (2.0, 5.0, 10.0)
 RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
 RETRYABLE_ERROR_CODES = frozenset({"QUERY_LIMIT_EXCEEDED", "INTERNAL_SERVER_ERROR"})
 SOLD_STAGE_NAME_RE = re.compile(r"\b(sold|sold\s+aor)\b", re.IGNORECASE)
+# Bounds on what the configured endpoint may make us read or follow. Bitrix
+# pages are ~50 deals; a real portal is far below either ceiling.
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024
+DEAL_LIST_MAX_PAGES = 2000
+DEAL_LIST_MAX_RECORDS = 50_000
+_RESPONSE_CHUNK_BYTES = 64 * 1024
 
 
 def portal_base_url(webhook_url: str) -> str:
@@ -153,7 +160,7 @@ class BitrixClient:
         url = f"{self.webhook_url}/{method}.json"
         self._throttle()
         try:
-            response = self.http.post(url, json=payload or {}, timeout=self.timeout)
+            response = self.http.post(url, json=payload or {}, timeout=self.timeout, stream=True)
         except (requests.ConnectionError, requests.Timeout) as exc:
             raise _RetryableBitrixError(
                 f"Bitrix {method} request failed: {type(exc).__name__}"
@@ -162,9 +169,11 @@ class BitrixClient:
             raise BitrixApiError(f"Bitrix {method} request failed: {type(exc).__name__}") from None
         status = getattr(response, "status_code", None)
         try:
-            data: Any = response.json()
-        except ValueError:
-            data = None
+            data = self._read_json_body(method, response)
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
         error_code = str(data.get("error") or "") if isinstance(data, dict) else ""
         if status in RETRYABLE_HTTP_STATUSES or error_code in RETRYABLE_ERROR_CODES:
             detail = error_code or f"HTTP {status}"
@@ -180,6 +189,37 @@ class BitrixClient:
             message = data.get("error_description") or data.get("error") or "Unknown Bitrix error"
             raise BitrixApiError(str(message))
         return data
+
+    @staticmethod
+    def _read_json_body(method: str, response: Any) -> Any:
+        """Decode the body after reading at most MAX_RESPONSE_BYTES of it."""
+        headers = getattr(response, "headers", None) or {}
+        declared = str(headers.get("Content-Length") or "").strip()
+        if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+            raise BitrixApiError(f"Bitrix {method} response exceeded {MAX_RESPONSE_BYTES} bytes.")
+        chunks: list[bytes] = []
+        total = 0
+        try:
+            for chunk in response.iter_content(chunk_size=_RESPONSE_CHUNK_BYTES):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise BitrixApiError(
+                        f"Bitrix {method} response exceeded {MAX_RESPONSE_BYTES} bytes."
+                    )
+                chunks.append(chunk)
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            raise _RetryableBitrixError(
+                f"Bitrix {method} request failed: {type(exc).__name__}"
+            ) from None
+        body = b"".join(chunks)
+        if not body:
+            return None
+        try:
+            return json.loads(body)
+        except ValueError:
+            return None
 
     def profile(self) -> dict[str, Any]:
         return self.call("profile").get("result") or {}
@@ -235,11 +275,26 @@ class BitrixClient:
         order: dict[str, str] | None = None,
         page_size: int = 50,
         max_records: int | None = None,
+        max_pages: int = DEAL_LIST_MAX_PAGES,
     ):
         start: int | None = 0
         yielded = 0
+        pages = 0
+        seen_starts: set[int] = set()
+        # Callers asking for "everything" still get a ceiling; the endpoint is
+        # configuration, not a trusted party.
+        record_cap = (
+            DEAL_LIST_MAX_RECORDS
+            if max_records is None
+            else min(int(max_records), DEAL_LIST_MAX_RECORDS)
+        )
         self.last_list_truncated = False
         while start is not None:
+            if pages >= max_pages or start in seen_starts:
+                self.last_list_truncated = True
+                return
+            seen_starts.add(start)
+            pages += 1
             payload = {
                 "entityTypeId": DEAL_ENTITY_TYPE_ID,
                 "select": select,
@@ -254,7 +309,7 @@ class BitrixClient:
             for index, item in enumerate(items):
                 yield item
                 yielded += 1
-                if max_records is not None and yielded >= max_records:
+                if yielded >= record_cap:
                     # Truncated only when deals remain; a cap that lands on the
                     # last deal of the last page still covers the full listing.
                     more_on_page = index + 1 < len(items)
@@ -262,7 +317,17 @@ class BitrixClient:
                     return
             if next_start is None:
                 return
-            start = int(next_start)
+            try:
+                next_value = int(next_start)
+            except (TypeError, ValueError):
+                self.last_list_truncated = True
+                return
+            if not items or next_value <= start:
+                # A cursor that does not advance, or a page with no deals but
+                # a "next" cursor, would loop forever on a hostile endpoint.
+                self.last_list_truncated = True
+                return
+            start = next_value
 
     def fetch_premium_deals(
         self,

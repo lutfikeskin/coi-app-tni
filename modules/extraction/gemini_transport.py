@@ -20,9 +20,14 @@ from google.genai import types
 from sqlalchemy.engine import Engine
 
 from core.application.usage_service import UsageService
-from core.constants import DEFAULT_DAILY_BUDGET
+from core.constants import (
+    DEFAULT_DAILY_BUDGET,
+    GEMINI_MAX_OUTPUT_TOKENS,
+    GEMINI_RESERVED_COST_PER_CALL,
+)
 from core.database import get_session
 from core.logger import logger
+from core.platform.config import gemini_request_timeout_seconds
 from core.telemetry import TelemetryService, log_event, new_correlation_id
 
 from .provider import (
@@ -34,6 +39,10 @@ from .provider import (
 )
 
 SYSTEM_INSTRUCTION = "You are an expert insurance underwriter and data extraction specialist."
+
+
+_DELETE_MAX_RETRIES = 2
+_DELETE_RETRY_BACKOFF_SECONDS = 0.5
 
 
 class GeminiTransportError(Exception):
@@ -56,13 +65,24 @@ class GeminiTransport:
         *,
         api_key: str | None = None,
         session_factory: Callable[[], Any] | None = None,
+        request_timeout_seconds: int | None = None,
     ):
         if usage_service is None:
             raise TypeError("usage_service is required")
         if client is None:
             if api_key is None:
                 raise TypeError("api_key is required when client is not injected")
-            client = genai.Client(api_key=api_key)
+            timeout_seconds = (
+                request_timeout_seconds
+                if request_timeout_seconds is not None
+                else gemini_request_timeout_seconds()
+            )
+            # Every upload/generate/delete call inherits this deadline, so a
+            # stalled provider cannot hold a worker past the task time limit.
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)),
+            )
 
         self._client = client
         self.usage_service = usage_service
@@ -129,11 +149,27 @@ class GeminiTransport:
             return UsageService(session)
         return self.usage_service
 
-    def _is_over_budget(self) -> bool:
+    def _reserve_usage(
+        self, request: StructuredGenerationRequest, correlation_id: str
+    ) -> int | None:
+        """Reserve budget for one call; None means the daily budget is spent."""
         with self._database_session_scope() as session:
-            return bool(
-                self._usage_service_for(session).is_over_budget(daily_limit=DEFAULT_DAILY_BUDGET)
+            reserved = self._usage_service_for(session).reserve_usage(
+                model_name=request.model,
+                request_type=request.request_type,
+                correlation_id=correlation_id,
+                daily_limit=DEFAULT_DAILY_BUDGET,
+                reserved_cost=GEMINI_RESERVED_COST_PER_CALL,
             )
+            return None if reserved is None else int(reserved.id)
+
+    def _settle_usage(self, reservation_id: int, **kwargs) -> None:
+        with self._database_session_scope() as session:
+            self._usage_service_for(session).settle_usage(reservation_id, **kwargs)
+
+    def _release_usage(self, reservation_id: int) -> None:
+        with self._database_session_scope() as session:
+            self._usage_service_for(session).release_usage(reservation_id)
 
     def _record_usage(self, **kwargs) -> None:
         with self._database_session_scope() as session:
@@ -146,7 +182,7 @@ class GeminiTransport:
         except Exception as exc:
             # Retry telemetry is best effort; a temporary accounting-session
             # failure must not disable the provider retry/backoff path.
-            logger.warning(f"Telemetry event write failed: {exc}")
+            logger.warning(f"Telemetry event write failed: {type(exc).__name__}")
 
     @staticmethod
     def _new_reference(prefix: str) -> str:
@@ -167,19 +203,66 @@ class GeminiTransport:
         return reference
 
     def delete_document(self, document: DocumentReference) -> None:
-        """Delete a temporary remote file and discard its adapter reference."""
-        sdk_file = self._documents.pop(document.token, None)
+        """Delete a temporary remote file, then discard its adapter reference.
+
+        The reference is dropped only after the provider confirms deletion so a
+        failed cleanup keeps the file id available for a later sweep. Retryable
+        provider errors get two more attempts with a short backoff.
+        """
+        sdk_file = self._documents.get(document.token)
         if sdk_file is None:
             return
-        self._client.files.delete(name=sdk_file.name)
+        attempt = 0
+        while True:
+            try:
+                self._client.files.delete(name=sdk_file.name)
+                break
+            except Exception as exc:
+                if attempt >= _DELETE_MAX_RETRIES or not self._is_retryable_error(exc):
+                    raise
+                time.sleep(_DELETE_RETRY_BACKOFF_SECONDS * (attempt + 1))
+                attempt += 1
+        self._documents.pop(document.token, None)
+
+    def provider_file_name(self, document: DocumentReference) -> str | None:
+        """Return the provider's file id for a still-held reference, or None.
+
+        This is the SDK resource name (``files/...``), never document content;
+        the pipeline logs it when cleanup fails so the file can be swept.
+        """
+        sdk_file = self._documents.get(document.token)
+        if sdk_file is None:
+            return None
+        name = getattr(sdk_file, "name", None)
+        return str(name)[:120] if name else None
+
+    @staticmethod
+    def _error_summary(exc: Exception) -> str:
+        """Bounded, content-free description of a provider failure.
+
+        Raw SDK error text can echo request details; persist and log only the
+        exception class plus a numeric status/code when the SDK exposes one.
+        """
+        summary = type(exc).__name__
+        code = getattr(exc, "code", None)
+        if code is None:
+            code = getattr(exc, "status_code", None)
+        if isinstance(code, bool):
+            code = None
+        if isinstance(code, int) or (isinstance(code, str) and code.isdigit()):
+            summary = f"{summary} {code}"
+        return summary[:120]
 
     def _is_retryable_error(self, exc: Exception) -> bool:
-        msg = str(exc).lower()
+        # The SDK surfaces the HTTP client's deadline as e.g. httpx.ReadTimeout
+        # whose text may not contain "timeout"; match the class name as well.
+        msg = f"{type(exc).__name__} {exc}".lower()
         markers = [
             "429",
             "rate limit",
             "resource exhausted",
             "timeout",
+            "timed out",
             "temporarily unavailable",
             "internal error",
             "503",
@@ -205,6 +288,7 @@ class GeminiTransport:
             response_mime_type=request.response_mime_type,
             response_schema=self._thaw(request.response_schema),
             thinking_config=types.ThinkingConfig(thinking_level=request.thinking_level),
+            max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
         )
         # The baseline deliberately forces deterministic generation in the
         # adapter, regardless of any caller-facing request construction.
@@ -235,7 +319,11 @@ class GeminiTransport:
     ) -> StructuredGenerationResult:
         """Execute one neutral request while preserving baseline accounting."""
         correlation_id = request.correlation_id or new_correlation_id("llm")
-        if self._is_over_budget():
+        # Check-and-reserve in one transaction so concurrent workers cannot all
+        # pass the budget check; the provider call itself runs with no
+        # accounting transaction open.
+        reservation_id = self._reserve_usage(request, correlation_id)
+        if reservation_id is None:
             message = (
                 f"STOPS: API Daily Quota Exceeded (${DEFAULT_DAILY_BUDGET}). "
                 "Processing halted to prevent billing."
@@ -265,7 +353,12 @@ class GeminiTransport:
             )
             raise GeminiTransportError(message)
 
-        contents, config = self._sdk_request_parts(request)
+        try:
+            contents, config = self._sdk_request_parts(request)
+        except Exception:
+            # Nothing was sent to the provider; give the budget back.
+            self._release_usage(reservation_id)
+            raise
         max_retries = 2
         attempt = 0
         response = None
@@ -288,7 +381,7 @@ class GeminiTransport:
                     "model": request.model,
                     "request_type": request.request_type,
                     "attempt": attempt + 1,
-                    "error": str(e),
+                    "error_class": type(e).__name__,
                 }
                 self._record_telemetry(
                     "llm_retry",
@@ -314,8 +407,9 @@ class GeminiTransport:
         )
 
         if response is None:
-            error_message = str(last_error) if last_error else "LLM call failed"
-            self._record_usage(
+            error_message = self._error_summary(last_error) if last_error else "LLM call failed"
+            self._settle_usage(
+                reservation_id,
                 model_name=request.model,
                 input_tokens=0,
                 output_tokens=0,
@@ -360,7 +454,8 @@ class GeminiTransport:
                     "retries": attempt,
                 },
             )
-            self._record_usage(
+            self._settle_usage(
+                reservation_id,
                 model_name=request.model,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
@@ -371,6 +466,10 @@ class GeminiTransport:
                 correlation_id=correlation_id,
                 latency_ms=elapsed_ms,
             )
+        else:
+            # No usage metadata means no cost can be attributed; the baseline
+            # recorded nothing for such calls, so the reservation is released.
+            self._release_usage(reservation_id)
         self._last_call_retries = attempt
 
         provider_request_id = getattr(response, "response_id", None)

@@ -73,6 +73,12 @@ class PayloadTooLargeError(ApplicationError):
     default_error_code = "payload.too_large"
 
 
+class TooManyRequestsError(ApplicationError):
+    """The caller has too much work outstanding; retry after some of it finishes."""
+
+    default_error_code = "rate_limit.exceeded"
+
+
 class UnsupportedMediaError(ApplicationError):
     default_error_code = "upload.unsupported_media"
 
