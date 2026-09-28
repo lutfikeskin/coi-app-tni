@@ -4,9 +4,16 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 import core.history_model  # noqa: F401
-
 from core.application.identity_service import IdentityService
-from core.database import Account, AccountPartyRole, Customer, CustomerEntity, Party, PartyAlias, Policy
+from core.database import (
+    Account,
+    AccountPartyRole,
+    Customer,
+    CustomerEntity,
+    Party,
+    PartyAlias,
+    Policy,
+)
 from tests.policy_app import PolicyService
 
 
@@ -39,9 +46,11 @@ def test_commercial_save_creates_named_insured_account_without_customer(mock_db_
     assert policy.account_id == account.id
     assert account.account_type == "commercial"
     assert party.party_type == "organization"
-    assert mock_db_session.query(AccountPartyRole).filter_by(
-        account_id=account.id, party_id=party.id, role_code="named_insured"
-    ).one()
+    assert (
+        mock_db_session.query(AccountPartyRole)
+        .filter_by(account_id=account.id, party_id=party.id, role_code="named_insured")
+        .one()
+    )
 
 
 def test_confirmed_customer_is_servicing_contact_on_commercial_account(mock_db_session):
@@ -74,11 +83,15 @@ def test_confirmed_customer_is_servicing_contact_on_commercial_account(mock_db_s
     assert ari.account_id is None
     contact_party = mock_db_session.get(Party, ari.party_id)
     assert contact_party is not None and contact_party.party_type == "person"
-    assert mock_db_session.query(AccountPartyRole).filter_by(
-        account_id=account.id,
-        party_id=contact_party.id,
-        role_code="servicing_contact",
-    ).one()
+    assert (
+        mock_db_session.query(AccountPartyRole)
+        .filter_by(
+            account_id=account.id,
+            party_id=contact_party.id,
+            role_code="servicing_contact",
+        )
+        .one()
+    )
 
 
 def test_commercial_save_rejects_business_as_new_servicing_customer(mock_db_session):
@@ -107,21 +120,24 @@ def test_commercial_save_rejects_business_as_new_servicing_customer(mock_db_sess
 
 def test_apply_review_identity_confirms_without_payload_flags(mock_db_session):
     svc = PolicyService(mock_db_session)
-    assert svc.save_policy_from_extraction(
-        {
-            "classification": {"policy_type": "commercial_auto"},
-            "policy": {
-                "policy_number": "APPLY-ID-1",
-                "carrier_name": "GEICO",
-                "insured_name": "Ayaz LLC",
-                "effective_date": "2026-03-04",
-                "expiration_date": "2027-03-04",
-            },
-            "vehicles": [],
-            "drivers": [],
-            "coverages": [],
-        }
-    )[0] is True
+    assert (
+        svc.save_policy_from_extraction(
+            {
+                "classification": {"policy_type": "commercial_auto"},
+                "policy": {
+                    "policy_number": "APPLY-ID-1",
+                    "carrier_name": "GEICO",
+                    "insured_name": "Ayaz LLC",
+                    "effective_date": "2026-03-04",
+                    "expiration_date": "2027-03-04",
+                },
+                "vehicles": [],
+                "drivers": [],
+                "coverages": [],
+            }
+        )[0]
+        is True
+    )
     policy = mock_db_session.query(Policy).filter_by(policy_number="APPLY-ID-1").one()
     ari = Customer(full_name="Ari Galli")
     mock_db_session.add(ari)
@@ -168,8 +184,12 @@ def test_unmatched_personal_policy_stays_unassigned_without_explicit_create(mock
 
 
 def test_active_account_party_role_is_unique_but_ended_role_is_retained(mock_db_session):
-    party = Party(tenant_id=1, party_type="person", legal_name="Ari Galli", display_name="Ari Galli")
-    account = Account(tenant_id=1, account_type="commercial", display_name="Ayaz LLC", status="active")
+    party = Party(
+        tenant_id=1, party_type="person", legal_name="Ari Galli", display_name="Ari Galli"
+    )
+    account = Account(
+        tenant_id=1, account_type="commercial", display_name="Ayaz LLC", status="active"
+    )
     mock_db_session.add_all([party, account])
     mock_db_session.flush()
     role = AccountPartyRole(
@@ -264,7 +284,10 @@ def test_partial_party_id_reuses_existing_party_no_duplicate(mock_db_session):
     identity = IdentityService(mock_db_session)
     resolution = identity.sync_after_customer_link(
         policy,
-        {"policy": {"insured_name": "Partial Bridge LLC"}, "classification": {"policy_type": "commercial_auto"}},
+        {
+            "policy": {"insured_name": "Partial Bridge LLC"},
+            "classification": {"policy_type": "commercial_auto"},
+        },
         customer=customer,
     )
 
@@ -301,7 +324,9 @@ def test_repair_customer_personal_name_happy_path(mock_db_session):
     assert updated.version == 2
     entities = mock_db_session.query(CustomerEntity).filter_by(customer_id=customer.id).all()
     assert any(e.entity_name == "Jane Operator" and e.entity_type == "personal" for e in entities)
-    event = mock_db_session.query(AuditEvent).filter_by(action="customer.personal_name_repaired").one()
+    event = (
+        mock_db_session.query(AuditEvent).filter_by(action="customer.personal_name_repaired").one()
+    )
     assert event.outcome == "success"
     assert event.category == "database"
     assert event.object_id == str(customer.id)
@@ -382,3 +407,115 @@ def test_add_customer_alternate_entity_happy_and_invalid(mock_db_session):
         assert False, "expected ResourceNotFoundError"
     except ResourceNotFoundError:
         pass
+
+
+def _saved_commercial_policy(session, number: str) -> Policy:
+    assert (
+        PolicyService(session).save_policy_from_extraction(
+            {
+                "classification": {"policy_type": "commercial_auto"},
+                "policy": {
+                    "policy_number": number,
+                    "carrier_name": "GEICO",
+                    "insured_name": "Ayaz LLC",
+                    "effective_date": "2026-03-04",
+                    "expiration_date": "2027-03-04",
+                },
+                "vehicles": [],
+                "drivers": [],
+                "coverages": [],
+            }
+        )[0]
+        is True
+    )
+    return session.query(Policy).filter_by(policy_number=number).one()
+
+
+@pytest.mark.parametrize(
+    ("party_kwargs", "label"),
+    [
+        ({"tenant_id": 2}, "other tenant"),
+        ({"status": "inactive"}, "inactive party"),
+        ({"party_type": "organization"}, "organization party"),
+    ],
+)
+def test_apply_review_identity_rejects_customer_outside_tenant_or_inactive(
+    mock_db_session, party_kwargs, label
+):
+    policy = _saved_commercial_policy(mock_db_session, f"REVIEW-TENANT-{label[:3]}")
+    values = {
+        "tenant_id": 1,
+        "party_type": "person",
+        "legal_name": "Ari Galli",
+        "display_name": "Ari Galli",
+        "status": "active",
+    }
+    values.update(party_kwargs)
+    foreign = Customer(full_name="Ari Galli", party=Party(**values))
+    mock_db_session.add(foreign)
+    mock_db_session.commit()
+
+    ok, error = IdentityService(mock_db_session).apply_review_identity(
+        policy=policy,
+        confirm_customer_id=foreign.id,
+        deny_customer_match=False,
+        create_customer_name="",
+        tenant_id=1,
+    )
+
+    assert ok is False
+    assert error in {
+        "Selected servicing customer was not found.",
+        "Servicing customer must be a person/contact, not a business name.",
+    }
+    assert policy.customer_id is None
+
+
+def test_apply_review_identity_rejects_when_policy_is_outside_the_caller_tenant(mock_db_session):
+    policy = _saved_commercial_policy(mock_db_session, "REVIEW-TENANT-MISMATCH")
+    person = Party(
+        tenant_id=2,
+        party_type="person",
+        legal_name="Ari Galli",
+        display_name="Ari Galli",
+        status="active",
+    )
+    customer = Customer(full_name="Ari Galli", party=person)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    ok, error = IdentityService(mock_db_session).apply_review_identity(
+        policy=policy,
+        confirm_customer_id=customer.id,
+        deny_customer_match=False,
+        create_customer_name="",
+        tenant_id=2,
+    )
+
+    assert ok is False
+    assert error == "Selected servicing customer was not found."
+    assert policy.customer_id is None
+
+
+def test_apply_review_identity_gives_legacy_customer_a_person_party_in_policy_tenant(
+    mock_db_session,
+):
+    policy = _saved_commercial_policy(mock_db_session, "REVIEW-LEGACY-1")
+    legacy = Customer(full_name="Ari Galli")
+    mock_db_session.add(legacy)
+    mock_db_session.commit()
+    assert legacy.party_id is None
+
+    ok, error = IdentityService(mock_db_session).apply_review_identity(
+        policy=policy,
+        confirm_customer_id=legacy.id,
+        deny_customer_match=False,
+        create_customer_name="",
+    )
+    mock_db_session.commit()
+
+    assert (ok, error) == (True, None)
+    assert policy.customer_id == legacy.id
+    party = mock_db_session.get(Party, legacy.party_id)
+    assert party is not None
+    assert (party.party_type, party.status, int(party.tenant_id)) == ("person", "active", 1)
