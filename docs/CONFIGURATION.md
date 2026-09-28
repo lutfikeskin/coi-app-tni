@@ -167,7 +167,7 @@ Size PostgreSQL `max_connections` for
 |---|---|---|
 | `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. The webhook needs the `crm` scope, plus `user_basic` (or `user`) to show sales manager and agent names. Only the web service reads it. |
 | `BITRIX_SYNC_INTERVAL_HOURS` | `6` | A Bitrix sync run still marked running after twice this many hours is treated as stale and closed. Bitrix sync runs only from the manual Sync now action. |
-| `COI_HOLDERS_PATH` | bundled file | Path to a custom certificate-holder library file. |
+| `COI_HOLDERS_PATH` | empty | Optional path to a private certificate-holder library file merged with the `coi_holders` table. Holders normally live in the table only. |
 
 ## In-app assistant
 

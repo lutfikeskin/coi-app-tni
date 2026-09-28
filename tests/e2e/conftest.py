@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -69,7 +68,9 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
     db_path = work / "e2e.db"
     artifact_dir = work / "artifacts"
     holders_path = work / "coi_holders.json"
-    shutil.copyfile(REPO_ROOT / "data" / "coi_holders.json", holders_path)
+    # The certificate-holder library lives in the database; the browser tests
+    # seed their own holders, so the file library starts empty.
+    holders_path.write_text("[]", encoding="utf-8")
     e2e_database_url = (os.environ.get("E2E_DATABASE_URL") or "").strip() or None
     seed = seed_e2e_database(
         db_path=db_path,
