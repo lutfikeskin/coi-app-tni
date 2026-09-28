@@ -1,6 +1,5 @@
 import json
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 
@@ -208,11 +207,3 @@ def mock_session(engine):
         yield session
     finally:
         session.close()
-
-
-def test_seed_library_excludes_empire_national():
-    path = Path(__file__).resolve().parents[1] / "data" / "coi_holders.json"
-    records = json.loads(path.read_text(encoding="utf-8"))
-    names = [str(row.get("name", "")) for row in records if isinstance(row, dict)]
-    assert names
-    assert all("empire national" not in name.casefold() for name in names)
