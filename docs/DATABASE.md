@@ -4,7 +4,7 @@ This document describes the database behavior currently implemented by the FastA
 
 ## Runtime database setup
 
-When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `s4t5u6v7w8x9`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
+When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `v7w8x9y0z1a2`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head

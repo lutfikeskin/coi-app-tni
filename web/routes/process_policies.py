@@ -16,6 +16,7 @@ from core.application.errors import (
     ApplicationError,
     ApplicationValidationError,
     FieldError,
+    ForbiddenError,
     OperationNotRetryableError,
     PayloadTooLargeError,
     ResourceNotFoundError,
@@ -256,17 +257,36 @@ def _review_page(
     )
 
 
-def _load_list(request: Request, *, page: int):
+def _run_history_scope(context: RequestContext) -> int | None:
+    """Telemetry readers see every run; everyone else sees only their own."""
+    if Capability.TELEMETRY_READ in context.capabilities:
+        return None
+    if context.user_id is None:
+        raise ForbiddenError(
+            "You do not have permission to perform this operation.",
+            error_code="auth.missing_capability",
+        )
+    return int(context.user_id)
+
+
+def _load_list(request: Request, context: RequestContext, *, page: int):
+    scope = _run_history_scope(context)
     with request.app.state.runtime.unit_of_work() as uow:
-        return request.app.state.runtime.extraction_runs(uow.session).list_runs(
+        return request.app.state.runtime.extraction_runs(
+            uow.session, actor=context.actor
+        ).list_runs(
             page=page,
             page_size=25,
+            restrict_to_actor_id=scope,
         )
 
 
-def _load_detail(request: Request, run_id: int):
+def _load_detail(request: Request, context: RequestContext, run_id: int):
+    scope = _run_history_scope(context)
     with request.app.state.runtime.unit_of_work() as uow:
-        return request.app.state.runtime.extraction_runs(uow.session).get_run(run_id)
+        return request.app.state.runtime.extraction_runs(uow.session, actor=context.actor).get_run(
+            run_id, restrict_to_actor_id=scope
+        )
 
 
 def _upload_view(request: Request):
@@ -422,7 +442,7 @@ def process_policies_page(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     try:
-        result = _load_list(request, page=page)
+        result = _load_list(request, context, page=page)
     except ValueError as exc:
         raise ApplicationValidationError(
             "The extraction run list options are invalid.",
@@ -1031,7 +1051,7 @@ def process_policies_run_detail(
     page: int = 1,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    detail = _load_detail(request, run_id)
+    detail = _load_detail(request, context, run_id)
     if detail is None:
         raise ResourceNotFoundError("Extraction run not found.")
     back = f"/policies/process?page={max(1, page)}"

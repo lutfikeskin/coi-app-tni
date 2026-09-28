@@ -1,15 +1,23 @@
-from core.application.extraction_runs import ExtractionRunService
-from core.application.extraction_quality import ExtractionQualityService
 import copy
 
 import pytest
 
 import core.history_model  # noqa: F401 - registers PolicyHistory for SQLAlchemy mappers
-
+from core.application.errors import ApplicationValidationError
+from core.application.extraction_quality import ExtractionQualityService
+from core.application.extraction_runs import ExtractionRunService
 from core.application.policy_persistence import PolicyPersistenceService
 from core.application.policy_review import PolicyReviewService
-from core.application.errors import ApplicationValidationError, ConflictError
-from core.database import AppEvent, ApiUsage, AuditEvent, Document, ExtractedField, ExtractionRun, Policy, PolicyRevision
+from core.database import (
+    ApiUsage,
+    AppEvent,
+    AuditEvent,
+    Document,
+    ExtractedField,
+    ExtractionRun,
+    Policy,
+    PolicyRevision,
+)
 from core.history_model import PolicyHistory
 
 
@@ -228,10 +236,26 @@ def _kimpho_shaped_payload(*, premium: str = "$2,800") -> dict:
                 "limit_descriptor": "Included",
                 "limits": {},
             },
-            {"coverage_code": "GL_OCCURRENCE", "family": "general_liability", "limits": {"per_occurrence": 1_000_000}},
-            {"coverage_code": "GL_AGGREGATE", "family": "general_liability", "limits": {"aggregate": 2_000_000}},
-            {"coverage_code": "GL_PRODUCTS_COMP_OPS", "family": "general_liability", "limits": {"aggregate": 2_000_000}},
-            {"coverage_code": "CARGO_REEFER", "family": "cargo", "limits": {"per_occurrence": 50_000}},
+            {
+                "coverage_code": "GL_OCCURRENCE",
+                "family": "general_liability",
+                "limits": {"per_occurrence": 1_000_000},
+            },
+            {
+                "coverage_code": "GL_AGGREGATE",
+                "family": "general_liability",
+                "limits": {"aggregate": 2_000_000},
+            },
+            {
+                "coverage_code": "GL_PRODUCTS_COMP_OPS",
+                "family": "general_liability",
+                "limits": {"aggregate": 2_000_000},
+            },
+            {
+                "coverage_code": "CARGO_REEFER",
+                "family": "cargo",
+                "limits": {"per_occurrence": 50_000},
+            },
         ]
     )
     assert len(coverages) == 28
@@ -266,7 +290,9 @@ def _kimpho_shaped_payload(*, premium: str = "$2,800") -> dict:
 
 
 @pytest.mark.parametrize("invalid_vin", [False, True])
-def test_final_product_validation_accepts_bundled_gl_but_rejects_invalid_vin(mock_db_session, invalid_vin):
+def test_final_product_validation_accepts_bundled_gl_but_rejects_invalid_vin(
+    mock_db_session, invalid_vin
+):
     payload = _kimpho_shaped_payload()
     payload["classification"]["policy_type"] = "commercial_auto"
     if invalid_vin:
@@ -283,7 +309,12 @@ def test_final_product_validation_accepts_bundled_gl_but_rejects_invalid_vin(moc
 
 def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance(mock_db_session):
     initial = _kimpho_shaped_payload()
-    assert PolicyPersistenceService(mock_db_session).save_policy_from_extraction(copy.deepcopy(initial))[0] is True
+    assert (
+        PolicyPersistenceService(mock_db_session).save_policy_from_extraction(
+            copy.deepcopy(initial)
+        )[0]
+        is True
+    )
     policy = mock_db_session.query(Policy).filter_by(policy_number="KIMPHO-NOOP-100").one()
     source_hash = "f" * 64
     document = Document(
@@ -319,12 +350,18 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
     assert run.document_id == document.id
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0
     assert mock_db_session.query(ExtractedField).filter_by(extraction_run_id=run.id).count() == 0
-    assert mock_db_session.query(AuditEvent).filter_by(
-        action="extraction.noop_matched", correlation_id=run.correlation_id
-    ).count() == 1
-    assert mock_db_session.query(AppEvent).filter_by(
-        event_name="extraction_noop_matched", correlation_id=run.correlation_id
-    ).count() == 1
+    assert (
+        mock_db_session.query(AuditEvent)
+        .filter_by(action="extraction.noop_matched", correlation_id=run.correlation_id)
+        .count()
+        == 1
+    )
+    assert (
+        mock_db_session.query(AppEvent)
+        .filter_by(event_name="extraction_noop_matched", correlation_id=run.correlation_id)
+        .count()
+        == 1
+    )
 
     edited = _kimpho_shaped_payload(premium="$2,900")
     edited["_source_document_sha256"] = source_hash
@@ -335,7 +372,12 @@ def test_kimpho_shaped_noop_reextraction_links_run_without_history_or_provenance
     assert updated.updated_existing is True
     # M15: canonical writes do not append legacy PolicyHistory; they create revisions.
     assert mock_db_session.query(PolicyHistory).filter_by(policy_id=policy.id).count() == 0
-    assert mock_db_session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
+    assert (
+        mock_db_session.query(PolicyRevision)
+        .filter_by(policy_term_id=policy.policy_term_id)
+        .count()
+        == 2
+    )
 
 
 def test_apply_run_entity_links_refuses_policy_reassignment_without_commit(mock_db_session):
@@ -355,7 +397,6 @@ def test_apply_run_entity_links_refuses_policy_reassignment_without_commit(mock_
 
 
 def test_provenance_save_links_run_via_guarded_apply(mock_db_session):
-    from core.application.document_provenance import DocumentProvenanceService
 
     runs = ExtractionRunService(mock_db_session)
     run = runs.start_pipeline_run(
@@ -385,12 +426,8 @@ def test_record_pipeline_step_persists_bounded_duration_without_metadata(
         document_sha256="c" * 64,
         requested_policy_type="commercial_auto",
     )
-    runs.record_pipeline_step(
-        run.id, "gemini_context", "created", duration_ms=42.6
-    )
-    runs.record_pipeline_step(
-        run.id, "gemini_file_cleanup", "failed", duration_ms=7
-    )
+    runs.record_pipeline_step(run.id, "gemini_context", "created", duration_ms=42.6)
+    runs.record_pipeline_step(run.id, "gemini_file_cleanup", "failed", duration_ms=7)
     runs.record_pipeline_step(
         run.id,
         "gemini_context",
@@ -400,11 +437,7 @@ def test_record_pipeline_step_persists_bounded_duration_without_metadata(
     )
 
     saved = mock_db_session.get(ExtractionRun, run.id)
-    gemini_entries = [
-        entry
-        for entry in saved.steps_json
-        if entry["name"].startswith("gemini")
-    ]
+    gemini_entries = [entry for entry in saved.steps_json if entry["name"].startswith("gemini")]
     assert len(gemini_entries) == 3
     assert saved.steps_json[0] == {
         "name": "gemini_context",
@@ -460,3 +493,80 @@ def test_record_pipeline_step_keeps_bounded_strategy_metadata(mock_db_session):
         "mapping_pass_call_count": 0,
         "page_count": 3,
     }
+
+
+def _seed_user(session, email: str):
+    from core.database import AppUser
+
+    user = AppUser(email=email, role="user", status="approved")
+    session.add(user)
+    session.commit()
+    return int(user.id)
+
+
+def test_start_pipeline_run_records_actor_from_argument_or_audit_actor(mock_db_session):
+    from core.audit import AuditActor
+
+    alice = _seed_user(mock_db_session, "alice@example.com")
+    bob = _seed_user(mock_db_session, "bob@example.com")
+
+    explicit = ExtractionRunService(mock_db_session).start_pipeline_run(
+        correlation_id="extract_actor_explicit",
+        document_sha256="c" * 64,
+        requested_policy_type=None,
+        actor_user_id=alice,
+    )
+    from_actor = ExtractionRunService(
+        mock_db_session,
+        actor=AuditActor(user_id=bob, email="bob@example.com", role="user"),
+    ).start_pipeline_run(
+        correlation_id="extract_actor_from_service",
+        document_sha256="c" * 64,
+        requested_policy_type=None,
+    )
+    system = ExtractionRunService(mock_db_session).start_pipeline_run(
+        correlation_id="extract_actor_system",
+        document_sha256="c" * 64,
+        requested_policy_type=None,
+    )
+
+    assert explicit.actor_user_id == alice
+    assert from_actor.actor_user_id == bob
+    assert system.actor_user_id is None
+
+
+def test_list_and_get_runs_can_be_restricted_to_one_actor(mock_db_session):
+    alice = _seed_user(mock_db_session, "alice@example.com")
+    bob = _seed_user(mock_db_session, "bob@example.com")
+    runs = ExtractionRunService(mock_db_session)
+    alice_run = runs.start_pipeline_run(
+        correlation_id="extract_scope_alice",
+        document_sha256="d" * 64,
+        requested_policy_type=None,
+        actor_user_id=alice,
+    )
+    bob_run = runs.start_pipeline_run(
+        correlation_id="extract_scope_bob",
+        document_sha256="d" * 64,
+        requested_policy_type=None,
+        actor_user_id=bob,
+    )
+    legacy_run = runs.start_pipeline_run(
+        correlation_id="extract_scope_legacy",
+        document_sha256="d" * 64,
+        requested_policy_type=None,
+    )
+
+    everything = runs.list_runs()
+    assert everything.total_items == 3
+    assert {item.id for item in everything.items} == {alice_run.id, bob_run.id, legacy_run.id}
+
+    only_alice = runs.list_runs(restrict_to_actor_id=alice)
+    assert only_alice.total_items == 1
+    assert [item.id for item in only_alice.items] == [alice_run.id]
+
+    assert runs.get_run(bob_run.id, restrict_to_actor_id=bob) is not None
+    assert runs.get_run(bob_run.id, restrict_to_actor_id=alice) is None
+    # Unattributed (system/legacy) runs are hidden from scoped callers.
+    assert runs.get_run(legacy_run.id, restrict_to_actor_id=alice) is None
+    assert runs.get_run(legacy_run.id) is not None
