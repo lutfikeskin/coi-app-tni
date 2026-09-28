@@ -336,3 +336,100 @@ def test_production_origin_must_use_https():
         assert "HTTPS" in str(exc)
     else:
         raise AssertionError("Production HTTP origin was accepted")
+
+
+def test_request_body_cap_rejects_declared_oversize_before_session_lookup(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-body-declared.db"))
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        max_request_bytes=1024,
+    )
+    app = create_app(settings, rate_limiter=MemoryRateLimiter())
+    seen: list[str] = []
+
+    @app.post("/test/body")
+    async def body(request: Request):
+        seen.append(request.url.path)
+        return {"ok": True}
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/test/body",
+            content=b"x",
+            headers={"Content-Length": str(1024 * 1024), "Content-Type": "text/plain"},
+        )
+
+    assert response.status_code == 413
+    assert response.json()["error_code"] == "payload.too_large"
+    assert response.json()["field_errors"] == []
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert seen == []
+
+
+def test_request_body_cap_cuts_off_chunked_body_without_content_length(monkeypatch, tmp_path):
+    """A streamed body with no Content-Length is refused once its bytes pass the cap."""
+    import asyncio
+
+    from web.middleware.security import BodyLimitMiddleware
+
+    settings = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        max_request_bytes=100,
+    )
+    consumed: list[int] = []
+
+    async def inner(scope, receive, send):
+        total = 0
+        while True:
+            message = await receive()
+            total += len(message.get("body", b""))
+            consumed.append(total)
+            if not message.get("more_body"):
+                break
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    middleware = BodyLimitMiddleware(inner, settings=settings, path_max_bytes={"/big": 10_000})
+    chunks = [b"a" * 60, b"b" * 60, b"c" * 60]
+    sent: list[dict] = []
+
+    async def run(path: str):
+        pending = list(chunks)
+
+        async def receive():
+            body = pending.pop(0)
+            return {"type": "http.request", "body": body, "more_body": bool(pending)}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": "http", "method": "POST", "path": path, "headers": []}
+        await middleware(scope, receive, send)
+
+    asyncio.run(run("/small"))
+    start = sent[0]
+    assert start["type"] == "http.response.start"
+    assert start["status"] == 413
+    # The second chunk crossed the cap; the third was never read.
+    assert consumed == [60]
+    assert not any(message.get("body") == b"ok" for message in sent)
+
+    sent.clear()
+    consumed.clear()
+    asyncio.run(run("/big"))
+    assert sent[0]["status"] == 200
+    assert consumed[-1] == 180
+
+
+def test_request_body_cap_is_read_from_environment():
+    settings = WebSettings.from_env(
+        {"WEB_MAX_REQUEST_BYTES": "2048", "WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080"}
+    )
+    assert settings.max_request_bytes == 2048
+    assert WebSettings.from_env(
+        {"WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080"}
+    ).max_request_bytes == (1024 * 1024)

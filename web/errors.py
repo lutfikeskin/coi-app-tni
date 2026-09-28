@@ -92,13 +92,24 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
-        messages = {404: "The requested resource was not found.", 405: "Method not allowed."}
+        messages = {
+            404: "The requested resource was not found.",
+            405: "Method not allowed.",
+            413: "The request body is too large.",
+        }
+        # The body-limit middleware raises a 413 HTTPException from the ASGI
+        # receive; keep its JSON shape identical to PayloadTooLargeError.
+        error_code = (
+            PayloadTooLargeError.default_error_code
+            if exc.status_code == 413
+            else f"http.{exc.status_code}"
+        )
         return _response(
             request,
             exc.status_code,
             ErrorResponse(
                 message=messages.get(exc.status_code, "The request could not be completed."),
-                error_code=f"http.{exc.status_code}",
+                error_code=error_code,
                 correlation_id=_correlation_id(request),
             ),
         )

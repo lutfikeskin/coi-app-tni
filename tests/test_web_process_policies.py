@@ -2648,3 +2648,88 @@ def test_review_coverage_order_preserves_row_identity_and_errors():
     )
     assert [row.index for row in details.rows] == [row.index for row in presented.rows]
     assert details.rows[-1].errors == {"deductible": "Check amount"}
+
+
+def test_upload_path_allows_multipart_larger_than_default_request_cap(monkeypatch, tmp_path):
+    """The per-path cap is files x per-file bytes, not the 1 MiB general cap."""
+    db_path = tmp_path / "process-body-cap-ok.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    settings = _settings(
+        extraction_jobs_inline_enabled=True,
+        max_request_bytes=256,
+        extraction_upload_max_bytes=64 * 1024,
+    )
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    pdf = _blank_pdf()
+    assert len(pdf) > 256
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        response = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=[
+                ("file", ("first.pdf", pdf, "application/pdf")),
+                ("file", ("second.pdf", pdf, "application/pdf")),
+            ],
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/policies/process?uploaded=")
+
+
+def test_upload_path_rejects_body_above_batch_cap(monkeypatch, tmp_path):
+    from web.middleware.security import upload_request_limits
+
+    db_path = tmp_path / "process-body-cap-413.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    settings = _settings(extraction_jobs_inline_enabled=True, extraction_upload_max_bytes=4096)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    cap = upload_request_limits(settings)["/policies/process/uploads"]
+    assert cap == 10 * 4096 + 1024 * 1024
+    pdf = _blank_pdf()
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        # Declared oversize: refused before any byte of the body is read.
+        declared = client.post(
+            "/policies/process/uploads",
+            content=b"--x--",
+            headers={
+                "X-CSRF-Token": session.csrf_token,
+                "Content-Type": "multipart/form-data; boundary=x",
+                "Content-Length": str(cap + 1),
+            },
+            follow_redirects=False,
+        )
+        # Streamed oversize through the route's own multipart parser.
+        oversized = [
+            ("file", (f"doc-{i}.pdf", pdf + b"\0" * 300_000, "application/pdf")) for i in range(4)
+        ]
+        streamed = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=oversized,
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        # Same body through the CSRF fallback parse (no header, token in the form).
+        fallback = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=oversized,
+            follow_redirects=False,
+        )
+
+    assert declared.status_code == 413
+    assert declared.json()["error_code"] == "payload.too_large"
+    assert streamed.status_code == 413
+    assert streamed.json()["error_code"] == "payload.too_large"
+    assert fallback.status_code == 413
+    assert fallback.json()["error_code"] == "payload.too_large"
