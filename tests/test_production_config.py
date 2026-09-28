@@ -11,11 +11,13 @@ def production_env():
     return {
         "APP_ENV": "production",
         "SERVICE_ROLE": "web",
-        "DATABASE_URL": "postgresql+psycopg2://app:secret@database/app",
-        "REDIS_URL": "redis://redis:6379/0",
+        "DATABASE_URL": "postgresql+psycopg2://app:secret@database/app?sslmode=require",
+        "REDIS_URL": "rediss://redis:6379/0",
         "WEB_S3_BUCKET": "private-artifacts",
         "WEB_S3_ENDPOINT_URL": "https://storage.example.test",
         "WEB_FORWARDED_ALLOW_IPS": "127.0.0.1",
+        "TELEMETRY_HASH_SALT": "unit-test-salt-0123456789abcdef0123456789",
+        "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
     }
 
 
@@ -34,9 +36,18 @@ def test_valid_production_roles(production_env, role):
         ("DATABASE_URL", ""),
         ("DATABASE_URL", "sqlite:///local.db"),
         ("DATABASE_URL", "postgresql-pretend://user:secret@db/app"),
+        ("DATABASE_URL", "postgresql+psycopg2://user:secret@db.example.test/app"),
+        ("DATABASE_URL", "postgresql+psycopg2://user:secret@db.example.test/app?sslmode=prefer"),
+        ("DATABASE_URL", "postgresql+psycopg2://user:secret@db.example.test/app?sslmode=disable"),
         ("REDIS_URL", ""),
         ("REDIS_URL", "https://user:secret@redis"),
         ("REDIS_URL", "redis://user:secret@redis:bad"),
+        ("REDIS_URL", "redis://user:secret@redis.example.test:6379/0"),
+        ("TELEMETRY_HASH_SALT", ""),
+        ("TELEMETRY_HASH_SALT", "secret-but-short"),
+        ("MALWARE_SCANNER_URL", ""),
+        ("MALWARE_SCANNER_URL", "http://user:secret@clamd.internal:3310"),
+        ("MALWARE_SCANNER_URL", "tcp://clamd.internal:notaport"),
         ("WEB_S3_BUCKET", ""),
         ("WEB_S3_ENDPOINT_URL", "http://storage.example.test"),
         ("WEB_S3_ENDPOINT_URL", "https://user:secret@storage.example.test"),
@@ -67,6 +78,90 @@ def test_s3_default_credential_chain_is_allowed_but_partial_pair_is_not(producti
 @pytest.mark.parametrize("environment", ["development", "test"])
 def test_local_environments_do_not_require_services(environment):
     validate_production_environment({"APP_ENV": environment})
+
+
+@pytest.mark.parametrize(
+    "database_url,redis_url",
+    [
+        (
+            "postgresql+psycopg2://app:secret@postgres.railway.internal:5432/railway",
+            "redis://default:secret@redis.railway.internal:6379/0",
+        ),
+        (
+            "postgresql+psycopg2://app:secret@db.internal/app",
+            "redis://redis.internal:6379/0",
+        ),
+    ],
+)
+def test_private_network_hosts_may_use_plaintext_transports(
+    production_env, database_url, redis_url
+):
+    production_env["DATABASE_URL"] = database_url
+    production_env["REDIS_URL"] = redis_url
+    validate_production_environment(production_env)
+
+
+def test_plaintext_override_is_explicit_and_exact(production_env):
+    production_env["DATABASE_URL"] = "postgresql+psycopg2://app:secret@db.example.test/app"
+    production_env["REDIS_URL"] = "redis://redis.example.test:6379/0"
+    with pytest.raises(ValueError, match="ALLOW_PLAINTEXT_PRIVATE_NETWORK"):
+        validate_production_environment(production_env)
+    production_env["ALLOW_PLAINTEXT_PRIVATE_NETWORK"] = "true"
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        validate_production_environment(production_env)
+    production_env["ALLOW_PLAINTEXT_PRIVATE_NETWORK"] = "1"
+    validate_production_environment(production_env)
+
+
+@pytest.mark.parametrize("mode", ["require", "verify-ca", "verify-full"])
+def test_every_tls_sslmode_is_accepted(production_env, mode):
+    production_env["DATABASE_URL"] = (
+        f"postgresql+psycopg2://app:secret@db.example.test/app?sslmode={mode}"
+    )
+    validate_production_environment(production_env)
+
+
+def test_telemetry_salt_error_does_not_echo_the_value(production_env):
+    production_env["TELEMETRY_HASH_SALT"] = "secret-but-short"
+    with pytest.raises(ValueError, match="TELEMETRY_HASH_SALT") as caught:
+        validate_production_environment(production_env)
+    assert "secret" not in str(caught.value)
+    assert "32" in str(caught.value)
+
+
+def test_production_requires_a_scanner_or_an_explicit_allow_all_acceptance(production_env):
+    production_env.pop("MALWARE_SCANNER_URL")
+    with pytest.raises(ValueError) as caught:
+        validate_production_environment(production_env)
+    message = str(caught.value)
+    assert "MALWARE_SCANNER_URL" in message
+    assert "MALWARE_SCAN_ACCEPT_ALLOW_ALL" in message
+    production_env["MALWARE_SCAN_ACCEPT_ALLOW_ALL"] = "yes"
+    with pytest.raises(ValueError, match="MALWARE_SCAN_ACCEPT_ALLOW_ALL"):
+        validate_production_environment(production_env)
+    production_env["MALWARE_SCAN_ACCEPT_ALLOW_ALL"] = "1"
+    validate_production_environment(production_env)
+
+
+@pytest.mark.parametrize("timeout", ["0", "-5", "soon"])
+def test_scanner_timeout_is_validated_at_startup(production_env, timeout):
+    production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = timeout
+    with pytest.raises(ValueError, match="MALWARE_SCANNER_TIMEOUT_SECONDS"):
+        validate_production_environment(production_env)
+    production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = "15"
+    validate_production_environment(production_env)
+
+
+def test_celery_redis_tls_options_follow_the_scheme():
+    import ssl
+
+    from worker.celery_app import _redis_ssl_options
+
+    assert _redis_ssl_options("redis://redis.railway.internal:6379/0") == {}
+    assert _redis_ssl_options("rediss://default:secret@redis.example.test:6380/0") == {
+        "broker_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED},
+        "redis_backend_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED},
+    }
 
 
 def test_production_database_resolution_cannot_create_sqlite(monkeypatch):

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from core.app_auth import AuthConfig
+from core.app_auth import AuthConfig, IdentityRebindError
 from core.audit import AuditActor
 from core.database import AppUser
 from core.logger import logger
@@ -145,6 +145,21 @@ async def google_callback(
             code_verifier=attempt.code_verifier,
             nonce=attempt.nonce,
         )
+        if _missing_required_google_auth_time(request, identity):
+            response = templates.TemplateResponse(
+                request=request,
+                name="auth/error.html",
+                context={
+                    "message": (
+                        "Google did not report when you signed in, so this action cannot "
+                        "confirm a recent sign-in. Ask an administrator to enable Session "
+                        "age claims for the Google OAuth app."
+                    )
+                },
+                status_code=403,
+            )
+            response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
+            return response
         if _reused_stale_google_sign_in(request, identity):
             response = templates.TemplateResponse(
                 request=request,
@@ -209,8 +224,29 @@ async def google_callback(
                     uow.session,
                     absolute_hours=settings.session_absolute_hours,
                     idle_minutes=settings.session_idle_minutes,
-                ).create(user_id, authenticated_at=identity.authenticated_at)
+                ).create(user_id, authenticated_at=_session_authenticated_at(settings, identity))
             uow.commit()
+    except IdentityRebindError:
+        with runtime.unit_of_work() as uow:
+            runtime.auth_workflow(uow.session).record_auth_event(
+                "auth.login",
+                "failure",
+                metadata={"provider": "google", "reason_code": "subject_mismatch"},
+            )
+            uow.commit()
+        response = templates.TemplateResponse(
+            request=request,
+            name="auth/error.html",
+            context={
+                "message": (
+                    "This email address is already linked to a different Google account. "
+                    "Ask an administrator to review the account before signing in."
+                )
+            },
+            status_code=403,
+        )
+        response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
+        return response
     except Exception:
         response = templates.TemplateResponse(
             request=request,
@@ -238,6 +274,28 @@ async def google_callback(
         )
     response.delete_cookie(_AUTH_ATTEMPT_COOKIE, path="/auth/callback")
     return response
+
+
+def _missing_required_google_auth_time(request: Request, identity) -> bool:
+    """True when a step-up re-sign-in must prove freshness but Google gave no auth_time."""
+    settings = request.app.state.web_settings
+    return (
+        settings.require_google_auth_time
+        and identity.authenticated_at is None
+        and request.state.context.user_id is not None
+    )
+
+
+def _session_authenticated_at(settings, identity) -> datetime | None:
+    """The sign-in time a new session should record as its recent-auth mark.
+
+    Without ``auth_time`` the session creation time would count as a fresh
+    sign-in. When the deployment requires the claim, backdate the mark past
+    the recent-auth window so step-up actions ask for a real re-sign-in.
+    """
+    if identity.authenticated_at is not None or not settings.require_google_auth_time:
+        return identity.authenticated_at
+    return datetime.utcnow() - timedelta(minutes=settings.recent_auth_minutes + 1)
 
 
 def _reused_stale_google_sign_in(request: Request, identity) -> bool:
@@ -394,4 +452,6 @@ def logout(request: Request):
             uow.commit()
     response = RedirectResponse("/", status_code=303)
     clear_session_cookie(response, settings)
+    # Evict pages rendered for this session from the browser's HTTP cache.
+    response.headers["Clear-Site-Data"] = '"cache"'
     return response

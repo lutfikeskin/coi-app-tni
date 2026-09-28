@@ -1,10 +1,12 @@
-from io import BytesIO
 import zipfile
+from io import BytesIO
 
 from openpyxl import load_workbook
 
 from core.application.portfolio import PortfolioDashboardData
+from core.spreadsheet_safety import neutralize_spreadsheet_cell, spreadsheet_safe_row
 from utils.exporter import (
+    create_additional_interests_excel,
     create_customer_directory_csv,
     create_excel_report,
     create_policy_csv_bundle,
@@ -98,3 +100,40 @@ def test_customer_directory_csv_exports_rows():
     ).decode("utf-8")
     assert "Ada" in csv_text
     assert "full_name" in csv_text
+
+
+def test_neutralize_spreadsheet_cell_prefixes_formula_leaders():
+    assert neutralize_spreadsheet_cell("=HYPERLINK(1)") == "'=HYPERLINK(1)"
+    assert neutralize_spreadsheet_cell("  +1+1") == "'  +1+1"
+    assert neutralize_spreadsheet_cell("-cmd") == "'-cmd"
+    assert neutralize_spreadsheet_cell("@SUM(1)") == "'@SUM(1)"
+    assert neutralize_spreadsheet_cell("\t=1") == "'\t=1"
+    assert neutralize_spreadsheet_cell("\n=1") == "'\n=1"
+    assert neutralize_spreadsheet_cell("\r=1") == "'\r=1"
+    assert neutralize_spreadsheet_cell("Plain") == "Plain"
+    assert neutralize_spreadsheet_cell("") == ""
+    assert neutralize_spreadsheet_cell(12) == 12
+    assert neutralize_spreadsheet_cell(None) is None
+    assert spreadsheet_safe_row({"a": "=1", "b": 2}) == {"a": "'=1", "b": 2}
+
+
+def test_additional_interests_excel_neutralizes_formulas():
+    payload = create_additional_interests_excel(
+        [
+            {
+                "policy_number": "P-1",
+                "insured_name": "Insured",
+                "interest_name": '=HYPERLINK("http://evil.example","click")',
+                "interest_type": "Certificate Holder",
+                "interest_address": "1 Main St",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+                "status": "Active",
+            }
+        ]
+    )
+    workbook = load_workbook(BytesIO(payload), read_only=True)
+    sheet = workbook["Additional Interests"]
+    headers = [cell.value for cell in sheet[1]]
+    row = dict(zip(headers, [cell.value for cell in sheet[2]]))
+    assert row["interest_name"].startswith("'=")

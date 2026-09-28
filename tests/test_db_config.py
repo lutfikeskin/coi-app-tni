@@ -1,7 +1,41 @@
 from pathlib import Path
 
-from core.database import init_db
+import pytest
+
+from core.database import init_db, init_sqlite_db
 from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
+
+
+def test_init_sqlite_db_ignores_ambient_database_url_and_sqlite_db_path(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql+psycopg2://nobody:secret@127.0.0.1:1/unreachable"
+    )
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "other.db"))
+    database_path = tmp_path / "explicit.db"
+
+    engine = init_sqlite_db(database_path)
+    try:
+        assert engine.dialect.name == "sqlite"
+        assert Path(engine.url.database).resolve() == database_path.resolve()
+        assert database_path.exists()
+        assert not (tmp_path / "other.db").exists()
+    finally:
+        engine.dispose()
+
+    url_engine = init_sqlite_db(f"sqlite:///{tmp_path / 'from-url.db'}")
+    try:
+        assert Path(url_engine.url.database).resolve() == (tmp_path / "from-url.db").resolve()
+    finally:
+        url_engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "target", ["", "postgresql+psycopg2://nobody:secret@127.0.0.1:1/unreachable", "mysql://x/y"]
+)
+def test_init_sqlite_db_rejects_non_sqlite_targets(target):
+    with pytest.raises(ValueError, match="SQLite") as caught:
+        init_sqlite_db(target)
+    assert "secret" not in str(caught.value)
 
 
 def test_resolve_database_url_defaults_to_sqlite(monkeypatch):

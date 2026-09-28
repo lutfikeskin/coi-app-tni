@@ -895,6 +895,8 @@ class ExtractionRun(Base):
     __table_args__ = (
         Index("ix_extraction_runs_document_status", "document_sha256", "status"),
         Index("ix_extraction_runs_completed_status", "completed_at", "status"),
+        # Operator-scoped run history (Process Policies) reads by actor, newest first.
+        Index("ix_extraction_runs_actor_started", "actor_user_id", "started_at"),
         # Tenant-safe composite FK target for policy-revision provenance.
         Index("uq_extraction_runs_tenant_id", "tenant_id", "id", unique=True),
     )
@@ -928,6 +930,12 @@ class ExtractionRun(Base):
     quality_flags_json = Column(JSON, nullable=True)
     document_id = Column(Integer, ForeignKey("documents.id"), nullable=True, index=True)
     policy_id = Column(Integer, ForeignKey("policies.id"), nullable=True, index=True)
+    # Who started the run; NULL for system/legacy runs, which only telemetry readers see.
+    actor_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="SET NULL", name="fk_extraction_runs_actor_user_id"),
+        nullable=True,
+    )
 
     document = relationship(
         "Document", back_populates="extraction_runs", foreign_keys=[document_id]
@@ -1598,6 +1606,18 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                 "ON extraction_runs (tenant_id, id)"
             )
         )
+        # Operator attribution for run history. The FK itself arrives only via
+        # `alembic upgrade head`; legacy SQLite files get the nullable column and
+        # its index additively so scoped listing works.
+        run_cols = {c["name"] for c in insp.get_columns("extraction_runs")}
+        if "actor_user_id" not in run_cols:
+            connection.execute(text("ALTER TABLE extraction_runs ADD COLUMN actor_user_id INTEGER"))
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_extraction_runs_actor_started "
+                "ON extraction_runs (actor_user_id, started_at)"
+            )
+        )
 
 
 def init_db(db_name="insurance_data.db"):
@@ -1614,17 +1634,26 @@ def init_db(db_name="insurance_data.db"):
 
         verify_postgres_schema(engine)
         return engine
-    return init_sqlite_db(url)
+    return _init_sqlite_engine(_sqlite_db_name_from_url(url))
 
 
-def init_sqlite_db(db_name: str):
-    """Create a SQLite engine and schema for exactly this file, ignoring DATABASE_URL.
+def init_sqlite_db(db_path):
+    """Initialize an explicit SQLite file; never consults DATABASE_URL or SQLITE_DB_PATH.
 
-    For synthetic test and evaluation databases that must never be redirected
-    to a configured server database. ``db_name`` is a file path or a
-    ``sqlite:`` URL.
+    For SQLite-only maintenance commands whose target must be exactly the file
+    the operator named, even when the shell also carries a PostgreSQL
+    DATABASE_URL. Accepts a filesystem path or a ``sqlite:`` URL.
     """
-    sqlite_db_name = _sqlite_db_name_from_url(db_name) if db_name.startswith("sqlite:") else db_name
+    text = str(db_path).strip()
+    if not text:
+        raise ValueError("init_sqlite_db requires a SQLite file path.")
+    if "://" in text and not text.startswith("sqlite:"):
+        raise ValueError("init_sqlite_db accepts SQLite file paths or sqlite:// URLs only.")
+    sqlite_db_name = _sqlite_db_name_from_url(text) if text.startswith("sqlite:") else text
+    return _init_sqlite_engine(sqlite_db_name)
+
+
+def _init_sqlite_engine(sqlite_db_name: str):
     engine = _create_sqlite_engine(sqlite_db_name)
     with engine.connect() as connection:
         if engine.dialect.name == "sqlite":

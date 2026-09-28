@@ -8,9 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import inspect
 
-from core.database import init_db
+from core.database import init_sqlite_db
 from core.postgres_schema import repository_heads
 
 # Milestone 4 revision-provenance structures that compatibility
@@ -58,15 +58,9 @@ def revision_provenance_complete(inspector) -> bool:
     """
     if not inspector.has_table("policy_revisions"):
         return False
-    foreign_keys = {
-        fk.get("name") for fk in inspector.get_foreign_keys("policy_revisions")
-    }
-    checks = {
-        c["name"] for c in inspector.get_check_constraints("policy_revisions")
-    }
-    return set(REVISION_SOURCE_FOREIGN_KEYS) <= foreign_keys and (
-        REVISION_SOURCE_CHECK in checks
-    )
+    foreign_keys = {fk.get("name") for fk in inspector.get_foreign_keys("policy_revisions")}
+    checks = {c["name"] for c in inspector.get_check_constraints("policy_revisions")}
+    return set(REVISION_SOURCE_FOREIGN_KEYS) <= foreign_keys and (REVISION_SOURCE_CHECK in checks)
 
 
 def schema_matches_head(engine) -> bool:
@@ -83,7 +77,7 @@ def stamp_head_if_current(db_path: str | Path, *, dry_run: bool = False) -> bool
     if "://" in str(db_path):
         raise ValueError("This compatibility stamp command accepts SQLite files only.")
     db_path = Path(db_path)
-    engine = init_db(str(db_path))
+    engine = init_sqlite_db(db_path)
     try:
         if not schema_matches_head(engine):
             return False

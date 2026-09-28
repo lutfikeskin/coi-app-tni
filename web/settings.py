@@ -34,6 +34,8 @@ class WebSettings:
     recent_auth_minutes: int = 15
     redis_url: str = ""
     mutation_rate_limit: int = 60
+    auth_rate_limit: int = 20
+    require_google_auth_time: bool = False
     report_sync_row_limit: int = 500
     report_sync_byte_limit: int = 5_000_000
     report_jobs_inline_enabled: bool = False
@@ -149,6 +151,13 @@ class WebSettings:
             redis_url=(source.get("REDIS_URL") or "").strip(),
             mutation_rate_limit=_bounded_duration(
                 source.get("WEB_MUTATION_RATE_LIMIT"), 60, maximum=10_000
+            ),
+            auth_rate_limit=_bounded_duration(
+                source.get("WEB_AUTH_RATE_LIMIT"), 20, maximum=10_000
+            ),
+            require_google_auth_time=(
+                (source.get("WEB_REQUIRE_GOOGLE_AUTH_TIME") or "").strip().lower()
+                in {"1", "true", "yes", "on"}
             ),
             report_sync_row_limit=_bounded_setting(
                 source.get("WEB_REPORT_SYNC_ROW_LIMIT"),

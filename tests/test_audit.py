@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 from datetime import date, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -169,3 +171,25 @@ def test_policy_service_events_include_actor_and_changed_field_names(mock_db_ses
     assert event.object_id == str(policy.id)
     assert event.metadata_json["changed_fields"] == ["carrier_name"]
     assert "New Carrier" not in str(event.metadata_json)
+
+
+def test_audit_export_neutralizes_spreadsheet_formulas(mock_db_session):
+    service = AuditService(mock_db_session)
+    actor = AuditActor(None, "owner@example.com", "admin")
+    service.record(
+        "coi.generated_single",
+        category="coi",
+        outcome="success",
+        actor=actor,
+        object_type="policy",
+        object_id="=HYPERLINK(1)",
+        metadata={"holder": "+cmd|' /C calc'!A0"},
+    )
+
+    exported = service.export_sanitized(category="coi").decode("utf-8")
+    rows = list(csv.DictReader(io.StringIO(exported)))
+    assert len(rows) == 1
+    assert rows[0]["object_id"] == "'=HYPERLINK(1)"
+    assert rows[0]["metadata"].startswith("{")
+    for value in rows[0].values():
+        assert not value.startswith(("=", "+", "-", "@"))

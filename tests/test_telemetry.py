@@ -1,11 +1,37 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 from datetime import datetime, timedelta
 
 from core.application.telemetry_queries import build_window, coi_stats, extraction_stats
 from core.application.usage_service import UsageService
 from core.database import ApiUsage, AppEvent, get_session, init_db
 from core.telemetry import TelemetryService, persist_event, private_hash, redact_payload
+
+
+def test_private_hash_is_keyed_by_the_salt_and_wider_than_32_bits(monkeypatch):
+    monkeypatch.setenv("TELEMETRY_HASH_SALT", "salt-one")
+    first = private_hash("POL-12345")
+    assert len(first) == 16
+    assert first == hmac.new(b"salt-one", b"POL-12345", hashlib.sha256).hexdigest()[:16]
+    assert first != hashlib.sha256(b"salt-one:POL-12345").hexdigest()[:16]
+    assert (
+        private_hash("POL-12345", length=32)
+        == hmac.new(b"salt-one", b"POL-12345", hashlib.sha256).hexdigest()[:32]
+    )
+
+    monkeypatch.setenv("TELEMETRY_HASH_SALT", "salt-two")
+    assert private_hash("POL-12345") != first
+    assert private_hash(12345) == private_hash("12345")
+
+    redacted = redact_payload(
+        {"policy_number": "POL-12345", "vin": "1HGCM82633A004352", "address": "1 Main St"}
+    )
+    assert redacted["policy_number"] == f"policy#{private_hash('POL-12345')}"
+    assert redacted["vin"] == f"vin#{private_hash('1HGCM82633A004352')}"
+    assert redacted["address"] == f"addr#{private_hash('1 Main St')}"
+    assert all(len(value.split("#", 1)[1]) == 16 for value in redacted.values())
 
 
 def test_redact_payload_masks_sensitive_fields(monkeypatch):
@@ -25,7 +51,7 @@ def test_redact_payload_masks_sensitive_fields(monkeypatch):
     assert redacted["vin"].startswith("vin#")
     assert redacted["insured_name"].startswith("name#")
     assert redacted["nested"]["email"] == "[REDACTED]"
-    assert redacted["policy_number"] == f"policy#{private_hash('POL-12345', length=8)}"
+    assert redacted["policy_number"] == f"policy#{private_hash('POL-12345')}"
 
 
 def test_redact_payload_preserves_operational_hashes():

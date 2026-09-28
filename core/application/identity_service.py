@@ -109,6 +109,7 @@ class IdentityService:
         deny_customer_match: bool,
         create_customer_name: str,
         extraction_result: dict | None = None,
+        tenant_id: int | None = None,
     ) -> tuple[bool, str | None]:
         """Apply one explicit review identity choice. Names never prove identity."""
         create_name = (create_customer_name or "").strip()
@@ -159,6 +160,17 @@ class IdentityService:
             or (customer_party is not None and customer_party.party_type != "person")
         ):
             return False, "Servicing customer must be a person/contact, not a business name."
+        try:
+            resolved_tenant_id = self._review_tenant_id(policy, tenant_id)
+        except ValueError:
+            return False, "Selected servicing customer was not found."
+        if customer_party is None:
+            # Customers created from review get their person party from the
+            # identity bridge later; create it now so the tenant/party check
+            # below applies to them the same way it does to bridged customers.
+            self._ensure_customer_person_party(customer, tenant_id=resolved_tenant_id)
+        if not self._require_tenant_person(customer, resolved_tenant_id):
+            return False, "Selected servicing customer was not found."
         policy.customer_id = customer.id
         if not is_commercial and insured_name:
             resolver.add_entity(
@@ -260,11 +272,7 @@ class IdentityService:
             else None
         )
         if customer_id is not None and (
-            customer is None
-            or customer.party is None
-            or customer.party.party_type != "person"
-            or customer.party.status != "active"
-            or int(customer.party.tenant_id) != tenant_id
+            customer is None or not self._require_tenant_person(customer, tenant_id)
         ):
             raise ValueError("Selected servicing customer must be an active person in this tenant.")
         if resolved_account_id is not None:
@@ -477,6 +485,29 @@ class IdentityService:
             if account is not None and int(account.tenant_id) != resolved:
                 raise ValueError("Policy is outside the active tenant.")
         return resolved
+
+    def _review_tenant_id(self, policy: Policy, tenant_id: int | None) -> int:
+        """Tenant for a review decision: the caller's term tenant, else the policy's own."""
+        if tenant_id is not None:
+            return self._assignment_tenant_id(policy, tenant_id)
+        if policy.policy_master is not None:
+            return int(policy.policy_master.tenant_id)
+        if policy.account_id is not None:
+            account = self.session.get(Account, policy.account_id)
+            if account is not None:
+                return int(account.tenant_id)
+        return DEFAULT_TENANT_ID
+
+    @staticmethod
+    def _require_tenant_person(customer: Customer, tenant_id: int) -> bool:
+        """True only when the customer is an active person party inside ``tenant_id``."""
+        party = customer.party
+        return (
+            party is not None
+            and party.party_type == "person"
+            and party.status == "active"
+            and int(party.tenant_id) == int(tenant_id)
+        )
 
     @staticmethod
     def _assignment_fingerprint(
@@ -760,7 +791,9 @@ class IdentityService:
             match_reason="Commercial named insured account linked",
         )
 
-    def _ensure_customer_person_party(self, customer: Customer) -> Party:
+    def _ensure_customer_person_party(
+        self, customer: Customer, *, tenant_id: int = DEFAULT_TENANT_ID
+    ) -> Party:
         party = self.session.get(Party, customer.party_id) if customer.party_id else None
         if party is not None and party.party_type == "person":
             return party
@@ -768,7 +801,7 @@ class IdentityService:
         if not display_name:
             raise ApplicationValidationError("Servicing contact requires a personal name.")
         party = Party(
-            tenant_id=DEFAULT_TENANT_ID,
+            tenant_id=int(tenant_id),
             party_type="person",
             legal_name=display_name,
             display_name=display_name,

@@ -31,6 +31,9 @@ OPERATION_RETENTION_DAYS = max(
     int(os.getenv("COI_DRAFT_OPERATION_RETENTION_DAYS", "365")),
 )
 STALE_PROCESSING_MINUTES = 5
+# Only these states may be re-checked against Gmail; queued/prepared/processing
+# operations are still owned by the normal processing path.
+RECONCILABLE_STATUSES = frozenset({"ambiguous", "failed"})
 
 _LOCAL_RE = re.compile(r'^[^\s<>(),;:"\[\]\\]{1,64}$', re.UNICODE)
 _DOMAIN_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
@@ -202,6 +205,24 @@ class COIDraftOperationService:
             .filter(COIEmailOperation.operation_uuid == operation_uuid)
             .one_or_none()
         )
+
+    def get_for_actor(
+        self,
+        operation_uuid: str,
+        *,
+        actor_user_id: int | None,
+        policy_id: int | None,
+    ) -> COIEmailOperation | None:
+        """Load one operation only when it belongs to this actor and policy."""
+        query = self.session.query(COIEmailOperation).filter(
+            COIEmailOperation.operation_uuid == operation_uuid,
+            COIEmailOperation.policy_id == policy_id,
+        )
+        if actor_user_id is None:
+            query = query.filter(COIEmailOperation.actor_user_id.is_(None))
+        else:
+            query = query.filter(COIEmailOperation.actor_user_id == actor_user_id)
+        return query.one_or_none()
 
     def list_operations(
         self,
@@ -436,8 +457,26 @@ class COIDraftOperationService:
         operation = self.get(operation_uuid)
         if operation is None:
             raise ValueError("COI draft operation was not found.")
+        return self.reconcile_operation(
+            operation,
+            credentials_info=credentials_info,
+            account_email=account_email,
+            gmail_service=gmail_service,
+        )
+
+    def reconcile_operation(
+        self,
+        operation: COIEmailOperation,
+        *,
+        credentials_info: dict,
+        account_email: str,
+        gmail_service=None,
+    ) -> COIEmailOperation:
+        """Re-check Gmail for an already-loaded (and already authorized) operation."""
         if operation.status == "succeeded":
             return operation
+        if operation.status not in RECONCILABLE_STATUSES:
+            raise ValueError("Only ambiguous or failed COI draft operations can be reconciled.")
         message_id_header = operation.message_id_header
         # Release the database transaction before the Gmail HTTP call.
         self.session.commit()

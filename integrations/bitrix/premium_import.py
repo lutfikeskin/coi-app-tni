@@ -111,6 +111,9 @@ class BitrixPremiumMatch:
     # One local policy and one Bitrix deal share this number, so the deal link and
     # deal people can be stored even when the premium itself is not imported.
     links_policy: bool = False
+    # Policy.version at preview time. Apply refuses a match whose policy has
+    # been edited since, so a stale preview cannot roll back a newer premium.
+    policy_version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -160,6 +163,13 @@ def _still_matches(policy: Policy, match: BitrixPremiumMatch) -> bool:
     return bool(policy.policy_number) and normalize_policy_number(
         policy.policy_number
     ) == normalize_policy_number(match.bitrix.policy_number)
+
+
+def _preview_is_current(policy: Policy, match: BitrixPremiumMatch) -> bool:
+    """False when the policy was edited after the preview that produced ``match``."""
+    if match.policy_version is None:
+        return True
+    return int(policy.version or 0) == int(match.policy_version)
 
 
 @dataclass(frozen=True)
@@ -398,6 +408,7 @@ class BitrixPremiumImportService:
                         local_premium=policy.premium or None,
                         premium_changed=False,
                         links_policy=unique_deal and complete,
+                        policy_version=int(policy.version),
                     )
                 )
                 continue
@@ -420,6 +431,7 @@ class BitrixPremiumImportService:
                     premium_changed=premium_changed,
                     premium_protected=premium_protected,
                     links_policy=complete and status == self.AUTO_MATCH,
+                    policy_version=int(policy.version),
                 )
             )
 
@@ -467,6 +479,10 @@ class BitrixPremiumImportService:
             if not _still_matches(policy, match):
                 skipped += 1
                 messages.append(f"Policy id {policy.id} changed since the match; fetch again.")
+                continue
+            if not _preview_is_current(policy, match):
+                skipped += 1
+                messages.append(f"Policy id {policy.id} changed since the preview; fetch again.")
                 continue
 
             # Check and apply canonical premium content before touching
@@ -607,7 +623,7 @@ class BitrixPremiumImportService:
             metadata={
                 "source": "bitrix",
                 "changed_fields": [change.get("field") for change in changes],
-                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id)}",
             },
         )
 
@@ -621,7 +637,7 @@ class BitrixPremiumImportService:
             object_id=policy.id,
             metadata={
                 "source": "bitrix",
-                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id, length=8)}",
+                "reason": f"bitrix_deal#{private_hash(match.bitrix.deal_id)}",
                 "premium_protected": True,
             },
         )

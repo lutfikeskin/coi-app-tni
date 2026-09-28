@@ -44,14 +44,17 @@ def generate_golden(pdf_path, output_path=None, api_key=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate Golden JSON from PDF")
     parser.add_argument("pdf_path", help="Path to the PDF file")
-    parser.add_argument("--key", help="Gemini API Key (optional, can read from env)", default=None)
 
     args = parser.parse_args()
 
-    api_key = args.key or os.environ.get("GEMINI_API_KEY")
+    # The key is read from the environment only: argv lands in shell history
+    # and process listings.
+    api_key = os.environ.get("GEMINI_API_KEY")
 
     if not api_key:
-        print("Error: API Key required. Pass with --key or set GEMINI_API_KEY.")
+        print(
+            "Error: set the GEMINI_API_KEY environment variable (the key is not accepted on the command line)."
+        )
         sys.exit(1)
 
     generate_golden(args.pdf_path, api_key=api_key)

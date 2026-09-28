@@ -12,7 +12,6 @@ from core.application.audit_telemetry_support import record_audit, record_teleme
 from core.application.dto.common import PageResult
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.audit import AuditActor
-from core.telemetry import new_correlation_id
 from core.database import ApiUsage, AppEvent, AuditEvent, ExtractionRun
 from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
@@ -20,6 +19,7 @@ from core.extraction_contract import (
     ROUTING_MODEL,
     extraction_contract_fingerprint,
 )
+from core.telemetry import new_correlation_id
 
 
 def _sha256_short(value: str | None) -> str:
@@ -55,9 +55,7 @@ def _summary_from_row(run: ExtractionRun) -> ExtractionRunSummary:
 def _detail_from_row(run: ExtractionRun) -> ExtractionRunDetail:
     steps = run.steps_json if isinstance(run.steps_json, list) else []
     flags = run.quality_flags_json
-    if isinstance(flags, list):
-        flag_count = len(flags)
-    elif isinstance(flags, dict):
+    if isinstance(flags, (list, dict)):
         flag_count = len(flags)
     else:
         flag_count = 0
@@ -102,16 +100,32 @@ class ExtractionRunService:
         self.session = session
         self.actor = actor
 
-    def list_runs(self, *, page: int = 1, page_size: int = 25) -> PageResult[ExtractionRunSummary]:
-        """Return recent extraction runs as detached summaries (newest first)."""
+    def list_runs(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 25,
+        restrict_to_actor_id: int | None = None,
+    ) -> PageResult[ExtractionRunSummary]:
+        """Return recent extraction runs as detached summaries (newest first).
+
+        ``restrict_to_actor_id`` limits the page to runs started by that user.
+        Callers without ``Capability.TELEMETRY_READ`` must pass their own id;
+        ``None`` returns every run and is reserved for telemetry readers.
+        """
         if page < 1:
             raise ValueError("page must be at least 1")
         if page_size < 1 or page_size > 100:
             raise ValueError("page_size must be between 1 and 100")
-        total_items = int(self.session.query(func.count(ExtractionRun.id)).scalar() or 0)
+        query = self.session.query(ExtractionRun)
+        count_query = self.session.query(func.count(ExtractionRun.id))
+        if restrict_to_actor_id is not None:
+            actor_filter = ExtractionRun.actor_user_id == int(restrict_to_actor_id)
+            query = query.filter(actor_filter)
+            count_query = count_query.filter(actor_filter)
+        total_items = int(count_query.scalar() or 0)
         rows = (
-            self.session.query(ExtractionRun)
-            .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc())
+            query.order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
             .all()
@@ -123,10 +137,22 @@ class ExtractionRunService:
             total_items=total_items,
         )
 
-    def get_run(self, run_id: int) -> ExtractionRunDetail | None:
-        """Return one extraction run detail DTO, or None when missing."""
+    def get_run(
+        self,
+        run_id: int,
+        *,
+        restrict_to_actor_id: int | None = None,
+    ) -> ExtractionRunDetail | None:
+        """Return one extraction run detail DTO, or None when missing.
+
+        With ``restrict_to_actor_id`` a run started by anyone else (or by no
+        recorded user) is reported as missing, not forbidden, so the response
+        does not confirm that the run exists.
+        """
         run = self.session.get(ExtractionRun, int(run_id))
         if run is None:
+            return None
+        if restrict_to_actor_id is not None and run.actor_user_id != int(restrict_to_actor_id):
             return None
         return _detail_from_row(run)
 
@@ -136,12 +162,20 @@ class ExtractionRunService:
         correlation_id: str,
         document_sha256: str,
         requested_policy_type: str | None,
+        actor_user_id: int | None = None,
     ) -> ExtractionRun:
-        """Create a durable operational record before any provider call."""
+        """Create a durable operational record before any provider call.
+
+        The run is attributed to ``actor_user_id`` when given, otherwise to the
+        service's audit actor; background work without either leaves it NULL.
+        """
+        if actor_user_id is None and self.actor is not None:
+            actor_user_id = self.actor.user_id
         run = ExtractionRun(
             correlation_id=correlation_id,
             document_sha256=document_sha256,
             requested_policy_type=requested_policy_type,
+            actor_user_id=int(actor_user_id) if actor_user_id is not None else None,
             status="started",
             contract_version=EXTRACTION_CONTRACT_VERSION,
             routing_model=ROUTING_MODEL,
@@ -175,7 +209,8 @@ class ExtractionRunService:
             entry["metadata"] = {
                 str(k): v
                 for k, v in metadata.items()
-                if k in {
+                if k
+                in {
                     "source",
                     "routing_source",
                     "model",
@@ -220,32 +255,33 @@ class ExtractionRunService:
             run.error_class = None
         run.source = usage.get("source") or run.source
         run.duration_ms = usage.get("duration_ms")
-        usage_totals = self.session.query(
-            func.coalesce(func.sum(ApiUsage.input_tokens), 0),
-            func.coalesce(func.sum(ApiUsage.cached_input_tokens), 0),
-            func.coalesce(func.sum(ApiUsage.output_tokens), 0),
-            func.coalesce(
-                func.sum(
-                    func.coalesce(
-                        ApiUsage.total_tokens,
-                        func.coalesce(ApiUsage.input_tokens, 0)
-                        + func.coalesce(ApiUsage.output_tokens, 0),
-                    )
+        usage_totals = (
+            self.session.query(
+                func.coalesce(func.sum(ApiUsage.input_tokens), 0),
+                func.coalesce(func.sum(ApiUsage.cached_input_tokens), 0),
+                func.coalesce(func.sum(ApiUsage.output_tokens), 0),
+                func.coalesce(
+                    func.sum(
+                        func.coalesce(
+                            ApiUsage.total_tokens,
+                            func.coalesce(ApiUsage.input_tokens, 0)
+                            + func.coalesce(ApiUsage.output_tokens, 0),
+                        )
+                    ),
+                    0,
                 ),
-                0,
-            ),
-            func.coalesce(func.sum(ApiUsage.cost), 0.0),
-        ).filter(ApiUsage.correlation_id == run.correlation_id).one()
+                func.coalesce(func.sum(ApiUsage.cost), 0.0),
+            )
+            .filter(ApiUsage.correlation_id == run.correlation_id)
+            .one()
+        )
         # Legacy usage rows did not persist cache or total token counts.  The
         # result metadata remains a useful fallback for a run with no rows.
         run.input_tokens = int(usage_totals[0] or usage.get("prompt_tokens") or 0)
-        run.cached_input_tokens = int(
-            usage_totals[1] or usage.get("cached_content_tokens") or 0
-        )
+        run.cached_input_tokens = int(usage_totals[1] or usage.get("cached_content_tokens") or 0)
         run.output_tokens = int(usage_totals[2] or usage.get("output_tokens") or 0)
         fallback_total = usage.get("total_tokens") or (
-            int(usage.get("prompt_tokens") or 0)
-            + int(usage.get("output_tokens") or 0)
+            int(usage.get("prompt_tokens") or 0) + int(usage.get("output_tokens") or 0)
         )
         run.total_tokens = int(usage_totals[3] or fallback_total)
         run.retry_count = int(usage.get("llm_retries") or 0)

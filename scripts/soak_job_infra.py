@@ -100,7 +100,7 @@ def cmd_minio_orphan() -> int:
     from core.application.job_maintenance import JobMaintenanceService
     from core.application.job_operations import JobOperationsService
     from core.audit import AuditActor
-    from core.database import Artifact, AppUser, init_db
+    from core.database import AppUser, Artifact, init_sqlite_db
     from core.platform.unit_of_work import UnitOfWork
 
     client = boto3.client(
@@ -116,7 +116,7 @@ def cmd_minio_orphan() -> int:
 
     db_path = ROOT / ".cache" / "soak_job_infra.sqlite"
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    engine = init_db(str(db_path))
+    engine = init_sqlite_db(db_path)
     now = datetime.utcnow()
     try:
         with UnitOfWork(engine) as uow:
@@ -125,7 +125,9 @@ def cmd_minio_orphan() -> int:
             uow.commit()
             actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
         with UnitOfWork(engine) as uow:
-            job, _ = JobOperationsService(uow.session, actor=actor, now=lambda: now).create_with_outbox(
+            job, _ = JobOperationsService(
+                uow.session, actor=actor, now=lambda: now
+            ).create_with_outbox(
                 job_type="database.expiring_policies",
                 request_json={"days": 30, "report_format": "csv"},
                 request_fingerprint="soak-orphan",
@@ -187,7 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Expire metadata + delete MinIO object via JobMaintenanceService",
     )
-    parser.add_argument("--all", action="store_true", help="Run check, postgres tests, and MinIO drill")
+    parser.add_argument(
+        "--all", action="store_true", help="Run check, postgres tests, and MinIO drill"
+    )
     args = parser.parse_args(argv)
 
     steps: list[tuple[str, Callable[[], int]]] = []

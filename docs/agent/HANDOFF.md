@@ -23,7 +23,7 @@ Commits `a8bf31b` to the commit that adds this file, in order.
 | M2 | PostgreSQL engines hide bound parameters in errors; assistant exception logs carry the class and frames only. | `4b9f5ce` |
 | M4, L14 | Skills the assistant drafts are saved disabled; only key, kind and title enter the instructions; skill changes need a recent sign-in. | `e8e1ba3` |
 | M5 | Confirmed text is collapsed and shown in full; custom COI wording is flagged; links and BBCode are refused in CRM comments. | `73323e3` |
-| M6, M10 | Conversation titles expire 30 days after they were set; retention sweeps are idempotent and batched. Migration `y0z1a2b3c4d5` (current head). | `9713f6e` |
+| M6, M10 | Conversation titles expire 30 days after they were set; retention sweeps are idempotent and batched. Migration `y0z1a2b3c4d5`. | `9713f6e` |
 | M3 | Decided: turning the assistant off is a variable change plus restart; the docs no longer promise a two-second switch. | `734f182` |
 | M7 | Decided: the Gemini project is on the paid tier, so customer data is covered by Google's paid-service terms. | `734f182` |
 
@@ -38,7 +38,8 @@ findings; results in the private `dayblue-scans` repository)
 
 **Full-scan finding on the letter flow** (`csf_3441`, carried onto this branch by the
 `LetterDocumentService` refactor): previews are now rows in `letter_previews`
-(migration `z1a2b3c4d5e6`, current head) bound to their creator with a one-hour
+(migration `z1a2b3c4d5e6`, current head; since the merge of `main` on September 28 the
+branch's migrations start after main's `ab12cd34ef56`) bound to their creator with a one-hour
 expiry; preview and download routes refuse other people's previews, take the
 issuance details from the row rather than the URL, and record one issuance per
 preview; the cleanup task purges expired previews. The agent browser test no

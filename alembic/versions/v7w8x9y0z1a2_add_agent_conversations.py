@@ -1,7 +1,7 @@
 """add in-app assistant conversations, runs, tool calls, actions and budgets
 
 Revision ID: v7w8x9y0z1a2
-Revises: u6v7w8x9y0z1
+Revises: ab12cd34ef56
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "v7w8x9y0z1a2"
-down_revision = "u6v7w8x9y0z1"
+down_revision = "ab12cd34ef56"
 branch_labels = None
 depends_on = None
 

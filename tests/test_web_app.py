@@ -43,6 +43,25 @@ def test_api_documentation_is_not_public(monkeypatch, tmp_path):
     assert redoc.status_code == 404
 
 
+def test_openapi_document_is_not_public(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-openapi.db"))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/openapi.json")
+
+    assert response.status_code == 404
+    assert "paths" not in response.text
+
+
+def test_anonymous_responses_do_not_get_the_no_store_header(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-anon-cache.db"))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/health/live")
+
+    assert "Cache-Control" not in response.headers
+
+
 def test_security_headers_and_request_metadata_are_added(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-security.db"))
     supplied_request_id = "b650b40e-e1b8-4a96-bc3d-e5df09f12c57"

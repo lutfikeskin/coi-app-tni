@@ -8,6 +8,13 @@ from urllib.parse import urlsplit
 
 from sqlalchemy.engine import make_url
 
+# Hosts on these suffixes are reached over the platform's private network,
+# where the transport is already isolated; everything else must use TLS.
+PRIVATE_NETWORK_SUFFIXES = (".railway.internal", ".internal")
+PLAINTEXT_OVERRIDE_VAR = "ALLOW_PLAINTEXT_PRIVATE_NETWORK"
+POSTGRES_TLS_MODES = frozenset({"require", "verify-ca", "verify-full"})
+TELEMETRY_HASH_SALT_MIN_LENGTH = 32
+
 
 def application_environment(env: Mapping[str, str]) -> str:
     value = (env.get("APP_ENV") or "development").strip().lower()
@@ -16,7 +23,15 @@ def application_environment(env: Mapping[str, str]) -> str:
     return value
 
 
-def require_postgres_url(value: str) -> None:
+def _plaintext_allowed(host: str | None, env: Mapping[str, str]) -> bool:
+    """Private-network hosts and an explicit override may skip transport TLS."""
+    if (env.get(PLAINTEXT_OVERRIDE_VAR) or "").strip() == "1":
+        return True
+    return (host or "").strip().lower().endswith(PRIVATE_NETWORK_SUFFIXES)
+
+
+def require_postgres_url(value: str, env: Mapping[str, str] | None = None) -> None:
+    source = os.environ if env is None else env
     try:
         url = make_url(value)
         valid = url.get_backend_name() == "postgresql" and bool(url.host and url.database)
@@ -24,9 +39,20 @@ def require_postgres_url(value: str) -> None:
         valid = False
     if not valid:
         raise ValueError("DATABASE_URL must be an explicit PostgreSQL URL in production.") from None
+    sslmode = url.query.get("sslmode")
+    if isinstance(sslmode, (tuple, list)):
+        sslmode = sslmode[-1] if sslmode else None
+    if str(sslmode or "").strip().lower() not in POSTGRES_TLS_MODES and not _plaintext_allowed(
+        url.host, source
+    ):
+        raise ValueError(
+            "DATABASE_URL must set sslmode=require, verify-ca, or verify-full in production "
+            f"unless the host is on the private network or {PLAINTEXT_OVERRIDE_VAR}=1 is set."
+        )
 
 
-def require_redis_url(value: str) -> None:
+def require_redis_url(value: str, env: Mapping[str, str] | None = None) -> None:
+    source = os.environ if env is None else env
     try:
         url = urlsplit(value)
         valid = url.scheme in {"redis", "rediss"} and bool(url.hostname)
@@ -35,6 +61,11 @@ def require_redis_url(value: str) -> None:
         valid = False
     if not valid:
         raise ValueError("REDIS_URL must be an explicit Redis URL in production.") from None
+    if url.scheme != "rediss" and not _plaintext_allowed(url.hostname, source):
+        raise ValueError(
+            "REDIS_URL must use the rediss:// scheme in production unless the host is on the "
+            f"private network or {PLAINTEXT_OVERRIDE_VAR}=1 is set."
+        )
 
 
 def validate_production_environment(
@@ -49,8 +80,8 @@ def validate_production_environment(
         raise ValueError("SERVICE_ROLE must explicitly be web, worker, or scheduler in production.")
     if role is not None and configured_role != role:
         raise ValueError("SERVICE_ROLE does not match the process entry point.")
-    require_postgres_url((source.get("DATABASE_URL") or "").strip())
-    require_redis_url((source.get("REDIS_URL") or "").strip())
+    require_postgres_url((source.get("DATABASE_URL") or "").strip(), source)
+    require_redis_url((source.get("REDIS_URL") or "").strip(), source)
     if not (source.get("WEB_S3_BUCKET") or "").strip():
         raise ValueError(
             "WEB_S3_BUCKET is required in production; local artifact storage is not durable."
@@ -76,6 +107,15 @@ def validate_production_environment(
             raise ValueError(
                 "WEB_S3_ENDPOINT_URL must be an HTTPS endpoint without credentials or query parameters."
             ) from None
+    if len((source.get("TELEMETRY_HASH_SALT") or "").strip()) < TELEMETRY_HASH_SALT_MIN_LENGTH:
+        raise ValueError(
+            "TELEMETRY_HASH_SALT must be set to at least "
+            f"{TELEMETRY_HASH_SALT_MIN_LENGTH} characters in production."
+        )
+    # Imported here so this module stays importable without the application layer.
+    from core.application.malware_scan import validate_malware_scanner_settings
+
+    validate_malware_scanner_settings(source)
     if configured_role == "web" and not (source.get("WEB_FORWARDED_ALLOW_IPS") or "").strip():
         raise ValueError(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."

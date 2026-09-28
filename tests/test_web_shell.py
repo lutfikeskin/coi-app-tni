@@ -11,7 +11,6 @@ from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
-
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
 ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -135,12 +134,8 @@ def test_shell_contains_accessible_navigation_and_logout(monkeypatch, tmp_path):
 
 
 def test_streamlit_visual_tokens_have_one_stable_source_of_truth():
-    tokens = (REPO_ROOT / "web" / "static" / "css" / "tokens.css").read_text(
-        encoding="utf-8"
-    )
-    shell = (REPO_ROOT / "web" / "static" / "css" / "shell.css").read_text(
-        encoding="utf-8"
-    )
+    tokens = (REPO_ROOT / "web" / "static" / "css" / "tokens.css").read_text(encoding="utf-8")
+    shell = (REPO_ROOT / "web" / "static" / "css" / "shell.css").read_text(encoding="utf-8")
 
     assert "--brand: #005aa9;" in tokens
     assert "--canvas: #f8f9fa;" in tokens
@@ -217,3 +212,46 @@ def test_shell_status_cache_removes_repeated_navigation_queries(monkeypatch, tmp
 
     assert 'desc="6 queries"' in first.headers["Server-Timing"]
     assert 'desc="5 queries"' in second.headers["Server-Timing"]
+
+
+def test_signed_in_pages_are_marked_no_store(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-no-store.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/dashboard")
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "private, no-store"
+
+
+def test_operator_shell_hides_organisation_usage_and_cost(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-usage-operator.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/dashboard")
+        assert client.app.state.shell_status_cache.get_usage() is None
+
+    assert response.status_code == 200
+    assert "<dt>Usage</dt>" not in response.text
+    assert "topbar-meta" not in response.text
+    assert " calls</dd>" not in response.text
+
+
+def test_admin_shell_shows_usage(monkeypatch, tmp_path):
+    db_path = tmp_path / "shell-usage-admin.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get("/dashboard")
+
+    assert response.status_code == 200
+    assert "<dt>Usage</dt>" in response.text
+    assert "topbar-meta" in response.text

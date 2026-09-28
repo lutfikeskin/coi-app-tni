@@ -69,6 +69,18 @@ def test_schema_matches_head_requires_extraction_runs(tmp_path):
         engine.dispose()
 
 
+def test_stamp_targets_the_named_sqlite_file_despite_ambient_database_url(tmp_path, monkeypatch):
+    from core.database import init_sqlite_db
+
+    db_path = tmp_path / "ambient.db"
+    init_sqlite_db(db_path).dispose()
+    # An unreachable PostgreSQL URL: the old init_db() path would try to connect to it.
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql+psycopg2://nobody:secret@127.0.0.1:1/unreachable"
+    )
+    assert stamp_head_if_current(db_path, dry_run=True) is True
+
+
 def test_enterprise_tables_include_m4_provenance_tables():
     assert "policy_revision_changes" in ENTERPRISE_TABLES
     assert "document_links" in ENTERPRISE_TABLES

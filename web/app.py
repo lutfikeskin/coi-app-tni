@@ -160,6 +160,7 @@ def create_app(
         title="TNI COI Platform",
         docs_url=None,
         redoc_url=None,
+        openapi_url=None,
         lifespan=lifespan,
     )
     app.state.web_settings = web_settings

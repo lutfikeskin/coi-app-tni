@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 from core.application.usage_service import UsageService
 from core.database import get_db_engine, get_session
 
@@ -16,10 +14,11 @@ def process_pdf(
     api_key,
     status_callback=None,
     force_refresh: bool = False,
-    user_policy_type: Optional[str] = None,
-    user_document_type: Optional[str] = None,
-    correlation_id: Optional[str] = None,
+    user_policy_type: str | None = None,
+    user_document_type: str | None = None,
+    correlation_id: str | None = None,
     session=None,
+    actor_user_id: int | None = None,
 ):
     """Compose the configured provider and run the extraction pipeline."""
     owns_session = session is None
@@ -44,6 +43,7 @@ def process_pdf(
             user_policy_type=user_policy_type,
             user_document_type=user_document_type,
             correlation_id=correlation_id,
+            actor_user_id=actor_user_id,
         )
     finally:
         if owns_session:

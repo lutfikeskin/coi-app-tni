@@ -19,6 +19,23 @@ class BelowWarningFilter(logging.Filter):
         return record.levelno < logging.WARNING
 
 
+class StripAccessQueryFilter(logging.Filter):
+    """Drop the query string from uvicorn access-log lines.
+
+    OAuth callbacks carry authorization codes and search pages carry customer
+    identifiers in the query string; neither belongs in retained access logs.
+    uvicorn passes ``(client_addr, method, full_path, http_version, status)``
+    as the record args, and the formatter rebuilds the request line from them.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            path = args[2].split("?", 1)[0]
+            record.args = (args[0], args[1], path, args[3], args[4])
+        return True
+
+
 def route_stream_handlers(logger: logging.Logger) -> None:
     """Split each stderr stream handler on ``logger`` into stdout and stderr parts.
 

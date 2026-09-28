@@ -132,14 +132,14 @@
               <dt>Gmail</dt>
               <dd>{% include "fragments/gmail_status.html" %}</dd>
             </div>
-            <div>
+            {% if usage_visible %}<div>
               <dt>Usage</dt>
               <dd>{{ usage_status }}</dd>
             </div>
             {% if daily_cost is not none %}<div>
               <dt>Today</dt>
               <dd>${{ '%.4f' | format(daily_cost) }} · {{ daily_calls }} calls</dd>
-            </div>{% endif %}
+            </div>{% endif %}{% endif %}
           </dl>
         </details>
 
@@ -171,8 +171,8 @@
 
     <div class="workspace">
       <div class="topbar">
-        <span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' |
-          format(daily_cost) }}{% endif %}</span>
+        {% if usage_visible %}<span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' |
+          format(daily_cost) }}{% endif %}</span>{% endif %}
       </div>
 
       <main class="content" id="main-content" hx-history-elt tabindex="-1">

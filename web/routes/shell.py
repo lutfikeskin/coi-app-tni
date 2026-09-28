@@ -116,16 +116,21 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
             Capability.ADMIN_RETENTION,
         }
     )
+    usage_visible = (
+        Capability.ADMIN_USAGE in context.capabilities
+        or Capability.TELEMETRY_READ in context.capabilities
+    )
     usage_status = "Usage unavailable"
     daily_cost = None
     daily_calls = None
     cache = request.app.state.shell_status_cache
-    usage_summary = cache.get_usage()
+    # Organisation-wide spend is admin information; operators never query it.
+    usage_summary = cache.get_usage() if usage_visible else None
     gmail = cache.get_gmail(context.user_id) if context.user_id is not None else None
 
-    if usage_summary is None or gmail is None:
+    if (usage_visible and usage_summary is None) or gmail is None:
         with contextlib.suppress(Exception), request.app.state.runtime.unit_of_work() as uow:
-            if usage_summary is None:
+            if usage_visible and usage_summary is None:
                 usage_summary = request.app.state.runtime.usage(uow.session).get_today_summary()
                 cache.put_usage(usage_summary)
             if gmail is None:
@@ -177,6 +182,7 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "gemini_status": (
             "Configured" if request.app.state.runtime.settings.gemini_api_key else "Not configured"
         ),
+        "usage_visible": usage_visible,
         "usage_status": usage_status,
         "daily_cost": daily_cost,
         "daily_calls": daily_calls,

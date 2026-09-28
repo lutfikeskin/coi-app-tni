@@ -1,9 +1,12 @@
+import pytest
+
 from core.app_auth import (
     ROLE_ADMIN,
     STATUS_APPROVED,
     STATUS_DENIED,
     STATUS_PENDING,
     AuthConfig,
+    IdentityRebindError,
     approve_user,
     deny_user,
     get_or_create_login_user,
@@ -112,3 +115,50 @@ def test_google_subject_links_existing_user_and_tracks_email_change(mock_db_sess
     assert linked.id == user.id
     assert linked.email == "new@trusted.com"
     assert linked.google_subject == "google-subject-1"
+
+
+def test_email_match_cannot_rebind_an_account_to_a_new_google_subject(mock_db_session):
+    config = AuthConfig(admin_emails={"owner@example.com"}, auto_approved_domains=set())
+    original = get_or_create_login_user(
+        mock_db_session,
+        email="owner@example.com",
+        name="Owner",
+        google_subject="google-subject-original",
+        google_issuer="https://accounts.google.com",
+        config=config,
+    )
+
+    with pytest.raises(IdentityRebindError):
+        get_or_create_login_user(
+            mock_db_session,
+            email="owner@example.com",
+            name="Someone New",
+            google_subject="google-subject-newcomer",
+            google_issuer="https://accounts.google.com",
+            config=config,
+        )
+
+    mock_db_session.rollback()
+    stored = mock_db_session.get(AppUser, original.id)
+    assert stored.google_subject == "google-subject-original"
+    assert mock_db_session.query(AppUser).count() == 1
+
+
+def test_email_match_still_binds_a_legacy_account_without_a_subject(mock_db_session):
+    config = AuthConfig(admin_emails=set(), auto_approved_domains={"trusted.com"})
+    legacy = get_or_create_login_user(
+        mock_db_session, email="legacy@trusted.com", name="Legacy", config=config
+    )
+    assert legacy.google_subject is None
+
+    bound = get_or_create_login_user(
+        mock_db_session,
+        email="legacy@trusted.com",
+        name="Legacy",
+        google_subject="google-subject-legacy",
+        google_issuer="https://accounts.google.com",
+        config=config,
+    )
+
+    assert bound.id == legacy.id
+    assert bound.google_subject == "google-subject-legacy"

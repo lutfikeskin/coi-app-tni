@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -60,11 +61,18 @@ def short_hash(value: Any, *, length: int = 12) -> str:
     return hashlib.sha256(raw).hexdigest()[:length]
 
 
-def private_hash(value: Any, *, length: int = 8) -> str:
-    """Hash sensitive business identifiers, optionally salted for deployed environments."""
-    salt = os.getenv("TELEMETRY_HASH_SALT", "")
-    raw = f"{salt}:{value}".encode("utf-8", errors="ignore")
-    return hashlib.sha256(raw).hexdigest()[:length]
+def private_hash(value: Any, *, length: int = 16) -> str:
+    """Keyed hash of a sensitive business identifier for telemetry correlation.
+
+    HMAC-SHA256 keyed with ``TELEMETRY_HASH_SALT`` so that identical values
+    correlate only under the same deployment secret. Production startup
+    requires the secret (``core.platform.production``); locally an empty key
+    still produces a stable value. Outputs are stored only inside event and
+    audit metadata and are never used as lookup keys.
+    """
+    key = os.getenv("TELEMETRY_HASH_SALT", "").encode("utf-8", errors="ignore")
+    raw = str(value).encode("utf-8", errors="ignore")
+    return hmac.new(key, raw, hashlib.sha256).hexdigest()[:length]
 
 
 def _mask_text(text: str, *, keep_tail: int = 4) -> str:
@@ -103,13 +111,13 @@ def redact_value(value: Any, key: str | None = None) -> Any:
     if k in {"file_hash", "hash", "layout_fingerprint"}:
         return text
     if k in {"policy_number", "policy_no"}:
-        return f"policy#{private_hash(text, length=8)}"
+        return f"policy#{private_hash(text)}"
     if k == "vin":
-        return f"vin#{private_hash(text, length=8)}"
+        return f"vin#{private_hash(text)}"
     if k in {"insured_name", "business_name", "holder_name"}:
-        return f"name#{private_hash(text, length=8)}"
+        return f"name#{private_hash(text)}"
     if k in {"address", "insured_address"}:
-        return f"addr#{private_hash(text, length=8)}"
+        return f"addr#{private_hash(text)}"
 
     if k in SENSITIVE_KEYS or any(s in k for s in ("password", "secret", "token", "api_key")):
         return "[REDACTED]"
