@@ -47,6 +47,16 @@ DEFAULT_DAILY_BUDGET = float(os.getenv("EXTRACTION_DAILY_BUDGET", "2.5"))
 # bound; well above the largest extraction schema seen in evaluation.
 GEMINI_MAX_OUTPUT_TOKENS = 32768
 
+# Budget reserved per Gemini call before it is made, replaced by the real
+# cost afterwards. Generous versus a typical call so concurrent workers
+# cannot collectively overrun the daily budget.
+GEMINI_RESERVED_COST_PER_CALL = 0.05
+
+# Budget reserved per Gemini call before it is made, replaced by the real
+# cost afterwards. Generous versus a typical call so concurrent workers
+# cannot collectively overrun the daily budget.
+GEMINI_RESERVED_COST_PER_CALL = 0.05
+
 # Policy list/search (Database table, COI, Dashboard pickers)
 POLICY_SEARCH_PAGE_LIMIT = 100
 POLICY_DELETE_CANDIDATE_LIMIT = 500

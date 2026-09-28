@@ -5,7 +5,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from core.application.usage_service import UsageService
-from core.constants import DEFAULT_DAILY_BUDGET, GEMINI_MAX_OUTPUT_TOKENS
+from core.constants import (
+    DEFAULT_DAILY_BUDGET,
+    GEMINI_MAX_OUTPUT_TOKENS,
+    GEMINI_RESERVED_COST_PER_CALL,
+)
 from core.database import ApiUsage, get_session
 from modules.extraction.extraction_contract import (
     EXTRACTION_MODEL,
@@ -25,6 +29,8 @@ class FakeUsageService:
         self.session = MagicMock()
         self.over_budget = over_budget
         self.logged = []
+        self.reserved = []
+        self.released = []
 
     def is_over_budget(self, daily_limit):
         return self.over_budget
@@ -32,6 +38,19 @@ class FakeUsageService:
     def log_usage(self, **kwargs):
         self.logged.append(kwargs)
         return SimpleNamespace(**kwargs)
+
+    def reserve_usage(self, **kwargs):
+        if self.over_budget:
+            return None
+        self.reserved.append(kwargs)
+        return SimpleNamespace(id=len(self.reserved), **kwargs)
+
+    def settle_usage(self, reservation_id, **kwargs):
+        self.logged.append({**kwargs, "reservation_id": reservation_id})
+        return SimpleNamespace(**kwargs)
+
+    def release_usage(self, reservation_id):
+        self.released.append(reservation_id)
 
 
 class FakeClient:
@@ -306,6 +325,8 @@ def test_generate_preserves_success_without_provider_usage_metadata():
     assert result.usage is None
     assert result.text == "{}"
     assert usage.logged == []
+    # The budget reserved for the call is handed back when nothing is billable.
+    assert usage.released == [1]
 
 
 def test_provider_invocation_has_no_open_accounting_transaction(mock_db_session):
@@ -422,3 +443,126 @@ def test_post_call_usage_is_committed_by_an_independent_session(mock_db_session)
     assert rows[0].total_tokens == 23
     assert len(scoped_sessions) == 2
     assert all(not session.in_transaction() for session in scoped_sessions)
+
+
+def _seeded_transport(mock_db_session, *, provider_call):
+    client = FakeClient()
+    client.models.generate_content.side_effect = provider_call
+    return client, GeminiTransport(
+        client=client,
+        usage_service=UsageService(mock_db_session),
+        session_factory=lambda: get_session(mock_db_session.get_bind()),
+    )
+
+
+def test_budget_is_reserved_during_the_provider_call_and_settled_after(mock_db_session):
+    observed: list[tuple[str, float]] = []
+
+    def provider_call(**_kwargs):
+        peek = get_session(mock_db_session.get_bind())
+        try:
+            rows = peek.query(ApiUsage).filter_by(correlation_id="corr-reserve").all()
+            observed.extend((row.status, row.cost) for row in rows)
+        finally:
+            peek.close()
+        return SimpleNamespace(
+            text="{}",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=1000,
+                cached_content_token_count=0,
+                candidates_token_count=100,
+                total_token_count=1100,
+            ),
+        )
+
+    _client, transport = _seeded_transport(mock_db_session, provider_call=provider_call)
+    transport.generate_structured(_request(correlation_id="corr-reserve"))
+
+    # While the provider ran, the day's ledger already carried the reservation.
+    assert observed == [("reserved", GEMINI_RESERVED_COST_PER_CALL)]
+    rows = mock_db_session.query(ApiUsage).filter_by(correlation_id="corr-reserve").all()
+    assert len(rows) == 1  # the same row, settled: no second insert
+    assert rows[0].status == "success"
+    assert rows[0].input_tokens == 1000
+    assert 0 < rows[0].cost < GEMINI_RESERVED_COST_PER_CALL
+
+
+def test_failed_call_settles_the_reservation_as_a_zero_cost_failure(mock_db_session):
+    _client, transport = _seeded_transport(
+        mock_db_session, provider_call=RuntimeError("invalid request")
+    )
+
+    with pytest.raises(RuntimeError):
+        transport.generate_structured(_request(correlation_id="corr-reserve-fail"))
+
+    rows = mock_db_session.query(ApiUsage).filter_by(correlation_id="corr-reserve-fail").all()
+    assert len(rows) == 1
+    assert rows[0].status == "failure"
+    assert rows[0].cost == 0
+    assert rows[0].error_message == "RuntimeError"
+    assert mock_db_session.query(ApiUsage).filter_by(status="reserved").count() == 0
+
+
+def test_success_without_usage_metadata_releases_the_reservation(mock_db_session):
+    _client, transport = _seeded_transport(
+        mock_db_session,
+        provider_call=lambda **_kwargs: SimpleNamespace(text="{}", usage_metadata=None),
+    )
+
+    transport.generate_structured(_request(correlation_id="corr-release"))
+
+    assert mock_db_session.query(ApiUsage).count() == 0
+
+
+def test_failure_before_the_provider_call_releases_the_reservation(mock_db_session):
+    client, transport = _seeded_transport(mock_db_session, provider_call=None)
+
+    with pytest.raises(KeyError):
+        transport.generate_structured(
+            _request(
+                correlation_id="corr-no-doc",
+                document=OpaqueDocumentReference("document_never_uploaded"),
+            )
+        )
+
+    client.models.generate_content.assert_not_called()
+    assert mock_db_session.query(ApiUsage).count() == 0
+
+
+def test_overlapping_calls_cannot_both_pass_the_budget_check(mock_db_session):
+    # Leave room for exactly one reservation: the second overlapping call must
+    # see the first call's reservation and stop before reaching the provider.
+    mock_db_session.add(
+        ApiUsage(
+            model_name=EXTRACTION_MODEL,
+            input_tokens=0,
+            output_tokens=0,
+            total_tokens=0,
+            cached_input_tokens=0,
+            cost=DEFAULT_DAILY_BUDGET - GEMINI_RESERVED_COST_PER_CALL / 2,
+            status="success",
+            request_type="test",
+            timestamp=datetime.utcnow(),
+        )
+    )
+    mock_db_session.commit()
+
+    second_client, second = _seeded_transport(mock_db_session, provider_call=None)
+
+    def first_provider_call(**_kwargs):
+        # Simulates a second worker calling while the first is mid-flight.
+        with pytest.raises(Exception, match=r"STOPS: API Daily Quota Exceeded"):
+            second.generate_structured(_request(correlation_id="corr-second"))
+        return SimpleNamespace(text="{}", usage_metadata=None)
+
+    first_client, first = _seeded_transport(mock_db_session, provider_call=first_provider_call)
+    first.generate_structured(_request(correlation_id="corr-first"))
+
+    assert first_client.models.generate_content.call_count == 1
+    second_client.models.generate_content.assert_not_called()
+    assert (
+        mock_db_session.query(ApiUsage)
+        .filter_by(correlation_id="corr-second", status="budget_blocked")
+        .count()
+        == 1
+    )

@@ -20,7 +20,11 @@ from google.genai import types
 from sqlalchemy.engine import Engine
 
 from core.application.usage_service import UsageService
-from core.constants import DEFAULT_DAILY_BUDGET, GEMINI_MAX_OUTPUT_TOKENS
+from core.constants import (
+    DEFAULT_DAILY_BUDGET,
+    GEMINI_MAX_OUTPUT_TOKENS,
+    GEMINI_RESERVED_COST_PER_CALL,
+)
 from core.database import get_session
 from core.logger import logger
 from core.platform.config import gemini_request_timeout_seconds
@@ -145,11 +149,27 @@ class GeminiTransport:
             return UsageService(session)
         return self.usage_service
 
-    def _is_over_budget(self) -> bool:
+    def _reserve_usage(
+        self, request: StructuredGenerationRequest, correlation_id: str
+    ) -> int | None:
+        """Reserve budget for one call; None means the daily budget is spent."""
         with self._database_session_scope() as session:
-            return bool(
-                self._usage_service_for(session).is_over_budget(daily_limit=DEFAULT_DAILY_BUDGET)
+            reserved = self._usage_service_for(session).reserve_usage(
+                model_name=request.model,
+                request_type=request.request_type,
+                correlation_id=correlation_id,
+                daily_limit=DEFAULT_DAILY_BUDGET,
+                reserved_cost=GEMINI_RESERVED_COST_PER_CALL,
             )
+            return None if reserved is None else int(reserved.id)
+
+    def _settle_usage(self, reservation_id: int, **kwargs) -> None:
+        with self._database_session_scope() as session:
+            self._usage_service_for(session).settle_usage(reservation_id, **kwargs)
+
+    def _release_usage(self, reservation_id: int) -> None:
+        with self._database_session_scope() as session:
+            self._usage_service_for(session).release_usage(reservation_id)
 
     def _record_usage(self, **kwargs) -> None:
         with self._database_session_scope() as session:
@@ -299,7 +319,11 @@ class GeminiTransport:
     ) -> StructuredGenerationResult:
         """Execute one neutral request while preserving baseline accounting."""
         correlation_id = request.correlation_id or new_correlation_id("llm")
-        if self._is_over_budget():
+        # Check-and-reserve in one transaction so concurrent workers cannot all
+        # pass the budget check; the provider call itself runs with no
+        # accounting transaction open.
+        reservation_id = self._reserve_usage(request, correlation_id)
+        if reservation_id is None:
             message = (
                 f"STOPS: API Daily Quota Exceeded (${DEFAULT_DAILY_BUDGET}). "
                 "Processing halted to prevent billing."
@@ -329,7 +353,12 @@ class GeminiTransport:
             )
             raise GeminiTransportError(message)
 
-        contents, config = self._sdk_request_parts(request)
+        try:
+            contents, config = self._sdk_request_parts(request)
+        except Exception:
+            # Nothing was sent to the provider; give the budget back.
+            self._release_usage(reservation_id)
+            raise
         max_retries = 2
         attempt = 0
         response = None
@@ -379,7 +408,8 @@ class GeminiTransport:
 
         if response is None:
             error_message = self._error_summary(last_error) if last_error else "LLM call failed"
-            self._record_usage(
+            self._settle_usage(
+                reservation_id,
                 model_name=request.model,
                 input_tokens=0,
                 output_tokens=0,
@@ -424,7 +454,8 @@ class GeminiTransport:
                     "retries": attempt,
                 },
             )
-            self._record_usage(
+            self._settle_usage(
+                reservation_id,
                 model_name=request.model,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
@@ -435,6 +466,10 @@ class GeminiTransport:
                 correlation_id=correlation_id,
                 latency_ms=elapsed_ms,
             )
+        else:
+            # No usage metadata means no cost can be attributed; the baseline
+            # recorded nothing for such calls, so the reservation is released.
+            self._release_usage(reservation_id)
         self._last_call_retries = attempt
 
         provider_request_id = getattr(response, "response_id", None)
