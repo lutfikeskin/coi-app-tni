@@ -140,6 +140,7 @@ def _run_instrumented_pipeline(
     transport = MagicMock()
     transport.upload_document.return_value = uploaded_file
     transport.delete_document.side_effect = delete_error
+    transport.provider_file_name.return_value = "files/orphaned-mock"
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
 
@@ -299,6 +300,20 @@ class TestPipelineDiagnosticStages:
         assert set(cleanup) == {"name", "status", "duration_ms"}
         assert cleanup["status"] == "failed"
         transport.delete_document.assert_called_once()
+        # The provider's file id (not document content) is kept for a manual sweep.
+        transport.provider_file_name.assert_called_once_with(
+            OpaqueDocumentReference("document-mock-upload")
+        )
+        from core.database import AppEvent
+
+        warned = (
+            mock_db_session.query(AppEvent)
+            .filter(AppEvent.event_name == "gemini_file_cleanup_failed")
+            .all()
+        )
+        assert len(warned) == 1
+        assert warned[0].metadata_json["provider_file_name"] == "files/orphaned-mock"
+        assert warned[0].correlation_id == saved.correlation_id
 
     def test_success_survives_lifecycle_session_failure_after_cleanup(
         self, pipeline, mock_db_session, monkeypatch

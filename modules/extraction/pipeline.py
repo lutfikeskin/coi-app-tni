@@ -447,12 +447,39 @@ class ExtractionPipeline:
             cleanup_status = "success"
         except Exception:
             cleanup_status = "failed"
+            self._warn_orphaned_provider_document(ctx, uploaded_file)
         self._record_run_step(
             ctx,
             "gemini_file_cleanup",
             cleanup_status,
             duration_ms=_elapsed_ms(cleanup_started),
         )
+
+    def _warn_orphaned_provider_document(self, ctx: ExtractionContext, uploaded_file) -> None:
+        """Record the provider file id of a document whose cleanup failed.
+
+        The id is the provider's resource name, not document content; keeping it
+        in telemetry lets an operator sweep the file by hand.
+        """
+        name_for = getattr(self._provider, "provider_file_name", None)
+        provider_file_name = name_for(uploaded_file) if callable(name_for) else None
+        metadata = {"provider_file_name": str(provider_file_name or "unknown")[:120]}
+        try:
+            persist_event(
+                self.session,
+                "gemini_file_cleanup_failed",
+                category="extraction",
+                level="warning",
+                correlation_id=ctx.correlation_id,
+                status="failed",
+                metadata=metadata,
+            )
+        except Exception:
+            logger.warning(
+                "gemini_file_cleanup_failed correlation_id={} provider_file_name={}",
+                ctx.correlation_id,
+                metadata["provider_file_name"],
+            )
 
     def _apply_cached_classification(self, cached_result: dict, ctx: ExtractionContext) -> None:
         """Keep cached model evidence while applying the effective selection."""

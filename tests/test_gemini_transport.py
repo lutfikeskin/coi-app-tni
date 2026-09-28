@@ -190,8 +190,95 @@ def test_generate_records_non_retryable_failure_and_rethrows_same_error():
 
     assert raised.value is error
     assert usage.logged[0]["status"] == "failure"
-    assert usage.logged[0]["error_message"] == "invalid request"
+    # Only the exception class is persisted; raw SDK text never reaches ApiUsage.
+    assert usage.logged[0]["error_message"] == "RuntimeError"
+    assert "invalid request" not in str(usage.logged[0])
     assert transport.retries_for("corr-fail") == 0
+
+
+def test_failure_summary_keeps_class_and_code_but_not_text():
+    class ProviderError(Exception):
+        def __init__(self, message, code):
+            super().__init__(message)
+            self.code = code
+
+    usage = FakeUsageService()
+    client = FakeClient()
+    client.models.generate_content.side_effect = ProviderError(
+        "request body: policy 123 insured Jane", 400
+    )
+    transport = GeminiTransport(client=client, usage_service=usage)
+
+    with (
+        patch("modules.extraction.gemini_transport.log_event") as log_event,
+        pytest.raises(ProviderError),
+    ):
+        transport.generate_structured(_request(correlation_id="corr-summary"))
+
+    assert usage.logged[0]["error_message"] == "ProviderError 400"
+    failed = [call for call in log_event.call_args_list if call.args[0] == "llm_failed"]
+    assert failed[0].kwargs["metadata"]["error"] == "ProviderError 400"
+    assert "Jane" not in str(log_event.call_args_list)
+    assert len(GeminiTransport._error_summary(RuntimeError("x" * 500))) <= 120
+
+
+def test_retry_metadata_records_error_class_not_text():
+    usage = FakeUsageService()
+    client = FakeClient()
+    client.models.generate_content.side_effect = [
+        RuntimeError("429 rate limit for insured Jane Doe"),
+        SimpleNamespace(text="{}", usage_metadata=None),
+    ]
+    transport = GeminiTransport(client=client, usage_service=usage)
+    transport._record_telemetry = MagicMock()
+
+    with (
+        patch("modules.extraction.gemini_transport.time.sleep"),
+        patch("modules.extraction.gemini_transport.log_event") as log_event,
+    ):
+        transport.generate_structured(_request(correlation_id="corr-retry-meta"))
+
+    metadata = transport._record_telemetry.call_args.kwargs["metadata"]
+    assert metadata["error_class"] == "RuntimeError"
+    assert "error" not in metadata
+    assert "Jane" not in str(metadata)
+    assert "Jane" not in str(log_event.call_args_list)
+
+
+def test_delete_document_keeps_reference_until_provider_confirms():
+    usage = FakeUsageService()
+    client = FakeClient()
+    transport = GeminiTransport(client=client, usage_service=usage)
+    document = transport.upload_document(b"pdf")
+
+    client.files.delete.side_effect = RuntimeError("permission denied")
+    with pytest.raises(RuntimeError):
+        transport.delete_document(document)
+    assert client.files.delete.call_count == 1  # not retryable: one attempt
+    assert document.token in transport._documents
+    assert transport.provider_file_name(document) == "files/uploaded"
+
+    client.files.delete.side_effect = [RuntimeError("503 unavailable"), RuntimeError("500"), None]
+    with patch("modules.extraction.gemini_transport.time.sleep") as sleep:
+        transport.delete_document(document)
+    assert client.files.delete.call_count == 4  # 1 + two retryable failures + success
+    assert [call.args[0] for call in sleep.call_args_list] == [0.5, 1.0]
+    assert document.token not in transport._documents
+    assert transport.provider_file_name(document) is None
+
+
+def test_delete_document_gives_up_after_two_retries():
+    usage = FakeUsageService()
+    client = FakeClient()
+    transport = GeminiTransport(client=client, usage_service=usage)
+    document = transport.upload_document(b"pdf")
+    client.files.delete.side_effect = RuntimeError("503 unavailable")
+
+    with patch("modules.extraction.gemini_transport.time.sleep"), pytest.raises(RuntimeError):
+        transport.delete_document(document)
+
+    assert client.files.delete.call_count == 3
+    assert document.token in transport._documents
 
 
 def test_generate_budget_block_is_accounted_without_calling_provider():
