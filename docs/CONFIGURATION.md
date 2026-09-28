@@ -44,6 +44,7 @@ Unless a row says otherwise, give all three roles the same environment.
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
 | `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
 | `TELEMETRY_HASH_SALT` | all | **Secret.** Random value of at least 32 characters used as the HMAC-SHA256 key for the pseudonymous policy-number, VIN, name, and address hashes in telemetry and audit metadata. Production startup fails when it is missing or shorter than 32 characters. Use the same value on every role so hashes correlate. |
+| `MALWARE_SCANNER_URL` | web, worker | `tcp://host:3310` of a clamd service. Every uploaded PDF is streamed to it (INSTREAM) before it leaves quarantine; `FOUND` rejects the upload and an unreachable or ambiguous scanner fails closed. Required in production unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` (see [Upload malware scanning](#upload-malware-scanning)). |
 
 `APP_PASSWORD` must be **empty** in production; local password login is
 rejected there.
@@ -59,6 +60,14 @@ rejected there.
 
 The bucket must be private. Bucket encryption, versioning, and backup are the
 host's responsibility.
+
+## Upload malware scanning
+
+| Variable | Default | Description |
+|---|---|---|
+| `MALWARE_SCANNER_URL` | empty | `tcp://host:3310` of a clamd service (see the required table). Development and test use the allow-all scanner when it is empty. |
+| `MALWARE_SCANNER_TIMEOUT_SECONDS` | `30` | Connect and reply timeout per scan. A timeout fails closed: the job ends with `malware_scan_unavailable` and the upload is rejected. |
+| `MALWARE_SCAN_ACCEPT_ALLOW_ALL` | empty | Exactly `1` records the explicit decision to run production **without** a scanner; uploads are then promoted unscanned. Production startup fails when neither this nor `MALWARE_SCANNER_URL` is set. |
 
 ## Gmail drafts (Create COI)
 
@@ -162,8 +171,10 @@ Size PostgreSQL `max_connections` for
 Not used in production: `APP_PASSWORD`, `WEB_LOCAL_ADMIN_EMAIL`,
 `SQLITE_DB_PATH`, `WEB_ARTIFACT_DIR`, `WEB_*_JOBS_INLINE`,
 `EXTRACTION_PRIVATE_ACCURACY_ROOT`, and the `ACCURACY_*` evaluation
-variables. `RAILWAY_GIT_COMMIT_SHA` is set automatically on Railway only;
-use `WEB_ASSET_VERSION` elsewhere.
+variables (`ACCURACY_MAX_CASE_COST_USD`, default `0.05`, is the per-case
+reserve the live runner holds back so `ACCURACY_MAX_PROVIDER_COST_USD` is
+never overspent by a case). `RAILWAY_GIT_COMMIT_SHA` is set automatically on
+Railway only; use `WEB_ASSET_VERSION` elsewhere.
 
 ## Minimal production example
 
@@ -191,7 +202,8 @@ GMAIL_OAUTH_REDIRECT_URI=https://coi.example.com/gmail/callback
 GMAIL_TOKEN_ENCRYPTION_KEY=***
 ADMIN_EMAILS=admin@example.com
 GEMINI_API_KEY=***
-TELEMETRY_HASH_SALT=***
+TELEMETRY_HASH_SALT=***                 # 32+ random characters
+MALWARE_SCANNER_URL=tcp://clamd.internal:3310
 ```
 
 After configuration, verify from the target environment with

@@ -174,11 +174,16 @@ generated artifacts expire after 10 minutes. Report artifacts expire after one
 hour. The scheduled cleanup task is idempotent and records storage deletion
 failures.
 
-The current malware scanner implementation is `allow_all` in development,
-test, and production. Structural, MIME, hash, authorization, and quarantine
-checks still run, but this repository does not provide an external malware
-scanner or fail-closed production integration. Treat uploaded content as
-untrusted and keep the scanner limitation visible in deployment decisions.
+Malware scanning is a clamd INSTREAM adapter selected by
+`MALWARE_SCANNER_URL`. Uploads leave quarantine only on an explicit `OK`;
+`FOUND`, timeouts, connection failures, and unexpected replies fail closed and
+reject the upload. In production the factory refuses to fall back to the
+allow-all scanner: startup fails unless a scanner URL is set or
+`MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` records the decision to promote uploads
+unscanned. Development and test use `allow_all`. Structural, MIME, hash,
+authorization, and quarantine checks run in every environment; still treat
+uploaded content as untrusted, and keep any allow-all acceptance visible in
+deployment decisions.
 
 ## Jobs and external providers
 

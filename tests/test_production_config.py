@@ -17,6 +17,7 @@ def production_env():
         "WEB_S3_ENDPOINT_URL": "https://storage.example.test",
         "WEB_FORWARDED_ALLOW_IPS": "127.0.0.1",
         "TELEMETRY_HASH_SALT": "unit-test-salt-0123456789abcdef0123456789",
+        "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
     }
 
 
@@ -44,6 +45,9 @@ def test_valid_production_roles(production_env, role):
         ("REDIS_URL", "redis://user:secret@redis.example.test:6379/0"),
         ("TELEMETRY_HASH_SALT", ""),
         ("TELEMETRY_HASH_SALT", "secret-but-short"),
+        ("MALWARE_SCANNER_URL", ""),
+        ("MALWARE_SCANNER_URL", "http://user:secret@clamd.internal:3310"),
+        ("MALWARE_SCANNER_URL", "tcp://clamd.internal:notaport"),
         ("WEB_S3_BUCKET", ""),
         ("WEB_S3_ENDPOINT_URL", "http://storage.example.test"),
         ("WEB_S3_ENDPOINT_URL", "https://user:secret@storage.example.test"),
@@ -123,6 +127,29 @@ def test_telemetry_salt_error_does_not_echo_the_value(production_env):
         validate_production_environment(production_env)
     assert "secret" not in str(caught.value)
     assert "32" in str(caught.value)
+
+
+def test_production_requires_a_scanner_or_an_explicit_allow_all_acceptance(production_env):
+    production_env.pop("MALWARE_SCANNER_URL")
+    with pytest.raises(ValueError) as caught:
+        validate_production_environment(production_env)
+    message = str(caught.value)
+    assert "MALWARE_SCANNER_URL" in message
+    assert "MALWARE_SCAN_ACCEPT_ALLOW_ALL" in message
+    production_env["MALWARE_SCAN_ACCEPT_ALLOW_ALL"] = "yes"
+    with pytest.raises(ValueError, match="MALWARE_SCAN_ACCEPT_ALLOW_ALL"):
+        validate_production_environment(production_env)
+    production_env["MALWARE_SCAN_ACCEPT_ALLOW_ALL"] = "1"
+    validate_production_environment(production_env)
+
+
+@pytest.mark.parametrize("timeout", ["0", "-5", "soon"])
+def test_scanner_timeout_is_validated_at_startup(production_env, timeout):
+    production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = timeout
+    with pytest.raises(ValueError, match="MALWARE_SCANNER_TIMEOUT_SECONDS"):
+        validate_production_environment(production_env)
+    production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = "15"
+    validate_production_environment(production_env)
 
 
 def test_celery_redis_tls_options_follow_the_scheme():

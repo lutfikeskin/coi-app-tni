@@ -77,7 +77,9 @@ With `APP_ENV=production`, validation requires:
   or `verify-full`;
 - an explicit `REDIS_URL` using `rediss://`;
 - `WEB_S3_BUCKET` for durable artifact storage;
-- `TELEMETRY_HASH_SALT` of at least 32 characters; and
+- `TELEMETRY_HASH_SALT` of at least 32 characters;
+- `MALWARE_SCANNER_URL` (`tcp://host:3310`, clamd) or the explicit
+  `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1`; and
 - `WEB_FORWARDED_ALLOW_IPS` for the web role.
 
 Hosts ending in `.railway.internal` or `.internal` are private-network
@@ -234,11 +236,15 @@ review save or discard. COI previews and generated COI artifacts expire after
 idempotent and records a deletion error when storage cannot be reached.
 
 Uploads are size-limited, checked for PDF magic bytes and content type, hashed,
-and stored as quarantined artifacts. The current scanner factory uses the
-`allow_all` scanner in every environment. The `FailClosedMalwareScanner`
-adapter exists for explicit injection and tests, but no external malware
-scanner service is configured by this repository. Do not describe the current
-upload path as malware scanned or fail-closed.
+and stored as quarantined artifacts. With `MALWARE_SCANNER_URL` set, the
+extraction worker streams each upload to clamd (INSTREAM) before promotion: an
+`OK` verdict promotes it, `FOUND` rejects it, and an unreachable, slow, or
+ambiguous scanner fails closed (the job ends with `malware_scan_unavailable`
+and the artifact is rejected). Without a scanner URL, production refuses to
+start unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` records the decision to promote
+uploads unscanned; development and test use the allow-all scanner. Run clamd
+(for example the `clamav/clamav` image) as a private service and keep its
+signatures updated; readiness does not check it.
 
 ## Health and dependency checks
 
