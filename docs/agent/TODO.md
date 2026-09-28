@@ -7,7 +7,7 @@ only when its tests pass.
 ## 0. Setup
 
 - [x] Decide runtime: rebuilt on `main` with Pydantic AI; Tau branch kept for reference only.
-- [x] New migrations chained after `u6v7w8x9y0z1` (`v7w8x9y0z1a2`, `w8x9y0z1a2b3`, `x9y0z1a2b3c4`, `y0z1a2b3c4d5`).
+- [x] New migrations chained after `u6v7w8x9y0z1` (`v7w8x9y0z1a2`, `w8x9y0z1a2b3`, `x9y0z1a2b3c4`, `y0z1a2b3c4d5`, `z1a2b3c4d5e6`).
 - [x] Runtime spike with a fake model: tool calls, full-run streaming, history round-trip, limits, no auto-registered tools.
 - [x] Pin `pydantic-ai-slim[google]==2.31.0`; no shared dependency changed.
 

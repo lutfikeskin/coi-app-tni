@@ -27,6 +27,23 @@ Commits `a8bf31b` to the commit that adds this file, in order.
 | M3 | Decided: turning the assistant off is a variable change plus restart; the docs no longer promise a two-second switch. | `734f182` |
 | M7 | Decided: the Gemini project is on the paid tier, so customer data is covered by Google's paid-service terms. | `734f182` |
 
+**Codex Security scan of this branch** (Daybreak Blue, revision `8ef6e92`, five low
+findings; results in the private `dayblue-scans` repository)
+
+| Finding | Fix | Commit |
+| --- | --- | --- |
+| Agent body limit enforced only after full buffering | A declared `Content-Length` above 16 KiB is refused before the stream is read; otherwise the body is read in chunks and abandoned once the cap is crossed. | `99a5aa9` |
+| Letter generation exposed raw exception text | `LetterDocumentService.generate` returns a fixed message with a correlation id and logs the diagnostic server-side. | `99a5aa9` |
+| Spreadsheet formulas in the additional-interest, Bitrix preview and audit exports | Shared sinks on `main`; fixed there in the exports PR, not on this branch. | — |
+
+**Full-scan finding on the letter flow** (`csf_3441`, carried onto this branch by the
+`LetterDocumentService` refactor): previews are now rows in `letter_previews`
+(migration `z1a2b3c4d5e6`, current head) bound to their creator with a one-hour
+expiry; preview and download routes refuse other people's previews, take the
+issuance details from the row rather than the URL, and record one issuance per
+preview; the cleanup task purges expired previews. The agent browser test no
+longer passes production services or provider keys to its server. `e065cb7`.
+
 **Codex review of PR #80** (`66cd9f3`): the admin page counts only the current
 tenant's replies; `AGENT_DAILY_TOKENS` below one turn's reservation is refused at
 startup; an interrupted run is charged by the limits in its own manifest. The
