@@ -48,6 +48,7 @@ from core.database import (
     Document,
     ExtractedField,
     ExtractionRun,
+    Job,
     Policy,
     PolicyHistory,
     PolicyRelationship,
@@ -2147,3 +2148,65 @@ def test_executor_soft_time_limit_marks_job_failed_with_timeout_code(tmp_path):
         assert job.error_code == "extraction_timeout"
         assert job.error_detail == "The document took too long to extract."
         assert job.lease_token is None
+
+
+def test_create_process_pdf_job_caps_outstanding_jobs_per_user(tmp_path):
+    from core.application.errors import TooManyRequestsError
+    from web.errors import _application_status
+
+    engine = init_db(str(tmp_path / "extract-outstanding-cap.db"))
+    store = InMemoryArtifactStore()
+    first_uuid, sha = _seed_user_and_job(engine, store, idempotency_key="cap-first")
+
+    def _create(key: str, *, cap: int):
+        with UnitOfWork(engine) as uow:
+            user = uow.session.query(AppUser).filter_by(email="op@example.com").one()
+            actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+            service = ExtractionJobService(
+                uow.session, store, actor=actor, max_outstanding_jobs_per_user=cap
+            )
+            created = service.create_process_pdf_job(
+                content=_minimal_pdf(),
+                filename="policy.pdf",
+                content_type="application/pdf",
+                sha256=sha,
+                idempotency_key=key,
+                force_refresh=True,
+            )
+            uow.commit()
+            return created
+
+    # One queued job already; a cap of 1 refuses the next upload...
+    with pytest.raises(TooManyRequestsError) as raised:
+        _create("cap-second", cap=1)
+    assert _application_status(raised.value) == 429
+    assert raised.value.error_code == "rate_limit.exceeded"
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Job).count() == 1
+        assert uow.session.query(Artifact).count() == 1  # nothing quarantined for the refusal
+
+    # ...replaying the accepted upload's idempotency key is still a no-op, not a refusal...
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email="op@example.com").one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        replay = ExtractionJobService(
+            uow.session, store, actor=actor, max_outstanding_jobs_per_user=1
+        ).create_process_pdf_job(
+            content=_minimal_pdf(),
+            filename="policy.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="cap-first",
+        )
+        assert replay.created is False
+        assert str(replay.snapshot.job_id) == first_uuid
+
+    # ...and a cap of 2 admits it.
+    assert _create("cap-second", cap=2).created is True
+
+    # Finished jobs do not count against the cap.
+    with UnitOfWork(engine) as uow:
+        for row in uow.session.query(Job).all():
+            row.status = JobStatus.SUCCEEDED.value
+        uow.commit()
+    assert _create("cap-third", cap=1).created is True

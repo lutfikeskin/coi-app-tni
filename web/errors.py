@@ -15,6 +15,7 @@ from core.application.errors import (
     ProviderUnavailableError,
     ReauthenticationRequiredError,
     ResourceNotFoundError,
+    TooManyRequestsError,
     UnauthorizedError,
     UnsupportedMediaError,
 )
@@ -43,6 +44,8 @@ def _application_status(exc: ApplicationError) -> int:
         return 413
     if isinstance(exc, UnsupportedMediaError):
         return 415
+    if isinstance(exc, TooManyRequestsError):
+        return 429
     if isinstance(exc, ProviderUnavailableError):
         return 503
     return 400

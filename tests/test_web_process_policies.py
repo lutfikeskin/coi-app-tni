@@ -2733,3 +2733,42 @@ def test_upload_path_rejects_body_above_batch_cap(monkeypatch, tmp_path):
     assert streamed.json()["error_code"] == "payload.too_large"
     assert fallback.status_code == 413
     assert fallback.json()["error_code"] == "payload.too_large"
+
+
+def test_upload_over_outstanding_cap_is_reported_as_a_rejected_file(monkeypatch, tmp_path):
+    db_path = tmp_path / "process-outstanding-cap.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER", "1")
+    # Celery mode: jobs stay queued (dispatch is a no-op recorder), so the
+    # second file in the batch meets a full queue.
+    settings = _settings(extraction_jobs_celery_enabled=True)
+    session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
+    dispatched: list[str] = []
+
+    app = create_app(settings, rate_limiter=MemoryRateLimiter())
+    with TestClient(app) as client:
+        monkeypatch.setattr(
+            app.state.runtime, "dispatch_job", lambda job_uuid: dispatched.append(job_uuid)
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/policies/process")
+        _, idem = _csrf_and_idempotency(page.text)
+        response = client.post(
+            "/policies/process/uploads",
+            data={"_csrf": session.csrf_token, "idempotency_key": idem},
+            files=[
+                ("file", ("first.pdf", _blank_pdf(width=72, height=72), "application/pdf")),
+                ("file", ("second.pdf", _blank_pdf(width=144, height=144), "application/pdf")),
+            ],
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        location = response.headers["location"]
+        assert "uploaded=1" in location
+        assert "upload_errors=1" in location
+        queue_page = client.get(location)
+
+    assert queue_page.status_code == 200
+    assert "1 file(s) were rejected" in queue_page.text
+    assert len(dispatched) == 1

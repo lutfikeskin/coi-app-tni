@@ -13,6 +13,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from uuid import uuid4
 
+from sqlalchemy import func
+
 from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
 from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.dto.extraction_review import (
@@ -36,6 +38,7 @@ from core.application.errors import (
     OperationNotRetryableError,
     ResourceNotFoundError,
     StaleVersionError,
+    TooManyRequestsError,
     UnsupportedMediaError,
 )
 from core.application.evaluation_corpus import (
@@ -79,6 +82,7 @@ from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
+from core.platform.config import DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
 
 try:
     from celery.exceptions import SoftTimeLimitExceeded
@@ -144,11 +148,40 @@ class ExtractionJobService:
         artifact_store: ArtifactStore,
         *,
         actor: AuditActor | None = None,
+        max_outstanding_jobs_per_user: int = DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER,
     ) -> None:
         self.session = session
         self.artifact_store = artifact_store
         self.actor = actor
+        self.max_outstanding_jobs_per_user = max(1, int(max_outstanding_jobs_per_user))
         self.operations = JobOperationsService(session, actor=actor)
+
+    def _reserve_outstanding_job_slot(self) -> None:
+        """Refuse a new upload once this actor's queued/running extractions hit the cap.
+
+        The actor's AppUser row is locked FOR UPDATE for the rest of the
+        transaction so two concurrent uploads on PostgreSQL serialize here
+        instead of both passing the count. SQLite ignores the lock, which is
+        fine for single-process development.
+        """
+        if self.actor is None or self.actor.user_id is None:
+            return
+        self.session.query(AppUser).filter(AppUser.id == self.actor.user_id).with_for_update().all()
+        outstanding = (
+            self.session.query(func.count(Job.id))
+            .filter(
+                Job.actor_user_id == self.actor.user_id,
+                Job.job_type == EXTRACTION_PROCESS_PDF_JOB_TYPE,
+                Job.status.in_((JobStatus.QUEUED.value, JobStatus.RUNNING.value)),
+            )
+            .scalar()
+            or 0
+        )
+        if int(outstanding) >= self.max_outstanding_jobs_per_user:
+            raise TooManyRequestsError(
+                f"You already have {int(outstanding)} uploads waiting or processing. "
+                "Wait for some to finish before uploading more."
+            )
 
     def create_process_pdf_job(
         self,
@@ -234,6 +267,7 @@ class ExtractionJobService:
                 )
             return CreatedJob(snapshot=self.operations.snapshot(existing), created=False)
 
+        self._reserve_outstanding_job_slot()
         upload = store_quarantine_pdf(
             self.artifact_store,
             content=content,
