@@ -53,6 +53,8 @@ _UPLOAD_FORM_OVERHEAD_BYTES = 1024 * 1024
 # that parse to what the largest upload form may legitimately send.
 _CSRF_FORM_MAX_FILES = max(EXTRACTION_UPLOAD_MAX_FILES, CORPUS_UPLOAD_MAX_FILES) + 1
 _CSRF_FORM_MAX_FIELDS = 50
+# Anonymous GETs that write a row per call (a sign-in attempt) or redeem one.
+_PREAUTH_RATE_LIMITED_GETS = frozenset({"/auth/login", "/auth/callback"})
 
 
 def _safe_identifier(value: str | None) -> str:
@@ -324,7 +326,25 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                         uow.commit()
 
         rate_result: RateLimitResult | None = None
-        if request.method in _UNSAFE_METHODS:
+        if request.method == "GET" and request.url.path in _PREAUTH_RATE_LIMITED_GETS:
+            client_host = request.client.host if request.client is not None else None
+            result = await request.app.state.rate_limiter.check(
+                rate_limit_key(user_id=None, client_host=client_host, scope="auth"),
+                limit=settings.auth_rate_limit,
+                window_seconds=60,
+            )
+            rate_result = result
+            if not result.allowed:
+                response = _safe_error(
+                    429,
+                    "Too many sign-in attempts. Try again later.",
+                    "rate_limit.exceeded",
+                    correlation_id,
+                )
+                response.headers["Retry-After"] = str(result.retry_after)
+            else:
+                response = await call_next(request)
+        elif request.method in _UNSAFE_METHODS:
             web_session = request.state.web_session
             client_host = request.client.host if request.client is not None else None
             result = await request.app.state.rate_limiter.check(
@@ -401,6 +421,10 @@ def install_security_middleware(app, settings: WebSettings) -> None:
             correlation_id=correlation_id,
             settings=settings,
         )
+        if raw_token and "Cache-Control" not in response.headers:
+            # Anything rendered for a signed-in browser must not outlive the
+            # session in a shared browser's disk or back/forward cache.
+            response.headers["Cache-Control"] = "private, no-store"
         return response
 
     # Added last so it wraps request_security: the byte cap must run before the

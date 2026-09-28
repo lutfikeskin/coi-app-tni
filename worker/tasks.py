@@ -77,6 +77,8 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             "extraction_cache_purge_errors": 0,
             "usage_reservations_expired": 0,
             "usage_reservation_errors": 0,
+            "auth_attempts_deleted": 0,
+            "auth_attempt_purge_errors": 0,
         }
         try:
             with runtime.unit_of_work() as uow:
@@ -101,6 +103,14 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
         except Exception:
             logger.exception("jobs.cleanup_artifacts usage reservation sweep failed")
             payload["usage_reservation_errors"] = 1
+        try:
+            with runtime.unit_of_work() as uow:
+                deleted = runtime.web_auth_attempts(uow.session).purge_expired()
+                uow.commit()
+            payload["auth_attempts_deleted"] = int(deleted or 0)
+        except Exception:
+            logger.exception("jobs.cleanup_artifacts auth attempt purge failed")
+            payload["auth_attempt_purge_errors"] = 1
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:

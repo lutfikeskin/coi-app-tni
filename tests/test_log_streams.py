@@ -6,7 +6,11 @@ import logging.config
 import sys
 from pathlib import Path
 
-from core.platform.log_streams import BelowWarningFilter, route_stream_handlers
+from core.platform.log_streams import (
+    BelowWarningFilter,
+    StripAccessQueryFilter,
+    route_stream_handlers,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,6 +71,7 @@ def test_uvicorn_log_config_sends_info_to_stdout_and_warnings_to_stderr():
     assert handlers["problems"]["stream"] == "ext://sys.stderr"
     assert handlers["problems"]["level"] == "WARNING"
     assert handlers["access"]["stream"] == "ext://sys.stdout"
+    assert handlers["access"]["filters"] == ["strip_query"]
     assert config["loggers"]["uvicorn"]["handlers"] == ["info", "problems"]
     # The file must load as-is: this is what `uvicorn --log-config` does.
     logging.config.dictConfig(config)
@@ -110,3 +115,31 @@ def test_service_processes_split_loguru_by_level():
 
     assert "INFO-LINE" in stdout and "WARN-LINE" not in stdout
     assert "WARN-LINE" in stderr and "INFO-LINE" not in stderr
+
+
+def test_access_log_filter_drops_query_strings_from_the_request_line():
+    from uvicorn.logging import AccessFormatter
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("1.2.3.4:1", "GET", "/auth/callback?code=SENTINEL&state=X", "1.1", 303),
+        None,
+    )
+
+    assert StripAccessQueryFilter().filter(record) is True
+    line = AccessFormatter(fmt='%(client_addr)s - "%(request_line)s" %(status_code)s').format(
+        record
+    )
+    assert "SENTINEL" not in line
+    assert '"GET /auth/callback HTTP/1.1" 303' in line
+
+
+def test_access_log_filter_leaves_other_records_alone():
+    plain = logging.LogRecord("x", logging.INFO, __file__, 1, "hello %s", ("world",), None)
+
+    assert StripAccessQueryFilter().filter(plain) is True
+    assert plain.args == ("world",)

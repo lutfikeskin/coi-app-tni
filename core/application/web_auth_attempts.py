@@ -50,9 +50,11 @@ class WebAuthAttemptService:
         binding = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
         nonce = secrets.token_urlsafe(32)
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode("ascii")).digest()
-        ).rstrip(b"=").decode("ascii")
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+            .rstrip(b"=")
+            .decode("ascii")
+        )
         self.session.add(
             WebAuthAttempt(
                 state_hash=self._hash(state),
@@ -73,6 +75,25 @@ class WebAuthAttemptService:
             nonce=nonce,
             return_to=return_to,
         )
+
+    def purge_expired(
+        self,
+        *,
+        now: datetime | None = None,
+        grace: timedelta = timedelta(hours=1),
+    ) -> int:
+        """Delete attempts whose expiry passed more than ``grace`` ago.
+
+        Both consumed and abandoned attempts carry ``expires_at``, so one
+        sweep bounds the table regardless of whether sign-in completed.
+        """
+        timestamp = now or datetime.utcnow()
+        deleted = (
+            self.session.query(WebAuthAttempt)
+            .filter(WebAuthAttempt.expires_at < timestamp - grace)
+            .delete(synchronize_session=False)
+        )
+        return int(deleted or 0)
 
     def consume(
         self,
