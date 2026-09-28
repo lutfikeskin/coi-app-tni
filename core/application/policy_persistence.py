@@ -593,7 +593,7 @@ class PolicyPersistenceService:
             metadata={
                 "has_parent": bool(parent),
                 "parent_policy_id": parent.id if parent else None,
-                "parent_policy_hash": private_hash(parent_policy_number, length=8),
+                "parent_policy_hash": private_hash(parent_policy_number),
             },
         )
         if commit:

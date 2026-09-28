@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,84 @@ def test_bad_seed_file_keeps_database_holders_available(mock_db_session, tmp_pat
     else:
         path.mkdir()
     assert query.search_holders().match_count == 1
+
+
+def test_import_script_is_idempotent_against_sqlite(tmp_path, capsys):
+    from sqlalchemy import create_engine
+
+    from core.database import Base
+    from scripts.import_coi_holders import EXIT_COMPLETED, EXIT_ENVIRONMENT, main
+
+    db_path = tmp_path / "holders.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    with mock_session(engine) as session:
+        session.add(
+            CoiHolder(tenant_id=1, name_key="already there", name="Already There", email="a@x.test")
+        )
+        session.commit()
+    engine.dispose()
+    db_url = f"sqlite:///{db_path}"
+
+    seed = tmp_path / "seed.json"
+    seed.write_text(
+        json.dumps(
+            [
+                {"name": "Alpha LLC", "address": "10 Road", "city": "Dallas", "state": "TX"},
+                {"name": "alpha llc", "address": "11 Road", "city": "Dallas", "state": "TX"},
+                {"name": "Beta Transport", "email": "certs@beta.example"},
+                {"name": "ALREADY THERE", "email": "seed@x.test"},
+                {"address": "no name"},
+                "not a record",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    assert main([]) == EXIT_ENVIRONMENT
+    assert main(["--path", str(seed)]) == EXIT_ENVIRONMENT
+
+    assert main(["--db-url", db_url, "--path", str(seed), "--dry-run"]) == EXIT_COMPLETED
+    out = capsys.readouterr().out
+    assert out.startswith("DRY-RUN:")
+    assert "imported=2" in out and "existing=1" in out
+    assert "invalid=2" in out and "duplicate_in_file=1" in out and "records=6" in out
+    with mock_session(create_engine(db_url)) as session:
+        assert session.query(CoiHolder).count() == 1
+
+    assert main(["--db-url", db_url, "--path", str(seed)]) == EXIT_COMPLETED
+    out = capsys.readouterr().out
+    assert out.startswith("APPLY:")
+    assert "imported=2" in out and "existing=1" in out
+    for value in ("Alpha", "Beta", "Dallas", "beta.example", "Already"):
+        assert value not in out
+
+    assert main(["--db-url", db_url, "--path", str(seed)]) == EXIT_COMPLETED
+    out = capsys.readouterr().out
+    assert "imported=0" in out and "existing=3" in out
+
+    with mock_session(create_engine(db_url)) as session:
+        rows = {row.name_key: row for row in session.query(CoiHolder).filter_by(tenant_id=1)}
+        assert set(rows) == {"already there", "alpha llc", "beta transport"}
+        # Later seed entries win, matching load_coi_holders(); existing rows are untouched.
+        assert rows["alpha llc"].name == "alpha llc"
+        assert rows["alpha llc"].address == "11 Road"
+        assert rows["already there"].email == "a@x.test"
+        assert rows["beta transport"].email == "certs@beta.example"
+        assert session.query(CoiHolder).filter_by(tenant_id=2).count() == 0
+        merged = load_coi_holders(tmp_path / "missing.json", session=session, tenant_id=1)
+        assert len(merged) == 3
+
+
+@contextmanager
+def mock_session(engine):
+    from core.database import get_session
+
+    session = get_session(engine)
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 def test_seed_library_excludes_empire_national():

@@ -302,7 +302,7 @@ class BitrixSyncService:
     def _run_metadata(self, client: BitrixClient, *, stage_ids: list[str] | None) -> dict[str, Any]:
         host = urlparse(client.webhook_url).netloc
         return {
-            "webhook_host": private_hash(host, length=10) if host else "",
+            "webhook_host": private_hash(host) if host else "",
             "stage_filter_count": len(stage_ids or []),
             "interval_hours": self.interval_hours,
         }

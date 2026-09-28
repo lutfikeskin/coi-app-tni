@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from accuracy_harness import fixture_inventory  # pyright: ignore[reportMissingImports]
 
@@ -16,6 +18,7 @@ from .report import (
     _nearest_rank_percentile,
     _summarize_cases,
 )
+
 
 def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
     """Return the live cohort from the accuracy manifest, not directory discovery."""
@@ -47,9 +50,7 @@ def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
                 if not pdf_path.is_file():
                     continue
                 relative_key = str(golden_path.relative_to(root).with_suffix(""))
-                fixture_digest = hashlib.sha256(
-                    relative_key.encode("utf-8")
-                ).hexdigest()[:12]
+                fixture_digest = hashlib.sha256(relative_key.encode("utf-8")).hexdigest()[:12]
                 cases.append(
                     {
                         "id": f"private:{fixture_digest}",
@@ -67,11 +68,32 @@ def _estimate_cost(usage: dict) -> float:
     fresh = max(0, prompt_tokens - cached_tokens)
     cached = min(prompt_tokens, cached_tokens)
     output = int(usage.get("output_tokens") or 0)
-    return (
-        fresh * 0.25 / 1_000_000
-        + cached * 0.025 / 1_000_000
-        + output * 1.50 / 1_000_000
-    )
+    return fresh * 0.25 / 1_000_000 + cached * 0.025 / 1_000_000 + output * 1.50 / 1_000_000
+
+
+DEFAULT_MAX_CASE_COST_USD = 0.05
+
+
+def _max_case_cost_usd() -> float:
+    """Conservative ceiling for one case's provider cost (ACCURACY_MAX_CASE_COST_USD)."""
+    raw = (os.getenv("ACCURACY_MAX_CASE_COST_USD") or "").strip()
+    try:
+        value = float(raw) if raw else DEFAULT_MAX_CASE_COST_USD
+    except ValueError:
+        return DEFAULT_MAX_CASE_COST_USD
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_MAX_CASE_COST_USD
+    return value
+
+
+def _case_cost_reserve(costs: list[float]) -> float:
+    """Budget to hold back before starting a case.
+
+    The worst observed case so far or the configured ceiling, whichever is
+    larger, so the cap is enforced before the provider call rather than
+    after the money is spent.
+    """
+    return max(max(costs, default=0.0), _max_case_cost_usd())
 
 
 def _durable_run_usage(
@@ -125,6 +147,7 @@ def _durable_run_steps(run_id: int) -> Any:
     finally:
         session.close()
 
+
 def _run_live_cases(
     api_key: str,
     max_cases: int,
@@ -134,7 +157,10 @@ def _run_live_cases(
     max_provider_cost_usd: float | None = None,
     steps_lookup: Callable[[int], Any] | None = None,
 ) -> dict:
-    from accuracy_config import CARRIER_FIELD_WEIGHTS, VARIABLE_COUNT_TOLERANCE  # pyright: ignore[reportMissingImports]
+    from accuracy_config import (  # pyright: ignore[reportMissingImports]
+        CARRIER_FIELD_WEIGHTS,
+    )
+
     from core.extraction_canonical import canonicalize_extraction_payload
     from core.extraction_compare import compare_extraction_details
     from modules.extraction import process_pdf
@@ -154,9 +180,15 @@ def _run_live_cases(
         golden = json.loads(golden_path.read_text(encoding="utf-8"))
         meta = golden.get("_meta") or {}
         carrier = case.get("carrier") or meta.get("carrier") or "default"
-        config = dict(
-            CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"])
-        )
+        config = dict(CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"]))
+        if (
+            max_provider_cost_usd is not None
+            and sum(costs) + _case_cost_reserve(costs) > max_provider_cost_usd
+        ):
+            # Reserve the worst plausible case cost before calling the
+            # provider; a case that cannot fit the remaining budget never starts.
+            cost_cap_reached = True
+            break
         result, usage, error = process_pdf(
             pdf_path.read_bytes(),
             api_key=api_key,
@@ -164,28 +196,18 @@ def _run_live_cases(
         )
         usage = _durable_run_usage(result, usage or {})
         if steps_lookup is not None:
-            run_id = (
-                result.get("_extraction_run_id")
-                if isinstance(result, dict)
-                else None
-            )
+            run_id = result.get("_extraction_run_id") if isinstance(result, dict) else None
             if run_id:
                 from .m07_gate import _m07_stage_aggregates
 
-                run_stage_aggregates.append(
-                    _m07_stage_aggregates(steps_lookup(int(run_id)))
-                )
+                run_stage_aggregates.append(_m07_stage_aggregates(steps_lookup(int(run_id))))
         token_totals["input"] += int(usage.get("prompt_tokens") or 0)
-        token_totals["cached_input"] += int(
-            usage.get("cached_content_tokens") or 0
-        )
+        token_totals["cached_input"] += int(usage.get("cached_content_tokens") or 0)
         token_totals["output"] += int(usage.get("output_tokens") or 0)
         token_totals["total"] += int(usage.get("total_tokens") or 0)
         durations.append(int(usage.get("duration_ms") or 0))
         costs.append(
-            float(usage["cost"])
-            if usage.get("cost") is not None
-            else _estimate_cost(usage)
+            float(usage["cost"]) if usage.get("cost") is not None else _estimate_cost(usage)
         )
         if usage.get("config_fingerprint"):
             run_contracts.add(
@@ -233,17 +255,12 @@ def _run_live_cases(
                 "tier": case.get("tier") or tier,
                 **dimensions,
                 "compare_mode": comparison_data["compare_mode"],
-                "passed": not any(
-                    check.get("status") == "critical" for check in checks
-                ),
+                "passed": not any(check.get("status") == "critical" for check in checks),
                 "pipeline_error": bool(error),
                 "checks": checks,
             }
         )
-        if (
-            max_provider_cost_usd is not None
-            and sum(costs) >= max_provider_cost_usd
-        ):
+        if max_provider_cost_usd is not None and sum(costs) >= max_provider_cost_usd:
             cost_cap_reached = True
             break
 
@@ -255,9 +272,7 @@ def _run_live_cases(
             "document_type": case["document_type"],
             "policy_type": case["policy_type"],
             "fields": [
-                check["field"]
-                for check in case["checks"]
-                if check.get("status") == "critical"
+                check["field"] for check in case["checks"] if check.get("status") == "critical"
             ],
         }
         for case in case_results
@@ -266,9 +281,7 @@ def _run_live_cases(
     report = {
         **summary,
         "available_case_count": len(available_cases),
-        "complete_case_set": (
-            len(cases) == len(available_cases) and not cost_cap_reached
-        ),
+        "complete_case_set": (len(cases) == len(available_cases) and not cost_cap_reached),
         "coverage_error_count": sum(
             counts["critical_errors"]
             for field, counts in summary["by_field"].items()
@@ -294,7 +307,5 @@ def _run_live_cases(
     if steps_lookup is not None:
         from .m07_gate import _cohort_m07_stage_aggregates
 
-        report["diagnostic_stage_aggregates"] = _cohort_m07_stage_aggregates(
-            run_stage_aggregates
-        )
+        report["diagnostic_stage_aggregates"] = _cohort_m07_stage_aggregates(run_stage_aggregates)
     return report

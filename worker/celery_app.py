@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import ssl
+from urllib.parse import urlsplit
 
 from celery import Celery
 from celery.signals import after_setup_logger, after_setup_task_logger
@@ -15,6 +17,20 @@ from core.platform.production import validate_production_environment
 def _broker_url() -> str:
     validate_production_environment()
     return (os.environ.get("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
+
+
+def _redis_ssl_options(url: str) -> dict[str, dict[str, int]]:
+    """Celery/Kombu need explicit TLS settings for rediss:// URLs.
+
+    Certificate verification is required; a URL query parameter
+    (``?ssl_cert_reqs=...``) still overrides these defaults for the backend.
+    Plain redis:// URLs (private network only in production) get no TLS
+    settings, because Kombu would otherwise force TLS onto them.
+    """
+    if urlsplit(url).scheme != "rediss":
+        return {}
+    tls = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    return {"broker_use_ssl": dict(tls), "redis_backend_use_ssl": dict(tls)}
 
 
 def _positive_int(name: str, default: int) -> int:
@@ -82,6 +98,7 @@ celery_app.conf.update(
     # re-logged every loguru line at WARNING.
     worker_redirect_stdouts=False,
     beat_schedule=_beat_schedule(),
+    **_redis_ssl_options(_broker_url()),
 )
 celery_app.autodiscover_tasks(["worker"])
 

@@ -1599,7 +1599,26 @@ def init_db(db_name="insurance_data.db"):
         verify_postgres_schema(engine)
         return engine
 
-    sqlite_db_name = _sqlite_db_name_from_url(url)
+    return _init_sqlite_engine(_sqlite_db_name_from_url(url))
+
+
+def init_sqlite_db(db_path):
+    """Initialize an explicit SQLite file; never consults DATABASE_URL or SQLITE_DB_PATH.
+
+    For SQLite-only maintenance commands whose target must be exactly the file
+    the operator named, even when the shell also carries a PostgreSQL
+    DATABASE_URL. Accepts a filesystem path or a ``sqlite:`` URL.
+    """
+    text = str(db_path).strip()
+    if not text:
+        raise ValueError("init_sqlite_db requires a SQLite file path.")
+    if "://" in text and not text.startswith("sqlite:"):
+        raise ValueError("init_sqlite_db accepts SQLite file paths or sqlite:// URLs only.")
+    sqlite_db_name = _sqlite_db_name_from_url(text) if text.startswith("sqlite:") else text
+    return _init_sqlite_engine(sqlite_db_name)
+
+
+def _init_sqlite_engine(sqlite_db_name: str):
     engine = _create_sqlite_engine(sqlite_db_name)
     with engine.connect() as connection:
         if engine.dialect.name == "sqlite":
