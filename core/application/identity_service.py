@@ -618,6 +618,14 @@ class IdentityService:
             return None
         tenant = self._review_tenant_id(policy, tenant_id)
         if customer.account_id and customer.party_id:
+            # A complete legacy bridge is reused only when both ends sit in the
+            # policy's tenant; an ID-only bridge would otherwise span tenants.
+            bridged_account = self.session.get(Account, customer.account_id)
+            bridged_party = self.session.get(Party, customer.party_id)
+            if bridged_account is not None:
+                self._require_same_tenant(int(bridged_account.tenant_id), tenant, "account")
+            if bridged_party is not None:
+                self._require_same_tenant(int(bridged_party.tenant_id), tenant, "party")
             policy.account_id = customer.account_id
             return AccountResolution(
                 account_id=customer.account_id,

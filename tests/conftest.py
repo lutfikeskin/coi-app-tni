@@ -47,13 +47,11 @@ def is_disposable_postgres_url(url_text: str, env=None) -> bool:
         DISPOSABLE_DATABASE_SUFFIX
     ):
         return True
-    if host in LOCAL_DATABASE_HOSTS:
-        return True
-    if host:
+    if host and host not in LOCAL_DATABASE_HOSTS:
         return False
-    # No authority host usually means a local Unix socket
-    # (postgresql+psycopg2:///postgres), but libpq also accepts the host through
-    # the query string, so that must be local or absent too.
+    # A local (or absent) authority host is not enough: libpq also accepts
+    # host= / hostaddr= in the query string and those override the authority,
+    # so every such entry must be local or a socket path.
     query_hosts = []
     for key in ("host", "hostaddr"):
         value = url.query.get(key)
