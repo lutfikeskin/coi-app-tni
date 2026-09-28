@@ -95,8 +95,11 @@ def validate_production_environment(
     if endpoint:
         try:
             parsed = urlsplit(endpoint)
+            scheme_ok = parsed.scheme == "https" or (
+                parsed.scheme == "http" and _plaintext_allowed(parsed.hostname, source)
+            )
             valid = (
-                parsed.scheme == "https"
+                scheme_ok
                 and bool(parsed.hostname)
                 and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
             )
@@ -105,7 +108,9 @@ def validate_production_environment(
             valid = False
         if not valid:
             raise ValueError(
-                "WEB_S3_ENDPOINT_URL must be an HTTPS endpoint without credentials or query parameters."
+                "WEB_S3_ENDPOINT_URL must be an HTTPS endpoint without credentials or query "
+                "parameters (HTTP only for a private-network host or with "
+                f"{PLAINTEXT_OVERRIDE_VAR}=1)."
             ) from None
     if len((source.get("TELEMETRY_HASH_SALT") or "").strip()) < TELEMETRY_HASH_SALT_MIN_LENGTH:
         raise ValueError(

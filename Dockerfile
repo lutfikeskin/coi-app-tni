@@ -19,4 +19,4 @@ COPY --chown=app:app . ./
 
 USER app
 
-CMD ["sh", "scripts/railway-start.sh"]
+CMD ["sh", "scripts/start.sh"]

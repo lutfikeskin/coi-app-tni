@@ -82,10 +82,11 @@ With `APP_ENV=production`, validation requires:
   `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1`; and
 - `WEB_FORWARDED_ALLOW_IPS` for the web role.
 
-Hosts ending in `.railway.internal` or `.internal` are private-network
-transports and may use plaintext `postgresql://` and `redis://` URLs. For any
-other host, `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is the only way to skip the
-TLS requirement; set it only when the transport is independently isolated.
+Hosts whose name ends in `.internal` (Railway's private names end in
+`.railway.internal`) are private-network transports and may use plaintext
+`postgresql://`, `redis://`, and `http://` storage endpoints. For any other
+host, `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is the only way to skip the TLS
+requirement; set it only when the transport is independently isolated.
 
 `WEB_PUBLIC_ORIGIN` must be an absolute HTTPS origin in production, and
 `APP_PASSWORD` must be empty. If `WEB_S3_ENDPOINT_URL` is set, it must be an
@@ -100,14 +101,15 @@ secret store. Relevant secret settings include Google OIDC credentials, the
 Gmail token encryption key, the Gemini API key, Bitrix credentials, database,
 Redis, and object-storage credentials.
 
-## Railway process commands
+## Process commands
 
-`railway.toml` runs `scripts/railway-predeploy.sh` and uses `/health/ready` as
-the health check. The predeploy script validates settings and runs
-`python -m alembic upgrade head` for the `web` role. It skips migrations for
-`worker` and `scheduler`.
+`scripts/migrate.sh` validates settings and runs `python -m alembic upgrade head`
+for the `web` role; it skips migrations for `worker` and `scheduler`. Run it
+once per release before the new `web` image serves traffic. On Railway,
+`railway.toml` runs it as the pre-deploy command and uses `/health/ready` as
+the health check.
 
-`scripts/railway-start.sh` validates settings and starts:
+`scripts/start.sh` (the image's default command) validates settings and starts:
 
 ```text
 web       uvicorn web.app:app --host 0.0.0.0 --proxy-headers --log-config deploy/uvicorn-logging.json
@@ -124,6 +126,54 @@ stderr, so hosts that label stderr as errors (Railway does) show severity
 correctly. `core/platform/log_streams.py` implements the split for loguru,
 Celery, and the Uvicorn log config. Command-line scripts (no `SERVICE_ROLE`)
 keep every log line on stderr because several print JSON reports on stdout.
+
+## Self-hosting on one server
+
+`deploy/docker-compose.production.yml` runs the whole stack on a single Linux
+host such as a Hetzner VM: Caddy (TLS termination), `web`, `worker`, one
+`scheduler`, a one-shot `migrate` job, PostgreSQL, Redis, MinIO, and clamd. It
+reads every application setting from `.env.production` in the repository root
+(gitignored). Nothing except Caddy publishes a port.
+
+Points that differ from Railway:
+
+- **Private network.** The compose file gives PostgreSQL, Redis, MinIO, and
+  clamd the aliases `postgres.internal`, `redis.internal`, `minio.internal`,
+  and `clamd.internal`. Use those names in `DATABASE_URL`, `REDIS_URL`,
+  `WEB_S3_ENDPOINT_URL` (`http://minio.internal:9000`), and
+  `MALWARE_SCANNER_URL` (`tcp://clamd.internal:3310`) so the production TLS
+  rule is satisfied without `ALLOW_PLAINTEXT_PRIVATE_NETWORK`. Anything that
+  leaves the host (a managed database, a remote bucket) must use TLS.
+- **Trusted proxy.** The `web` port is not published, so only Caddy can reach
+  it; the compose file therefore sets `WEB_FORWARDED_ALLOW_IPS=*`. If the
+  application port is ever exposed on the host, replace `*` with Caddy's
+  address.
+- **Public origin.** Set `WEB_PUBLIC_ORIGIN`, the hostname in
+  `deploy/Caddyfile`, and both Google redirect URIs to the new domain, and
+  register the URIs in Google Cloud before cutover.
+- **Asset version.** Set `WEB_ASSET_VERSION` to the release or commit id on
+  every deploy; there is no platform variable to fall back on.
+- **Migrations.** `migrate` runs `scripts/migrate.sh` and the application
+  containers wait for it. Rebuild and restart with
+  `docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build`.
+- **Logs.** Docker keeps stdout and stderr per container (`docker compose logs
+  web`); ship them to the company's log store or rotate them with the Docker
+  `json-file` driver options.
+- **Backups.** Schedule `pg_dump` of the `postgres` container (or run
+  PostgreSQL on a managed instance with point-in-time recovery) and mirror the
+  MinIO bucket off the host. Test a restore before the first cutover.
+- **clamd.** The `clamav/clamav` image downloads its signature database on
+  first start, which can take several minutes; `web` and `worker` wait for its
+  health check. Keep the container running so signatures stay current.
+- **Secrets.** `.env.production` holds every secret; restrict it to the
+  deploying user (`chmod 600`) and keep it out of images and backups.
+
+Moving from Railway: export the PostgreSQL database with `pg_dump` and restore
+it into the new instance, copy the bucket (artifacts are short-lived, so an
+empty bucket is acceptable), set the new environment file, run the stack, run
+`python scripts/check_operational_dependencies.py` from inside the `web`
+container, sign in with Google, then switch DNS. Keep the Railway services
+until the new host has served real traffic.
 
 ## Database and schema changes
 
