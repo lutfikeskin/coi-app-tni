@@ -1,0 +1,9 @@
+# Reverse proxy for deploy/docker-compose.production.yml.
+# Replace the hostname with the value of WEB_PUBLIC_ORIGIN (without https://).
+# Caddy obtains and renews the Let's Encrypt certificate itself; the host's
+# DNS record must point at this server and ports 80/443 must be open.
+
+coi.example.com {
+	encode gzip
+	reverse_proxy web:8080
+}

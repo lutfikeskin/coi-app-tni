@@ -101,6 +101,19 @@ def test_private_network_hosts_may_use_plaintext_transports(
     validate_production_environment(production_env)
 
 
+def test_private_network_object_storage_may_use_http(production_env):
+    production_env["WEB_S3_ENDPOINT_URL"] = "http://minio.internal:9000"
+    validate_production_environment(production_env)
+
+
+def test_public_object_storage_endpoint_must_use_https(production_env):
+    production_env["WEB_S3_ENDPOINT_URL"] = "http://storage.example.net:9000"
+    with pytest.raises(ValueError, match="WEB_S3_ENDPOINT_URL"):
+        validate_production_environment(production_env)
+    production_env["ALLOW_PLAINTEXT_PRIVATE_NETWORK"] = "1"
+    validate_production_environment(production_env)
+
+
 def test_plaintext_override_is_explicit_and_exact(production_env):
     production_env["DATABASE_URL"] = "postgresql+psycopg2://app:secret@db.example.test/app"
     production_env["REDIS_URL"] = "redis://redis.example.test:6379/0"
@@ -227,7 +240,7 @@ def test_blank_storage_defaults_match_http_settings():
     assert worker.s3_prefix == web.s3_prefix == "artifacts"
 
 
-@pytest.mark.parametrize("script", ["railway-start.sh", "railway-predeploy.sh"])
+@pytest.mark.parametrize("script", ["start.sh", "migrate.sh"])
 def test_deployment_scripts_require_explicit_environment(script):
     import os
     import shutil

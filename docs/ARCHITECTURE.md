@@ -6,7 +6,7 @@ The application on `main` uses FastAPI, Jinja2, and the vendored HTMX 4.0.0 runt
 
 ## System context
 
-Railway is the deployment target, with PostgreSQL, Redis, Celery workers, a scheduler, and private object storage. Actual service configuration must be verified through the operations checks; this document is not a deployment attestation.
+The runtime is one container image run as three roles (web, worker, scheduler) against PostgreSQL, Redis, and a private S3-compatible bucket. Railway hosts it today; the same image and settings run on a self-managed server (see `OPERATIONS.md`). Actual service configuration must be verified through the operations checks; this document is not a deployment attestation.
 
 Immutable `PolicyRevision` records hold canonical policy history. Current `Policy` and child rows are the operational projection used by searches, forms, and document generation.
 

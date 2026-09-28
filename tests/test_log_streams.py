@@ -78,7 +78,7 @@ def test_uvicorn_log_config_sends_info_to_stdout_and_warnings_to_stderr():
 
 
 def test_start_script_passes_the_uvicorn_log_config():
-    script = (ROOT / "scripts" / "railway-start.sh").read_text(encoding="utf-8")
+    script = (ROOT / "scripts" / "start.sh").read_text(encoding="utf-8")
 
     assert "--log-config deploy/uvicorn-logging.json" in script
 

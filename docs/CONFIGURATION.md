@@ -32,12 +32,12 @@ Unless a row says otherwise, give all three roles the same environment.
 |---|---|---|
 | `APP_ENV` | all | `production`, `development`, or `test`. `production` enables the strict checks below and disables development-only features. |
 | `SERVICE_ROLE` | all | `web`, `worker`, or `scheduler`. Must match the process being started. |
-| `DATABASE_URL` | all | **Secret.** PostgreSQL SQLAlchemy URL, e.g. `postgresql+psycopg2://user:pass@host:5432/coi_app?sslmode=require`. Production refuses SQLite and requires `sslmode=require`, `verify-ca`, or `verify-full` unless the host ends in `.railway.internal` or `.internal` (private network) or `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is set. |
+| `DATABASE_URL` | all | **Secret.** PostgreSQL SQLAlchemy URL, e.g. `postgresql+psycopg2://user:pass@host:5432/coi_app?sslmode=require`. Production refuses SQLite and requires `sslmode=require`, `verify-ca`, or `verify-full` unless the host ends in `.internal` (a private-network name; Railway's end in `.railway.internal`) or `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is set. |
 | `REDIS_URL` | all | **Secret.** Celery broker and rate-limit store. Production requires `rediss://` (TLS, certificate verification on) with the same private-network exception as `DATABASE_URL`. |
-| `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL` and `REDIS_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (VPC peering, sidecar tunnel). |
+| `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL`, `REDIS_URL`, and `WEB_S3_ENDPOINT_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (one Docker network on one host, VPC peering, sidecar tunnel). Prefer `*.internal` aliases, which need no override. |
 | `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
 | `WEB_PUBLIC_ORIGIN` | web | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks. |
-| `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy. |
+| `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy, for example when its port is not published outside a Docker network. |
 | `GOOGLE_OAUTH_CLIENT_ID` | web | Google OAuth client ID. Production login is Google sign-in only. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
@@ -53,7 +53,7 @@ rejected there.
 
 | Variable | Default | Description |
 |---|---|---|
-| `WEB_S3_ENDPOINT_URL` | AWS | Endpoint for non-AWS storage (MinIO, Ceph, etc.). Must be HTTPS in production, without credentials in the URL. |
+| `WEB_S3_ENDPOINT_URL` | AWS | Endpoint for non-AWS storage (MinIO, Ceph, etc.). Must be HTTPS in production, without credentials in the URL; HTTP is accepted only for a `*.internal` host or with `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1`. |
 | `WEB_S3_ACCESS_KEY` / `WEB_S3_SECRET_KEY` | empty | **Secret.** Set both or neither. Neither means the standard AWS credential chain (instance role, etc.). |
 | `WEB_S3_REGION` | `us-east-1` | Bucket region. |
 | `WEB_S3_PREFIX` | `artifacts` | Key prefix inside the bucket. |
@@ -109,8 +109,8 @@ In the Google Cloud project that owns the OAuth client:
 | Variable | Default | Description |
 |---|---|---|
 | `WEB_ALLOWED_HOSTS` | host of `WEB_PUBLIC_ORIGIN` | Comma-separated `Host` headers accepted. |
-| `WEB_UVICORN_WORKERS` | `2` | Uvicorn worker processes (used by the checked-in start script). |
-| `PORT` | `8080` | Listen port (used by the checked-in start script). |
+| `WEB_UVICORN_WORKERS` | `2` | Uvicorn worker processes (read by `scripts/start.sh`). |
+| `PORT` | `8080` | Listen port (read by `scripts/start.sh`). |
 | `WEB_SESSION_ABSOLUTE_HOURS` | `8` | Maximum session lifetime (max 168). |
 | `WEB_SESSION_IDLE_MINUTES` | `60` | Idle timeout (max 1440). |
 | `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up (see SECURITY.md). |
@@ -120,7 +120,7 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_EXTRACTION_UPLOAD_MAX_BYTES` | 25 MiB | Maximum upload size per PDF (max 100 MiB). |
 | `WEB_REPORT_SYNC_ROW_LIMIT` | `500` | Reports larger than this run as background jobs. |
 | `WEB_REPORT_SYNC_BYTE_LIMIT` | `5000000` | Same, by output size. |
-| `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. |
+| `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. Railway fills it from `RAILWAY_GIT_COMMIT_SHA` when unset; every other host must set it. |
 | `AUTO_APPROVED_DOMAINS` | empty | Comma-separated email domains whose users are approved automatically on first sign-in. Others wait for admin approval. |
 | `VIN_DECODE_ENABLED` | `true` | Look up vehicle model and body class through the public NHTSA vPIC API when extraction leaves them blank. This sends full VINs to NHTSA (see SECURITY.md). Set to `false` to keep VINs in-house; missing models then stay blank. |
 
@@ -130,7 +130,7 @@ In the Google Cloud project that owns the OAuth client:
 |---|---|---|
 | `WEB_EXTRACTION_JOBS_CELERY` | off | `true` sends PDF extraction to the worker. Required for extraction in production. |
 | `WEB_REPORT_JOBS_CELERY` | off | `true` sends large reports to the worker. |
-| `CELERY_WORKER_CONCURRENCY` | `2` | Worker concurrency (used by the checked-in start script). |
+| `CELERY_WORKER_CONCURRENCY` | `2` | Worker concurrency (read by `scripts/start.sh`). |
 | `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `120` | Scheduler: how often stale jobs are reclaimed. |
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
@@ -186,8 +186,8 @@ APP_ENV=production
 SERVICE_ROLE=web            # worker / scheduler for the other processes
 DATABASE_URL=postgresql+psycopg2://coi_app:***@db.example.net:5432/coi_app?sslmode=verify-full
 REDIS_URL=rediss://default:***@redis.example.net:6380/0
-# Private-network hosts (*.internal, *.railway.internal) may use plaintext
-# postgresql://... and redis://... without ALLOW_PLAINTEXT_PRIVATE_NETWORK.
+# Hosts named *.internal may use plaintext postgresql://, redis:// and
+# http:// storage endpoints without ALLOW_PLAINTEXT_PRIVATE_NETWORK.
 WEB_S3_BUCKET=coi-artifacts
 WEB_S3_ENDPOINT_URL=https://minio.internal
 WEB_S3_ACCESS_KEY=***
