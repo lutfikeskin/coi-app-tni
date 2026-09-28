@@ -23,6 +23,7 @@ if str(_E2E_DIR) not in sys.path:
 
 from support.auth import inject_session_cookie, login_as_admin, login_as_operator
 from support.seed import LOCAL_PASSWORD, seed_e2e_database
+from support.server_env import server_env
 
 REPO_ROOT = _REPO_ROOT
 
@@ -77,27 +78,23 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
     )
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
-    env = os.environ.copy()
-    env.update(
-        {
-            "APP_ENV": "development",
-            "APP_PASSWORD": LOCAL_PASSWORD,
-            "WEB_PUBLIC_ORIGIN": base_url,
-            "WEB_EXTRACTION_JOBS_INLINE": "1",
-            "WEB_REPORT_JOBS_INLINE": "1",
-            "WEB_ARTIFACT_DIR": str(artifact_dir),
-            "COI_HOLDERS_PATH": str(holders_path),
-            "WEB_LOCAL_ADMIN_EMAIL": "local-admin@localhost",
-            "WEB_MUTATION_RATE_LIMIT": "1000",
-        }
+    # Allowlisted inheritance only: the developer shell or CI runner must not
+    # hand the server its S3, Redis, provider, or CRM configuration.
+    env = server_env(
+        APP_ENV="development",
+        APP_PASSWORD=LOCAL_PASSWORD,
+        WEB_PUBLIC_ORIGIN=base_url,
+        WEB_EXTRACTION_JOBS_INLINE="1",
+        WEB_REPORT_JOBS_INLINE="1",
+        WEB_ARTIFACT_DIR=str(artifact_dir),
+        COI_HOLDERS_PATH=str(holders_path),
+        WEB_LOCAL_ADMIN_EMAIL="local-admin@localhost",
+        WEB_MUTATION_RATE_LIMIT="1000",
     )
-    # Avoid inheriting a production-like APP_ENV from the developer shell.
     if e2e_database_url:
         env["DATABASE_URL"] = e2e_database_url
-        env.pop("SQLITE_DB_PATH", None)
     else:
         env["SQLITE_DB_PATH"] = str(db_path)
-        env.pop("DATABASE_URL", None)
 
     python = sys.executable
     log_path = work / "uvicorn.log"
