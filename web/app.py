@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatch
 from core.application.malware_scan import build_malware_scanner
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.config import RuntimeSettings
+from core.platform.log_streams import StripAccessQueryFilter
 from core.platform.production import validate_production_environment
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
@@ -140,6 +142,17 @@ class _StaticAssetRevalidateMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def _install_access_log_filter() -> None:
+    """Drop query strings from uvicorn access lines however the server was launched.
+
+    deploy/uvicorn-logging.json registers the same filter, but the documented
+    local commands start uvicorn without --log-config.
+    """
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, StripAccessQueryFilter) for item in access.filters):
+        access.addFilter(StripAccessQueryFilter())
+
+
 def _build_bitrix_preview_store(settings: WebSettings) -> BitrixPreviewStore:
     # Web runs several processes; Redis lets a preview fetched in one be applied
     # from another. Production startup already requires REDIS_URL.
@@ -156,6 +169,7 @@ def create_app(
     rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     web_settings = settings if settings is not None else WebSettings.from_env()
+    _install_access_log_filter()
     app = FastAPI(
         title="TNI COI Platform",
         docs_url=None,

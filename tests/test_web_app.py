@@ -452,3 +452,21 @@ def test_request_body_cap_is_read_from_environment():
     assert WebSettings.from_env(
         {"WEB_PUBLIC_ORIGIN": "http://127.0.0.1:8080"}
     ).max_request_bytes == (1024 * 1024)
+
+
+def test_access_log_query_filter_is_installed_without_a_log_config(monkeypatch, tmp_path):
+    import logging
+
+    from core.platform.log_streams import StripAccessQueryFilter
+
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "web-access-filter.db"))
+    access = logging.getLogger("uvicorn.access")
+    for item in list(access.filters):
+        if isinstance(item, StripAccessQueryFilter):
+            access.removeFilter(item)
+
+    create_app()
+    create_app()
+
+    installed = [item for item in access.filters if isinstance(item, StripAccessQueryFilter)]
+    assert len(installed) == 1

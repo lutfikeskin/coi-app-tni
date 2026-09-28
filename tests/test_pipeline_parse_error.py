@@ -134,6 +134,9 @@ def _run_instrumented_pipeline(
     ticks=SUCCESS_CLOCK_TICKS,
     uploaded_file=None,
     delete_error=None,
+    invoke_error=None,
+    cache_save_error=None,
+    retries_error=None,
 ):
     from modules.extraction.document_routing import RoutingDecision
 
@@ -143,6 +146,7 @@ def _run_instrumented_pipeline(
     transport.provider_file_name.return_value = "files/orphaned-mock"
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
+    transport.retries_for.side_effect = retries_error
 
     processor = MagicMock()
     processor.get_hash.return_value = "abc123"
@@ -164,6 +168,7 @@ def _run_instrumented_pipeline(
 
     cache = MagicMock()
     cache.get.return_value = None
+    cache.save.side_effect = cache_save_error
 
     client = MagicMock()
     with (
@@ -186,6 +191,7 @@ def _run_instrumented_pipeline(
         patch(
             "modules.extraction.pipeline.invoke_extraction",
             return_value=StructuredGenerationResult(text='{"policy": {}}'),
+            side_effect=invoke_error,
         ),
         patch(
             "modules.extraction.pipeline.parse_json_response",
@@ -335,4 +341,40 @@ class TestPipelineDiagnosticStages:
         assert data["classification"] == {"policy_type": "commercial_auto"}
         transport.delete_document.assert_called_once_with(
             OpaqueDocumentReference("document-mock-upload")
+        )
+
+
+def test_soft_time_limit_escapes_the_pipeline(pipeline):
+    """The worker's soft limit must reach the executor, not become an error result."""
+    import pytest
+
+    with pytest.raises(pipeline_module.SoftTimeLimitExceeded):
+        _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock"),
+            invoke_error=pipeline_module.SoftTimeLimitExceeded(),
+        )
+
+
+def test_soft_time_limit_escapes_best_effort_handlers(pipeline):
+    """A soft limit during the cache save must not turn into a successful result."""
+    import pytest
+
+    with pytest.raises(pipeline_module.SoftTimeLimitExceeded):
+        _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock"),
+            cache_save_error=pipeline_module.SoftTimeLimitExceeded(),
+        )
+
+
+def test_soft_time_limit_escapes_retry_bookkeeping(pipeline):
+    """The best-effort retry lookups must not swallow the soft limit either."""
+    import pytest
+
+    with pytest.raises(pipeline_module.SoftTimeLimitExceeded):
+        _run_instrumented_pipeline(
+            pipeline,
+            uploaded_file=SimpleNamespace(name="files/mock"),
+            retries_error=pipeline_module.SoftTimeLimitExceeded(),
         )

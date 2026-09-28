@@ -225,8 +225,8 @@ tenant, use the idempotent import; it needs an explicit target, never reads
 an ambient `DATABASE_URL`, and prints counts only:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl --path holders.json --dry-run
-.\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl --path holders.json
+.\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl --path holders.json --tenant-id 2 --dry-run
+.\.venv\Scripts\python.exe scripts/import_coi_holders.py --db-url $targetUrl --path holders.json --tenant-id 2
 ```
 
 `COI_HOLDERS_PATH` may point at a private file library that is merged with

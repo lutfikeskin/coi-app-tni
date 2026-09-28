@@ -3,8 +3,8 @@
 
 Usage:
 
-    python scripts/import_coi_holders.py --db-url <sqlalchemy-url> --dry-run
-    python scripts/import_coi_holders.py --db-url <sqlalchemy-url>
+    python scripts/import_coi_holders.py --db-url <sqlalchemy-url> --path holders.json --tenant-id 1 --dry-run
+    python scripts/import_coi_holders.py --db-url <sqlalchemy-url> --path holders.json --tenant-id 1
 
 The target must be given explicitly; there is no ambient DATABASE_URL
 fallback. Holders are matched on the same identity the UI merge uses
@@ -64,6 +64,8 @@ def import_holders(
     """Insert seed holders that the tenant does not have yet; commit unless dry-run."""
     report = HolderImportReport(dry_run=dry_run)
     holders_path = Path(path) if path is not None else DEFAULT_HOLDERS_PATH
+    if not holders_path.is_file():
+        raise FileNotFoundError("holder file not found")
     raw_records = _read_holders_file(holders_path)
     report.records = len(raw_records)
 
@@ -136,7 +138,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--path",
-        default=str(DEFAULT_HOLDERS_PATH),
+        default=None,
         help="Holder seed file (default: data/coi_holders.json).",
     )
     parser.add_argument("--tenant-id", type=int, default=1, help="Target tenant (default 1).")
@@ -165,6 +167,12 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ENVIRONMENT
     if args.tenant_id <= 0:
         print("error: --tenant-id must be positive", file=sys.stderr)
+        return EXIT_ENVIRONMENT
+    if not (args.path or "").strip():
+        print("error: an explicit --path holder file is required", file=sys.stderr)
+        return EXIT_ENVIRONMENT
+    if not Path(args.path).is_file():
+        print("error: the holder file does not exist", file=sys.stderr)
         return EXIT_ENVIRONMENT
 
     try:

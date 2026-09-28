@@ -19,6 +19,9 @@ from tests.conftest import (
         "postgresql+psycopg2://app:secret@localhost:5432/coi_app",
         "postgresql+psycopg2://app:secret@127.0.0.1:5432/coi_app",
         "postgresql+psycopg2://app:secret@[::1]:5432/coi_app",
+        "postgresql+psycopg2:///postgres",
+        "postgresql+psycopg2:///postgres?host=/var/run/postgresql",
+        "postgresql+psycopg2:///postgres?host=localhost",
     ],
 )
 def test_disposable_urls_are_accepted(url):
@@ -59,3 +62,17 @@ def test_guard_reads_process_environment_by_default(monkeypatch):
     assert is_disposable_postgres_url(url) is False
     monkeypatch.setenv("COI_POSTGRES_TESTS_ALLOW_ANY", "1")
     assert is_disposable_postgres_url(url) is True
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg2:///postgres?host=shared-db.example.com",
+        "postgresql+psycopg2:///postgres?hostaddr=10.0.0.5",
+        "postgresql+psycopg2:///postgres?host=localhost&host=shared-db.example.com",
+        "postgresql+psycopg2:///postgres?host=/var/run/postgresql,shared-db.example.com",
+        "postgresql+psycopg2:///postgres?hostaddr=127.0.0.1,10.0.0.5",
+    ],
+)
+def test_query_string_hosts_do_not_pass_as_local_sockets(url):
+    assert is_disposable_postgres_url(url, env={}) is False

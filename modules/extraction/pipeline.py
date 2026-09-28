@@ -1,11 +1,32 @@
 import contextlib
 import time
 
+try:
+    from celery.exceptions import SoftTimeLimitExceeded
+except ImportError:  # pragma: no cover - celery is a runtime dependency of the worker only
+
+    class SoftTimeLimitExceeded(Exception):  # type: ignore[no-redef]
+        """Placeholder so the pipeline imports without Celery."""
+
+
 from core.application.errors import UnsupportedMediaError
 from core.application.extraction_runs import ExtractionRunService
 from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
+
+
+@contextlib.contextmanager
+def _best_effort():
+    """Ignore failures of optional bookkeeping, but never the worker's soft limit."""
+    try:
+        yield
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:
+        logger.debug(f"best-effort step skipped: {type(exc).__name__}")
+
+
 from core.telemetry import new_correlation_id, persist_event, short_hash
 
 from .cache_version import POLICY_TYPE_ENUM
@@ -123,6 +144,8 @@ class ExtractionPipeline:
             )
             ctx.extraction_run_id = run.id
             self._record_run_step(ctx, "validated", "success")
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run persistence unavailable: {exc}")
@@ -397,6 +420,8 @@ class ExtractionPipeline:
                     "success",
                     duration_ms=_elapsed_ms(save_started),
                 )
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as e:
                 logger.error(f"Failed to save cache: {e}")
                 self._record_run_step(
@@ -427,6 +452,11 @@ class ExtractionPipeline:
             final_result["_source_document_sha256"] = ctx.file_hash
             return outcome.data, outcome.usage, outcome.error
 
+        except SoftTimeLimitExceeded:
+            # The worker's soft limit is a terminal signal for the job, not an
+            # extraction outcome: let the executor mark the job timed out.
+            self._fail_run(ctx, "SoftTimeLimitExceeded", None)
+            raise
         except Exception as e:
             outcome = exception_outcome(self.session, ctx, started_at, e)
             self._fail_run(ctx, type(e).__name__, outcome.usage)
@@ -447,6 +477,8 @@ class ExtractionPipeline:
         try:
             self._provider.delete_document(uploaded_file)
             cleanup_status = "success"
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             cleanup_status = "failed"
             self._warn_orphaned_provider_document(ctx, uploaded_file)
@@ -476,6 +508,8 @@ class ExtractionPipeline:
                 status="failed",
                 metadata=metadata,
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             logger.warning(
                 "gemini_file_cleanup_failed correlation_id={} provider_file_name={}",
@@ -573,10 +607,14 @@ class ExtractionPipeline:
     def _retry_count(self, correlation_id: str, before: int = 0) -> int:
         try:
             cumulative = self._safe_nonnegative_int(self._provider.retries_for(correlation_id))
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             cumulative = 0
         try:
             last_call = self._safe_nonnegative_int(self._provider.last_call_retries())
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             last_call = 0
         return max(0, cumulative - before, last_call)
@@ -636,6 +674,8 @@ class ExtractionPipeline:
 
         try:
             targets = tuple(target_fn(final_result, initial_validation))
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             targets = ()
         if not targets:
@@ -657,7 +697,7 @@ class ExtractionPipeline:
             return initial_validation
 
         retry_before = 0
-        with contextlib.suppress(Exception):
+        with _best_effort():
             retry_before = self._safe_nonnegative_int(
                 self._provider.retries_for(ctx.correlation_id)
             )
@@ -702,6 +742,8 @@ class ExtractionPipeline:
                 status = str(getattr(application, "status", "no_correction"))
             else:
                 status = "unusable_output"
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             # A provider failure or unusable response is a completed one-pass
             # attempt.  Keep the assembled payload untouched and still perform
@@ -717,7 +759,7 @@ class ExtractionPipeline:
                 "retries": self._retry_count(ctx.correlation_id, retry_before),
             }
             if attempted:
-                with contextlib.suppress(Exception):
+                with _best_effort():
                     ctx.usage_metadata["llm_retries"] = max(
                         self._safe_nonnegative_int(ctx.usage_metadata.get("llm_retries")),
                         self._safe_nonnegative_int(self._provider.retries_for(ctx.correlation_id)),
@@ -798,6 +840,8 @@ class ExtractionPipeline:
                 duration_ms=duration_ms,
                 metadata=metadata,
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run step unavailable: {exc}")
@@ -857,6 +901,8 @@ class ExtractionPipeline:
                     "config_fingerprint": extraction_contract_fingerprint(),
                 },
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run finish unavailable: {exc}")
@@ -869,6 +915,8 @@ class ExtractionPipeline:
                 ctx.extraction_run_id, "completed", "failed", metadata={"error_class": error_class}
             )
             self.run_service.fail_pipeline_run(ctx.extraction_run_id, error_class, usage)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
             self._rollback_lifecycle_session()
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")

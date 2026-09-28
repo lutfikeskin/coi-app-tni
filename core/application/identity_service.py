@@ -612,9 +612,11 @@ class IdentityService:
         extraction_result: dict,
         *,
         customer: Customer | None,
+        tenant_id: int | None = None,
     ) -> AccountResolution | None:
         if customer is None:
             return None
+        tenant = self._review_tenant_id(policy, tenant_id)
         if customer.account_id and customer.party_id:
             policy.account_id = customer.account_id
             return AccountResolution(
@@ -625,7 +627,9 @@ class IdentityService:
                 match_reason="Existing legacy identity bridge",
             )
 
-        partial_resolution = self._resolve_partial_identity_bridge(policy, customer)
+        partial_resolution = self._resolve_partial_identity_bridge(
+            policy, customer, tenant_id=tenant
+        )
         if partial_resolution is not None:
             return partial_resolution
 
@@ -646,7 +650,7 @@ class IdentityService:
 
         display_name = insured_name or business_name or customer.full_name
         party = Party(
-            tenant_id=DEFAULT_TENANT_ID,
+            tenant_id=tenant,
             party_type=party_type,
             legal_name=display_name,
             display_name=display_name,
@@ -656,7 +660,7 @@ class IdentityService:
         self.session.flush()
 
         account = Account(
-            tenant_id=DEFAULT_TENANT_ID,
+            tenant_id=tenant,
             account_type=account_type,
             display_name=display_name,
             status="active",
@@ -666,7 +670,7 @@ class IdentityService:
 
         self.session.add(
             AccountPartyRole(
-                tenant_id=DEFAULT_TENANT_ID,
+                tenant_id=tenant,
                 account_id=account.id,
                 party_id=party.id,
                 role_code="named_insured",
@@ -698,6 +702,7 @@ class IdentityService:
         customer: Customer | None,
     ) -> AccountResolution:
         """Link commercial policy to its named-insured account, not Customer account."""
+        tenant = self._review_tenant_id(policy, None)
         policy_block = extraction_result.get("policy") or {}
         named_insured = (
             policy.insured_name
@@ -715,6 +720,7 @@ class IdentityService:
         account = self.session.get(Account, policy.account_id) if policy.account_id else None
         role = None
         if account is not None:
+            self._require_same_tenant(int(account.tenant_id), tenant, "account")
             role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(
@@ -730,7 +736,7 @@ class IdentityService:
             )
         if role is None:
             named_party = Party(
-                tenant_id=DEFAULT_TENANT_ID,
+                tenant_id=tenant,
                 party_type="organization",
                 legal_name=named_insured,
                 display_name=named_insured,
@@ -740,7 +746,7 @@ class IdentityService:
             self.session.flush()
             if account is None:
                 account = Account(
-                    tenant_id=DEFAULT_TENANT_ID,
+                    tenant_id=tenant,
                     account_type="commercial",
                     display_name=named_insured,
                     status="active",
@@ -749,7 +755,7 @@ class IdentityService:
                 self.session.flush()
             self.session.add(
                 AccountPartyRole(
-                    tenant_id=DEFAULT_TENANT_ID,
+                    tenant_id=tenant,
                     account_id=account.id,
                     party_id=named_party.id,
                     role_code="named_insured",
@@ -762,7 +768,7 @@ class IdentityService:
 
         policy.account_id = account.id
         if customer is not None:
-            contact_party = self._ensure_customer_person_party(customer)
+            contact_party = self._ensure_customer_person_party(customer, tenant_id=tenant)
             contact_role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(
@@ -776,7 +782,7 @@ class IdentityService:
             if contact_role is None:
                 self.session.add(
                     AccountPartyRole(
-                        tenant_id=DEFAULT_TENANT_ID,
+                        tenant_id=tenant,
                         account_id=account.id,
                         party_id=contact_party.id,
                         role_code="servicing_contact",
@@ -791,11 +797,20 @@ class IdentityService:
             match_reason="Commercial named insured account linked",
         )
 
+    @staticmethod
+    def _require_same_tenant(existing: int, expected: int, kind: str) -> None:
+        """Refuse to bridge across tenants; the identity graph must stay in one tenant."""
+        if int(existing) != int(expected):
+            raise ApplicationValidationError(
+                f"The customer's existing {kind} belongs to another tenant and cannot be linked."
+            )
+
     def _ensure_customer_person_party(
         self, customer: Customer, *, tenant_id: int = DEFAULT_TENANT_ID
     ) -> Party:
         party = self.session.get(Party, customer.party_id) if customer.party_id else None
         if party is not None and party.party_type == "person":
+            self._require_same_tenant(int(party.tenant_id), tenant_id, "party")
             return party
         display_name = (customer.full_name or "").strip()
         if not display_name:
@@ -828,9 +843,10 @@ class IdentityService:
         )
         if exists:
             return
+        party = self.session.get(Party, party_id)
         self.session.add(
             PartyAlias(
-                tenant_id=DEFAULT_TENANT_ID,
+                tenant_id=int(party.tenant_id) if party is not None else DEFAULT_TENANT_ID,
                 party_id=party_id,
                 alias_type=alias_type,
                 alias_text=clean,
@@ -874,17 +890,24 @@ class IdentityService:
         self,
         policy: Policy,
         customer: Customer,
+        *,
+        tenant_id: int = DEFAULT_TENANT_ID,
     ) -> AccountResolution | None:
         if customer.party_id and not customer.account_id:
             party = self.session.get(Party, customer.party_id)
             if party is None:
                 return None
+            self._require_same_tenant(int(party.tenant_id), tenant_id, "party")
             role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(party_id=party.id, is_primary=True)
                 .first()
             )
             if role and role.account_id:
+                linked_account = self.session.get(Account, role.account_id)
+                self._require_same_tenant(int(role.tenant_id), tenant_id, "role")
+                if linked_account is not None:
+                    self._require_same_tenant(int(linked_account.tenant_id), tenant_id, "account")
                 customer.account_id = role.account_id
                 policy.account_id = role.account_id
                 return AccountResolution(
@@ -895,7 +918,7 @@ class IdentityService:
                     match_reason="Reused account from existing party bridge",
                 )
             account = Account(
-                tenant_id=DEFAULT_TENANT_ID,
+                tenant_id=int(tenant_id),
                 account_type="personal",
                 display_name=party.display_name or party.legal_name,
                 status="active",
@@ -904,7 +927,7 @@ class IdentityService:
             self.session.flush()
             self.session.add(
                 AccountPartyRole(
-                    tenant_id=DEFAULT_TENANT_ID,
+                    tenant_id=int(tenant_id),
                     account_id=account.id,
                     party_id=party.id,
                     role_code="named_insured",
@@ -925,12 +948,17 @@ class IdentityService:
             account = self.session.get(Account, customer.account_id)
             if account is None:
                 return None
+            self._require_same_tenant(int(account.tenant_id), tenant_id, "account")
             role = (
                 self.session.query(AccountPartyRole)
                 .filter_by(account_id=account.id, is_primary=True)
                 .first()
             )
             if role and role.party_id:
+                linked_party = self.session.get(Party, role.party_id)
+                self._require_same_tenant(int(role.tenant_id), tenant_id, "role")
+                if linked_party is not None:
+                    self._require_same_tenant(int(linked_party.tenant_id), tenant_id, "party")
                 customer.party_id = role.party_id
                 policy.account_id = account.id
                 return AccountResolution(
@@ -941,7 +969,7 @@ class IdentityService:
                     match_reason="Reused party from existing account bridge",
                 )
             party = Party(
-                tenant_id=DEFAULT_TENANT_ID,
+                tenant_id=int(tenant_id),
                 party_type="person",
                 legal_name=account.display_name,
                 display_name=account.display_name,
@@ -951,7 +979,7 @@ class IdentityService:
             self.session.flush()
             self.session.add(
                 AccountPartyRole(
-                    tenant_id=DEFAULT_TENANT_ID,
+                    tenant_id=int(tenant_id),
                     account_id=account.id,
                     party_id=party.id,
                     role_code="named_insured",

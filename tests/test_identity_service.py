@@ -519,3 +519,162 @@ def test_apply_review_identity_gives_legacy_customer_a_person_party_in_policy_te
     party = mock_db_session.get(Party, legacy.party_id)
     assert party is not None
     assert (party.party_type, party.status, int(party.tenant_id)) == ("person", "active", 1)
+
+
+def test_customer_link_bridge_stays_in_the_policy_tenant(mock_db_session):
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-TENANT-2")
+    policy.policy_master.tenant_id = 2  # the policy lives in tenant 2
+    mock_db_session.flush()
+    customer = Customer(full_name="Nia Okafor")
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    resolution = IdentityService(mock_db_session).sync_after_customer_link(
+        policy, {"policy": {}, "classification": {}}, customer=customer
+    )
+    mock_db_session.commit()
+
+    assert resolution is not None
+    party = mock_db_session.get(Party, resolution.party_id)
+    account = mock_db_session.get(Account, resolution.account_id)
+    role = (
+        mock_db_session.query(AccountPartyRole)
+        .filter_by(account_id=account.id, party_id=party.id)
+        .one()
+    )
+    assert (int(party.tenant_id), int(account.tenant_id), int(role.tenant_id)) == (2, 2, 2)
+
+
+def test_partial_bridge_creates_the_account_in_the_party_tenant(mock_db_session):
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-PARTIAL-2")
+    policy.policy_master.tenant_id = 2  # the policy lives in tenant 2
+    mock_db_session.flush()
+    party = Party(
+        tenant_id=2,
+        party_type="person",
+        legal_name="Rae Lin",
+        display_name="Rae Lin",
+        status="active",
+    )
+    customer = Customer(full_name="Rae Lin", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    resolution = IdentityService(mock_db_session).sync_after_customer_link(
+        policy, {"policy": {}, "classification": {}}, customer=customer
+    )
+    mock_db_session.commit()
+
+    assert resolution is not None and resolution.party_id == party.id
+    account = mock_db_session.get(Account, resolution.account_id)
+    role = mock_db_session.query(AccountPartyRole).filter_by(account_id=account.id).one()
+    assert (int(account.tenant_id), int(role.tenant_id)) == (2, 2)
+
+
+def test_partial_bridge_refuses_a_party_from_another_tenant(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-1")
+    policy.policy_master.tenant_id = 2
+    party = Party(
+        tenant_id=1,
+        party_type="person",
+        legal_name="Ivo Sand",
+        display_name="Ivo Sand",
+        status="active",
+    )
+    customer = Customer(full_name="Ivo Sand", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_after_customer_link(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    assert mock_db_session.query(Account).filter_by(tenant_id=2).count() == 0
+
+
+def test_partial_bridge_refuses_an_account_from_another_tenant(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-2")
+    policy.policy_master.tenant_id = 2
+    account = Account(tenant_id=1, account_type="personal", display_name="Old", status="active")
+    mock_db_session.add(account)
+    mock_db_session.flush()
+    customer = Customer(full_name="Old Account", account_id=account.id)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_after_customer_link(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    assert mock_db_session.query(Party).filter_by(tenant_id=2).count() == 0
+
+
+def test_commercial_contact_party_from_another_tenant_is_refused(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-3")
+    policy.policy_master.tenant_id = 2
+    account = mock_db_session.get(Account, policy.account_id)
+    account.tenant_id = 2
+    for role in account.roles:
+        role.tenant_id = 2
+        role.party.tenant_id = 2
+    party = Party(
+        tenant_id=1,
+        party_type="person",
+        legal_name="Uma Ro",
+        display_name="Uma Ro",
+        status="active",
+    )
+    customer = Customer(full_name="Uma Ro", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_commercial_named_insured(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    assert (
+        mock_db_session.query(AccountPartyRole).filter_by(role_code="servicing_contact").count()
+        == 0
+    )
+
+
+def test_reused_bridge_role_pointing_at_another_tenant_is_refused(mock_db_session):
+    from core.application.errors import ApplicationValidationError
+
+    policy = _saved_commercial_policy(mock_db_session, "BRIDGE-CROSS-4")
+    policy.policy_master.tenant_id = 2
+    party = Party(
+        tenant_id=2,
+        party_type="person",
+        legal_name="Kai Mo",
+        display_name="Kai Mo",
+        status="active",
+    )
+    old_account = Account(tenant_id=1, account_type="personal", display_name="Kai", status="active")
+    mock_db_session.add_all([party, old_account])
+    mock_db_session.flush()
+    mock_db_session.add(
+        AccountPartyRole(
+            tenant_id=1,
+            account_id=old_account.id,
+            party_id=party.id,
+            role_code="named_insured",
+            is_primary=True,
+        )
+    )
+    customer = Customer(full_name="Kai Mo", party=party)
+    mock_db_session.add(customer)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError, match="another tenant"):
+        IdentityService(mock_db_session).sync_after_customer_link(
+            policy, {"policy": {}, "classification": {}}, customer=customer
+        )
+    mock_db_session.rollback()
+    assert customer.account_id is None

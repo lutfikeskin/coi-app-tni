@@ -24,6 +24,8 @@ x-app: &app
       condition: service_healthy
     minio:
       condition: service_healthy
+    minio-init:
+      condition: service_completed_successfully
     clamav:
       condition: service_healthy
 
@@ -50,6 +52,8 @@ services:
     env_file: ../.env.production
     environment:
       SERVICE_ROLE: web
+      # The validator applies the web-role checks; this container never serves HTTP.
+      WEB_FORWARDED_ALLOW_IPS: "*"
     command: ["sh", "scripts/migrate.sh"]
     restart: "no"
     depends_on:

@@ -22,6 +22,7 @@ from core.database import (
     AccountPartyRole,
     AppUser,
     Base,
+    CoiHolder,
     Coverage,
     Customer,
     ExtractionRun,
@@ -120,6 +121,19 @@ def seed_e2e_database(
     store = FileSystemArtifactStore(artifact_dir)
 
     with UnitOfWork(engine) as uow:
+        # Focused Create COI tests pick "the first holder"; give them one.
+        uow.session.add(
+            CoiHolder(
+                tenant_id=1,
+                name="Baseline Holder Co",
+                name_key="baseline holder co",
+                address="1 Seed Street",
+                city="Austin",
+                state="TX",
+                zip="78701",
+                email="certs@baseline.example",
+            )
+        )
         customer_party = Party(
             tenant_id=1,
             party_type="person",
