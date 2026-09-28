@@ -108,7 +108,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 
 ## Activation
 
-1. Apply migrations through `y0z1a2b3c4d5` (`alembic upgrade head`).
+1. Apply migrations through `z1a2b3c4d5e6` (`alembic upgrade head`).
 2. Confirm that the Gemini account's data-processing terms cover customer data in chats.
 3. Run the live evaluation on synthetic data:
    `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.

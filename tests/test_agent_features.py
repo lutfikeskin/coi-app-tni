@@ -218,7 +218,8 @@ def test_letter_is_generated_after_confirmation_with_a_download_link(world):
     assert result["action_status"] == "executed"
     download = next(s for s in result["sources"] if s["kind"] == "cancellation_letter")
     assert download["href"].startswith("/cancellation/create/artifact/")
-    assert f"policy_id={ids['auto']}" in download["href"]
+    assert download["href"].endswith("/download")
+    assert "?" not in download["href"]
 
 
 def test_letter_is_refused_when_the_policy_changed(world):

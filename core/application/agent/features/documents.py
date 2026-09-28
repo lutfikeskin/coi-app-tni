@@ -177,18 +177,13 @@ def generate_letter(call: ToolCall, request: ActionRequest) -> ActionResult:
         raise ApplicationValidationError(
             "; ".join(letter.errors), error_code="letter.generation_failed"
         )
-    params = (
-        ("policy_id", str(letter.policy_id)),
-        ("insured_name", letter.insured_name),
-        ("correlation_id", letter.correlation_id),
-    )
     return ActionResult(
         message=(
             f"The {LETTER_KINDS[kind].title} **{letter.filename}** is ready. Use the download "
-            "link below; it expires soon."
+            "link below within the hour; after that it is removed."
         ),
         evidence=[
-            Evidence(f"{kind}_letter", letter.preview_key, params),
+            Evidence(f"{kind}_letter", letter.preview_key),
             Evidence("policy", int(policy.id)),
         ],
         outcome={"filename": letter.filename},

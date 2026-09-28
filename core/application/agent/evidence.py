@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
@@ -73,17 +72,20 @@ def _skill_exists(session: Session, context: RequestContext, identifier: Any) ->
     return True
 
 
-def _artifact_key(session: Session, context: RequestContext, identifier: Any) -> bool:
-    # Short-lived letter artifacts: the download route checks that bytes still exist.
-    return isinstance(identifier, str) and len(identifier) == 36
+def _letter_visible(kind: str):
+    def check(session: Session, context: RequestContext, identifier: Any) -> bool:
+        from core.application.letter_documents import letter_preview_visible
+
+        return letter_preview_visible(
+            session, kind=kind, preview_uuid=identifier, user_id=context.user_id
+        )
+
+    return check
 
 
 def _letter_link(prefix: str):
     def link(identifier: Any, params: dict[str, str]) -> str:
-        query = urlencode(
-            {key: params.get(key, "") for key in ("policy_id", "insured_name", "correlation_id")}
-        )
-        return f"{prefix}/artifact/{identifier}/download?{query}"
+        return f"{prefix}/artifact/{identifier}/download"
 
     return link
 
@@ -125,13 +127,13 @@ KINDS: dict[str, EvidenceKind] = {
     ),
     "cancellation_letter": EvidenceKind(
         Capability.CANCELLATION_COMPOSE,
-        _artifact_key,
+        _letter_visible("cancellation"),
         _letter_link("/cancellation/create"),
         "Download cancellation request",
     ),
     "no_loss_letter": EvidenceKind(
         Capability.NO_LOSS_COMPOSE,
-        _artifact_key,
+        _letter_visible("no_loss"),
         _letter_link("/no-loss/create"),
         "Download Statement of No Loss",
     ),

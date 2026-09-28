@@ -5,20 +5,15 @@ from __future__ import annotations
 from datetime import date
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.application.document_issuances import (
-    DOCUMENT_KIND_NO_LOSS,
-    record_document_issuance,
-)
 from core.application.dto.policies import PolicySearchQuery
 from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
 from core.application.letter_documents import LetterDocumentService
-from modules.no_loss.generator import safe_no_loss_pdf_filename
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
 from web.pdfjs import pdfjs_available
 from web.presenters.no_loss import (
@@ -352,18 +347,20 @@ def no_loss_artifact(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.NO_LOSS_COMPOSE)),
 ):
-    try:
-        pdf = request.app.state.runtime.artifact_store().get(key)
-    except Exception as exc:
-        raise ResourceNotFoundError("That preview is no longer available.") from exc
+    with request.app.state.runtime.unit_of_work() as uow:
+        loaded = LetterDocumentService(
+            uow.session, request.app.state.runtime.artifact_store(), actor=context.actor
+        ).load("no_loss", key)
+    if loaded is None:
+        raise ResourceNotFoundError("That preview is no longer available.")
     return Response(
-        content=bytes(pdf),
+        content=loaded.pdf,
         media_type="application/pdf",
         headers={
             "Content-Disposition": "inline",
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
-            "Content-Length": str(len(pdf)),
+            "Content-Length": str(len(loaded.pdf)),
         },
     )
 
@@ -372,56 +369,27 @@ def no_loss_artifact(
 def no_loss_download(
     key: str,
     request: Request,
-    policy_id: str = Query(...),
-    insured_name: str = Query(""),
-    correlation_id: str = Query(""),
     context: RequestContext = Depends(require_http_capability(Capability.NO_LOSS_COMPOSE)),
 ):
-    parsed_id = _parse_policy_id(policy_id)
-    if parsed_id is None:
-        raise ApplicationValidationError("A valid policy id is required.")
+    """Serve the stored PDF and record its first download as an issuance.
 
-    try:
-        pdf = request.app.state.runtime.artifact_store().get(key)
-    except Exception as exc:
-        raise ResourceNotFoundError("That preview is no longer available.") from exc
-
-    filename = safe_no_loss_pdf_filename(insured_name, str(parsed_id))
-
+    Every detail of the issuance comes from the stored preview, so the URL
+    carries nothing but the preview id.
+    """
     with request.app.state.runtime.unit_of_work() as uow:
-        policy = request.app.state.runtime.portfolio(
-            uow.session, actor=context.actor
-        ).get_policy_by_id(parsed_id)
-        if policy is None:
-            raise ResourceNotFoundError("That policy was not found.")
-
-        delivery = request.app.state.runtime.coi_delivery(uow.session, actor=context.actor)
-        delivery.record_coi_audit(
-            "no_loss.downloaded",
-            "success",
-            policy_id=policy.id,
-            correlation_id=correlation_id,
-            category="document",
-            metadata={
-                "source": "no_loss_pdf",
-                "byte_count": len(pdf),
-                "artifact_key": key,
-            },
+        service = LetterDocumentService(
+            uow.session, request.app.state.runtime.artifact_store(), actor=context.actor
         )
-        record_document_issuance(
-            uow.session,
-            policy=policy,
-            document_kind=DOCUMENT_KIND_NO_LOSS,
-            holder_name=insured_name,
-            delivery_channel="single_pdf",
-            actor_user_id=context.actor.user_id if context.actor else None,
-            actor_email=context.actor.email if context.actor else None,
-            correlation_id=correlation_id,
-        )
-        uow.commit()
+        loaded = service.load("no_loss", key)
+        if loaded is None:
+            raise ResourceNotFoundError("That preview is no longer available.")
+        if service.record_download(loaded):
+            uow.commit()
+        pdf = loaded.pdf
+        filename = loaded.filename
 
     return Response(
-        content=bytes(pdf),
+        content=pdf,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',

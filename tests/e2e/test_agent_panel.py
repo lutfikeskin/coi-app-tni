@@ -67,7 +67,12 @@ def agent_server(tmp_path_factory):
         "AGENT_MODEL": "fake",
         "WEB_MUTATION_RATE_LIMIT": "1000",
     }
-    env.pop("DATABASE_URL", None)
+    # The spawned server must not inherit production services or provider keys.
+    for name in list(env):
+        if name in {"DATABASE_URL", "REDIS_URL", "GEMINI_API_KEY"} or name.startswith(
+            ("WEB_S3_", "BITRIX_", "GOOGLE_", "GMAIL_", "TELEMETRY_")
+        ):
+            env.pop(name, None)
     log = (work / "server.log").open("wb")
     process = subprocess.Popen(
         [sys.executable, str(ROOT / "tests/e2e/support/agent_server.py"), str(port)],

@@ -172,7 +172,11 @@ Extraction source, result, and review-draft artifacts expire after 24 hours by
 default and are deleted after successful save or discard. COI preview and
 generated artifacts expire after 10 minutes. Report artifacts expire after one
 hour. The scheduled cleanup task is idempotent and records storage deletion
-failures.
+failures. Cancellation request and Statement of No Loss previews are recorded in
+`letter_previews`, bound to the person who generated them, and expire after
+one hour; their preview and download routes refuse other people's previews
+and expired ones, take the issuance details from the stored row rather than
+the URL, and record at most one document issuance per preview.
 
 The current malware scanner implementation is `allow_all` in development,
 test, and production. Structural, MIME, hash, authorization, and quarantine

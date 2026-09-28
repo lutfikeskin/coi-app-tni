@@ -85,10 +85,28 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             logger.exception("jobs.cleanup_artifacts COI draft purge failed")
             payload["coi_draft_purge_errors"] = 1
         payload.update(_purge_assistant_data(runtime))
+        payload.update(_purge_letter_previews(runtime))
         logger.info("jobs.cleanup_artifacts %s", payload)
         return payload
     finally:
         runtime.engine.dispose()
+
+
+def _purge_letter_previews(runtime) -> dict[str, int]:
+    """Remove cancellation and No Loss previews past their one-hour lifetime."""
+
+    from core.application.letter_documents import LetterDocumentService
+
+    try:
+        with runtime.unit_of_work() as uow:
+            deleted, errors = LetterDocumentService(
+                uow.session, runtime.artifact_store()
+            ).purge_expired()
+            uow.commit()
+    except Exception:
+        logger.exception("jobs.cleanup_artifacts letter preview purge failed")
+        return {"letter_previews_deleted": 0, "letter_preview_purge_errors": 1}
+    return {"letter_previews_deleted": deleted, "letter_preview_purge_errors": errors}
 
 
 def _purge_assistant_data(runtime) -> dict[str, int]:
