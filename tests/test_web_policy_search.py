@@ -89,7 +89,7 @@ def test_database_search_ranks_best_match_unless_a_column_sort_is_chosen(monkeyp
     assert searched.status_code == 200
     assert "930035-0001" in searched.text
     assert "930035-0010" not in searched.text
-    assert '<input type="hidden" name="sort" value="updated_desc">' in searched.text
+    assert '<input type="hidden" name="sort" value="relevance">' in searched.text
     assert column_sort.text.index("930035-0030") < column_sort.text.index("930035-0029")
 
 

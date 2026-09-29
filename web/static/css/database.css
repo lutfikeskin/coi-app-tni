@@ -262,7 +262,7 @@
 
 /* --- Policies ledger ------------------------------------------------------ */
 .policy-ledger {
-  --ledger-columns: 20px 150px minmax(0, 1fr) 160px 180px 130px 90px 20px;
+  --ledger-columns: 20px 150px minmax(0, 1fr) 160px 180px 130px 84px 90px 20px;
   --ledger-pad: 8px 14px;
 }
 
@@ -1298,11 +1298,18 @@
 }
 
 /* --- Narrow screens ------------------------------------------------------- */
+@media (max-width: 1360px) {
+  /* Keep room for the insured name: servicing drops first. */
+  .policy-ledger { --ledger-columns: 20px 140px minmax(0, 1fr) 150px 170px 84px 90px 20px; }
+  .policy-ledger .ledger-head > :nth-child(6),
+  .policy-ledger .ledger-line > :nth-child(6) { display: none; }
+}
+
 @media (max-width: 1100px) {
   .customer-ledger { --ledger-columns: minmax(0, 1.5fr) minmax(0, 1fr) 130px 170px 20px; }
   .customer-ledger .ledger-head > :nth-child(5),
   .customer-ledger .ledger-line > :nth-child(5) { display: none; }
-  .policy-ledger { --ledger-columns: 20px 130px minmax(0, 1fr) 150px 90px 20px; }
+  .policy-ledger { --ledger-columns: 20px 130px minmax(0, 1fr) 150px 84px 90px 20px; }
   .policy-ledger .ledger-head > :nth-child(4),
   .policy-ledger .ledger-head > :nth-child(6),
   .policy-ledger .ledger-line > :nth-child(4),

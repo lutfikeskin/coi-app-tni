@@ -9,7 +9,9 @@ from core.application.dto.customers import ServicingContactSummary
 
 POLICY_SORTS = frozenset(
     {
+        # Most or least recently updated first, also while searching.
         "updated_desc",
+        "updated_asc",
         "policy_number_asc",
         "policy_number_desc",
         "insured_name_asc",
@@ -20,8 +22,8 @@ POLICY_SORTS = frozenset(
         "expiration_desc",
         "servicing_asc",
         "servicing_desc",
-        # Best match first for a search term; falls back to updated_desc without one.
-        # updated_desc (the default) also ranks by relevance whenever a term is present.
+        # The default: best match first for a search term, otherwise most
+        # recently updated first.
         "relevance",
     }
 )
@@ -42,7 +44,7 @@ ASSIGNMENT_REASONS = ("bitrix", "no_deal")
 class PolicySearchQuery:
     query: str = ""
     status: str = ""
-    sort: str = "updated_desc"
+    sort: str = "relevance"
     page: int = 1
     page_size: int = 25
 
@@ -88,6 +90,7 @@ class PolicySegmentCounts:
     expiring: int
     future: int
     inactive: int
+    canceled: int
 
 
 @dataclass(frozen=True)

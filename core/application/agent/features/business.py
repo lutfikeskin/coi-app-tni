@@ -39,6 +39,7 @@ PolicyFilter = Literal[
     "inactive",
 ]
 PolicySort = Literal[
+    "relevance",
     "updated_desc",
     "policy_number_asc",
     "insured_name_asc",
@@ -65,7 +66,11 @@ class PolicyListInput(ToolInput):
         description="Lifecycle status, or 'expiring' (active, ends within 60 days) or "
         "'inactive' (anything not active or future).",
     )
-    sort: PolicySort = "updated_desc"
+    sort: PolicySort = Field(
+        default="relevance",
+        description="'relevance': best match for the query, else most recently updated. "
+        "'updated_desc': most recently updated, even with a query.",
+    )
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=20, ge=1, le=40)
 

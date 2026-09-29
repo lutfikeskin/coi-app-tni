@@ -698,6 +698,7 @@ class PolicyQueryService:
             expiring=expiring,
             future=future,
             inactive=total - active - future,
+            canceled=by_status.get("canceled", 0),
         )
 
     def _order_policy_list(self, q, sort: str, search_term: str):
@@ -709,14 +710,16 @@ class PolicyQueryService:
             return column.desc() if descending else column.asc()
 
         tie_break = Policy.id.desc() if descending else Policy.id.asc()
-        # While searching, the default recency order would bury the best match behind
-        # newer partial matches, so it ranks by relevance; a column sort still wins.
-        if search_term and sort in {"relevance", "updated_desc"}:
+        # While searching, a recency order would bury the best match behind newer
+        # partial matches, so the default ranks by relevance; a chosen sort still wins.
+        if search_term and sort == "relevance":
             return q.order_by(
                 self._relevance_rank(search_term),
                 Policy.updated_at.desc(),
                 Policy.id.desc(),
             )
+        if sort_field == "updated":
+            return q.order_by(ordered(Policy.updated_at), tie_break)
         if sort_field == "policy_number":
             return q.order_by(ordered(Policy.policy_number), tie_break)
         if sort_field == "insured_name":
