@@ -1,0 +1,4 @@
+<span id="assignment-ledger-state" hidden {% if ledger_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% if ledger.reason %}<input type="hidden" name="reason" value="{{ ledger.reason }}">{% endif %}
+  {% if ledger.sort != "updated_desc" %}<input type="hidden" name="sort" value="{{ ledger.sort }}">{% endif %}
+</span>

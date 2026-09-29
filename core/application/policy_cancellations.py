@@ -12,22 +12,29 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import case, func
+from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
+from core import business_time
 from core.application.document_issuances import DOCUMENT_KIND_CANCELLATION
 from core.application.dto.common import PageResult
+from core.application.dto.customers import ServicingContactSummary
 from core.application.errors import StaleVersionError
 from core.application.policy_lifecycle import resolve_policy_status
-from core.application.policy_service_support import record_policy_event
+from core.application.policy_service_support import (
+    record_policy_event,
+    servicing_contact_summary,
+)
 from core.application.policy_transactions import PolicyTransactionService
 from core.audit import AuditActor, AuditService
 from core.database import (
     Account,
     Customer,
     DocumentIssuance,
+    Party,
     Policy,
     PolicyCancellationEvent,
     PolicyMaster,
@@ -80,6 +87,46 @@ class CancellationError(ValueError):
         self.field = field
 
 
+PENDING_SORTS = frozenset(
+    {
+        "letter_desc",
+        "letter_asc",
+        "policy_number_asc",
+        "policy_number_desc",
+        "insured_name_asc",
+        "insured_name_desc",
+        "expiration_asc",
+        "expiration_desc",
+    }
+)
+PENDING_DEFAULT_SORT = "letter_desc"
+# How long the latest letter has been waiting, in Eastern calendar days.
+PENDING_RECENT_DAYS = 7
+PENDING_OVERDUE_DAYS = 30
+PENDING_AGES = ("recent", "waiting", "overdue")
+# Letters and earlier decisions carried per row for the list preview.
+PENDING_PREVIEW_LIMIT = 5
+
+
+@dataclass(frozen=True)
+class PendingLetter:
+    issued_at: datetime
+    actor_email: str | None
+
+
+@dataclass(frozen=True)
+class PendingDecision:
+    """An earlier cancellation event, detached for the Pending list preview."""
+
+    event_type: str
+    created_at: datetime
+    effective_date: date | None
+    reason_code: str | None
+    canceled_by: str | None
+    comment: str
+    source: str
+
+
 @dataclass(frozen=True)
 class PendingCancellation:
     policy_id: int
@@ -92,6 +139,20 @@ class PendingCancellation:
     letter_count: int
     servicing_name: str | None
     version: int = 1
+    policy_type: str | None = None
+    effective_date: date | None = None
+    bitrix_deal_id: str = ""
+    servicing_contact: ServicingContactSummary | None = None
+    letters: tuple[PendingLetter, ...] = ()
+    decisions: tuple[PendingDecision, ...] = ()
+
+
+@dataclass(frozen=True)
+class PendingAgeCounts:
+    all: int
+    recent: int
+    waiting: int
+    overdue: int
 
 
 # Called after a cancellation event is written, inside the same transaction.
@@ -152,13 +213,10 @@ class PolicyCancellationService:
             .first()
         )
 
-    def pending_cancellations(
-        self, *, tenant_id: int, page: int = 1, page_size: int = 25
-    ) -> PageResult[PendingCancellation]:
-        """Policies with a cancellation letter after their latest event, not canceled."""
+    def _pending_query(self, *, tenant_id: int, search: str = ""):
+        """(query over Policy with its last letter and letter count, last-letter column)."""
         from core.application.policy_query import PolicyQueryService
 
-        tenant_id = int(tenant_id)
         letters = (
             self.session.query(
                 DocumentIssuance.policy_id.label("policy_id"),
@@ -190,24 +248,121 @@ class PolicyCancellationService:
             .filter(status != CANCELED)
             .filter((events.c.last_event.is_(None)) | (letters.c.last_letter > events.c.last_event))
         )
-        total = query.count()
-        rows = (
-            query.order_by(letters.c.last_letter.desc(), Policy.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-            .all()
+        term = str(search or "").strip()
+        if term:
+            # The same search as the Policies list.
+            query = query.filter(PolicyQueryService.database_policy_search_clause(term))
+        return query, letters.c.last_letter
+
+    @staticmethod
+    def _age_cutoffs() -> tuple[datetime, datetime]:
+        """(recent from, overdue before) as naive UTC, on Eastern day boundaries."""
+        today = business_time.today()
+        return (
+            business_time.start_of_day_utc(today - timedelta(days=PENDING_RECENT_DAYS)),
+            business_time.start_of_day_utc(today - timedelta(days=PENDING_OVERDUE_DAYS)),
         )
+
+    def pending_cancellations(
+        self,
+        *,
+        tenant_id: int,
+        page: int = 1,
+        page_size: int = 25,
+        search: str = "",
+        age: str = "",
+        sort: str = PENDING_DEFAULT_SORT,
+    ) -> PageResult[PendingCancellation]:
+        """Policies with a cancellation letter after their latest event, not canceled."""
+        tenant_id = int(tenant_id)
+        query, last_letter = self._pending_query(tenant_id=tenant_id, search=search)
+        recent_from, overdue_before = self._age_cutoffs()
+        if age == "recent":
+            query = query.filter(last_letter >= recent_from)
+        elif age == "waiting":
+            query = query.filter(last_letter < recent_from, last_letter >= overdue_before)
+        elif age == "overdue":
+            query = query.filter(last_letter < overdue_before)
+        total = query.count()
+        sort = sort if sort in PENDING_SORTS else PENDING_DEFAULT_SORT
+        field, _, direction = sort.rpartition("_")
+        descending = direction == "desc"
+
+        def ordered(column):
+            return column.desc() if descending else column.asc()
+
+        tie_break = Policy.id.desc() if descending else Policy.id.asc()
+        if field == "policy_number":
+            ordering = (ordered(Policy.policy_number), tie_break)
+        elif field == "insured_name":
+            ordering = (
+                ordered(func.coalesce(Policy.insured_name, Policy.business_name, "")),
+                tie_break,
+            )
+        elif field == "expiration":
+            ordering = (
+                Policy.expiration_date.is_(None),
+                ordered(Policy.expiration_date),
+                tie_break,
+            )
+        else:
+            ordering = (ordered(last_letter), tie_break)
+        rows = query.order_by(*ordering).offset((page - 1) * page_size).limit(page_size).all()
+        policy_ids = [int(policy.id) for policy, _, _ in rows]
         customer_ids = {p.customer_id for p, _, _ in rows if p.customer_id}
-        names = {
-            c.id: c.full_name
+        customers = {
+            c.id: c
             for c in (
-                self.session.query(Customer).filter(Customer.id.in_(customer_ids)).all()
+                self.session.query(Customer)
+                .options(selectinload(Customer.party).selectinload(Party.contact_points))
+                .filter(Customer.id.in_(customer_ids))
+                .all()
                 if customer_ids
                 else []
             )
         }
-        return PageResult(
-            items=tuple(
+        letters_by_policy: dict[int, list[PendingLetter]] = {}
+        decisions_by_policy: dict[int, list[PendingDecision]] = {}
+        if policy_ids:
+            for letter in (
+                self.session.query(DocumentIssuance)
+                .filter(
+                    DocumentIssuance.tenant_id == tenant_id,
+                    DocumentIssuance.document_kind == DOCUMENT_KIND_CANCELLATION,
+                    DocumentIssuance.policy_id.in_(policy_ids),
+                )
+                .order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
+            ):
+                bucket = letters_by_policy.setdefault(int(letter.policy_id), [])
+                if len(bucket) < PENDING_PREVIEW_LIMIT:
+                    bucket.append(PendingLetter(letter.issued_at, letter.actor_email))
+            for event in (
+                self.session.query(PolicyCancellationEvent)
+                .filter(
+                    PolicyCancellationEvent.tenant_id == tenant_id,
+                    PolicyCancellationEvent.policy_id.in_(policy_ids),
+                )
+                .order_by(
+                    PolicyCancellationEvent.created_at.desc(), PolicyCancellationEvent.id.desc()
+                )
+            ):
+                bucket = decisions_by_policy.setdefault(int(event.policy_id), [])
+                if len(bucket) < PENDING_PREVIEW_LIMIT:
+                    bucket.append(
+                        PendingDecision(
+                            event_type=str(event.event_type),
+                            created_at=event.created_at,
+                            effective_date=event.effective_date,
+                            reason_code=event.reason_code,
+                            canceled_by=event.canceled_by,
+                            comment=str(event.comment or ""),
+                            source=str(event.source or ""),
+                        )
+                    )
+        items = []
+        for policy, letter_at, count in rows:
+            customer = customers.get(policy.customer_id)
+            items.append(
                 PendingCancellation(
                     policy_id=int(policy.id),
                     policy_number=str(policy.policy_number or ""),
@@ -215,20 +370,51 @@ class PolicyCancellationService:
                     carrier_name=str(policy.carrier_name) if policy.carrier_name else None,
                     status=resolve_policy_status(policy),
                     expiration_date=policy.expiration_date,
-                    letter_issued_at=last_letter,
+                    letter_issued_at=letter_at,
                     letter_count=int(count),
-                    servicing_name=names.get(policy.customer_id),
+                    servicing_name=(
+                        str(customer.full_name) if customer and customer.full_name else None
+                    ),
                     version=int(policy.version),
+                    policy_type=str(policy.policy_type) if policy.policy_type else None,
+                    effective_date=policy.effective_date,
+                    bitrix_deal_id=str(policy.bitrix_deal_id or ""),
+                    servicing_contact=servicing_contact_summary(customer),
+                    letters=tuple(letters_by_policy.get(int(policy.id), ())),
+                    decisions=tuple(decisions_by_policy.get(int(policy.id), ())),
                 )
-                for policy, last_letter, count in rows
-            ),
+            )
+        return PageResult(
+            items=tuple(items),
             page=page,
             page_size=page_size,
             total_items=total,
         )
 
     def count_pending(self, *, tenant_id: int) -> int:
-        return self.pending_cancellations(tenant_id=tenant_id, page=1, page_size=1).total_items
+        return self._pending_query(tenant_id=int(tenant_id))[0].count()
+
+    def count_pending_by_age(self, *, tenant_id: int, search: str = "") -> PendingAgeCounts:
+        """Pending policies per waiting-time filter, for the current search, in one query."""
+        query, last_letter = self._pending_query(tenant_id=int(tenant_id), search=search)
+        recent_from, overdue_before = self._age_cutoffs()
+        bucket = case(
+            (last_letter >= recent_from, "recent"),
+            (last_letter < overdue_before, "overdue"),
+            else_="waiting",
+        ).label("age")
+        counts = {
+            str(key): int(total)
+            for key, total in query.with_entities(bucket, func.count(Policy.id))
+            .group_by(bucket)
+            .all()
+        }
+        return PendingAgeCounts(
+            all=sum(counts.values()),
+            recent=counts.get("recent", 0),
+            waiting=counts.get("waiting", 0),
+            overdue=counts.get("overdue", 0),
+        )
 
     # -- writes --------------------------------------------------------------
 

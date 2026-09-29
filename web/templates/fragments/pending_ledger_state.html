@@ -1,0 +1,4 @@
+<span id="pending-ledger-state" hidden {% if ledger_oob %}hx-swap-oob="outerHTML"{% endif %}>
+  {% if pending.age %}<input type="hidden" name="age" value="{{ pending.age }}">{% endif %}
+  {% if pending.sort != "letter_desc" %}<input type="hidden" name="sort" value="{{ pending.sort }}">{% endif %}
+</span>

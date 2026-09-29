@@ -1,4 +1,4 @@
-/* Database workspace: Policies ledger and Reports builder. */
+/* Database workspace: Policies, Customers and queue ledgers, and Reports builder. */
 
 /* --- Header and tabs ------------------------------------------------------ */
 .database-page .database-hero {
@@ -1159,6 +1159,144 @@
   font-size: 11.5px;
 }
 
+/* --- Queue ledgers: Needs customer assignment, Pending cancellations ------ */
+.assignment-ledger {
+  --ledger-columns: 140px minmax(0, 1fr) 140px 160px 190px 80px 64px 20px;
+  --ledger-pad: 8px 14px;
+}
+
+.pending-ledger {
+  --ledger-columns: 150px minmax(0, 1fr) 150px 190px 170px 104px 20px;
+  --ledger-pad: 8px 14px;
+}
+
+.assignment-group-ledger {
+  --ledger-columns: minmax(0, 1.3fr) 90px minmax(0, 1fr) 150px 92px 20px;
+}
+
+.ledger-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--brand-dark);
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ledger-action:hover {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+}
+
+.ledger-reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.ledger-reason small {
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.ledger-reason a {
+  color: var(--brand-dark);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pending-ledger .ledger-insured small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ledger-mono { font: 500 11.5px var(--font-mono); }
+.ledger-updated { font-variant-numeric: tabular-nums; }
+
+/* Names a cell where the column header is hidden (phones). */
+.ledger-cell-label { display: none; }
+
+.ledger-letter-count {
+  color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.assignment-groups { margin-bottom: 22px; }
+
+.ledger-group-note {
+  margin: 0 0 0 4px;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+}
+
+.assignment-group-ledger .ledger-preview-card { max-width: 820px; }
+
+[data-ledger-collapsible]:not(.is-expanded) > .ledger-row-extra { display: none; }
+[data-ledger-collapsible]:not(.is-expanded) > .ledger-row:has(+ .ledger-row-extra) { border-bottom: 0; }
+
+.pending-ledger .ledger-preview-body { grid-template-columns: minmax(0, 1fr) 230px; }
+.ledger-preview-grid-pending { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.ledger-preview-comment {
+  color: var(--ink);
+  font-size: 12px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ledger-dismiss {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.ledger-dismiss label {
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ledger-dismiss textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.ledger-dismiss textarea:focus {
+  border-color: var(--brand);
+  background: var(--surface);
+}
+
+.ledger-dismiss .field-error { margin: 0; font-size: 11.5px; }
+
+.ledger-dismiss button {
+  justify-content: center;
+  min-height: 32px;
+  height: 32px;
+  font-size: 12.5px;
+}
+
 /* --- Narrow screens ------------------------------------------------------- */
 @media (max-width: 1100px) {
   .customer-ledger { --ledger-columns: minmax(0, 1.5fr) minmax(0, 1fr) 130px 170px 20px; }
@@ -1169,6 +1307,16 @@
   .policy-ledger .ledger-head > :nth-child(6),
   .policy-ledger .ledger-line > :nth-child(4),
   .policy-ledger .ledger-line > :nth-child(6) { display: none; }
+  .assignment-ledger { --ledger-columns: 130px minmax(0, 1fr) 150px 180px 64px 20px; }
+  .assignment-ledger > .ledger-head > :nth-child(3),
+  .assignment-ledger > .ledger-head > :nth-child(6),
+  .assignment-ledger > .ledger-card .ledger-line > :nth-child(3),
+  .assignment-ledger > .ledger-card .ledger-line > :nth-child(6) { display: none; }
+  .pending-ledger { --ledger-columns: 140px minmax(0, 1fr) 180px 160px 104px 20px; }
+  .pending-ledger .ledger-head > :nth-child(3),
+  .pending-ledger .ledger-line > :nth-child(3) { display: none; }
+  .assignment-group-ledger { --ledger-columns: minmax(0, 1fr) 90px 150px 92px 20px; }
+  .assignment-group-ledger .ledger-line > .ledger-mono { display: none; }
   .ledger-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ledger-preview-card-wide { grid-column: 1 / -1; }
   .ledger-preview-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1209,6 +1357,42 @@
       "expires expires toggle";
   }
   .ledger-line > .ledger-count { grid-area: count; }
+  .ledger-line > .ledger-action { grid-area: action; }
+  .ledger-line > .ledger-reason { grid-area: reason; }
+  .pending-ledger .ledger-line > .ledger-letter { grid-area: letter; }
+  .assignment-ledger > .ledger-card .ledger-line {
+    grid-template-columns: minmax(0, 1fr) auto 20px;
+    grid-template-areas:
+      "number action toggle"
+      "insured insured toggle"
+      "reason reason toggle"
+      "expires expires toggle";
+  }
+  .pending-ledger .ledger-line {
+    grid-template-columns: minmax(0, 1fr) auto 20px;
+    grid-template-areas:
+      "number action toggle"
+      "insured insured toggle"
+      "letter letter toggle"
+      "expires expires toggle";
+  }
+  .assignment-group-ledger .ledger-line {
+    grid-template-columns: minmax(0, 1fr) auto 20px;
+    grid-template-areas:
+      "insured action toggle"
+      "count count toggle";
+  }
+  .ledger-cell-label {
+    display: inline;
+    min-width: 52px;
+    color: var(--ink-muted);
+    font: 600 9.5px var(--font-mono);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+  .ledger-group-head { flex-wrap: wrap; }
+  .ledger-group-note { flex-basis: 100%; margin: 0; }
+  .pending-ledger .ledger-preview-body { grid-template-columns: minmax(0, 1fr); }
   .ledger-preview-grid-customer { grid-template-columns: minmax(0, 1fr); }
   .ledger-preview { padding: 2px 12px 12px; }
   .ledger-preview-body { grid-template-columns: minmax(0, 1fr); }

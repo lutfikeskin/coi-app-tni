@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from uuid import uuid4
 
@@ -16,9 +17,16 @@ from core.application.errors import (
     ResourceNotFoundError,
     StaleVersionError,
 )
-from core.application.policy_cancellations import CancellationError, PolicyCancellationService
+from core.application.policy_cancellations import (
+    PENDING_AGES,
+    PENDING_DEFAULT_SORT,
+    PENDING_SORTS,
+    CancellationError,
+    PolicyCancellationService,
+)
+from core.platform.bitrix_config import bitrix_portal_url
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
-from web.presenters.policy_cancellations import present_pending_cancellations
+from web.presenters.policy_cancellations import pending_href, present_pending_cancellations
 from web.routes.database import (
     load_policy_cancellation_view,
     render_policy_detail_page,
@@ -204,11 +212,37 @@ def reinstate_policy(
     return error or _done(request, policy_id, "reinstated")
 
 
+@dataclass(frozen=True)
+class _PendingListState:
+    """The list's search, waiting-time filter, sort, and page, as sent by the page."""
+
+    query: str = ""
+    age: str = ""
+    sort: str = PENDING_DEFAULT_SORT
+    page: int = 1
+
+    @classmethod
+    def parse(cls, *, query: str, age: str, sort: str, page: str | int) -> _PendingListState:
+        try:
+            number = max(1, int(page))
+        except (TypeError, ValueError):
+            number = 1
+        return cls(
+            query=(query or "").strip()[:200],
+            age=age if age in PENDING_AGES else "",
+            sort=sort if sort in PENDING_SORTS else PENDING_DEFAULT_SORT,
+            page=number,
+        )
+
+    def href(self) -> str:
+        return pending_href(query=self.query, age=self.age, sort=self.sort, page=self.page)
+
+
 def _render_pending(
     request: Request,
     context: RequestContext,
     *,
-    page: int = 1,
+    state: _PendingListState,
     notice: str | None = None,
     notice_tone: str = "success",
     failed_policy_id: int | None = None,
@@ -218,20 +252,41 @@ def _render_pending(
 ):
     tenant_id = _tenant_id(context)
     with request.app.state.runtime.unit_of_work() as uow:
-        result = _service(request, uow.session, context).pending_cancellations(
-            tenant_id=tenant_id, page=max(1, page), page_size=PAGE_SIZE
-        )
+        service = _service(request, uow.session, context)
+
+        def fetch(page: int):
+            return service.pending_cancellations(
+                tenant_id=tenant_id,
+                page=page,
+                page_size=PAGE_SIZE,
+                search=state.query,
+                age=state.age,
+                sort=state.sort,
+            )
+
+        result = fetch(state.page)
+        if not result.items and state.page > 1 and result.total_items:
+            # The page emptied (a policy left the list); show the last one instead.
+            result = fetch(result.total_pages)
+        counts = service.count_pending_by_age(tenant_id=tenant_id, search=state.query)
+        queue_total = service.count_pending(tenant_id=tenant_id) if state.query else counts.all
     view = present_pending_cancellations(
         result,
         idempotency_key=str(uuid4()),
+        counts=counts,
+        query=state.query,
+        age=state.age,
+        sort=state.sort,
         notice=notice,
         notice_tone=notice_tone,
         failed_policy_id=failed_policy_id,
         failed_comment=failed_comment,
         failed_error=failed_error,
+        bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
     )
     content = {
         "pending": view,
+        "queue_total": queue_total,
         "can_write": context.has_capability(Capability.POLICY_WRITE),
         "csrf_token": request.state.web_session.csrf_token,
         "active_database_tab": "pending_cancellations",
@@ -252,7 +307,7 @@ def _render_pending(
     if wants_fragment_response(request):
         return templates.TemplateResponse(
             request=request,
-            name="fragments/database_pending_results.html",
+            name="fragments/pending_ledger_response.html",
             context=content,
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
@@ -271,12 +326,16 @@ def _render_pending(
 @router.get(PENDING_PATH, response_class=HTMLResponse)
 def pending_cancellations(
     request: Request,
-    page: int = 1,
+    page: str = "1",
+    query: str = "",
+    age: str = "",
+    sort: str = PENDING_DEFAULT_SORT,
     dismissed: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     notice = "Marked as not canceling. The policy left this list." if dismissed else None
-    return _render_pending(request, context, page=page, notice=notice)
+    state = _PendingListState.parse(query=query, age=age, sort=sort, page=page)
+    return _render_pending(request, context, state=state, notice=notice)
 
 
 @router.post(f"{PENDING_PATH}/{{policy_id}}/dismiss", response_class=HTMLResponse)
@@ -286,9 +345,14 @@ def dismiss_pending_cancellation(
     version: str = Form(""),
     idempotency_key: str = Form(""),
     comment: str = Form(""),
+    query: str = Form(""),
+    age: str = Form(""),
+    sort: str = Form(PENDING_DEFAULT_SORT),
+    page: str = Form("1"),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     tenant_id = _tenant_id(context)
+    state = _PendingListState.parse(query=query, age=age, sort=sort, page=page)
     key = _key(idempotency_key) or str(uuid4())
     try:
         with request.app.state.runtime.unit_of_work() as uow:
@@ -306,6 +370,7 @@ def dismiss_pending_cancellation(
         return _render_pending(
             request,
             context,
+            state=state,
             failed_policy_id=policy_id,
             failed_comment=comment,
             failed_error=str(exc),
@@ -314,9 +379,10 @@ def dismiss_pending_cancellation(
     except StaleVersionError as exc:
         # Show the current list; the policy may have left it.
         return _render_pending(
-            request, context, notice=str(exc), notice_tone="error", status_code=409
+            request, context, state=state, notice=str(exc), notice_tone="error", status_code=409
         )
-    target = f"{PENDING_PATH}?dismissed=1"
+    listing = state.href()
+    target = listing + ("&" if "?" in listing else "?") + "dismissed=1"
     if wants_fragment_response(request):
         return Response(status_code=204, headers={"HX-Redirect": target})
     return RedirectResponse(target, status_code=303)

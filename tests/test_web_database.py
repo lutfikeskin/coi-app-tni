@@ -681,7 +681,9 @@ def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(
     assert policies_tab < customers_tab < assignment_tab < reports_tab
     assert "TNI-0002" in full_page.text and "TNI-0003" in full_page.text
     assert "TNI-0001" not in full_page.text
-    assert "No servicing person" in full_page.text
+    assert "2 active policies have no" in full_page.text
+    assert 'class="assignment-ledger"' in full_page.text
+    assert 'id="assignment-query"' in full_page.text
     assert ">Assign<" in full_page.text or "Assign<span" in full_page.text
     assert fragment.status_code == 200
     assert 'id="policy-results"' in fragment.text
@@ -3243,3 +3245,193 @@ def test_assignment_queue_says_why_each_policy_is_there(monkeypatch, tmp_path):
         assert "No Bitrix deal matched this policy number" in page.text
     assert 'href="/admin/bitrix-contacts"' not in operator_page.text.split("policy-results", 1)[1]
     assert 'href="/admin/bitrix-contacts"' in admin_page.text.split("policy-results", 1)[1]
+
+
+def test_assignment_queue_searches_filters_by_reason_and_sorts(monkeypatch, tmp_path):
+    db_path = tmp_path / "queue-ledger.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)  # TNI-0001 is expired; TNI-0002..0004 wait.
+    with UnitOfWork(engine) as uow:
+        uow.session.query(Policy).filter_by(policy_number="TNI-0003").one().bitrix_deal_id = "303"
+        uow.commit()
+    htmx = {"HX-Request": "true"}
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        everything = client.get("/database/needs-customer-assignment")
+        with_deal = client.get("/database/needs-customer-assignment?reason=bitrix", headers=htmx)
+        without_deal = client.get("/database/needs-customer-assignment?reason=no_deal")
+        searched = client.get("/database/needs-customer-assignment?query=tni-0004", headers=htmx)
+        missed = client.get("/database/needs-customer-assignment?query=nothing-like-this")
+        ascending = client.get("/database/needs-customer-assignment?sort=policy_number_asc")
+        unknown_reason = client.get("/database/needs-customer-assignment?reason=bogus")
+        bad_sort = client.get("/database/needs-customer-assignment?sort=bogus")
+
+    assert everything.status_code == 200
+    assert "3 active policies have no" in everything.text
+    assert 'All<span class="ledger-segment-count">3</span>' in everything.text
+    assert 'Bitrix contact to review<span class="ledger-segment-count">1</span>' in everything.text
+    assert 'No Bitrix deal<span class="ledger-segment-count">2</span>' in everything.text
+    # Most recently updated first by default.
+    assert everything.text.index("TNI-0004") < everything.text.index("TNI-0002")
+    assert "TNI-0001" not in everything.text
+
+    assert with_deal.status_code == 200
+    assert "<html" not in with_deal.text.lower()
+    assert "TNI-0003" in with_deal.text
+    assert "TNI-0002" not in with_deal.text and "TNI-0004" not in with_deal.text
+    assert 'id="assignment-ledger-controls"' in with_deal.text
+    assert '<input type="hidden" name="reason" value="bitrix">' in with_deal.text
+    assert "TNI-0003" not in without_deal.text
+    assert "TNI-0002" in without_deal.text and "TNI-0004" in without_deal.text
+
+    assert "TNI-0004" in searched.text and "TNI-0002" not in searched.text
+    assert "No queued policies match this search" in missed.text
+    assert "3 active policies have no" in missed.text
+
+    assert ascending.text.index("TNI-0002") < ascending.text.index("TNI-0004")
+    assert "TNI-0003" in unknown_reason.text and "TNI-0002" in unknown_reason.text
+    assert bad_sort.status_code == 400
+
+
+def test_assignment_groups_lead_only_the_unfiltered_queue(monkeypatch, tmp_path):
+    db_path = tmp_path / "queue-groups.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)
+    with UnitOfWork(engine) as uow:
+        account = Account(
+            tenant_id=1, account_type="commercial", display_name="Fleet Group", status="active"
+        )
+        uow.session.add(account)
+        uow.session.flush()
+        for number in ("TNI-0002", "TNI-0003"):
+            uow.session.query(Policy).filter_by(policy_number=number).one().account_id = account.id
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        unfiltered = client.get("/database/needs-customer-assignment")
+        searched = client.get("/database/needs-customer-assignment?query=TNI")
+        filtered = client.get("/database/needs-customer-assignment?reason=no_deal")
+
+    assert "Assignment groups" in unfiltered.text
+    assert "Fleet Group" in unfiltered.text
+    assert "Account #" in unfiltered.text
+    assert "TNI-0002 · TNI-0003" in unfiltered.text or "TNI-0003 · TNI-0002" in unfiltered.text
+    for page in (searched, filtered):
+        assert page.status_code == 200
+        assert "Assignment groups" not in page.text
+        assert "TNI-0002" in page.text
+
+
+def test_assignment_queue_links_keep_the_list_state(monkeypatch, tmp_path):
+    db_path = tmp_path / "queue-state.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    queue_url = (
+        "/database/needs-customer-assignment?query=Fleet&reason=no_deal&sort=insured_name_asc"
+    )
+    encoded = "/database/needs-customer-assignment%3Fquery%3DFleet%26reason%3Dno_deal%26sort%3Dinsured_name_asc"
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        queue = client.get(queue_url)
+        detail = client.get(f"/database/needs-customer-assignment/2?back={encoded}")
+        duplicate = client.get(
+            "/database/needs-customer-assignment/2?back=/database/needs-customer-assignment"
+            "%3Fpage%3D1%26page%3D2"
+        )
+        unknown_key = client.get(
+            "/database/needs-customer-assignment/2?back=/database/needs-customer-assignment"
+            "%3Fstatus%3Dactive"
+        )
+        preview = client.get(f"/database/policies/2/preview?back={encoded}")
+        policies_preview = client.get("/database/policies/2/preview")
+
+    assert queue.status_code == 200
+    assert queue.text.count(f"/database/needs-customer-assignment/2?back={encoded}") == 2
+    assert f"/database/policies/2/preview?back={encoded}" in queue.text
+    assert detail.status_code == 200
+    assert f'href="{queue_url.replace("&", "&amp;")}"' in detail.text
+    assert 'href="/database/needs-customer-assignment"' in duplicate.text
+    assert 'href="/database/needs-customer-assignment"' in unknown_key.text
+    assert preview.status_code == 200
+    assert ">Assign customer<" in preview.text
+    assert (
+        'href="/database/needs-customer-assignment/2?back=%2Fdatabase%2Fneeds-customer-assignment'
+        "%3Fquery%3DFleet%26reason%3Dno_deal%26sort%3Dinsured_name_asc" in preview.text
+    )
+    assert 'href="/database/needs-customer-assignment/2"' in policies_preview.text
+
+
+def test_assignment_returns_to_the_queue_as_the_operator_left_it(monkeypatch, tmp_path):
+    db_path = tmp_path / "queue-return.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=27)  # TNI-0002..0027 wait: page 2 holds TNI-0027 alone.
+    with UnitOfWork(engine) as uow:
+        org = Party(
+            tenant_id=1,
+            party_type="organization",
+            legal_name="Fleet 27 LLC",
+            display_name="Fleet 27 LLC",
+            status="active",
+        )
+        account = Account(
+            tenant_id=1, account_type="commercial", display_name="Fleet 27 LLC", status="active"
+        )
+        person = Party(
+            tenant_id=1,
+            party_type="person",
+            legal_name="Ari Galli",
+            display_name="Ari Galli",
+            status="active",
+        )
+        customer = Customer(full_name="Ari Galli", party=person)
+        uow.session.add_all([org, account, person, customer])
+        uow.session.flush()
+        uow.session.add(
+            AccountPartyRole(
+                tenant_id=1, account_id=account.id, party_id=org.id, role_code="named_insured"
+            )
+        )
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0027").one()
+        policy.account_id = account.id
+        uow.commit()
+        policy_id = int(policy.id)
+        policy_version = int(policy.version)
+        customer_id = int(customer.id)
+        account_id = int(account.id)
+    queue_url = "/database/needs-customer-assignment?query=TNI&sort=policy_number_asc&page=2"
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        before = client.get(queue_url)
+        resolved = client.post(
+            f"/database/needs-customer-assignment/{policy_id}",
+            data={
+                "_csrf": session.csrf_token,
+                "version": str(policy_version),
+                "idempotency_key": "web-assign-return",
+                "customer_id": str(customer_id),
+                "account_id": str(account_id),
+                "back": queue_url,
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        after = client.get(resolved.headers["location"])
+
+    assert "TNI-0027" in before.text
+    assert resolved.status_code == 303
+    assert resolved.headers["location"] == f"{queue_url}&assigned=1"
+    # Page 2 emptied, so the queue shows its last page with the same search and sort.
+    assert after.status_code == 200
+    assert "Customer assigned. That policy left the queue." in after.text
+    assert "Showing <strong>1–25</strong> of <strong>25</strong> waiting" in after.text
+    assert after.text.index("TNI-0002") < after.text.index("TNI-0026")
+    assert "TNI-0027" not in after.text
+    assert 'value="TNI"' in after.text
