@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID, uuid4
@@ -178,6 +179,10 @@ def needs_customer_assignment_list(
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
         result = portfolio.list_needs_customer_assignment(search, reason=reason)
+        if not result.items and search.page > 1 and result.total_items:
+            # The page emptied (an assignment left the queue); show the last one instead.
+            search = replace(search, page=result.total_pages)
+            result = portfolio.list_needs_customer_assignment(search, reason=reason)
         counts = portfolio.count_needs_customer_assignment_reasons(search.query)
         queue_total = (
             portfolio.count_needs_customer_assignment_reasons().all if search.query else counts.all
@@ -457,8 +462,9 @@ def needs_customer_assignment_resolve(
             errors["form"] = message
         return _reload_view(message=message)
 
+    # Back to the queue as the operator left it: search, filter, sort, and page.
     return RedirectResponse(
-        "/database/needs-customer-assignment?assigned=1",
+        back_href + ("&" if "?" in back_href else "?") + "assigned=1",
         status_code=303,
     )
 
