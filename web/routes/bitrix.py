@@ -33,6 +33,7 @@ from web.presenters.bitrix import (
     present_bitrix_criteria,
     present_bitrix_page,
     present_bitrix_sync_status,
+    present_number_issues,
     sync_result_notice_tone,
 )
 from web.routes.shell import build_shell_context
@@ -157,12 +158,16 @@ def _render_page(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
+    runtime = request.app.state.runtime
+    with runtime.unit_of_work() as uow:
+        issues = runtime.bitrix_sync(uow.session, actor=_actor(context)).number_issues()
     shell.update(
         {
             "page_title": "Bitrix Premiums",
             "page": page,
             "bitrix": page.sync,
             "csrf_token": csrf_token,
+            "number_issues": present_number_issues(runtime.settings, issues),
         }
     )
     return templates.TemplateResponse(

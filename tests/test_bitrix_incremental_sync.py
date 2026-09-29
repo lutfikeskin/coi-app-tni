@@ -652,3 +652,76 @@ def test_applying_a_premium_the_cache_already_holds_moves_the_bitrix_stamp(mock_
     assert result.updated == 1
     assert policy.premium == "$200.00"
     assert policy.premium_synced_at > old_stamp
+
+
+def test_a_note_in_the_bitrix_number_field_no_longer_blocks_the_match(mock_db_session):
+    # The Roso Es LLC case: the number was right, a note followed it.
+    policy = _policy(mock_db_session, "9300157018")
+    deals = [
+        _deal("35592", "9300157018 (switched over to Geico from FAO renewal)"),
+        _deal("35593", "123456789 / 987654321"),
+        _deal("35594", "CLEAN-1"),
+    ]
+
+    result = BitrixSyncService(mock_db_session).run_sync(_client(full=deals), skip_if_running=False)
+
+    assert result.status == SUCCESS
+    mock_db_session.refresh(policy)
+    assert policy.bitrix_deal_id == "35592"
+    rows = {row.deal_id: row for row in mock_db_session.query(BitrixDealIndex)}
+    assert (rows["35592"].policy_number_normalized, rows["35592"].number_issue) == (
+        "9300157018",
+        "note",
+    )
+    assert rows["35592"].raw_policy_number.startswith("9300157018 (switched")
+    assert (rows["35593"].policy_number_normalized, rows["35593"].number_issue) == (
+        None,
+        "unreadable",
+    )
+    assert (rows["35594"].policy_number_normalized, rows["35594"].number_issue) == (
+        "CLEAN1",
+        None,
+    )
+
+    issues = BitrixSyncService(mock_db_session).number_issues()
+    assert [(item.deal_id, item.issue, item.read_as) for item in issues] == [
+        ("35593", "unreadable", None),
+        ("35592", "note", "9300157018"),
+    ]
+    assert issues[1].policy_id == policy.id
+
+
+def test_a_changed_deal_whose_note_is_removed_leaves_the_list(mock_db_session):
+    _prior_sync(mock_db_session)
+    mock_db_session.add(
+        BitrixDealIndex(
+            deal_id="35592",
+            policy_number_normalized="9300157018",
+            raw_policy_number="9300157018 (switched carriers)",
+            number_issue="note",
+            seen_at=datetime.utcnow(),
+        )
+    )
+    mock_db_session.commit()
+
+    BitrixSyncService(mock_db_session).run_changed_sync(
+        _client(changed=[_deal("35592", "9300157018")]), skip_if_running=False
+    )
+
+    row = mock_db_session.query(BitrixDealIndex).filter_by(deal_id="35592").one()
+    assert (row.number_issue, row.raw_policy_number) == (None, "9300157018")
+    assert BitrixSyncService(mock_db_session).number_issues() == []
+
+
+def test_a_canceled_deal_with_a_note_still_finds_its_policy(mock_db_session):
+    from core.application.policy_cancellations import PolicyCancellationService
+    from integrations.bitrix.cancellation_import import BitrixCancellationImportService
+
+    policy = _policy(mock_db_session, "CXN-10001")
+    rows = BitrixCancellationImportService(
+        mock_db_session, PolicyCancellationService(mock_db_session)
+    ).not_yet_canceled(
+        [{"id": "88", NEW_POLICY_NUMBER_FIELD: "CXN-10001 (insured asked to cancel)"}], tenant_id=1
+    )
+
+    assert [(row.deal_id, row.policy_id) for row in rows] == [("88", policy.id)]

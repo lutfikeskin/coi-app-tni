@@ -1536,7 +1536,8 @@ class BitrixDealIndex(Base):
 
     Lets a changed-only sync prove a deal is the only one with its number
     without re-reading every deal. The full sync rebuilds it; changed-only
-    syncs keep it current.
+    syncs keep it current. ``number_issue`` records a field read past a note
+    ("note") or not read at all ("unreadable", no number), for fixing in Bitrix.
     """
 
     __tablename__ = "bitrix_deal_index"
@@ -1545,13 +1546,23 @@ class BitrixDealIndex(Base):
         CheckConstraint(
             "length(policy_number_normalized) > 0", name="ck_bitrix_deal_index_number_nonempty"
         ),
+        CheckConstraint(
+            "number_issue IS NULL OR number_issue IN ('note', 'unreadable')",
+            name="ck_bitrix_deal_index_number_issue",
+        ),
+        CheckConstraint(
+            "policy_number_normalized IS NOT NULL OR number_issue = 'unreadable'",
+            name="ck_bitrix_deal_index_number_readable",
+        ),
         Index("uq_bitrix_deal_index_deal", "deal_id", unique=True),
         Index("ix_bitrix_deal_index_number", "policy_number_normalized"),
     )
 
     id = Column(Integer, primary_key=True)
     deal_id = Column(String(32), nullable=False)
-    policy_number_normalized = Column(String(120), nullable=False)
+    policy_number_normalized = Column(String(120), nullable=True)
+    raw_policy_number = Column(String(255), nullable=True)
+    number_issue = Column(String(16), nullable=True)
     stage_id = Column(String(64), nullable=True)
     bitrix_updated_at = Column(String(40), nullable=True)
     seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)

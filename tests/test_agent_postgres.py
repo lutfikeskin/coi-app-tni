@@ -19,7 +19,7 @@ from tests.agent_support import context_for
 pytestmark = pytest.mark.postgres
 
 PREVIOUS_HEAD = "ab12cd34ef56"
-AGENT_HEAD = "c4d5e6f7a8b9"
+AGENT_HEAD = "d5e6f7a8b9c0"
 SETTINGS = AgentSettings(enabled=True, model="fake-model")
 
 

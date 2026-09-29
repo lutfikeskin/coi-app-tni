@@ -29,6 +29,7 @@ from integrations.bitrix.client import (
     BitrixClient,
     parse_bitrix_money,
 )
+from integrations.bitrix.policy_numbers import read_policy_number
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,8 @@ class BitrixPremiumRecord:
         stage_options: dict[str, str] | None = None,
     ) -> BitrixPremiumRecord | None:
         money = parse_bitrix_money(item.get(PREMIUM_PRICE_FIELD))
-        policy_number = str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip()
+        # A note typed after the number is ignored; an unreadable field matches nothing.
+        policy_number = read_policy_number(item.get(NEW_POLICY_NUMBER_FIELD)).number or ""
         if not policy_number:
             return None
         carrier_id = str(item.get(NEW_INSURANCE_COMPANY_FIELD) or "").strip() or None

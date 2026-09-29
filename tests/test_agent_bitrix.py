@@ -274,6 +274,13 @@ def test_search_matches_the_policy_number_first(world):
     assert deal["deal_id"] == 102250 and deal["exact_policy_number_match"] is True
 
 
+def test_search_finds_a_deal_with_a_note_after_its_policy_number(world, monkeypatch):
+    monkeypatch.setitem(DEAL, "ufCrm_1666791591446", "9300217157 (switched carriers)")
+    outcome = execute(world, "crm_deal_search", {"query": "9300217157"})
+    deal = outcome.envelope["data"]["deals"][0]
+    assert deal["deal_id"] == 102250 and deal["exact_policy_number_match"] is True
+
+
 def test_search_returns_policy_deals_only(world):
     fake = world[4]
     outcome = execute(world, "crm_deal_search", {"query": "9300217157"})

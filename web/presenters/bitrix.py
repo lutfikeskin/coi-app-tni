@@ -13,10 +13,13 @@ from core.application.bitrix_sync import (
     SKIPPED,
     SUCCESS,
     BitrixSyncResult,
+    DealNumberIssue,
     SyncRunSummary,
 )
-from core.platform.bitrix_config import resolve_bitrix_webhook_url
+from core.platform.bitrix_config import bitrix_portal_url, resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from integrations.bitrix.client import deal_url
+from integrations.bitrix.policy_numbers import UNREADABLE
 from integrations.bitrix.premium_import import BitrixPremiumApplyResult, BitrixPremiumMatch
 from integrations.bitrix.preview_support import (
     STATUS_OPTIONS,
@@ -330,4 +333,45 @@ def present_bitrix_page(
             notice=preview_notice,
             notice_tone=preview_notice_tone,
         ),
+    )
+
+
+@dataclass(frozen=True)
+class NumberIssueRowView:
+    deal_label: str
+    deal_href: str
+    raw: str
+    read_as: str
+    policy_label: str
+    policy_href: str
+
+
+@dataclass(frozen=True)
+class NumberIssuesView:
+    unreadable: tuple[NumberIssueRowView, ...]
+    noted: tuple[NumberIssueRowView, ...]
+
+    @property
+    def any(self) -> bool:
+        return bool(self.unreadable or self.noted)
+
+
+def present_number_issues(
+    settings: RuntimeSettings, issues: list[DealNumberIssue]
+) -> NumberIssuesView:
+    portal = bitrix_portal_url(settings)
+
+    def row(item: DealNumberIssue) -> NumberIssueRowView:
+        return NumberIssueRowView(
+            deal_label=f"#{item.deal_id}",
+            deal_href=deal_url(portal, item.deal_id),
+            raw=item.raw,
+            read_as=item.read_as or "—",
+            policy_label=item.policy_number or (f"#{item.policy_id}" if item.policy_id else ""),
+            policy_href=f"/database/policies/{item.policy_id}" if item.policy_id else "",
+        )
+
+    return NumberIssuesView(
+        unreadable=tuple(row(item) for item in issues if item.issue == UNREADABLE),
+        noted=tuple(row(item) for item in issues if item.issue != UNREADABLE),
     )
