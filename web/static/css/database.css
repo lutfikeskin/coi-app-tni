@@ -1,10 +1,22 @@
 /* Database workspace: Policies, Customers and queue ledgers, and Reports builder. */
 
 /* --- Header and tabs ------------------------------------------------------ */
+/* One kicker line and one title line on every tab, at every width, so switching
+   tabs never moves the tabs or the list below them. */
 .database-page .database-hero {
+  flex-direction: row;
   align-items: flex-end;
   margin-bottom: 14px;
 }
+
+.database-page .database-hero h1,
+.database-page .database-hero .page-kicker {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.database-page .database-hero-actions { flex: 0 0 auto; }
 
 .database-page .database-hero h1 {
   margin: 5px 0 0;
@@ -1332,7 +1344,7 @@
 }
 
 @media (max-width: 700px) {
-  .database-page .database-hero { align-items: flex-start; }
+  .database-page .database-hero h1 { font-size: 21px; }
   .ledger-controls,
   .ledger-segments { max-width: 100%; }
   .ledger-segments {

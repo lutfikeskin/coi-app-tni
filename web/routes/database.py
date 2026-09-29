@@ -185,9 +185,6 @@ def needs_customer_assignment_list(
             search = replace(search, page=result.total_pages)
             result = portfolio.list_needs_customer_assignment(search, reason=reason)
         counts = portfolio.count_needs_customer_assignment_reasons(search.query)
-        queue_total = (
-            portfolio.count_needs_customer_assignment_reasons().all if search.query else counts.all
-        )
         # Groups span the whole queue, so they lead its unfiltered first page only.
         show_groups = search.page == 1 and not (search.query or reason)
         groups_raw = portfolio.list_needs_customer_assignment_grouped() if show_groups else ()
@@ -201,7 +198,6 @@ def needs_customer_assignment_list(
     page_context = {
         "ledger": view,
         "groups": present_assignment_groups(groups_raw),
-        "queue_total": queue_total,
         "results_url": view.href,
         "assignment_notice": (
             "Customer assigned. That policy left the queue."

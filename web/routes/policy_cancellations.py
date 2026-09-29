@@ -269,7 +269,6 @@ def _render_pending(
             # The page emptied (a policy left the list); show the last one instead.
             result = fetch(result.total_pages)
         counts = service.count_pending_by_age(tenant_id=tenant_id, search=state.query)
-        queue_total = service.count_pending(tenant_id=tenant_id) if state.query else counts.all
     view = present_pending_cancellations(
         result,
         idempotency_key=str(uuid4()),
@@ -286,7 +285,6 @@ def _render_pending(
     )
     content = {
         "pending": view,
-        "queue_total": queue_total,
         "can_write": context.has_capability(Capability.POLICY_WRITE),
         "csrf_token": request.state.web_session.csrf_token,
         "active_database_tab": "pending_cancellations",

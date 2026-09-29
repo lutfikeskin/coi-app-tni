@@ -1,5 +1,6 @@
 <header id="database-page-header" class="workspace-heading database-hero" {% if database_tab_oob
   %}hx-swap-oob="outerHTML" {% endif %}>
+  {# Every tab has the same kicker and one-line title, so the tabs below never move. #}
   <div>
     {% if active_database_tab == "customers" %}
     <p class="page-kicker">Portfolio identities</p>
@@ -7,20 +8,9 @@
     {% elif active_database_tab == "needs_customer_assignment" %}
     <p class="page-kicker">Assignment queue · Active policies only</p>
     <h1>Needs customer assignment</h1>
-    {% if queue_total %}
-    <p>{{ queue_total }} active {% if queue_total == 1 %}policy has{% else %}policies have{% endif %} no
-      servicing person. Expired and canceled policies are excluded.</p>
-    {% else %}
-    <p>Every active policy has a servicing person. New ones appear here when they are saved without one.</p>
-    {% endif %}
     {% elif active_database_tab == "pending_cancellations" %}
     <p class="page-kicker">Watch list · Not a status</p>
     <h1>Pending cancellations</h1>
-    {% if queue_total %}
-    <p>{{ queue_total }} {% if queue_total == 1 %}policy has{% else %}policies have{% endif %} a cancellation request letter and {% if queue_total == 1 %}is{% else %}are{% endif %} not canceled yet. Cancel the policy once it is confirmed, or mark it as not canceling.</p>
-    {% else %}
-    <p>No policy is waiting on a cancellation. Policies appear here when a cancellation request letter is generated.</p>
-    {% endif %}
     {% elif active_database_tab == "reports" %}
     <p class="page-kicker">Controlled exports</p>
     <h1>Database</h1>
