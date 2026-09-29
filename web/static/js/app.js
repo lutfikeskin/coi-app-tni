@@ -404,4 +404,19 @@
     closeFallbackPopover(open, trigger);
   });
 
+  // Bitrix cancellations: the apply button counts what it will cancel, the
+  // ready rows plus the rows given a reason, as reasons are picked or cleared.
+  document.body.addEventListener('change', (event) => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || select.name !== 'row_reason') return;
+    const form = select.closest('[data-bitrix-cancel-form]');
+    const button = form?.querySelector('[data-cancel-count]');
+    if (!button) return;
+    const chosen = [...form.querySelectorAll('select[name="row_reason"]')].filter((s) => s.value).length;
+    const count = (Number(button.dataset.ready) || 0) + chosen;
+    button.textContent = `Cancel ${count} ${count === 1 ? 'policy' : 'policies'}`;
+    button.disabled = count === 0;
+    button.setAttribute('aria-disabled', count === 0 ? 'true' : 'false');
+  });
+
 })();

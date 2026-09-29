@@ -583,14 +583,17 @@
 
 /* Buttons that cancel something (a policy, a job, an upload) are red across
    the app. A "Cancel" that only leaves a form stays neutral. */
-.primary-button.is-danger {
+.primary-button.is-danger,
+.bx-btn-primary.is-danger {
   border-color: var(--signal);
   background: var(--signal);
   color: #fff;
 }
 
 .primary-button.is-danger:hover,
-.primary-button.is-danger:focus-visible {
+.primary-button.is-danger:focus-visible,
+.bx-btn-primary.is-danger:hover:not(:disabled),
+.bx-btn-primary.is-danger:focus-visible {
   border-color: var(--signal-dark);
   background: var(--signal-dark);
   color: #fff;

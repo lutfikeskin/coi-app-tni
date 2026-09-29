@@ -44,7 +44,7 @@
       {% for label, value in page.counts %}<div><dt>{{ label }}</dt><dd class="bx-metric-val">{{ value }}</dd></div>{% endfor %}
     </dl>
 
-    <form hx-boost="false" class="bx-import-form" method="post" action="/admin/bitrix-cancellations/apply"
+    <form hx-boost="false" class="bx-import-form" data-bitrix-cancel-form method="post" action="/admin/bitrix-cancellations/apply"
       hx-post="/admin/bitrix-cancellations/apply" hx-target="#bitrix-cancellations-workspace" hx-swap="outerHTML"
       hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
       hx-status:500="swap:outerHTML push:false"
@@ -104,7 +104,7 @@
           <input type="checkbox" name="confirm" value="1" aria-describedby="bx-cancellations-scope" {% if page.actionable == 0 %}disabled{% endif %}>
           Cancel the ready policies and the ones given a reason
         </label>
-        <button type="submit" class="bx-btn-primary" {% if page.actionable == 0 %}disabled aria-disabled="true"{% endif %}>Apply</button>
+        <button type="submit" class="bx-btn-primary is-danger" data-cancel-count data-ready="{{ page.ready_count }}" {% if page.selected_count == 0 %}disabled aria-disabled="true"{% endif %}>Cancel {{ page.selected_count }} {{ "policy" if page.selected_count == 1 else "policies" }}</button>
         <p id="bx-cancellations-scope" class="bx-import-scope">Each policy is canceled with source Bitrix, the Bitrix cancellation date, and the comment shown. Admins and the sales manager are notified. Review and already-canceled rows are left alone.</p>
       </div>
     </form>

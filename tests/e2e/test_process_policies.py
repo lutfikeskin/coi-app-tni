@@ -685,7 +685,8 @@ def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url
         <div class="ledger-group-head"><button class="ledger-button-link is-danger" id="d-export">Cancel</button></div>
         <div class="process-upload"><button class="quiet-button is-danger" id="d-upload">Cancel upload</button></div>
         <div class="ledger-line"><a class="ledger-action is-danger" id="d-ledger" href="#">Cancel policy</a></div>
-        <div class="ledger-preview-actions"><a class="primary-button is-danger" id="d-preview" href="#">Cancel policy</a></div>`;
+        <div class="ledger-preview-actions"><a class="primary-button is-danger" id="d-preview" href="#">Cancel policy</a></div>
+        <div class="bx-import-bar"><button class="bx-btn-primary is-danger" id="d-bitrix">Cancel 3 policies</button></div>`;
       document.getElementById('main-content').append(host);
       const color = (id, prop) => getComputedStyle(document.getElementById(id))[prop];
       return {
@@ -695,7 +696,34 @@ def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url
         upload: color('d-upload', 'color'),
         ledger: color('d-ledger', 'color'),
         preview: color('d-preview', 'backgroundColor'),
+        bitrix: color('d-bitrix', 'backgroundColor'),
       };
     }""")
     red = colors.pop("red")
     assert colors == dict.fromkeys(colors, red)
+
+
+def test_bitrix_cancel_button_counts_the_reasons_picked(admin_page, base_url):
+    """The count follows the reason selects: ready rows plus rows given a reason."""
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("""() => {
+      const host = document.createElement('div');
+      host.innerHTML = `<form data-bitrix-cancel-form>
+        <select name="row_reason" id="r1"><option value="">Skip for now</option><option value="non_payment">Non-payment</option></select>
+        <select name="row_reason" id="r2"><option value="">Skip for now</option><option value="non_payment">Non-payment</option></select>
+        <button type="submit" data-cancel-count data-ready="1">Cancel 1 policy</button>
+      </form>`;
+      document.getElementById('main-content').append(host);
+    }""")
+    button = admin_page.locator("[data-cancel-count]")
+    admin_page.select_option("#r1", "non_payment")
+    expect(button).to_have_text("Cancel 2 policies")
+    admin_page.select_option("#r2", "non_payment")
+    expect(button).to_have_text("Cancel 3 policies")
+    admin_page.select_option("#r1", "")
+    admin_page.select_option("#r2", "")
+    expect(button).to_have_text("Cancel 1 policy")
+    admin_page.evaluate("document.querySelector('[data-cancel-count]').dataset.ready = '0'")
+    admin_page.select_option("#r1", "")
+    expect(button).to_have_text("Cancel 0 policies")
+    expect(button).to_be_disabled()
