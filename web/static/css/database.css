@@ -1298,6 +1298,13 @@
 }
 
 /* --- Narrow screens ------------------------------------------------------- */
+@media (max-width: 1360px) {
+  /* Keep room for the insured name: servicing drops first. */
+  .policy-ledger { --ledger-columns: 20px 140px minmax(0, 1fr) 150px 170px 84px 90px 20px; }
+  .policy-ledger .ledger-head > :nth-child(6),
+  .policy-ledger .ledger-line > :nth-child(6) { display: none; }
+}
+
 @media (max-width: 1100px) {
   .customer-ledger { --ledger-columns: minmax(0, 1.5fr) minmax(0, 1fr) 130px 170px 20px; }
   .customer-ledger .ledger-head > :nth-child(5),
