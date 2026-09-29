@@ -70,7 +70,8 @@
   </div>
 
   <div class="ledger-preview-actions">
-    <a class="primary-button" href="{{ preview.create_coi_href }}">Create COI</a>
+    {% if preview.assign_href %}<a class="primary-button" href="{{ preview.assign_href }}">Assign customer</a>{% endif %}
+    <a class="{{ 'secondary-button' if preview.assign_href else 'primary-button' }}" href="{{ preview.create_coi_href }}">Create COI</a>
     <a class="secondary-button" href="{{ preview.detail_href }}?back={{ back_href | urlencode }}">Open full record</a>
     {% if preview.bitrix and preview.bitrix.deal_href %}<a class="secondary-button" href="{{ preview.bitrix.deal_href }}" target="_blank" rel="noopener">Open deal in Bitrix ↗<span class="visually-hidden"> (opens in a new tab)</span></a>{% endif %}
   </div>

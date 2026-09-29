@@ -1965,35 +1965,6 @@
   font-weight: 600;
 }
 
-.assignment-queue .policy-insured-meta small {
-  color: var(--warning);
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-/* Assignment groups */
-.assignment-groups {
-  margin-bottom: 28px;
-}
-
-.assignment-groups-title {
-  margin: 0 0 4px;
-  font: 700 1rem var(--font-body);
-  color: var(--ink-strong);
-}
-
-.assignment-groups-subtitle {
-  margin: 0 0 14px;
-  font-size: .85rem;
-  color: var(--ink-muted);
-}
-
-.assignment-group-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .assignment-group-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -2030,20 +2001,6 @@
   transform: rotate(90deg);
 }
 
-.assignment-group-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--accent-tint);
-  color: var(--accent);
-  font-weight: 700;
-  font-size: .75rem;
-  flex-shrink: 0;
-}
-
 .assignment-group-name {
   font-weight: 600;
   flex: 1;
@@ -2057,20 +2014,6 @@
   font-size: .8rem;
   color: var(--ink-muted);
   white-space: nowrap;
-}
-
-.assignment-group-badge {
-  font-size: .75rem;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-tint);
-  color: var(--accent);
-  white-space: nowrap;
-}
-
-.assignment-group-action {
-  margin-left: auto;
-  flex-shrink: 0;
 }
 
 .assignment-group-policies {
@@ -2442,12 +2385,6 @@
   display: grid;
   gap: 10px;
   margin-top: 10px;
-}
-
-.pending-dismiss form {
-  display: grid;
-  gap: 6px;
-  margin-top: 6px;
 }
 
 

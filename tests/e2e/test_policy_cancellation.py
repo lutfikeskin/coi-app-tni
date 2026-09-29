@@ -17,10 +17,14 @@ def test_operator_cancels_from_pending_and_reinstates(operator_page, base_url, e
     page.goto(f"{base_url}/database/policies")
     page.get_by_role("link", name="Pending cancellations").click()
     expect(page.get_by_role("heading", name="Pending cancellations", exact=True)).to_be_visible()
-    row = page.get_by_role("row").filter(has_text="E2E-CANCEL-1")
+    rows = page.locator("#pending-cancellation-results [data-ledger-row]")
+    row = rows.filter(has_text="E2E-CANCEL-1")
     expect(row).to_be_visible()
+    row.get_by_role("button", name="Details for E2E-CANCEL-1").click()
+    expect(row.get_by_role("heading", name="Cancellation letters")).to_be_visible()
+    expect(row.get_by_label("Why is it not being canceled? (required)")).to_be_visible()
 
-    row.get_by_role("link", name="Cancel policy").click()
+    row.locator("[data-ledger-line]").get_by_role("link", name="Cancel policy").click()
     expect(page).to_have_url(f"{base_url}{policy_path}#policy-cancellation")
     card = page.locator("#policy-cancellation")
     card.locator("summary", has_text="Cancel policy").click()
@@ -36,7 +40,7 @@ def test_operator_cancels_from_pending_and_reinstates(operator_page, base_url, e
     assert_no_csrf_json_error(page)
 
     page.goto(f"{base_url}/database/pending-cancellations")
-    expect(page.get_by_role("row").filter(has_text="E2E-CANCEL-1")).to_have_count(0)
+    expect(rows.filter(has_text="E2E-CANCEL-1")).to_have_count(0)
 
     page.goto(f"{base_url}{policy_path}")
     card = page.locator("#policy-cancellation")

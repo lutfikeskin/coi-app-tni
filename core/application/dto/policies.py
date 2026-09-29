@@ -33,6 +33,9 @@ POLICY_STATUSES = frozenset(
 # status other than active or future.
 POLICY_SEGMENTS = frozenset({"expiring", "inactive"})
 EXPIRING_SEGMENT_DAYS = 60
+# Why a policy is on Needs customer assignment: its Bitrix deal's contact needs
+# review, or no Bitrix deal matched its policy number.
+ASSIGNMENT_REASONS = ("bitrix", "no_deal")
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,13 @@ class PolicySegmentCounts:
     expiring: int
     future: int
     inactive: int
+
+
+@dataclass(frozen=True)
+class AssignmentReasonCounts:
+    all: int
+    bitrix: int
+    no_deal: int
 
 
 @dataclass(frozen=True)

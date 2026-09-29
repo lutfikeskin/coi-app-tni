@@ -28,6 +28,7 @@ from core.application.dto.policies import (
     AdditionalInterestSummary,
     AssignmentCandidate,
     AssignmentGroup,
+    AssignmentReasonCounts,
     CoverageSummary,
     CustomerAssignmentContext,
     DriverSummary,
@@ -308,15 +309,52 @@ class PolicyQueryService:
             .count()
         )
 
-    def list_needs_customer_assignment(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
-        """Return detached active policies structurally known to lack a Customer."""
-        policies = (
-            self.session.query(Policy)
+    def _needs_customer_assignment_query(self, search_term: str = ""):
+        return (
+            self._database_policy_query(search_term)
             .filter(Policy.customer_id.is_(None))
             .filter(self._policy_status_expression() == "active")
-            .order_by(Policy.updated_at.desc(), Policy.id.desc())
         )
+
+    @staticmethod
+    def _has_bitrix_deal_clause():
+        return and_(Policy.bitrix_deal_id.isnot(None), Policy.bitrix_deal_id != "")
+
+    def count_needs_customer_assignment_reasons(
+        self, search_term: str = ""
+    ) -> AssignmentReasonCounts:
+        """Count the queue by why each policy is there, for the current search term."""
+        term = str(search_term or "").strip()
+        reason = case((self._has_bitrix_deal_clause(), "bitrix"), else_="no_deal").label("reason")
+        counts = {
+            str(key): int(total)
+            for key, total in self._needs_customer_assignment_query(term)
+            .with_entities(reason, func.count(Policy.id))
+            .group_by(reason)
+            .all()
+        }
+        return AssignmentReasonCounts(
+            all=sum(counts.values()),
+            bitrix=counts.get("bitrix", 0),
+            no_deal=counts.get("no_deal", 0),
+        )
+
+    def list_needs_customer_assignment(
+        self, query: PolicySearchQuery, *, reason: str = ""
+    ) -> PageResult[PolicySummary]:
+        """Return detached active policies structurally known to lack a Customer.
+
+        ``reason`` narrows to policies with a Bitrix deal (``bitrix``: its contact
+        needs review) or without one (``no_deal``).
+        """
+        search_term = str(query.query or "").strip()
+        policies = self._needs_customer_assignment_query(search_term)
+        if reason == "bitrix":
+            policies = policies.filter(self._has_bitrix_deal_clause())
+        elif reason == "no_deal":
+            policies = policies.filter(~self._has_bitrix_deal_clause())
         total = policies.count()
+        policies = self._order_policy_list(policies, query.sort, search_term)
         page_items = (
             policies.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
         )
@@ -529,23 +567,26 @@ class PolicyQueryService:
         q = self.session.query(Policy)
         search_term = str(term or "").strip()
         if search_term:
-            pattern = self._literal_policy_search_pattern(search_term)
-            q = q.filter(
-                or_(
-                    *self._core_policy_term_clauses(pattern),
-                    Policy.business_name.ilike(pattern, escape="\\"),
-                    Policy.carrier_name.ilike(pattern, escape="\\"),
-                    Policy.underwriter_name.ilike(pattern, escape="\\"),
-                    Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
-                    Policy.customer.has(Customer.primary_email.ilike(pattern, escape="\\")),
-                    Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
-                    Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
-                    Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
-                    *self._compact_policy_number_clauses(search_term),
-                    *self._contact_point_clauses(search_term),
-                )
-            )
+            q = q.filter(self.database_policy_search_clause(search_term))
         return q
+
+    @classmethod
+    def database_policy_search_clause(cls, search_term: str):
+        """The Database search over one policy row, for queries that select Policy."""
+        pattern = cls._literal_policy_search_pattern(search_term)
+        return or_(
+            *cls._core_policy_term_clauses(pattern),
+            Policy.business_name.ilike(pattern, escape="\\"),
+            Policy.carrier_name.ilike(pattern, escape="\\"),
+            Policy.underwriter_name.ilike(pattern, escape="\\"),
+            Policy.customer.has(Customer.full_name.ilike(pattern, escape="\\")),
+            Policy.customer.has(Customer.primary_email.ilike(pattern, escape="\\")),
+            Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
+            Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
+            Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
+            *cls._compact_policy_number_clauses(search_term),
+            *cls._contact_point_clauses(search_term),
+        )
 
     @staticmethod
     def _contact_point_clauses(search_term: str) -> tuple:
@@ -659,13 +700,9 @@ class PolicyQueryService:
             inactive=total - active - future,
         )
 
-    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
-        search_term = str(query.query or "").strip()
-        q = self._database_policy_query(search_term)
-        if query.status:
-            q = q.filter(self._policy_segment_clause(query.status))
-        total = q.count()
-        sort_field, _, direction = query.sort.rpartition("_")
+    def _order_policy_list(self, q, sort: str, search_term: str):
+        """Apply a POLICY_SORTS order to a query over Policy."""
+        sort_field, _, direction = sort.rpartition("_")
         descending = direction == "desc"
 
         def ordered(column):
@@ -674,31 +711,38 @@ class PolicyQueryService:
         tie_break = Policy.id.desc() if descending else Policy.id.asc()
         # While searching, the default recency order would bury the best match behind
         # newer partial matches, so it ranks by relevance; a column sort still wins.
-        if search_term and query.sort in {"relevance", "updated_desc"}:
-            q = q.order_by(
+        if search_term and sort in {"relevance", "updated_desc"}:
+            return q.order_by(
                 self._relevance_rank(search_term),
                 Policy.updated_at.desc(),
                 Policy.id.desc(),
             )
-        elif sort_field == "policy_number":
-            q = q.order_by(ordered(Policy.policy_number), tie_break)
-        elif sort_field == "insured_name":
-            q = q.order_by(ordered(Policy.insured_name), tie_break)
-        elif sort_field == "carrier":
-            q = q.order_by(
+        if sort_field == "policy_number":
+            return q.order_by(ordered(Policy.policy_number), tie_break)
+        if sort_field == "insured_name":
+            return q.order_by(ordered(Policy.insured_name), tie_break)
+        if sort_field == "carrier":
+            return q.order_by(
                 ordered(func.coalesce(Policy.carrier_name, Policy.underwriter_name, "")),
                 tie_break,
             )
-        elif sort_field == "expiration":
-            q = q.order_by(
+        if sort_field == "expiration":
+            return q.order_by(
                 Policy.expiration_date.is_(None), ordered(Policy.expiration_date), tie_break
             )
-        elif sort_field == "servicing":
-            q = q.outerjoin(Policy.customer).order_by(
+        if sort_field == "servicing":
+            return q.outerjoin(Policy.customer).order_by(
                 Customer.full_name.is_(None), ordered(Customer.full_name), tie_break
             )
-        else:
-            q = q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+        return q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+
+    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+        search_term = str(query.query or "").strip()
+        q = self._database_policy_query(search_term)
+        if query.status:
+            q = q.filter(self._policy_segment_clause(query.status))
+        total = q.count()
+        q = self._order_policy_list(q, query.sort, search_term)
         q = q.options(selectinload(Policy.customer))
         if search_term:
             q = q.options(selectinload(Policy.additional_interests))

@@ -19,6 +19,7 @@ from core.application.dto.customers import (
 from core.application.dto.policies import (
     AssignmentCandidate,
     AssignmentGroup,
+    AssignmentReasonCounts,
     CustomerAssignmentContext,
     DashboardPolicySummary,
     PolicyDetail,
@@ -134,8 +135,15 @@ class PortfolioService:
     def count_policy_segments(self, search_term: str = "") -> PolicySegmentCounts:
         return self.query.count_policy_segments(search_term)
 
-    def list_needs_customer_assignment(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
-        return self.query.list_needs_customer_assignment(query)
+    def list_needs_customer_assignment(
+        self, query: PolicySearchQuery, *, reason: str = ""
+    ) -> PageResult[PolicySummary]:
+        return self.query.list_needs_customer_assignment(query, reason=reason)
+
+    def count_needs_customer_assignment_reasons(
+        self, search_term: str = ""
+    ) -> AssignmentReasonCounts:
+        return self.query.count_needs_customer_assignment_reasons(search_term)
 
     def list_needs_customer_assignment_grouped(self) -> tuple[AssignmentGroup, ...]:
         return self.query.list_needs_customer_assignment_grouped()

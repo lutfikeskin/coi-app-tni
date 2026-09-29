@@ -12,7 +12,7 @@ from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
-from core.application.dto.policies import POLICY_SORTS, PolicySearchQuery
+from core.application.dto.policies import ASSIGNMENT_REASONS, POLICY_SORTS, PolicySearchQuery
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
@@ -34,8 +34,11 @@ from core.database import Policy as PolicyModel
 from core.platform.bitrix_config import bitrix_portal_url
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, wants_partial_page
 from web.presenters.database import (
+    ASSIGNMENT_DEFAULT_SORT,
+    ASSIGNMENT_QUEUE_PATH,
     AssignmentCandidateView,
     present_assignment_groups,
+    present_assignment_ledger,
     present_coverage_editor,
     present_customer_assignment,
     present_driver_editor,
@@ -47,7 +50,6 @@ from web.presenters.database import (
     present_policy_history,
     present_policy_ledger,
     present_policy_preview,
-    present_policy_results,
     present_vehicle_editor,
 )
 from web.presenters.policy_cancellations import present_policy_cancellation
@@ -63,10 +65,25 @@ from web.view_preferences import (
 router = APIRouter(tags=["policy-database"])
 templates = Jinja2Templates(directory="web/templates")
 
+_ASSIGNMENT_QUEUE_BACK_KEYS = frozenset({"query", "reason", "sort", "page"})
 _POLICY_DETAIL_BACK_QUERY_KEYS = {
     "/database/policies": frozenset({"query", "status", "sort", "page", "group"}),
-    "/database/needs-customer-assignment": frozenset({"page"}),
+    ASSIGNMENT_QUEUE_PATH: _ASSIGNMENT_QUEUE_BACK_KEYS,
 }
+
+
+def _safe_assignment_queue_pairs(pairs: list[tuple[str, str]]) -> bool:
+    """Queue list state: known keys, each at most once, and a positive page."""
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)) or not set(keys) <= _ASSIGNMENT_QUEUE_BACK_KEYS:
+        return False
+    page = dict(pairs).get("page")
+    if page is None:
+        return True
+    try:
+        return int(page) >= 1
+    except ValueError:
+        return False
 
 
 def _safe_extraction_review_back_href(path: str) -> str | None:
@@ -102,35 +119,22 @@ def _safe_policy_detail_back_href(back: str) -> str:
     pairs = parse_qsl(parsed.query, keep_blank_values=True)
     if any(key not in allowed_keys for key, _ in pairs):
         return default
-    if parsed.path == "/database/needs-customer-assignment":
-        if len(pairs) > 1 or (pairs and pairs[0][0] != "page"):
-            return default
-        if pairs:
-            try:
-                if int(pairs[0][1]) < 1:
-                    return default
-            except ValueError:
-                return default
+    if parsed.path == ASSIGNMENT_QUEUE_PATH and not _safe_assignment_queue_pairs(pairs):
+        return default
     return parsed.path + (f"?{urlencode(pairs)}" if pairs else "")
 
 
 def _safe_assignment_back_href(back: str) -> str:
     """Allow return only to the assignment queue list."""
-    default = "/database/needs-customer-assignment"
+    default = ASSIGNMENT_QUEUE_PATH
     parsed = urlsplit(back)
     if parsed.scheme or parsed.netloc or parsed.fragment:
         return default
-    if parsed.path != "/database/needs-customer-assignment":
+    if parsed.path != ASSIGNMENT_QUEUE_PATH:
         return default
     pairs = parse_qsl(parsed.query, keep_blank_values=True)
-    if len(pairs) > 1 or (pairs and pairs[0][0] != "page"):
+    if not _safe_assignment_queue_pairs(pairs):
         return default
-    if pairs:
-        try:
-            if int(pairs[0][1]) < 1:
-                return default
-        except ValueError:
-            return default
     return parsed.path + (f"?{urlencode(pairs)}" if pairs else "")
 
 
@@ -152,84 +156,77 @@ def database_root():
     return RedirectResponse("/database/policies", status_code=303)
 
 
-@router.get("/database/needs-customer-assignment", response_class=HTMLResponse)
+@router.get(ASSIGNMENT_QUEUE_PATH, response_class=HTMLResponse)
 def needs_customer_assignment_list(
     request: Request,
     page: int = 1,
+    query: str = "",
+    reason: str = "",
+    sort: str = ASSIGNMENT_DEFAULT_SORT,
     assigned: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
+    reason = reason if reason in ASSIGNMENT_REASONS else ""
     try:
-        search = PolicySearchQuery(page=page, page_size=25)
+        search = PolicySearchQuery(query=query, sort=sort, page=page, page_size=25)
     except ValueError as exc:
         raise ApplicationValidationError(
-            "The assignment queue page is invalid.",
-            field_errors=(FieldError("page", str(exc)),),
+            "The assignment queue options are invalid.",
+            field_errors=(FieldError("filters", str(exc)),),
         ) from exc
 
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session, actor=context.actor)
-        result = portfolio.list_needs_customer_assignment(search)
-        groups_raw = portfolio.list_needs_customer_assignment_grouped()
-    view = present_policy_results(
+        result = portfolio.list_needs_customer_assignment(search, reason=reason)
+        counts = portfolio.count_needs_customer_assignment_reasons(search.query)
+        queue_total = (
+            portfolio.count_needs_customer_assignment_reasons().all if search.query else counts.all
+        )
+        # Groups span the whole queue, so they lead its unfiltered first page only.
+        show_groups = search.page == 1 and not (search.query or reason)
+        groups_raw = portfolio.list_needs_customer_assignment_grouped() if show_groups else ()
+    view = present_assignment_ledger(
         result,
         search,
-        base_path="/database/needs-customer-assignment",
-        detail_base_path="/database/needs-customer-assignment",
-        empty_title="No policies need customer assignment",
-        empty_message="Every active policy has a servicing person. New ones appear here when they are saved without one.",
+        counts,
+        reason=reason,
+        bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
     )
-    groups = present_assignment_groups(groups_raw)
-    can_manage_bitrix = context.has_capability(Capability.BITRIX_MANAGE)
-    assignment_notice = (
-        "Customer assigned. That policy left the queue."
-        if assigned.strip().lower() in {"1", "true", "yes"}
-        else None
-    )
-    results_url = "/database/needs-customer-assignment" + (f"?page={page}" if page > 1 else "")
+    page_context = {
+        "ledger": view,
+        "groups": present_assignment_groups(groups_raw),
+        "queue_total": queue_total,
+        "results_url": view.href,
+        "assignment_notice": (
+            "Customer assigned. That policy left the queue."
+            if assigned.strip().lower() in {"1", "true", "yes"}
+            else None
+        ),
+        "can_manage_bitrix": context.has_capability(Capability.BITRIX_MANAGE),
+        "active_database_tab": "needs_customer_assignment",
+        "database_tab_target": True,
+    }
     if wants_partial_page(request) and hx_target_id(request) == "database-page-content":
         return templates.TemplateResponse(
             request=request,
             name="fragments/database_tab_response.html",
             context={
+                **page_context,
                 "database_content_template": "fragments/database_assignment_content.html",
                 "database_tab_oob": True,
-                "database_tab_target": True,
-                "active_database_tab": "needs_customer_assignment",
-                "results": view,
-                "groups": groups,
-                "results_url": results_url,
-                "assignment_notice": assignment_notice,
-                "can_manage_bitrix": can_manage_bitrix,
             },
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     if wants_partial_page(request):
         return templates.TemplateResponse(
             request=request,
-            name="fragments/database_assignment_results.html",
-            context={
-                "results": view,
-                "groups": groups,
-                "results_url": results_url,
-                "can_manage_bitrix": can_manage_bitrix,
-            },
+            name="fragments/assignment_ledger_response.html",
+            context=page_context,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
 
     shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": "Needs customer assignment",
-            "results": view,
-            "groups": groups,
-            "results_url": results_url,
-            "assignment_notice": assignment_notice,
-            "can_manage_bitrix": can_manage_bitrix,
-            "active_database_tab": "needs_customer_assignment",
-            "database_tab_target": True,
-        }
-    )
+    shell.update({"page_title": "Needs customer assignment", **page_context})
     return templates.TemplateResponse(
         request=request,
         name="pages/database_needs_customer_assignment.html",
@@ -816,6 +813,7 @@ def policy_preview(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     detail = _load_policy_detail(request, policy_id)
+    back_href = _safe_policy_detail_back_href(back)
     return templates.TemplateResponse(
         request=request,
         name="fragments/policy_ledger_preview.html",
@@ -823,8 +821,11 @@ def policy_preview(
             "preview": present_policy_preview(
                 detail,
                 bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
+                assign_back_href=(
+                    back_href if urlsplit(back_href).path == ASSIGNMENT_QUEUE_PATH else ""
+                ),
             ),
-            "back_href": _safe_policy_detail_back_href(back),
+            "back_href": back_href,
         },
         headers={"Vary": HTMX_VARY_HEADERS},
     )
