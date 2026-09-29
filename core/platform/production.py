@@ -127,6 +127,13 @@ def validate_production_environment(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
     _validate_assistant(source, configured_role)
+    if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
+        # The schedule is in US Eastern time now; a UTC hour must not move silently.
+        raise ValueError(
+            "BITRIX_FULL_SYNC_HOUR_UTC is no longer read. Set BITRIX_FULL_SYNC_HOUR to the "
+            "US Eastern hour (0-23) for the nightly Bitrix sync, then remove "
+            "BITRIX_FULL_SYNC_HOUR_UTC."
+        )
 
 
 def _validate_assistant(source: Mapping[str, str], configured_role: str) -> None:
