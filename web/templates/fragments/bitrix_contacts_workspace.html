@@ -9,6 +9,7 @@
 
     <form hx-boost="false" class="bx-criteria-form" method="post" action="/admin/bitrix-contacts/preview"
       hx-post="/admin/bitrix-contacts/preview" hx-target="#bitrix-contacts-workspace" hx-swap="outerHTML"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
       hx-status:500="swap:outerHTML push:false"
       hx-disable="find button[type='submit']" hx-indicator="#bx-contacts-indicator">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
