@@ -1,9 +1,8 @@
 {% extends "shell/base.html" %}
-{% import "macros/ui.html" as ui %}
 {% block content %}
 <div class="bx-page">
-  {{ ui.page_header("bitrix-contacts-heading", "Administration", "Bitrix Contacts", "Bring in the contact person from each policy's Bitrix deal as its servicing contact, with their phones and emails.") }}
-
+  {% set bitrix_tab = "contacts" %}
+  {% include "fragments/bitrix_hub_header.html" %}
   {% include "fragments/bitrix_contacts_workspace.html" %}
 </div>
 {% endblock %}

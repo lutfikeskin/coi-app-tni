@@ -12,7 +12,7 @@ from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
-ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
+ADMIN_LABELS = ("Bitrix", "Telemetry", "Evaluation Corpus", "Audit Log")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 

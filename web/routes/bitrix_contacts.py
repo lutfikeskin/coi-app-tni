@@ -20,7 +20,7 @@ from web.presenters.bitrix_contacts import (
     present_apply_result,
     present_bitrix_contacts_page,
 )
-from web.routes.bitrix import templates
+from web.routes.bitrix import load_bitrix_sync_view, templates
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
@@ -88,7 +88,14 @@ def _render(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Bitrix Contacts", "page": page, "csrf_token": csrf_token})
+    shell.update(
+        {
+            "page_title": "Bitrix Contacts",
+            "page": page,
+            "csrf_token": csrf_token,
+            "bitrix": load_bitrix_sync_view(request, context),
+        }
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/bitrix_contacts.html",

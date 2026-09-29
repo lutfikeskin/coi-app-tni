@@ -12,20 +12,28 @@ pytestmark = pytest.mark.e2e
 def test_admin_can_open_bitrix_telemetry_audit(admin_page, base_url):
     errors = attach_console_collector(admin_page)
 
-    admin_page.goto(f"{base_url}/admin/bitrix-premiums")
-    expect(admin_page.get_by_role("heading", name="Bitrix Premiums", exact=True)).to_be_visible()
-    assert_no_csrf_json_error(admin_page)
-
-    admin_page.get_by_role("link", name="Bitrix Contacts").first.click()
-    expect(admin_page.get_by_role("heading", name="Bitrix Contacts", exact=True)).to_be_visible()
-    expect(admin_page.get_by_role("button", name="Preview from Bitrix")).to_be_visible()
-    assert_no_csrf_json_error(admin_page)
-
-    admin_page.get_by_role("link", name="Bitrix Cancellations").first.click()
-    expect(
-        admin_page.get_by_role("heading", name="Bitrix Cancellations", exact=True)
-    ).to_be_visible()
-    assert_no_csrf_json_error(admin_page)
+    # One Bitrix area: the sidebar entry stays current on every tab, and the
+    # sync status sits above every tab.
+    admin_page.goto(f"{base_url}/admin/bitrix")
+    expect(admin_page).to_have_url(f"{base_url}/admin/bitrix-premiums")
+    expect(admin_page.get_by_role("heading", name="Bitrix", exact=True)).to_be_visible()
+    tabs = admin_page.get_by_role("navigation", name="Bitrix areas")
+    sidebar_bitrix = admin_page.locator("nav.primary-nav").get_by_role(
+        "link", name="Bitrix", exact=True
+    )
+    for tab, button in (
+        ("Sync & premiums", "Fetch from Bitrix"),
+        ("Contacts", "Preview from Bitrix"),
+        ("Cancellations", "Preview from Bitrix"),
+    ):
+        tabs.get_by_role("link", name=tab, exact=True).click()
+        expect(tabs.get_by_role("link", name=tab, exact=True)).to_have_attribute(
+            "aria-current", "page"
+        )
+        expect(admin_page.get_by_role("button", name="Sync now")).to_be_visible()
+        expect(admin_page.get_by_role("button", name=button)).to_be_visible()
+        expect(sidebar_bitrix).to_have_attribute("aria-current", "page")
+        assert_no_csrf_json_error(admin_page)
 
     admin_page.goto(f"{base_url}/admin/telemetry")
     expect(admin_page.get_by_role("heading", name="Telemetry", exact=True)).to_be_visible()

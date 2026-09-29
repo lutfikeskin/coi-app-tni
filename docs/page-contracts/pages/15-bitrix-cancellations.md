@@ -13,6 +13,8 @@
 
 Bring in policies canceled in Bitrix. Preview reads every deal in Bitrix's canceled stages (stages with Bitrix meaning "apology" named canceled), matches each to a policy here by the premium sync's normalized policy number rule or the policy's deal link, and writes nothing. Reasons come only from Bitrix's "Canceled Reason" dropdown or from the admin; the Bitrix free text is shown and becomes the comment, never parsed into a reason. Bitrix is never written to.
 
+This page is one tab of the admin **Bitrix** area (one sidebar entry, `/admin/bitrix` opens the first tab): *Sync & premiums* (PC-06), *Contacts* (PC-13), and *Cancellations* (PC-15). Every tab shares one header with the Bitrix connection status, the last sync run, and **Sync now**, because Contacts and Cancellations read the deal links the sync writes. The sidebar entry stays current on every tab.
+
 ## Current behavior
 
 - Rows are grouped: Ready (dropdown reason set), Needs a reason (admin picks; rows left without one are skipped), Needs review with a plain reason (several local policies share the number, the policy is linked to another deal, no cancellation date, or the date is outside the policy's term), and Already canceled.

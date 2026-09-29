@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import pytest
 from playwright.sync_api import expect
-
 from support.assertions import assert_no_csrf_json_error, attach_console_collector
 
 pytestmark = pytest.mark.e2e
 
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
-ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
+ADMIN_LABELS = ("Bitrix", "Telemetry", "Evaluation Corpus", "Audit Log")
 
 
 def _expand_create_documents(nav):

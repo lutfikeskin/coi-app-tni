@@ -4,7 +4,7 @@
 |---|---|
 | Contract ID | `PC-06` |
 | Surface type | Admin integration workspace |
-| Route or entry point | `/admin/bitrix-premiums`, `/admin/bitrix-premiums/sync`, `/admin/bitrix-premiums/preview`, `/admin/bitrix-premiums/export.csv`, `/admin/bitrix-premiums/apply` |
+| Route or entry point | `/admin/bitrix` (redirects here), `/admin/bitrix-premiums`, `/admin/bitrix-premiums/sync`, `/admin/bitrix-premiums/preview`, `/admin/bitrix-premiums/export.csv`, `/admin/bitrix-premiums/apply` |
 | Roles | Admin with `BITRIX_MANAGE` |
 | Current state | Available when server Bitrix configuration is present |
 | Backend sources | `web/routes/bitrix.py`, `web/presenters/bitrix.py`, `core/application/bitrix_sync.py`, `core/application/bitrix_preview_store.py`, `integrations/bitrix/preview_support.py` |
@@ -12,6 +12,8 @@
 ## Goal and boundaries
 
 Fetch Bitrix premium matches, inspect eligibility and changed rows, export the current preview, apply confirmed updates, and run or inspect synchronization. Bitrix transport, matching, premium protection, and transaction rules remain backend-owned.
+
+This page is one tab of the admin **Bitrix** area (one sidebar entry, `/admin/bitrix` opens the first tab): *Sync & premiums* (PC-06), *Contacts* (PC-13), and *Cancellations* (PC-15). Every tab shares one header with the Bitrix connection status, the last sync run, and **Sync now**, because Contacts and Cancellations read the deal links the sync writes. The sidebar entry stays current on every tab.
 
 ## Current behavior
 

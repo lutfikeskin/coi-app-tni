@@ -743,3 +743,36 @@ def test_apply_sends_the_previewed_policy_version_to_the_import(monkeypatch, tmp
     assert applied.status_code == 200
     sent = import_mock.apply_auto_matches.call_args.args[0]
     assert [match.policy_version for match in sent] == [5]
+
+
+def test_bitrix_is_one_area_with_tabs_and_a_shared_sync_header(monkeypatch, tmp_path):
+    db_path = tmp_path / "bitrix-hub.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        hub = client.get("/admin/bitrix", follow_redirects=False)
+        pages = {
+            tab: client.get(path)
+            for tab, path in (
+                ("Sync &amp; premiums", "/admin/bitrix-premiums"),
+                ("Contacts", "/admin/bitrix-contacts"),
+                ("Cancellations", "/admin/bitrix-cancellations"),
+            )
+        }
+
+    assert hub.status_code == 303
+    assert hub.headers["location"] == "/admin/bitrix-premiums"
+    for tab, page in pages.items():
+        assert page.status_code == 200
+        assert "<h1>Bitrix</h1>" in page.text
+        assert 'id="bitrix-sync-status"' in page.text
+        assert "Sync now" in page.text
+        assert f'aria-current="page">{tab}</a>' in page.text
+        # One sidebar entry, current on every tab.
+        assert ">Bitrix Contacts<" not in page.text
+        assert ">Bitrix Cancellations<" not in page.text
+        assert 'href="/admin/bitrix-premiums" aria-current="page"' in page.text
+        assert WEBHOOK_SECRET not in page.text

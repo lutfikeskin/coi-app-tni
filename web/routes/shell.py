@@ -28,6 +28,8 @@ class NavItem:
     group: str = "primary"
     icon: str = "grid"
     children: tuple[NavItem, ...] = ()
+    # Also mark this item current on any path under this prefix (tabbed areas).
+    active_prefix: str = ""
 
 
 NAV_ITEMS = (
@@ -57,14 +59,13 @@ NAV_ITEMS = (
             ),
         ),
     ),
-    NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
-    NavItem("Bitrix Contacts", "/admin/bitrix-contacts", Capability.BITRIX_MANAGE, "admin", "sync"),
     NavItem(
-        "Bitrix Cancellations",
-        "/admin/bitrix-cancellations",
+        "Bitrix",
+        "/admin/bitrix-premiums",
         Capability.BITRIX_MANAGE,
         "admin",
         "sync",
+        active_prefix="/admin/bitrix",
     ),
     NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
     NavItem(
@@ -86,6 +87,7 @@ PAGE_TITLES = {
     "/coi/create": "Create COI",
     "/no-loss/create": "Create No Loss Statement",
     "/cancellation/create": "Create Cancellation",
+    "/admin/bitrix": "Bitrix",
     "/admin/bitrix-premiums": "Bitrix Premiums",
     "/admin/bitrix-contacts": "Bitrix Contacts",
     "/admin/bitrix-cancellations": "Bitrix Cancellations",

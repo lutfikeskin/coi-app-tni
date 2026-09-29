@@ -1,8 +1,8 @@
 {% extends "shell/base.html" %}
-{% import "macros/ui.html" as ui %}
 {% block content %}
 <div class="bx-page">
-  {{ ui.page_header("bitrix-cancellations-heading", "Administration", "Bitrix Cancellations", "Bring in policies canceled in Bitrix. Pick a reason where Bitrix has none, then apply.") }}
+  {% set bitrix_tab = "cancellations" %}
+  {% include "fragments/bitrix_hub_header.html" %}
   {% include "fragments/bitrix_cancellations_workspace.html" %}
 </div>
 {% endblock %}
