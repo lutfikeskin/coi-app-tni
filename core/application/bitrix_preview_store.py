@@ -6,16 +6,21 @@ import json
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 from core.contact_points import ContactPointInput
+from integrations.bitrix.cancellation_import import (
+    BitrixCancellationPreview,
+    BitrixCancellationRow,
+)
 from integrations.bitrix.contact_import import BitrixContactPreview, BitrixContactRow
 from integrations.bitrix.premium_import import BitrixPremiumMatch, BitrixPremiumRecord
 
 PREVIEW_TTL = timedelta(minutes=30)
 PREVIEW_KEY_PREFIX = "coi:bitrix-preview:"
 CONTACT_PREVIEW_KEY_PREFIX = "coi:bitrix-contact-preview:"
+CANCELLATION_PREVIEW_KEY_PREFIX = "coi:bitrix-cancellation-preview:"
 
 
 @dataclass(frozen=True)
@@ -312,6 +317,106 @@ class BitrixContactPreviewStore:
             preview_token=str(payload["preview_token"]),
             preview=BitrixContactPreview(
                 rows=tuple(deserialize_contact_row(item) for item in payload["rows"]),
+                complete=bool(payload.get("complete")),
+                created_at=created_at,
+            ),
+        )
+
+    def clear(self, web_session_id: int) -> None:
+        self._backend.delete(self._key(web_session_id))
+
+
+@dataclass(frozen=True)
+class StoredBitrixCancellationPreview:
+    preview_token: str
+    preview: BitrixCancellationPreview
+
+
+def serialize_cancellation_row(row: BitrixCancellationRow) -> dict[str, Any]:
+    return {
+        "policy_id": row.policy_id,
+        "policy_version": row.policy_version,
+        "policy_number": row.policy_number,
+        "insured_name": row.insured_name,
+        "deal_id": row.deal_id,
+        "status": row.status,
+        "cancel_date": row.cancel_date.isoformat() if row.cancel_date else None,
+        "reason_code": row.reason_code,
+        "bitrix_reason_text": row.bitrix_reason_text,
+        "default_comment": row.default_comment,
+        "review_reason": row.review_reason,
+    }
+
+
+def deserialize_cancellation_row(payload: dict[str, Any]) -> BitrixCancellationRow:
+    cancel_date = payload.get("cancel_date")
+    return BitrixCancellationRow(
+        policy_id=int(payload["policy_id"]),
+        policy_version=int(payload["policy_version"]),
+        policy_number=str(payload.get("policy_number") or ""),
+        insured_name=str(payload.get("insured_name") or ""),
+        deal_id=str(payload["deal_id"]),
+        status=str(payload["status"]),
+        cancel_date=date.fromisoformat(cancel_date) if cancel_date else None,
+        reason_code=payload.get("reason_code"),
+        bitrix_reason_text=str(payload.get("bitrix_reason_text") or ""),
+        default_comment=str(payload.get("default_comment") or ""),
+        review_reason=payload.get("review_reason"),
+    )
+
+
+class BitrixCancellationPreviewStore:
+    """Bitrix cancellation-import preview cache keyed by web session."""
+
+    def __init__(
+        self,
+        *,
+        ttl: timedelta = PREVIEW_TTL,
+        backend: BitrixPreviewBackend | None = None,
+    ) -> None:
+        self._ttl = ttl
+        self._backend: BitrixPreviewBackend = backend if backend is not None else _MemoryBackend()
+
+    @staticmethod
+    def _key(web_session_id: int) -> str:
+        return f"{CANCELLATION_PREVIEW_KEY_PREFIX}{int(web_session_id)}"
+
+    def put(
+        self, web_session_id: int, preview: BitrixCancellationPreview
+    ) -> StoredBitrixCancellationPreview:
+        token = str(uuid.uuid4())
+        payload = {
+            "preview_token": token,
+            "rows": [serialize_cancellation_row(row) for row in preview.rows],
+            "canceled_deals": preview.canceled_deals,
+            "unmatched_deals": preview.unmatched_deals,
+            "complete": preview.complete,
+            "created_at": preview.created_at.isoformat(),
+        }
+        self._backend.set(
+            self._key(web_session_id),
+            json.dumps(payload),
+            ex=max(1, int(self._ttl.total_seconds())),
+        )
+        return StoredBitrixCancellationPreview(preview_token=token, preview=preview)
+
+    def get(
+        self, web_session_id: int, *, now: datetime | None = None
+    ) -> StoredBitrixCancellationPreview | None:
+        raw = self._backend.get(self._key(web_session_id))
+        if raw is None:
+            return None
+        payload = json.loads(raw)
+        created_at = datetime.fromisoformat(str(payload["created_at"]))
+        if (now or datetime.utcnow()) - created_at > self._ttl:
+            self.clear(web_session_id)
+            return None
+        return StoredBitrixCancellationPreview(
+            preview_token=str(payload["preview_token"]),
+            preview=BitrixCancellationPreview(
+                rows=tuple(deserialize_cancellation_row(item) for item in payload["rows"]),
+                canceled_deals=int(payload.get("canceled_deals") or 0),
+                unmatched_deals=int(payload.get("unmatched_deals") or 0),
                 complete=bool(payload.get("complete")),
                 created_at=created_at,
             ),

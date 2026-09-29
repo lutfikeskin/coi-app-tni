@@ -59,6 +59,13 @@ NAV_ITEMS = (
     ),
     NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
     NavItem("Bitrix Contacts", "/admin/bitrix-contacts", Capability.BITRIX_MANAGE, "admin", "sync"),
+    NavItem(
+        "Bitrix Cancellations",
+        "/admin/bitrix-cancellations",
+        Capability.BITRIX_MANAGE,
+        "admin",
+        "sync",
+    ),
     NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
     NavItem(
         "Evaluation Corpus",
@@ -81,6 +88,7 @@ PAGE_TITLES = {
     "/cancellation/create": "Create Cancellation",
     "/admin/bitrix-premiums": "Bitrix Premiums",
     "/admin/bitrix-contacts": "Bitrix Contacts",
+    "/admin/bitrix-cancellations": "Bitrix Cancellations",
     "/admin/telemetry": "Telemetry",
     "/admin/evaluation-corpus": "Evaluation Corpus",
     "/admin/audit-log": "Audit Log",

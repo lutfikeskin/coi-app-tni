@@ -13,7 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
-from core.application.bitrix_preview_store import BitrixContactPreviewStore, BitrixPreviewStore
+from core.application.bitrix_preview_store import (
+    BitrixCancellationPreviewStore,
+    BitrixContactPreviewStore,
+    BitrixPreviewStore,
+)
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
@@ -33,6 +37,7 @@ from web.routes.assistant_admin import router as assistant_admin_router
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.bitrix import router as bitrix_router
+from web.routes.bitrix_cancellations import router as bitrix_cancellations_router
 from web.routes.bitrix_contacts import router as bitrix_contacts_router
 from web.routes.cancellation import router as cancellation_router
 from web.routes.coi import router as coi_router
@@ -158,15 +163,19 @@ def _install_access_log_filter() -> None:
 
 def _build_bitrix_preview_stores(
     settings: WebSettings,
-) -> tuple[BitrixPreviewStore, BitrixContactPreviewStore]:
+) -> tuple[BitrixPreviewStore, BitrixContactPreviewStore, BitrixCancellationPreviewStore]:
     # Web runs several processes; Redis lets a preview fetched in one be applied
     # from another. Production startup already requires REDIS_URL.
     if settings.redis_url:
         from redis import Redis
 
         backend = Redis.from_url(settings.redis_url, decode_responses=True)
-        return BitrixPreviewStore(backend=backend), BitrixContactPreviewStore(backend=backend)
-    return BitrixPreviewStore(), BitrixContactPreviewStore()
+        return (
+            BitrixPreviewStore(backend=backend),
+            BitrixContactPreviewStore(backend=backend),
+            BitrixCancellationPreviewStore(backend=backend),
+        )
+    return BitrixPreviewStore(), BitrixContactPreviewStore(), BitrixCancellationPreviewStore()
 
 
 def create_app(
@@ -188,6 +197,7 @@ def create_app(
     (
         app.state.bitrix_preview_store,
         app.state.bitrix_contact_preview_store,
+        app.state.bitrix_cancellation_preview_store,
     ) = _build_bitrix_preview_stores(web_settings)
     app.state.shell_status_cache = ShellStatusCache()
     install_security_middleware(app, web_settings)
@@ -216,6 +226,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(bitrix_router)
     app.include_router(bitrix_contacts_router)
+    app.include_router(bitrix_cancellations_router)
     app.include_router(cancellation_router)
     app.include_router(coi_router)
     app.include_router(no_loss_router)

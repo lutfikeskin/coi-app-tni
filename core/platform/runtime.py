@@ -56,6 +56,7 @@ from core.platform.production import validate_production_environment
 from core.platform.unit_of_work import UnitOfWork
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
+from integrations.bitrix.cancellation_import import BitrixCancellationImportService
 from integrations.bitrix.contact_import import BitrixContactImportService
 
 
@@ -398,6 +399,15 @@ class AppRuntime:
 
     def notifications(self, session) -> NotificationService:
         return NotificationService(session)
+
+    def bitrix_cancellation_import(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> BitrixCancellationImportService:
+        return BitrixCancellationImportService(
+            session, self.policy_cancellations(session, actor=actor)
+        )
 
     def bitrix_contact_import(
         self,
