@@ -701,3 +701,29 @@ def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url
     }""")
     red = colors.pop("red")
     assert colors == dict.fromkeys(colors, red)
+
+
+def test_bitrix_cancel_button_counts_the_reasons_picked(admin_page, base_url):
+    """The count follows the reason selects: ready rows plus rows given a reason."""
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("""() => {
+      const host = document.createElement('div');
+      host.innerHTML = `<form data-bitrix-cancel-form>
+        <select name="row_reason" id="r1"><option value="">Skip for now</option><option value="non_payment">Non-payment</option></select>
+        <select name="row_reason" id="r2"><option value="">Skip for now</option><option value="non_payment">Non-payment</option></select>
+        <button type="submit" data-cancel-count data-ready="1">Cancel 1 policy</button>
+      </form>`;
+      document.getElementById('main-content').append(host);
+    }""")
+    button = admin_page.locator("[data-cancel-count]")
+    admin_page.select_option("#r1", "non_payment")
+    expect(button).to_have_text("Cancel 2 policies")
+    admin_page.select_option("#r2", "non_payment")
+    expect(button).to_have_text("Cancel 3 policies")
+    admin_page.select_option("#r1", "")
+    admin_page.select_option("#r2", "")
+    expect(button).to_have_text("Cancel 1 policy")
+    admin_page.evaluate("document.querySelector('[data-cancel-count]').dataset.ready = '0'")
+    admin_page.select_option("#r1", "")
+    expect(button).to_have_text("Cancel 0 policies")
+    expect(button).to_be_disabled()

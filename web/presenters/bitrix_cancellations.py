@@ -16,7 +16,7 @@ from integrations.bitrix.cancellation_import import (
 )
 
 _GROUPS = (
-    (READY, "Ready", "Bitrix gives the reason. These are canceled on Apply."),
+    (READY, "Ready", "Bitrix gives the reason. These are canceled when you confirm below."),
     (
         NEEDS_REASON,
         "Needs a reason",
@@ -75,6 +75,9 @@ class BitrixCancellationsPageView:
     counts: tuple[tuple[str, int], ...]
     groups: tuple[CancellationGroupView, ...]
     actionable: int
+    # Ready rows are canceled on apply; needs-reason rows only once given a reason.
+    ready_count: int
+    selected_count: int
     notice: str | None
     notice_tone: str
     applied_summary: str | None
@@ -155,6 +158,19 @@ def present_bitrix_cancellations_page(
         counts=tuple((title, counts.get(status, 0)) for status, title, _ in _GROUPS),
         groups=tuple(groups),
         # An incomplete read can be previewed but never applied.
+        ready_count=counts.get(READY, 0) if preview is None or preview.complete else 0,
+        selected_count=(
+            counts.get(READY, 0)
+            + sum(
+                1
+                for group in groups
+                if group.status == NEEDS_REASON
+                for row in group.rows
+                if any(option.selected for rg in row.reason_groups for option in rg.options)
+            )
+            if preview is None or preview.complete
+            else 0
+        ),
         actionable=(
             counts.get(READY, 0) + counts.get(NEEDS_REASON, 0)
             if preview is None or preview.complete

@@ -336,10 +336,15 @@ def test_admin_page_previews_requires_confirmation_and_applies(admin_app):
     assert preview.status_code == 200
     assert "Read 9 canceled deals; 7 match a policy here." in preview.text
     assert "Needs a reason" in preview.text
-    # The apply button says what it does, in red.
+    # The apply button says what it will cancel, in red: the ready rows only,
+    # until a needs-reason row is given a reason.
+    stored_preview = client.app.state.bitrix_cancellation_preview_store.get(admin.id).preview
+    ready = sum(1 for r in stored_preview.rows if r.status == "ready")
+    label = f"Cancel {ready} {'policy' if ready == 1 else 'policies'}</button>"
     assert re.search(
-        r'class="bx-btn-primary is-danger"[^>]*>Cancel \d+ polic(y|ies)</button>', preview.text
+        r'class="bx-btn-primary is-danger" data-cancel-count data-ready="\d+"', preview.text
     )
+    assert label in preview.text
     stored = client.app.state.bitrix_cancellation_preview_store.get(admin.id)
     pick_id = next(r.policy_id for r in stored.preview.rows if r.policy_number == "PICK-1")
     rows = {
