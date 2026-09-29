@@ -39,6 +39,11 @@ SENSITIVE_KEYS = {
     "phone",
     "primary_phone",
     "license_number",
+    "contact_name",
+    "first_name",
+    "last_name",
+    "phones",
+    "emails",
 }
 
 EMAIL_RE = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)

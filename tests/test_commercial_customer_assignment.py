@@ -393,3 +393,64 @@ def test_organization_shaped_customer_cannot_be_confirmed_as_servicing_contact(m
     assert "person/contact" in message
     mock_db_session.refresh(customer)
     assert customer.party_id == party.id
+
+
+def test_extra_evidence_is_recorded_without_changing_the_idempotency_fingerprint(
+    mock_db_session,
+):
+    service = PolicyService(mock_db_session)
+    assert service.save_policy_from_extraction(_commercial_payload("EVIDENCE-1"))[0] is True
+    policy = mock_db_session.query(Policy).filter_by(policy_number="EVIDENCE-1").one()
+    identity = IdentityService(mock_db_session)
+
+    decision = identity.resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=None,
+        account_id=None,
+        expected_version=policy.version,
+        idempotency_key="bitrix-contact:1:7001",
+        tenant_id=1,
+        create_first_name="Dana",
+        create_last_name="Reyes",
+        evidence_categories=["bitrix_deal_contact"],
+    )
+    mock_db_session.commit()
+    assert decision.evidence_categories == ["operator_created_person", "bitrix_deal_contact"]
+
+    # A replay without the extra evidence is the same request.
+    replay = identity.resolve_customer_assignment(
+        policy_id=policy.id,
+        customer_id=None,
+        account_id=None,
+        expected_version=policy.version,
+        idempotency_key="bitrix-contact:1:7001",
+        tenant_id=1,
+        create_first_name="Dana",
+        create_last_name="Reyes",
+    )
+    assert replay.id == decision.id
+    assert mock_db_session.query(Customer).filter_by(full_name="Dana Reyes").count() == 1
+
+
+def test_ensure_customer_for_party_reuses_or_creates_the_bridge(mock_db_session):
+    identity = IdentityService(mock_db_session)
+    person = Party(
+        tenant_id=1, party_type="person", legal_name="Dana Reyes", display_name="Dana Reyes", status="active"
+    )
+    company = Party(
+        tenant_id=1, party_type="organization", legal_name="Acme LLC", display_name="Acme LLC", status="active"
+    )
+    foreign = Party(
+        tenant_id=2, party_type="person", legal_name="Other", display_name="Other", status="active"
+    )
+    mock_db_session.add_all([person, company, foreign])
+    mock_db_session.flush()
+
+    created = identity.ensure_customer_for_party(tenant_id=1, party_id=person.id)
+    again = identity.ensure_customer_for_party(tenant_id=1, party_id=person.id)
+
+    assert again.id == created.id
+    assert (created.full_name, created.party_id) == ("Dana Reyes", person.id)
+    for party in (company, foreign):
+        with pytest.raises(ValueError, match="active person"):
+            identity.ensure_customer_for_party(tenant_id=1, party_id=party.id)

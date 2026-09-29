@@ -61,6 +61,11 @@ _SAFE_METADATA_KEYS = {
     "queued_count",
     "ambiguous_count",
     "vehicle_count",
+    "contact_ref",
+    "import_status",
+    "points_added",
+    "points_updated",
+    "points_ended",
 }
 
 
