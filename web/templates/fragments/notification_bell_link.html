@@ -1,5 +1,5 @@
 {% import "macros/ui.html" as ui %}
-<a href="/notifications" class="topbar-bell-link" aria-label="Notifications{% if unread_count %}, {{ unread_count }} unread{% endif %}">
+<button type="button" class="topbar-bell-link" popovertarget="notification-panel" aria-haspopup="dialog" aria-label="Notifications{% if unread_count %}, {{ unread_count }} unread{% endif %}">
   <span class="utility-icon" aria-hidden="true">{{ ui.icon('bell') }}</span>
   {% if unread_count %}<span class="topbar-bell-count" aria-hidden="true">{{ unread_count if unread_count < 100 else "99+" }}</span>{% endif %}
-</a>
+</button>

@@ -47,8 +47,59 @@ def test_bell_refreshes_only_when_due_and_visible(admin_page, base_url):
         "Object.defineProperty(document, 'hidden', {configurable: true, get: () => false})"
     )
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    expect(bell.locator("a.topbar-bell-link")).to_be_visible()
+    expect(bell.locator("button.topbar-bell-link")).to_be_visible()
     page.wait_for_timeout(1_000)
     assert len(requests) == 1
     assert page.evaluate("window.TNINotificationBell.refreshIfDue()") is False
     assert not errors
+
+
+def test_bell_opens_the_notification_popover(admin_page, base_url):
+    page = admin_page
+    errors = attach_console_collector(page)
+    page.goto(f"{base_url}/dashboard")
+    bell = page.locator("#notification-bell button.topbar-bell-link")
+    panel = page.locator("#notification-panel")
+    expect(panel).to_be_hidden()
+
+    bell.click()
+    expect(panel).to_be_visible()
+    expect(panel.get_by_text("Policy E2E-NTF canceled")).to_be_visible()
+    expect(panel.locator(".notification-group-label").first).to_have_text("Today")
+    bell_box = bell.bounding_box()
+    panel_box = panel.bounding_box()
+    assert panel_box["y"] >= bell_box["y"] + bell_box["height"]
+    assert abs(panel_box["x"] - bell_box["x"]) < 40
+
+    # Esc closes it; the filters load inside it without closing it.
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    bell.click()
+    panel.get_by_role("link", name="Unread").click()
+    expect(panel.get_by_role("link", name="Unread")).to_have_attribute("aria-current", "true")
+    expect(panel.get_by_text("Policy E2E-NTF canceled")).to_be_visible()
+
+    # A click outside closes it.
+    page.mouse.click(700, 500)
+    expect(panel).to_be_hidden()
+
+    # Opening a notification goes to its policy.
+    bell.click()
+    panel.get_by_text("Policy E2E-NTF canceled").click()
+    page.wait_for_url("**/database/policies/**")
+    expect(page.locator("#notification-panel")).to_be_hidden()
+    assert not errors
+
+
+def test_notification_popover_is_full_screen_on_a_phone(admin_page, base_url):
+    page = admin_page
+    page.set_viewport_size({"width": 375, "height": 812})
+    page.goto(f"{base_url}/dashboard")
+    page.locator("#notification-bell button.topbar-bell-link").click()
+    panel = page.locator("#notification-panel")
+    expect(panel).to_be_visible()
+    box = panel.bounding_box()
+    assert box["width"] >= 370 and box["height"] >= 800
+    # Full screen leaves nothing outside to tap: the close button closes it.
+    panel.get_by_role("button", name="Close notifications").click()
+    expect(panel).to_be_hidden()

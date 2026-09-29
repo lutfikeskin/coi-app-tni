@@ -1,5 +1,6 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
+{% import "fragments/notification_items.html" as items %}
 {% block content %}
 <div class="notifications-page">
   {% call ui.page_header("notifications-heading", "", "Notifications", "Cancellations, reinstatements, and cancellation requests on policies you follow.") %}
@@ -16,21 +17,8 @@
     <a href="/notifications?unread=1" {% if inbox.unread_only %}aria-current="page"{% endif %}>Unread ({{ inbox.unread_count }})</a>
   </nav>
 
-  {% if inbox.rows %}
-  <ol class="notification-list">
-    {% for row in inbox.rows %}
-    <li class="notification-item{% if not row.read %} is-unread{% endif %}">
-      <form hx-boost="false" method="post" action="{{ row.open_action }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <button type="submit" class="notification-open">
-          <span class="notification-title">{% if not row.read %}<span class="visually-hidden">Unread: </span>{% endif %}{{ row.title }}</span>
-          <span class="notification-body">{{ row.body }}</span>
-          <span class="notification-time">{{ row.when_label }}</span>
-        </button>
-      </form>
-    </li>
-    {% endfor %}
-  </ol>
+  {% if inbox.groups %}
+  <div class="notification-page-list">{{ items.notification_groups(inbox.groups, csrf_token) }}</div>
   {% if inbox.previous_href or inbox.next_href %}
   <nav class="pagination" aria-label="Notification pages">
     {% if inbox.previous_href %}<a href="{{ inbox.previous_href }}">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}

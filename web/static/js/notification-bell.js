@@ -26,6 +26,56 @@
 
   setInterval(refreshIfDue, TICK_MS);
   document.addEventListener('visibilitychange', refreshIfDue);
+
+  // The bell opens #notification-panel (a native popover: Esc and a click
+  // outside close it). Each opening places it under the bell and loads the
+  // newest notifications into it. Phones get it full screen from the CSS.
+  const PANEL_GAP = 6;
+  const EDGE = 12;
+  const fullScreen = () => window.matchMedia('(max-width: 719px)').matches;
+
+  const place = (panel) => {
+    const button = document.querySelector('#notification-bell .topbar-bell-link');
+    if (!button || fullScreen()) {
+      panel.style.removeProperty('top');
+      panel.style.removeProperty('left');
+      return;
+    }
+    const anchor = button.getBoundingClientRect();
+    const width = panel.getBoundingClientRect().width;
+    const left = Math.min(anchor.left, window.innerWidth - width - EDGE);
+    panel.style.top = `${Math.round(anchor.bottom + PANEL_GAP)}px`;
+    panel.style.left = `${Math.round(Math.max(EDGE, left))}px`;
+  };
+
+  // toggle does not bubble, so listen in the capture phase.
+  document.addEventListener(
+    'toggle',
+    (event) => {
+      const panel = event.target;
+      if (!(panel instanceof HTMLElement) || panel.id !== 'notification-panel') return;
+      if (event.newState !== 'open') return;
+      place(panel);
+      panel.focus({ preventScroll: true });
+      const body = document.getElementById('notification-panel-body');
+      if (body && window.htmx) htmx.trigger(body, 'notifications:open');
+    },
+    true,
+  );
+
+  // A link out of the panel (View all, a filter-less link) navigates in place,
+  // so close the panel first; the filters load inside it and keep it open.
+  document.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('#notification-panel a[href]') : null;
+    if (!link || link.hasAttribute('hx-get')) return;
+    const panel = document.getElementById('notification-panel');
+    if (panel && panel.matches(':popover-open')) panel.hidePopover();
+  });
+
+  window.addEventListener('resize', () => {
+    const panel = document.getElementById('notification-panel');
+    if (panel && panel.matches(':popover-open')) place(panel);
+  });
   // Exposed for browser tests.
   window.TNINotificationBell = {
     refreshIfDue,

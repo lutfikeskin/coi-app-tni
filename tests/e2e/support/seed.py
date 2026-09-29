@@ -16,6 +16,7 @@ from core import business_time
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
 from core.application.malware_scan import AllowAllMalwareScanner
+from core.application.notifications import NotificationService
 from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
 from core.database import (
@@ -299,6 +300,19 @@ def seed_e2e_database(
         role="admin",
         name="Local administrator",
     )
+
+    # One notification for the password-login admin, for the bell's popover.
+    with UnitOfWork(engine) as uow:
+        local_admin = uow.session.query(AppUser).filter_by(email=LOCAL_ADMIN_EMAIL).one()
+        NotificationService(uow.session).notify(
+            recipients=[int(local_admin.id)],
+            kind="policy.canceled",
+            title="Policy E2E-NTF canceled",
+            body="E2E Fleet LLC. Canceled by the carrier: Non-payment.",
+            link_path=f"/database/policies/{cancellation_policy_id}",
+            dedupe_key="e2e-notification-1",
+        )
+        uow.commit()
 
     pdf = blank_pdf(pages=2)
     sha = hashlib.sha256(pdf).hexdigest()
