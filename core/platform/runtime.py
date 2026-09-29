@@ -33,6 +33,7 @@ from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatch
 from core.application.job_maintenance import JobMaintenanceService
 from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import MalwareScanner, build_malware_scanner
+from core.application.notifications import NotificationService
 from core.application.policy_cancellations import PolicyCancellationService
 from core.application.policy_review import PolicyReviewService
 from core.application.policy_revisions import PolicyRevisionService
@@ -389,7 +390,14 @@ class AppRuntime:
         session,
         actor: AuditActor | None = None,
     ) -> PolicyCancellationService:
-        return PolicyCancellationService(session, actor=actor)
+        return PolicyCancellationService(
+            session,
+            actor=actor,
+            listeners=(NotificationService(session).on_cancellation_event,),
+        )
+
+    def notifications(self, session) -> NotificationService:
+        return NotificationService(session)
 
     def bitrix_contact_import(
         self,

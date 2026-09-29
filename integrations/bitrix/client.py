@@ -115,6 +115,12 @@ def parse_bitrix_money(value: Any) -> BitrixMoney | None:
     return BitrixMoney(amount=amount, currency=(currency or "USD").strip() or "USD")
 
 
+@dataclass(frozen=True)
+class BitrixUserProfile:
+    name: str
+    email: str
+
+
 class BitrixClient:
     """Small wrapper around Bitrix inbound webhook REST calls."""
 
@@ -146,6 +152,7 @@ class BitrixClient:
         self.last_list_truncated = False
         # Set by deal_contact_links: False when any chunk was read incompletely.
         self.last_links_complete = True
+        self._user_profiles: dict[str, BitrixUserProfile] = {}
 
     def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         for delay in (*self.retry_delays, None):
@@ -434,20 +441,35 @@ class BitrixClient:
                     contacts[parsed.contact_id] = parsed
         return contacts
 
+    def user_profiles(self, user_ids: Iterable[Any]) -> dict[str, BitrixUserProfile]:
+        """Map Bitrix user ID to name and email. Needs the user_basic webhook scope.
+
+        Profiles are cached on this client, so names and emails for the same
+        users cost one ``user.get`` call each per sync.
+        """
+        profiles: dict[str, BitrixUserProfile] = {}
+        for user_id in _unique_ids(user_ids):
+            if user_id not in self._user_profiles:
+                data = self.call("user.get", {"ID": user_id})
+                for row in data.get("result") or []:
+                    name = " ".join(
+                        part
+                        for part in (
+                            str(row.get("NAME") or "").strip(),
+                            str(row.get("LAST_NAME") or "").strip(),
+                        )
+                        if part
+                    )
+                    email = str(row.get("EMAIL") or "").strip().lower()
+                    self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(name, email)
+                self._user_profiles.setdefault(user_id, BitrixUserProfile("", ""))
+            profiles[user_id] = self._user_profiles[user_id]
+        return profiles
+
     def user_names(self, user_ids: Iterable[Any]) -> dict[str, str]:
         """Map Bitrix user ID to display name. Needs the user_basic webhook scope."""
-        names: dict[str, str] = {}
-        for user_id in _unique_ids(user_ids):
-            data = self.call("user.get", {"ID": user_id})
-            for row in data.get("result") or []:
-                name = " ".join(
-                    part
-                    for part in (
-                        str(row.get("NAME") or "").strip(),
-                        str(row.get("LAST_NAME") or "").strip(),
-                    )
-                    if part
-                )
-                if name:
-                    names[str(row.get("ID"))] = name
-        return names
+        return {uid: p.name for uid, p in self.user_profiles(user_ids).items() if p.name}
+
+    def user_emails(self, user_ids: Iterable[Any]) -> dict[str, str]:
+        """Map Bitrix user ID to lowercased email. Needs the user_basic webhook scope."""
+        return {uid: p.email for uid, p in self.user_profiles(user_ids).items() if p.email}

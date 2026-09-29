@@ -39,6 +39,7 @@ Every route enforces its capability on the server. Hidden navigation is not an a
 | PC-11 | [Create Cancellation](pages/11-create-cancellation.md) | `/cancellation/create*` |
 | PC-12 | [Evaluation Corpus](pages/12-evaluation-corpus.md) | `/admin/evaluation-corpus*` |
 | PC-13 | [Bitrix Contacts](pages/13-bitrix-contacts.md) | `/admin/bitrix-contacts*` |
+| PC-14 | [Notifications](pages/14-notifications.md) | `/notifications*` |
 
 The in-app assistant panel (`/agent/*`) and its admin page (`/admin/assistant*`) are documented in [`IN_APP_AGENT.md`](../IN_APP_AGENT.md) rather than a page contract; both are admin-only and off unless `AGENT_ENABLED=true`.
 

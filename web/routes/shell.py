@@ -155,6 +155,16 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
             request.app.state.web_settings,
             context,
         )
+    # The bell's first count comes with the page (cached like the rest of the
+    # shell); the bell then refreshes itself every 60 s.
+    unread_count = cache.get_unread(context.user_id) if context.user_id is not None else 0
+    if unread_count is None:
+        unread_count = 0
+        with contextlib.suppress(Exception), request.app.state.runtime.unit_of_work() as uow:
+            unread_count = request.app.state.runtime.notifications(uow.session).unread_count(
+                context.user_id
+            )
+            cache.put_unread(context.user_id, unread_count)
     email = context.user_email or ""
     local = email.split("@", 1)[0]
     parts = [part for part in local.replace(".", " ").replace("_", " ").split() if part]
@@ -188,6 +198,7 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "usage_status": usage_status,
         "daily_cost": daily_cost,
         "daily_calls": daily_calls,
+        "unread_count": unread_count,
     }
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -9,8 +10,9 @@ from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
+from core.application.notifications import link_app_users_to_bitrix
 from core.audit import AuditActor
-from core.database import IntegrationSyncRun
+from core.database import IntegrationSyncRun, Policy
 from core.premium_metadata import utcnow
 from core.telemetry import TelemetryService, private_hash
 from integrations.bitrix.client import BitrixClient
@@ -27,6 +29,8 @@ SUCCESS = "success"
 PARTIAL_FAILURE = "partial_failure"
 FAILURE = "failure"
 SKIPPED = "skipped"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -237,6 +241,12 @@ class BitrixSyncService:
             }
             messages.extend(apply_result.messages)
             self.session.commit()
+            if not people.user_lookup_failed:
+                run.metadata_json = {
+                    **(run.metadata_json or {}),
+                    "staff_linked": self._link_staff(client),
+                }
+                self.session.commit()
 
             self.telemetry.record_event(
                 "bitrix_premium_sync_completed",
@@ -298,6 +308,26 @@ class BitrixSyncService:
                 failed=1,
                 messages=[str(exc)],
             )
+
+    def _link_staff(self, client: BitrixClient) -> int:
+        """Match the policies' Bitrix sales managers to app users by email (best effort)."""
+        try:
+            manager_ids = [
+                str(value)
+                for (value,) in self.session.query(Policy.bitrix_sales_manager_id)
+                .filter(Policy.bitrix_sales_manager_id.isnot(None))
+                .distinct()
+            ]
+            self.import_service.end_read_transaction()
+            # Profiles fetched for the names above are cached on the client.
+            emails = client.user_emails(manager_ids)
+            linked = link_app_users_to_bitrix(self.session, emails)
+            self.session.commit()
+            return linked
+        except Exception as exc:
+            self.session.rollback()
+            logger.warning("Bitrix staff linking failed: %s", type(exc).__name__)
+            return 0
 
     def _run_metadata(self, client: BitrixClient, *, stage_ids: list[str] | None) -> dict[str, Any]:
         host = urlparse(client.webhook_url).netloc

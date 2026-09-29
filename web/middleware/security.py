@@ -55,6 +55,9 @@ _CSRF_FORM_MAX_FILES = max(EXTRACTION_UPLOAD_MAX_FILES, CORPUS_UPLOAD_MAX_FILES)
 _CSRF_FORM_MAX_FIELDS = 50
 # Anonymous GETs that write a row per call (a sign-in attempt) or redeem one.
 _PREAUTH_RATE_LIMITED_GETS = frozenset({"/auth/login", "/auth/callback"})
+# Background refreshes that must not count as user activity: a tab left open
+# still reaches its idle timeout.
+PASSIVE_PATHS = frozenset({"/notifications/badge"})
 
 
 def _safe_identifier(value: str | None) -> str:
@@ -305,7 +308,7 @@ def install_security_middleware(app, settings: WebSettings) -> None:
                     absolute_hours=settings.session_absolute_hours,
                     idle_minutes=settings.session_idle_minutes,
                 )
-                resolved = service.resolve(raw_token)
+                resolved = service.resolve(raw_token, touch=request.url.path not in PASSIVE_PATHS)
                 if resolved is not None:
                     actor = AuditActor(
                         user_id=resolved.app_user_id,
