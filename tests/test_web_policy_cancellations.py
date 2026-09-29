@@ -279,7 +279,6 @@ def test_pending_ledger_searches_filters_by_waiting_time_and_sorts(app_env):
 
     page = client.get("/database/pending-cancellations")
     assert page.status_code == 200
-    assert "2 policies have a cancellation request letter" in page.text
     assert 'id="pending-query"' in page.text
     assert 'All<span class="ledger-segment-count">2</span>' in page.text
     assert 'Last 7 days<span class="ledger-segment-count">1</span>' in page.text
@@ -303,7 +302,6 @@ def test_pending_ledger_searches_filters_by_waiting_time_and_sorts(app_env):
 
     missed = client.get("/database/pending-cancellations?query=nothing-like-this")
     assert "No pending cancellations match this search" in missed.text
-    assert "2 policies have a cancellation request letter" in missed.text
 
     oldest_first = client.get("/database/pending-cancellations?sort=letter_asc")
     assert oldest_first.text.index("CXL-1 Trucking") < oldest_first.text.index("CXL-2 Trucking")

@@ -681,7 +681,7 @@ def test_dashboard_and_database_assignment_queue_have_full_page_and_htmx_parity(
     assert policies_tab < customers_tab < assignment_tab < reports_tab
     assert "TNI-0002" in full_page.text and "TNI-0003" in full_page.text
     assert "TNI-0001" not in full_page.text
-    assert "2 active policies have no" in full_page.text
+    assert 'All<span class="ledger-segment-count">2</span>' in full_page.text
     assert 'class="assignment-ledger"' in full_page.text
     assert 'id="assignment-query"' in full_page.text
     assert ">Assign<" in full_page.text or "Assign<span" in full_page.text
@@ -1027,6 +1027,7 @@ def test_database_tabs_share_page_shell(monkeypatch, tmp_path):
             "policies": client.get("/database/policies"),
             "customers": client.get("/database/customers"),
             "assignment": client.get("/database/needs-customer-assignment"),
+            "pending": client.get("/database/pending-cancellations"),
             "reports": client.get("/database/reports"),
         }
 
@@ -1036,6 +1037,10 @@ def test_database_tabs_share_page_shell(monkeypatch, tmp_path):
         assert 'id="database-page-header"' in response.text
         assert 'class="workspace-heading database-hero"' in response.text
         assert 'class="database-tabs database-page-tabs"' in response.text
+        # The same kicker-and-title header on every tab keeps the tabs from moving.
+        header = response.text.split('id="database-page-header"', 1)[1].split("</header>", 1)[0]
+        assert header.count("<p") == 1
+        assert header.count("<h1>") == 1
 
     assert "Process new policy" in pages["policies"].text
     assert "Process new policy" not in pages["customers"].text
@@ -3269,7 +3274,6 @@ def test_assignment_queue_searches_filters_by_reason_and_sorts(monkeypatch, tmp_
         bad_sort = client.get("/database/needs-customer-assignment?sort=bogus")
 
     assert everything.status_code == 200
-    assert "3 active policies have no" in everything.text
     assert 'All<span class="ledger-segment-count">3</span>' in everything.text
     assert 'Bitrix contact to review<span class="ledger-segment-count">1</span>' in everything.text
     assert 'No Bitrix deal<span class="ledger-segment-count">2</span>' in everything.text
@@ -3288,7 +3292,6 @@ def test_assignment_queue_searches_filters_by_reason_and_sorts(monkeypatch, tmp_
 
     assert "TNI-0004" in searched.text and "TNI-0002" not in searched.text
     assert "No queued policies match this search" in missed.text
-    assert "3 active policies have no" in missed.text
 
     assert ascending.text.index("TNI-0002") < ascending.text.index("TNI-0004")
     assert "TNI-0003" in unknown_reason.text and "TNI-0002" in unknown_reason.text
