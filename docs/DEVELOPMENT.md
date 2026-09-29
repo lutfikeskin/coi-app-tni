@@ -82,7 +82,7 @@ The commands below are starting points—adjust them after inspecting the affect
 | Web auth/security | `pytest tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_rate_limit.py -v` |
 | Database web workflows | `pytest tests/test_web_database.py tests/test_policy_collection_edits.py tests/test_customer_query.py -v` |
 | Durable jobs/artifacts | `pytest tests/test_job_dispatch.py tests/test_job_maintenance.py tests/test_report_jobs.py tests/test_artifact_storage_fs.py tests/test_artifact_storage_s3.py -v` |
-| Bitrix | `pytest tests/test_bitrix_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py tests/test_policy_history_query.py tests/test_web_database.py -v` |
+| Bitrix | `pytest tests/test_bitrix_sync.py tests/test_bitrix_incremental_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py tests/test_policy_history_query.py tests/test_web_database.py -v` |
 | Revision backfill | `pytest tests/test_policy_revision_backfill.py tests/test_policy_revision_backfill_postgres.py -v` |
 | PostgreSQL bootstrap | `pytest tests/test_stamp_alembic_head.py tests/test_postgres_integration.py tests/test_postgres_lifecycle.py -v` |
 | Documentation contracts | `pytest tests/test_documentation_contracts.py -v` |

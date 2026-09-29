@@ -7,6 +7,7 @@ import ssl
 from urllib.parse import urlsplit
 
 from celery import Celery
+from celery.schedules import crontab
 from celery.signals import after_setup_logger, after_setup_task_logger
 
 from core.application.job_operations import DEFAULT_JOB_LEASE_SECONDS
@@ -63,9 +64,20 @@ def _task_time_limits() -> tuple[int, int]:
     return soft, hard
 
 
+def _hour_utc(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if 0 <= value <= 23 else default
+
+
 def _beat_schedule() -> dict[str, dict[str, object]]:
     reconcile_seconds = _positive_int("WEB_JOB_RECONCILE_INTERVAL_SECONDS", 120)
     cleanup_seconds = _positive_int("WEB_JOB_CLEANUP_INTERVAL_SECONDS", 300)
+    bitrix_changed_minutes = _positive_int("BITRIX_CHANGED_SYNC_MINUTES", 60)
+    bitrix_full_hour = _hour_utc("BITRIX_FULL_SYNC_HOUR_UTC", 8)
     return {
         "reconcile-durable-jobs": {
             "task": "jobs.reconcile",
@@ -74,6 +86,15 @@ def _beat_schedule() -> dict[str, dict[str, object]]:
         "cleanup-expired-artifacts": {
             "task": "jobs.cleanup_artifacts",
             "schedule": float(cleanup_seconds),
+        },
+        # Both do nothing without BITRIX_WEBHOOK_URL on the worker.
+        "bitrix-sync-changed": {
+            "task": "bitrix.sync_changed",
+            "schedule": float(bitrix_changed_minutes * 60),
+        },
+        "bitrix-sync-full": {
+            "task": "bitrix.sync_full",
+            "schedule": crontab(minute=15, hour=bitrix_full_hour),
         },
     }
 

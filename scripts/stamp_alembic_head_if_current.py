@@ -47,6 +47,7 @@ ENTERPRISE_TABLES = (
     "party_contact_points",
     "policy_cancellation_events",
     "notifications",
+    "bitrix_deal_index",
 )
 
 ALEMBIC_HEAD_REVISION = repository_heads()[0]

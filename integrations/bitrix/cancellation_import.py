@@ -162,6 +162,29 @@ class BitrixCancellationImportService:
         }
         return by_number, imported
 
+    def not_yet_canceled(self, deals: list[dict], *, tenant_id: int) -> list[BitrixCancellationRow]:
+        """Canceled deals that match a policy here that is not canceled yet. Writes nothing.
+
+        Used to tell people about new Bitrix cancellations; applying them stays
+        with the preview and a person's choice of reason.
+        """
+        by_number, imported = self._load_local(int(tenant_id))
+        rows = []
+        for deal in deals:
+            deal_id = str(deal.get("id") or "").strip()
+            if not deal_id:
+                continue
+            number = normalize_policy_number(deal.get(NEW_POLICY_NUMBER_FIELD))
+            candidates = {p.policy_id: p for p in by_number.get(f"deal:{deal_id}", [])}
+            for policy in by_number.get(number, []) if number else []:
+                candidates.setdefault(policy.policy_id, policy)
+            if not candidates:
+                continue
+            row = self._classify(deal, deal_id, list(candidates.values()), imported)
+            if row.status != ALREADY_CANCELED:
+                rows.append(row)
+        return rows
+
     def fetch_preview(self, client: BitrixClient, *, tenant_id: int) -> BitrixCancellationPreview:
         tenant_id = int(tenant_id)
         by_number, imported = self._load_local(tenant_id)

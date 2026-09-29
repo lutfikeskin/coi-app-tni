@@ -120,6 +120,72 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
         runtime.engine.dispose()
 
 
+@celery_app.task(name="bitrix.sync_changed", bind=True, max_retries=0)
+def sync_bitrix_changed(self, requested_at: str | None = None) -> dict[str, object]:
+    """Changed-only Bitrix sync: hourly, and about a minute after a reviewed save."""
+
+    from datetime import datetime
+
+    from core.platform.bitrix_scheduler import run_bitrix_changed_sync
+    from core.platform.runtime import AppRuntime
+
+    moment = None
+    if requested_at:
+        try:
+            moment = datetime.fromisoformat(str(requested_at))
+        except ValueError:
+            moment = None
+    runtime = AppRuntime()
+    try:
+        result = run_bitrix_changed_sync(runtime, runtime.engine, requested_at=moment)
+        payload = _bitrix_sync_payload(result)
+        logger.info("bitrix.sync_changed %s", payload)
+        return payload
+    finally:
+        runtime.engine.dispose()
+
+
+@celery_app.task(name="bitrix.sync_full", bind=True, max_retries=3)
+def sync_bitrix_full(self) -> dict[str, object]:
+    """Nightly full Bitrix sync; also rebuilds the deal index.
+
+    Retried a few minutes later when another sync is running, so a changed-only
+    run at the same moment does not cost the night's full sync.
+    """
+
+    from core.application.bitrix_sync import SKIPPED
+    from core.platform.bitrix_scheduler import run_bitrix_sync_once
+    from core.platform.runtime import AppRuntime
+
+    runtime = AppRuntime()
+    try:
+        payload = _bitrix_sync_payload(run_bitrix_sync_once(runtime, runtime.engine))
+        logger.info("bitrix.sync_full %s", payload)
+    finally:
+        runtime.engine.dispose()
+    if payload["status"] == SKIPPED:
+        raise self.retry(countdown=300)
+    return payload
+
+
+def _bitrix_sync_payload(result) -> dict[str, object]:
+    """Counts only: messages can name policies and are never logged."""
+
+    if result is None:
+        return {"status": "not_configured"}
+    return {
+        "status": result.status,
+        "kind": result.kind,
+        "run_id": result.run_id,
+        "fetched": result.fetched,
+        "updated": result.updated,
+        "metadata_updated": result.metadata_updated,
+        "needs_review": result.needs_review,
+        "failed": result.failed,
+        "canceled_alerts": result.canceled_alerts,
+    }
+
+
 def _purge_letter_previews(runtime) -> dict[str, int]:
     """Remove cancellation and No Loss previews past their one-hour lifetime."""
 

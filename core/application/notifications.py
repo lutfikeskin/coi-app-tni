@@ -27,6 +27,7 @@ KIND_POLICY_CANCELED = "policy.canceled"
 KIND_POLICY_REINSTATED = "policy.reinstated"
 KIND_CANCELLATION_REQUESTED = "policy.cancellation_requested"
 KIND_PENDING_DISMISSED = "policy.pending_cancellation_dismissed"
+KIND_BITRIX_CANCELED = "policy.bitrix_canceled"
 DEFAULT_TENANT_ID = 1
 
 
@@ -184,6 +185,24 @@ class NotificationService:
             body=f"{insured}. A cancellation request letter was generated.",
             link_path="/database/pending-cancellations",
             dedupe_key=f"{KIND_CANCELLATION_REQUESTED}:{issuance_id}",
+            object_type="policy",
+            object_id=str(policy.id),
+        )
+
+    def on_bitrix_canceled_deal(self, policy: Policy, *, deal_id: str) -> int:
+        """A Bitrix deal for this policy moved to Canceled; nothing was changed here."""
+        number = policy.policy_number or f"#{policy.id}"
+        insured = policy.insured_name or policy.business_name or "Unknown insured"
+        return self.notify(
+            recipients=self.policy_recipients(policy, exclude_user_id=None),
+            kind=KIND_BITRIX_CANCELED,
+            title=f"Bitrix shows policy {number} canceled",
+            body=(
+                f"{insured}. The Bitrix deal is in the Canceled stage. Nothing was changed "
+                "here yet: cancel it on the policy page or apply it in Bitrix → Cancellations."
+            ),
+            link_path=f"/database/policies/{policy.id}",
+            dedupe_key=f"{KIND_BITRIX_CANCELED}:{deal_id}:{policy.id}",
             object_type="policy",
             object_id=str(policy.id),
         )

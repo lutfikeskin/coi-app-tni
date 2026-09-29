@@ -1531,6 +1531,32 @@ class Notification(Base):
     read_at = Column(DateTime, nullable=True)
 
 
+class BitrixDealIndex(Base):
+    """Every eligible Bitrix deal and its normalized policy number.
+
+    Lets a changed-only sync prove a deal is the only one with its number
+    without re-reading every deal. The full sync rebuilds it; changed-only
+    syncs keep it current.
+    """
+
+    __tablename__ = "bitrix_deal_index"
+    __table_args__ = (
+        CheckConstraint("length(deal_id) > 0", name="ck_bitrix_deal_index_deal_nonempty"),
+        CheckConstraint(
+            "length(policy_number_normalized) > 0", name="ck_bitrix_deal_index_number_nonempty"
+        ),
+        Index("uq_bitrix_deal_index_deal", "deal_id", unique=True),
+        Index("ix_bitrix_deal_index_number", "policy_number_normalized"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    deal_id = Column(String(32), nullable=False)
+    policy_number_normalized = Column(String(120), nullable=False)
+    stage_id = Column(String(64), nullable=True)
+    bitrix_updated_at = Column(String(40), nullable=True)
+    seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class LetterPreview(Base):
     """A generated cancellation or No Loss PDF awaiting download.
 
