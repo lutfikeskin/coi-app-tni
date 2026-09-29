@@ -659,14 +659,24 @@ def needs_customer_assignment_group_resolve(
 
 
 _POLICY_LIST_PARAMS = frozenset({"query", "status", "sort", "page", "group"})
-_POLICY_VIEW_PREFERENCES = {"sort": POLICY_SORTS, "group": frozenset({"0", "1"})}
+# "v" marks a preference stored since "relevance" became the default sort.
+_POLICY_VIEW_VERSION = "2"
+_POLICY_VIEW_PREFERENCES = {
+    "sort": POLICY_SORTS,
+    "group": frozenset({"0", "1"}),
+    "v": frozenset({_POLICY_VIEW_VERSION}),
+}
 
 
 def _remember_policy_view(request: Request, response, view) -> Response:
     remember_view_preferences(
         response,
         POLICY_VIEW_COOKIE,
-        {"sort": view.sort, "group": "1" if view.grouped else "0"},
+        {
+            "sort": view.sort,
+            "group": "1" if view.grouped else "0",
+            "v": _POLICY_VIEW_VERSION,
+        },
         request.app.state.web_settings,
     )
     return response
@@ -687,9 +697,10 @@ def policy_list(
     if not has_explicit_view_params(request, _POLICY_LIST_PARAMS):
         stored = read_view_preferences(request, POLICY_VIEW_COOKIE, _POLICY_VIEW_PREFERENCES)
         sort = stored.get("sort", sort)
-        # Before "relevance" was the default every visit stored updated_desc, which
-        # then also meant best match while searching; read it as the default.
-        if sort == "updated_desc":
+        # Before "relevance" was the default, every visit stored updated_desc, which
+        # then also meant best match while searching; read such an unversioned
+        # preference as the default. A versioned updated_desc was chosen.
+        if sort == "updated_desc" and "v" not in stored:
             sort = POLICY_DEFAULT_SORT
         group = stored.get("group", group)
     try:

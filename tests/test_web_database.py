@@ -3485,6 +3485,23 @@ def test_policies_filter_canceled_and_sort_by_recently_updated(monkeypatch, tmp_
     assert '<input type="hidden" name="sort" value="relevance">' in remembered.text
 
 
+def test_policies_remember_a_chosen_updated_sort_across_a_search(monkeypatch, tmp_path):
+    db_path = tmp_path / "policies-remember-updated.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        chosen = client.get("/database/policies", params={"sort": "updated_desc"})
+        back = client.get("/database/policies")
+
+    assert chosen.status_code == 200
+    assert "v=2" in client.cookies.get("tni_policies_view", "")
+    # Coming back, the chosen sort stays and rides along into the next search.
+    assert '<input type="hidden" name="sort" value="updated_desc">' in back.text
+
+
 def test_assignment_queue_sorts_by_updated(monkeypatch, tmp_path):
     db_path = tmp_path / "queue-updated-sort.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
