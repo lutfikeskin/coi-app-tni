@@ -157,6 +157,7 @@ class PendingRowView:
     status_label: str
     expiration_label: str
     dismiss_action: str
+    version: int = 1
     comment: str = ""
     error: str = ""
 
@@ -171,6 +172,7 @@ class PendingCancellationsView:
     next_href: str | None
     idempotency_key: str
     notice: str | None = None
+    notice_tone: str = "success"
 
 
 def present_pending_cancellations(
@@ -178,6 +180,7 @@ def present_pending_cancellations(
     *,
     idempotency_key: str,
     notice: str | None = None,
+    notice_tone: str = "success",
     failed_policy_id: int | None = None,
     failed_comment: str = "",
     failed_error: str = "",
@@ -198,6 +201,7 @@ def present_pending_cancellations(
                 status_label=item.status.replace("_", " ").title(),
                 expiration_label=_date_label(item.expiration_date),
                 dismiss_action=f"{base}/{item.policy_id}/dismiss",
+                version=item.version,
                 comment=failed_comment if item.policy_id == failed_policy_id else "",
                 error=failed_error if item.policy_id == failed_policy_id else "",
             )
@@ -210,4 +214,5 @@ def present_pending_cancellations(
         next_href=f"{base}?page={result.page + 1}" if result.page < total_pages else None,
         idempotency_key=idempotency_key,
         notice=notice,
+        notice_tone=notice_tone,
     )

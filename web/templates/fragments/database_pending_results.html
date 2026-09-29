@@ -1,4 +1,7 @@
 <section id="pending-cancellation-results" class="policy-results" aria-live="polite">
+  {% if pending.notice %}
+  <p class="form-notice notice-{{ pending.notice_tone }}" role="status">{{ pending.notice }}</p>
+  {% endif %}
   {% if pending.rows %}
   <div class="policy-table-wrap">
     <table class="policy-table">
@@ -36,6 +39,7 @@
                 hx-status:409="swap:innerHTML push:false" hx-status:422="swap:innerHTML push:false"
                 hx-disable="find button[type='submit']">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="version" value="{{ row.version }}">
                 <input type="hidden" name="idempotency_key" value="{{ pending.idempotency_key }}-{{ row.policy_id }}">
                 <label for="dismiss-comment-{{ row.policy_id }}">Why is it not being canceled? (required)
                   <textarea id="dismiss-comment-{{ row.policy_id }}" name="comment" rows="2" maxlength="2000" required {% if row.error %}aria-invalid="true" aria-describedby="dismiss-error-{{ row.policy_id }}"{% endif %}>{{ row.comment }}</textarea>

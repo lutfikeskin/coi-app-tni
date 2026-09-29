@@ -256,7 +256,11 @@ def test_pending_cancellations_follow_letters_and_events(mock_db_session):
     assert service.count_pending(tenant_id=1) == 1
 
     service.dismiss_pending(
-        policy_id=watched.id, tenant_id=1, comment="Insured kept the policy.", idempotency_key="d-1"
+        policy_id=watched.id,
+        tenant_id=1,
+        comment="Insured kept the policy.",
+        expected_version=session.get(Policy, watched.id).version,
+        idempotency_key="d-1",
     )
     session.commit()
     assert pending_ids() == []
@@ -268,3 +272,55 @@ def test_pending_cancellations_follow_letters_and_events(mock_db_session):
     _cancel(session, watched, expected_version=session.get(Policy, watched.id).version)
     session.commit()
     assert pending_ids() == []
+
+
+def test_dismissal_is_refused_when_the_policy_changed_or_left_pending(mock_db_session):
+    session = mock_db_session
+    service = PolicyCancellationService(session)
+    policy = _policy(session, "PEND-9")
+    _letter(session, policy, at=datetime.utcnow() - timedelta(days=1))
+    session.commit()
+    shown_version = policy.version
+
+    def dismiss(key, version):
+        return service.dismiss_pending(
+            policy_id=policy.id,
+            tenant_id=1,
+            comment="Insured kept it.",
+            expected_version=version,
+            idempotency_key=key,
+        )
+
+    # Someone canceled it after the list was shown: stale version.
+    _cancel(session, policy, key="c-9")
+    session.commit()
+    with pytest.raises(StaleVersionError):
+        dismiss("d-stale", shown_version)
+    # Even with the current version, a canceled policy is not pending.
+    with pytest.raises(StaleVersionError, match="no longer pending"):
+        dismiss("d-canceled", session.get(Policy, policy.id).version)
+
+    other = _policy(session, "PEND-10")
+    _letter(session, other, at=datetime.utcnow() - timedelta(days=1))
+    session.commit()
+    service.dismiss_pending(
+        policy_id=other.id,
+        tenant_id=1,
+        comment="Kept.",
+        expected_version=other.version,
+        idempotency_key="d-first",
+    )
+    session.commit()
+    # A second user dismissing the same stale row is refused, not recorded twice.
+    with pytest.raises(StaleVersionError, match="no longer pending"):
+        service.dismiss_pending(
+            policy_id=other.id,
+            tenant_id=1,
+            comment="Kept too.",
+            expected_version=other.version,
+            idempotency_key="d-second",
+        )
+    assert (
+        session.query(PolicyCancellationEvent).filter_by(event_type="pending_dismissed").count()
+        == 1
+    )

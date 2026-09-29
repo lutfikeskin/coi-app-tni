@@ -44,6 +44,7 @@ class ReasonGroup:
 @dataclass(frozen=True)
 class CancellationRowView:
     policy_id: int
+    deal_id: str
     policy_number: str
     policy_href: str
     insured_name: str
@@ -99,7 +100,7 @@ def present_bitrix_cancellations_page(
     connected: bool,
     preview: BitrixCancellationPreview | None,
     preview_token: str = "",
-    choices: dict[int, tuple[str, str]] | None = None,
+    choices: dict[str, tuple[str, str]] | None = None,
     notice: str | None = None,
     notice_tone: str = "neutral",
     applied: BitrixCancellationApplyResult | None = None,
@@ -114,11 +115,12 @@ def present_bitrix_cancellations_page(
         for row in rows:
             if row.status != status:
                 continue
-            chosen_reason, chosen_comment = choices.get(row.policy_id, ("", ""))
+            chosen_reason, chosen_comment = choices.get(row.deal_id, ("", ""))
             reason = REASONS_BY_CODE.get(row.reason_code or "")
             group_rows.append(
                 CancellationRowView(
                     policy_id=row.policy_id,
+                    deal_id=row.deal_id,
                     policy_number=row.policy_number or f"Policy #{row.policy_id}",
                     policy_href=f"/database/policies/{row.policy_id}",
                     insured_name=row.insured_name,
@@ -152,7 +154,12 @@ def present_bitrix_cancellations_page(
         unmatched_deals=preview.unmatched_deals if preview is not None else 0,
         counts=tuple((title, counts.get(status, 0)) for status, title, _ in _GROUPS),
         groups=tuple(groups),
-        actionable=counts.get(READY, 0) + counts.get(NEEDS_REASON, 0),
+        # An incomplete read can be previewed but never applied.
+        actionable=(
+            counts.get(READY, 0) + counts.get(NEEDS_REASON, 0)
+            if preview is None or preview.complete
+            else 0
+        ),
         notice=notice,
         notice_tone=notice_tone,
         applied_summary=summary,

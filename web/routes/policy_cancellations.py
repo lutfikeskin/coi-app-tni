@@ -210,6 +210,7 @@ def _render_pending(
     *,
     page: int = 1,
     notice: str | None = None,
+    notice_tone: str = "success",
     failed_policy_id: int | None = None,
     failed_comment: str = "",
     failed_error: str = "",
@@ -224,6 +225,7 @@ def _render_pending(
         result,
         idempotency_key=str(uuid4()),
         notice=notice,
+        notice_tone=notice_tone,
         failed_policy_id=failed_policy_id,
         failed_comment=failed_comment,
         failed_error=failed_error,
@@ -281,6 +283,7 @@ def pending_cancellations(
 def dismiss_pending_cancellation(
     policy_id: int,
     request: Request,
+    version: str = Form(""),
     idempotency_key: str = Form(""),
     comment: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
@@ -293,6 +296,7 @@ def dismiss_pending_cancellation(
                 policy_id=policy_id,
                 tenant_id=tenant_id,
                 comment=comment,
+                expected_version=_parse_version(version),
                 idempotency_key=key,
                 actor_user_id=_actor_user_id(context),
                 correlation_id=context.correlation_id,
@@ -306,6 +310,11 @@ def dismiss_pending_cancellation(
             failed_comment=comment,
             failed_error=str(exc),
             status_code=422,
+        )
+    except StaleVersionError as exc:
+        # Show the current list; the policy may have left it.
+        return _render_pending(
+            request, context, notice=str(exc), notice_tone="error", status_code=409
         )
     target = f"{PENDING_PATH}?dismissed=1"
     if wants_fragment_response(request):

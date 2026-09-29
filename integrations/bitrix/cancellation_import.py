@@ -11,7 +11,7 @@ Apply cancels through PolicyCancellationService with source ``bitrix``.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 from sqlalchemy.orm import Session
@@ -46,10 +46,15 @@ COMMENT_LIMIT = 2000
 
 REVIEW_REASONS = {
     "several_local_policies": "The policy number matches more than one policy here",
+    "several_canceled_deals": "More than one canceled Bitrix deal matches this policy",
     "linked_to_other_deal": "The policy is linked to a different Bitrix deal",
     "no_cancel_date": "Bitrix has no cancellation date on this deal",
     "date_outside_term": "The Bitrix cancellation date is outside this policy's term",
 }
+
+
+class IncompletePreviewError(ValueError):
+    """The preview was built from a partial Bitrix listing and must not be applied."""
 
 
 @dataclass(frozen=True)
@@ -179,6 +184,17 @@ class BitrixCancellationImportService:
                 unmatched += 1
                 continue
             rows.append(self._classify(deal, deal_id, list(candidates.values()), imported))
+        # Two canceled deals for one policy: which cancellation is real is a
+        # human decision, so neither is applied.
+        per_policy: dict[int, int] = defaultdict(int)
+        for row in rows:
+            per_policy[row.policy_id] += 1
+        rows = [
+            replace(row, status=REVIEW, review_reason="several_canceled_deals")
+            if per_policy[row.policy_id] > 1 and row.status in {READY, NEEDS_REASON}
+            else row
+            for row in rows
+        ]
         rows.sort(key=lambda row: (STATUSES.index(row.status), row.policy_number))
         return BitrixCancellationPreview(
             rows=tuple(rows),
@@ -231,20 +247,25 @@ class BitrixCancellationImportService:
         preview: BitrixCancellationPreview,
         *,
         tenant_id: int,
-        choices: dict[int, tuple[str, str]],
+        choices: dict[str, tuple[str, str]],
         actor_user_id: int | None,
         correlation_id: str | None,
     ) -> BitrixCancellationApplyResult:
         """Cancel ready rows, and needs-reason rows the admin gave a reason.
 
-        ``choices`` maps policy id to (reason code, comment) from the form; a
-        chosen reason or edited comment overrides the preview's.
+        ``choices`` maps Bitrix deal id to (reason code, comment) from the form;
+        a chosen reason or edited comment overrides the preview's. A preview
+        from an incomplete Bitrix read is refused.
         """
+        if not preview.complete:
+            raise IncompletePreviewError(
+                "This preview came from an incomplete Bitrix read. Preview again."
+            )
         result = BitrixCancellationApplyResult()
         rows = [row for row in preview.rows if row.status in {READY, NEEDS_REASON}]
         for start in range(0, len(rows), APPLY_BATCH_SIZE):
             for row in rows[start : start + APPLY_BATCH_SIZE]:
-                chosen_reason, chosen_comment = choices.get(row.policy_id, ("", ""))
+                chosen_reason, chosen_comment = choices.get(row.deal_id, ("", ""))
                 reason_code = (chosen_reason or row.reason_code or "").strip()
                 comment = (chosen_comment or "").strip() or row.default_comment
                 if reason_code not in REASONS_BY_CODE:

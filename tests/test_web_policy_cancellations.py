@@ -215,7 +215,11 @@ def test_pending_cancellations_tab_lists_and_dismisses(app_env):
         client,
         session,
         f"/database/pending-cancellations/{ids['CXL-2']}/dismiss",
-        {"idempotency_key": "dismiss-1", "comment": ""},
+        {
+            "version": str(_version(engine, ids["CXL-2"])),
+            "idempotency_key": "dismiss-1",
+            "comment": "",
+        },
     )
     assert rejected.status_code == 422
     assert "A comment is required." in rejected.text
@@ -224,7 +228,20 @@ def test_pending_cancellations_tab_lists_and_dismisses(app_env):
         client,
         session,
         f"/database/pending-cancellations/{ids['CXL-2']}/dismiss",
-        {"idempotency_key": "dismiss-2", "comment": "Insured decided to keep the policy."},
+        {"version": "999", "idempotency_key": "dismiss-stale", "comment": "Kept."},
+    )
+    assert dismissed.status_code == 409
+    assert "changed after you opened it" in dismissed.text
+
+    dismissed = _post(
+        client,
+        session,
+        f"/database/pending-cancellations/{ids['CXL-2']}/dismiss",
+        {
+            "version": str(_version(engine, ids["CXL-2"])),
+            "idempotency_key": "dismiss-2",
+            "comment": "Insured decided to keep the policy.",
+        },
     )
     assert dismissed.status_code == 204
     after = client.get(dismissed.headers["HX-Redirect"])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from typing import ClassVar
 
@@ -28,6 +29,7 @@ from integrations.bitrix.cancellation_import import (
     READY,
     REVIEW,
     BitrixCancellationImportService,
+    IncompletePreviewError,
 )
 from integrations.bitrix.client import (
     CANCELED_DATE_FIELD,
@@ -212,7 +214,7 @@ def test_apply_cancels_ready_and_chosen_rows_and_is_idempotent(mock_db_session):
     result = _service(session).apply(
         preview,
         tenant_id=1,
-        choices={ids["PICK-1"]: ("non_payment", "  ")},  # blank comment keeps the Bitrix text
+        choices={"2": ("non_payment", "  ")},  # keyed by deal; blank comment keeps Bitrix text
         actor_user_id=None,
         correlation_id="c-1",
     )
@@ -335,9 +337,8 @@ def test_admin_page_previews_requires_confirmation_and_applies(admin_app):
     assert "Needs a reason" in preview.text
     stored = client.app.state.bitrix_cancellation_preview_store.get(admin.id)
     pick_id = next(r.policy_id for r in stored.preview.rows if r.policy_number == "PICK-1")
-    ready_id = next(r.policy_id for r in stored.preview.rows if r.policy_number == "READY-1")
     rows = {
-        "row_policy_id": [str(ready_id), str(pick_id)],
+        "row_deal_id": ["1", "2"],
         "row_reason": ["", "left_business"],
         "row_comment": ["Insured asked", "Closed the business."],
     }
@@ -361,6 +362,22 @@ def test_admin_page_previews_requires_confirmation_and_applies(admin_app):
     )
     assert stale.status_code == 409
 
+    store = client.app.state.bitrix_cancellation_preview_store
+    partial = store.put(admin.id, replace(stored.preview, complete=False))
+    refused = _post(
+        client,
+        admin,
+        "/admin/bitrix-cancellations/apply",
+        {"preview_token": partial.preview_token, "confirm": "1", **rows},
+    )
+    assert refused.status_code == 409
+    assert "incomplete Bitrix read" in refused.text
+    assert (
+        'name="confirm" value="1" aria-describedby="bx-cancellations-scope" disabled'
+        in refused.text
+    )
+    stored = store.put(admin.id, stored.preview)
+
     applied = _post(
         client,
         admin,
@@ -376,3 +393,38 @@ def test_admin_page_previews_requires_confirmation_and_applies(admin_app):
             "Closed the business.",
             "bitrix",
         )
+
+
+def test_two_canceled_deals_for_one_policy_go_to_review(mock_db_session):
+    _policy(mock_db_session, "TWICE-1")
+    mock_db_session.commit()
+    deals = [_deal(21, "TWICE-1", reason="3760"), _deal(22, "TWICE-1", text="Found cheaper")]
+    preview = _service(mock_db_session).fetch_preview(
+        FakeBitrixCancellations(deals).client(), tenant_id=1
+    )
+    assert [(r.deal_id, r.status, r.review_reason) for r in preview.rows] == [
+        ("21", REVIEW, "several_canceled_deals"),
+        ("22", REVIEW, "several_canceled_deals"),
+    ]
+    result = _service(mock_db_session).apply(
+        preview,
+        tenant_id=1,
+        choices={"22": ("found_better_carrier", "Found cheaper")},
+        actor_user_id=None,
+        correlation_id=None,
+    )
+    assert result.canceled == 0
+    assert mock_db_session.query(PolicyCancellationEvent).count() == 0
+
+
+def test_an_incomplete_preview_is_never_applied(mock_db_session):
+    _seed(mock_db_session)
+    preview = _service(mock_db_session).fetch_preview(
+        FakeBitrixCancellations(_deals()).client(), tenant_id=1
+    )
+    partial = replace(preview, complete=False)
+    with pytest.raises(IncompletePreviewError):
+        _service(mock_db_session).apply(
+            partial, tenant_id=1, choices={}, actor_user_id=None, correlation_id=None
+        )
+    assert mock_db_session.query(PolicyCancellationEvent).count() == 0

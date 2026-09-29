@@ -1,7 +1,7 @@
 <section id="policy-cancellation" class="record-section policy-cancellation" aria-labelledby="policy-cancellation-title">
   <div class="section-heading"><div class="section-heading-title"><h2 id="policy-cancellation-title">Cancellation</h2></div></div>
 
-  {% if cancellation.message %}<p class="form-notice notice-danger" role="alert">{{ cancellation.message }}</p>{% endif %}
+  {% if cancellation.message %}<p class="form-notice notice-error" role="alert">{{ cancellation.message }}</p>{% endif %}
 
   {% if cancellation.current %}
   <dl class="policy-bitrix-list">

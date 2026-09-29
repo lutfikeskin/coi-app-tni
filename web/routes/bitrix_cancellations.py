@@ -129,23 +129,32 @@ def bitrix_cancellations_apply(
     request: Request,
     preview_token: str = Form(""),
     confirm: str = Form(""),
-    row_policy_id: list[str] = Form(default_factory=list),
+    row_deal_id: list[str] = Form(default_factory=list),
     row_reason: list[str] = Form(default_factory=list),
     row_comment: list[str] = Form(default_factory=list),
     context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
 ):
     runtime = request.app.state.runtime
     tenant_id = _tenant_id(context)
-    choices: dict[int, tuple[str, str]] = {}
-    for raw_id, reason, comment in zip(row_policy_id, row_reason, row_comment, strict=False):
+    # Keyed by Bitrix deal: each row is one deal, even if two share a policy.
+    choices: dict[str, tuple[str, str]] = {}
+    for raw_id, reason, comment in zip(row_deal_id, row_reason, row_comment, strict=False):
         if raw_id.strip().isdigit():
-            choices[int(raw_id)] = (reason.strip(), comment)
+            choices[raw_id.strip()] = (reason.strip(), comment)
 
     store = _store(request)
     stored = store.get(request.state.web_session.id)
     if stored is None or stored.preview_token != (preview_token or "").strip():
         page = _page(
             request, notice="This preview is stale or expired. Preview again.", notice_tone="error"
+        )
+        return _render(request, context, page, status_code=409)
+    if not stored.preview.complete:
+        page = _page(
+            request,
+            choices=choices,
+            notice="This preview came from an incomplete Bitrix read. Preview again.",
+            notice_tone="error",
         )
         return _render(request, context, page, status_code=409)
     if str(confirm).strip().lower() not in {"1", "true", "yes", "on"}:

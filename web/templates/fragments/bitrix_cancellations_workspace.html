@@ -38,6 +38,7 @@
     {% if not page.applied_summary %}<p class="bx-empty-hint">Preview from Bitrix to see which policies were canceled there.</p>{% endif %}
     {% else %}
     <h2 class="bx-results-heading">What would change</h2>
+    {% if not page.complete %}<p class="form-notice notice-error" role="alert">Bitrix could not be read in full, so this preview cannot be applied. Preview again.</p>{% endif %}
     <p class="bx-import-scope">{{ page.canceled_deals }} canceled deals in Bitrix; {{ page.unmatched_deals }} match no policy here and are ignored.</p>
     <dl class="bx-metrics">
       {% for label, value in page.counts %}<div><dt>{{ label }}</dt><dd class="bx-metric-val">{{ value }}</dd></div>{% endfor %}
@@ -70,7 +71,7 @@
                 <td data-label="Canceled on">{{ row.cancel_date or "—" }}</td>
                 {% if group.status in ("ready", "needs_reason") %}
                 <td data-label="Reason">
-                  <input type="hidden" name="row_policy_id" value="{{ row.policy_id }}">
+                  <input type="hidden" name="row_deal_id" value="{{ row.deal_id }}">
                   {% if group.status == "ready" %}
                   {{ row.reason_label }}
                   <input type="hidden" name="row_reason" value="">

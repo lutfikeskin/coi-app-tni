@@ -91,6 +91,7 @@ class PendingCancellation:
     letter_issued_at: datetime
     letter_count: int
     servicing_name: str | None
+    version: int = 1
 
 
 # Called after a cancellation event is written, inside the same transaction.
@@ -217,6 +218,7 @@ class PolicyCancellationService:
                     letter_issued_at=last_letter,
                     letter_count=int(count),
                     servicing_name=names.get(policy.customer_id),
+                    version=int(policy.version),
                 )
                 for policy, last_letter, count in rows
             ),
@@ -330,22 +332,56 @@ class PolicyCancellationService:
             correlation_id=correlation_id,
         )
 
+    def is_pending(self, *, policy: Policy, tenant_id: int) -> bool:
+        """A cancellation letter came after the latest event, and the policy is not canceled."""
+        if resolve_policy_status(policy) == CANCELED:
+            return False
+        last_letter = (
+            self.session.query(func.max(DocumentIssuance.issued_at))
+            .filter(
+                DocumentIssuance.tenant_id == int(tenant_id),
+                DocumentIssuance.policy_id == policy.id,
+                DocumentIssuance.document_kind == DOCUMENT_KIND_CANCELLATION,
+            )
+            .scalar()
+        )
+        if last_letter is None:
+            return False
+        last_event = (
+            self.session.query(func.max(PolicyCancellationEvent.created_at))
+            .filter(
+                PolicyCancellationEvent.tenant_id == int(tenant_id),
+                PolicyCancellationEvent.policy_id == policy.id,
+            )
+            .scalar()
+        )
+        return last_event is None or last_letter > last_event
+
     def dismiss_pending(
         self,
         *,
         policy_id: int,
         tenant_id: int,
         comment: str,
+        expected_version: int,
         idempotency_key: str,
         actor_user_id: int | None = None,
         correlation_id: str | None = None,
     ) -> PolicyCancellationEvent:
-        """Take a policy off Pending Cancellations without changing its status."""
+        """Take a policy off Pending Cancellations without changing its status.
+
+        Refused when the policy changed since the list was shown, or is no
+        longer pending (canceled, or already dismissed by someone else).
+        """
         text = _clean_comment(comment)
         replay = self._replay(tenant_id, idempotency_key, policy_id, PENDING_DISMISSED)
         if replay is not None:
             return replay
-        policy = self._policy(policy_id, tenant_id, None)
+        policy = self._policy(policy_id, tenant_id, expected_version)
+        if not self.is_pending(policy=policy, tenant_id=tenant_id):
+            raise StaleVersionError(
+                "This policy is no longer pending cancellation. Reload and try again."
+            )
         event = PolicyCancellationEvent(
             tenant_id=int(tenant_id),
             policy_id=policy.id,
