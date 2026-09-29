@@ -27,7 +27,7 @@
               hx-target="#recent-exports" hx-swap="outerHTML"
           hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <button type="submit" class="ledger-button-link">Cancel</button>
+          <button type="submit" class="ledger-button-link is-danger">Cancel</button>
         </form>
         {% endif %}
       </span>
