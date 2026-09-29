@@ -55,6 +55,7 @@
       "fragments/policy_coverages_read.html" %}{% endif %}
     </main>
     <aside class="policy-side">
+      {% if cancellation %}{% include "fragments/policy_cancellation_card.html" %}{% endif %}
       {% with contact=detail.servicing_contact, assignment_href=detail.assignment_href %}{% include "fragments/policy_servicing_contact_card.html" %}{% endwith %}
       {% if detail.bitrix %}{% with bitrix=detail.bitrix %}{% include "fragments/policy_bitrix_card.html" %}{% endwith %}{% endif %}
       {% if vehicle_edit_mode %}{% include "fragments/policy_vehicles_editor.html" %}{% else %}{% include

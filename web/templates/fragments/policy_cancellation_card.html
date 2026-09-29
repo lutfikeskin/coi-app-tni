@@ -1,0 +1,70 @@
+<section id="policy-cancellation" class="record-section policy-cancellation" aria-labelledby="policy-cancellation-title">
+  <div class="section-heading"><div class="section-heading-title"><h2 id="policy-cancellation-title">Cancellation</h2></div></div>
+
+  {% if cancellation.message %}<p class="form-notice notice-danger" role="alert">{{ cancellation.message }}</p>{% endif %}
+
+  {% if cancellation.current %}
+  <dl class="policy-bitrix-list">
+    <div><dt>Status</dt><dd><strong>Canceled</strong> · {{ cancellation.current.side_label }}</dd></div>
+    <div><dt>Reason</dt><dd>{{ cancellation.current.reason_label }}</dd></div>
+    <div><dt>Effective</dt><dd>{{ cancellation.current.effective_label }}</dd></div>
+    <div><dt>Comment</dt><dd>{{ cancellation.current.comment }}</dd></div>
+    <div><dt>Source</dt><dd>{{ cancellation.current.source_label }}</dd></div>
+  </dl>
+  {% elif cancellation.is_canceled %}
+  <p><strong>Canceled.</strong> The canceled status came from the policy document; no cancellation details were recorded.</p>
+  {% else %}
+  <p>Not canceled.</p>
+  {% endif %}
+
+  {% if cancellation.can_write %}
+  <details class="policy-cancellation-action"{% if cancellation.open_form %} open{% endif %}>
+    <summary class="secondary-button">{% if cancellation.is_canceled %}Reinstate policy{% else %}Cancel policy{% endif %}</summary>
+    <form hx-boost="false" method="post" class="policy-cancellation-form"
+      action="{% if cancellation.is_canceled %}{{ cancellation.reinstate_action }}{% else %}{{ cancellation.cancel_action }}{% endif %}"
+      hx-post="{% if cancellation.is_canceled %}{{ cancellation.reinstate_action }}{% else %}{{ cancellation.cancel_action }}{% endif %}"
+      hx-target="#policy-cancellation" hx-swap="outerHTML"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+      hx-disable="find button[type='submit']">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="version" value="{{ cancellation.version }}">
+      <input type="hidden" name="idempotency_key" value="{{ cancellation.idempotency_key }}">
+      {% if not cancellation.is_canceled %}
+      <label for="cancellation-reason">Reason
+        <select id="cancellation-reason" name="reason_code" required {% if cancellation.errors.reason_code %}aria-invalid="true" aria-describedby="cancellation-reason-error"{% endif %}>
+          <option value="">Choose who canceled and why</option>
+          {% for group in cancellation.reason_groups %}
+          <optgroup label="{{ group.label }}">
+            {% for option in group.options %}
+            <option value="{{ option.code }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+        </select>
+      </label>
+      {% if cancellation.errors.reason_code %}<p id="cancellation-reason-error" class="field-error">{{ cancellation.errors.reason_code }}</p>{% endif %}
+      {% endif %}
+      <label for="cancellation-date">{% if cancellation.is_canceled %}Reinstatement{% else %}Cancellation{% endif %} effective date
+        <input id="cancellation-date" type="date" name="effective_date" value="{{ cancellation.effective_date }}" required {% if cancellation.errors.effective_date %}aria-invalid="true" aria-describedby="cancellation-date-error"{% endif %}>
+      </label>
+      {% if cancellation.errors.effective_date %}<p id="cancellation-date-error" class="field-error">{{ cancellation.errors.effective_date }}</p>{% endif %}
+      <label for="cancellation-comment">Comment (required)
+        <textarea id="cancellation-comment" name="comment" rows="3" maxlength="2000" required {% if cancellation.errors.comment %}aria-invalid="true" aria-describedby="cancellation-comment-error"{% endif %}>{{ cancellation.comment }}</textarea>
+      </label>
+      {% if cancellation.errors.comment %}<p id="cancellation-comment-error" class="field-error">{{ cancellation.errors.comment }}</p>{% endif %}
+      <button type="submit" class="primary-button">{% if cancellation.is_canceled %}Reinstate{% else %}Cancel policy{% endif %}</button>
+    </form>
+  </details>
+  {% endif %}
+
+  {% if cancellation.history %}
+  <details class="policy-cancellation-history">
+    <summary>History ({{ cancellation.history|length }})</summary>
+    <ol class="policy-contact-more">
+      {% for event in cancellation.history %}
+      <li><strong>{{ event.kind_label }}</strong>{% if event.effective_label %}, effective {{ event.effective_label }}{% endif %}{% if event.reason_label %} · {{ event.reason_label }}{% endif %} · {{ event.source_label }}<br><small>{{ event.recorded_label }}</small> — {{ event.comment }}</li>
+      {% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+</section>

@@ -25,6 +25,7 @@ from core.database import (
     CoiHolder,
     Coverage,
     Customer,
+    DocumentIssuance,
     ExtractionRun,
     Party,
     Policy,
@@ -52,6 +53,7 @@ class E2ESeed:
     assignment_select_policy_id: int
     assignment_create_policy_id: int
     assignment_create_original_account_id: int
+    cancellation_policy_id: int
     operator_session_token: str
     operator_csrf_token: str
     admin_session_token: str
@@ -258,6 +260,33 @@ def seed_e2e_database(
             uow.session.flush()
             assignment_policy_ids.append(int(assignment_policy.id))
             assignment_account_ids.append(int(account.id))
+        # A policy with a cancellation request letter, owned by the cancellation test.
+        cancellation_policy = Policy(
+            policy_number="E2E-CANCEL-1",
+            insured_name="Cancel Candidate LLC",
+            carrier_name="Example Mutual",
+            policy_type="commercial_auto",
+            status="active",
+            # Assigned, so it stays out of the Needs assignment queue other tests empty.
+            customer_id=customer_id,
+            effective_date=today - timedelta(days=10),
+            expiration_date=today + timedelta(days=355),
+            updated_at=datetime(2026, 7, 16, 12, 0),
+        )
+        uow.session.add(cancellation_policy)
+        uow.session.flush()
+        uow.session.add(
+            DocumentIssuance(
+                tenant_id=1,
+                issued_at=datetime(2026, 9, 1, 12, 0),
+                policy_id=cancellation_policy.id,
+                holder_name="Example Mutual",
+                holder_name_key="example mutual",
+                document_kind="cancellation_request",
+                delivery_channel="download",
+            )
+        )
+        cancellation_policy_id = int(cancellation_policy.id)
         uow.commit()
 
     operator = _create_session(engine, email=OPERATOR_EMAIL, role="user", name="E2E Operator")
@@ -350,6 +379,7 @@ def seed_e2e_database(
         assignment_select_policy_id=assignment_policy_ids[0],
         assignment_create_policy_id=assignment_policy_ids[1],
         assignment_create_original_account_id=assignment_account_ids[1],
+        cancellation_policy_id=cancellation_policy_id,
         operator_session_token=operator.raw_token,
         operator_csrf_token=operator.csrf_token,
         admin_session_token=admin.raw_token,
