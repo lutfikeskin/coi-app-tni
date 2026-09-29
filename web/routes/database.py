@@ -605,38 +605,45 @@ def needs_customer_assignment_group_resolve(
             )
 
         identity_svc = request.app.state.runtime.identity(uow.session, actor=context.actor)
-        if creating_person:
-            first_policy = uow.session.get(PolicyModel, target.policies[0].id)
-            if first_policy is None:
-                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
-            new_customer = identity_svc._create_person_customer(
-                first_name=first_name,
-                last_name=last_name,
-                tenant_id=int(tenant_id),
-                policy=first_policy,
-            )
-            uow.session.flush()
-            selected_customer_id = int(new_customer.id)
-
-        if create_separate and selected_account_id is None:
-            first_policy = uow.session.get(PolicyModel, target.policies[0].id)
-            if first_policy is None:
-                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
-            new_account = identity_svc._create_separate_commercial_account(
-                tenant_id=int(tenant_id),
-                policy=first_policy,
-            )
-            uow.session.flush()
-            selected_account_id = int(new_account.id)
-
-        policy_ids = [p.id for p in target.policies]
-        identity_svc.bulk_resolve_customer_assignment(
-            policy_ids=policy_ids,
-            customer_id=selected_customer_id,
-            account_id=selected_account_id,
-            tenant_id=int(tenant_id),
-            correlation_id=context.correlation_id,
-        )
+        # All or nothing: a policy that cannot take the assignment raises, and the
+        # enclosing savepoint undoes the whole group, including policies already
+        # done. The savepoint also keeps SQLite from committing the first policy's
+        # own savepoint when it is released outside an explicit transaction.
+        with uow.session.begin_nested():
+            for index, summary in enumerate(target.policies):
+                lead = index == 0
+                policy = uow.session.get(PolicyModel, summary.id)
+                if policy is None or policy.customer_id is not None:
+                    raise StaleVersionError(
+                        "This group changed after you opened it. Reload and try again."
+                    )
+                try:
+                    # The first policy runs any create action once, through the audited
+                    # assignment path; the rest of the group reuses the resulting ids.
+                    decision = identity_svc.resolve_customer_assignment(
+                        policy_id=int(policy.id),
+                        customer_id=selected_customer_id,
+                        account_id=selected_account_id,
+                        expected_version=int(policy.version),
+                        idempotency_key=f"bulk-{context.correlation_id or 'none'}-{policy.id}",
+                        tenant_id=int(tenant_id),
+                        correlation_id=context.correlation_id,
+                        create_first_name=first_name if lead else "",
+                        create_last_name=last_name if lead else "",
+                        create_separate_account=create_separate and lead,
+                    )
+                except ValueError as exc:
+                    message = (
+                        f"Policy {summary.policy_number or policy.id}: {exc} Nothing was assigned."
+                    )
+                    raise ApplicationValidationError(
+                        message,
+                        field_errors=(FieldError("form", message),),
+                    ) from exc
+                if lead:
+                    selected_customer_id = decision.customer_id
+                    if create_separate:
+                        selected_account_id = decision.account_id
         uow.commit()
 
     return RedirectResponse(
