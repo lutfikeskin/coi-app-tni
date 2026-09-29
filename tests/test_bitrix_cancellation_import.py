@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from datetime import date, datetime
 from typing import ClassVar
@@ -335,6 +336,10 @@ def test_admin_page_previews_requires_confirmation_and_applies(admin_app):
     assert preview.status_code == 200
     assert "Read 9 canceled deals; 7 match a policy here." in preview.text
     assert "Needs a reason" in preview.text
+    # The apply button says what it does, in red.
+    assert re.search(
+        r'class="bx-btn-primary is-danger"[^>]*>Cancel \d+ polic(y|ies)</button>', preview.text
+    )
     stored = client.app.state.bitrix_cancellation_preview_store.get(admin.id)
     pick_id = next(r.policy_id for r in stored.preview.rows if r.policy_number == "PICK-1")
     rows = {

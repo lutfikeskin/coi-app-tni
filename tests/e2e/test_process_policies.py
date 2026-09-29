@@ -685,7 +685,8 @@ def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url
         <div class="ledger-group-head"><button class="ledger-button-link is-danger" id="d-export">Cancel</button></div>
         <div class="process-upload"><button class="quiet-button is-danger" id="d-upload">Cancel upload</button></div>
         <div class="ledger-line"><a class="ledger-action is-danger" id="d-ledger" href="#">Cancel policy</a></div>
-        <div class="ledger-preview-actions"><a class="primary-button is-danger" id="d-preview" href="#">Cancel policy</a></div>`;
+        <div class="ledger-preview-actions"><a class="primary-button is-danger" id="d-preview" href="#">Cancel policy</a></div>
+        <div class="bx-import-bar"><button class="bx-btn-primary is-danger" id="d-bitrix">Cancel 3 policies</button></div>`;
       document.getElementById('main-content').append(host);
       const color = (id, prop) => getComputedStyle(document.getElementById(id))[prop];
       return {
@@ -695,6 +696,7 @@ def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url
         upload: color('d-upload', 'color'),
         ledger: color('d-ledger', 'color'),
         preview: color('d-preview', 'backgroundColor'),
+        bitrix: color('d-bitrix', 'backgroundColor'),
       };
     }""")
     red = colors.pop("red")

@@ -104,7 +104,7 @@
           <input type="checkbox" name="confirm" value="1" aria-describedby="bx-cancellations-scope" {% if page.actionable == 0 %}disabled{% endif %}>
           Cancel the ready policies and the ones given a reason
         </label>
-        <button type="submit" class="bx-btn-primary" {% if page.actionable == 0 %}disabled aria-disabled="true"{% endif %}>Apply</button>
+        <button type="submit" class="bx-btn-primary is-danger" {% if page.actionable == 0 %}disabled aria-disabled="true"{% endif %}>Cancel {{ page.actionable }} {{ "policy" if page.actionable == 1 else "policies" }}</button>
         <p id="bx-cancellations-scope" class="bx-import-scope">Each policy is canceled with source Bitrix, the Bitrix cancellation date, and the comment shown. Admins and the sales manager are notified. Review and already-canceled rows are left alone.</p>
       </div>
     </form>
