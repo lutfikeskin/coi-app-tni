@@ -73,6 +73,15 @@ class AppEvent(Base):
 
 class AppUser(Base):
     __tablename__ = "app_users"
+    __table_args__ = (
+        Index(
+            "uq_app_users_bitrix_user_id",
+            "bitrix_user_id",
+            unique=True,
+            postgresql_where=text("bitrix_user_id IS NOT NULL"),
+            sqlite_where=text("bitrix_user_id IS NOT NULL"),
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     email = Column(String, nullable=False, unique=True, index=True)
@@ -88,6 +97,8 @@ class AppUser(Base):
     last_seen_at = Column(DateTime, nullable=True)
     google_subject = Column(String, nullable=True, unique=True, index=True)
     google_issuer = Column(String, nullable=True)
+    # Bitrix24 user this staff member is, matched by email during the Bitrix sync.
+    bitrix_user_id = Column(String(32), nullable=True)
 
     gmail_oauth_credential = relationship(
         "GmailOAuthCredential",
@@ -1141,6 +1152,7 @@ class Policy(Base):
     bitrix_contact_email = Column(String, nullable=True)
     bitrix_sales_manager_name = Column(String, nullable=True)
     bitrix_responsible_agent_name = Column(String, nullable=True)
+    bitrix_sales_manager_id = Column(String(32), nullable=True, index=True)
     state = Column(String)
     financial_responsibility_name = Column(String)
     has_full_collision = Column(Boolean)
@@ -1419,6 +1431,106 @@ class DocumentIssuance(Base):
     additional_interest = relationship("AdditionalInterest")
 
 
+class PolicyCancellationEvent(Base):
+    """Append-only cancellation lifecycle of a policy: canceled, reinstated, pending dismissed.
+
+    The latest canceled or reinstated event is the current state; it is mirrored
+    onto ``policies.policy_status`` and a transaction on the policy term.
+    """
+
+    __tablename__ = "policy_cancellation_events"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_policy_cancellation_events_tenant_positive"),
+        CheckConstraint(
+            "event_type IN ('canceled', 'reinstated', 'pending_dismissed')",
+            name="ck_policy_cancellation_events_type",
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'bitrix')", name="ck_policy_cancellation_events_source"
+        ),
+        CheckConstraint(
+            "canceled_by IS NULL OR canceled_by IN ('insured', 'carrier')",
+            name="ck_policy_cancellation_events_side",
+        ),
+        CheckConstraint(
+            "length(trim(comment)) > 0", name="ck_policy_cancellation_events_comment_nonempty"
+        ),
+        CheckConstraint(
+            "event_type <> 'canceled' OR (canceled_by IS NOT NULL AND reason_code IS NOT NULL "
+            "AND effective_date IS NOT NULL)",
+            name="ck_policy_cancellation_events_canceled_fields",
+        ),
+        CheckConstraint(
+            "event_type <> 'reinstated' OR effective_date IS NOT NULL",
+            name="ck_policy_cancellation_events_reinstated_fields",
+        ),
+        CheckConstraint(
+            "length(idempotency_key) > 0", name="ck_policy_cancellation_events_key_nonempty"
+        ),
+        Index("uq_policy_cancellation_events_key", "tenant_id", "idempotency_key", unique=True),
+        Index("ix_policy_cancellation_events_policy", "tenant_id", "policy_id", "created_at"),
+        Index("ix_policy_cancellation_events_actor_user", "actor_user_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    policy_id = Column(
+        Integer,
+        ForeignKey("policies.id", ondelete="RESTRICT", name="fk_policy_cancellation_events_policy"),
+        nullable=False,
+    )
+    event_type = Column(String(24), nullable=False)
+    canceled_by = Column(String(16), nullable=True)
+    reason_code = Column(String(48), nullable=True)
+    effective_date = Column(Date, nullable=True)
+    comment = Column(Text, nullable=False)
+    source = Column(String(16), nullable=False)
+    bitrix_deal_id = Column(String(32), nullable=True)
+    bitrix_reason_text = Column(Text, nullable=True)
+    actor_user_id = Column(
+        Integer,
+        ForeignKey(
+            "app_users.id", ondelete="SET NULL", name="fk_policy_cancellation_events_actor_user"
+        ),
+        nullable=True,
+    )
+    idempotency_key = Column(String(160), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class Notification(Base):
+    """One in-app notification for one recipient; ``read_at`` null means unread."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_notifications_tenant_positive"),
+        CheckConstraint("length(kind) > 0", name="ck_notifications_kind_nonempty"),
+        CheckConstraint("length(title) > 0", name="ck_notifications_title_nonempty"),
+        CheckConstraint(
+            "link_path IS NULL OR link_path LIKE '/%'", name="ck_notifications_link_path_local"
+        ),
+        Index("uq_notifications_recipient_dedupe", "recipient_user_id", "dedupe_key", unique=True),
+        Index("ix_notifications_recipient_inbox", "recipient_user_id", "read_at", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    recipient_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE", name="fk_notifications_recipient_user"),
+        nullable=False,
+    )
+    kind = Column(String(48), nullable=False)
+    object_type = Column(String(32), nullable=True)
+    object_id = Column(String(64), nullable=True)
+    title = Column(String(200), nullable=False)
+    body = Column(String(500), nullable=True)
+    link_path = Column(String(300), nullable=True)
+    dedupe_key = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    read_at = Column(DateTime, nullable=True)
+
+
 class LetterPreview(Base):
     """A generated cancellation or No Loss PDF awaiting download.
 
@@ -1677,6 +1789,25 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
     ):
         if column not in policy_cols_refresh:
             connection.execute(text(f"ALTER TABLE policies ADD COLUMN {column} VARCHAR"))
+    if "bitrix_sales_manager_id" not in policy_cols_refresh:
+        connection.execute(
+            text("ALTER TABLE policies ADD COLUMN bitrix_sales_manager_id VARCHAR(32)")
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policies_bitrix_sales_manager_id "
+                "ON policies (bitrix_sales_manager_id)"
+            )
+        )
+    user_cols = {c["name"] for c in insp.get_columns("app_users")}
+    if "bitrix_user_id" not in user_cols:
+        connection.execute(text("ALTER TABLE app_users ADD COLUMN bitrix_user_id VARCHAR(32)"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_app_users_bitrix_user_id "
+                "ON app_users (bitrix_user_id) WHERE bitrix_user_id IS NOT NULL"
+            )
+        )
 
     if "integration_sync_runs" not in table_names:
         Base.metadata.tables["integration_sync_runs"].create(connection)
