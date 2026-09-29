@@ -2,7 +2,7 @@
 
 Insurance policy data platform for TNI: document extraction, review, canonical policy records, and COI workflows.
 
-The product on this repository is FastAPI / Jinja / HTMX. Production runs on Railway today; the company plans to self-host it on its own private servers later. The Streamlit app is retired and no longer used.
+The product on this repository is FastAPI / Jinja / HTMX. Production runs on Railway today; it's planned to self-host it on a private company server later. The Streamlit app is retired and no longer used.
 
 ## Branches
 
