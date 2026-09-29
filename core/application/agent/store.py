@@ -20,6 +20,7 @@ from sqlalchemy import delete, func, null, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.agent_models import (
     AgentAction,
     AgentBudget,
@@ -329,7 +330,7 @@ class AgentStore:
                     self.db.add(
                         AgentBudget(
                             tenant_id=self.tenant_id,
-                            day=datetime.utcnow().date(),
+                            day=business_time.today(),
                             charged_tokens=0,
                             version=1,
                         )
@@ -448,8 +449,8 @@ class AgentStore:
             raise ConflictError(
                 "Too many confirmations. Wait a minute.", error_code="agent.rate_limit"
             )
-        if budget.day != now.date():
-            budget.day = now.date()
+        if budget.day != business_time.eastern_date(now):
+            budget.day = business_time.eastern_date(now)
             budget.charged_tokens = sum(run.reserved_tokens for run in running.all())
         reservation = self.settings.reservation_tokens if command.kind == "message" else 0
         if reservation and budget.charged_tokens + reservation > self.settings.daily_tokens:
@@ -689,7 +690,7 @@ class AgentStore:
             if usage.requests:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
             charged = self._charge(status, usage, run.reserved_tokens)
-            if budget.day == run.created_at.date():
+            if budget.day == business_time.eastern_date(run.created_at):
                 budget.charged_tokens = max(
                     0, budget.charged_tokens - (run.charged_tokens - charged)
                 )
@@ -914,7 +915,7 @@ def interrupt_expired_runs(
             )
             charged = interrupted_charge(run, settings)
             # Only the day the reservation was booked still holds it.
-            if budget is not None and budget.day == run.created_at.date():
+            if budget is not None and budget.day == business_time.eastern_date(run.created_at):
                 budget.charged_tokens = max(
                     0, budget.charged_tokens - (run.charged_tokens - charged)
                 )

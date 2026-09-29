@@ -441,16 +441,16 @@ def test_beat_schedule_has_the_bitrix_syncs(monkeypatch):
     assert schedule["bitrix-sync-changed"]["task"] == "bitrix.sync_changed"
     assert schedule["bitrix-sync-changed"]["schedule"] == 3600.0
     assert schedule["bitrix-sync-full"]["task"] == "bitrix.sync_full"
-    assert schedule["bitrix-sync-full"]["schedule"] == crontab(minute=15, hour=8)
+    assert schedule["bitrix-sync-full"]["schedule"] == crontab(minute=15, hour=3)
 
     monkeypatch.setenv("BITRIX_CHANGED_SYNC_MINUTES", "15")
-    monkeypatch.setenv("BITRIX_FULL_SYNC_HOUR_UTC", "0")
+    monkeypatch.setenv("BITRIX_FULL_SYNC_HOUR", "0")
     schedule = _beat_schedule()
     assert schedule["bitrix-sync-changed"]["schedule"] == 900.0
     assert schedule["bitrix-sync-full"]["schedule"] == crontab(minute=15, hour=0)
 
-    monkeypatch.setenv("BITRIX_FULL_SYNC_HOUR_UTC", "24")
-    assert _beat_schedule()["bitrix-sync-full"]["schedule"] == crontab(minute=15, hour=8)
+    monkeypatch.setenv("BITRIX_FULL_SYNC_HOUR", "24")
+    assert _beat_schedule()["bitrix-sync-full"]["schedule"] == crontab(minute=15, hour=3)
 
 
 def test_sync_tasks_do_nothing_without_bitrix(monkeypatch, tmp_path):

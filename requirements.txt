@@ -22,3 +22,5 @@ alembic
 pymupdf
 filelock
 pydantic-ai-slim[google]==2.31.0
+# Time zone data for US Eastern business time; slim images have no system copy.
+tzdata

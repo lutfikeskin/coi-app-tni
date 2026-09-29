@@ -72,7 +72,7 @@
     {% if insights.negative_feedback %}
     <h3>Recent 👎 feedback</h3>
     <ul class="assistant-feedback-list">
-      {% for item in insights.negative_feedback %}<li><span>{{ item.at.strftime('%b %d %H:%M') }} · {{ item.email }}</span> {{ item.comment or 'No comment' }}</li>{% endfor %}
+      {% for item in insights.negative_feedback %}<li><span>{{ item.at.strftime('%b %d %I:%M %p') }} ET · {{ item.email }}</span> {{ item.comment or 'No comment' }}</li>{% endfor %}
     </ul>
     {% endif %}
   </section>

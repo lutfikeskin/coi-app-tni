@@ -62,6 +62,16 @@ def test_invalid_config_names_setting_without_leaking_values(production_env, nam
     assert caught.value.__cause__ is None
 
 
+def test_scheduler_refuses_the_retired_utc_bitrix_hour(production_env):
+    production_env["BITRIX_FULL_SYNC_HOUR_UTC"] = "8"
+    # Only the scheduler reads the schedule.
+    validate_production_environment(production_env, role="web")
+
+    production_env["SERVICE_ROLE"] = "scheduler"
+    with pytest.raises(ValueError, match="BITRIX_FULL_SYNC_HOUR "):
+        validate_production_environment(production_env, role="scheduler")
+
+
 def test_role_mismatch_is_rejected(production_env):
     with pytest.raises(ValueError, match="entry point"):
         validate_production_environment(production_env, role="worker")

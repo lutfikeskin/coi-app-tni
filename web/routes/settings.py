@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm.exc import NoResultFound
 
+from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.extraction_contract import EXTRACTION_MODEL, ROUTING_MODEL
@@ -34,7 +35,9 @@ def _load_settings(request: Request, context: RequestContext) -> dict:
                     "domain": user.domain,
                     "role": user.role,
                     "status": user.status,
-                    "last_seen_at": user.last_seen_at,
+                    "last_seen_at": business_time.to_eastern(user.last_seen_at)
+                    if user.last_seen_at
+                    else None,
                 }
                 for user in overview.recent
             ],

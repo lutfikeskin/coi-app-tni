@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from urllib.parse import urlencode
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -422,7 +423,8 @@ def _date_label(value: date | None) -> str:
 
 
 def _datetime_label(value: datetime) -> str:
-    return value.strftime("%b %d, %Y")
+    """The Eastern calendar date of a stored timestamp."""
+    return business_time.eastern_date(value).strftime(business_time.DATE_FORMAT)
 
 
 def _status_label(value: str) -> str:
@@ -773,7 +775,7 @@ def present_policy_ledger(
     today: date | None = None,
     bitrix_portal_url: str = "",
 ) -> PolicyLedgerView:
-    today = today or date.today()
+    today = today or business_time.today()
     rows = []
     for item in result.items:
         relative, tone, bucket = _ledger_timing(item, today)
@@ -1359,7 +1361,7 @@ def present_policy_history(
             PolicyHistoryEntryView(
                 id=item.id,
                 entry_key=entry_key,
-                timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
+                timestamp=business_time.format_datetime(item.timestamp),
                 source=(
                     "Bitrix"
                     if compact
@@ -1860,7 +1862,7 @@ def present_recent_exports(
                 report_format=job.report_format.upper() or "—",
                 status_label="Expired" if expired else status.replace("_", " ").title(),
                 tone="neutral" if expired else _JOB_STATUS_TONES.get(status, "neutral"),
-                when=snapshot.created_at.strftime("%b %d, %H:%M"),
+                when=business_time.format_datetime(snapshot.created_at, "%b %d, %I:%M %p"),
                 active=active,
                 progress_label=progress_label,
                 download_href=(
@@ -1986,7 +1988,7 @@ def present_customer_ledger(
     *,
     today: date | None = None,
 ) -> CustomerLedgerView:
-    today = today or date.today()
+    today = today or business_time.today()
     list_state = _customer_list_state(
         query=query.query, filter_value=query.filter, sort=query.sort, page=query.page
     )

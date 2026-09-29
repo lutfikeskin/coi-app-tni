@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.notifications import (
     DEFAULT_TENANT_ID,
     NotificationService,
@@ -102,8 +103,8 @@ class SyncRunSummary:
         """Pre-formatted strings for the sync status display."""
         return {
             "status": self.status,
-            "started_at": str(self.started_at or "—"),
-            "finished_at": str(self.finished_at or "—"),
+            "started_at": business_time.format_datetime(self.started_at, empty="—"),
+            "finished_at": business_time.format_datetime(self.finished_at, empty="—"),
             "fetched": f"{self.fetched:,}",
             "updated": f"{self.updated:,}",
             "skipped_protected": f"{self.skipped_protected:,}",

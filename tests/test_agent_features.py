@@ -6,6 +6,7 @@ import json
 import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+from core import business_time
 from core.agent_models import AgentSkill
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.registry import build_default_registry
@@ -251,7 +252,6 @@ def test_letter_is_refused_when_the_policy_changed(world):
 
 
 def test_page_hints_flag_what_needs_attention(world):
-    from datetime import date
 
     from core.application.agent.hints import page_hints
     from core.database import Policy
@@ -262,7 +262,7 @@ def test_page_hints_flag_what_needs_attention(world):
         texts = [hint["text"] for hint in hints]
         assert (
             texts[0]
-            == f"Expires in {(uow.session.get(Policy, ids['auto']).expiration_date - date.today()).days} days"
+            == f"Expires in {(uow.session.get(Policy, ids['auto']).expiration_date - business_time.today()).days} days"
         )
         assert "Insured address incomplete" in texts
         assert all(hint["question"].endswith("?") for hint in hints)

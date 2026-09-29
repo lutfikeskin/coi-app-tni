@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
+from core import business_time
 from core.application.authorization import UserRole
 from core.application.context import RequestContext
 from core.audit import AuditActor
@@ -50,7 +51,7 @@ def seed_policies(engine) -> dict[str, int]:
     """Two customers and three policies with coverages, vehicles and drivers."""
 
     session = get_session(engine)
-    today = date.today()
+    today = business_time.today()
     try:
         delta = Customer(full_name="Delta Freight LLC")
         rebber = Customer(full_name="Rebber United Group LLC")

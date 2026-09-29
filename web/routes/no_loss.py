@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
@@ -124,7 +125,7 @@ def _build_no_loss_page(
         search_total=search_result.total_items,
         missing_policy=missing_policy,
         notice=notice,
-        default_cancellation_date=date.today().isoformat(),
+        default_cancellation_date=business_time.today().isoformat(),
     )
     preview: NoLossPreviewPanel
     if parsed_id is not None and policy_ctx is not None:

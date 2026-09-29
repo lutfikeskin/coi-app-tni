@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.policy_cancellations import (
     CANCELED,
@@ -29,7 +30,7 @@ def _date_label(value: date | None) -> str:
 
 
 def _datetime_label(value: datetime | None) -> str:
-    return value.strftime("%b %d, %Y %H:%M UTC") if value else ""
+    return business_time.format_datetime(value)
 
 
 @dataclass(frozen=True)

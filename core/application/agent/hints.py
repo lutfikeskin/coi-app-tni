@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.policy_lifecycle import resolve_policy_status
 from core.database import Customer, Policy
 
@@ -18,7 +19,7 @@ def _hint(text: str, question: str) -> dict[str, str]:
 
 
 def policy_hints(policy: Policy, today: date | None = None) -> list[dict[str, str]]:
-    today = today or date.today()
+    today = today or business_time.today()
     hints = []
     status = resolve_policy_status(policy, today=today)
     if status == "active" and policy.expiration_date:
@@ -51,7 +52,7 @@ def policy_hints(policy: Policy, today: date | None = None) -> list[dict[str, st
 def customer_hints(
     session: Session, customer: Customer, today: date | None = None
 ) -> list[dict[str, str]]:
-    today = today or date.today()
+    today = today or business_time.today()
     hints = []
     policies = session.query(Policy).filter(Policy.customer_id == customer.id).all()
     soon = [

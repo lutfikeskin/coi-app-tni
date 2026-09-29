@@ -7,6 +7,8 @@ import json
 from datetime import datetime
 from typing import Any
 
+from core import business_time
+
 BASE_INSTRUCTIONS = """\
 You are the TNI Insurance Operations Assistant inside the agency's management
 application. You help an authenticated staff member with customers, policies,
@@ -49,13 +51,13 @@ def build_instructions(
     now: datetime | None = None,
     skills: str = "",
 ) -> str:
-    now = now or datetime.now().astimezone()
+    now = now or business_time.now()
     parts = [BASE_INSTRUCTIONS]
     if feature_instructions.strip():
         parts.append("Tools\n" + feature_instructions.strip())
     if skills.strip():
         parts.append(skills.strip())
-    context = [f"Today is {now:%A, %B %d, %Y} (server time {now:%H:%M %Z})."]
+    context = [f"Today is {now:%A, %B %d, %Y} (US Eastern time {now:%H:%M %Z})."]
     if page:
         context.append(
             "The person is viewing "

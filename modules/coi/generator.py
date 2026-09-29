@@ -7,6 +7,7 @@ from functools import lru_cache
 
 import pypdf
 
+from core import business_time
 from core.display_format import format_limit_for_pdf
 from core.logger import logger
 from modules.coi.constants import (
@@ -537,7 +538,9 @@ class COIGenerator:
                 wrapped_lines.extend(line.splitlines() or [line])
             full_description = "\n".join(wrapped_lines)
 
-            fields = {"F[0].P1[0].Form_CompletionDate_A[0]": datetime.now().strftime("%m/%d/%Y")}
+            fields = {
+                "F[0].P1[0].Form_CompletionDate_A[0]": business_time.today().strftime("%m/%d/%Y")
+            }
 
             fields["F[0].P1[0].GeneralLiability_InsurerLetterCode_A[0]"] = "A" if has_gl else ""
             fields["F[0].P1[0].Vehicle_InsurerLetterCode_A[0]"] = "A" if has_auto else ""

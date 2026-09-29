@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -250,7 +251,7 @@ class PolicyQueryService:
 
     @staticmethod
     def _policy_status_expression():
-        today = date.today()
+        today = business_time.today()
         policy_status = func.lower(
             func.replace(func.replace(func.coalesce(Policy.policy_status, ""), "-", "_"), " ", "_")
         )
@@ -619,7 +620,7 @@ class PolicyQueryService:
     def _policy_segment_clause(self, segment: str):
         status_expression = self._policy_status_expression()
         if segment == "expiring":
-            today = date.today()
+            today = business_time.today()
             return and_(
                 status_expression == "active",
                 Policy.expiration_date >= today,
@@ -1421,7 +1422,7 @@ class PolicyQueryService:
             select(func.min(Policy.expiration_date))
             .where(
                 Policy.customer_id == Customer.id,
-                Policy.expiration_date >= date.today(),
+                Policy.expiration_date >= business_time.today(),
                 self._policy_status_expression() == "active",
             )
             .correlate(Customer)
@@ -1465,7 +1466,7 @@ class PolicyQueryService:
         else:
             name = func.lower(Customer.full_name)
             ordering = (name.desc() if descending else name.asc(), tie_break)
-        today = date.today()
+        today = business_time.today()
         rows = (
             q.options(
                 selectinload(Customer.policies),
@@ -1735,7 +1736,7 @@ class PolicyQueryService:
         )
 
     def _expiring_policies_query(self, days: int):
-        today = date.today()
+        today = business_time.today()
         cutoff = today + timedelta(days=days)
         return self.session.query(Policy).filter(
             Policy.expiration_date.isnot(None),
@@ -1825,7 +1826,7 @@ class PolicyQueryService:
         return dict(ordered)
 
     def get_expiration_timeline(self, months=6):
-        today = date.today()
+        today = business_time.today()
         start_month = today.replace(day=1)
 
         def month_at(offset: int) -> date:

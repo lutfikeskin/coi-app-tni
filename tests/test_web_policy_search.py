@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
+from core import business_time
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, Policy, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -28,7 +29,7 @@ def _seed_similar_numbers(engine, count: int = 15):
         uow.session.add(user)
         uow.session.flush()
         session = WebSessionService(uow.session).create(int(user.id))
-        today = date.today()
+        today = business_time.today()
         for index in range(1, count + 1):
             uow.session.add(
                 Policy(
@@ -98,7 +99,7 @@ def test_dashboard_lookup_ranks_the_exact_policy_first(monkeypatch, tmp_path):
     engine = init_db(str(db_path))
     session = _seed_similar_numbers(engine, count=15)
     with UnitOfWork(engine) as uow:
-        today = date.today()
+        today = business_time.today()
         # Longer numbers containing the exact one, all updated more recently.
         for index in range(1, 13):
             uow.session.add(

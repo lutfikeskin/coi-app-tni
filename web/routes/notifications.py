@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.errors import ResourceNotFoundError
@@ -93,7 +94,7 @@ def notification_inbox(
             NotificationRowView(
                 title=item.title,
                 body=item.body,
-                when_label=item.created_at.strftime("%b %d, %Y %H:%M UTC"),
+                when_label=business_time.format_datetime(item.created_at),
                 read=item.read,
                 open_action=f"/notifications/{item.id}/open",
             )

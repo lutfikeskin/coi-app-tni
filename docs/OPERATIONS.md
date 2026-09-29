@@ -274,8 +274,8 @@ The singleton scheduler publishes four periodic tasks:
   policy save also queues one about a minute later. With no earlier sync that
   left the index current, it runs a full sync instead.
 - `bitrix.sync_full` reads every eligible deal, as Sync now does, and rebuilds
-  the deal index. Daily at minute 15 of `BITRIX_FULL_SYNC_HOUR_UTC` (default
-  8). If another sync is running it retries every 5 minutes, up to 3 times.
+  the deal index. Daily at minute 15 of `BITRIX_FULL_SYNC_HOUR` (US Eastern,
+  default 3). If another sync is running it retries every 5 minutes, up to 3 times.
 
 Both Bitrix tasks need `BITRIX_WEBHOOK_URL` on the worker and do nothing
 without it. Only one Bitrix sync runs at a time; a run still marked running

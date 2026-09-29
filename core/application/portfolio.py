@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -70,7 +71,7 @@ class PortfolioService:
         expiration_limit: int = 10,
         timeline_months: int = 6,
     ) -> PortfolioDashboardData:
-        today = date.today()
+        today = business_time.today()
         (
             total_policies,
             total_vehicles,

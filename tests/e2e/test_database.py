@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from playwright.sync_api import expect
@@ -15,6 +15,7 @@ from support.assertions import (
 )
 from support.seed import POLICY_NUMBER
 
+from core import business_time
 from core.database import Policy, Vehicle
 from core.platform.unit_of_work import UnitOfWork
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
@@ -103,8 +104,8 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
             carrier_name="Example Mutual",
             status="Active",
             policy_status="active",
-            effective_date=date.today(),
-            expiration_date=date.today() + timedelta(days=365),
+            effective_date=business_time.today(),
+            expiration_date=business_time.today() + timedelta(days=365),
         )
         policy.vehicles.append(Vehicle(year=2024, make="Volvo", model="VNL", vin="2" * 17))
         uow.session.add(policy)

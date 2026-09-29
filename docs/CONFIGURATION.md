@@ -134,7 +134,7 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `120` | Scheduler: how often stale jobs are reclaimed. |
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
-| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day once reached. |
+| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
 | `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below the worker's task time limit. Read by web and worker. |
 | `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
 | `EXTRACTION_CACHE_TTL_HOURS` | `24` | How long a local extraction result stays reusable in `EXTRACTION_CACHE_DIR`. |
@@ -170,7 +170,7 @@ Size PostgreSQL `max_connections` for
 |---|---|---|
 | `BITRIX_WEBHOOK_URL` | empty | **Secret.** Bitrix24 inbound webhook URL. Empty disables Bitrix sync. The webhook needs the `crm` scope, plus `user_basic` (or `user`) to show sales manager and agent names. Web reads it for Sync now and the Bitrix pages; the worker needs it too, because it runs the scheduled syncs (without it they do nothing). |
 | `BITRIX_CHANGED_SYNC_MINUTES` | `60` | Scheduler: how often the worker runs a changed-only Bitrix sync (deals changed in Bitrix since the last sync, plus policies saved here since then without a deal). A reviewed or manual policy save also queues one about a minute later. |
-| `BITRIX_FULL_SYNC_HOUR_UTC` | `8` | Scheduler: the UTC hour (0 to 23; runs at minute 15) of the nightly full Bitrix sync, which also rebuilds the deal index. |
+| `BITRIX_FULL_SYNC_HOUR` | `3` | Scheduler: the US Eastern hour (0 to 23; runs at minute 15) of the nightly full Bitrix sync, which also rebuilds the deal index. It replaced `BITRIX_FULL_SYNC_HOUR_UTC`; a production scheduler with that old variable set refuses to start, so the schedule cannot move unnoticed. |
 | `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Recorded on each sync run; no other effect. A run still marked running after 30 minutes is treated as crashed and closed. |
 | `COI_HOLDERS_PATH` | empty | Optional path to a private certificate-holder library file merged with the `coi_holders` table. Holders normally live in the table only. |
 

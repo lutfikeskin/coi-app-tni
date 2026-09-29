@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+from core import business_time
 from core.agent_models import AgentBudget
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, init_db
@@ -291,9 +292,7 @@ def test_assistant_admin_page_manages_skills(app_env):
         client.cookies.set("coi_session", admin.raw_token)
         with UnitOfWork(engine) as uow:
             uow.session.add(
-                AgentBudget(
-                    tenant_id=1, day=datetime.utcnow().date(), charged_tokens=1234, version=1
-                )
+                AgentBudget(tenant_id=1, day=business_time.today(), charged_tokens=1234, version=1)
             )
             uow.commit()
         page = client.get("/admin/assistant")

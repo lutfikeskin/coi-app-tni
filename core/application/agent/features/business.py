@@ -7,12 +7,12 @@ so the assistant and the pages agree.
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import date
 from typing import Literal
 
 from pydantic import Field
 from sqlalchemy import func
 
+from core import business_time
 from core.application.agent.contracts import (
     Evidence,
     FeatureSpec,
@@ -82,7 +82,7 @@ def business_overview(call: ToolCall, args: OverviewInput) -> ToolResult:
     carriers = list(queries.get_carrier_distribution().items())
     recent = queries.get_recent_policies(5)
     data = {
-        "as_of": date.today(),
+        "as_of": business_time.today(),
         "policies": {
             "total": total,
             "active": active,
@@ -108,7 +108,7 @@ def business_overview(call: ToolCall, args: OverviewInput) -> ToolResult:
         limitations=[
             "premium_total_estimate adds the recorded premium text of every policy and is "
             "approximate; it ignores currency and status.",
-            "Expiring counts use today's server date and include active policies only.",
+            "Expiring counts use today's US Eastern date and include active policies only.",
         ],
     )
 
@@ -123,7 +123,7 @@ def policies_expiring(call: ToolCall, args: ExpiringInput) -> ToolResult:
         .limit(args.limit)
         .all()
     )
-    today = date.today()
+    today = business_time.today()
     items = []
     for policy in rows:
         item = policy_row(policy)
