@@ -261,6 +261,32 @@ def test_grouped_assignment_groups_by_account_then_name(monkeypatch, tmp_path):
                 status="Active",
             )
             uow.session.add(p)
+        # A lone policy, on its own account or under its own name, forms no group.
+        solo_account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="Solo Hauling LLC",
+            status="active",
+        )
+        uow.session.add(solo_account)
+        uow.session.flush()
+        for number, insured, account_id in (
+            ("GRP-C-001", "Solo Hauling LLC", solo_account.id),
+            ("GRP-D-001", "Jane Doe", None),
+        ):
+            uow.session.add(
+                Policy(
+                    policy_number=number,
+                    insured_name=insured,
+                    carrier_name="Harbor",
+                    policy_type="commercial_auto",
+                    effective_date=today - timedelta(days=30),
+                    expiration_date=today + timedelta(days=335),
+                    policy_status="active",
+                    status="Active",
+                    account_id=account_id,
+                )
+            )
         uow.commit()
 
     from core.application.policy_query import PolicyQueryService
@@ -270,6 +296,8 @@ def test_grouped_assignment_groups_by_account_then_name(monkeypatch, tmp_path):
 
     assert len(groups) == 2
     by_name = {g.display_name: g for g in groups}
+    assert "Solo Hauling LLC" not in by_name
+    assert "Jane Doe" not in by_name
     assert "ABC Trucking LLC" in by_name
     assert "John Smith" in by_name
     assert by_name["ABC Trucking LLC"].policy_count == 3
@@ -305,6 +333,24 @@ def test_grouped_assignment_page_shows_groups(monkeypatch, tmp_path):
     assert "Assignment groups" in page.text
     assert "Fleet Group" in page.text
     assert "assignment-group-action" in page.text
+
+
+def test_assignment_page_hides_groups_when_every_policy_stands_alone(monkeypatch, tmp_path):
+    """One policy per account or name gives no groups; the queue list still shows them."""
+    db_path = tmp_path / "no-groups.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/database/needs-customer-assignment")
+
+    assert page.status_code == 200
+    assert "Assignment groups" not in page.text
+    assert "assignment-group-action" not in page.text
+    assert "TNI-0002" in page.text
+    assert "TNI-0003" in page.text
 
 
 def test_bulk_assignment_resolves_all_policies_in_group(monkeypatch, tmp_path):

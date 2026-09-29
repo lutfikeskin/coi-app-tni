@@ -346,7 +346,12 @@ class PolicyQueryService:
         )
 
     def list_needs_customer_assignment_grouped(self) -> tuple[AssignmentGroup, ...]:
-        """Group active unassigned policies by account or insured name."""
+        """Group active unassigned policies by account or insured name.
+
+        Only groups with two or more policies are returned: a group exists to
+        assign several policies at once, and a one-policy group would repeat
+        the queue's own row.
+        """
         policies = (
             self.session.query(Policy)
             .outerjoin(Account, Policy.account_id == Account.id)
@@ -377,6 +382,8 @@ class PolicyQueryService:
 
         result = []
         for key, group_policies in groups.items():
+            if len(group_policies) < 2:
+                continue
             display_name, account_id = group_meta[key]
             result.append(
                 AssignmentGroup(
