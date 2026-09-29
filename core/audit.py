@@ -66,6 +66,8 @@ _SAFE_METADATA_KEYS = {
     "points_added",
     "points_updated",
     "points_ended",
+    "canceled_by",
+    "effective_date",
 }
 
 
