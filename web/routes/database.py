@@ -601,43 +601,45 @@ def needs_customer_assignment_group_resolve(
             )
 
         identity_svc = request.app.state.runtime.identity(uow.session, actor=context.actor)
-        policy_ids = [p.id for p in target.policies]
-        if creating_person or create_separate:
-            # Run the create action once, on the lead policy, through the audited
-            # assignment path; the rest of the group then reuses the new ids.
-            lead_policy = uow.session.get(PolicyModel, policy_ids[0])
-            if lead_policy is None:
-                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
-            try:
-                lead_decision = identity_svc.resolve_customer_assignment(
-                    policy_id=int(lead_policy.id),
-                    customer_id=selected_customer_id,
-                    account_id=selected_account_id,
-                    expected_version=int(lead_policy.version),
-                    idempotency_key=f"bulk-{context.correlation_id or 'none'}-{lead_policy.id}",
-                    tenant_id=int(tenant_id),
-                    correlation_id=context.correlation_id,
-                    create_first_name=first_name,
-                    create_last_name=last_name,
-                    create_separate_account=create_separate,
-                )
-            except ValueError as exc:
-                raise ApplicationValidationError(
-                    str(exc),
-                    field_errors=(FieldError("form", str(exc)),),
-                ) from exc
-            selected_customer_id = lead_decision.customer_id
-            if create_separate:
-                selected_account_id = lead_decision.account_id
-            policy_ids = policy_ids[1:]
-
-        identity_svc.bulk_resolve_customer_assignment(
-            policy_ids=policy_ids,
-            customer_id=selected_customer_id,
-            account_id=selected_account_id,
-            tenant_id=int(tenant_id),
-            correlation_id=context.correlation_id,
-        )
+        # All or nothing: a policy that cannot take the assignment raises, and the
+        # enclosing savepoint undoes the whole group, including policies already
+        # done. The savepoint also keeps SQLite from committing the first policy's
+        # own savepoint when it is released outside an explicit transaction.
+        with uow.session.begin_nested():
+            for index, summary in enumerate(target.policies):
+                lead = index == 0
+                policy = uow.session.get(PolicyModel, summary.id)
+                if policy is None or policy.customer_id is not None:
+                    raise StaleVersionError(
+                        "This group changed after you opened it. Reload and try again."
+                    )
+                try:
+                    # The first policy runs any create action once, through the audited
+                    # assignment path; the rest of the group reuses the resulting ids.
+                    decision = identity_svc.resolve_customer_assignment(
+                        policy_id=int(policy.id),
+                        customer_id=selected_customer_id,
+                        account_id=selected_account_id,
+                        expected_version=int(policy.version),
+                        idempotency_key=f"bulk-{context.correlation_id or 'none'}-{policy.id}",
+                        tenant_id=int(tenant_id),
+                        correlation_id=context.correlation_id,
+                        create_first_name=first_name if lead else "",
+                        create_last_name=last_name if lead else "",
+                        create_separate_account=create_separate and lead,
+                    )
+                except ValueError as exc:
+                    message = (
+                        f"Policy {summary.policy_number or policy.id}: {exc} Nothing was assigned."
+                    )
+                    raise ApplicationValidationError(
+                        message,
+                        field_errors=(FieldError("form", message),),
+                    ) from exc
+                if lead:
+                    selected_customer_id = decision.customer_id
+                    if create_separate:
+                        selected_account_id = decision.account_id
         uow.commit()
 
     return RedirectResponse(

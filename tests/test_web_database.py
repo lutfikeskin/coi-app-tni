@@ -391,9 +391,12 @@ def test_bulk_assignment_resolves_all_policies_in_group(monkeypatch, tmp_path):
     assert assigned_count >= 2
 
 
-def _seed_fleet_account_group(engine, *, count: int):
-    """Seed ``count`` policies on one commercial account; return (session, account_id, key)."""
-    session = _seed(engine, count=count)
+def _seed_fleet_account_group(engine, *, count: int, baseline: bool = False):
+    """Seed ``count`` policies on one commercial account; return (session, account_id, key).
+
+    With ``baseline`` each policy also gets its own policy master tied to the account.
+    """
+    session = _seed(engine, count=count, baseline=baseline)
     with UnitOfWork(engine) as uow:
         org = Party(
             tenant_id=1,
@@ -421,6 +424,8 @@ def _seed_fleet_account_group(engine, *, count: int):
         for p in uow.session.query(Policy).filter(Policy.customer_id.is_(None)).all():
             p.account_id = account.id
             p.insured_name = "Fleet LLC"
+            if p.policy_master is not None:
+                p.policy_master.account_id = account.id
         uow.commit()
         account_id = int(account.id)
     return session, account_id, f"account:{account_id}"
@@ -528,6 +533,48 @@ def test_bulk_assignment_rejects_business_name_without_partial_writes(monkeypatc
             .count()
             == 2
         )
+
+
+def test_bulk_separate_account_is_all_or_nothing_when_masters_conflict(monkeypatch, tmp_path):
+    """A group whose policy masters hold the account cannot be split; nothing is written."""
+    db_path = tmp_path / "bulk-separate-conflict.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session, account_id, group_key = _seed_fleet_account_group(engine, count=4, baseline=True)
+    with UnitOfWork(engine) as uow:
+        before = {
+            "accounts": uow.session.query(Account).count(),
+            "customers": uow.session.query(Customer).count(),
+            "versions": {p.id: p.version for p in uow.session.query(Policy).all()},
+        }
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        rejected = client.post(
+            f"/database/needs-customer-assignment/group/{group_key}",
+            data={
+                "_csrf": session.csrf_token,
+                "new_customer_first_name": "Dana",
+                "new_customer_last_name": "Reyes",
+                "create_separate_account": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+
+    assert rejected.status_code == 400
+    assert "conflicts with policy master" in rejected.text
+    assert "Nothing was assigned" in rejected.text
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Account).count() == before["accounts"]
+        assert uow.session.query(Customer).count() == before["customers"]
+        assert uow.session.query(AccountAssignmentDecision).count() == 0
+        policies = uow.session.query(Policy).all()
+        assert {p.id: p.version for p in policies} == before["versions"]
+        assert all(p.customer_id is None for p in policies)
+        group = [p for p in policies if p.account_id == account_id]
+        assert len(group) == 4
+        assert {p.policy_master.account_id for p in group} == {account_id}
 
 
 def test_needs_customer_assignment_query_uses_only_null_customer_id(monkeypatch, tmp_path):
