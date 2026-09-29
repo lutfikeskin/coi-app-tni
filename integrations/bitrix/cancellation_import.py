@@ -35,6 +35,7 @@ from integrations.bitrix.client import (
     NEW_POLICY_NUMBER_FIELD,
     BitrixClient,
 )
+from integrations.bitrix.policy_numbers import read_policy_number
 
 READY = "ready"
 NEEDS_REASON = "needs_reason"
@@ -174,7 +175,9 @@ class BitrixCancellationImportService:
             deal_id = str(deal.get("id") or "").strip()
             if not deal_id:
                 continue
-            number = normalize_policy_number(deal.get(NEW_POLICY_NUMBER_FIELD))
+            number = normalize_policy_number(
+                read_policy_number(deal.get(NEW_POLICY_NUMBER_FIELD)).number
+            )
             candidates = {p.policy_id: p for p in by_number.get(f"deal:{deal_id}", [])}
             for policy in by_number.get(number, []) if number else []:
                 candidates.setdefault(policy.policy_id, policy)
@@ -199,7 +202,9 @@ class BitrixCancellationImportService:
             deal_id = str(deal.get("id") or "").strip()
             if not deal_id:
                 continue
-            number = normalize_policy_number(deal.get(NEW_POLICY_NUMBER_FIELD))
+            number = normalize_policy_number(
+                read_policy_number(deal.get(NEW_POLICY_NUMBER_FIELD)).number
+            )
             candidates = {p.policy_id: p for p in by_number.get(f"deal:{deal_id}", [])}
             for policy in by_number.get(number, []) if number else []:
                 candidates.setdefault(policy.policy_id, policy)

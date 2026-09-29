@@ -67,6 +67,7 @@ from integrations.bitrix.client import (
     BitrixClient,
     parse_bitrix_money,
 )
+from integrations.bitrix.policy_numbers import read_policy_number
 
 READ = (Capability.AGENT_USE, Capability.BITRIX_READ)
 WRITE = (Capability.AGENT_USE, Capability.BITRIX_READ, Capability.BITRIX_MANAGE)
@@ -384,6 +385,11 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
     return _remote(call, work)
 
 
+def _reads_as(item: dict, compact: str, queries: PolicyQueryService) -> bool:
+    number = read_policy_number(item.get(NEW_POLICY_NUMBER_FIELD)).number or ""
+    return bool(compact) and queries._compact_policy_number(number) == compact
+
+
 def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
     query = args.query
     queries = PolicyQueryService(call.session)
@@ -396,9 +402,15 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
         # A title match only counts on deals that carry a policy number: that drops
         # the pipeline's leads (most General deals) but keeps sold and canceled policies.
         by_title = {"%title": query, f"!{NEW_POLICY_NUMBER_FIELD}": ""}
-        for match in ({f"={NEW_POLICY_NUMBER_FIELD}": query}, by_title):
+        # Exact number, then a number with a note typed after it, then the title.
+        by_number_with_note = {f"%{NEW_POLICY_NUMBER_FIELD}": query}
+        for match in ({f"={NEW_POLICY_NUMBER_FIELD}": query}, by_number_with_note, by_title):
             filter_ = {"categoryId": GENERAL_CATEGORY_ID, **match}
             for item in client.iter_deal_items(select=DEAL_SELECT, filter_=filter_, max_records=10):
+                # The contains search also hits notes ("123456 renewed as 789012");
+                # it only counts when the number read from the field is the query.
+                if match is by_number_with_note and not _reads_as(item, compact, queries):
+                    continue
                 found.setdefault(int(item["id"]), item)
             if found:
                 break
@@ -409,9 +421,7 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
                 "title": _text(item.get("title"), 160),
                 "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
                 "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
-                "exact_policy_number_match": bool(compact)
-                and queries._compact_policy_number(str(item.get(NEW_POLICY_NUMBER_FIELD) or ""))
-                == compact,
+                "exact_policy_number_match": _reads_as(item, compact, queries),
             }
             for deal_id, item in list(found.items())[:10]
         ]

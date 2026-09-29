@@ -776,3 +776,51 @@ def test_bitrix_is_one_area_with_tabs_and_a_shared_sync_header(monkeypatch, tmp_
         assert ">Bitrix Cancellations<" not in page.text
         assert 'href="/admin/bitrix-premiums" aria-current="page"' in page.text
         assert WEBHOOK_SECRET not in page.text
+
+
+def test_premiums_page_lists_policy_numbers_to_fix_in_bitrix(monkeypatch, tmp_path):
+    from core.database import BitrixDealIndex, Policy
+
+    db_path = tmp_path / "bitrix-number-issues.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    engine = init_db(str(db_path))
+    session = _session(engine, role="admin", email="admin@example.com")
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        empty = client.get("/admin/bitrix-premiums")
+        with UnitOfWork(engine) as uow:
+            policy = Policy(policy_number="9300157018", bitrix_deal_id="35592")
+            uow.session.add(policy)
+            uow.session.add_all(
+                [
+                    BitrixDealIndex(
+                        deal_id="35592",
+                        policy_number_normalized="9300157018",
+                        raw_policy_number="9300157018 (switched over to Geico)",
+                        number_issue="note",
+                        seen_at=datetime.now(UTC).replace(tzinfo=None),
+                    ),
+                    BitrixDealIndex(
+                        deal_id="35593",
+                        policy_number_normalized=None,
+                        raw_policy_number="123456789 / 987654321",
+                        number_issue="unreadable",
+                        seen_at=datetime.now(UTC).replace(tzinfo=None),
+                    ),
+                ]
+            )
+            uow.commit()
+            policy_id = policy.id
+        page = client.get("/admin/bitrix-premiums")
+
+    assert "Policy numbers to fix in Bitrix" not in empty.text
+    assert page.status_code == 200
+    assert "Policy numbers to fix in Bitrix" in page.text
+    assert "1 can&#39;t be read" in page.text or "1 can't be read" in page.text
+    assert "1 have a note" in page.text
+    assert "123456789 / 987654321" in page.text
+    assert "https://example.bitrix24.com/crm/deal/details/35593/" in page.text
+    assert f'href="/database/policies/{policy_id}"' in page.text
+    assert "/rest/" not in page.text

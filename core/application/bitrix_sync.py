@@ -25,6 +25,7 @@ from core.premium_metadata import utcnow
 from core.telemetry import TelemetryService, private_hash
 from integrations.bitrix.cancellation_import import BitrixCancellationImportService
 from integrations.bitrix.client import NEW_POLICY_NUMBER_FIELD, BitrixClient
+from integrations.bitrix.policy_numbers import CLEAN, UNREADABLE, read_policy_number
 from integrations.bitrix.premium_import import (
     BitrixPremiumImportService,
     listing_truncated,
@@ -70,6 +71,18 @@ class BitrixSyncResult:
     messages: list[str]
     kind: str = FULL
     canceled_alerts: int = 0
+
+
+@dataclass(frozen=True)
+class DealNumberIssue:
+    """A sold Bitrix deal whose policy number field is not a clean number."""
+
+    deal_id: str
+    raw: str
+    issue: str
+    read_as: str | None
+    policy_id: int | None
+    policy_number: str | None
 
 
 @dataclass(frozen=True)
@@ -157,6 +170,39 @@ class BitrixSyncService:
 
     def latest_run_summary(self) -> SyncRunSummary:
         return _summary_from_run(self.latest_run())
+
+    def number_issues(self) -> list[DealNumberIssue]:
+        """Deals whose policy number field had a note or could not be read.
+
+        Unreadable ones never match a policy; noted ones match but should be
+        cleaned in Bitrix. Kept current by the syncs through the deal index.
+        """
+        rows = (
+            self.session.query(BitrixDealIndex, Policy.id, Policy.policy_number)
+            .outerjoin(Policy, Policy.bitrix_deal_id == BitrixDealIndex.deal_id)
+            .filter(BitrixDealIndex.number_issue.isnot(None))
+            .all()
+        )
+        issues = {}
+        for row, policy_id, policy_number in rows:
+            issues.setdefault(
+                row.deal_id,
+                DealNumberIssue(
+                    deal_id=row.deal_id,
+                    raw=row.raw_policy_number or "",
+                    issue=row.number_issue,
+                    read_as=read_policy_number(row.raw_policy_number).number,
+                    policy_id=int(policy_id) if policy_id is not None else None,
+                    policy_number=policy_number,
+                ),
+            )
+        return sorted(
+            issues.values(),
+            key=lambda item: (
+                item.issue != UNREADABLE,
+                -int(item.deal_id) if item.deal_id.isdigit() else 0,
+            ),
+        )
 
     def has_active_run(self) -> bool:
         cutoff = utcnow() - STALE_RUN_AFTER
@@ -489,21 +535,33 @@ class BitrixSyncService:
         listed. Otherwise listed deals outside ``eligible_stages`` are dropped.
         """
         now = utcnow()
-        listed: dict[str, tuple[str, str | None, str | None] | None] = {}
+        listed: dict[str, _IndexEntry | None] = {}
         for item in items:
             deal_id = str(item.get("id") or "").strip()
             if not deal_id or len(deal_id) > 32:
                 continue
-            number = normalize_policy_number(item.get(NEW_POLICY_NUMBER_FIELD))
+            raw = " ".join(str(item.get(NEW_POLICY_NUMBER_FIELD) or "").split())
             eligible = eligible_stages is None or _eligible(item, eligible_stages)
-            if number and len(number) <= 120 and eligible:
-                listed[deal_id] = (
-                    number,
-                    str(item.get("stageId") or "")[:64] or None,
-                    str(item.get("updatedTime") or "")[:40] or None,
-                )
+            if not raw or not eligible:
+                listed[deal_id] = None
+                continue
+            reading = read_policy_number(raw)
+            number = normalize_policy_number(reading.number)
+            if number and len(number) <= 120:
+                issue = None if reading.status == CLEAN else reading.status
+            elif reading.status == UNREADABLE or number:
+                # Kept without a number, so it is listed for fixing in Bitrix.
+                number, issue = None, UNREADABLE
             else:
                 listed[deal_id] = None
+                continue
+            listed[deal_id] = _IndexEntry(
+                number=number,
+                issue=issue,
+                raw=raw[:255],
+                stage_id=str(item.get("stageId") or "")[:64] or None,
+                updated=str(item.get("updatedTime") or "")[:40] or None,
+            )
         query = self.session.query(BitrixDealIndex)
         if not replace_all:
             if not listed:
@@ -517,14 +575,15 @@ class BitrixSyncService:
         for deal_id, entry in listed.items():
             if entry is None:
                 continue
-            number, stage_id, updated = entry
             row = existing.get(deal_id)
             if row is None:
                 row = BitrixDealIndex(deal_id=deal_id)
                 self.session.add(row)
-            row.policy_number_normalized = number
-            row.stage_id = stage_id
-            row.bitrix_updated_at = updated
+            row.policy_number_normalized = entry.number
+            row.number_issue = entry.issue
+            row.raw_policy_number = entry.raw
+            row.stage_id = entry.stage_id
+            row.bitrix_updated_at = entry.updated
             row.seen_at = now
         self.session.commit()
 
@@ -620,6 +679,15 @@ def _advances_watermark(run: IntegrationSyncRun) -> bool:
         and metadata.get("index_current") is True
         and not metadata.get("retry_overflow")
     )
+
+
+@dataclass(frozen=True)
+class _IndexEntry:
+    number: str | None
+    issue: str | None
+    raw: str
+    stage_id: str | None
+    updated: str | None
 
 
 def _eligible(item: dict[str, Any], stages: set[str]) -> bool:
