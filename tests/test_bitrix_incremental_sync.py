@@ -629,3 +629,26 @@ def test_a_changed_bitrix_premium_is_recorded_once(mock_db_session):
     assert premiums == ["$100.00", "$150.00"]
     assert policy.premium == "$150.00"
     assert policy.premium_synced_at > first_synced
+
+
+def test_applying_a_premium_the_cache_already_holds_moves_the_bitrix_stamp(mock_db_session):
+    policy = _policy(mock_db_session, "RESTORE-1", baseline=True)
+    # Linked earlier and the cache already holds the incoming premium, but the
+    # policy's own premium is blank, so this sync applies it.
+    old_stamp = datetime(2026, 1, 1, 12, 0)
+    policy.bitrix_deal_id = "73"
+    policy.premium_match_status = "auto_match"
+    policy.bitrix_premium = "$200.00"
+    policy.bitrix_premium_amount = "200"
+    policy.bitrix_premium_currency = "USD"
+    policy.premium_synced_at = old_stamp
+    mock_db_session.commit()
+
+    result = BitrixSyncService(mock_db_session).run_sync(
+        _client(full=[_deal("73", "RESTORE-1", premium="200|USD")]), skip_if_running=False
+    )
+
+    mock_db_session.refresh(policy)
+    assert result.updated == 1
+    assert policy.premium == "$200.00"
+    assert policy.premium_synced_at > old_stamp

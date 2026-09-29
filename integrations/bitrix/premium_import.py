@@ -576,7 +576,7 @@ class BitrixPremiumImportService:
 
             metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
             cache_changed = apply_bitrix_external_premium_cache(policy, match)
-            if cache_changed and not metadata_changed:
+            if (cache_changed or premium_applied) and not metadata_changed:
                 policy.premium_synced_at = synced_at
 
             # A snapshot records a new Bitrix premium, or one applied here; a
