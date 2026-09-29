@@ -53,6 +53,7 @@ from core.application.policy_service_support import (
     policy_contact_email,
     preview_orphan_customer_cleanup,
     score_policy_relationship,
+    servicing_contact_summary,
 )
 from core.audit import AuditActor
 from core.canonical_policy import (
@@ -63,6 +64,7 @@ from core.canonical_policy import (
     snapshot_from_dict,
 )
 from core.collection_compare import policy_collection_payload
+from core.contact_points import normalize_email, normalize_phone
 from core.database import (
     Account,
     AccountPartyRole,
@@ -77,6 +79,7 @@ from core.database import (
     ExtractionRun,
     Party,
     PartyAlias,
+    PartyContactPoint,
     Policy,
     PolicyEndorsement,
     PolicyMaster,
@@ -333,6 +336,7 @@ class PolicyQueryService:
                     expiration_date=policy.expiration_date,
                     status=resolve_policy_status(policy),
                     updated_at=policy.updated_at,
+                    bitrix_deal_id=str(policy.bitrix_deal_id or ""),
                 )
                 for policy in page_items
             ),
@@ -530,9 +534,41 @@ class PolicyQueryService:
                     Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
                     Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
                     *self._compact_policy_number_clauses(search_term),
+                    *self._contact_point_clauses(search_term),
                 )
             )
         return q
+
+    @staticmethod
+    def _contact_point_clauses(search_term: str) -> tuple:
+        """Match servicing customers by an exact phone or email contact point."""
+        wanted = [
+            (kind, value)
+            for kind, value in (
+                ("email", normalize_email(search_term)),
+                ("phone", normalize_phone(search_term) if "@" not in search_term else None),
+            )
+            if value
+        ]
+        if not wanted:
+            return ()
+        customer_ids = (
+            select(Customer.id)
+            .join(PartyContactPoint, PartyContactPoint.party_id == Customer.party_id)
+            .where(
+                PartyContactPoint.ended_at.is_(None),
+                or_(
+                    *(
+                        and_(
+                            PartyContactPoint.kind == kind,
+                            PartyContactPoint.normalized_value == value,
+                        )
+                        for kind, value in wanted
+                    )
+                ),
+            )
+        )
+        return (Policy.customer_id.in_(customer_ids),)
 
     @classmethod
     def _compact_policy_number_clauses(cls, search_term: str) -> tuple:
@@ -774,6 +810,7 @@ class PolicyQueryService:
             bitrix_sales_manager_name=policy.bitrix_sales_manager_name or None,
             bitrix_responsible_agent_name=policy.bitrix_responsible_agent_name or None,
             bitrix_synced_at=policy.premium_synced_at,
+            servicing_contact=servicing_contact_summary(policy.customer),
             address=address,
             coverages=tuple(
                 CoverageSummary(
@@ -1427,7 +1464,7 @@ class PolicyQueryService:
                 selectinload(Customer.policies),
                 selectinload(Customer.entities),
                 selectinload(Customer.account),
-                selectinload(Customer.party),
+                selectinload(Customer.party).selectinload(Party.contact_points),
             )
             .order_by(*ordering)
             .offset((query.page - 1) * query.page_size)
@@ -1453,12 +1490,13 @@ class PolicyQueryService:
                 party_name = (
                     str(customer.party.display_name or customer.party.legal_name or "") or None
                 )
+            contact = servicing_contact_summary(customer)
             items.append(
                 CustomerSummary(
                     id=int(customer.id),
                     full_name=str(customer.full_name or "Unknown customer"),
-                    primary_email=str(customer.primary_email) if customer.primary_email else None,
-                    primary_phone=str(customer.primary_phone) if customer.primary_phone else None,
+                    primary_email=contact.email,
+                    primary_phone=contact.phone,
                     needs_real_name_entry=bool(customer.needs_real_name_entry),
                     account_name=(
                         str(customer.account.display_name) if customer.account is not None else None
@@ -1497,6 +1535,7 @@ class PolicyQueryService:
                 selectinload(Customer.entities),
                 selectinload(Customer.account),
                 selectinload(Customer.party).selectinload(Party.aliases),
+                selectinload(Customer.party).selectinload(Party.contact_points),
             )
             .filter(Customer.id == customer_id)
             .one_or_none()
@@ -1554,11 +1593,12 @@ class PolicyQueryService:
         party_name = None
         if customer.party is not None:
             party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
+        contact = servicing_contact_summary(customer)
         return CustomerDetail(
             id=int(customer.id),
             full_name=str(customer.full_name or "Unknown customer"),
-            primary_email=str(customer.primary_email) if customer.primary_email else None,
-            primary_phone=str(customer.primary_phone) if customer.primary_phone else None,
+            primary_email=contact.email,
+            primary_phone=contact.phone,
             needs_real_name_entry=bool(customer.needs_real_name_entry),
             version=int(customer.version or 1),
             created_at=customer.created_at,

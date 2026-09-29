@@ -8,8 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from core.application.dto.policies import PolicySearchQuery
+from core.application.party_contacts import PartyContactService
 from core.application.portfolio import PortfolioService
 from core.application.web_sessions import WebSessionService
+from core.contact_points import contact_point_inputs
 from core.database import (
     Account,
     AccountAssignmentDecision,
@@ -2911,3 +2913,100 @@ def test_selected_policy_export_rejects_stale_selection_and_oversized_payload(
     assert "synchronous payload limit" in oversized.text
     with UnitOfWork(engine) as uow:
         assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0
+
+
+def _admin_session(engine):
+    with UnitOfWork(engine) as uow:
+        admin = AppUser(email="admin@example.com", role="admin", status="approved")
+        uow.session.add(admin)
+        uow.session.flush()
+        created = WebSessionService(uow.session).create(int(admin.id))
+        uow.commit()
+        return created
+
+
+def test_policy_detail_shows_the_servicing_contact_card(monkeypatch, tmp_path):
+    db_path = tmp_path / "servicing-card.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)
+    with UnitOfWork(engine) as uow:
+        policies = uow.session.query(Policy).order_by(Policy.id).all()
+        with_points, legacy_only, unassigned = (int(p.id) for p in policies[1:4])
+        person = Party(
+            tenant_id=1,
+            party_type="person",
+            legal_name="Dana Reyes",
+            display_name="Dana Reyes",
+            status="active",
+        )
+        imported = Customer(full_name="Dana Reyes", party=person)
+        legacy = Customer(
+            full_name="Legacy Contact",
+            primary_email="legacy@fleet.example",
+            primary_phone="555-000-1111",
+        )
+        uow.session.add_all([imported, legacy])
+        uow.session.flush()
+        PartyContactService(uow.session).sync_source_points(
+            tenant_id=1,
+            party_id=person.id,
+            source="bitrix",
+            points=contact_point_inputs(
+                [("555-201-7788", "WORK"), ("555-201-0000", "MOBILE")],
+                [("dana@fleet.example", "WORK")],
+            ),
+            seen_at=datetime(2026, 9, 29),
+            complete=True,
+        )
+        uow.session.get(Policy, with_points).customer_id = imported.id
+        uow.session.get(Policy, legacy_only).customer_id = legacy.id
+        imported_id = int(imported.id)
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        points_page = client.get(f"/database/policies/{with_points}")
+        legacy_page = client.get(f"/database/policies/{legacy_only}")
+        empty_page = client.get(f"/database/policies/{unassigned}")
+        customer_page = client.get(f"/database/customers/{imported_id}")
+
+    assert points_page.status_code == 200
+    assert "Servicing contact" in points_page.text
+    assert f'href="/database/customers/{imported_id}"' in points_page.text
+    assert 'href="tel:5552017788"' in points_page.text
+    assert 'href="mailto:dana@fleet.example"' in points_page.text
+    assert "Phone (Mobile)" in points_page.text
+    assert "from Bitrix" in points_page.text
+    assert "555-000-1111" in legacy_page.text
+    assert "legacy@fleet.example" in legacy_page.text
+    assert "No servicing contact." in empty_page.text
+    assert f'href="/database/needs-customer-assignment/{unassigned}"' in empty_page.text
+    assert customer_page.status_code == 200
+    assert "555-201-7788" in customer_page.text
+    assert "dana@fleet.example" in customer_page.text
+
+
+def test_assignment_queue_says_why_each_policy_is_there(monkeypatch, tmp_path):
+    db_path = tmp_path / "queue-reasons.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    operator = _seed(engine, count=3)
+    admin = _admin_session(engine)
+    with UnitOfWork(engine) as uow:
+        uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().bitrix_deal_id = "101"
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", operator.raw_token)
+        operator_page = client.get("/database/needs-customer-assignment")
+        client.cookies.set("coi_session", admin.raw_token)
+        admin_page = client.get("/database/needs-customer-assignment")
+
+    for page in (operator_page, admin_page):
+        assert page.status_code == 200
+        assert "Why it&#39;s here" in page.text or "Why it's here" in page.text
+        assert "Bitrix contact needs review" in page.text
+        assert "No Bitrix deal matched this policy number" in page.text
+    assert 'href="/admin/bitrix-contacts"' not in operator_page.text.split("policy-results", 1)[1]
+    assert 'href="/admin/bitrix-contacts"' in admin_page.text.split("policy-results", 1)[1]

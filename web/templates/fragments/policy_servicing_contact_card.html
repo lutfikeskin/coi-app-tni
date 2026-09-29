@@ -1,0 +1,21 @@
+<section id="policy-servicing-contact" class="record-section" aria-labelledby="policy-servicing-contact-title">
+  <div class="section-heading"><div class="section-heading-title"><h2 id="policy-servicing-contact-title">Servicing contact</h2></div></div>
+  {% if contact %}
+  <dl class="policy-bitrix-list">
+    <div><dt>Name</dt><dd>{% if contact.customer_href %}<a href="{{ contact.customer_href }}">{{ contact.name }}</a>{% else %}{{ contact.name }}{% endif %}</dd></div>
+    <div><dt>Phone</dt><dd>{% if contact.phone %}<a href="{{ contact.phone_href }}">{{ contact.phone }}</a>{% else %}—{% endif %}</dd></div>
+    <div><dt>Email</dt><dd>{% if contact.email %}<a href="{{ contact.email_href }}">{{ contact.email }}</a>{% else %}—{% endif %}</dd></div>
+    {% if contact.other_points %}
+    <div><dt>More</dt><dd>
+      <ul class="policy-contact-more">
+        {% for point in contact.other_points %}
+        <li>{{ point.kind_label }}{% if point.label %} ({{ point.label }}){% endif %}: <a href="{{ point.href }}">{{ point.value }}</a>{% if point.source_label %} <small>{{ point.source_label }}</small>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </dd></div>
+    {% endif %}
+  </dl>
+  {% else %}
+  <p>No servicing contact. <a href="{{ assignment_href }}">Assign one</a>.</p>
+  {% endif %}
+</section>

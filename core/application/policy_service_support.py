@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+from core.application.dto.customers import ContactPointSummary, ServicingContactSummary
 from core.audit import AuditActor, AuditService
 from core.database import Customer, Policy
 from core.telemetry import TelemetryService
@@ -34,16 +35,64 @@ RELATIONSHIP_SCORE_THRESHOLD = 0.5
 RELATIONSHIP_CANDIDATE_LIMIT = 3
 
 
+def _clean(value) -> str | None:
+    return str(value or "").strip() or None
+
+
+def servicing_contact_summary(customer: Customer | None) -> ServicingContactSummary | None:
+    """Name, phone, and email of a servicing customer.
+
+    Each of phone and email comes from the customer's party's active contact
+    points (the primary one, else the first) and falls back to the legacy
+    ``customers.primary_phone`` / ``primary_email`` columns. Load
+    ``Customer.party`` and ``Party.contact_points`` eagerly when summarizing
+    many customers.
+    """
+    if customer is None:
+        return None
+    party = customer.party
+    active = [
+        point
+        for point in (party.contact_points if party is not None else ())
+        if point.ended_at is None
+    ]
+    active.sort(key=lambda point: (not point.is_primary, point.kind != "phone", point.id))
+
+    def first(kind: str) -> str | None:
+        return next((point.value for point in active if point.kind == kind), None)
+
+    return ServicingContactSummary(
+        customer_id=int(customer.id) if customer.id is not None else None,
+        name=str(customer.full_name or ""),
+        phone=first("phone") or _clean(customer.primary_phone),
+        email=first("email") or _clean(customer.primary_email),
+        points=tuple(
+            ContactPointSummary(
+                kind=point.kind,
+                value=point.value,
+                label=point.label,
+                source=point.source,
+                is_primary=bool(point.is_primary),
+            )
+            for point in active
+        ),
+    )
+
+
 def policy_contact_email(policy: Policy) -> str:
-    """Customer address for a policy: the Bitrix deal contact first, then the customer."""
+    """Customer address for a policy.
+
+    The Bitrix deal contact email first, then the servicing customer's primary
+    email contact point, then the legacy ``customers.primary_email``.
+    """
     # Interim source: the Bitrix deal contact is the best customer email we have
     # today. When carrier or other system APIs are connected, their verified
     # customer email should take priority over this Bitrix value.
     bitrix_email = str(policy.bitrix_contact_email or "").strip()
     if bitrix_email:
         return bitrix_email
-    customer = policy.customer
-    return str(customer.primary_email or "").strip() if customer else ""
+    summary = servicing_contact_summary(policy.customer)
+    return summary.email or "" if summary else ""
 
 
 @dataclass

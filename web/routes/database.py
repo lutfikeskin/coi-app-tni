@@ -178,6 +178,7 @@ def needs_customer_assignment_list(
         empty_message="Every active policy has a servicing person. New ones appear here when they are saved without one.",
     )
     groups = present_assignment_groups(groups_raw)
+    can_manage_bitrix = context.has_capability(Capability.BITRIX_MANAGE)
     assignment_notice = (
         "Customer assigned. That policy left the queue."
         if assigned.strip().lower() in {"1", "true", "yes"}
@@ -197,6 +198,7 @@ def needs_customer_assignment_list(
                 "groups": groups,
                 "results_url": results_url,
                 "assignment_notice": assignment_notice,
+                "can_manage_bitrix": can_manage_bitrix,
             },
             headers={"Vary": HTMX_VARY_HEADERS},
         )
@@ -208,6 +210,7 @@ def needs_customer_assignment_list(
                 "results": view,
                 "groups": groups,
                 "results_url": results_url,
+                "can_manage_bitrix": can_manage_bitrix,
             },
             headers={"Vary": HTMX_VARY_HEADERS},
         )
@@ -220,6 +223,7 @@ def needs_customer_assignment_list(
             "groups": groups,
             "results_url": results_url,
             "assignment_notice": assignment_notice,
+            "can_manage_bitrix": can_manage_bitrix,
             "active_database_tab": "needs_customer_assignment",
             "database_tab_target": True,
         }

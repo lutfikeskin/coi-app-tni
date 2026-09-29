@@ -60,6 +60,7 @@
           <th scope="col">Policy</th>
           <th scope="col">Named insured</th>
           <th scope="col">Carrier</th>
+          <th scope="col">Why it's here</th>
           <th scope="col">Last updated</th>
           <th scope="col"><span class="visually-hidden">Assign customer</span></th>
         </tr>
@@ -83,6 +84,10 @@
             </div>
           </td>
           <td data-label="Carrier">{{ row.carrier }}</td>
+          <td data-label="Why it's here">
+            {% if row.has_bitrix_deal %}Bitrix contact needs review{% if can_manage_bitrix %} · <a href="/admin/bitrix-contacts">Bitrix Contacts</a>{% endif %}
+            {% else %}No Bitrix deal matched this policy number{% endif %}
+          </td>
           <td data-label="Last updated"><span class="updated-cell">{{ row.updated_label }}</span></td>
           <td class="policy-actions-cell">
             <a class="row-action policy-view-button"
