@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 from urllib.parse import urlencode
@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 import pytest
 from fastapi.testclient import TestClient
 
+from core import business_time
 from core.application.web_sessions import WebSessionService
 from core.database import AdditionalInterest, AppUser, AuditEvent, Driver, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -57,7 +58,7 @@ def _session(engine, *, role: str = "user", email: str = "operator@example.com")
 
 def _seed_policy(engine, *, tenant_id: int = 1, with_vehicle: bool = True) -> int:
     with UnitOfWork(engine) as uow:
-        today = date.today()
+        today = business_time.today()
         policy = Policy(
             policy_number="COI-WEB-1",
             insured_name="Ada Lovelace",

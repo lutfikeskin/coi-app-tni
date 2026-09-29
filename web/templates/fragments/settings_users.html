@@ -27,7 +27,7 @@
     <summary>Recent app users</summary>
     {% if overview.recent %}
     <div class="settings-table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last seen</th></tr></thead><tbody>
-      {% for user in overview.recent %}<tr><td><strong>{{ user.email }}</strong><small>{{ user.name or user.domain or '' }}</small></td><td>{{ user.role | title }}</td><td><span class="status-badge status-{{ user.status }}">{{ user.status | title }}</span></td><td>{{ user.last_seen_at.strftime('%b %d, %Y · %I:%M %p') if user.last_seen_at else '—' }}</td></tr>{% endfor %}
+      {% for user in overview.recent %}<tr><td><strong>{{ user.email }}</strong><small>{{ user.name or user.domain or '' }}</small></td><td>{{ user.role | title }}</td><td><span class="status-badge status-{{ user.status }}">{{ user.status | title }}</span></td><td>{{ user.last_seen_at.strftime('%b %d, %Y · %I:%M %p') ~ ' ET' if user.last_seen_at else '—' }}</td></tr>{% endfor %}
     </tbody></table></div>
     {% else %}<p class="settings-empty">No app users recorded yet.</p>{% endif %}
   </details>

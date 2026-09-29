@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import zipfile
-from datetime import date, timedelta
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import parse_qs, urlparse
 
@@ -20,6 +20,7 @@ from support.assertions import (
 )
 from support.seed import POLICY_NUMBER
 
+from core import business_time
 from core.database import AdditionalInterest, CoiHolder, Coverage, Policy
 from core.platform.unit_of_work import UnitOfWork
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
@@ -44,8 +45,8 @@ def coi_switching_data(e2e_env):
                 insured_city="Austin",
                 insured_state_code="TX",
                 insured_zip="78701",
-                effective_date=date.today(),
-                expiration_date=date.today() + timedelta(days=365),
+                effective_date=business_time.today(),
+                expiration_date=business_time.today() + timedelta(days=365),
             )
             policy.coverages.append(
                 Coverage(coverage_code="AUTO_LIAB_CSL", combined_single_limit=1000000)

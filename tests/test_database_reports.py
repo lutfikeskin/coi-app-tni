@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from io import BytesIO
 
 import pytest
 from openpyxl import load_workbook
 
+from core import business_time
 from core.application.database_reports import (
     AdditionalInterestReportFilters,
     DatabaseReportService,
@@ -20,17 +21,16 @@ from core.application.dto.reports import (
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor, AuditEvent
 from core.database import AdditionalInterest, Customer, CustomerEntity, Policy
-from tests.policy_app import PolicyService
 from utils.exporter import (
     create_additional_interests_csv,
     create_customer_directory_csv,
     create_expiring_policies_csv,
-    create_policy_csv_bundle,
-    create_portfolio_summary_csv,
 )
 
 
-def _add_policy(session, *, number: str, insured: str = "Insured", updated_at: datetime | None = None):
+def _add_policy(
+    session, *, number: str, insured: str = "Insured", updated_at: datetime | None = None
+):
     policy = Policy(
         policy_number=number,
         insured_name=insured,
@@ -127,7 +127,7 @@ def test_build_portfolio_summary_report(mock_db_session):
 
 
 def test_build_expiring_policies_report(mock_db_session):
-    today = date.today()
+    today = business_time.today()
     mock_db_session.add(
         Policy(
             policy_number="EXP-1",
@@ -181,7 +181,7 @@ def test_expiring_report_neutralizes_spreadsheet_formulas(mock_db_session):
             policy_number='=HYPERLINK("https://example.invalid","click")',
             insured_name="@Injected Insured",
             carrier_name="+Injected Carrier",
-            expiration_date=date.today() + timedelta(days=5),
+            expiration_date=business_time.today() + timedelta(days=5),
         )
     )
     mock_db_session.commit()
@@ -206,7 +206,7 @@ def test_expiring_report_neutralizes_spreadsheet_formulas(mock_db_session):
 
 
 def test_expiring_report_request_estimate_and_format_specific_files(mock_db_session):
-    today = date.today()
+    today = business_time.today()
     mock_db_session.add_all(
         [
             Policy(
@@ -256,7 +256,9 @@ def test_build_customer_directory_report(mock_db_session):
     mock_db_session.add(customer)
     mock_db_session.flush()
     mock_db_session.add(
-        CustomerEntity(customer_id=customer.id, entity_name="Analytical Engines LLC", entity_type="business")
+        CustomerEntity(
+            customer_id=customer.id, entity_name="Analytical Engines LLC", entity_type="business"
+        )
     )
     mock_db_session.add(
         Policy(
@@ -265,7 +267,7 @@ def test_build_customer_directory_report(mock_db_session):
             carrier_name="Carrier",
             customer_id=customer.id,
             policy_status="active",
-            expiration_date=date.today() + timedelta(days=30),
+            expiration_date=business_time.today() + timedelta(days=30),
         )
     )
     mock_db_session.add(
@@ -276,7 +278,7 @@ def test_build_customer_directory_report(mock_db_session):
             customer_id=customer.id,
             policy_status="active",
             status="Active",
-            expiration_date=date.today() - timedelta(days=1),
+            expiration_date=business_time.today() - timedelta(days=1),
         )
     )
     mock_db_session.commit()
@@ -324,15 +326,15 @@ def test_build_additional_interests_report_filters_and_exports(mock_db_session):
         insured_name="Alpha Logistics",
         carrier_name="Carrier",
         policy_status="active",
-        effective_date=date.today() - timedelta(days=30),
-        expiration_date=date.today() + timedelta(days=30),
+        effective_date=business_time.today() - timedelta(days=30),
+        expiration_date=business_time.today() + timedelta(days=30),
     )
     expired = Policy(
         policy_number="AI-REPORT-2",
         insured_name="Beta Logistics",
         carrier_name="Carrier",
         policy_status="active",
-        expiration_date=date.today() - timedelta(days=1),
+        expiration_date=business_time.today() - timedelta(days=1),
     )
     active.additional_interests.extend(
         [
@@ -355,15 +357,21 @@ def test_build_additional_interests_report_filters_and_exports(mock_db_session):
     service = DatabaseReportService(mock_db_session)
 
     assert service.estimate_report_size("additional_interests") == 3
-    assert service.estimate_report_size(
-        "additional_interests",
-        additional_interest_name="delta express",
-    ) == 2
-    assert service.estimate_report_size(
-        "additional_interests",
-        additional_interest_name="delta express",
-        additional_interest_type="Lienholder",
-    ) == 1
+    assert (
+        service.estimate_report_size(
+            "additional_interests",
+            additional_interest_name="delta express",
+        )
+        == 2
+    )
+    assert (
+        service.estimate_report_size(
+            "additional_interests",
+            additional_interest_name="delta express",
+            additional_interest_type="Lienholder",
+        )
+        == 1
+    )
 
     bundle = service.build_report(
         "additional_interests",
@@ -415,13 +423,16 @@ def test_additional_interest_report_normalizes_blank_filters(mock_db_session):
     mock_db_session.commit()
     service = DatabaseReportService(mock_db_session)
 
-    assert service.count_additional_interests(
-        AdditionalInterestReportFilters(name="  ", interest_type="  ")
-    ) == 1
+    assert (
+        service.count_additional_interests(
+            AdditionalInterestReportFilters(name="  ", interest_type="  ")
+        )
+        == 1
+    )
 
 
 def test_policy_database_report_exports_resolved_status(mock_db_session):
-    today = date.today()
+    today = business_time.today()
     mock_db_session.add(
         Policy(
             policy_number="ACTIVE-REPORT",
@@ -450,10 +461,7 @@ def test_policy_database_report_exports_resolved_status(mock_db_session):
     header = rows[0]
     status_idx = header.index("status")
     number_idx = header.index("policy_number")
-    status_by_number = {
-        row[number_idx]: row[status_idx]
-        for row in rows[1:]
-    }
+    status_by_number = {row[number_idx]: row[status_idx] for row in rows[1:]}
 
     assert status_by_number["ACTIVE-REPORT"] == "Active"
     assert status_by_number["EXPIRED-REPORT"] == "Expired"

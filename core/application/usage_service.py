@@ -5,14 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import ClassVar
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
+from core.business_time import start_of_day_utc
 from core.database import ApiUsage
 
-EASTERN = ZoneInfo("America/New_York")
 # Serializes budget check-and-reserve across workers on PostgreSQL.
 BUDGET_LOCK_KEY = "extraction_budget"
 RESERVED_STATUS = "reserved"
@@ -24,13 +23,6 @@ class UsageLogEntry:
     model_name: str | None
     request_type: str | None
     cost: float
-
-
-def _today_start_utc_naive() -> datetime:
-    """Returns the UTC equivalent (naive) of midnight today in US Eastern time."""
-    now_et = datetime.now(EASTERN)
-    midnight_et = now_et.replace(hour=0, minute=0, second=0, microsecond=0)
-    return midnight_et.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
 
 class UsageService:
@@ -252,7 +244,7 @@ class UsageService:
         return usage
 
     def get_daily_usage(self):
-        today_start = _today_start_utc_naive()
+        today_start = start_of_day_utc()
         total_cost = (
             self.session.query(func.sum(ApiUsage.cost))
             .filter(ApiUsage.timestamp >= today_start)
@@ -263,7 +255,7 @@ class UsageService:
 
     def get_today_summary(self) -> tuple[float, int]:
         """Return today's cost and call count with one database round trip."""
-        today_start = _today_start_utc_naive()
+        today_start = start_of_day_utc()
         total_cost, call_count = (
             self.session.query(func.sum(ApiUsage.cost), func.count(ApiUsage.id))
             .filter(ApiUsage.timestamp >= today_start)
@@ -272,7 +264,7 @@ class UsageService:
         return float(total_cost or 0.0), int(call_count or 0)
 
     def get_todays_call_count(self) -> int:
-        today_start = _today_start_utc_naive()
+        today_start = start_of_day_utc()
         return (
             self.session.query(func.count(ApiUsage.id))
             .filter(  # pylint: disable=not-callable
@@ -317,7 +309,7 @@ class UsageService:
         ]
 
     def get_todays_token_stats(self):
-        today_start = _today_start_utc_naive()
+        today_start = start_of_day_utc()
 
         result = (
             self.session.query(

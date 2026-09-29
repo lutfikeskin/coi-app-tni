@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from core import business_time
 from core.application.dto.reports import (
     AdditionalInterestsReportEstimate,
     AdditionalInterestsReportRequest,
@@ -96,7 +97,11 @@ def _customer_directory_row(customer: Customer) -> dict:
             if entity.entity_name and entity.entity_name.strip()
         }
     )
-    created_at = customer.created_at.strftime("%Y-%m-%d %H:%M") if customer.created_at else ""
+    created_at = (
+        business_time.format_datetime(customer.created_at, "%Y-%m-%d %H:%M", label=False)
+        if customer.created_at
+        else ""
+    )
 
     return {
         "full_name": customer.full_name,
@@ -283,7 +288,7 @@ class DatabaseReportService:
         days: int,
     ) -> PreparedExpiringPoliciesReport:
         request = ExpiringPoliciesReportRequest(days=days)
-        today = date.today()
+        today = business_time.today()
         rows = []
         for policy in self.query.get_expiring_policies(days=request.days):
             row = _expiring_policy_row(policy, today=today)
@@ -555,7 +560,7 @@ class DatabaseReportService:
 
     def preview_expiring_policies(self, *, days: int, limit: int) -> ReportPreview:
         request = ExpiringPoliciesReportRequest(days=days)
-        today = date.today()
+        today = business_time.today()
         policies = self.query.get_expiring_policies(days=request.days, limit=limit)
         rows = []
         for policy in policies:

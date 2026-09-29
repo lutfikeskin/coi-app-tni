@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 from urllib.parse import urlencode
 
+from core import business_time
 from core.audit import AuditEvent, AuditFilterOptions
 
 
@@ -93,7 +94,7 @@ def present_audit_results(
     total_pages = max(1, (total + per_page - 1) // per_page)
     shown = tuple(
         AuditRow(
-            timestamp=row.timestamp.strftime("%b %d, %Y · %I:%M:%S %p"),
+            timestamp=business_time.format_datetime(row.timestamp, "%b %d, %Y · %I:%M:%S %p"),
             actor=row.actor_email or "System",
             action=row.action,
             category=row.category,

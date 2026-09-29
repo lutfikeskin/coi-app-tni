@@ -69,7 +69,7 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 - Assistant-drafted skills are saved disabled. They are not loadable and not in any user's instructions until an admin has read and enabled them on `/admin/assistant`; every skill change there needs a recent sign-in (`WEB_RECENT_AUTH_MINUTES`).
 - Skill text (title, description and body) is linted on save: web addresses, email addresses, "ignore the instructions/rules" phrases and "without confirmation" phrases are refused. The lint catches obvious mistakes and is not a security boundary; the executor, confirmations and authorization apply whatever a skill says.
 - The tenant boundary is the existing single-tenant deployment; agent tables carry `tenant_id` for later isolation.
-- Leases and retention use the application's UTC clock rather than the database clock.
+- Leases and retention use the application's UTC clock rather than the database clock. The daily token budget runs on US Eastern days (it resets at midnight Eastern), and dates and times in tool results are Eastern with their offset.
 
 ## Safety model
 

@@ -76,6 +76,15 @@ Use the smallest durable location that fits:
 
 Do not store PDFs, provider tokens, complete policy drafts, or authoritative job state in cookies, local storage, or browser session storage.
 
+## Dates and times
+
+The business time zone is US Eastern (`America/New_York`: EST in winter, EDT in summer). Timestamps are stored as naive UTC. `core/business_time.py` is the one place that converts:
+
+- "Today" for business decisions (policy status, expirations, reports, document dates, form defaults, daily budgets) is `business_time.today()`. Servers run in UTC, so `date.today()` and a bare `datetime.now()` are wrong after about 7 PM Eastern.
+- Times shown to people go through `business_time.format_datetime()` (labelled "ET") or `to_eastern()` in presenters. A date shown for a stored timestamp uses `eastern_date()`.
+- Queries by Eastern day use `start_of_day_utc()` for their bounds.
+- Clock times in the worker schedule are Eastern (Celery `timezone`); intervals, leases, and retention stay in UTC.
+
 ## Transactions, jobs, and external work
 
 The request or worker use case owns commit and rollback. Related mutations (policy, collections, history, provenance, audit) succeed or fail together. Do not hold a database transaction open while waiting on a provider call.

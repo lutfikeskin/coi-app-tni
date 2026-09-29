@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 
+from core import business_time
 from core.agent_models import AgentBudget, AgentRun
 from core.application.agent.insights import assistant_insights
 from core.application.agent.skills import SkillService, slugify
@@ -28,8 +27,9 @@ MANAGE_RECENT = require_recent_http_capability(Capability.AGENT_SKILLS_MANAGE)
 def _overview(request: Request, context: RequestContext) -> dict:
     runtime = request.app.state.runtime
     settings = runtime.agent_settings
-    today = datetime.utcnow().date()  # run and budget timestamps are UTC
-    start = datetime.combine(today, datetime.min.time())
+    # Runs are stored in UTC; the assistant's day (and its budget) is Eastern.
+    today = business_time.today()
+    start = business_time.start_of_day_utc(today)
     with runtime.unit_of_work() as uow:
         session = uow.session
         by_status = dict(
@@ -42,6 +42,10 @@ def _overview(request: Request, context: RequestContext) -> dict:
         charged = budget.charged_tokens if budget is not None and budget.day == today else 0
         skills = SkillService(session, context).list(active_only=False)
         insights = assistant_insights(session, int(context.tenant_id))
+    insights["negative_feedback"] = [
+        {**item, "at": business_time.to_eastern(item["at"])}
+        for item in insights["negative_feedback"]
+    ]
     return {
         "insights": insights,
         "assistant": {

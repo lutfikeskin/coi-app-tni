@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import and_
 
+from core import business_time
 from core.database import AuditEvent
 from core.logger import logger
 from core.spreadsheet_safety import spreadsheet_safe_row
@@ -211,14 +212,14 @@ class AuditService:
         filters = []
         if start_date:
             start = (
-                datetime.combine(start_date, datetime.min.time())
+                business_time.start_of_day_utc(start_date)
                 if isinstance(start_date, date) and not isinstance(start_date, datetime)
                 else start_date
             )
             filters.append(AuditEvent.timestamp >= start)
         if end_date:
             end = (
-                datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+                business_time.start_of_day_utc(end_date + timedelta(days=1))
                 if isinstance(end_date, date) and not isinstance(end_date, datetime)
                 else end_date
             )
@@ -280,7 +281,7 @@ class AuditService:
                     spreadsheet_safe_row(
                         {
                             "event_uuid": row.event_uuid,
-                            "timestamp": row.timestamp.isoformat(),
+                            "timestamp": business_time.to_eastern(row.timestamp).isoformat(),
                             "actor_email": row.actor_email or "system",
                             "actor_role": row.actor_role or "",
                             "action": row.action,

@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.agent.access import require_agent_access
 from core.application.agent.contracts import (
     PreparedAction,
@@ -63,7 +64,7 @@ class ToolOutcome:
 
 def _json_default(value: Any) -> Any:
     if isinstance(value, datetime):
-        return value.isoformat()
+        return business_time.to_eastern(value).isoformat()
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, Decimal):

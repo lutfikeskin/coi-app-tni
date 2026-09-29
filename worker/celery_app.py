@@ -11,6 +11,7 @@ from celery.schedules import crontab
 from celery.signals import after_setup_logger, after_setup_task_logger
 
 from core.application.job_operations import DEFAULT_JOB_LEASE_SECONDS
+from core.business_time import EASTERN
 from core.platform.log_streams import route_stream_handlers
 from core.platform.production import validate_production_environment
 
@@ -64,7 +65,7 @@ def _task_time_limits() -> tuple[int, int]:
     return soft, hard
 
 
-def _hour_utc(name: str, default: int) -> int:
+def _hour(name: str, default: int) -> int:
     raw = (os.environ.get(name) or "").strip()
     try:
         value = int(raw)
@@ -77,7 +78,7 @@ def _beat_schedule() -> dict[str, dict[str, object]]:
     reconcile_seconds = _positive_int("WEB_JOB_RECONCILE_INTERVAL_SECONDS", 120)
     cleanup_seconds = _positive_int("WEB_JOB_CLEANUP_INTERVAL_SECONDS", 300)
     bitrix_changed_minutes = _positive_int("BITRIX_CHANGED_SYNC_MINUTES", 60)
-    bitrix_full_hour = _hour_utc("BITRIX_FULL_SYNC_HOUR_UTC", 8)
+    bitrix_full_hour = _hour("BITRIX_FULL_SYNC_HOUR", 3)
     return {
         "reconcile-durable-jobs": {
             "task": "jobs.reconcile",
@@ -94,6 +95,7 @@ def _beat_schedule() -> dict[str, dict[str, object]]:
         },
         "bitrix-sync-full": {
             "task": "bitrix.sync_full",
+            # Eastern time: the app's timezone below.
             "schedule": crontab(minute=15, hour=bitrix_full_hour),
         },
     }
@@ -119,6 +121,9 @@ celery_app.conf.update(
     # re-logged every loguru line at WARNING.
     worker_redirect_stdouts=False,
     beat_schedule=_beat_schedule(),
+    # Clock times in the schedule (crontab) are US Eastern; messages stay UTC.
+    timezone=EASTERN.key,
+    enable_utc=True,
     **_redis_ssl_options(_broker_url()),
 )
 celery_app.autodiscover_tasks(["worker"])

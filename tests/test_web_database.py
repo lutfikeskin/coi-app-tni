@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from core import business_time
 from core.application.dto.policies import PolicySearchQuery
 from core.application.party_contacts import PartyContactService
 from core.application.portfolio import PortfolioService
@@ -55,7 +56,7 @@ def _seed(engine, *, count: int = 30, baseline: bool = False):
         uow.session.add(user)
         uow.session.flush()
         web_session = WebSessionService(uow.session).create(int(user.id))
-        today = date.today()
+        today = business_time.today()
         policies = []
         for index in range(count):
             policy = Policy(
@@ -158,7 +159,7 @@ def test_needs_customer_assignment_excludes_expired_and_canceled(monkeypatch, tm
     db_path = tmp_path / "needs-customer-active.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    today = date.today()
+    today = business_time.today()
     with UnitOfWork(engine) as uow:
         user = AppUser(email="operator@example.com", role="user", status="approved")
         uow.session.add(user)
@@ -223,7 +224,7 @@ def test_grouped_assignment_groups_by_account_then_name(monkeypatch, tmp_path):
     db_path = tmp_path / "grouped-assignment.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
-    today = date.today()
+    today = business_time.today()
     with UnitOfWork(engine) as uow:
         user = AppUser(email="operator@example.com", role="user", status="approved")
         uow.session.add(user)
@@ -430,7 +431,7 @@ def test_bulk_assignment_resolves_all_policies_in_group(monkeypatch, tmp_path):
             uow.session.query(Policy)
             .filter(
                 Policy.customer_id.is_(None),
-                Policy.expiration_date >= date.today(),
+                Policy.expiration_date >= business_time.today(),
             )
             .count()
         )
@@ -577,7 +578,7 @@ def test_bulk_assignment_rejects_business_name_without_partial_writes(monkeypatc
         assert uow.session.query(AccountAssignmentDecision).count() == 0
         assert (
             uow.session.query(Policy)
-            .filter(Policy.customer_id.is_(None), Policy.expiration_date >= date.today())
+            .filter(Policy.customer_id.is_(None), Policy.expiration_date >= business_time.today())
             .count()
             == 2
         )
@@ -1048,7 +1049,7 @@ def test_policy_ledger_sort_segments_and_grouping_are_url_backed(monkeypatch, tm
     session = _seed(engine, count=30)
     with UnitOfWork(engine) as uow:
         soon = uow.session.query(Policy).filter_by(policy_number="TNI-0003").one()
-        soon.expiration_date = date.today() + timedelta(days=10)
+        soon.expiration_date = business_time.today() + timedelta(days=10)
         uow.commit()
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
@@ -1242,7 +1243,7 @@ def test_customer_ledger_segments_sort_and_preview(monkeypatch, tmp_path):
     active_id, _orphan_ids = _seed_customer_directory(engine, orphan_count=2)
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
-        policy.expiration_date = date.today() + timedelta(days=20)
+        policy.expiration_date = business_time.today() + timedelta(days=20)
         uow.commit()
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
@@ -1493,9 +1494,9 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
     session = _seed(engine, count=3)
     with UnitOfWork(engine) as uow:
         policies = uow.session.query(Policy).order_by(Policy.id).all()
-        policies[0].expiration_date = date.today() + timedelta(days=10)
-        policies[1].expiration_date = date.today() + timedelta(days=45)
-        policies[2].expiration_date = date.today() + timedelta(days=120)
+        policies[0].expiration_date = business_time.today() + timedelta(days=10)
+        policies[1].expiration_date = business_time.today() + timedelta(days=45)
+        policies[2].expiration_date = business_time.today() + timedelta(days=120)
         uow.commit()
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
@@ -1658,7 +1659,7 @@ def test_database_reports_enforce_row_and_payload_limits_without_success_audit(
         for index, policy in enumerate(
             uow.session.query(Policy).order_by(Policy.id).all(), start=1
         ):
-            policy.expiration_date = date.today() + timedelta(days=index)
+            policy.expiration_date = business_time.today() + timedelta(days=index)
         uow.commit()
     row_limited = WebSettings(
         environment="development",
@@ -1742,7 +1743,7 @@ def _report_job_app(tmp_path, monkeypatch, name: str):
     session = _seed(engine, count=2)
     with UnitOfWork(engine) as uow:
         for policy in uow.session.query(Policy).all():
-            policy.expiration_date = date.today() + timedelta(days=1)
+            policy.expiration_date = business_time.today() + timedelta(days=1)
         uow.session.add(Customer(full_name="Web Directory Customer"))
         uow.commit()
     settings = WebSettings(
@@ -1886,7 +1887,7 @@ def test_database_report_generation_failure_does_not_record_success_audit(monkey
     session = _seed(engine, count=1)
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).one()
-        policy.expiration_date = date.today() + timedelta(days=1)
+        policy.expiration_date = business_time.today() + timedelta(days=1)
         uow.commit()
 
     def fail_render(*args, **kwargs):
@@ -2033,8 +2034,8 @@ def test_policy_scalar_update_is_atomic_versioned_and_audited(
         "carrier_name": "Northstar Mutual",
         "underwriter_name": "Jordan Lee",
         "naic_number": "12345",
-        "effective_date": date.today().isoformat(),
-        "expiration_date": (date.today() + timedelta(days=365)).isoformat(),
+        "effective_date": business_time.today().isoformat(),
+        "expiration_date": (business_time.today() + timedelta(days=365)).isoformat(),
         "premium": premium,
         "financial_responsibility_name": "Updated Fleet LLC",
         "insured_address": "100 Main Street",

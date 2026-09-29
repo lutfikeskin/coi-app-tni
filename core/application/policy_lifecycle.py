@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from core import business_time
 from core.database import Policy, PolicyMaster, PolicyTerm
 from utils.policy_number_utils import normalize_policy_number_for_master_key
 
@@ -73,7 +74,7 @@ def map_policy_status_to_term_status(policy_status: str | None) -> str:
 
 def resolve_policy_status(policy: Policy, today: date | None = None) -> str:
     """Resolve current display status without mutating the policy row."""
-    today = today or date.today()
+    today = today or business_time.today()
     policy_status = _normalize_status(getattr(policy, "policy_status", None))
     if policy_status in _EXPLICIT_STATUS_PRECEDENCE:
         return policy_status
@@ -145,10 +146,7 @@ class PolicyLifecycleService:
         )
         if term is None:
             next_sequence = (
-                self.session.query(PolicyTerm)
-                .filter_by(policy_master_id=master.id)
-                .count()
-                + 1
+                self.session.query(PolicyTerm).filter_by(policy_master_id=master.id).count() + 1
             )
             term = PolicyTerm(
                 tenant_id=DEFAULT_TENANT_ID,
@@ -178,10 +176,7 @@ class PolicyLifecycleService:
         term_status: str = "active",
     ) -> int:
         next_sequence = (
-            self.session.query(PolicyTerm)
-            .filter_by(policy_master_id=master_id)
-            .count()
-            + 1
+            self.session.query(PolicyTerm).filter_by(policy_master_id=master_id).count() + 1
         )
         term = PolicyTerm(
             tenant_id=DEFAULT_TENANT_ID,

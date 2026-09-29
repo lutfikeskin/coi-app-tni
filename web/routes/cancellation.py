@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
@@ -53,7 +54,7 @@ def _parse_policy_id(raw: str | int | None) -> int | None:
 
 def _parse_cancellation_date(raw: str | None) -> date:
     if not raw:
-        return date.today()
+        return business_time.today()
     try:
         return date.fromisoformat(raw)
     except ValueError as exc:
@@ -163,7 +164,7 @@ def _build_cancellation_page(
         agency_code=agency_code,
         missing_policy=missing_policy,
         notice=notice,
-        default_cancellation_date=date.today().isoformat(),
+        default_cancellation_date=business_time.today().isoformat(),
     )
     preview: CancellationPreviewPanel
     if parsed_id is not None and policy_ctx is not None:
@@ -173,7 +174,7 @@ def _build_cancellation_page(
             parsed_id,
             {
                 "policy_type": default_policy_type,
-                "cancellation_date": date.today(),
+                "cancellation_date": business_time.today(),
             },
         )
     else:

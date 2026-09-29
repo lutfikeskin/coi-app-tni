@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
 from pypdf import PdfWriter
 from sqlalchemy import create_engine, func, select
 
+from core import business_time
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.extraction_jobs import ExtractionJobExecutor, ExtractionJobService
 from core.application.malware_scan import AllowAllMalwareScanner
@@ -153,7 +154,7 @@ def seed_e2e_database(
         uow.session.flush()
         customer_id = int(customer.id)
 
-        today = date.today()
+        today = business_time.today()
         policy = Policy(
             policy_number=POLICY_NUMBER,
             insured_name="Ada Lovelace",

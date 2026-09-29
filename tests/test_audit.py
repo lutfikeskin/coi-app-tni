@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
+from core import business_time
 from core.audit import AuditActor, AuditService, sanitize_audit_metadata
 from core.database import AppUser, AuditEvent, Base, Policy, init_db
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
@@ -136,7 +137,7 @@ def test_audit_query_export_and_retention(mock_db_session):
     )
 
     rows, total = service.query(
-        start_date=date.today() - timedelta(days=2),
+        start_date=business_time.today() - timedelta(days=2),
         actor_email="owner@example.com",
         category="coi",
         page=1,

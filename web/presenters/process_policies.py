@@ -7,8 +7,8 @@ from typing import Literal
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from core import business_time
 from core.application.dto.common import PageResult
-from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
@@ -18,23 +18,25 @@ from core.application.extraction_review import (
     MANUAL_ENTRY_POLICY_TYPES,
     MANUAL_ENTRY_TEXT_FIELDS,
 )
+from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from core.application.policy_collection_edits import (
     coverage_code_options,
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label, is_unset_policy_type
 from core.display_format import coverage_display_order
-from web.pdfjs import pdfjs_available
 from modules.extraction.validation import (
     SystemReviewResult,
     derive_system_review_disposition,
     system_review_from_summary,
 )
+from web.pdfjs import pdfjs_available
 from web.presenters.process_policies_decision import (
     ProcessPoliciesDecisionView,
     ProcessPoliciesReviewDiffRowView,
     present_process_policies_decision,
 )
+
 
 @dataclass(frozen=True)
 class ProcessPoliciesRunRow:
@@ -197,7 +199,7 @@ class ProcessPoliciesJobView:
     can_remove: bool = False
     skip_action: str = ""
     skip_idempotency_key: str = ""
-    diff_rows: tuple["ProcessPoliciesReviewDiffRowView", ...] = ()
+    diff_rows: tuple[ProcessPoliciesReviewDiffRowView, ...] = ()
     system_review_disposition: str = "REVIEW"
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
@@ -352,9 +354,7 @@ class ProcessPoliciesReviewView:
 
 
 def _fmt_dt(value) -> str:
-    if value is None:
-        return "—"
-    return value.strftime("%Y-%m-%d %H:%M:%S")
+    return business_time.format_datetime(value, "%Y-%m-%d %I:%M:%S %p", empty="—")
 
 
 def _fmt_duration(ms: int | None) -> str:
@@ -489,10 +489,7 @@ def present_process_policies_queue(
     reviews = reviews or {}
     for detail in details:
         snapshot = detail.snapshot
-        if (
-            snapshot.status == JobStatus.CANCELLED
-            and snapshot.error_code == "discarded_by_user"
-        ):
+        if snapshot.status == JobStatus.CANCELLED and snapshot.error_code == "discarded_by_user":
             # Discarded failures remain durable for audit/history, but are no
             # longer actionable queue work.
             continue
@@ -512,10 +509,9 @@ def present_process_policies_queue(
                 review.system_reason_codes,
             )
         else:
-            system_review = (
-                system_review_from_summary(snapshot.result_summary)
-                or derive_system_review_disposition(None, None)
-            )
+            system_review = system_review_from_summary(
+                snapshot.result_summary
+            ) or derive_system_review_disposition(None, None)
         review_href = decision.review_href if decision is not None else None
         job_href = f"/policies/process/jobs/{snapshot.job_id}"
         row = ProcessPoliciesQueueRowView(
@@ -556,7 +552,9 @@ def present_process_policies_queue(
                 inflight_rows.append(row)
     # ``details`` are already newest-first.  A stable rank-only sort preserves
     # created-at/id ordering inside each disposition rank.
-    inflight_rows.sort(key=lambda row: 0 if row.status == "processing" else 1 if row.status == "queued" else 2)
+    inflight_rows.sort(
+        key=lambda row: 0 if row.status == "processing" else 1 if row.status == "queued" else 2
+    )
     decision_rows.sort(key=lambda row: -row.system_review_priority)
     extracting = bool(waiting_count or active_rows or decision_rows)
     return ProcessPoliciesQueueView(
@@ -569,9 +567,7 @@ def present_process_policies_queue(
         empty=not rows,
         poll=poll,
         status_href=status_href,
-        workflow_step=process_policies_workflow_step(
-            saved=saved, extracting=extracting
-        ),
+        workflow_step=process_policies_workflow_step(saved=saved, extracting=extracting),
     )
 
 
@@ -605,8 +601,7 @@ def present_process_policies_list(
             previous=_page_url(result.page - 1) if result.has_previous else None,
             next=_page_url(result.page + 1) if result.has_next else None,
             label=(
-                f"Page {result.page} of {max(1, result.total_pages)} · "
-                f"{result.total_items} runs"
+                f"Page {result.page} of {max(1, result.total_pages)} · {result.total_items} runs"
             ),
         ),
         empty=result.total_items == 0,
@@ -675,7 +670,9 @@ def present_process_policies_job(
     )
     decision = present_process_policies_decision(detail, review=review)
     if status == JobStatus.SUCCEEDED and decision.can_remove:
-        note = "The extracted snapshot is gone. Remove this item from the queue or re-upload the PDF."
+        note = (
+            "The extracted snapshot is gone. Remove this item from the queue or re-upload the PDF."
+        )
     elif status == JobStatus.SUCCEEDED:
         note = "This document is ready. Open review if the workbench did not open automatically."
     elif status in {JobStatus.FAILED, JobStatus.CANCELLED}:
@@ -694,8 +691,7 @@ def present_process_policies_job(
         run_href=run_href,
         review_href=decision.review_href,
         back_href="/policies/process",
-        poll=status
-        in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING},
+        poll=status in {JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING},
         note=note,
         can_retry=detail.can_retry,
         retry_unavailable_reason=detail.retry_unavailable_reason,
@@ -986,9 +982,7 @@ def present_process_policies_review(
         ),
         create_new_allowed=bool(duplicate.create_new_allowed) if duplicate else True,
         is_noop_match=bool(duplicate.is_noop) if duplicate else False,
-        existing_policy_number=(
-            duplicate.existing_policy_number if duplicate else ""
-        ),
+        existing_policy_number=(duplicate.existing_policy_number if duplicate else ""),
         selected_duplicate_action=selected_action,
         customer_match=customer_view,
         diff_rows=tuple(

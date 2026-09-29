@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+from core import business_time
 from core.application.policy_cancellations import PolicyCancellationService
 from core.application.policy_lifecycle import resolve_policy_status
 from core.database import Account, DocumentIssuance, Policy, PolicyCancellationEvent
@@ -27,8 +28,8 @@ def test_cancel_reinstate_and_pending_on_postgres(postgres_engine):
         policy = Policy(
             policy_number=f"CXL-{token}",
             account_id=account.id,
-            effective_date=date.today() - timedelta(days=30),
-            expiration_date=date.today() + timedelta(days=300),
+            effective_date=business_time.today() - timedelta(days=30),
+            expiration_date=business_time.today() + timedelta(days=300),
         )
         session.add(policy)
         session.flush()
@@ -57,7 +58,7 @@ def test_cancel_reinstate_and_pending_on_postgres(postgres_engine):
             policy_id=policy_id,
             tenant_id=1,
             reason_code="carrier_decision",
-            effective_date=date.today(),
+            effective_date=business_time.today(),
             comment="Carrier notice received.",
             expected_version=policy.version,
             idempotency_key=f"pg-cancel-{token}",
@@ -75,7 +76,7 @@ def test_cancel_reinstate_and_pending_on_postgres(postgres_engine):
         service.reinstate(
             policy_id=policy_id,
             tenant_id=1,
-            effective_date=date.today(),
+            effective_date=business_time.today(),
             comment="Carrier rescinded the notice.",
             expected_version=policy.version,
             idempotency_key=f"pg-reinstate-{token}",

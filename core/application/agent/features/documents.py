@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
+from core import business_time
 from core.application.agent.actions import (
     ActionRequest,
     ActionResult,
@@ -70,7 +71,9 @@ class LetterPrepareInput(ToolInput):
 def _overlay(kind: str, cancellation_date: str | None) -> dict:
     if kind == "cancellation":
         return {
-            "cancellation_date": date.fromisoformat(cancellation_date or date.today().isoformat())
+            "cancellation_date": date.fromisoformat(
+                cancellation_date or business_time.today().isoformat()
+            )
         }
     return {
         "cancellation_date": date.fromisoformat(cancellation_date) if cancellation_date else None
