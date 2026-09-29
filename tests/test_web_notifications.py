@@ -77,6 +77,11 @@ def test_badge_inbox_open_and_read_all(monkeypatch, tmp_path):
         assert 'id="notification-bell"' in page.text
         assert 'hx-get="/notifications/badge"' in page.text
         assert "Notifications, 2 unread" in page.text  # rendered with the page
+        # The bell opens a popover that loads its list only when opened.
+        assert 'popovertarget="notification-panel"' in page.text
+        assert 'id="notification-panel" class="notification-popover" popover' in page.text
+        assert 'hx-trigger="notifications:open"' in page.text
+        assert "Policy NTF-1 canceled" not in page.text
 
         badge = client.get("/notifications/badge", headers={"HX-Request": "true"})
         assert badge.status_code == 200
@@ -205,3 +210,107 @@ def test_bell_is_driven_by_the_visibility_script_with_the_configured_interval(
     assert 'hx-trigger="notifications:refresh"' in page.text
     assert "every 60s" not in page.text
     assert "/static/js/notification-bell.js" in page.text
+
+
+def test_popover_panel_groups_filters_and_marks_all_read(monkeypatch, tmp_path):
+    engine, sessions, ids = _setup(monkeypatch, tmp_path)
+    with UnitOfWork(engine) as uow:
+        service = NotificationService(uow.session)
+        for index, kind in enumerate(("policy.canceled", "policy.reinstated")):
+            service.notify(
+                recipients=[ids["admin"]],
+                kind=kind,
+                title=f"Popover item {index}",
+                body="Fleet LLC.",
+                link_path=f"/database/policies/{ids['policy']}",
+                dedupe_key=f"p-{index}",
+            )
+        uow.session.flush()
+        older = uow.session.query(Notification).filter_by(title="Popover item 1").one()
+        older.created_at = datetime(2026, 1, 15, 17, 0)
+        older.read_at = datetime(2026, 1, 15, 18, 0)
+        uow.commit()
+
+    admin = sessions["admin"]
+    htmx = {"HX-Request": "true"}
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        panel = client.get("/notifications/panel", headers=htmx)
+        assert panel.status_code == 200
+        assert "<html" not in panel.text.lower()
+        assert panel.headers["Cache-Control"] == "no-store"
+        assert "Popover item 0" in panel.text and "Popover item 1" in panel.text
+        assert ">Today<" in panel.text and ">Earlier<" in panel.text
+        assert "notification-tone-danger" in panel.text
+        assert "notification-tone-success" in panel.text
+        assert "Jan 15, 2026" in panel.text
+        assert 'title="Jan 15, 2026 · 12:00 PM ET"' in panel.text
+        assert 'hx-post="/notifications/read-all"' in panel.text
+        assert "View all notifications" in panel.text
+
+        unread = client.get("/notifications/panel?unread=1", headers=htmx)
+        assert "Popover item 0" in unread.text
+        assert "Popover item 1" not in unread.text
+
+        cleared = client.post(
+            "/notifications/read-all",
+            data={"_csrf": admin.csrf_token, "unread": "1"},
+            headers={"X-CSRF-Token": admin.csrf_token, **htmx},
+        )
+        assert cleared.status_code == 200
+        assert (
+            "You&#39;re all caught up." in cleared.text or "You're all caught up." in cleared.text
+        )
+        assert 'id="notification-bell"' in cleared.text
+        assert 'hx-swap-oob="outerHTML"' in cleared.text
+        assert (
+            "unread"
+            not in cleared.text.split('id="notification-bell"', 1)[1].split("</span>", 1)[0]
+        )
+        assert 'hx-post="/notifications/read-all"' not in cleared.text
+
+        inbox = client.get("/notifications")
+        assert "notification-group-label" in inbox.text
+        assert "Popover item 0" in inbox.text
+
+
+def test_when_labels_and_groups_use_eastern_days():
+    from core.application.notifications import NotificationView
+    from web.presenters.notifications import present_notification_groups, when_label
+
+    # 9:30 PM Eastern on Sep 29 is 01:30 UTC on Sep 30.
+    now = datetime(2026, 9, 30, 1, 30)
+    assert when_label(datetime(2026, 9, 30, 1, 29, 40), now) == "Just now"
+    assert when_label(datetime(2026, 9, 30, 1, 5), now) == "25 min ago"
+    assert when_label(datetime(2026, 9, 29, 13, 0), now) == "12 h ago"
+    assert when_label(datetime(2026, 9, 29, 3, 15), now) == "Yesterday, 11:15 PM"
+    assert when_label(datetime(2026, 9, 1, 16, 0), now) == "Sep 1, 12:00 PM"
+    assert when_label(datetime(2025, 12, 1, 16, 0), now) == "Dec 1, 2025"
+
+    def view(i, created_at, kind="policy.canceled"):
+        return NotificationView(
+            id=i,
+            kind=kind,
+            title=f"t{i}",
+            body="",
+            link_path="/",
+            created_at=created_at,
+            read=False,
+        )
+
+    groups = present_notification_groups(
+        [
+            view(1, datetime(2026, 9, 30, 1, 0)),
+            view(2, datetime(2026, 9, 29, 3, 15), kind="policy.bitrix_canceled"),
+            view(3, datetime(2026, 9, 1, 16, 0), kind="something.new"),
+        ],
+        now=now,
+    )
+    assert [(g.label, [r.title for r in g.rows]) for g in groups] == [
+        ("Today", ["t1"]),
+        ("Yesterday", ["t2"]),
+        ("Earlier", ["t3"]),
+    ]
+    assert (groups[1].rows[0].icon, groups[1].rows[0].tone) == ("alert", "warning")
+    assert (groups[2].rows[0].icon, groups[2].rows[0].tone) == ("bell", "neutral")
+    assert groups[0].rows[0].open_action == "/notifications/1/open"

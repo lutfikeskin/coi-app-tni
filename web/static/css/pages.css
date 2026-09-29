@@ -2402,40 +2402,113 @@
 .assistant-skill-edit summary { cursor: pointer; color: var(--brand); }
 
 
+/* Notification rows, shared by the bell popover and the inbox page. */
+.notification-group + .notification-group {
+  margin-top: 6px;
+}
+
+.notification-group-label {
+  margin: 0;
+  padding: 10px 8px 4px;
+  color: var(--ink-muted);
+  font: 600 .6875rem/1.2 var(--font-sans);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
 .notification-list {
   display: grid;
-  gap: 8px;
-  margin: 16px 0;
+  gap: 2px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .notification-open {
   display: grid;
-  gap: 2px;
+  grid-template-columns: 20px minmax(0, 1fr) 8px;
+  gap: 10px;
+  align-items: start;
   width: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--border-soft);
-  border-radius: 10px;
-  background: var(--surface-raised, transparent);
+  padding: 10px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.notification-item.is-unread .notification-open {
-  border-color: color-mix(in srgb, var(--brand) 45%, var(--border-soft));
+.notification-open:hover {
+  background: var(--surface-hover);
+}
+
+.notification-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.notification-icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--ink-muted);
+}
+
+.notification-icon .nav-icon-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.notification-tone-danger .notification-icon { color: var(--signal); }
+.notification-tone-warning .notification-icon { color: var(--warning); }
+.notification-tone-success .notification-icon { color: var(--success); }
+
+.notification-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notification-title {
+  color: var(--ink-strong);
+  font-size: .875rem;
+  line-height: 1.35;
 }
 
 .notification-item.is-unread .notification-title {
   font-weight: 700;
 }
 
-.notification-body,
+.notification-body {
+  color: var(--ink-secondary);
+  font-size: .8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .notification-time {
   color: var(--ink-muted);
-  font-size: .85rem;
+  font-size: .75rem;
+}
+
+.notification-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.notification-page-list {
+  max-width: 760px;
+  margin: 16px 0;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
 .policy-cancellation-form {
@@ -2475,4 +2548,46 @@
     justify-content: flex-start;
     max-width: none;
   }
+}
+
+/* Bitrix policy numbers to fix: a collapsible card above the premium preview. */
+.bx-number-issues details {
+  display: grid;
+  gap: 12px;
+}
+
+.bx-number-issues summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  cursor: pointer;
+  list-style-position: outside;
+}
+
+.bx-number-issues summary h2 {
+  display: inline;
+}
+
+.bx-number-issues-counts {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.bx-number-issues summary + .bx-import-scope {
+  margin-top: 8px;
+}
+
+.bx-number-issues .bx-contacts-group {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.bx-number-issues td {
+  overflow-wrap: anywhere;
+}
+
+.bx-muted {
+  color: var(--muted);
 }

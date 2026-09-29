@@ -176,7 +176,12 @@
 
     <div class="workspace">
       <div class="topbar">
-        {% if identity_email %}{% include "fragments/notification_bell.html" %}{% endif %}
+        {% if identity_email %}{% include "fragments/notification_bell.html" %}
+        <div id="notification-panel" class="notification-popover" popover role="dialog" aria-label="Notifications" tabindex="-1">
+          <div id="notification-panel-body" hx-get="/notifications/panel" hx-trigger="notifications:open" hx-target="this" hx-swap="innerHTML">
+            <p class="notification-panel-loading" role="status">Loading notifications…</p>
+          </div>
+        </div>{% endif %}
         {% if usage_visible %}<span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' |
           format(daily_cost) }}{% endif %}</span>{% endif %}
       </div>

@@ -380,3 +380,203 @@
   color: var(--brand-dark);
   font-weight: 650;
 }
+
+
+.topbar-bell-link {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* The bell's notification popover. Native popover: it sits in the top layer
+   (above the assistant panel), and Esc or a click outside closes it. The
+   script places it under the bell; these are fallbacks. */
+.notification-popover {
+  position: fixed;
+  inset: auto;
+  top: calc(var(--topbar-height) + 6px);
+  left: calc(var(--rail) + 12px);
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(70vh, 640px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+
+.notification-popover:focus {
+  outline: none;
+}
+
+.notification-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 6px;
+  background: var(--surface);
+}
+
+.notification-panel-title {
+  margin: 0;
+  color: var(--ink-strong);
+  font: 700 1rem/1.2 var(--font-display);
+}
+
+.notification-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.notification-panel-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.notification-panel-close:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.notification-panel-close .nav-icon-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.notification-mark-all {
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: 600 .8125rem/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.notification-mark-all:hover {
+  text-decoration: underline;
+}
+
+.notification-panel-filters {
+  display: flex;
+  gap: 18px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.notification-panel-filters a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-muted);
+  font-size: .8125rem;
+  text-decoration: none;
+}
+
+.notification-panel-filters a[aria-current="true"] {
+  border-bottom-color: var(--ink-strong);
+  color: var(--ink-strong);
+  font-weight: 600;
+}
+
+.notification-filter-count {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font: 700 .6875rem/1.4 var(--font-sans);
+  text-align: center;
+}
+
+.notification-panel-list {
+  padding: 2px 6px 6px;
+}
+
+.notification-panel-empty,
+.notification-panel-loading {
+  margin: 0;
+  padding: 28px 18px;
+  color: var(--ink-muted);
+  font-size: .875rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.notification-panel-all {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--brand);
+  font-size: .8125rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.notification-panel-all:hover {
+  text-decoration: underline;
+}
+
+/* The Popover API fallback (app.js) centers popovers; this one stays under
+   the bell, where the script places it. */
+.notification-popover.popover-fallback-open {
+  transform: none;
+}
+
+/* Phones: shell.css hides the topbar, and the bell with it. Show just the
+   bell, over the sticky mobile bar beside the logo, below the open menu. */
+@media (max-width: 820px) {
+  .topbar {
+    position: fixed;
+    top: 9px;
+    left: 52px;
+    z-index: 45;
+    display: flex;
+    width: auto;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .topbar::before,
+  .topbar-meta {
+    display: none;
+  }
+}
+
+@media (max-width: 719px) {
+  .notification-popover,
+  .notification-popover.popover-fallback-open {
+    inset: 0;
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+}

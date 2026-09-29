@@ -1,0 +1,32 @@
+{# Body of the bell's popover (#notification-panel-body). Loaded each time the popover
+   opens; "Mark all read" redraws it and, out of band, the bell count. #}
+{% import "fragments/notification_items.html" as items %}
+{% import "macros/ui.html" as ui %}
+<div class="notification-panel-head">
+  <h2 class="notification-panel-title">Notifications</h2>
+  <div class="notification-panel-actions">
+  {% if panel.unread_count %}
+  <form hx-boost="false" method="post" action="/notifications/read-all"
+    hx-post="/notifications/read-all" hx-target="#notification-panel-body" hx-swap="innerHTML"
+    hx-status:409="swap:innerHTML push:false" hx-status:422="swap:innerHTML push:false">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="unread" value="{{ '1' if panel.unread_only else '' }}">
+    <button type="submit" class="notification-mark-all">Mark all read</button>
+  </form>
+  {% endif %}
+  <button type="button" class="notification-panel-close" popovertarget="notification-panel" popovertargetaction="hide" aria-label="Close notifications">{{ ui.icon('x') }}</button>
+  </div>
+</div>
+<nav class="notification-panel-filters" aria-label="Notification filters">
+  <a href="/notifications" hx-get="/notifications/panel" hx-target="#notification-panel-body" hx-swap="innerHTML"{% if not panel.unread_only %} aria-current="true"{% endif %}>All</a>
+  <a href="/notifications?unread=1" hx-get="/notifications/panel?unread=1" hx-target="#notification-panel-body" hx-swap="innerHTML"{% if panel.unread_only %} aria-current="true"{% endif %}>Unread{% if panel.unread_count %} <span class="notification-filter-count">{{ panel.unread_count }}</span>{% endif %}</a>
+</nav>
+<div class="notification-panel-list">
+  {% if panel.groups %}
+  {{ items.notification_groups(panel.groups, csrf_token) }}
+  {% else %}
+  <p class="notification-panel-empty">{% if panel.unread_only %}You're all caught up.{% else %}No notifications yet. You'll hear here when a policy you follow is canceled, reinstated, or gets a cancellation request.{% endif %}</p>
+  {% endif %}
+</div>
+<a class="notification-panel-all" href="/notifications{% if panel.unread_only %}?unread=1{% endif %}">View all notifications{% if panel.more %} ({{ panel.more }} more){% endif %}</a>
+{% if bell_oob %}{% with oob=True %}{% include "fragments/notification_bell.html" %}{% endwith %}{% endif %}

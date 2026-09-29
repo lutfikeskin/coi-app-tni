@@ -1,37 +1,31 @@
-"""In-app notifications: bell badge, inbox page, open, and mark all read."""
+"""In-app notifications: bell badge, popover panel, inbox page, open, and mark all read."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.errors import ResourceNotFoundError
-from web.htmx import HTMX_VARY_HEADERS
+from web.htmx import HTMX_VARY_HEADERS, is_htmx_request
+from web.presenters.notifications import NotificationGroupView, present_notification_groups
 from web.routes.database import templates
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["notifications"])
 PAGE_SIZE = 25
-
-
-@dataclass(frozen=True)
-class NotificationRowView:
-    title: str
-    body: str
-    when_label: str
-    read: bool
-    open_action: str
+# The popover shows the newest few; the inbox page has the rest.
+PANEL_SIZE = 10
 
 
 @dataclass(frozen=True)
 class InboxView:
-    rows: tuple[NotificationRowView, ...]
+    groups: tuple[NotificationGroupView, ...]
     unread_count: int
     unread_only: bool
     page: int
@@ -90,16 +84,7 @@ def notification_inbox(
     total_pages = max(1, -(-result.total_items // PAGE_SIZE))
     suffix = "&unread=1" if unread_only else ""
     inbox = InboxView(
-        rows=tuple(
-            NotificationRowView(
-                title=item.title,
-                body=item.body,
-                when_label=business_time.format_datetime(item.created_at),
-                read=item.read,
-                open_action=f"/notifications/{item.id}/open",
-            )
-            for item in result.items
-        ),
+        groups=present_notification_groups(result.items, now=datetime.utcnow()),
         unread_count=unread_count,
         unread_only=unread_only,
         page=page,
@@ -122,6 +107,57 @@ def notification_inbox(
         context=shell,
         headers={"Vary": HTMX_VARY_HEADERS},
     )
+
+
+@dataclass(frozen=True)
+class PanelView:
+    groups: tuple[NotificationGroupView, ...]
+    unread_count: int
+    unread_only: bool
+    more: int
+
+
+def _truthy(value: str | None) -> bool:
+    return (value or "").strip() in {"1", "true", "yes"}
+
+
+def _render_panel(
+    request: Request, context: RequestContext, *, unread_only: bool, bell_oob: bool = False
+) -> HTMLResponse:
+    user_id = _user_id(context)
+    with request.app.state.runtime.unit_of_work() as uow:
+        service = request.app.state.runtime.notifications(uow.session)
+        result = service.inbox(user_id, page=1, page_size=PANEL_SIZE, unread_only=unread_only)
+        unread_count = service.unread_count(user_id)
+    request.app.state.shell_status_cache.put_unread(user_id, unread_count)
+    panel = PanelView(
+        groups=present_notification_groups(result.items, now=datetime.utcnow()),
+        unread_count=unread_count,
+        unread_only=unread_only,
+        more=max(0, result.total_items - len(result.items)),
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/notification_panel.html",
+        context={
+            "panel": panel,
+            "csrf_token": request.state.web_session.csrf_token,
+            "unread_count": unread_count,
+            "notification_poll_seconds": request.app.state.web_settings.notification_poll_seconds,
+            "bell_oob": bell_oob,
+        },
+        headers={"Vary": HTMX_VARY_HEADERS, "Cache-Control": "no-store"},
+    )
+
+
+@router.get("/notifications/panel", response_class=HTMLResponse)
+def notification_panel(
+    request: Request,
+    unread: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    """The bell's popover: the newest notifications, loaded each time it opens."""
+    return _render_panel(request, context, unread_only=_truthy(unread))
 
 
 @router.post("/notifications/{notification_id}/open")
@@ -148,10 +184,14 @@ def open_notification(
 @router.post("/notifications/read-all")
 def read_all_notifications(
     request: Request,
+    unread: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         request.app.state.runtime.notifications(uow.session).mark_all_read(_user_id(context))
         uow.commit()
     request.app.state.shell_status_cache.invalidate_unread(_user_id(context))
+    if is_htmx_request(request):
+        # From the popover: redraw it, and the bell count with it.
+        return _render_panel(request, context, unread_only=_truthy(unread), bell_oob=True)
     return RedirectResponse("/notifications", status_code=303)
