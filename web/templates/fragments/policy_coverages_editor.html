@@ -1,15 +1,13 @@
+{% import "macros/policy_sections.html" as sections %}
 {% from "fragments/process_policies_review_editors.html" import review_coverage_editor %}
-<section id="policy-coverages" class="record-section" aria-live="polite">
-  <div class="section-heading"><div class="section-heading-title"><h2>Coverages</h2><span>{{ coverage_editor.rows | length }}</span></div></div>
-  {% if coverage_editor.message %}<p class="form-notice notice-error" role="alert">{{ coverage_editor.message }}</p>{% endif %}
-  {% if coverage_notice %}<p class="form-notice notice-success" role="status">{{ coverage_notice }}</p>{% endif %}
-  <form hx-boost="false" class="coverage-editor" data-error-message="The coverage list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ coverage_editor.policy_id }}/coverages" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/database/policies/{{ coverage_editor.policy_id }}/coverages" hx-target="#policy-coverages" hx-swap="outerHTML" hx-disable="find button[type='submit']">
+<section id="policy-coverages" class="policy-section is-editing" data-policy-section data-editing aria-labelledby="policy-coverages-title">
+  <form class="coverage-editor" {{ sections.form_attrs("/database/policies/%d/coverages" % coverage_editor.policy_id, "policy-coverages", "coverage", draft=coverage_editor.message is not none) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ coverage_editor.version }}">
-    {{ review_coverage_editor(coverage_editor, saved_policy=true) }}
-    <div class="editor-actions">
-      <button type="submit">Save coverages</button>
-      <a href="{{ coverage_editor.cancel_href }}" hx-get="{{ coverage_editor.cancel_href }}" hx-target="#policy-coverages" hx-select="#policy-coverages" hx-swap="outerHTML" hx-disable="this">Cancel</a>
+    {{ sections.edit_head("policy-coverages", "Coverages", "Save coverages", coverage_editor.cancel_href, count=coverage_editor.rows | length) }}
+    {% if coverage_editor.message %}<p class="form-notice notice-error" role="alert">{{ coverage_editor.message }}</p>{% endif %}
+    <div class="policy-card is-editing">
+      {{ review_coverage_editor(coverage_editor, saved_policy=true) }}
     </div>
   </form>
 </section>

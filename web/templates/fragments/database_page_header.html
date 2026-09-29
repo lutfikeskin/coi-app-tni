@@ -1,22 +1,24 @@
 <header id="database-page-header" class="workspace-heading database-hero" {% if database_tab_oob
   %}hx-swap-oob="outerHTML" {% endif %}>
-  {# Every tab has the same kicker and one-line title, so the tabs below never move. #}
+  {# Every tab has the same kicker and one-line title, so the tabs below never move.
+     A record page (policy, customer) owns the h1, so the area title is a paragraph there. #}
+  {% set title_tag = "p" if database_detail_page else "h1" %}
   <div>
     {% if active_database_tab == "customers" %}
     <p class="page-kicker">Portfolio identities</p>
-    <h1>Database</h1>
+    <{{ title_tag }}{% if database_detail_page %} class="database-hero-title"{% endif %}>Database</{{ title_tag }}>
     {% elif active_database_tab == "needs_customer_assignment" %}
     <p class="page-kicker">Assignment queue · Active policies only</p>
-    <h1>Needs customer assignment</h1>
+    <{{ title_tag }}{% if database_detail_page %} class="database-hero-title"{% endif %}>Needs customer assignment</{{ title_tag }}>
     {% elif active_database_tab == "pending_cancellations" %}
     <p class="page-kicker">Watch list · Not a status</p>
-    <h1>Pending cancellations</h1>
+    <{{ title_tag }}{% if database_detail_page %} class="database-hero-title"{% endif %}>Pending cancellations</{{ title_tag }}>
     {% elif active_database_tab == "reports" %}
     <p class="page-kicker">Controlled exports</p>
-    <h1>Database</h1>
+    <{{ title_tag }}{% if database_detail_page %} class="database-hero-title"{% endif %}>Database</{{ title_tag }}>
     {% else %}
     <p class="page-kicker">Customer operations</p>
-    <h1>Database</h1>
+    <{{ title_tag }}{% if database_detail_page %} class="database-hero-title"{% endif %}>Database</{{ title_tag }}>
     {% endif %}
   </div>
   {% if active_database_tab == "policies" %}

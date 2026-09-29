@@ -1922,7 +1922,7 @@ def test_database_report_generation_failure_does_not_record_success_audit(monkey
         assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0
 
 
-def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_path):
+def test_policy_detail_reads_by_default_inside_the_database_area(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-detail.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -1936,22 +1936,105 @@ def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_
         missing = client.get("/database/policies/999999")
 
     assert detail.status_code == 200
-    assert "TNI-0002" in detail.text
-    assert "Auto Liability" in detail.text
-    assert 'name="coverages.0.combined_single_limit"' in detail.text
-    assert 'value="1000000"' in detail.text
-    assert 'value="Volvo"' in detail.text
-    assert 'value="VNL"' in detail.text
-    assert "Taylor Morgan" in detail.text
-    assert "Controlled-write migration slice" in detail.text
-    assert f'hx-post="/database/policies/{policy_id}"' in detail.text
-    assert 'id="policy-details"' in detail.text
-    assert 'id="policy-coverages"' in detail.text
-    assert 'class="review-collection-row"' in detail.text
-    assert f'hx-post="/database/policies/{policy_id}/coverages"' in detail.text
-    assert f'hx-post="/database/policies/{policy_id}/vehicles"' in detail.text
+    text = detail.text
+    # The Database header and tabs stay above the record; the record owns the h1.
+    assert 'id="database-tabs"' in text
+    assert 'href="/database/policies"  aria-current="page">Policies' in text
+    assert '<p class="database-hero-title">Database</p>' in text
+    assert '<h1 id="policy-hero-title">TNI-0002</h1>' in text
+    assert text.count("<h1") == 1
+    # Read views show stored values; no section is an open form.
+    assert "Auto Liability" in text
+    assert "$1,000,000" in text
+    assert "Volvo VNL" in text
+    assert "Taylor Morgan" in text
+    assert "<form hx-boost" not in text.split('id="policy-details"')[1].split("</section>")[0]
+    assert 'name="coverages.0.combined_single_limit"' not in text
+    assert 'name="vehicles.0.vin"' not in text
+    for section in ("details", "coverages", "vehicles", "drivers", "interests"):
+        assert f'hx-get="/database/policies/{policy_id}/{section}/edit"' in text
+    assert "Controlled-write migration slice" not in text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
+
+
+def test_policy_section_routes_open_editors_and_read_views(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-sections.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    htmx = {"HX-Request": "true", "HX-Target": "policy-vehicles"}
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        editor = client.get(f"/database/policies/{policy_id}/vehicles/edit", headers=htmx)
+        read = client.get(f"/database/policies/{policy_id}/vehicles", headers=htmx)
+        page_editor = client.get(f"/database/policies/{policy_id}/vehicles/edit")
+        page_read = client.get(f"/database/policies/{policy_id}/vehicles", follow_redirects=False)
+        missing = client.get("/database/policies/999999/drivers/edit", headers=htmx)
+
+    assert editor.status_code == 200
+    assert editor.text.lstrip().startswith('<section id="policy-vehicles"')
+    assert "data-editing" in editor.text
+    assert f'hx-post="/database/policies/{policy_id}/vehicles"' in editor.text
+    assert '<input type="hidden" name="version" value="1">' in editor.text
+    assert f'name="_csrf" value="{session.csrf_token}"' in editor.text
+    assert 'name="vehicles.0.vin"' in editor.text
+    assert "data-dirty-leave" in editor.text
+    assert "data-section-draft" not in editor.text
+    assert f'hx-get="/database/policies/{policy_id}/vehicles"' in editor.text
+    assert read.status_code == 200
+    assert read.text.lstrip().startswith("{%") is False
+    assert 'id="policy-vehicles"' in read.text and "data-editing" not in read.text
+    # Without HTMX the editor opens inside the full page, and a read link returns to it.
+    assert page_editor.status_code == 200
+    assert 'id="database-tabs"' in page_editor.text
+    assert 'name="vehicles.0.vin"' in page_editor.text
+    assert 'id="policy-cancellation"' in page_editor.text
+    assert page_read.status_code == 303
+    assert page_read.headers["location"] == f"/database/policies/{policy_id}#policy-vehicles"
+    assert missing.status_code == 404
+
+
+def _policy_detail_dto():
+    from datetime import date
+
+    from core.application.dto.policies import PolicyDetail
+
+    return PolicyDetail(
+        id=7,
+        version=1,
+        policy_number="TNI-0007",
+        insured_name="Read Only LLC",
+        business_name=None,
+        carrier_name="Example Mutual",
+        underwriter_name=None,
+        naic_number=None,
+        policy_type="commercial_auto",
+        status="active",
+        effective_date=date(2026, 1, 1),
+        expiration_date=date(2027, 1, 1),
+        premium=None,
+        address="",
+        coverages=(),
+        vehicles=(),
+        drivers=(),
+    )
+
+
+def test_policy_detail_hides_edit_links_without_write_access():
+    from web.presenters.database import present_policy_detail
+    from web.routes.database import templates
+
+    policy = _policy_detail_dto()
+    template = templates.get_template("fragments/policy_details_read.html")
+    readable = template.render(detail=present_policy_detail(policy, can_edit=False))
+    editable = template.render(detail=present_policy_detail(policy, can_edit=True))
+
+    assert "data-section-edit" not in readable
+    assert "data-section-edit" in editable
 
 
 def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_path):
@@ -1972,12 +2055,12 @@ def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_p
         )
 
     assert allowed.status_code == 200
-    assert f'href="{review_back}"' in allowed.text
-    assert "← Back to review" in allowed.text
+    assert f'<a class="back-link" href="{review_back}">' in allowed.text
+    assert '<span aria-hidden="true">‹ </span>Review</a>' in allowed.text
     assert rejected.status_code == 200
-    assert 'href="/database/policies"' in rejected.text
-    assert "← Back to policies" in rejected.text
-    assert "← Back to review" not in rejected.text
+    assert '<a class="back-link" href="/database/policies">' in rejected.text
+    assert '<span aria-hidden="true">‹ </span>Policies</a>' in rejected.text
+    assert "evil.example" not in rejected.text
 
 
 def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
@@ -2006,16 +2089,20 @@ def test_policy_detail_editor_contains_canonical_values_version_and_csrf(monkeyp
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         response = client.get(
-            f"/database/policies/{policy_id}",
-            headers={"HX-Request": "true"},
+            f"/database/policies/{policy_id}/details/edit",
+            headers={"HX-Request": "true", "HX-Target": "policy-details"},
         )
 
     assert response.status_code == 200
     assert '<section id="policy-details"' in response.text
     assert '<input type="hidden" name="version" value="1">' in response.text
     assert f'name="_csrf" value="{session.csrf_token}"' in response.text
-    assert 'name="insured_name" value="Fleet 2 LLC"' in response.text
-    assert 'class="review-field-input"' in response.text
+    assert (
+        'name="insured_name"\n            value="Fleet 2 LLC" data-original="Fleet 2 LLC"'
+        in response.text
+    )
+    assert 'class="policy-field-input"' in response.text
+    assert 'aria-label="Save details"' in response.text
 
 
 @pytest.mark.parametrize("premium, amount", [("$2,500.00", "2500"), ("0", "0"), ("", None)])
@@ -2183,7 +2270,7 @@ def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_coll
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}",
+            f"/database/policies/{policy_id}/vehicles/edit",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2302,7 +2389,7 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}",
+            f"/database/policies/{policy_id}/drivers/edit",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2315,7 +2402,7 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     assert 'name="drivers.0.full_name"' in editor.text
     assert response.status_code == 200
     assert "Taylor Morgan Updated" in response.text
-    assert "checked" in response.text
+    assert '<span class="status-badge status-canceled">Excluded</span>' in response.text
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.version == 2
@@ -2436,7 +2523,7 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}",
+            f"/database/policies/{policy_id}/coverages/edit",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2449,7 +2536,8 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
     assert 'name="coverages.0.coverage_code"' in editor.text
     assert vin in editor.text
     assert response.status_code == 200
-    assert "AUTO_LIAB_CSL" in response.text and "COMP" in response.text
+    assert "Auto Liability - Combined Single Limit" in response.text
+    assert "Comprehensive / OTC" in response.text
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.version == 2
@@ -2572,7 +2660,9 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         detail = client.get(f"/database/policies/{policy_id}")
-        editor = client.get(f"/database/policies/{policy_id}", headers={"HX-Request": "true"})
+        editor = client.get(
+            f"/database/policies/{policy_id}/interests/edit", headers={"HX-Request": "true"}
+        )
         response = client.post(
             f"/database/policies/{policy_id}/interests",
             data=form,

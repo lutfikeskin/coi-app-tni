@@ -2,9 +2,12 @@
   // htmx:after:swap reassigns ctx.sourceElement to the swap target when the
   // source element was inside it (job page Gmail forms live in the results
   // panel), so requests are marked at before:request instead.
+  // After an outerHTML swap of its own container, sourceElement is no longer an
+  // Element, so check the type before reading attributes.
   const isGmailRequest = (ctx) =>
     ctx.isCoiGmailRequest === true ||
-    ctx.sourceElement?.hasAttribute('data-coi-gmail-request');
+    (ctx.sourceElement instanceof Element
+      && ctx.sourceElement.hasAttribute('data-coi-gmail-request'));
   const closeWaitingTab = (ctx) => {
     if (ctx.gmailWindow && !ctx.gmailWindow.closed) ctx.gmailWindow.close();
     ctx.gmailWindow = null;

@@ -1,15 +1,13 @@
+{% import "macros/policy_sections.html" as sections %}
 {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor %}
-<section id="policy-vehicles" class="record-section" aria-live="polite">
-  <div class="section-heading"><div class="section-heading-title"><h2>Vehicles</h2><span>{{ vehicle_editor.rows | length }}</span></div></div>
-  {% if vehicle_editor.message %}<p class="form-notice notice-error" role="alert">{{ vehicle_editor.message }}</p>{% endif %}
-  {% if vehicle_notice %}<p class="form-notice notice-success" role="status">{{ vehicle_notice }}</p>{% endif %}
-  <form hx-boost="false" class="vehicle-editor" data-error-message="The vehicle list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ vehicle_editor.policy_id }}/vehicles" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/database/policies/{{ vehicle_editor.policy_id }}/vehicles" hx-target="#policy-vehicles" hx-swap="outerHTML" hx-disable="find button[type='submit']">
+<section id="policy-vehicles" class="policy-section is-editing" data-policy-section data-editing aria-labelledby="policy-vehicles-title">
+  <form class="vehicle-editor" {{ sections.form_attrs("/database/policies/%d/vehicles" % vehicle_editor.policy_id, "policy-vehicles", "vehicle", draft=vehicle_editor.message is not none) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ vehicle_editor.version }}">
-    {{ review_vehicle_editor(vehicle_editor, saved_policy=true) }}
-    <div class="editor-actions">
-      <button type="submit">Save vehicles</button>
-      <a href="{{ vehicle_editor.cancel_href }}" hx-get="{{ vehicle_editor.cancel_href }}" hx-target="#policy-vehicles" hx-select="#policy-vehicles" hx-swap="outerHTML" hx-disable="this">Cancel</a>
+    {{ sections.edit_head("policy-vehicles", "Vehicles", "Save vehicles", vehicle_editor.cancel_href, count=vehicle_editor.rows | length) }}
+    {% if vehicle_editor.message %}<p class="form-notice notice-error" role="alert">{{ vehicle_editor.message }}</p>{% endif %}
+    <div class="policy-card is-editing">
+      {{ review_vehicle_editor(vehicle_editor, saved_policy=true) }}
     </div>
   </form>
 </section>

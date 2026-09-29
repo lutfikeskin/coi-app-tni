@@ -16,7 +16,7 @@ Search, inspect, edit, assign, export, and remove policy/customer records throug
 ## Current behavior
 
 - `/database` is the workspace entry. Policy lists, customer lists, assignment queues, and reports have URL-backed filters, paging, and full-page or HTMX responses.
-- Policy pages expose details, related policy context, history, Create COI handoff, and controlled editors for details, vehicles, drivers, coverages, and additional interests. Delete has a separate confirmation route and post action.
+- Policy pages sit under the Database header and tabs and expose details, related policy context, history, Create COI handoff, and controlled editors for details, vehicles, drivers, coverages, and additional interests. Sections read by default; Edit (write access only) swaps one section for its editor, loaded at the current policy version, and only one section is open at a time. The editor counts changed fields, Cancel asks before discarding them, and a rejected save keeps the draft under the leave-page warning. Delete has a separate confirmation route and post action.
 - A policy linked to a Bitrix deal shows a Bitrix card with the deal contact's email, the sales manager, and the responsible agent, all filled by Bitrix sync. When `BITRIX_WEBHOOK_URL` is set, a "Go to Deal on Bitrix" link opens the deal in a new tab. The link uses the portal origin only; the webhook path and token are never rendered.
 - The policy table can add optional Customer Email, Sales Manager, Responsible Agent, and Bitrix Deal columns through the URL-backed `cols` chooser. Search also matches the Bitrix email and people names.
 - Customer pages support query/filter/paging, customer detail, personal-name repair, and alternate entity creation. Customer mutations carry the expected customer version and keep the form on conflict or validation failure.
@@ -31,7 +31,8 @@ Search, inspect, edit, assign, export, and remove policy/customer records throug
 |---|---|---|---|
 | Browse/filter policies | `GET /database/policies` | Paginated policy table | Invalid filter/page returns validation feedback |
 | Open policy | `GET /database/policies/{policy_id}` | Detail page | Missing or unauthorized policy returns not found/forbidden |
-| Edit a section | `GET/POST /database/policies/{policy_id}/{section}` | Editor then refreshed detail | Field errors and stale-version conflicts preserve submitted values |
+| Edit a section | `GET /database/policies/{policy_id}/{section}/edit`, then `POST /database/policies/{policy_id}` (details) or `/{section}` | Editor, then the section's read view (details also refresh the page hero) | Field errors (422) and stale-version conflicts (409) keep the editor with the submitted values |
+| Close a section editor | `GET /database/policies/{policy_id}/{section}` | The section's read view; without HTMX, a redirect to the detail page | Missing policy returns not found |
 | View history | `GET /database/policies/{policy_id}/history` | Timeline and change detail | Missing policy returns not found |
 | Delete policy | `GET/POST /database/policies/{policy_id}/delete` | Confirm then audited delete | Missing confirmation or dependency/conflict leaves record intact |
 | Browse customers | `GET /database/customers*` | Paginated filtered results/detail | Invalid page or missing customer is reported |

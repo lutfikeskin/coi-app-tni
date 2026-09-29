@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date, datetime
 from urllib.parse import urlencode
 
@@ -120,6 +121,42 @@ class ServicingContactView:
 
 
 @dataclass(frozen=True)
+class PolicyFieldView:
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class PolicyCoverageRowView:
+    name: str
+    scope: str
+    limit: str
+    deductible: str
+
+
+@dataclass(frozen=True)
+class PolicyVehicleRowView:
+    year: str
+    make_model: str
+    vin: str
+    vehicle_type: str
+
+
+@dataclass(frozen=True)
+class PolicyDriverRowView:
+    name: str
+    license_number: str
+    is_excluded: bool
+
+
+@dataclass(frozen=True)
+class PolicyInterestRowView:
+    name: str
+    interest_type: str
+    address: str
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -134,6 +171,18 @@ class PolicyDetailView:
     bitrix: PolicyBitrixView | None = None
     servicing_contact: ServicingContactView | None = None
     assignment_href: str = ""
+    # Section Edit links render only for people who may save the edit.
+    can_edit: bool = False
+    initial: str = "?"
+    effective_label: str = "—"
+    expiration_label: str = "—"
+    relative_label: str = ""
+    relative_tone: str = "none"
+    fields: tuple[PolicyFieldView, ...] = ()
+    coverage_rows: tuple[PolicyCoverageRowView, ...] = ()
+    vehicle_rows: tuple[PolicyVehicleRowView, ...] = ()
+    driver_rows: tuple[PolicyDriverRowView, ...] = ()
+    interest_rows: tuple[PolicyInterestRowView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -193,6 +242,8 @@ class PolicyEditorView:
     errors: dict[str, str]
     message: str | None
     cancel_href: str
+    # Stored values, so a re-rendered draft still marks what differs from them.
+    originals: dict[str, str] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1181,11 +1232,14 @@ def present_policy_detail(
     notice: str | None = None,
     notice_tone: str = "success",
     bitrix_portal_url: str = "",
+    can_edit: bool = False,
+    today: date | None = None,
 ) -> PolicyDetailView:
     if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
-        back_label = "← Back to review"
+        back_label = "Review"
     else:
-        back_label = "← Back to policies"
+        back_label = "Policies"
+    relative, tone, _bucket = ledger_timing(policy, today or business_time.today())
     return PolicyDetailView(
         policy=policy,
         status_label=_status_label(policy.status),
@@ -1206,7 +1260,99 @@ def present_policy_detail(
         bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
         servicing_contact=_present_servicing_contact(policy),
         assignment_href=f"/database/needs-customer-assignment/{policy.id}",
+        can_edit=can_edit,
+        initial=(policy.insured_name or "?").strip()[:1].upper() or "?",
+        effective_label=_slash_date(policy.effective_date),
+        expiration_label=_slash_date(policy.expiration_date),
+        relative_label=relative,
+        relative_tone=tone,
+        fields=_policy_fields(policy),
+        coverage_rows=_policy_coverage_rows(policy),
+        vehicle_rows=tuple(
+            PolicyVehicleRowView(
+                year=str(vehicle.year or ""),
+                make_model=" ".join(part for part in (vehicle.make, vehicle.model) if part),
+                vin=vehicle.vin or "",
+                vehicle_type=vehicle.vehicle_type or "",
+            )
+            for vehicle in policy.vehicles
+        ),
+        driver_rows=tuple(
+            PolicyDriverRowView(
+                name=driver.full_name,
+                license_number=driver.license_number or "",
+                is_excluded=driver.is_excluded,
+            )
+            for driver in policy.drivers
+        ),
+        interest_rows=tuple(
+            PolicyInterestRowView(
+                name=interest.name,
+                interest_type=interest.interest_type or "",
+                address=interest.address or "",
+            )
+            for interest in policy.additional_interests
+        ),
     )
+
+
+def _slash_date(value: date | None) -> str:
+    return value.strftime("%m/%d/%Y") if value else "—"
+
+
+def _policy_fields(policy: PolicyDetail) -> tuple[PolicyFieldView, ...]:
+    """The Policy details grid, in the order of its editor cells."""
+    state_zip = " · ".join(part for part in (policy.insured_state_code, policy.insured_zip) if part)
+    return tuple(
+        PolicyFieldView(label, value or "")
+        for label, value in (
+            ("Insured name", policy.insured_name),
+            ("Business name", policy.business_name),
+            ("Carrier", policy.carrier_name),
+            ("Underwriter", policy.underwriter_name),
+            ("NAIC number", policy.naic_number),
+            ("Premium", policy.premium),
+            ("Effective date", policy.effective_date and _slash_date(policy.effective_date)),
+            ("Expiration date", policy.expiration_date and _slash_date(policy.expiration_date)),
+            ("Financial responsibility", policy.financial_responsibility_name),
+            ("Address", policy.insured_address),
+            ("City", policy.insured_city),
+            ("State · ZIP", state_zip),
+        )
+    )
+
+
+def _policy_coverage_rows(policy: PolicyDetail) -> tuple[PolicyCoverageRowView, ...]:
+    vehicles = {
+        (vehicle.vin or "").upper(): " ".join(
+            str(part) for part in (vehicle.year, vehicle.make, vehicle.model) if part
+        )
+        for vehicle in policy.vehicles
+        if vehicle.vin
+    }
+    ordered = sorted(
+        policy.coverages,
+        key=lambda coverage: coverage_display_order(
+            {"coverage_code": coverage.code or "", "vehicle_vin": coverage.vehicle_vin or ""}
+        ),
+    )
+    rows = []
+    for coverage in ordered:
+        vin = (coverage.vehicle_vin or "").upper()
+        scope = ""
+        if vin:
+            scope = f"{vehicles.get(vin) or 'Vehicle'} · VIN …{vin[-6:]}"
+        rows.append(
+            PolicyCoverageRowView(
+                name=_coverage_display_name(coverage),
+                scope=scope,
+                limit=_coverage_limit_label(coverage),
+                deductible=(
+                    format_currency(coverage.deductible) if coverage.deductible is not None else "—"
+                ),
+            )
+        )
+    return tuple(rows)
 
 
 def _tel_href(value: str) -> str:
@@ -1288,7 +1434,8 @@ def present_policy_editor(
         values=values or canonical,
         errors=errors or {},
         message=message,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/details",
+        originals=canonical,
     )
 
 
@@ -1424,7 +1571,7 @@ def present_vehicle_editor(
         ),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/vehicles",
     )
 
 
@@ -1454,7 +1601,7 @@ def present_driver_editor(
         ),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/drivers",
     )
 
 
@@ -1494,7 +1641,7 @@ def present_coverage_editor(
         vehicle_options=eligible_vehicle_options(policy.vehicles),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/coverages",
     )
 
 
@@ -1525,7 +1672,7 @@ def present_interest_editor(
         type_options=interest_type_options(),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/interests",
     )
 
 
