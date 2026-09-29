@@ -2449,3 +2449,30 @@
   gap: 6px;
   margin-top: 6px;
 }
+
+
+/* Bitrix area: compact sync status in the Database-style header. */
+.bx-sync-compact {
+  justify-content: flex-end;
+  max-width: 560px;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+}
+
+.bx-sync-compact .bx-sync-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bx-sync-compact .bx-sync-notice {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .bx-sync-compact {
+    justify-content: flex-start;
+    max-width: none;
+  }
+}

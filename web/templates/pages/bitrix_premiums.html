@@ -1,8 +1,10 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<div class="bx-page">
+<div class="database-page bitrix-page">
   {% set bitrix_tab = "premiums" %}
   {% include "fragments/bitrix_hub_header.html" %}
-  {% include "fragments/bitrix_preview_workspace.html" %}
+  <div class="bx-page">
+    {% include "fragments/bitrix_preview_workspace.html" %}
+  </div>
 </div>
 {% endblock %}
