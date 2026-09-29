@@ -13,6 +13,13 @@ from urllib.parse import urlparse
 
 import requests
 
+from integrations.bitrix.contacts import (
+    BitrixContact,
+    BitrixDealContacts,
+    parse_contact_row,
+    parse_deal_contacts,
+)
+
 DEAL_ENTITY_TYPE_ID = 2
 NEW_POLICY_NUMBER_FIELD = "ufCrm_1666791591446"
 PREMIUM_PRICE_FIELD = "ufCrm_1676991837071"
@@ -137,6 +144,8 @@ class BitrixClient:
         self._last_request_at: float | None = None
         # Set by iter_deal_items: True when max_records stopped the listing early.
         self.last_list_truncated = False
+        # Set by deal_contact_links: False when any chunk was read incompletely.
+        self.last_links_complete = True
 
     def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         for delay in (*self.retry_delays, None):
@@ -382,6 +391,48 @@ class BitrixClient:
                         emails[str(row.get("ID"))] = value
                         break
         return emails
+
+    def deal_contact_links(self, deal_ids: Iterable[Any]) -> dict[str, BitrixDealContacts]:
+        """Map deal ID to its primary contact, all contacts, and company.
+
+        Sets ``last_links_complete`` to False when any chunk could not be read
+        in full; deals missing from the result were then not proven absent.
+        """
+        ids = _unique_ids(deal_ids)
+        links: dict[str, BitrixDealContacts] = {}
+        complete = True
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            for item in self.iter_deal_items(
+                select=["id", "contactId", "contactIds", "companyId"],
+                filter_={"@id": [int(deal_id) for deal_id in chunk]},
+                max_records=len(chunk),
+            ):
+                parsed = parse_deal_contacts(item)
+                if parsed is not None and parsed.deal_id in chunk:
+                    links[parsed.deal_id] = parsed
+            complete = complete and not self.last_list_truncated
+        self.last_links_complete = complete
+        return links
+
+    def contact_details(self, contact_ids: Iterable[Any]) -> dict[str, BitrixContact]:
+        """Map contact ID to its name, job title, phones, and emails."""
+        ids = _unique_ids(contact_ids)
+        contacts: dict[str, BitrixContact] = {}
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            data = self.call(
+                "crm.contact.list",
+                {
+                    "filter": {"@ID": chunk},
+                    "select": ["ID", "NAME", "LAST_NAME", "POST", "PHONE", "EMAIL"],
+                },
+            )
+            for row in data.get("result") or []:
+                parsed = parse_contact_row(row) if isinstance(row, dict) else None
+                if parsed is not None and parsed.contact_id in chunk:
+                    contacts[parsed.contact_id] = parsed
+        return contacts
 
     def user_names(self, user_ids: Iterable[Any]) -> dict[str, str]:
         """Map Bitrix user ID to display name. Needs the user_basic webhook scope."""

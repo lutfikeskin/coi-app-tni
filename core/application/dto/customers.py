@@ -109,3 +109,27 @@ class CustomerDetail:
     aliases: tuple[PartyAliasSummary, ...]
     policies: tuple[CustomerPolicySummary, ...]
     is_orphan: bool
+
+
+@dataclass(frozen=True)
+class ContactPointSummary:
+    kind: str  # "phone" or "email"
+    value: str
+    label: str | None
+    source: str
+    is_primary: bool
+
+
+@dataclass(frozen=True)
+class ServicingContactSummary:
+    """A servicing customer's name and how to reach them.
+
+    ``phone`` and ``email`` come from the party's active contact points first
+    and fall back to the legacy ``customers.primary_*`` columns.
+    """
+
+    customer_id: int | None
+    name: str
+    phone: str | None
+    email: str | None
+    points: tuple[ContactPointSummary, ...] = ()

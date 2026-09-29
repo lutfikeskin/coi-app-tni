@@ -1142,6 +1142,18 @@
   overflow-wrap: anywhere;
 }
 
+.policy-contact-more {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.policy-contact-more small {
+  color: var(--ink-secondary);
+}
+
 .policy-side .policy-edit-icon {
   width: 28px;
   height: 28px;

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from core.application.dto.customers import ServicingContactSummary
+
 POLICY_SORTS = frozenset(
     {
         "updated_desc",
@@ -207,6 +209,7 @@ class PolicyDetail:
     bitrix_sales_manager_name: str | None = None
     bitrix_responsible_agent_name: str | None = None
     bitrix_synced_at: datetime | None = None
+    servicing_contact: ServicingContactSummary | None = None
 
 
 @dataclass(frozen=True)

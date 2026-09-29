@@ -43,6 +43,8 @@ ENTERPRISE_TABLES = (
     "artifacts",
     "document_issuances",
     "coi_holders",
+    "external_references",
+    "party_contact_points",
 )
 
 ALEMBIC_HEAD_REVISION = repository_heads()[0]

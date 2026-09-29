@@ -20,6 +20,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    false,
     inspect,
     text,
 )
@@ -397,6 +398,10 @@ class CustomerEntity(Base):
 
 class Party(Base):
     __tablename__ = "parties"
+    __table_args__ = (
+        # Tenant-safe composite FK target for external_references and contact points.
+        Index("uq_parties_tenant_id", "tenant_id", "id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -409,6 +414,120 @@ class Party(Base):
 
     aliases = relationship("PartyAlias", back_populates="party", cascade="all, delete-orphan")
     roles = relationship("AccountPartyRole", back_populates="party", cascade="all, delete-orphan")
+    # Read side only; PartyContactService is the writer.
+    contact_points = relationship(
+        "PartyContactPoint",
+        viewonly=True,
+        order_by=lambda: (
+            PartyContactPoint.is_primary.desc(),
+            PartyContactPoint.kind,
+            PartyContactPoint.id,
+        ),
+    )
+
+
+class PartyContactPoint(Base):
+    """One phone number or email address of a party, owned by the source that supplied it."""
+
+    __tablename__ = "party_contact_points"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "party_id"],
+            ["parties.tenant_id", "parties.id"],
+            ondelete="CASCADE",
+            name="fk_party_contact_points_party_tenant",
+        ),
+        CheckConstraint("tenant_id > 0", name="ck_party_contact_points_tenant_positive"),
+        CheckConstraint("kind IN ('phone', 'email')", name="ck_party_contact_points_kind"),
+        CheckConstraint("length(value) > 0", name="ck_party_contact_points_value_nonempty"),
+        CheckConstraint(
+            "length(normalized_value) > 0", name="ck_party_contact_points_normalized_nonempty"
+        ),
+        CheckConstraint("length(source) > 0", name="ck_party_contact_points_source_nonempty"),
+        Index(
+            "uq_party_contact_points_active",
+            "tenant_id",
+            "party_id",
+            "kind",
+            "normalized_value",
+            "source",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+            sqlite_where=text("ended_at IS NULL"),
+        ),
+        Index(
+            "uq_party_contact_points_primary",
+            "tenant_id",
+            "party_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("is_primary AND ended_at IS NULL"),
+            sqlite_where=text("is_primary = 1 AND ended_at IS NULL"),
+        ),
+        Index("ix_party_contact_points_lookup", "tenant_id", "kind", "normalized_value"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    party_id = Column(Integer, nullable=False)
+    kind = Column(String(16), nullable=False)
+    value = Column(String(320), nullable=False)
+    normalized_value = Column(String(320), nullable=False)
+    label = Column(String(32), nullable=True)
+    is_primary = Column(Boolean, nullable=False, default=False, server_default=false())
+    source = Column(String(32), nullable=False)
+    first_seen_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    ended_at = Column(DateTime, nullable=True)
+
+
+class ExternalReference(Base):
+    """Maps one record in an outside system to exactly one local party or account."""
+
+    __tablename__ = "external_references"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "party_id"],
+            ["parties.tenant_id", "parties.id"],
+            ondelete="RESTRICT",
+            name="fk_external_references_party_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "account_id"],
+            ["accounts.tenant_id", "accounts.id"],
+            ondelete="RESTRICT",
+            name="fk_external_references_account_tenant",
+        ),
+        CheckConstraint("tenant_id > 0", name="ck_external_references_tenant_positive"),
+        CheckConstraint("length(source_system) > 0", name="ck_external_references_source_nonempty"),
+        CheckConstraint("length(external_type) > 0", name="ck_external_references_type_nonempty"),
+        CheckConstraint("length(external_id) > 0", name="ck_external_references_id_nonempty"),
+        CheckConstraint(
+            "(party_id IS NULL) <> (account_id IS NULL)", name="ck_external_references_one_target"
+        ),
+        Index(
+            "uq_external_references_source",
+            "tenant_id",
+            "source_system",
+            "external_type",
+            "external_id",
+            unique=True,
+        ),
+        Index("ix_external_references_party", "tenant_id", "party_id"),
+        Index("ix_external_references_account", "tenant_id", "account_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    source_system = Column(String(32), nullable=False)
+    external_type = Column(String(32), nullable=False)
+    external_id = Column(String(64), nullable=False)
+    party_id = Column(Integer, nullable=True)
+    account_id = Column(Integer, nullable=True)
+    first_seen_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
 
 
 class PartyAlias(Base):
@@ -428,6 +547,10 @@ class PartyAlias(Base):
 
 class Account(Base):
     __tablename__ = "accounts"
+    __table_args__ = (
+        # Tenant-safe composite FK target for external_references.
+        Index("uq_accounts_tenant_id", "tenant_id", "id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -1660,13 +1783,19 @@ def _init_sqlite_engine(sqlite_db_name: str):
             _acquire_sqlite_schema_lock(connection, sqlite_db_name)
         try:
             # Existing SQLite files never receive new unique indexes through
-            # create_all. Create the tenant-safe policy_terms index before the
-            # policy_revisions composite foreign key can require it.
-            if "policy_terms" in set(inspect(connection).get_table_names()):
-                connection.exec_driver_sql(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_policy_terms_tenant_id "
-                    "ON policy_terms (tenant_id, id)"
-                )
+            # create_all. Create the tenant-safe (tenant_id, id) indexes before
+            # the composite foreign keys of new tables can require them.
+            existing_tables = set(inspect(connection).get_table_names())
+            for index_name, table_name in (
+                ("uq_policy_terms_tenant_id", "policy_terms"),
+                ("uq_parties_tenant_id", "parties"),
+                ("uq_accounts_tenant_id", "accounts"),
+            ):
+                if table_name in existing_tables:
+                    connection.exec_driver_sql(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table_name} (tenant_id, id)"
+                    )
             Base.metadata.create_all(connection)
             if engine.dialect.name == "sqlite":
                 _apply_sqlite_compatibility_upgrades(connection)

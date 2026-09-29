@@ -115,6 +115,7 @@ class PolicyRowView:
     sales_manager: str = ""
     responsible_agent: str = ""
     bitrix_deal_href: str = ""
+    has_bitrix_deal: bool = False
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,26 @@ class PolicyBitrixView:
 
 
 @dataclass(frozen=True)
+class ContactPointView:
+    kind_label: str
+    value: str
+    href: str
+    label: str
+    source_label: str
+
+
+@dataclass(frozen=True)
+class ServicingContactView:
+    name: str
+    customer_href: str
+    phone: str
+    phone_href: str
+    email: str
+    email_href: str
+    other_points: tuple[ContactPointView, ...]
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -205,6 +226,8 @@ class PolicyDetailView:
     notice: str | None = None
     notice_tone: str = "success"
     bitrix: PolicyBitrixView | None = None
+    servicing_contact: ServicingContactView | None = None
+    assignment_href: str = ""
 
 
 @dataclass(frozen=True)
@@ -481,6 +504,7 @@ def present_policy_results(
             sales_manager=item.sales_manager,
             responsible_agent=item.responsible_agent,
             bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
+            has_bitrix_deal=bool(item.bitrix_deal_id),
         )
         for item in result.items
     )
@@ -1196,6 +1220,41 @@ def present_policy_detail(
         notice=notice,
         notice_tone=notice_tone,
         bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
+        servicing_contact=_present_servicing_contact(policy),
+        assignment_href=f"/database/needs-customer-assignment/{policy.id}",
+    )
+
+
+def _tel_href(value: str) -> str:
+    digits = "".join(ch for ch in value if ch.isdigit() or ch == "+")
+    return f"tel:{digits}" if digits else ""
+
+
+def _present_servicing_contact(policy: PolicyDetail) -> ServicingContactView | None:
+    contact = policy.servicing_contact
+    if contact is None:
+        return None
+    phone = contact.phone or ""
+    email = contact.email or ""
+    shown = {("phone", phone), ("email", email)}
+    return ServicingContactView(
+        name=contact.name or "Unnamed contact",
+        customer_href=(f"/database/customers/{contact.customer_id}" if contact.customer_id else ""),
+        phone=phone,
+        phone_href=_tel_href(phone) if phone else "",
+        email=email,
+        email_href=f"mailto:{email}" if email else "",
+        other_points=tuple(
+            ContactPointView(
+                kind_label="Phone" if point.kind == "phone" else "Email",
+                value=point.value,
+                href=_tel_href(point.value) if point.kind == "phone" else f"mailto:{point.value}",
+                label=(point.label or "").capitalize(),
+                source_label="from Bitrix" if point.source == "bitrix" else "",
+            )
+            for point in contact.points
+            if (point.kind, point.value) not in shown
+        ),
     )
 
 
