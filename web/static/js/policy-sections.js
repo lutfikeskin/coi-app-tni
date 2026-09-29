@@ -1,4 +1,5 @@
-// Policy detail sections: read by default, one section edited at a time.
+// Database record pages. Policy detail sections read by default, and one
+// section is edited at a time; the customer page filters its policy rows.
 //
 // The server renders each section's read view or editor; this file only
 //  - makes other sections' Edit links inert while one section is open
@@ -137,6 +138,22 @@
       event.stopImmediatePropagation();
     }
   }, true);
+
+  // Customer page: All / Active filter over already-rendered rows. Without
+  // JavaScript every row stays visible.
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-row-filter]');
+    if (!button) return;
+    const rows = document.getElementById(button.getAttribute('aria-controls'));
+    if (!rows) return;
+    const activeOnly = button.dataset.rowFilter === 'active';
+    button.parentElement.querySelectorAll('[data-row-filter]').forEach((other) => {
+      other.setAttribute('aria-pressed', String(other === button));
+    });
+    rows.querySelectorAll('[data-row-active]').forEach((row) => {
+      row.hidden = activeOnly && row.dataset.rowActive !== 'true';
+    });
+  });
 
   document.addEventListener('htmx:after:swap', (event) => {
     initAll();

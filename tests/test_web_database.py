@@ -154,6 +154,66 @@ def _seed_customer_directory(engine, *, orphan_count: int = 26):
         return int(active.id), tuple(int(customer.id) for customer in orphans)
 
 
+def test_customer_detail_summarizes_portfolio_and_recent_certificates(monkeypatch, tmp_path):
+    from core.application.document_issuances import record_certificate_issuance
+
+    db_path = tmp_path / "web-customer-portfolio.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)
+    active_id, _orphans = _seed_customer_directory(engine, orphan_count=0)
+    now = datetime.utcnow()
+    with UnitOfWork(engine) as uow:
+        customer = uow.session.get(Customer, active_id)
+        policies = {
+            policy.policy_number: policy
+            for policy in uow.session.query(Policy).filter(
+                Policy.policy_number.in_(["TNI-0002", "TNI-0003", "TNI-0004"])
+            )
+        }
+        for policy in policies.values():
+            policy.customer = customer
+            policy.status = policy.policy_status = "active"
+            policy.expiration_date = business_time.today() + timedelta(days=90)
+        # Stored amount, older text-only premium, and a premium that cannot be summed.
+        policies["TNI-0002"].premium, policies["TNI-0002"].premium_amount = "$1,000.00", "1000"
+        policies["TNI-0003"].premium, policies["TNI-0003"].premium_amount = "$2,500.50", None
+        policies["TNI-0004"].premium, policies["TNI-0004"].premium_amount = "TBD", None
+        policies["TNI-0004"].expiration_date = business_time.today() + timedelta(days=12)
+        for holder, days in (("Recent Holder", 3), ("Year Holder", 200), ("Old Holder", 500)):
+            record_certificate_issuance(
+                uow.session,
+                policy=policies["TNI-0002"],
+                holder_name=holder,
+                holder_address=None,
+                interest_type="Certificate Holder",
+                additional_interest_id=None,
+                delivery_channel="gmail_draft",
+                actor_email="staff@example.com",
+                issued_at=now - timedelta(days=days),
+            )
+        policy_ids = {number: int(policy.id) for number, policy in policies.items()}
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get(f"/database/customers/{active_id}")
+
+    text = response.text
+    assert response.status_code == 200
+    hero = text.split('id="customer-hero"')[1].split("</section>")[0]
+    assert "$3,500.50" in hero
+    assert "1 not included" in hero
+    assert "in 12 d" in hero
+    assert '<dt>COIs · last 12 months</dt><dd class="is-num">2</dd>' in hero
+    certificates = text.split('id="customer-certificates"')[1].split("</section>")[0]
+    assert "Recent Holder" in certificates and "Old Holder" in certificates
+    assert "Gmail draft · staff@example.com" in certificates
+    assert certificates.index("Recent Holder") < certificates.index("Old Holder")
+    for number, policy_id in policy_ids.items():
+        assert f'href="/coi/create?policy_id={policy_id}"' in text, number
+
+
 def test_needs_customer_assignment_excludes_expired_and_canceled(monkeypatch, tmp_path):
     """Expired, canceled, and other non-active policies must not appear in the queue."""
     db_path = tmp_path / "needs-customer-active.db"
@@ -1288,9 +1348,7 @@ def test_customer_ledger_segments_sort_and_preview(monkeypatch, tmp_path):
     assert invalid_sort.status_code == 400
 
 
-def test_customer_detail_is_detached_preserves_list_state_and_shows_identity_forms(
-    monkeypatch, tmp_path
-):
+def test_customer_detail_preserves_list_state_and_shows_identity_forms(monkeypatch, tmp_path):
     db_path = tmp_path / "web-customer-detail.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -1315,7 +1373,14 @@ def test_customer_detail_is_detached_preserves_list_state_and_shows_identity_for
     assert 'name="version"' in detail.text
     assert "Read-only customer migration slice" not in detail.text
     assert orphan.status_code == 200
-    assert "Orphan profile · No linked policies" in orphan.text
+    assert "No linked policies" in orphan.text
+    assert '<span class="status-badge status-expired">No policies</span>' in orphan.text
+    # Record pages sit under the Database tabs; the customer owns the h1.
+    assert 'href="/database/customers"  aria-current="page">Customers' in detail.text
+    assert '<p class="database-hero-title">Database</p>' in detail.text
+    assert '<h1 id="customer-hero-title" class="customer-hero-name">Active Customer LLC</h1>' in (
+        detail.text
+    )
     assert "No account linked" in orphan.text
     assert "No party linked" in orphan.text
     assert "No policies are associated" in orphan.text

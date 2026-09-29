@@ -6,15 +6,17 @@ import calendar
 import json
 import re
 from collections.abc import Iterator, Mapping
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from core import business_time
+from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
+    CustomerCertificateSummary,
     CustomerDetail,
     CustomerEntitySummary,
     CustomerPolicySummary,
@@ -76,6 +78,7 @@ from core.database import (
     Customer,
     CustomerEntity,
     Document,
+    DocumentIssuance,
     Driver,
     ExternalPremiumSnapshot,
     ExtractionRun,
@@ -1635,6 +1638,12 @@ class PolicyQueryService:
                 effective_date=policy.effective_date,
                 expiration_date=policy.expiration_date,
                 status=resolve_policy_status(policy),
+                insured_name=str(policy.insured_name) if policy.insured_name else None,
+                premium=str(policy.premium) if policy.premium else None,
+                premium_amount=str(policy.premium_amount) if policy.premium_amount else None,
+                premium_currency=(
+                    str(policy.premium_currency) if policy.premium_currency else None
+                ),
             )
             for policy in sorted(
                 customer.policies,
@@ -1649,6 +1658,9 @@ class PolicyQueryService:
         if customer.party is not None:
             party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
         contact = servicing_contact_summary(customer)
+        certificates, certificate_count, certificates_last_year = self._customer_certificates(
+            tuple(policy.id for policy in policies)
+        )
         return CustomerDetail(
             id=int(customer.id),
             full_name=str(customer.full_name or "Unknown customer"),
@@ -1671,7 +1683,57 @@ class PolicyQueryService:
             aliases=aliases,
             policies=policies,
             is_orphan=not policies,
+            recent_certificates=certificates,
+            certificate_count=certificate_count,
+            certificates_last_year=certificates_last_year,
         )
+
+    def _customer_certificates(
+        self, policy_ids: tuple[int, ...], *, limit: int = 5
+    ) -> tuple[tuple[CustomerCertificateSummary, ...], int, int]:
+        """Certificates issued on the customer's current policies: latest, total, last year."""
+        if not policy_ids:
+            return (), 0, 0
+        scope = (
+            DocumentIssuance.policy_id.in_(policy_ids),
+            DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
+        )
+        # issued_at is stored as naive UTC.
+        year_ago = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=365)
+        total, last_year = self.session.execute(
+            select(
+                func.count(DocumentIssuance.id),
+                func.coalesce(
+                    func.sum(case((DocumentIssuance.issued_at >= year_ago, 1), else_=0)), 0
+                ),
+            ).where(*scope)
+        ).one()
+        rows = self.session.execute(
+            select(
+                DocumentIssuance.issued_at,
+                DocumentIssuance.holder_name,
+                DocumentIssuance.policy_id,
+                Policy.policy_number,
+                DocumentIssuance.delivery_channel,
+                DocumentIssuance.actor_email,
+            )
+            .outerjoin(Policy, Policy.id == DocumentIssuance.policy_id)
+            .where(*scope)
+            .order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
+            .limit(limit)
+        ).all()
+        recent = tuple(
+            CustomerCertificateSummary(
+                issued_at=row.issued_at,
+                holder_name=str(row.holder_name),
+                policy_id=int(row.policy_id) if row.policy_id is not None else None,
+                policy_number=str(row.policy_number) if row.policy_number else None,
+                delivery_channel=str(row.delivery_channel),
+                actor_email=str(row.actor_email) if row.actor_email else None,
+            )
+            for row in rows
+        )
+        return recent, int(total or 0), int(last_year or 0)
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         q = self.session.query(Customer)

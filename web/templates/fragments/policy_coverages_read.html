@@ -5,7 +5,7 @@
      notice=coverage_notice) }}
   <div class="policy-card">
     {% if detail.coverage_rows %}
-    <table class="policy-detail-table policy-coverage-table">
+    <div class="policy-table-scroll"><table class="policy-detail-table policy-coverage-table">
       <thead><tr><th scope="col">Coverage</th><th scope="col" class="is-num">Limit</th><th scope="col" class="is-num">Deductible</th></tr></thead>
       <tbody>
         {% for row in detail.coverage_rows %}
@@ -16,7 +16,7 @@
         </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p class="policy-card-empty">No coverages recorded.</p>
     {% endif %}

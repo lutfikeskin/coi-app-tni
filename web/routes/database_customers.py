@@ -86,6 +86,7 @@ def _load_customer_detail(request: Request, customer_id: int) -> CustomerDetail:
 
 
 def _present(
+    context: RequestContext,
     detail: CustomerDetail,
     *,
     back_href: str,
@@ -96,9 +97,12 @@ def _present(
     personal_name_value: str = "",
     entity_name_value: str = "",
     entity_type_value: str = "business",
+    identity_action: str = "",
 ) -> CustomerDetailView:
     return present_customer_detail(
         detail,
+        can_compose=context.has_capability(Capability.COI_COMPOSE),
+        identity_action=identity_action,
         back_href=back_href,
         list_query=list_query,
         identity_message=identity_message,
@@ -121,7 +125,12 @@ def _render_customer_response(
         return templates.TemplateResponse(
             request=request,
             name="fragments/customer_identity.html",
-            context={"customer": customer, "csrf_token": request.state.web_session.csrf_token},
+            context={
+                "customer": customer,
+                "csrf_token": request.state.web_session.csrf_token,
+                # A repaired name also changes the hero and clears the review banner.
+                "identity_oob": True,
+            },
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
@@ -262,7 +271,7 @@ def customer_detail(
     return _render_customer_response(
         request,
         context,
-        _present(detail, back_href=back_href, list_query=encoded),
+        _present(context, detail, back_href=back_href, list_query=encoded),
     )
 
 
@@ -286,7 +295,9 @@ def repair_customer_personal_name(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="personal_name",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="Correct the highlighted fields.",
@@ -313,7 +324,9 @@ def repair_customer_personal_name(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="personal_name",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="This customer changed after you opened it. Reload and try again.",
@@ -332,7 +345,9 @@ def repair_customer_personal_name(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="personal_name",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message=exc.detail,
@@ -347,7 +362,9 @@ def repair_customer_personal_name(
         request,
         context,
         _present(
+            context,
             detail,
+            identity_action="personal_name",
             back_href=back_href,
             list_query=encoded,
             identity_message="Personal name updated.",
@@ -377,7 +394,9 @@ def add_customer_alternate_entity(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="entities",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="Correct the highlighted fields.",
@@ -406,7 +425,9 @@ def add_customer_alternate_entity(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="entities",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="This customer changed after you opened it. Reload and try again.",
@@ -426,7 +447,9 @@ def add_customer_alternate_entity(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="entities",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message=exc.detail,
@@ -442,7 +465,9 @@ def add_customer_alternate_entity(
         request,
         context,
         _present(
+            context,
             detail,
+            identity_action="entities",
             back_href=back_href,
             list_query=encoded,
             identity_message="Alternate entity added.",

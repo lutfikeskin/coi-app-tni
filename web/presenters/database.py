@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from core import business_time
@@ -43,6 +45,7 @@ from core.application.policy_normalization import format_policy_type_label
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import coverage_display_order, format_currency
 from core.insured_entity import is_organization_name
+from core.premium_metadata import parse_premium_parts
 from integrations.bitrix.client import deal_url
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
@@ -201,6 +204,25 @@ class CustomerPolicyView:
     term: str
     status_key: str
     status_label: str
+    insured: str = ""
+    effective_label: str = "—"
+    expiration_label: str = "—"
+    relative_label: str = ""
+    relative_tone: str = "none"
+    premium: str = ""
+    is_active: bool = False
+    # Set only for active policies and people who may compose certificates.
+    create_coi_href: str = ""
+
+
+@dataclass(frozen=True)
+class CustomerCertificateView:
+    issued_label: str
+    holder: str
+    policy_number: str
+    policy_href: str
+    delivery_label: str
+    actor: str
 
 
 @dataclass(frozen=True)
@@ -231,6 +253,22 @@ class CustomerDetailView:
     personal_name_value: str = ""
     entity_name_value: str = ""
     entity_type_value: str = "business"
+    # Which identity form produced identity_message: "personal_name" or "entities".
+    identity_action: str = ""
+    initials: str = "?"
+    status_key: str = "active"
+    status_label: str = "Active"
+    also_known_as: str = ""
+    active_count: int = 0
+    premium_total: str = ""
+    premium_missing: int = 0
+    next_expiration_label: str = ""
+    next_expiration_relative: str = ""
+    next_expiration_tone: str = "none"
+    certificates_last_year: int = 0
+    certificate_count: int = 0
+    since_label: str = ""
+    recent_certificates: tuple[CustomerCertificateView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1115,7 +1153,11 @@ def present_customer_detail(
     personal_name_value: str = "",
     entity_name_value: str = "",
     entity_type_value: str = "business",
+    can_compose: bool = False,
+    identity_action: str = "",
+    today: date | None = None,
 ) -> CustomerDetailView:
+    today = today or business_time.today()
     entities = tuple(
         CustomerEntityView(
             name=entity.name,
@@ -1140,18 +1182,59 @@ def present_customer_detail(
         )
         for alias in customer.aliases
     )
-    policies = tuple(
-        CustomerPolicyView(
-            detail_href=f"/database/policies/{policy.id}",
-            policy_number=policy.policy_number,
-            policy_type=format_policy_type_label(policy.policy_type),
-            carrier=policy.carrier_name or "Carrier not recorded",
-            term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
-            status_key=policy.status,
-            status_label=_status_label(policy.status),
+    policy_rows = []
+    for policy in customer.policies:
+        relative, tone, _bucket = ledger_timing(policy, today)
+        active = policy.status == "active"
+        policy_rows.append(
+            CustomerPolicyView(
+                detail_href=f"/database/policies/{policy.id}",
+                policy_number=policy.policy_number,
+                policy_type=format_policy_type_label(policy.policy_type),
+                carrier=policy.carrier_name or "Carrier not recorded",
+                term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+                status_key=policy.status,
+                status_label=_status_label(policy.status),
+                insured=policy.insured_name or "",
+                effective_label=_slash_date(policy.effective_date),
+                expiration_label=_slash_date(policy.expiration_date),
+                relative_label=relative,
+                relative_tone=tone,
+                premium=policy.premium or "",
+                is_active=active,
+                create_coi_href=(
+                    f"/coi/create?policy_id={policy.id}" if active and can_compose else ""
+                ),
+            )
         )
-        for policy in customer.policies
+    policies = tuple(policy_rows)
+    active_policies = [policy for policy in customer.policies if policy.status == "active"]
+    premium_total, premium_missing = _premium_total(active_policies)
+    upcoming = sorted(
+        (
+            policy
+            for policy in active_policies
+            if policy.expiration_date and policy.expiration_date >= today
+        ),
+        key=lambda policy: policy.expiration_date,
     )
+    next_relative, next_tone = "", "none"
+    if upcoming:
+        next_relative, next_tone, _bucket = ledger_timing(upcoming[0], today)
+    if customer.needs_real_name_entry:
+        status_key, status_label = "review", "Name review needed"
+    elif customer.is_orphan:
+        status_key, status_label = "expired", "No policies"
+    else:
+        status_key, status_label = "active", "Active"
+    other_names = [
+        entity.name
+        for entity in customer.entities
+        if entity.name.strip().lower() != customer.full_name.strip().lower()
+    ]
+    also_known_as = ", ".join(other_names[:3])
+    if len(other_names) > 3:
+        also_known_as += f" +{len(other_names) - 3} more"
     account_detail = "No account linked"
     if customer.account_name:
         account_detail = (
@@ -1191,8 +1274,8 @@ def present_customer_detail(
     return CustomerDetailView(
         id=customer.id,
         full_name=customer.full_name,
-        email=customer.primary_email or "Not recorded",
-        phone=customer.primary_phone or "Not recorded",
+        email=customer.primary_email or "",
+        phone=customer.primary_phone or "",
         created_label=_datetime_label(customer.created_at)
         if customer.created_at
         else "Not recorded",
@@ -1222,7 +1305,88 @@ def present_customer_detail(
         personal_name_value=personal_name_value,
         entity_name_value=entity_name_value,
         entity_type_value=entity_type_value or "business",
+        identity_action=identity_action,
+        initials=_initials(customer.full_name),
+        status_key=status_key,
+        status_label=status_label,
+        also_known_as=also_known_as,
+        active_count=len(active_policies),
+        premium_total=premium_total,
+        premium_missing=premium_missing,
+        next_expiration_label=_slash_date(upcoming[0].expiration_date) if upcoming else "",
+        next_expiration_relative=next_relative,
+        next_expiration_tone=next_tone,
+        certificates_last_year=customer.certificates_last_year,
+        certificate_count=customer.certificate_count,
+        since_label=(
+            business_time.eastern_date(customer.created_at).strftime("%m/%d/%Y")
+            if customer.created_at
+            else ""
+        ),
+        recent_certificates=tuple(
+            CustomerCertificateView(
+                issued_label=business_time.eastern_date(certificate.issued_at).strftime("%m/%d/%Y"),
+                holder=certificate.holder_name,
+                policy_number=certificate.policy_number or "",
+                policy_href=(
+                    f"/database/policies/{certificate.policy_id}" if certificate.policy_id else ""
+                ),
+                delivery_label=_DELIVERY_LABELS.get(
+                    certificate.delivery_channel,
+                    certificate.delivery_channel.replace("_", " ").capitalize(),
+                ),
+                actor=certificate.actor_email or "",
+            )
+            for certificate in customer.recent_certificates
+        ),
     )
+
+
+_DELIVERY_LABELS = {
+    "single_pdf": "PDF download",
+    "bulk_zip": "ZIP download",
+    "gmail_draft": "Gmail draft",
+    "bulk_gmail_draft": "Gmail draft (bulk)",
+}
+
+
+def _initials(name: str) -> str:
+    words = re.findall(r"[A-Za-z0-9]+", name or "")
+    if not words:
+        return "?"
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[1][0]).upper()
+
+
+def _premium_total(policies) -> tuple[str, int]:
+    """Sum USD premiums; return the total and how many were left out.
+
+    Uses the stored amount, or for older records the premium text read by the
+    same parser that sets the stored amount on save. A premium that does not
+    parse, or is in another currency, is left out and counted, so the total
+    never mixes currencies or guesses.
+    """
+    total = Decimal(0)
+    summed = 0
+    for policy in policies:
+        amount_text, currency = policy.premium_amount, policy.premium_currency
+        if not amount_text and policy.premium:
+            amount_text, currency = parse_premium_parts(policy.premium)
+        currency = (currency or "USD").upper()
+        try:
+            amount = Decimal(str(amount_text)) if amount_text else None
+        except InvalidOperation:
+            amount = None
+        if amount is None or currency != "USD" or not amount.is_finite():
+            continue
+        total += amount
+        summed += 1
+    missing = len(policies) - summed
+    if not summed:
+        return "", missing
+    text = f"${total:,.2f}"
+    return (text.removesuffix(".00")), missing
 
 
 def present_policy_detail(
