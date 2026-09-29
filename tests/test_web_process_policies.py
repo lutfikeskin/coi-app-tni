@@ -369,6 +369,10 @@ def test_manual_policy_entry_validates_and_persists(monkeypatch, tmp_path):
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
     session = _session(engine, role="user", email="operator@example.com")
+    sync_requests: list[object] = []
+    monkeypatch.setattr(
+        "web.routes.process_policies.queue_changed_sync_after_save", sync_requests.append
+    )
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -387,6 +391,7 @@ def test_manual_policy_entry_validates_and_persists(monkeypatch, tmp_path):
         assert "Policy number and insured name are required." in invalid.text
         assert 'name="policy_number"' in invalid.text
         assert 'name="insured_name"' in invalid.text
+        assert sync_requests == []
 
         saved = client.post(
             "/policies/process/manual",
@@ -405,6 +410,8 @@ def test_manual_policy_entry_validates_and_persists(monkeypatch, tmp_path):
         )
         assert saved.status_code == 303
         assert saved.headers["location"] == "/policies/process?manual_saved=1"
+        # A new policy asks the worker for a changed-only Bitrix sync.
+        assert len(sync_requests) == 1
 
         completed = client.get(saved.headers["location"])
         assert completed.status_code == 200
@@ -932,6 +939,10 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
     settings = _settings(extraction_jobs_inline_enabled=True)
     session = _session(init_db(str(db_path)), role="user", email="operator@example.com")
     pdf = _blank_pdf()
+    sync_requests: list[object] = []
+    monkeypatch.setattr(
+        "web.routes.process_policies.queue_changed_sync_after_save", sync_requests.append
+    )
 
     with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -985,6 +996,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         )
         assert saved.status_code == 303
         assert "saved=1" in saved.headers["location"] or "noop=1" in saved.headers["location"]
+        assert len(sync_requests) == (1 if "saved=1" in saved.headers["location"] else 0)
 
         after = client.get(saved.headers["location"])
         assert after.status_code == 200
@@ -1001,6 +1013,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
             follow_redirects=False,
         )
         assert conflict.status_code == 409
+        assert len(sync_requests) <= 1
 
         # Discard path on a second upload
         page2 = client.get("/policies/process")

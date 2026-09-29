@@ -39,6 +39,22 @@ SERVICE_SOURCE_FIELD = "ufCrm_1760093470920"
 SERVICE_RESULT_FIELD = "ufCrm_1760093556607"
 SERVICE_REFERENCE_FIELD = "ufCrm_1760619877"
 CONTACT_LOOKUP_CHUNK = 50
+# Deal fields every premium sync listing reads.
+PREMIUM_DEAL_FIELDS = (
+    "id",
+    "title",
+    "stageId",
+    "categoryId",
+    "updatedTime",
+    NEW_POLICY_NUMBER_FIELD,
+    PREMIUM_PRICE_FIELD,
+    NEW_EXPIRATION_DATE_FIELD,
+    NEW_INSURANCE_COMPANY_FIELD,
+    "contactId",
+    "contactIds",
+    SALES_MANAGER_FIELD,
+    RESPONSIBLE_AGENT_FIELD,
+)
 # Bitrix24 REST allows about 2 requests per second per portal and answers
 # QUERY_LIMIT_EXCEEDED (HTTP 503) when the bucket is full. Stay under it and
 # back off on throttling or transient gateway/network failures.
@@ -385,20 +401,6 @@ class BitrixClient:
         stage_ids: list[str] | None = None,
         require_premium: bool = True,
     ) -> list[dict[str, Any]]:
-        fields = [
-            "id",
-            "title",
-            "stageId",
-            "categoryId",
-            NEW_POLICY_NUMBER_FIELD,
-            PREMIUM_PRICE_FIELD,
-            NEW_EXPIRATION_DATE_FIELD,
-            NEW_INSURANCE_COMPANY_FIELD,
-            "contactId",
-            "contactIds",
-            SALES_MANAGER_FIELD,
-            RESPONSIBLE_AGENT_FIELD,
-        ]
         filter_: dict[str, Any] = {
             f"!{NEW_POLICY_NUMBER_FIELD}": "",
         }
@@ -408,11 +410,41 @@ class BitrixClient:
             filter_["@stageId"] = stage_ids
         return list(
             self.iter_deal_items(
-                select=fields,
+                select=list(PREMIUM_DEAL_FIELDS),
                 filter_=filter_,
                 max_records=max_records,
             )
         )
+
+    def fetch_changed_deals(self, since: str) -> list[dict[str, Any]]:
+        """Deals with a policy number modified after ``since`` (ISO 8601), in any stage.
+
+        Any stage, so the caller sees deals that left the eligible stages too.
+        """
+        return list(
+            self.iter_deal_items(
+                select=list(PREMIUM_DEAL_FIELDS),
+                filter_={">updatedTime": since, f"!{NEW_POLICY_NUMBER_FIELD}": ""},
+            )
+        )
+
+    def fetch_deals_by_ids(self, deal_ids: Iterable[Any]) -> list[dict[str, Any]]:
+        """Deals by ID, in chunks of 50, with the premium sync's fields."""
+        ids = _unique_ids(deal_ids)
+        items: list[dict[str, Any]] = []
+        complete = True
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            items.extend(
+                self.iter_deal_items(
+                    select=list(PREMIUM_DEAL_FIELDS),
+                    filter_={"@id": [int(deal_id) for deal_id in chunk]},
+                    max_records=len(chunk),
+                )
+            )
+            complete = complete and not self.last_list_truncated
+        self.last_list_truncated = not complete
+        return items
 
     def contact_emails(self, contact_ids: Iterable[Any]) -> dict[str, str]:
         """Map contact ID to its first email address."""

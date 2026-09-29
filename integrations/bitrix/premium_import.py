@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -135,14 +135,25 @@ def records_from_client(
     stage_ids: list[str] | None = None,
     require_premium: bool = True,
 ) -> list[BitrixPremiumRecord]:
+    return records_from_items(
+        client,
+        client.fetch_premium_deals(
+            max_records=max_records,
+            stage_ids=stage_ids,
+            require_premium=require_premium,
+        ),
+    )
+
+
+def records_from_items(client: BitrixClient, items: Iterable[dict]) -> list[BitrixPremiumRecord]:
+    """Premium records for already-fetched deal items (carrier and stage names resolved)."""
+    items = list(items)
+    if not items:
+        return []
     carrier_options = client.enum_options(NEW_INSURANCE_COMPANY_FIELD)
     stage_options = client.stage_options()
     records: list[BitrixPremiumRecord] = []
-    for item in client.fetch_premium_deals(
-        max_records=max_records,
-        stage_ids=stage_ids,
-        require_premium=require_premium,
-    ):
+    for item in items:
         record = BitrixPremiumRecord.from_item(
             item,
             carrier_options=carrier_options,
@@ -364,19 +375,24 @@ class BitrixPremiumImportService:
         records: Iterable[BitrixPremiumRecord],
         *,
         complete: bool = True,
+        duplicate_counts: Mapping[str, int] | None = None,
     ) -> list[BitrixPremiumMatch]:
         """Match Bitrix records to local policies.
 
-        ``complete`` says the records cover every eligible deal. A capped fetch
-        cannot prove a deal is the only one for its number, so it never links
-        deal people to a policy.
+        ``complete`` says a deal's uniqueness for its number can be proven. A
+        capped fetch cannot, so it never links deal people to a policy. By
+        default uniqueness is counted within ``records``; a changed-only sync
+        passes ``duplicate_counts`` from the deal index instead.
         """
         rows = list(records)
-        duplicate_counts = Counter(
-            normalized
-            for normalized in (normalize_policy_number(row.policy_number) for row in rows)
-            if normalized
-        )
+        if duplicate_counts is None:
+            duplicate_counts = Counter(
+                normalized
+                for normalized in (normalize_policy_number(row.policy_number) for row in rows)
+                if normalized
+            )
+        else:
+            duplicate_counts = Counter(dict(duplicate_counts))
         policies_by_number = self._policies_by_normalized_number()
         matches: list[BitrixPremiumMatch] = []
 

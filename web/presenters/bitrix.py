@@ -52,6 +52,7 @@ class BitrixSyncStatusView:
     sync_action: str
     notice: str | None = None
     notice_tone: str = "neutral"
+    kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,7 @@ def present_bitrix_sync_status(
         skipped_protected=display["skipped_protected"],
         protected_mismatch=display["protected_mismatch"],
         failed=display["failed"],
+        kind=display["kind"],
         sync_action=SYNC_ACTION,
         notice=notice,
         notice_tone=notice_tone,

@@ -256,7 +256,7 @@ and Celery provide at-least-once delivery; Celery messages contain a job UUID,
 and the worker reloads the job from the database. Jobs use expiring leases,
 attempt counts, cooperative cancellation, and idempotency keys.
 
-The singleton scheduler publishes two periodic tasks:
+The singleton scheduler publishes four periodic tasks:
 
 - `jobs.reconcile` resets stale outbox deliveries, reclaims stale leases, and
   republishes claimable outbox rows. Its interval defaults to 120 seconds and
@@ -264,6 +264,20 @@ The singleton scheduler publishes two periodic tasks:
 - `jobs.cleanup_artifacts` expires artifact metadata and deletes the matching
   storage bytes. Its interval defaults to 300 seconds and is controlled by
   `WEB_JOB_CLEANUP_INTERVAL_SECONDS`.
+- `bitrix.sync_changed` reads only the Bitrix deals changed since the last
+  sync (10-minute overlap) and applies premiums and deal links, counting
+  uniqueness from the `bitrix_deal_index` table. It notifies admins and the
+  sales manager about deals newly in a canceled stage; it never cancels a
+  policy. Every 60 minutes by default (`BITRIX_CHANGED_SYNC_MINUTES`); a
+  policy save also queues one about a minute later. With no earlier sync that
+  left the index current, it runs a full sync instead.
+- `bitrix.sync_full` reads every eligible deal, as Sync now does, and rebuilds
+  the deal index. Daily at minute 15 of `BITRIX_FULL_SYNC_HOUR_UTC` (default
+  8). If another sync is running it retries every 5 minutes, up to 3 times.
+
+Both Bitrix tasks need `BITRIX_WEBHOOK_URL` on the worker and do nothing
+without it. Only one Bitrix sync runs at a time; a run still marked running
+after 30 minutes is closed as crashed.
 
 Use the authorized web actions for cancellation and retry. Do not publish
 arbitrary Celery messages or edit failed job rows directly. An ambiguous

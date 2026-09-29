@@ -6,8 +6,8 @@
     <span class="bx-tip-pop" role="tooltip">{% if bitrix.webhook_configured %}Bitrix webhook is set.{% else %}Add BITRIX_WEBHOOK_URL before sync or fetch can run.{% endif %}</span>
   </span>
   <span class="bx-sync-summary bx-tip" tabindex="0">
-    Last sync: <strong>{{ bitrix.status }}</strong>{% if bitrix.fetched and bitrix.fetched not in ("—", "0", 0) %} · {{ bitrix.fetched }} fetched · {{ bitrix.updated }} updated{% if bitrix.failed and bitrix.failed not in ("0", 0, "—") %} · <span class="bx-metric-signal">{{ bitrix.failed }} failed</span>{% endif %}{% endif %}
-    <span class="bx-tip-pop" role="tooltip">Started {{ bitrix.started_at }}. Finished {{ bitrix.finished_at }}. {{ bitrix.skipped_protected }} premiums left as they were; {{ bitrix.protected_mismatch }} where the CRM disagreed.</span>
+    Last sync: <strong>{{ bitrix.status }}</strong>{% if bitrix.kind %} · {{ bitrix.kind|lower }}{% endif %}{% if bitrix.fetched and bitrix.fetched not in ("—", "0", 0) %} · {{ bitrix.fetched }} fetched · {{ bitrix.updated }} updated{% if bitrix.failed and bitrix.failed not in ("0", 0, "—") %} · <span class="bx-metric-signal">{{ bitrix.failed }} failed</span>{% endif %}{% endif %}
+    <span class="bx-tip-pop" role="tooltip">Started {{ bitrix.started_at }}. Finished {{ bitrix.finished_at }}. {{ bitrix.skipped_protected }} premiums left as they were; {{ bitrix.protected_mismatch }} where the CRM disagreed. Every hour the app reads only deals changed in Bitrix; every night, and on Sync now, it reads them all.</span>
   </span>
   <form hx-boost="false" class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}"
     hx-post="{{ bitrix.sync_action }}" hx-target="#bitrix-sync-status" hx-swap="outerHTML"
