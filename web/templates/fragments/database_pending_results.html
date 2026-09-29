@@ -34,7 +34,7 @@
           {% if row.letter_count > 1 %}<small class="ledger-letter-count">{{ row.letter_count }} letters</small>{% endif %}
         </span>
         <span class="ledger-expires"><span class="ledger-cell-label">Expires</span><b>{{ row.expires_label }}</b><span class="ledger-rel ledger-rel-{{ row.tone }}">{{ row.relative_label }}</span></span>
-        <a class="ledger-action" href="{{ row.cancel_href }}">Cancel policy<span class="visually-hidden"> {{ row.policy_number }}</span></a>
+        <a class="ledger-action is-danger" href="{{ row.cancel_href }}">Cancel policy<span class="visually-hidden"> {{ row.policy_number }}</span></a>
         <button type="button" class="ledger-toggle" aria-expanded="{{ 'true' if open else 'false' }}"
                 aria-controls="pending-preview-{{ row.policy_id }}" data-ledger-toggle>
           <span class="visually-hidden">Details for {{ row.policy_number }}</span>
@@ -92,7 +92,7 @@
           </div>
 
           <div class="ledger-preview-actions">
-            <a class="primary-button" href="{{ row.cancel_href }}">Cancel policy</a>
+            <a class="primary-button is-danger" href="{{ row.cancel_href }}">Cancel policy</a>
             <a class="secondary-button" href="{{ row.detail_href }}">Open full record</a>
             {% if row.bitrix_deal_href %}<a class="secondary-button" href="{{ row.bitrix_deal_href }}" target="_blank" rel="noopener">Open deal in Bitrix ↗<span class="visually-hidden"> (opens in a new tab)</span></a>{% endif %}
             {% if can_write %}

@@ -580,3 +580,44 @@
     border-radius: 0;
   }
 }
+
+/* Buttons that cancel something (a policy, a job, an upload) are red across
+   the app. A "Cancel" that only leaves a form stays neutral. */
+.primary-button.is-danger {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: #fff;
+}
+
+.primary-button.is-danger:hover,
+.primary-button.is-danger:focus-visible {
+  border-color: var(--signal-dark);
+  background: var(--signal-dark);
+  color: #fff;
+}
+
+.secondary-button.is-danger,
+.ledger-action.is-danger {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border));
+  background: var(--surface);
+  color: var(--signal);
+}
+
+.secondary-button.is-danger:hover,
+.ledger-action.is-danger:hover {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal-dark);
+}
+
+.row-action.is-danger,
+.ledger-button-link.is-danger,
+.quiet-button.is-danger {
+  color: var(--signal);
+}
+
+.row-action.is-danger:hover,
+.ledger-button-link.is-danger:hover,
+.quiet-button.is-danger:hover {
+  color: var(--signal-dark);
+}

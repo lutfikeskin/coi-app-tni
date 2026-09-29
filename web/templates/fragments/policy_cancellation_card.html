@@ -19,7 +19,7 @@
 
   {% if cancellation.can_write %}
   <details class="policy-cancellation-action"{% if cancellation.open_form %} open{% endif %}>
-    <summary class="secondary-button">{% if cancellation.is_canceled %}Reinstate policy{% else %}Cancel policy{% endif %}</summary>
+    <summary class="secondary-button{% if not cancellation.is_canceled %} is-danger{% endif %}">{% if cancellation.is_canceled %}Reinstate policy{% else %}Cancel policy{% endif %}</summary>
     <form hx-boost="false" method="post" class="policy-cancellation-form"
       action="{% if cancellation.is_canceled %}{{ cancellation.reinstate_action }}{% else %}{{ cancellation.cancel_action }}{% endif %}"
       hx-post="{% if cancellation.is_canceled %}{{ cancellation.reinstate_action }}{% else %}{{ cancellation.cancel_action }}{% endif %}"
@@ -52,7 +52,7 @@
         <textarea id="cancellation-comment" name="comment" rows="3" maxlength="2000" required {% if cancellation.errors.comment %}aria-invalid="true" aria-describedby="cancellation-comment-error"{% endif %}>{{ cancellation.comment }}</textarea>
       </label>
       {% if cancellation.errors.comment %}<p id="cancellation-comment-error" class="field-error">{{ cancellation.errors.comment }}</p>{% endif %}
-      <button type="submit" class="primary-button">{% if cancellation.is_canceled %}Reinstate{% else %}Cancel policy{% endif %}</button>
+      <button type="submit" class="primary-button{% if not cancellation.is_canceled %} is-danger{% endif %}">{% if cancellation.is_canceled %}Reinstate{% else %}Cancel policy{% endif %}</button>
     </form>
   </details>
   {% endif %}

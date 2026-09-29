@@ -85,6 +85,9 @@ def test_cancel_validates_then_cancels_and_reinstates(app_env):
     page = client.get(f"/database/policies/{policy_id}")
     assert page.status_code == 200
     assert 'id="policy-cancellation"' in page.text
+    # Cancelling is red; leaving the form is not.
+    assert 'class="secondary-button is-danger">Cancel policy</summary>' in page.text
+    assert 'class="primary-button is-danger">Cancel policy</button>' in page.text
     assert "Canceled by the insured" in page.text
     assert "Canceled by the carrier" in page.text
 
@@ -142,6 +145,7 @@ def test_cancel_validates_then_cancels_and_reinstates(app_env):
     assert "Non-payment" in canceled_page.text
     assert "Carrier notice: unpaid installment." in canceled_page.text
     assert "Reinstate policy" in canceled_page.text
+    assert 'class="primary-button">Reinstate</button>' in canceled_page.text
 
     no_comment = _post(
         client,
@@ -201,6 +205,7 @@ def test_pending_cancellations_tab_lists_and_dismisses(app_env):
     assert page.status_code == 200
     assert "Pending cancellations" in page.text
     assert "CXL-2" in page.text
+    assert 'class="ledger-action is-danger"' in page.text
     assert "CXL-1 Trucking" not in page.text
     assert 'aria-current="page">Pending cancellations' in page.text
 
