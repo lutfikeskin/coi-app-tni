@@ -370,6 +370,8 @@
     if (!trigger.id) trigger.id = `popover-trigger-${popover.id}`;
     popover.dataset.fallbackTrigger = trigger.id;
     popover.classList.add('popover-fallback-open');
+    // Native popovers fire toggle; tell listeners this one opened too.
+    popover.dispatchEvent(new CustomEvent('app:popover-open'));
     const focusTarget = popover.querySelector('[data-popover-autofocus]')
       || popover.querySelector('button, [href], input, select, textarea, [tabindex]');
     if (focusTarget instanceof HTMLElement) focusTarget.focus();

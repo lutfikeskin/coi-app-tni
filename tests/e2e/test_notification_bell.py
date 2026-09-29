@@ -103,3 +103,23 @@ def test_notification_popover_is_full_screen_on_a_phone(admin_page, base_url):
     # Full screen leaves nothing outside to tap: the close button closes it.
     panel.get_by_role("button", name="Close notifications").click()
     expect(panel).to_be_hidden()
+
+
+def test_notification_popover_loads_without_the_popover_api(admin_page, base_url):
+    """Browsers without the Popover API use app.js's fallback; the list still loads."""
+    page = admin_page
+    errors = attach_console_collector(page)
+    page.goto(f"{base_url}/dashboard")
+    page.evaluate("""() => {
+      delete HTMLElement.prototype.showPopover;
+      delete HTMLElement.prototype.togglePopover;
+      delete HTMLElement.prototype.hidePopover;
+    }""")
+    panel = page.locator("#notification-panel")
+    page.locator("#notification-bell button.topbar-bell-link").click()
+    expect(panel).to_be_visible()
+    expect(panel.get_by_text("Policy E2E-NTF canceled")).to_be_visible()
+    expect(panel.get_by_text("Loading notifications")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    assert not errors
