@@ -16,7 +16,7 @@ Tell staff about policy events that need their attention: a policy canceled or r
 ## Current behavior
 
 - Notifications are written in the same transaction as the change that caused them, one per recipient, unique per recipient and event, so none are lost or doubled.
-- The bell shows the unread count, rendered with each page (cached for 15 seconds like the rest of the shell) and refreshed every 60 seconds. The refresh does not extend the session's idle timeout.
+- The bell shows the unread count, rendered with each page (cached for 15 seconds like the rest of the shell). `static/js/notification-bell.js` refreshes it every `WEB_NOTIFICATION_POLL_SECONDS` (default 120, allowed 30 to 3600) only while the tab is visible; a hidden tab makes no requests and refreshes at once when it becomes visible again if a refresh came due. The refresh does not extend the session's idle timeout.
 - The inbox lists notifications newest first with an Unread filter. Opening one marks it read and goes to its page, where that page's own authorization applies. "Mark all read" clears the count.
 
 ## Routes and interactions

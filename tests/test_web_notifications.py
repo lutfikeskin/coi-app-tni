@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import pytest
 from fastapi.testclient import TestClient
 
 import core.history_model  # noqa: F401
@@ -171,3 +172,36 @@ def test_cancelling_on_the_web_notifies_the_admin_not_the_actor(monkeypatch, tmp
     with UnitOfWork(engine) as uow:
         rows = [(row.recipient_user_id, row.kind) for row in uow.session.query(Notification)]
     assert rows == [(ids["admin"], "policy.canceled")]
+
+
+def test_poll_interval_setting_defaults_and_bounds():
+    base = {"WEB_ENVIRONMENT": "development"}
+    assert WebSettings.from_env(base).notification_poll_seconds == 120
+    assert (
+        WebSettings.from_env(
+            {**base, "WEB_NOTIFICATION_POLL_SECONDS": "300"}
+        ).notification_poll_seconds
+        == 300
+    )
+    for invalid in ("10", "3601", "0", "soon"):
+        with pytest.raises(ValueError, match="WEB_NOTIFICATION_POLL_SECONDS"):
+            WebSettings.from_env({**base, "WEB_NOTIFICATION_POLL_SECONDS": invalid})
+
+
+def test_bell_is_driven_by_the_visibility_script_with_the_configured_interval(
+    monkeypatch, tmp_path
+):
+    _, sessions, _ = _setup(monkeypatch, tmp_path)
+    slow = WebSettings(
+        environment="development",
+        public_origin="http://testserver",
+        allowed_hosts=("testserver",),
+        notification_poll_seconds=300,
+    )
+    with TestClient(create_app(slow, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", sessions["admin"].raw_token)
+        page = client.get("/dashboard")
+    assert 'data-poll-seconds="300"' in page.text
+    assert 'hx-trigger="notifications:refresh"' in page.text
+    assert "every 60s" not in page.text
+    assert "/static/js/notification-bell.js" in page.text

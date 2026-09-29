@@ -207,6 +207,7 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "daily_cost": daily_cost,
         "daily_calls": daily_calls,
         "unread_count": unread_count,
+        "notification_poll_seconds": request.app.state.web_settings.notification_poll_seconds,
     }
 
 
