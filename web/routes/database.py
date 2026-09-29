@@ -601,31 +601,36 @@ def needs_customer_assignment_group_resolve(
             )
 
         identity_svc = request.app.state.runtime.identity(uow.session, actor=context.actor)
-        if creating_person:
-            first_policy = uow.session.get(PolicyModel, target.policies[0].id)
-            if first_policy is None:
-                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
-            new_customer = identity_svc._create_person_customer(
-                first_name=first_name,
-                last_name=last_name,
-                tenant_id=int(tenant_id),
-                policy=first_policy,
-            )
-            uow.session.flush()
-            selected_customer_id = int(new_customer.id)
-
-        if create_separate and selected_account_id is None:
-            first_policy = uow.session.get(PolicyModel, target.policies[0].id)
-            if first_policy is None:
-                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
-            new_account = identity_svc._create_separate_commercial_account(
-                tenant_id=int(tenant_id),
-                policy=first_policy,
-            )
-            uow.session.flush()
-            selected_account_id = int(new_account.id)
-
         policy_ids = [p.id for p in target.policies]
+        if creating_person or create_separate:
+            # Run the create action once, on the lead policy, through the audited
+            # assignment path; the rest of the group then reuses the new ids.
+            lead_policy = uow.session.get(PolicyModel, policy_ids[0])
+            if lead_policy is None:
+                raise ResourceNotFoundError("Lead policy not found.", error_code="policy.not_found")
+            try:
+                lead_decision = identity_svc.resolve_customer_assignment(
+                    policy_id=int(lead_policy.id),
+                    customer_id=selected_customer_id,
+                    account_id=selected_account_id,
+                    expected_version=int(lead_policy.version),
+                    idempotency_key=f"bulk-{context.correlation_id or 'none'}-{lead_policy.id}",
+                    tenant_id=int(tenant_id),
+                    correlation_id=context.correlation_id,
+                    create_first_name=first_name,
+                    create_last_name=last_name,
+                    create_separate_account=create_separate,
+                )
+            except ValueError as exc:
+                raise ApplicationValidationError(
+                    str(exc),
+                    field_errors=(FieldError("form", str(exc)),),
+                ) from exc
+            selected_customer_id = lead_decision.customer_id
+            if create_separate:
+                selected_account_id = lead_decision.account_id
+            policy_ids = policy_ids[1:]
+
         identity_svc.bulk_resolve_customer_assignment(
             policy_ids=policy_ids,
             customer_id=selected_customer_id,

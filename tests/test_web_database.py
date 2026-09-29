@@ -391,6 +391,145 @@ def test_bulk_assignment_resolves_all_policies_in_group(monkeypatch, tmp_path):
     assert assigned_count >= 2
 
 
+def _seed_fleet_account_group(engine, *, count: int):
+    """Seed ``count`` policies on one commercial account; return (session, account_id, key)."""
+    session = _seed(engine, count=count)
+    with UnitOfWork(engine) as uow:
+        org = Party(
+            tenant_id=1,
+            party_type="organization",
+            legal_name="Fleet LLC",
+            display_name="Fleet LLC",
+            status="active",
+        )
+        account = Account(
+            tenant_id=1,
+            account_type="commercial",
+            display_name="Fleet LLC",
+            status="active",
+        )
+        uow.session.add_all([org, account])
+        uow.session.flush()
+        uow.session.add(
+            AccountPartyRole(
+                tenant_id=1,
+                account_id=account.id,
+                party_id=org.id,
+                role_code="named_insured",
+            )
+        )
+        for p in uow.session.query(Policy).filter(Policy.customer_id.is_(None)).all():
+            p.account_id = account.id
+            p.insured_name = "Fleet LLC"
+        uow.commit()
+        account_id = int(account.id)
+    return session, account_id, f"account:{account_id}"
+
+
+def test_bulk_assignment_creates_one_new_person_for_whole_group(monkeypatch, tmp_path):
+    """Group create-person makes one person and assigns it to every policy in the group."""
+    db_path = tmp_path / "bulk-create-person.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    # TNI-0001 is expired, so the active group holds TNI-0002..TNI-0004.
+    session, account_id, group_key = _seed_fleet_account_group(engine, count=4)
+    with UnitOfWork(engine) as uow:
+        from core.application.policy_query import PolicyQueryService
+
+        groups = PolicyQueryService(uow.session).list_needs_customer_assignment_grouped()
+    group_policy_ids = {p.id for g in groups if g.group_key == group_key for p in g.policies}
+    assert len(group_policy_ids) == 3
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        resolved = client.post(
+            f"/database/needs-customer-assignment/group/{group_key}",
+            data={
+                "_csrf": session.csrf_token,
+                "new_customer_first_name": "Dana",
+                "new_customer_last_name": "Reyes",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+    assert resolved.status_code == 303
+    assert resolved.headers["location"] == "/database/needs-customer-assignment?assigned=1"
+
+    with UnitOfWork(engine) as uow:
+        new_people = uow.session.query(Customer).filter_by(full_name="Dana Reyes").all()
+        assert len(new_people) == 1
+        new_customer = new_people[0]
+        assert new_customer.party is not None
+        assert new_customer.party.party_type == "person"
+        assert new_customer.party.tenant_id == 1
+
+        group_policies = uow.session.query(Policy).filter(Policy.id.in_(group_policy_ids)).all()
+        assert {p.customer_id for p in group_policies} == {new_customer.id}
+        assert {p.account_id for p in group_policies} == {account_id}
+
+        decisions = (
+            uow.session.query(AccountAssignmentDecision)
+            .filter(AccountAssignmentDecision.policy_id.in_(group_policy_ids))
+            .all()
+        )
+        assert len(decisions) == 3
+        assert {d.customer_id for d in decisions} == {new_customer.id}
+        assert sorted(d.action for d in decisions) == [
+            "create_person",
+            "explicit_assignment",
+            "explicit_assignment",
+        ]
+        assert len({d.idempotency_key for d in decisions}) == 3
+
+        contact_roles = (
+            uow.session.query(AccountPartyRole)
+            .filter_by(
+                tenant_id=1,
+                account_id=account_id,
+                party_id=new_customer.party_id,
+                role_code="servicing_contact",
+                ended_at=None,
+            )
+            .count()
+        )
+        assert contact_roles == 1
+
+
+def test_bulk_assignment_rejects_business_name_without_partial_writes(monkeypatch, tmp_path):
+    """A rejected group create-person leaves the group unassigned and creates nobody."""
+    db_path = tmp_path / "bulk-create-person-rejected.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session, _, group_key = _seed_fleet_account_group(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        customers_before = uow.session.query(Customer).count()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        rejected = client.post(
+            f"/database/needs-customer-assignment/group/{group_key}",
+            data={
+                "_csrf": session.csrf_token,
+                "new_customer_first_name": "Acme",
+                "new_customer_last_name": "Trucking LLC",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+    assert rejected.status_code == 400
+    assert "person/contact" in rejected.text
+
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Customer).count() == customers_before
+        assert uow.session.query(AccountAssignmentDecision).count() == 0
+        assert (
+            uow.session.query(Policy)
+            .filter(Policy.customer_id.is_(None), Policy.expiration_date >= date.today())
+            .count()
+            == 2
+        )
+
+
 def test_needs_customer_assignment_query_uses_only_null_customer_id(monkeypatch, tmp_path):
     db_path = tmp_path / "needs-customer-query.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
