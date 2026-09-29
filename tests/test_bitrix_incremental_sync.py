@@ -562,3 +562,70 @@ def test_header_names_the_last_run_kind(mock_db_session):
     mock_db_session.commit()
     view = present_bitrix_sync_status(RuntimeSettings(), service.latest_run_summary())
     assert view.kind == "Changes only"
+
+
+def test_a_sync_that_finds_nothing_new_writes_nothing(mock_db_session):
+    from core.database import AuditEvent, ExternalPremiumSnapshot
+
+    policy = _policy(mock_db_session, "NOOP-1", baseline=True)
+    link_only = _policy(mock_db_session, "NOOP-2")
+    deals = [_deal("70", "NOOP-1", premium="300|USD"), _deal("71", "NOOP-2")]
+    service = BitrixSyncService(mock_db_session)
+
+    first = service.run_sync(_client(full=deals), skip_if_running=False)
+    mock_db_session.refresh(policy)
+    mock_db_session.refresh(link_only)
+    assert first.updated == 1
+    assert (policy.bitrix_deal_id, link_only.bitrix_deal_id) == ("70", "71")
+    before = {
+        "versions": (policy.version, link_only.version),
+        "updated": (policy.updated_at, link_only.updated_at),
+        "synced": (policy.premium_synced_at, link_only.premium_synced_at),
+        "policy_audits": mock_db_session.query(AuditEvent).filter_by(object_type="policy").count(),
+        "snapshots": mock_db_session.query(ExternalPremiumSnapshot).count(),
+    }
+
+    second = service.run_sync(_client(full=deals), skip_if_running=False)
+
+    mock_db_session.refresh(policy)
+    mock_db_session.refresh(link_only)
+    assert (second.updated, second.metadata_updated) == (0, 0)
+    assert second.unchanged == 2
+    assert (policy.version, link_only.version) == before["versions"]
+    assert (policy.updated_at, link_only.updated_at) == before["updated"]
+    assert (policy.premium_synced_at, link_only.premium_synced_at) == before["synced"]
+    assert mock_db_session.query(ExternalPremiumSnapshot).count() == before["snapshots"]
+    assert (
+        mock_db_session.query(AuditEvent).filter_by(object_type="policy").count()
+        == before["policy_audits"]
+    )
+
+
+def test_a_changed_bitrix_premium_is_recorded_once(mock_db_session):
+    from core.database import ExternalPremiumSnapshot
+
+    policy = _policy(mock_db_session, "SNAP-1", baseline=True)
+    service = BitrixSyncService(mock_db_session)
+    service.run_sync(
+        _client(full=[_deal("72", "SNAP-1", premium="100|USD")]), skip_if_running=False
+    )
+    mock_db_session.refresh(policy)
+    first_synced = policy.premium_synced_at
+
+    service.run_sync(
+        _client(full=[_deal("72", "SNAP-1", premium="100|USD")]), skip_if_running=False
+    )
+    service.run_sync(
+        _client(full=[_deal("72", "SNAP-1", premium="150|USD")]), skip_if_running=False
+    )
+
+    mock_db_session.refresh(policy)
+    premiums = [
+        row.premium
+        for row in mock_db_session.query(ExternalPremiumSnapshot).order_by(
+            ExternalPremiumSnapshot.id
+        )
+    ]
+    assert premiums == ["$100.00", "$150.00"]
+    assert policy.premium == "$150.00"
+    assert policy.premium_synced_at > first_synced

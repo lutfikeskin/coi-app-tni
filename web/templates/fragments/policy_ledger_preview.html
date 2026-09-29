@@ -56,7 +56,7 @@
     </div>
 
     <section class="ledger-preview-card ledger-preview-card-bitrix" aria-label="Bitrix">
-      <header><h4>Bitrix</h4>{% if preview.bitrix and preview.bitrix.synced_label %}<span class="ledger-preview-synced">Synced {{ preview.bitrix.synced_label }}</span>{% endif %}</header>
+      <header><h4>Bitrix</h4>{% if preview.bitrix and preview.bitrix.synced_label %}<span class="ledger-preview-synced">Updated {{ preview.bitrix.synced_label }}</span>{% endif %}</header>
       {% if preview.bitrix %}
       <dl class="ledger-preview-people">
         <div><dt>Customer email</dt><dd>{% if preview.bitrix.contact_email %}<a href="mailto:{{ preview.bitrix.contact_email }}">{{ preview.bitrix.contact_email }}</a>{% else %}—{% endif %}</dd></div>

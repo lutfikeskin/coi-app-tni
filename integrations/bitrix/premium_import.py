@@ -256,7 +256,11 @@ def resolve_deal_people(
 def apply_bitrix_metadata(
     policy: Policy, match: BitrixPremiumMatch, *, synced_at: datetime | None = None
 ) -> bool:
-    """Update Bitrix link metadata on a matched policy. Returns True when fields changed."""
+    """Update Bitrix link metadata on a matched policy. Returns True when fields changed.
+
+    ``premium_synced_at`` is stamped only when something changed, so a sync
+    that finds nothing new leaves the policy row (and its version) alone.
+    """
     synced = synced_at or utcnow()
     changed = False
     deal_changed = policy.bitrix_deal_id != match.bitrix.deal_id
@@ -265,9 +269,6 @@ def apply_bitrix_metadata(
         changed = True
     if policy.premium_match_status != match.status:
         policy.premium_match_status = match.status
-        changed = True
-    if policy.premium_synced_at != synced:
-        policy.premium_synced_at = synced
         changed = True
     # A successful lookup is authoritative, so an empty answer clears the old
     # value (a removed contact must not keep receiving COI CCs). A failed lookup
@@ -289,6 +290,8 @@ def apply_bitrix_metadata(
         if getattr(policy, column) != new_value:
             setattr(policy, column, new_value)
             changed = True
+    if changed:
+        policy.premium_synced_at = synced
     return changed
 
 
@@ -498,6 +501,8 @@ class BitrixPremiumImportService:
                 ):
                     linked.updated_at = synced_at
                     pending_metadata.append((linked, match))
+                elif linked is not None:
+                    unchanged += 1
                 else:
                     skipped += 1
                 continue
@@ -571,8 +576,12 @@ class BitrixPremiumImportService:
 
             metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
             cache_changed = apply_bitrix_external_premium_cache(policy, match)
+            if cache_changed and not metadata_changed:
+                policy.premium_synced_at = synced_at
 
-            if match.bitrix.has_premium:
+            # A snapshot records a new Bitrix premium, or one applied here; a
+            # sync that reads the same premium again adds nothing.
+            if match.bitrix.has_premium and (premium_applied or cache_changed):
                 pending_snapshots.append((policy, match, premium_applied))
 
             if is_changed:
