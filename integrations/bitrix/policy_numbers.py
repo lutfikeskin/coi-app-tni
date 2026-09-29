@@ -24,14 +24,16 @@ _MIN_DIGITS = 4
 # "FAO" can be number prefixes or suffixes; "Geico", "renewal" are notes).
 _NOTE_WORD = re.compile(r"^[^\W\d_]{4,}$")
 _BRACKET = re.compile(r"[\(\[\{]")
-# Separators between two numbers: "123456 / 789012", "123456 & 789012".
-_NUMBER_LIST = re.compile(r"\s*(?:[/&,;|+]|\band\b|\bor\b)\s*", re.IGNORECASE)
+# Where one number may end and another begin: spaces, "/", "&", ",", "and".
+# Only full numbers on both sides make a list: "123456/01" is one number.
+_PARTS = re.compile(r"\s+|\s*(?:[/&,;|+]|\band\b|\bor\b)\s*", re.IGNORECASE)
 _TRAILING = " -–—:/|,;."
 # Dates and amounts belong to notes ("cancelled 01/02/2026", "$1,200").
 _DATE = re.compile(r"^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$|^\d{4}-\d{2}-\d{2}$")
 _MONEY = re.compile(r"^\$[\d,.]+-?$")
 _SECOND_NUMBER = re.compile(rf"\d{{{_MIN_DIGITS},}}")
-# Two long numbers side by side ("123456789 9876543210") are two policies.
+# A part with this many digits in a row is a policy number of its own, so two
+# of them ("123456 / 789012", "123456789 9876543210") are two policies.
 _LONG_PART = re.compile(r"\d{6,}")
 
 
@@ -50,10 +52,9 @@ def _digits(text: str) -> int:
 
 
 def _single_number(text: str) -> bool:
-    """One number, possibly with spaces or a short prefix ("CA 1234567")."""
-    parts = [part for part in _NUMBER_LIST.split(text) if part.strip()]
-    long_parts = [token for token in text.split() if _LONG_PART.search(token)]
-    return len(parts) == 1 and len(long_parts) <= 1 and _digits(text) >= _MIN_DIGITS
+    """One number, possibly with spaces, a prefix, or a suffix ("CA 1234567", "123456/01")."""
+    long_parts = [part for part in _PARTS.split(text) if part and _LONG_PART.search(part)]
+    return len(long_parts) <= 1 and _digits(text) >= _MIN_DIGITS
 
 
 def _is_note_token(token: str) -> bool:

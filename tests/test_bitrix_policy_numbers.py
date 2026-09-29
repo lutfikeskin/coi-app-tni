@@ -19,6 +19,9 @@ from integrations.bitrix.policy_numbers import CLEAN, NOTE, UNREADABLE, read_pol
         "1234567 FAO",
         "Q1234567-01",
         "12-34",
+        "123456/01",
+        "123456+01",
+        "02-123456-789012",
     ],
 )
 def test_a_clean_field_is_used_exactly_as_before(raw):

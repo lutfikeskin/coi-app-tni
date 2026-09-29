@@ -281,6 +281,16 @@ def test_search_finds_a_deal_with_a_note_after_its_policy_number(world, monkeypa
     assert deal["deal_id"] == 102250 and deal["exact_policy_number_match"] is True
 
 
+def test_search_skips_a_number_only_mentioned_in_a_note(world, monkeypatch):
+    fake = world[4]
+    monkeypatch.setitem(DEAL, "ufCrm_1666791591446", "1111111111 renewed as 9300217157")
+    outcome = execute(world, "crm_deal_search", {"query": "9300217157"})
+    # The note hit is dropped, so the search goes on to the title search.
+    lists = [p["filter"] for m, p in fake.calls if m == "crm.item.list"]
+    assert "%title" in lists[-1]
+    assert all(d["exact_policy_number_match"] is False for d in outcome.envelope["data"]["deals"])
+
+
 def test_search_returns_policy_deals_only(world):
     fake = world[4]
     outcome = execute(world, "crm_deal_search", {"query": "9300217157"})
