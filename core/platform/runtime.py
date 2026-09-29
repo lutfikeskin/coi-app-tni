@@ -54,6 +54,7 @@ from core.platform.production import validate_production_environment
 from core.platform.unit_of_work import UnitOfWork
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
+from integrations.bitrix.contact_import import BitrixContactImportService
 
 
 def build_default_artifact_store() -> ArtifactStore:
@@ -381,6 +382,13 @@ class AppRuntime:
         actor: AuditActor | None = None,
     ) -> BitrixPremiumImportService:
         return BitrixPremiumImportService(session, actor=actor)
+
+    def bitrix_contact_import(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> BitrixContactImportService:
+        return BitrixContactImportService(session, actor=actor)
 
     def bitrix_sync(
         self,
