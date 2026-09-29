@@ -268,7 +268,9 @@ The singleton scheduler publishes four periodic tasks:
   sync (10-minute overlap) and applies premiums and deal links, counting
   uniqueness from the `bitrix_deal_index` table. It notifies admins and the
   sales manager about deals newly in a canceled stage; it never cancels a
-  policy. Every 60 minutes by default (`BITRIX_CHANGED_SYNC_MINUTES`); a
+  policy. Deals a run could not apply (a failed write, or a policy edited
+  mid-run) are read again by the next run; a run with more than 200 of them
+  does not move the window forward. Every 60 minutes by default (`BITRIX_CHANGED_SYNC_MINUTES`); a
   policy save also queues one about a minute later. With no earlier sync that
   left the index current, it runs a full sync instead.
 - `bitrix.sync_full` reads every eligible deal, as Sync now does, and rebuilds

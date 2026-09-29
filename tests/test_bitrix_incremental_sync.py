@@ -229,6 +229,74 @@ def test_changed_sync_drops_deals_that_left_the_sold_stages(mock_db_session):
     assert _indexed(mock_db_session) == {"31": "STAY1"}
 
 
+def test_changed_sync_drops_a_deal_whose_number_was_cleared(mock_db_session):
+    _prior_sync(mock_db_session)
+    _index(mock_db_session, ("32", "GONE2"), ("33", "GONE2"))
+    policy = _policy(mock_db_session, "GONE-2", baseline=True)
+    # Deal 32 lost its number; deal 33 changed and is now the only one.
+    client = _client(
+        changed=[{"id": "32", "stageId": "WON"}, _deal("33", "GONE-2", premium="40|USD")]
+    )
+
+    BitrixSyncService(mock_db_session).run_changed_sync(client, skip_if_running=False)
+
+    assert _indexed(mock_db_session) == {"33": "GONE2"}
+    mock_db_session.refresh(policy)
+    assert policy.bitrix_deal_id == "33"
+
+
+def test_deals_a_run_could_not_apply_are_read_again(mock_db_session):
+    run = _prior_sync(mock_db_session)
+    run.metadata_json = {"kind": CHANGED, "index_current": True, "retry_deal_ids": ["80"]}
+    mock_db_session.commit()
+    _index(mock_db_session, ("80", "RT1"))
+    policy = _policy(mock_db_session, "RT-1", baseline=True, updated_hours_ago=48)
+    client = _client(by_id=[_deal("80", "RT-1", premium="55|USD")])
+
+    result = BitrixSyncService(mock_db_session).run_changed_sync(client, skip_if_running=False)
+
+    client.fetch_deals_by_ids.assert_called_once_with(["80"])
+    mock_db_session.refresh(policy)
+    assert policy.bitrix_deal_id == "80"
+    assert policy.premium == "$55.00"
+    latest = mock_db_session.get(IntegrationSyncRun, result.run_id)
+    assert latest.metadata_json["retry_deal_ids"] == []
+
+
+def test_a_stale_match_is_kept_for_the_next_run(mock_db_session):
+    from integrations.bitrix.premium_import import (
+        BitrixPremiumImportService,
+        records_from_items,
+    )
+
+    policy = _policy(mock_db_session, "ST-1", baseline=True)
+    service = BitrixPremiumImportService(mock_db_session)
+    records = records_from_items(_client(), [_deal("90", "ST-1", premium="70|USD")])
+    matches = service.preview(records)
+    policy.insured_name = "Edited meanwhile"
+    mock_db_session.commit()
+
+    result = service.apply_auto_matches(matches)
+
+    assert result.retry_deal_ids == ("90",)
+
+
+def test_a_run_with_too_many_failures_does_not_move_the_window(mock_db_session):
+    older = _prior_sync(mock_db_session, hours_ago=3)
+    overflow = _prior_sync(mock_db_session, hours_ago=1)
+    overflow.metadata_json = {
+        "kind": FULL,
+        "index_current": True,
+        "retry_deal_ids": [str(n) for n in range(200)],
+        "retry_overflow": True,
+    }
+    mock_db_session.commit()
+
+    assert BitrixSyncService(mock_db_session).changed_since() == older.started_at - timedelta(
+        minutes=10
+    )
+
+
 def test_changed_sync_matches_a_new_policy_to_an_unchanged_deal(mock_db_session):
     _prior_sync(mock_db_session, hours_ago=2)
     _index(mock_db_session, ("40", "NEW9"), ("41", "OTHER1"))

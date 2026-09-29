@@ -45,6 +45,9 @@ KIND_LABELS = {FULL: "Full", CHANGED: "Changes only"}
 # A run still marked running after this is treated as crashed (a worker task is
 # killed after about 11 minutes), so a restart mid-run cannot block later syncs.
 STALE_RUN_AFTER = timedelta(minutes=30)
+# Deals a run could not apply are read again by the next changed-only run. A
+# run with more than this many does not move the window forward instead.
+RETRY_LIMIT = 200
 
 logger = logging.getLogger(__name__)
 
@@ -248,9 +251,11 @@ class BitrixSyncService:
         """
         if requested_at is not None and self.covered_since(requested_at):
             return self._empty_result(SKIPPED, "A later Bitrix sync covers this request.", CHANGED)
-        since = self.changed_since()
-        if since is None:
+        previous = self._watermark_run()
+        if previous is None:
             return self.run_sync(client, skip_if_running=skip_if_running)
+        since = previous.started_at - WATERMARK_OVERLAP
+        retry_ids = {str(deal_id) for deal_id in previous.metadata_json.get("retry_deal_ids") or ()}
         skipped = self._skip_if_running(skip_if_running, CHANGED)
         if skipped is not None:
             return skipped
@@ -265,7 +270,8 @@ class BitrixSyncService:
             self._write_index(changed, eligible_stages=sold)
 
             eligible = {str(item.get("id")): item for item in changed if _eligible(item, sold)}
-            more = self._index_deal_ids(unlinked, exclude=set(eligible))
+            # Deals for new policies, and deals the last run could not apply.
+            more = sorted((self._index_deal_ids(unlinked) | retry_ids) - set(eligible))
             self.import_service.end_read_transaction()
             if more:
                 for item in client.fetch_deals_by_ids(more):
@@ -295,6 +301,10 @@ class BitrixSyncService:
     def changed_since(self) -> datetime | None:
         """Where the next changed-only window starts: the start of the last sync
         that left the deal index current, less an overlap. None when there is none."""
+        run = self._watermark_run()
+        return run.started_at - WATERMARK_OVERLAP if run is not None else None
+
+    def _watermark_run(self) -> IntegrationSyncRun | None:
         runs = (
             self.session.query(IntegrationSyncRun)
             .filter(
@@ -304,11 +314,7 @@ class BitrixSyncService:
             .order_by(IntegrationSyncRun.started_at.desc())
             .limit(50)
         )
-        for run in runs:
-            metadata = run.metadata_json if isinstance(run.metadata_json, dict) else {}
-            if metadata.get("index_current") is True:
-                return run.started_at - WATERMARK_OVERLAP
-        return None
+        return next((run for run in runs if _advances_watermark(run)), None)
 
     def covered_since(self, moment: datetime) -> bool:
         """Whether a sync that started at or after ``moment`` is running or left the index current."""
@@ -317,11 +323,7 @@ class BitrixSyncService:
             IntegrationSyncRun.started_at >= moment,
             IntegrationSyncRun.status.in_((RUNNING, SUCCESS, PARTIAL_FAILURE)),
         )
-        for run in runs:
-            metadata = run.metadata_json if isinstance(run.metadata_json, dict) else {}
-            if run.status == RUNNING or metadata.get("index_current") is True:
-                return True
-        return False
+        return any(run.status == RUNNING or _advances_watermark(run) for run in runs)
 
     # -- run bookkeeping -----------------------------------------------------
 
@@ -394,9 +396,12 @@ class BitrixSyncService:
         run.failed = apply_result.failed_count
         run.finished_at = utcnow()
         run.status = SUCCESS if apply_result.failed_count == 0 else PARTIAL_FAILURE
+        retry = list(apply_result.retry_deal_ids)
         run.metadata_json = {
             **(run.metadata_json or {}),
             **metadata,
+            "retry_deal_ids": retry[:RETRY_LIMIT],
+            "retry_overflow": len(retry) > RETRY_LIMIT,
             "protected_mismatch": apply_result.protected_mismatch_count,
             "people_resolved": people.resolved,
             "contact_lookup_failed": people.contact_lookup_failed,
@@ -522,13 +527,13 @@ class BitrixSyncService:
             row.seen_at = now
         self.session.commit()
 
-    def _index_deal_ids(self, numbers: set[str], *, exclude: set[str]) -> list[str]:
+    def _index_deal_ids(self, numbers: set[str]) -> set[str]:
         if not numbers:
-            return []
+            return set()
         rows = self.session.query(BitrixDealIndex.deal_id).filter(
             BitrixDealIndex.policy_number_normalized.in_(sorted(numbers))
         )
-        return sorted({str(deal_id) for (deal_id,) in rows} - exclude)
+        return {str(deal_id) for (deal_id,) in rows}
 
     def _index_counts(self, records: list) -> dict[str, int]:
         """Eligible deals per policy number, counting a record the index does not hold yet."""
@@ -604,6 +609,16 @@ class BitrixSyncService:
             "stage_filter_count": len(stage_ids or []),
             "interval_hours": self.interval_hours,
         }
+
+
+def _advances_watermark(run: IntegrationSyncRun) -> bool:
+    """A finished run that saw every change in its window and can carry its failures forward."""
+    metadata = run.metadata_json if isinstance(run.metadata_json, dict) else {}
+    return (
+        run.status in (SUCCESS, PARTIAL_FAILURE)
+        and metadata.get("index_current") is True
+        and not metadata.get("retry_overflow")
+    )
 
 
 def _eligible(item: dict[str, Any], stages: set[str]) -> bool:

@@ -126,6 +126,9 @@ class BitrixPremiumApplyResult:
     metadata_updated_count: int
     failed_count: int
     messages: list[str]
+    # Deals that failed or went stale before they could be applied: worth
+    # reading again on the next run.
+    retry_deal_ids: tuple[str, ...] = ()
 
 
 def records_from_client(
@@ -480,16 +483,18 @@ class BitrixPremiumImportService:
         pending_premium: list[tuple[Policy, BitrixPremiumMatch, list[dict]]] = []
         pending_metadata: list[tuple[Policy, BitrixPremiumMatch]] = []
         pending_snapshots: list[tuple[Policy, BitrixPremiumMatch, bool]] = []
+        retry: set[str] = set()
         synced_at = utcnow()
 
         for match in matches:
             if match.status != self.AUTO_MATCH or match.policy_id is None:
                 # Link-only deals (e.g. no premium) still carry the deal link and people.
                 linked = self.session.get(Policy, match.policy_id) if match.links_policy else None
-                if (
-                    linked is not None
-                    and _still_matches(linked, match)
-                    and apply_bitrix_metadata(linked, match, synced_at=synced_at)
+                if linked is not None and not _still_matches(linked, match):
+                    retry.add(match.bitrix.deal_id)
+                    skipped += 1
+                elif linked is not None and apply_bitrix_metadata(
+                    linked, match, synced_at=synced_at
                 ):
                     linked.updated_at = synced_at
                     pending_metadata.append((linked, match))
@@ -503,10 +508,12 @@ class BitrixPremiumImportService:
                 continue
             if not _still_matches(policy, match):
                 skipped += 1
+                retry.add(match.bitrix.deal_id)
                 messages.append(f"Policy id {policy.id} changed since the match; fetch again.")
                 continue
             if not _preview_is_current(policy, match):
                 skipped += 1
+                retry.add(match.bitrix.deal_id)
                 messages.append(f"Policy id {policy.id} changed since the preview; fetch again.")
                 continue
 
@@ -544,12 +551,14 @@ class BitrixPremiumImportService:
                     ).apply_bitrix_premium_update(policy, match, premium_payload, synced_at)
                 except Exception as exc:
                     failed += 1
+                    retry.add(match.bitrix.deal_id)
                     messages.append(
                         f"Policy id {policy.id} premium update failed: {type(exc).__name__}"
                     )
                     continue
                 if not result.success:
                     failed += 1
+                    retry.add(match.bitrix.deal_id)
                     messages.append(
                         f"Policy id {policy.id} premium update failed: {result.message}"
                     )
@@ -599,6 +608,9 @@ class BitrixPremiumImportService:
                 failed_ids |= {policy.id for policy, _ in pending_metadata}
                 failed_ids |= {policy.id for policy, _, _ in pending_snapshots}
                 failed = len(failed_ids)
+                retry |= {match.bitrix.deal_id for _, match, _ in pending_premium}
+                retry |= {match.bitrix.deal_id for _, match in pending_metadata}
+                retry |= {match.bitrix.deal_id for _, match, _ in pending_snapshots}
                 messages.append(f"Batch premium import failed: {type(exc).__name__}: {exc}")
 
         self.telemetry.record_event(
@@ -625,6 +637,7 @@ class BitrixPremiumImportService:
             metadata_updated_count=metadata_updated,
             failed_count=failed,
             messages=messages,
+            retry_deal_ids=tuple(sorted(deal_id for deal_id in retry if deal_id)),
         )
 
     def _policies_by_normalized_number(self) -> dict[str, list[Policy]]:

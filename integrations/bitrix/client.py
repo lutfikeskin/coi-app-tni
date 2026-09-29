@@ -417,14 +417,15 @@ class BitrixClient:
         )
 
     def fetch_changed_deals(self, since: str) -> list[dict[str, Any]]:
-        """Deals with a policy number modified after ``since`` (ISO 8601), in any stage.
+        """Deals modified after ``since`` (ISO 8601), in any stage, with or without a number.
 
-        Any stage, so the caller sees deals that left the eligible stages too.
+        The caller also sees deals that left the eligible stages or lost their
+        policy number, so it can drop them from the deal index.
         """
         return list(
             self.iter_deal_items(
                 select=list(PREMIUM_DEAL_FIELDS),
-                filter_={">updatedTime": since, f"!{NEW_POLICY_NUMBER_FIELD}": ""},
+                filter_={">updatedTime": since},
             )
         )
 
