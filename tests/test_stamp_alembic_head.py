@@ -49,7 +49,7 @@ def test_stamp_head_if_current_dry_run(tmp_path, monkeypatch):
 def test_schema_matches_head_requires_extraction_runs(tmp_path):
     from scripts.stamp_alembic_head_if_current import ALEMBIC_HEAD_REVISION, ENTERPRISE_TABLES
 
-    assert ALEMBIC_HEAD_REVISION == "z1a2b3c4d5e6"
+    assert ALEMBIC_HEAD_REVISION == "a2b3c4d5e6f7"
     assert "extraction_runs" in ENTERPRISE_TABLES
     assert "jobs" in ENTERPRISE_TABLES
     assert "job_outbox" in ENTERPRISE_TABLES
