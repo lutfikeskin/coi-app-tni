@@ -99,7 +99,9 @@
         </details>
         {% else %}
         <a href="{{ item.href }}" {% if item.href==active_path or (item.href=='/database' and
-          active_path.startswith('/database')) %}aria-current="page" {% endif %} aria-label="{{ item.label }}">
+          active_path.startswith('/database')) or (item.active_prefix and
+          active_path.startswith(item.active_prefix)) %}aria-current="page" {% endif %}{% if item.active_prefix %}
+          data-active-prefix="{{ item.active_prefix }}" {% endif %}aria-label="{{ item.label }}">
           <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
           <span class="nav-link-label">{{ item.label }}</span>
           <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
@@ -110,7 +112,9 @@
         <p class="nav-label admin-label">Insights</p>
         {% for item in nav_items if item.group == 'admin' %}
         <a href="{{ item.href }}" {% if item.href==active_path or (item.href=='/database' and
-          active_path.startswith('/database')) %}aria-current="page" {% endif %} aria-label="{{ item.label }}">
+          active_path.startswith('/database')) or (item.active_prefix and
+          active_path.startswith(item.active_prefix)) %}aria-current="page" {% endif %}{% if item.active_prefix %}
+          data-active-prefix="{{ item.active_prefix }}" {% endif %}aria-label="{{ item.label }}">
           <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
           <span class="nav-link-label">{{ item.label }}</span>
           <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>

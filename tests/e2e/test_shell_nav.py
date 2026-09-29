@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import pytest
 from playwright.sync_api import expect
-
 from support.assertions import assert_no_csrf_json_error, attach_console_collector
 
 pytestmark = pytest.mark.e2e
 
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
-ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
+ADMIN_LABELS = ("Bitrix", "Telemetry", "Evaluation Corpus", "Audit Log")
 
 
 def _expand_create_documents(nav):
@@ -52,13 +51,9 @@ def test_create_documents_dropdown_matches_peer_nav_item_styles(admin_page):
     assert _nav_item_type_and_shape(summary) == _nav_item_type_and_shape(dashboard)
 
     dashboard.hover()
-    dashboard_hover_radius = dashboard.evaluate(
-        "element => getComputedStyle(element).borderRadius"
-    )
+    dashboard_hover_radius = dashboard.evaluate("element => getComputedStyle(element).borderRadius")
     summary.hover()
-    summary_hover_radius = summary.evaluate(
-        "element => getComputedStyle(element).borderRadius"
-    )
+    summary_hover_radius = summary.evaluate("element => getComputedStyle(element).borderRadius")
     assert summary_hover_radius == dashboard_hover_radius
 
 
@@ -90,16 +85,22 @@ def test_desktop_navigation_collapses_to_persistent_icon_rail(admin_page, base_u
     )
     expect(admin_page.locator(".rail")).to_be_visible()
     expect(admin_page.get_by_role("link", name="Dashboard", exact=True)).to_be_visible()
-    assert admin_page.locator(".nav-link-label").first.evaluate(
-        "element => getComputedStyle(element).visibility"
-    ) == "hidden"
+    assert (
+        admin_page.locator(".nav-link-label").first.evaluate(
+            "element => getComputedStyle(element).visibility"
+        )
+        == "hidden"
+    )
     collapsed_width = admin_page.locator(".rail").evaluate(
         "element => getComputedStyle(element).width"
     )
     assert collapsed_width != expanded_width
-    assert admin_page.locator(".shell").evaluate(
-        "element => getComputedStyle(element).transitionDuration"
-    ) == "0s"
+    assert (
+        admin_page.locator(".shell").evaluate(
+            "element => getComputedStyle(element).transitionDuration"
+        )
+        == "0s"
+    )
 
     admin_page.reload()
     expect(admin_page.locator(".rail-brand-toggle")).to_be_visible()
@@ -111,9 +112,7 @@ def test_desktop_navigation_collapses_to_persistent_icon_rail(admin_page, base_u
         "element => ({width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height})"
     ) == {"width": 20, "height": 20}
     assert dashboard.get_attribute("title") is None
-    assert dashboard.evaluate(
-        "element => getComputedStyle(element, '::before').display"
-    ) == "none"
+    assert dashboard.evaluate("element => getComputedStyle(element, '::before').display") == "none"
     dashboard.hover()
     expect(dashboard.locator(".rail-popover")).to_be_visible()
     dashboard.focus()
@@ -155,9 +154,9 @@ def test_collapsed_navigation_stays_collapsed_across_route_navigation(admin_page
     admin_page.wait_for_url("**/database**")
     expect(admin_page.locator("body")).to_have_class("nav-collapsed")
     expect(admin_page.locator(".rail-brand-toggle")).to_be_visible()
-    assert admin_page.locator(".rail").evaluate(
-        "element => getComputedStyle(element).width"
-    ) == "68px"
+    assert (
+        admin_page.locator(".rail").evaluate("element => getComputedStyle(element).width") == "68px"
+    )
 
 
 def test_operator_direct_admin_route_is_forbidden(operator_page, base_url):
@@ -168,9 +167,7 @@ def test_operator_direct_admin_route_is_forbidden(operator_page, base_url):
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900), (375, 812)])
-def test_streamlit_visual_shell_reflows_without_page_overflow(
-    admin_page, base_url, width, height
-):
+def test_streamlit_visual_shell_reflows_without_page_overflow(admin_page, base_url, width, height):
     admin_page.set_viewport_size({"width": width, "height": height})
     admin_page.goto(f"{base_url}/dashboard")
 

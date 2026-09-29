@@ -13,6 +13,8 @@
 
 Bring the contact person on each policy's linked Bitrix deal in as the policy's servicing contact, with that contact's phones and emails. The page previews what would happen for every policy, then applies ready rows after explicit confirmation. Identity is chosen by Bitrix contact ID only; names never select an existing person. Deal links come from the Bitrix premium sync (PC-06).
 
+This page is one tab of the admin **Bitrix** area (one sidebar entry, `/admin/bitrix` opens the first tab): *Sync & premiums* (PC-06), *Contacts* (PC-13), and *Cancellations* (PC-15). Every tab shares one header with the Bitrix connection status, the last sync run, and **Sync now**, because Contacts and Cancellations read the deal links the sync writes. The sidebar entry stays current on every tab.
+
 ## Current behavior
 
 - Preview reads local policies, closes the database transaction, then reads the linked deals' contacts from Bitrix. It writes nothing and stores a session-scoped preview for 30 minutes.

@@ -8,7 +8,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
@@ -80,6 +80,24 @@ def _parse_criteria(
         stage_mode=stage_mode or "sold",
         premium_mode=premium_mode or "with_premium",
     )
+
+
+def load_bitrix_sync_view(request: Request, context: RequestContext):
+    """Sync status for the shared Bitrix header on every tab."""
+    runtime = request.app.state.runtime
+    with runtime.unit_of_work() as uow:
+        sync = runtime.bitrix_sync(uow.session, actor=_actor(context))
+        summary = sync.latest_run_summary()
+        sync_running = sync.has_active_run()
+    return present_bitrix_sync_status(runtime.settings, summary, sync_running=sync_running)
+
+
+@router.get("/admin/bitrix")
+def bitrix_hub(
+    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
+):
+    """The Bitrix area opens on its first tab."""
+    return RedirectResponse("/admin/bitrix-premiums", status_code=303)
 
 
 def _load_page(
