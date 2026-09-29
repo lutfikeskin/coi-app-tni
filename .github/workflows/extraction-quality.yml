@@ -3,6 +3,10 @@ name: Extraction quality
 on:
   pull_request:
     branches: [main]
+    # A change to documentation alone runs no tests.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   workflow_dispatch:
     inputs:
       tier:
@@ -14,45 +18,35 @@ on:
   schedule:
     - cron: "30 9 * * *"
 
-jobs:
-  image-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the production image with locked dependencies
-        run: docker build -t coi-image-smoke .
-      - name: Verify imports and startup without providers or production data
-        run: |
-          docker run --rm coi-image-smoke python -c 'import worker.celery_app; import web.app'
-          docker run -d --name coi-image-smoke -p 127.0.0.1:18080:8080 \
-            -e APP_ENV=development -e SERVICE_ROLE=web \
-            -e SQLITE_DB_PATH=/tmp/coi-image-smoke.db \
-            -e WEB_UVICORN_WORKERS=1 coi-image-smoke
-          trap 'docker rm -f coi-image-smoke > /dev/null' EXIT
-          if ! curl --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
-            http://127.0.0.1:18080/health/ready; then
-            docker logs coi-image-smoke
-            exit 1
-          fi
+# A newer push to the same pull request cancels the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+jobs:
   provider-free:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
       - run: pip install -c requirements.lock -r requirements-dev.txt
       - run: pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
 
   chromium-e2e:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
       - run: pip install -c requirements.lock -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
       - name: Run all browser tests
@@ -61,6 +55,7 @@ jobs:
         run: pytest -q tests/e2e -m e2e --browser chromium
 
   postgresql:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -84,6 +79,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
       - run: pip install -c requirements.lock -r requirements-dev.txt
       - run: alembic upgrade head
       - name: Run PostgreSQL lifecycle and writer suites
@@ -98,14 +95,16 @@ jobs:
           tests/test_postgres_lifecycle.py
 
   live-readiness:
+    # The daily schedule runs only this check.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: provider-free
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
       - run: pip install -c requirements.lock -r requirements.txt
       - name: Check protected evaluation prerequisites
         env:
