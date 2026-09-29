@@ -1,0 +1,72 @@
+<section id="pending-cancellation-results" class="policy-results" aria-live="polite">
+  {% if pending.notice %}
+  <p class="form-notice notice-{{ pending.notice_tone }}" role="status">{{ pending.notice }}</p>
+  {% endif %}
+  {% if pending.rows %}
+  <div class="policy-table-wrap">
+    <table class="policy-table">
+      <caption class="visually-hidden">Policies with a cancellation request letter that are not canceled</caption>
+      <thead>
+        <tr>
+          <th scope="col">Policy</th>
+          <th scope="col">Named insured</th>
+          <th scope="col">Servicing contact</th>
+          <th scope="col">Letter generated</th>
+          <th scope="col">Status</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in pending.rows %}
+        <tr class="policy-row">
+          <td data-label="Policy">
+            <div class="policy-cell-policy">
+              <a class="policy-number" href="{{ row.detail_href }}">{{ row.policy_number }}</a>
+              {% if row.carrier %}<small>{{ row.carrier }}</small>{% endif %}
+            </div>
+          </td>
+          <td data-label="Named insured">{{ row.insured_name }}</td>
+          <td data-label="Servicing contact">{{ row.servicing_name }}</td>
+          <td data-label="Letter generated">{{ row.letter_label }}{% if row.letter_count > 1 %} <small>({{ row.letter_count }} letters)</small>{% endif %}</td>
+          <td data-label="Status">{{ row.status_label }}{% if row.expiration_label %}<br><small>Expires {{ row.expiration_label }}</small>{% endif %}</td>
+          <td class="policy-actions-cell">
+            <a class="row-action policy-view-button" href="{{ row.detail_href }}#policy-cancellation">Cancel policy<span class="visually-hidden"> {{ row.policy_number }}</span></a>
+            {% if can_write %}
+            <details class="pending-dismiss"{% if row.error %} open{% endif %}>
+              <summary>Not canceling<span class="visually-hidden"> {{ row.policy_number }}</span></summary>
+              <form hx-boost="false" method="post" action="{{ row.dismiss_action }}"
+                hx-post="{{ row.dismiss_action }}" hx-target="#database-page-content" hx-swap="innerHTML"
+                hx-status:409="swap:innerHTML push:false" hx-status:422="swap:innerHTML push:false"
+                hx-disable="find button[type='submit']">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="version" value="{{ row.version }}">
+                <input type="hidden" name="idempotency_key" value="{{ pending.idempotency_key }}-{{ row.policy_id }}">
+                <label for="dismiss-comment-{{ row.policy_id }}">Why is it not being canceled? (required)
+                  <textarea id="dismiss-comment-{{ row.policy_id }}" name="comment" rows="2" maxlength="2000" required {% if row.error %}aria-invalid="true" aria-describedby="dismiss-error-{{ row.policy_id }}"{% endif %}>{{ row.comment }}</textarea>
+                </label>
+                {% if row.error %}<p id="dismiss-error-{{ row.policy_id }}" class="field-error">{{ row.error }}</p>{% endif %}
+                <button type="submit" class="secondary-button">Mark not canceling</button>
+              </form>
+            </details>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pending.previous_href or pending.next_href %}
+  <nav class="pagination" aria-label="Pending cancellation pages">
+    {% if pending.previous_href %}<a href="{{ pending.previous_href }}" hx-get="{{ pending.previous_href }}" hx-target="#pending-cancellation-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <span>Page {{ pending.page }} of {{ pending.total_pages }}</span>
+    {% if pending.next_href %}<a href="{{ pending.next_href }}" hx-get="{{ pending.next_href }}" hx-target="#pending-cancellation-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="database-empty">
+    <p class="page-kicker">Pending cancellations</p>
+    <h2>Nothing is waiting on a cancellation</h2>
+    <p>When a cancellation request letter is generated for a policy, it appears here until the policy is canceled or marked as not canceling.</p>
+  </div>
+  {% endif %}
+</section>

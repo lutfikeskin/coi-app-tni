@@ -13,6 +13,14 @@
     {% else %}
     <p>Every active policy has a servicing person. New ones appear here when they are saved without one.</p>
     {% endif %}
+    {% elif active_database_tab == "pending_cancellations" %}
+    <p class="page-kicker">Watch list · Not a status</p>
+    <h1>Pending cancellations</h1>
+    {% if pending and pending.total_items %}
+    <p>{{ pending.total_items }} {% if pending.total_items == 1 %}policy has{% else %}policies have{% endif %} a cancellation request letter and {% if pending.total_items == 1 %}is{% else %}are{% endif %} not canceled yet. Cancel the policy once it is confirmed, or mark it as not canceling.</p>
+    {% else %}
+    <p>No policy is waiting on a cancellation. Policies appear here when a cancellation request letter is generated.</p>
+    {% endif %}
     {% elif active_database_tab == "reports" %}
     <p class="page-kicker">Controlled exports</p>
     <h1>Database</h1>

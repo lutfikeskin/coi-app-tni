@@ -13,7 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
-from core.application.bitrix_preview_store import BitrixContactPreviewStore, BitrixPreviewStore
+from core.application.bitrix_preview_store import (
+    BitrixCancellationPreviewStore,
+    BitrixContactPreviewStore,
+    BitrixPreviewStore,
+)
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.malware_scan import build_malware_scanner
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
@@ -33,6 +37,7 @@ from web.routes.assistant_admin import router as assistant_admin_router
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.bitrix import router as bitrix_router
+from web.routes.bitrix_cancellations import router as bitrix_cancellations_router
 from web.routes.bitrix_contacts import router as bitrix_contacts_router
 from web.routes.cancellation import router as cancellation_router
 from web.routes.coi import router as coi_router
@@ -43,6 +48,8 @@ from web.routes.evaluation_corpus import router as evaluation_corpus_router
 from web.routes.gmail import router as gmail_router
 from web.routes.health import router as health_router
 from web.routes.no_loss import router as no_loss_router
+from web.routes.notifications import router as notifications_router
+from web.routes.policy_cancellations import router as policy_cancellations_router
 from web.routes.process_policies import router as process_policies_router
 from web.routes.settings import router as settings_router
 from web.routes.shell import router as shell_router
@@ -156,15 +163,19 @@ def _install_access_log_filter() -> None:
 
 def _build_bitrix_preview_stores(
     settings: WebSettings,
-) -> tuple[BitrixPreviewStore, BitrixContactPreviewStore]:
+) -> tuple[BitrixPreviewStore, BitrixContactPreviewStore, BitrixCancellationPreviewStore]:
     # Web runs several processes; Redis lets a preview fetched in one be applied
     # from another. Production startup already requires REDIS_URL.
     if settings.redis_url:
         from redis import Redis
 
         backend = Redis.from_url(settings.redis_url, decode_responses=True)
-        return BitrixPreviewStore(backend=backend), BitrixContactPreviewStore(backend=backend)
-    return BitrixPreviewStore(), BitrixContactPreviewStore()
+        return (
+            BitrixPreviewStore(backend=backend),
+            BitrixContactPreviewStore(backend=backend),
+            BitrixCancellationPreviewStore(backend=backend),
+        )
+    return BitrixPreviewStore(), BitrixContactPreviewStore(), BitrixCancellationPreviewStore()
 
 
 def create_app(
@@ -186,6 +197,7 @@ def create_app(
     (
         app.state.bitrix_preview_store,
         app.state.bitrix_contact_preview_store,
+        app.state.bitrix_cancellation_preview_store,
     ) = _build_bitrix_preview_stores(web_settings)
     app.state.shell_status_cache = ShellStatusCache()
     install_security_middleware(app, web_settings)
@@ -214,9 +226,12 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(bitrix_router)
     app.include_router(bitrix_contacts_router)
+    app.include_router(bitrix_cancellations_router)
     app.include_router(cancellation_router)
     app.include_router(coi_router)
     app.include_router(no_loss_router)
+    app.include_router(notifications_router)
+    app.include_router(policy_cancellations_router)
     app.include_router(database_router)
     app.include_router(database_customers_router)
     app.include_router(database_reports_router)

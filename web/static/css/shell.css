@@ -5208,3 +5208,39 @@ html.nav-collapsed .nav-group-children {
 html.nav-collapsed .nav-group summary .nav-group-chevron {
   display: none;
 }
+
+
+.topbar-bell {
+  display: inline-flex;
+}
+
+.topbar-bell-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+
+.topbar-bell-link:hover,
+.topbar-bell-link:focus-visible {
+  color: var(--ink);
+  background: var(--bg-hover, color-mix(in srgb, var(--ink) 6%, transparent));
+}
+
+.topbar-bell-count {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--brand);
+  color: #fff;
+  font: 700 10px/17px var(--font-mono, monospace);
+  text-align: center;
+}

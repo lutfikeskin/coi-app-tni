@@ -92,7 +92,9 @@ class WebSessionService:
         raw_token: str | None,
         *,
         now: datetime | None = None,
+        touch: bool = True,
     ) -> ResolvedWebSession | None:
+        """Resolve a session cookie; ``touch=False`` authenticates without extending idle time."""
         if not raw_token:
             return None
         timestamp = now or datetime.utcnow()
@@ -116,7 +118,7 @@ class WebSessionService:
         if role not in {UserRole.OPERATOR, UserRole.ADMIN}:
             return None
 
-        if row.last_seen_at <= timestamp - timedelta(minutes=1):
+        if touch and row.last_seen_at <= timestamp - timedelta(minutes=1):
             row.last_seen_at = timestamp
             row.idle_expires_at = min(
                 timestamp + timedelta(minutes=self.idle_minutes),

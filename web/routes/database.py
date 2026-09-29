@@ -20,6 +20,7 @@ from core.application.errors import (
     ResourceNotFoundError,
     StaleVersionError,
 )
+from core.application.policy_cancellations import PolicyCancellationService
 from core.application.policy_collection_edits import (
     coverage_edit_blocker,
     eligible_coverage_vins,
@@ -49,6 +50,7 @@ from web.presenters.database import (
     present_policy_results,
     present_vehicle_editor,
 )
+from web.presenters.policy_cancellations import present_policy_cancellation
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 from web.view_preferences import (
@@ -828,21 +830,55 @@ def policy_preview(
     )
 
 
-@router.get("/database/policies/{policy_id}", response_class=HTMLResponse)
-def policy_detail(
-    policy_id: int,
+_CANCELLATION_NOTICES = {
+    "canceled": "Policy canceled.",
+    "reinstated": "Policy reinstated.",
+}
+
+
+def load_policy_cancellation_view(
     request: Request,
+    context: RequestContext,
+    session,
+    detail,
+    **form,
+):
+    """Cancellation card for a policy: current state, history, and forms."""
+    tenant_id = context.tenant_id if context.tenant_id is not None else 1
+    history = PolicyCancellationService(session).history(
+        policy_id=detail.id, tenant_id=int(tenant_id)
+    )
+    return present_policy_cancellation(
+        policy_id=detail.id,
+        version=detail.version,
+        status=detail.status,
+        history=history,
+        can_write=context.has_capability(Capability.POLICY_WRITE),
+        idempotency_key=form.pop("idempotency_key", None) or str(uuid4()),
+        **form,
+    )
+
+
+def render_policy_detail_page(
+    request: Request,
+    context: RequestContext,
+    policy_id: int,
+    *,
     back: str = "/database/policies",
-    saved: int = 0,
-    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+    notice: str | None = None,
+    status_code: int = 200,
+    cancellation_form: dict | None = None,
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session)
         detail = portfolio.get_policy_detail_dto(policy_id)
-    if detail is None:
-        raise ResourceNotFoundError(
-            "The requested policy no longer exists.",
-            error_code="policy.not_found",
+        if detail is None:
+            raise ResourceNotFoundError(
+                "The requested policy no longer exists.",
+                error_code="policy.not_found",
+            )
+        cancellation = load_policy_cancellation_view(
+            request, context, uow.session, detail, **(cancellation_form or {})
         )
     back_href = _safe_policy_detail_back_href(back)
     shell = build_shell_context(request, context)
@@ -852,9 +888,11 @@ def policy_detail(
             "detail": present_policy_detail(
                 detail,
                 back_href=back_href,
-                notice="Policy details updated." if saved else None,
+                notice=notice,
                 bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
             ),
+            "cancellation": cancellation,
+            "csrf_token": request.state.web_session.csrf_token,
             "delete_view": present_policy_delete_link(policy_id),
         }
     )
@@ -862,7 +900,21 @@ def policy_detail(
         request=request,
         name="pages/policy_detail.html",
         context=shell,
+        status_code=status_code,
     )
+
+
+@router.get("/database/policies/{policy_id}", response_class=HTMLResponse)
+def policy_detail(
+    policy_id: int,
+    request: Request,
+    back: str = "/database/policies",
+    saved: int = 0,
+    cancellation: str = "",
+    context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+):
+    notice = "Policy details updated." if saved else _CANCELLATION_NOTICES.get(cancellation)
+    return render_policy_detail_page(request, context, policy_id, back=back, notice=notice)
 
 
 @router.get("/database/policies/{policy_id}/history", response_class=HTMLResponse)

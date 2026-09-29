@@ -4,7 +4,7 @@
 |---|---|
 | Contract ID | `PC-04` |
 | Surface type | Policy, customer, assignment, and report workspace |
-| Route or entry point | `/database`, `/database/policies*`, `/database/customers*`, `/database/needs-customer-assignment*`, `/database/reports*`, `/database/report-jobs*` |
+| Route or entry point | `/database`, `/database/policies*`, `/database/customers*`, `/database/needs-customer-assignment*`, `/database/pending-cancellations*`, `/database/reports*`, `/database/report-jobs*` |
 | Roles | Operator and admin with the relevant policy/report capability |
 | Current state | Available in the web application |
 | Backend sources | `web/routes/database.py`, `web/routes/database_customers.py`, `web/routes/database_reports.py`, `web/presenters/database.py`, `web/presenters/history_display.py`, `core/application/portfolio.py`, `core/application/database_reports.py` |
@@ -21,6 +21,8 @@ Search, inspect, edit, assign, export, and remove policy/customer records throug
 - The policy table can add optional Customer Email, Sales Manager, Responsible Agent, and Bitrix Deal columns through the URL-backed `cols` chooser. Search also matches the Bitrix email and people names.
 - Customer pages support query/filter/paging, customer detail, personal-name repair, and alternate entity creation. Customer mutations carry the expected customer version and keep the form on conflict or validation failure.
 - Needs customer assignment lists policies without a customer, opens individual or grouped assignment forms, and requires a valid servicing person and explicit assignment action before removing the item from the queue.
+- Policy detail has a Cancellation card: staff with write access cancel with a reason grouped by who canceled (insured or carrier), an effective date, and a required comment, and reinstate a canceled policy with a date and a required comment. Every step is an append-only event with history; validation keeps input (422) and a stale version reloads (409).
+- Pending cancellations lists policies with a cancellation request letter that are not canceled, with Cancel policy and Not canceling (required comment) actions. It is a watch list, not a status.
 - Reports show available export choices and estimates. Expiring policies and additional-interest reports can return directly; customer directory, full policy database, and search-results reports create tracked jobs. Job pages expose status, cancel, retry for failed/cancelled work, and private artifact download.
 
 ## Routes and interactions
@@ -35,6 +37,8 @@ Search, inspect, edit, assign, export, and remove policy/customer records throug
 | Browse customers | `GET /database/customers*` | Paginated filtered results/detail | Invalid page or missing customer is reported |
 | Repair customer identity | `POST /database/customers/{customer_id}/personal-name` or `/entities` | Updated detail fragment | Version conflict/validation preserves the form |
 | Resolve assignment | `GET/POST /database/needs-customer-assignment*` | Queue item/group resolved | Invalid person/account or stale assignment keeps item visible |
+| Cancel or reinstate | `POST /database/policies/{id}/cancel`, `/reinstate` | Status and history updated; admins and the sales manager notified | Missing reason, date, or comment returns 422 with input kept; stale version returns 409 |
+| Pending cancellations | `GET /database/pending-cancellations`, `POST .../{id}/dismiss` | Watch list; dismissal needs a comment | Missing comment returns 422 with the text kept |
 | Estimate/export report | `GET/POST /database/reports/*` | Immediate file or tracked job | Size, input, or provider errors show an actionable result |
 | Manage report job | `GET/POST /database/report-jobs/{job_uuid}*` | Status, cancel, retry, or download | Unauthorized/expired artifact returns not found |
 

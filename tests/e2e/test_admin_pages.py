@@ -21,6 +21,12 @@ def test_admin_can_open_bitrix_telemetry_audit(admin_page, base_url):
     expect(admin_page.get_by_role("button", name="Preview from Bitrix")).to_be_visible()
     assert_no_csrf_json_error(admin_page)
 
+    admin_page.get_by_role("link", name="Bitrix Cancellations").first.click()
+    expect(
+        admin_page.get_by_role("heading", name="Bitrix Cancellations", exact=True)
+    ).to_be_visible()
+    assert_no_csrf_json_error(admin_page)
+
     admin_page.goto(f"{base_url}/admin/telemetry")
     expect(admin_page.get_by_role("heading", name="Telemetry", exact=True)).to_be_visible()
     assert_no_csrf_json_error(admin_page)
@@ -41,6 +47,7 @@ def test_operator_cannot_open_admin_pages(operator_page, base_url):
     for path in (
         "/admin/bitrix-premiums",
         "/admin/bitrix-contacts",
+        "/admin/bitrix-cancellations",
         "/admin/telemetry",
         "/admin/evaluation-corpus",
         "/admin/audit-log",

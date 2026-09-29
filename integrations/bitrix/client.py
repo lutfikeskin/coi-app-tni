@@ -47,6 +47,11 @@ RETRY_DELAYS_SECONDS = (2.0, 5.0, 10.0)
 RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
 RETRYABLE_ERROR_CODES = frozenset({"QUERY_LIMIT_EXCEEDED", "INTERNAL_SERVER_ERROR"})
 SOLD_STAGE_NAME_RE = re.compile(r"\b(sold|sold\s+aor)\b", re.IGNORECASE)
+CANCELED_STAGE_NAME_RE = re.compile(r"\bcancel+ed\b", re.IGNORECASE)
+# Cancellation fields on the deal (production portal, 2026-09-29).
+CANCELED_REASON_FIELD = "ufCrm_1783942300"  # enumeration "Canceled Reason"
+CANCELED_REASON_TEXT_FIELD = "ufCrm_1674145782274"  # free text "Cancelled policy reason"
+CANCELED_DATE_FIELD = "ufCrm_1674658090"  # date "Cancelled [date]"
 # Bounds on what the configured endpoint may make us read or follow. Bitrix
 # pages are ~50 deals; a real portal is far below either ceiling.
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
@@ -115,6 +120,12 @@ def parse_bitrix_money(value: Any) -> BitrixMoney | None:
     return BitrixMoney(amount=amount, currency=(currency or "USD").strip() or "USD")
 
 
+@dataclass(frozen=True)
+class BitrixUserProfile:
+    name: str
+    email: str
+
+
 class BitrixClient:
     """Small wrapper around Bitrix inbound webhook REST calls."""
 
@@ -146,6 +157,7 @@ class BitrixClient:
         self.last_list_truncated = False
         # Set by deal_contact_links: False when any chunk was read incompletely.
         self.last_links_complete = True
+        self._user_profiles: dict[str, BitrixUserProfile] = {}
 
     def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         for delay in (*self.retry_delays, None):
@@ -275,6 +287,34 @@ class BitrixClient:
             for stage_id, name in self.stage_options().items()
             if SOLD_STAGE_NAME_RE.search(name)
         ]
+
+    def canceled_stage_ids(self) -> list[str]:
+        """Deal stages that mean a canceled policy: Bitrix "apology" stages named canceled."""
+        names = self.stage_options()
+        return [
+            stage_id
+            for stage_id, meaning in self.deal_stage_semantics().items()
+            if meaning == "apology" and CANCELED_STAGE_NAME_RE.search(names.get(stage_id, ""))
+        ]
+
+    def fetch_canceled_deals(self, stage_ids: list[str]) -> list[dict[str, Any]]:
+        """Every deal in the given canceled stages, with the fields the import reads."""
+        if not stage_ids:
+            return []
+        return list(
+            self.iter_deal_items(
+                select=[
+                    "id",
+                    "stageId",
+                    NEW_POLICY_NUMBER_FIELD,
+                    CANCELED_REASON_FIELD,
+                    CANCELED_REASON_TEXT_FIELD,
+                    CANCELED_DATE_FIELD,
+                    "comments",
+                ],
+                filter_={"@stageId": stage_ids},
+            )
+        )
 
     def iter_deal_items(
         self,
@@ -434,20 +474,35 @@ class BitrixClient:
                     contacts[parsed.contact_id] = parsed
         return contacts
 
+    def user_profiles(self, user_ids: Iterable[Any]) -> dict[str, BitrixUserProfile]:
+        """Map Bitrix user ID to name and email. Needs the user_basic webhook scope.
+
+        Profiles are cached on this client, so names and emails for the same
+        users cost one ``user.get`` call each per sync.
+        """
+        profiles: dict[str, BitrixUserProfile] = {}
+        for user_id in _unique_ids(user_ids):
+            if user_id not in self._user_profiles:
+                data = self.call("user.get", {"ID": user_id})
+                for row in data.get("result") or []:
+                    name = " ".join(
+                        part
+                        for part in (
+                            str(row.get("NAME") or "").strip(),
+                            str(row.get("LAST_NAME") or "").strip(),
+                        )
+                        if part
+                    )
+                    email = str(row.get("EMAIL") or "").strip().lower()
+                    self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(name, email)
+                self._user_profiles.setdefault(user_id, BitrixUserProfile("", ""))
+            profiles[user_id] = self._user_profiles[user_id]
+        return profiles
+
     def user_names(self, user_ids: Iterable[Any]) -> dict[str, str]:
         """Map Bitrix user ID to display name. Needs the user_basic webhook scope."""
-        names: dict[str, str] = {}
-        for user_id in _unique_ids(user_ids):
-            data = self.call("user.get", {"ID": user_id})
-            for row in data.get("result") or []:
-                name = " ".join(
-                    part
-                    for part in (
-                        str(row.get("NAME") or "").strip(),
-                        str(row.get("LAST_NAME") or "").strip(),
-                    )
-                    if part
-                )
-                if name:
-                    names[str(row.get("ID"))] = name
-        return names
+        return {uid: p.name for uid, p in self.user_profiles(user_ids).items() if p.name}
+
+    def user_emails(self, user_ids: Iterable[Any]) -> dict[str, str]:
+        """Map Bitrix user ID to lowercased email. Needs the user_basic webhook scope."""
+        return {uid: p.email for uid, p in self.user_profiles(user_ids).items() if p.email}

@@ -31,6 +31,8 @@ class WebSettings:
     allowed_hosts: tuple[str, ...]
     session_absolute_hours: int = 8
     session_idle_minutes: int = 60
+    # How often an open, visible tab refreshes the notification bell.
+    notification_poll_seconds: int = 120
     recent_auth_minutes: int = 15
     redis_url: str = ""
     mutation_rate_limit: int = 60
@@ -151,6 +153,9 @@ class WebSettings:
             recent_auth_minutes=_bounded_duration(
                 source.get("WEB_RECENT_AUTH_MINUTES"), 15, maximum=120
             ),
+            notification_poll_seconds=_notification_poll_seconds(
+                source.get("WEB_NOTIFICATION_POLL_SECONDS")
+            ),
             redis_url=(source.get("REDIS_URL") or "").strip(),
             mutation_rate_limit=_bounded_duration(
                 source.get("WEB_MUTATION_RATE_LIMIT"), 60, maximum=10_000
@@ -240,6 +245,13 @@ def _bounded_setting(
         raise ValueError(f"{name} must be an integer.") from exc
     if parsed <= 0 or parsed > maximum:
         raise ValueError(f"{name} must be between 1 and {maximum}.")
+    return parsed
+
+
+def _notification_poll_seconds(value: str | None) -> int:
+    parsed = _bounded_setting(value, 120, maximum=3600, name="WEB_NOTIFICATION_POLL_SECONDS")
+    if parsed < 30:
+        raise ValueError("WEB_NOTIFICATION_POLL_SECONDS must be between 30 and 3600.")
     return parsed
 
 

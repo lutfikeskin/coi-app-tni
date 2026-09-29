@@ -19,6 +19,7 @@ from core.application.document_issuances import (
     DOCUMENT_KIND_NO_LOSS,
     record_document_issuance,
 )
+from core.application.notifications import NotificationService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import LetterPreview
@@ -293,7 +294,7 @@ class LetterDocumentService:
                 "preview_uuid": str(row.preview_uuid),
             },
         )
-        record_document_issuance(
+        issuance = record_document_issuance(
             self.session,
             policy=policy,
             document_kind=letter.issuance_kind,
@@ -304,6 +305,14 @@ class LetterDocumentService:
             correlation_id=str(row.correlation_id),
             issued_at=now,
         )
+        if letter.issuance_kind == DOCUMENT_KIND_CANCELLATION:
+            # Same transaction as the issuance: the policy now shows on Pending
+            # Cancellations, and admins and its sales manager hear about it.
+            NotificationService(self.session).on_cancellation_letter(
+                policy,
+                issuance_id=int(issuance.id),
+                actor_user_id=self.actor.user_id if self.actor else None,
+            )
         return True
 
     def purge_expired(self, *, now: datetime | None = None, limit: int = 200) -> tuple[int, int]:

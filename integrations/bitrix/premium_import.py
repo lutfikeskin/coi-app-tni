@@ -259,6 +259,11 @@ def apply_bitrix_metadata(
     # value (a removed contact must not keep receiving COI CCs). A failed lookup
     # keeps what we had, unless the policy now points at a different deal.
     record = match.bitrix
+    # The sales manager is a field of the deal itself, not a lookup.
+    manager_id = record.sales_manager_id or None
+    if policy.bitrix_sales_manager_id != manager_id:
+        policy.bitrix_sales_manager_id = manager_id
+        changed = True
     for column, value, looked_up in (
         ("bitrix_contact_email", record.contact_email, record.contact_lookup_ok),
         ("bitrix_sales_manager_name", record.sales_manager_name, record.user_lookup_ok),

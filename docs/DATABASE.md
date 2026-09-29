@@ -4,7 +4,7 @@ This document describes the database behavior currently implemented by the FastA
 
 ## Runtime database setup
 
-When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `a2b3c4d5e6f7`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
+When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `b3c4d5e6f7a8`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
@@ -18,7 +18,7 @@ Existing Alembic revisions are immutable. Every PostgreSQL schema change require
 
 ## Data model
 
-The current ORM metadata contains 53 tables, including the late-loaded `policy_history` model. The principal groups are:
+The current ORM metadata contains 55 tables, including the late-loaded `policy_history` model. The principal groups are:
 
 - Identity and access: `app_users`, `web_sessions`, `web_auth_attempts`, `oauth_states`, `gmail_oauth_credentials`, `customers`, `customer_entities`, `parties`, `party_aliases`, `accounts`, `account_party_roles`, `account_assignment_decisions`, `external_references`, and `party_contact_points`.
 - Policy identity and operations: `policy_masters`, `policy_terms`, `policies`, `policy_history`, `policy_links`, `policy_relationships`, `policy_transactions`, `policy_endorsements`, `vehicles`, `drivers`, `coverages`, `additional_interests`, and `coi_holders`.
@@ -68,6 +68,8 @@ Audit events are append-only, user-attributed records of critical actions. Telem
 `letter_previews` (migration `z1a2b3c4d5e6`) records each generated cancellation request or Statement of No Loss PDF: who generated it, the policy and insured name it was built from, and when it expires (one hour). The bytes live in the artifact store under the row's `storage_key`. Preview and download routes resolve the row by its UUID, refuse other people's previews and expired ones, take the issuance details from the row rather than the URL, and record at most one document issuance per preview. The scheduled cleanup task deletes expired rows and their bytes.
 
 `external_references` and `party_contact_points` (migration `a2b3c4d5e6f7`) hold contact data imported from outside systems. An external reference maps one outside record (for example Bitrix contact 123) to exactly one local party or account; the pair `(tenant_id, source_system, external_type, external_id)` is unique, and composite foreign keys to `parties (tenant_id, id)` and `accounts (tenant_id, id)` keep both sides in one tenant. A contact point is one phone number or email address of a party with a label, a primary flag, and the `source` that supplied it. Each source manages only its own rows: at most one active row per party, kind, normalized value, and source, and at most one active primary per party and kind. Ending a row sets `ended_at` instead of deleting it.
+
+`policy_cancellation_events` and `notifications` (migration `b3c4d5e6f7a8`). A cancellation event is one append-only step in a policy's cancellation lifecycle: `canceled` (who canceled, `insured` or `carrier`, a reason code, an effective date), `reinstated` (an effective date), or `pending_dismissed` (a pending cancellation letter that will not lead to a cancellation). Every event needs a non-empty comment, records its `source` (`manual` or `bitrix`) and actor, and is unique per tenant and idempotency key. The latest `canceled` or `reinstated` event is the policy's current state and is mirrored onto `policies.policy_status` and a transaction on the policy term. A notification is one in-app message for one recipient, unique per recipient and dedupe key, unread while `read_at` is null; its link is always a local path. The same migration adds `app_users.bitrix_user_id` (unique when set; the Bitrix user a staff member is, matched by email) and `policies.bitrix_sales_manager_id` (the deal's Bitrix sales manager) so notifications can reach the sales manager without calling Bitrix.
 
 Assistant tables (`agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, `agent_skills`) hold private conversations, run leases and usage, safe tool-call metadata, pending proposals and agency skills. They never hold business truth; confirmed actions write through the normal services. Retention is described in [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
 

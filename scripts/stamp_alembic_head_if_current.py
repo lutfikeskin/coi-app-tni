@@ -45,6 +45,8 @@ ENTERPRISE_TABLES = (
     "coi_holders",
     "external_references",
     "party_contact_points",
+    "policy_cancellation_events",
+    "notifications",
 )
 
 ALEMBIC_HEAD_REVISION = repository_heads()[0]
