@@ -6,7 +6,6 @@ import re
 
 import pytest
 from playwright.sync_api import expect
-
 from support.assertions import (
     assert_no_console_errors,
     assert_no_csrf_json_error,
@@ -25,7 +24,10 @@ def test_upload_page_renders_dropzone(admin_page, base_url):
     expect(admin_page.locator("[data-upload-dropzone]")).to_be_visible()
     expect(admin_page.locator("[data-upload-input]")).to_be_attached()
     expect(admin_page.get_by_role("button", name="Start Extraction")).to_be_visible()
-    assert admin_page.locator('select[name="requested_policy_type"]').input_value() == "commercial_auto"
+    assert (
+        admin_page.locator('select[name="requested_policy_type"]').input_value()
+        == "commercial_auto"
+    )
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
     assert_no_forbidden_markers(admin_page)
@@ -34,25 +36,29 @@ def test_upload_page_renders_dropzone(admin_page, base_url):
 def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_seed, e2e_env):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
     from core.application.artifact_storage_fs import FileSystemArtifactStore
     from core.application.extraction_jobs import ExtractionJobService
+
     engine = create_engine(e2e_env["database_url"])
     with Session(engine) as session:
-        service = ExtractionJobService(session, FileSystemArtifactStore(str(e2e_env["artifact_dir"])))
+        service = ExtractionJobService(
+            session, FileSystemArtifactStore(str(e2e_env["artifact_dir"]))
+        )
         job = service.operations.get(e2e_seed.review_job_uuid)
-        service._write_review_draft_artifact(job, {"policy_overrides": {"liability_limit": "$2,000,000"}}, version=1)
+        service._write_review_draft_artifact(
+            job, {"policy_overrides": {"liability_limit": "$2,000,000"}}, version=1
+        )
         session.commit()
     engine.dispose()
     errors = attach_console_collector(admin_page)
-    review_url = (
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    review_url = f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
     response = admin_page.goto(review_url)
     assert response is not None
     assert response.status == 200
 
     expect(admin_page.locator('[name="liability_limit"]')).to_have_count(0)
-    expect(admin_page.locator('form[data-review-draft-autosave]')).to_have_count(0)
+    expect(admin_page.locator("form[data-review-draft-autosave]")).to_have_count(0)
     admin_page.get_by_role("button", name="Add coverage", exact=True).click()
     admin_page.locator('[name="coverages.0.coverage_code"]').select_option("AUTO_LIAB_CSL")
     amount = admin_page.locator('[name="coverages.0.combined_single_limit"]')
@@ -67,7 +73,7 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
     with admin_page.expect_response(re.compile(r"/review/draft$")) as revised:
         admin_page.get_by_role("button", name="Save revised draft").click()
     assert revised.value.status == 200
-    expect(admin_page.locator('form[data-review-draft-autosave]')).to_have_count(1)
+    expect(admin_page.locator("form[data-review-draft-autosave]")).to_have_count(1)
     with admin_page.expect_response(re.compile(r"/review/draft/discard$")) as discarded:
         admin_page.get_by_role("button", name="Discard draft", exact=True).click()
     assert discarded.value.status == 200
@@ -82,9 +88,7 @@ def test_seeded_review_page_shows_editors_and_actions(admin_page, base_url, e2e_
 
 def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_seed):
     errors = attach_console_collector(admin_page)
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
 
     evidence = admin_page.locator('[data-pdf-jump="2"]')
     expect(evidence).to_be_visible()
@@ -93,9 +97,7 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     expect(viewer.locator("iframe")).to_have_attribute("src", re.compile(r"#navpanes=0$"))
     expect(viewer.locator("canvas, .coi-pdf-toolbar")).to_have_count(0)
     evidence.click()
-    expect(viewer.locator("iframe")).to_have_attribute(
-        "src", re.compile(r"#navpanes=0&page=2$")
-    )
+    expect(viewer.locator("iframe")).to_have_attribute("src", re.compile(r"#navpanes=0&page=2$"))
 
     insured_name = admin_page.locator('input[name="insured_name"]')
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as draft_info:
@@ -118,13 +120,17 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     # Establish a persisted override, then change it again and activate Restore
     # by keyboard while focusout submits the older value. The queued restored
     # value must win after the first request completes.
-    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as keyboard_draft_info:
+    with admin_page.expect_response(
+        re.compile(r"/review/draft$"), timeout=10_000
+    ) as keyboard_draft_info:
         insured_name.fill("Keyboard Ada")
     assert keyboard_draft_info.value.status == 200
     restore = admin_page.get_by_role("button", name="Restore", exact=True)
     expect(restore).to_be_visible()
     insured_name.fill("Keyboard Pending")
-    with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as keyboard_pending_info:
+    with admin_page.expect_response(
+        re.compile(r"/review/draft$"), timeout=10_000
+    ) as keyboard_pending_info:
         restore.focus()
         admin_page.keyboard.press("Enter")
     assert keyboard_pending_info.value.status == 200
@@ -136,9 +142,7 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     assert_no_csrf_json_error(admin_page)
 
 
-def test_review_draft_autosave_uses_bounded_retry_after_failure(
-    admin_page, base_url, e2e_seed
-):
+def test_review_draft_autosave_uses_bounded_retry_after_failure(admin_page, base_url, e2e_seed):
     attempts = 0
 
     def intercept_draft_post(route):
@@ -153,9 +157,7 @@ def test_review_draft_autosave_uses_bounded_retry_after_failure(
                 body="Draft service temporarily unavailable",
             )
 
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
     admin_page.route(re.compile(r".*/review/draft$"), intercept_draft_post)
     insured_name = admin_page.locator('input[name="insured_name"]')
 
@@ -176,9 +178,7 @@ def test_review_draft_autosave_uses_bounded_retry_after_failure(
     assert attempts == 6
 
 
-def test_review_draft_recovery_preserves_unrelated_htmx_error(
-    admin_page, base_url, e2e_seed
-):
+def test_review_draft_recovery_preserves_unrelated_htmx_error(admin_page, base_url, e2e_seed):
     attempts = 0
 
     def intercept_first_draft_post(route):
@@ -193,9 +193,7 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
         else:
             route.continue_()
 
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
     admin_page.route(re.compile(r".*/review/draft$"), intercept_first_draft_post)
     admin_page.locator('input[name="insured_name"]').fill("Recovery proof")
     expect(admin_page.locator(".global-status")).to_have_text(
@@ -212,9 +210,7 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
         }"""
     )
     unrelated_error = "The request could not be completed. Your edits remain on this page."
-    expect(admin_page.locator(".global-errors")).to_have_text(
-        unrelated_error, timeout=10_000
-    )
+    expect(admin_page.locator(".global-errors")).to_have_text(unrelated_error, timeout=10_000)
     expect(admin_page.locator(".global-errors")).to_have_attribute("role", "alert")
     assert "Retrying your edits" not in (admin_page.locator(".global-errors").inner_text() or "")
 
@@ -223,9 +219,7 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(
     assert attempts == 2
 
 
-def test_selected_upload_files_can_be_removed_and_cleared(
-    admin_page, base_url, tmp_path
-):
+def test_selected_upload_files_can_be_removed_and_cleared(admin_page, base_url, tmp_path):
     first = tmp_path / "first-policy.pdf"
     second = tmp_path / "second-policy.pdf"
     first.write_bytes(blank_pdf())
@@ -235,7 +229,7 @@ def test_selected_upload_files_can_be_removed_and_cleared(
     upload_input = admin_page.locator("[data-upload-input]")
     upload_input.set_input_files([str(first), str(second)])
 
-    admin_page.locator('[data-upload-dropzone]').evaluate("""zone => {
+    admin_page.locator("[data-upload-dropzone]").evaluate("""zone => {
       const transfer = new DataTransfer();
       transfer.items.add(new File(['%PDF-1.4'], 'third-policy.pdf', {type: 'application/pdf'}));
       transfer.items.add(new File(['%PDF-1.4'], 'fourth-policy.pdf', {type: 'application/pdf'}));
@@ -246,7 +240,10 @@ def test_selected_upload_files_can_be_removed_and_cleared(
     expect(selection).to_be_visible()
     expect(selection.locator("li")).to_have_count(4)
     assert upload_input.evaluate("input => [...input.files].map(file => file.name)") == [
-        "first-policy.pdf", "second-policy.pdf", "third-policy.pdf", "fourth-policy.pdf",
+        "first-policy.pdf",
+        "second-policy.pdf",
+        "third-policy.pdf",
+        "fourth-policy.pdf",
     ]
     admin_page.locator('[data-upload-remove="0"]').click()
     expect(selection.locator("li")).to_have_count(3)
@@ -259,9 +256,7 @@ def test_selected_upload_files_can_be_removed_and_cleared(
 
 def test_review_reflows_without_clipping(admin_page, base_url, e2e_seed):
     admin_page.set_viewport_size({"width": 768, "height": 759})
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
 
     viewer = admin_page.locator(".review-split-viewer")
     fields = admin_page.locator(".review-split-fields")
@@ -326,9 +321,7 @@ def test_upload_submits_without_auth_or_csrf_failure(admin_page, base_url, tmp_p
 def test_review_autosave_preserves_focus_and_pdf_viewer(admin_page, base_url, e2e_seed):
     """Wave 3: form-only autosave swap keeps focus/caret and the PDF iframe."""
     errors = attach_console_collector(admin_page)
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
     field = admin_page.locator('input[name="insured_name"]')
     iframe = admin_page.locator("#review-pdf-viewer iframe")
     expect(iframe).to_be_attached()
@@ -345,7 +338,10 @@ def test_review_autosave_preserves_focus_and_pdf_viewer(admin_page, base_url, e2
     assert "Focus" in (admin_page.locator('input[name="insured_name"]').input_value() or "")
     # PDF viewer untouched by the form-only swap: same frame, same src.
     expect(admin_page.locator("#review-pdf-viewer iframe")).to_be_attached()
-    assert admin_page.locator("#review-pdf-viewer iframe").evaluate("element => element.src") == iframe_id
+    assert (
+        admin_page.locator("#review-pdf-viewer iframe").evaluate("element => element.src")
+        == iframe_id
+    )
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
 
@@ -360,13 +356,13 @@ def _forged_conflict_body(admin_page):
     )
     forged = re.sub(
         r'(<p id="process-policies-draft-notice"[^>]*?) hidden(?:="")?(>)',
-        r'\1\2',
+        r"\1\2",
         forged,
         count=1,
     )
     forged = re.sub(
         r'(<p id="process-policies-draft-notice"[^>]*>).*?(</p>)',
-        r'\1STALENESS-MARKER-409\2',
+        r"\1STALENESS-MARKER-409\2",
         forged,
         count=1,
         flags=re.DOTALL,
@@ -393,9 +389,7 @@ def test_review_autosave_conflict_syncs_notice(admin_page, base_url, e2e_seed):
     """Wave 3: persistent 409s keep the conflict notice mirrored via the
     form-only swap (no full-section swap, workspace intact)."""
     errors = attach_console_collector(admin_page)
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
     forged = _forged_conflict_body(admin_page)
     attempts = 0
 
@@ -423,9 +417,7 @@ def test_review_autosave_conflict_recovers_on_next_keystroke(admin_page, base_ur
     its own conflict notice and goes quiet; the next keystroke saves cleanly.
     Bounded posts throughout, workspace intact."""
     errors = attach_console_collector(admin_page)
-    admin_page.goto(
-        f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review"
-    )
+    admin_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.review_job_uuid}/review")
     forged = _forged_conflict_body(admin_page)
     attempts = 0
 
@@ -600,24 +592,40 @@ def test_related_policy_button_stages_hidden_value(admin_page, base_url):
     assert_no_console_errors(errors)
 
 
-def test_document_queue_tracks_running_waiting_and_cancelled_uploads(admin_page, base_url, e2e_env, tmp_path):
+def test_document_queue_tracks_running_waiting_and_cancelled_uploads(
+    admin_page, base_url, e2e_env, tmp_path
+):
     import hashlib
+
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+    from support.seed import LOCAL_ADMIN_EMAIL
+
     from core.application.artifact_storage_fs import FileSystemArtifactStore
     from core.application.extraction_jobs import ExtractionJobService
     from core.audit import AuditActor
     from core.database import AppUser, Job
-    from support.seed import LOCAL_ADMIN_EMAIL
 
     engine = create_engine(e2e_env["database_url"])
     job_ids = []
     with Session(engine) as session:
         user = session.query(AppUser).filter_by(email=LOCAL_ADMIN_EMAIL).one()
-        service = ExtractionJobService(session, FileSystemArtifactStore(str(e2e_env["artifact_dir"])), actor=AuditActor(user_id=user.id, email=user.email, role=user.role))
-        for index, name in enumerate(["Fleet-policy.pdf", "Renewal-policy.pdf", "Vehicle-schedule.pdf"]):
+        service = ExtractionJobService(
+            session,
+            FileSystemArtifactStore(str(e2e_env["artifact_dir"])),
+            actor=AuditActor(user_id=user.id, email=user.email, role=user.role),
+        )
+        for index, name in enumerate(
+            ["Fleet-policy.pdf", "Renewal-policy.pdf", "Vehicle-schedule.pdf"]
+        ):
             pdf = blank_pdf(pages=index + 1)
-            job = service.create_process_pdf_job(content=pdf, filename=name, content_type="application/pdf", sha256=hashlib.sha256(pdf).hexdigest(), idempotency_key=f"queue-display-{index}")
+            job = service.create_process_pdf_job(
+                content=pdf,
+                filename=name,
+                content_type="application/pdf",
+                sha256=hashlib.sha256(pdf).hexdigest(),
+                idempotency_key=f"queue-display-{index}",
+            )
             job_ids.append(str(job.snapshot.job_id))
         session.query(Job).filter_by(job_uuid=job_ids[0]).one().status = "running"
         session.commit()
@@ -639,11 +647,15 @@ def test_document_queue_tracks_running_waiting_and_cancelled_uploads(admin_page,
                 close_nav.click()
             queue.scroll_into_view_if_needed()
             assert admin_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            admin_page.screenshot(path=str(tmp_path / f"document-queue-{width}.png"), animations="disabled")
+            admin_page.screenshot(
+                path=str(tmp_path / f"document-queue-{width}.png"), animations="disabled"
+            )
         with Session(engine) as session:
             session.query(Job).filter_by(job_uuid=job_ids[2]).one().status = "running"
             session.commit()
-        expect(queue.locator(".process-queue-count")).to_contain_text("2 processing", timeout=10_000)
+        expect(queue.locator(".process-queue-count")).to_contain_text(
+            "2 processing", timeout=10_000
+        )
         expect(queue.locator(".process-queue-count")).to_contain_text("1 queued")
         waiting.get_by_role("button", name="Cancel", exact=True).click()
         expect(waiting).to_contain_text("Cancelled")
@@ -656,3 +668,34 @@ def test_document_queue_tracks_running_waiting_and_cancelled_uploads(admin_page,
                 job.error_code = "discarded_by_user"
             session.commit()
         engine.dispose()
+
+
+def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url):
+    """Page stylesheets load after components.css; the red must still win."""
+    admin_page.goto(f"{base_url}/dashboard")
+    colors = admin_page.evaluate("""() => {
+      const signal = getComputedStyle(document.documentElement).getPropertyValue('--signal').trim();
+      const probe = document.createElement('span');
+      probe.style.color = signal;
+      document.body.append(probe);
+      const red = getComputedStyle(probe).color;
+      const host = document.createElement('div');
+      host.innerHTML = `
+        <div class="process-queue-row-actions"><form><button class="row-action is-danger" id="d-queue">Cancel</button></form></div>
+        <div class="ledger-group-head"><button class="ledger-button-link is-danger" id="d-export">Cancel</button></div>
+        <div class="process-upload"><button class="quiet-button is-danger" id="d-upload">Cancel upload</button></div>
+        <div class="ledger-line"><a class="ledger-action is-danger" id="d-ledger" href="#">Cancel policy</a></div>
+        <div class="ledger-preview-actions"><a class="primary-button is-danger" id="d-preview" href="#">Cancel policy</a></div>`;
+      document.getElementById('main-content').append(host);
+      const color = (id, prop) => getComputedStyle(document.getElementById(id))[prop];
+      return {
+        red,
+        queue: color('d-queue', 'color'),
+        export: color('d-export', 'color'),
+        upload: color('d-upload', 'color'),
+        ledger: color('d-ledger', 'color'),
+        preview: color('d-preview', 'backgroundColor'),
+      };
+    }""")
+    red = colors.pop("red")
+    assert colors == dict.fromkeys(colors, red)

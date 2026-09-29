@@ -611,12 +611,14 @@
 }
 
 .row-action.is-danger,
+.process-queue-row-actions button.row-action.is-danger,
 .ledger-button-link.is-danger,
 .quiet-button.is-danger {
   color: var(--signal);
 }
 
 .row-action.is-danger:hover,
+.process-queue-row-actions button.row-action.is-danger:hover,
 .ledger-button-link.is-danger:hover,
 .quiet-button.is-danger:hover {
   color: var(--signal-dark);
