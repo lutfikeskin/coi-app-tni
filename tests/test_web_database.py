@@ -3435,3 +3435,68 @@ def test_assignment_returns_to_the_queue_as_the_operator_left_it(monkeypatch, tm
     assert after.text.index("TNI-0002") < after.text.index("TNI-0026")
     assert "TNI-0027" not in after.text
     assert 'value="TNI"' in after.text
+
+
+def test_policies_filter_canceled_and_sort_by_recently_updated(monkeypatch, tmp_path):
+    db_path = tmp_path / "policies-canceled-updated.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)  # updated_at rises with the number.
+    with UnitOfWork(engine) as uow:
+        uow.session.query(Policy).filter_by(
+            policy_number="TNI-0003"
+        ).one().policy_status = "canceled"
+        uow.commit()
+    params = {"group": "0"}
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        default = client.get("/database/policies", params=params)
+        canceled = client.get("/database/policies", params={**params, "status": "canceled"})
+        by_insured = client.get("/database/policies", params={**params, "sort": "insured_name_asc"})
+        oldest = client.get("/database/policies", params={**params, "sort": "updated_asc"})
+        searching = client.get("/database/policies", params={**params, "query": "TNI"})
+        client.cookies.set("tni_policies_view", "sort=updated_desc&group=0")
+        remembered = client.get("/database/policies")
+
+    assert default.status_code == 200
+    assert 'Canceled<span class="ledger-segment-count">1</span>' in default.text
+    assert 'Inactive<span class="ledger-segment-count">2</span>' in default.text
+    # Without a search the default order is most recently updated, shown on Updated.
+    assert default.text.index("TNI-0004") < default.text.index("TNI-0002")
+    assert 'aria-label="Sort by Updated, currently descending"' in default.text
+    assert 'href="/database/policies?sort=updated_asc&amp;group=0"' in default.text
+    newest_updated = business_time.eastern_date(datetime(2026, 1, 4)).strftime("%m/%d/%Y")
+    assert f'<span class="ledger-muted ledger-updated">{newest_updated}</span>' in default.text
+
+    assert "TNI-0003" in canceled.text
+    assert "TNI-0002" not in canceled.text and "TNI-0004" not in canceled.text
+
+    # From another sort, Updated first sorts newest first.
+    assert 'href="/database/policies?sort=updated_desc&amp;group=0"' in by_insured.text
+    assert oldest.text.index("TNI-0001") < oldest.text.index("TNI-0004")
+    assert 'aria-label="Sort by Updated, currently ascending"' in oldest.text
+
+    # While searching the default is best match, so no column reads as active.
+    assert "currently descending" not in searching.text
+    assert '<input type="hidden" name="sort" value="relevance">' in searching.text
+
+    # A preference stored before relevance was the default reads as the default.
+    assert '<input type="hidden" name="sort" value="relevance">' in remembered.text
+
+
+def test_assignment_queue_sorts_by_updated(monkeypatch, tmp_path):
+    db_path = tmp_path / "queue-updated-sort.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        default = client.get("/database/needs-customer-assignment")
+        oldest = client.get("/database/needs-customer-assignment?sort=updated_asc")
+
+    assert 'aria-label="Sort by Updated, currently descending"' in default.text
+    assert default.text.index("TNI-0004") < default.text.index("TNI-0002")
+    assert oldest.text.index("TNI-0002") < oldest.text.index("TNI-0004")
+    assert '<input type="hidden" name="sort" value="updated_asc">' in oldest.text

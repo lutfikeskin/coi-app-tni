@@ -342,6 +342,7 @@ _LEDGER_SEGMENTS = (
     ("expiring", f"Expiring ≤ {EXPIRING_SEGMENT_DAYS} d"),
     ("future", "Future"),
     ("inactive", "Inactive"),
+    ("canceled", "Canceled"),
 )
 # (column key, label, sort field or None, alignment)
 _LEDGER_COLUMNS = (
@@ -350,8 +351,13 @@ _LEDGER_COLUMNS = (
     ("carrier", "Carrier", "carrier", "left"),
     ("expires", "Expires", "expiration", "left"),
     ("servicing", "Servicing", "servicing", "left"),
+    ("updated", "Updated", "updated", "left"),
     ("premium", "Premium", None, "right"),
 )
+# The default sort: best match while searching, otherwise most recently updated.
+POLICY_DEFAULT_SORT = "relevance"
+# Columns whose first click sorts newest first.
+_RECENT_FIRST = frozenset({"updated"})
 _LEDGER_URGENT_DAYS = 30
 _LEDGER_PREVIEW_LIMIT = 5
 _LEDGER_GROUPS = (
@@ -379,6 +385,7 @@ class LedgerRowView:
     status_key: str
     bucket: str
     bitrix_deal_href: str = ""
+    updated_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -477,7 +484,7 @@ def _ledger_href(*, query: str, status: str, sort: str, grouped: bool, page: int
     params = {
         "query": query,
         "status": status,
-        "sort": sort if sort != "updated_desc" else "",
+        "sort": sort if sort != POLICY_DEFAULT_SORT else "",
         "group": "1" if grouped else "0",
         "page": page if page != 1 else "",
     }
@@ -515,10 +522,13 @@ def ledger_columns(
     specs: tuple[tuple[str, str, str | None, str], ...],
     sort: str,
     sort_href: Callable[[str], str],
+    *,
+    recent_first: frozenset[str] = frozenset(),
 ) -> tuple[LedgerColumnView, ...]:
     """Ledger header columns from (key, label, sort field or None, alignment) specs.
 
-    A sortable column links to its ascending sort, or flips direction when active.
+    A sortable column links to its ascending sort (descending for a field in
+    ``recent_first``), or flips direction when active.
     """
     sort_field, _, direction = sort.rpartition("_")
     columns = []
@@ -527,7 +537,10 @@ def ledger_columns(
             columns.append(LedgerColumnView(key, label, align, None, None, ""))
             continue
         active = field == sort_field
-        next_direction = "desc" if active and direction == "asc" else "asc"
+        if active:
+            next_direction = "asc" if direction == "desc" else "desc"
+        else:
+            next_direction = "desc" if field in recent_first else "asc"
         columns.append(
             LedgerColumnView(
                 key=key,
@@ -541,6 +554,11 @@ def ledger_columns(
             )
         )
     return tuple(columns)
+
+
+def _shown_sort(sort: str, search: str) -> str:
+    """The sort a ledger header shows: the default reads as recently updated unless searching."""
+    return "updated_desc" if sort == POLICY_DEFAULT_SORT and not search else sort
 
 
 def present_policy_ledger(
@@ -575,6 +593,7 @@ def present_policy_ledger(
                 status_key=item.status,
                 bucket=bucket,
                 bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
+                updated_label=business_time.eastern_date(item.updated_at).strftime("%m/%d/%Y"),
             )
         )
     groups = tuple(
@@ -599,6 +618,7 @@ def present_policy_ledger(
         "expiring": counts.expiring,
         "future": counts.future,
         "inactive": counts.inactive,
+        "canceled": counts.canceled,
     }
     segments = tuple(
         LedgerSegmentView(
@@ -610,7 +630,12 @@ def present_policy_ledger(
         )
         for key, label in _LEDGER_SEGMENTS
     )
-    columns = ledger_columns(_LEDGER_COLUMNS, query.sort, lambda sort: href(sort=sort))
+    columns = ledger_columns(
+        _LEDGER_COLUMNS,
+        _shown_sort(query.sort, query.query),
+        lambda sort: href(sort=sort),
+        recent_first=_RECENT_FIRST,
+    )
     start_item = (result.page - 1) * result.page_size + 1 if rows else 0
     end_item = start_item + len(rows) - 1 if rows else 0
     if result.total_items == 0 and query.query:
@@ -869,7 +894,7 @@ def present_assignment_groups(
     return tuple(views)
 
 
-ASSIGNMENT_DEFAULT_SORT = "updated_desc"
+ASSIGNMENT_DEFAULT_SORT = POLICY_DEFAULT_SORT
 _ASSIGNMENT_SEGMENTS = (
     ("", "All"),
     ("bitrix", "Bitrix contact to review"),
@@ -882,7 +907,7 @@ _ASSIGNMENT_COLUMNS = (
     ("carrier", "Carrier", "carrier", "left"),
     ("expires", "Expires", "expiration", "left"),
     ("reason", "Why it's here", None, "left"),
-    ("updated", "Updated", None, "left"),
+    ("updated", "Updated", "updated", "left"),
 )
 
 
@@ -1005,7 +1030,12 @@ def present_assignment_ledger(
     return AssignmentLedgerView(
         rows=tuple(rows),
         segments=segments,
-        columns=ledger_columns(_ASSIGNMENT_COLUMNS, query.sort, lambda sort: href(sort=sort)),
+        columns=ledger_columns(
+            _ASSIGNMENT_COLUMNS,
+            _shown_sort(query.sort, query.query),
+            lambda sort: href(sort=sort),
+            recent_first=_RECENT_FIRST,
+        ),
         query=query.query,
         reason=reason,
         sort=query.sort,

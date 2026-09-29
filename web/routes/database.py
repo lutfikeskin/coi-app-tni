@@ -37,6 +37,7 @@ from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response, w
 from web.presenters.database import (
     ASSIGNMENT_DEFAULT_SORT,
     ASSIGNMENT_QUEUE_PATH,
+    POLICY_DEFAULT_SORT,
     AssignmentCandidateView,
     present_assignment_groups,
     present_assignment_ledger,
@@ -676,7 +677,7 @@ def policy_list(
     request: Request,
     query: str = "",
     status: str = "",
-    sort: str = "updated_desc",
+    sort: str = POLICY_DEFAULT_SORT,
     page: int = 1,
     group: str = "1",
     deleted: str = "",
@@ -686,6 +687,10 @@ def policy_list(
     if not has_explicit_view_params(request, _POLICY_LIST_PARAMS):
         stored = read_view_preferences(request, POLICY_VIEW_COOKIE, _POLICY_VIEW_PREFERENCES)
         sort = stored.get("sort", sort)
+        # Before "relevance" was the default every visit stored updated_desc, which
+        # then also meant best match while searching; read it as the default.
+        if sort == "updated_desc":
+            sort = POLICY_DEFAULT_SORT
         group = stored.get("group", group)
     try:
         search = PolicySearchQuery(
