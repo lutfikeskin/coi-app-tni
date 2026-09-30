@@ -115,7 +115,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
    Run it from a shell without `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*`; the script refuses to start while any of them is set, and builds its own SQLite database per scenario.
    Also read the answers for scenarios marked `judge`.
 4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
-5. To turn it off, set `AGENT_ENABLED=false` and let the service restart (changing the variable on the host does this). Replies running at that moment are interrupted and their token reservation is released. Keep the tables.
+5. To turn it off, set `AGENT_ENABLED=false` and restart the web service (some hosts do this on a variable change; with docker compose, run `up -d`). Replies running at that moment are interrupted and their token reservation is released. Keep the tables.
 
 ## Tests
 

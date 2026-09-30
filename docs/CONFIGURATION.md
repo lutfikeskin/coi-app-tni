@@ -36,7 +36,7 @@ Unless a row says otherwise, give all three roles the same environment.
 | `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL`, `REDIS_URL`, and `WEB_S3_ENDPOINT_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (one Docker network on one host, VPC peering, sidecar tunnel). Prefer `*.internal` aliases, which need no override. |
 | `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
 | `WEB_PUBLIC_ORIGIN` | web | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks. |
-| `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy, for example when its port is not published outside a Docker network. |
+| `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs or CIDR ranges of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy, for example when its port is not published outside a Docker network. |
 | `GOOGLE_OAUTH_CLIENT_ID` | web | Google OAuth client ID. Production login is Google sign-in only. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
@@ -131,14 +131,17 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_EXTRACTION_JOBS_CELERY` | off | `true` sends PDF extraction to the worker. Required for extraction in production. |
 | `WEB_REPORT_JOBS_CELERY` | off | `true` sends large reports to the worker. |
 | `CELERY_WORKER_CONCURRENCY` | `2` | Worker concurrency (read by `scripts/start.sh`). |
+| `CELERY_TASK_SOFT_TIME_LIMIT` | `600` | Worker: seconds before a running task is interrupted. |
+| `CELERY_TASK_TIME_LIMIT` | `660` | Worker: seconds before a running task is killed; at least the soft limit plus 60. It must stay below the 900-second job lease, or the worker refuses to start. |
+| `CELERY_MAX_TASKS_PER_CHILD` | `100` | Worker: tasks a worker process runs before it is replaced. |
 | `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `120` | Scheduler: how often stale jobs are reclaimed. |
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
 | `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
-| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below the worker's task time limit. Read by web and worker. |
+| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by web and worker. |
 | `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
 | `EXTRACTION_CACHE_TTL_HOURS` | `24` | How long a local extraction result stays reusable in `EXTRACTION_CACHE_DIR`. |
-| `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker and scheduler** roles. The web role derives it from the two flags above, but the scheduler's `jobs.reconcile` task reads this variable directly; without it, recovered jobs run inside the beat process instead of being published to workers. |
+| `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker** role. The web role derives it from the two flags above, but the periodic `jobs.reconcile` task, which the scheduler sends and a worker runs, reads this variable directly; without it, recovered jobs run inline inside that worker task instead of being published as separate tasks. The scheduler does not read it. |
 
 `WEB_EXTRACTION_JOBS_INLINE` and `WEB_REPORT_JOBS_INLINE` are development-only
 and ignored in production.
@@ -147,8 +150,8 @@ and ignored in production.
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUDIT_RETENTION_DAYS` | `365` | Audit log retention. |
-| `EVENT_RETENTION_DAYS` | `90` | Telemetry event retention (`APP_EVENT_RETENTION_DAYS` is an older alias). |
+| `AUDIT_RETENTION_DAYS` | `365` | Audit log retention. Older events are deleted only when an admin runs the cleanup in Settings > Retention. |
+| `EVENT_RETENTION_DAYS` | `90` | Telemetry event retention (`APP_EVENT_RETENTION_DAYS` is an older alias). Removed the same way, from Settings > Retention; nothing deletes them on a schedule. |
 | `COI_DRAFT_PDF_RETENTION_DAYS` | `30` | Days a PDF attached to a Gmail draft operation is kept. The scheduler's `jobs.cleanup_artifacts` task clears expired PDFs every cleanup interval. |
 | `COI_DRAFT_OPERATION_RETENTION_DAYS` | `365` | Days a Gmail draft operation record is kept before the same task deletes it. |
 | `APP_LOG_DIR` | system temp | Directory for rotating `app.log` (10 MB, 10 days). When `SERVICE_ROLE` is set (web, worker, scheduler), console logs below WARNING go to stdout and WARNING and above to stderr. Scripts without `SERVICE_ROLE` log only to stderr so their stdout stays machine-readable. |
@@ -180,7 +183,7 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and `GEMINI_API_KEY` on the web service. Setting it back to `false` takes effect when the service restarts (a variable change on the host restarts it); running replies then stop. |
+| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and `GEMINI_API_KEY` on the web service. Setting it back to `false` takes effect when the web service restarts (some hosts restart it on a variable change; with docker compose, run `up -d`); running replies then stop. |
 | `AGENT_MODEL` | empty | Gemini model name for the assistant. Changing it starts new conversations. |
 | `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000, 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
@@ -200,7 +203,7 @@ Railway only; use `WEB_ASSET_VERSION` elsewhere.
 
 For the single-server compose layout, start from
 [`deploy/env.production.example`](../deploy/env.production.example), which also
-holds the `POSTGRES_*` and `MINIO_ROOT_*` values the containers need. For any
+holds the `POSTGRES_*` values and the `COI_PUBLIC_HOST` the containers need. For any
 other host, the application itself needs only the values below.
 
 ```dotenv
@@ -219,7 +222,7 @@ WEB_FORWARDED_ALLOW_IPS=10.0.0.10
 WEB_ASSET_VERSION=2026-09-23
 WEB_EXTRACTION_JOBS_CELERY=true
 WEB_REPORT_JOBS_CELERY=true
-WEB_REPORT_JOBS_DISPATCH=celery   # worker and scheduler roles
+WEB_REPORT_JOBS_DISPATCH=celery   # worker role
 GOOGLE_OAUTH_CLIENT_ID=***.apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=***
 GOOGLE_OAUTH_REDIRECT_URI=https://coi.example.com/auth/callback
