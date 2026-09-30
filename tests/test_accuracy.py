@@ -16,6 +16,7 @@ from core.extraction_compare import (
     compare_extraction_details,
     get_compare_mode,
 )
+from core.extraction_contract import EXTRACTION_PROVIDER, PROVIDER_API_KEYS
 from modules.extraction import process_pdf
 
 DATA_DIR = Path("tests/data")
@@ -64,11 +65,14 @@ def _limit_value(row, field):
     return limits.get(field)
 
 
-@pytest.mark.skipif(not os.getenv("GEMINI_API_KEY"), reason="Requires GEMINI_API_KEY env var")
+API_KEY_ENV = PROVIDER_API_KEYS[EXTRACTION_PROVIDER]
+
+
+@pytest.mark.skipif(not os.getenv(API_KEY_ENV), reason=f"Requires {API_KEY_ENV} env var")
 @pytest.mark.live_accuracy
 @pytest.mark.parametrize("pdf_path,json_path", get_golden_pairs())
 def test_extraction_accuracy(pdf_path, json_path):
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = os.getenv(API_KEY_ENV)
     force_refresh = os.getenv("ACCURACY_FORCE_REFRESH", "").lower() in ("1", "true")
 
     golden = _load_json(Path(json_path))

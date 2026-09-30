@@ -72,6 +72,13 @@ class RuntimeSettings:
     event_retention_days: int = DEFAULT_EVENT_RETENTION_DAYS
     coi_holders_path: Path | None = None
 
+    @property
+    def extraction_api_key(self) -> str:
+        """The API key for the configured extraction provider."""
+        from core.extraction_contract import EXTRACTION_PROVIDER
+
+        return self.openai_api_key if EXTRACTION_PROVIDER == "openai" else self.gemini_api_key
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> RuntimeSettings:
         source = env if env is not None else os.environ

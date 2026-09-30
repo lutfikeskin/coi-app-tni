@@ -76,6 +76,31 @@ def test_settings_page_is_admin_only_and_organized(monkeypatch, tmp_path):
     assert 'href="/admin/settings?section=users" aria-current="page"' in unknown.text
 
 
+def test_extraction_settings_name_the_configured_provider_and_its_key(monkeypatch, tmp_path):
+    db_path = tmp_path / "settings-provider.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setattr("core.extraction_contract.EXTRACTION_PROVIDER", "openai")
+    monkeypatch.setattr("web.routes.settings.EXTRACTION_PROVIDER", "openai")
+    monkeypatch.setattr("web.routes.shell.EXTRACTION_PROVIDER", "openai")
+    engine = init_db(str(db_path))
+    admin = _session(engine)
+
+    # Only a Gemini key: the OpenAI provider is not configured.
+    with TestClient(
+        create_app(_settings(gemini_api_key="private-key"), rate_limiter=MemoryRateLimiter())
+    ) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        page = client.get("/admin/settings", params={"section": "extraction"})
+
+    assert page.status_code == 200
+    assert "<dt>Provider</dt><dd>OpenAI</dd>" in page.text
+    assert ">Not configured</span>" in page.text
+    assert "Set OPENAI_API_KEY in the deployment environment" in page.text
+    # The service status panel names the same provider.
+    assert "<dt>OpenAI</dt>" in page.text
+    assert "private-key" not in page.text
+
+
 def test_settings_user_approval_refreshes_users_fragment(monkeypatch, tmp_path):
     db_path = tmp_path / "settings-users.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))

@@ -15,8 +15,9 @@ running any command that connects to a database, broker, or bucket.
 ## Local development
 
 Use Python 3.12 and run commands from the repository root. Copy `.env.example`
-to `.env`, then set `APP_PASSWORD` for local login. Set `GEMINI_API_KEY` only
-when a workflow will call Gemini.
+to `.env`, then set `APP_PASSWORD` for local login. Set `GEMINI_API_KEY` (or
+`OPENAI_API_KEY` with `EXTRACTION_PROVIDER=openai`) only when a workflow will
+call the provider.
 
 Start the web application with local SQLite:
 
@@ -98,7 +99,7 @@ The validator checks configuration only. It does not connect to PostgreSQL,
 Redis, or S3, and it does not establish bucket privacy, permissions,
 encryption, backup, or restore behavior. Keep all secret values in the hosting
 secret store. Relevant secret settings include Google OIDC credentials, the
-Gmail token encryption key, the Gemini API key, Bitrix credentials, database,
+Gmail token encryption key, the extraction provider's API key, Bitrix credentials, database,
 Redis, and object-storage credentials.
 
 ## Process commands
@@ -153,7 +154,8 @@ alias dc='docker compose --env-file .env.production -f deploy/docker-compose.pro
 - Inbound: 80 and 443 (Caddy), plus administrative SSH. Ports that Docker
   publishes bypass host firewalls such as `ufw`, so filter at the network
   firewall.
-- Outbound: the Gemini API (`generativelanguage.googleapis.com`), Google
+- Outbound: the Gemini API (`generativelanguage.googleapis.com`), or the
+  OpenAI API (`api.openai.com`) with `EXTRACTION_PROVIDER=openai`, Google
   sign-in and Gmail (`accounts.google.com`, `oauth2.googleapis.com`,
   `www.googleapis.com`, `gmail.googleapis.com`), the Bitrix24 portal, the
   bucket endpoint, `vpic.nhtsa.dot.gov` unless `VIN_DECODE_ENABLED=false`,
@@ -184,7 +186,8 @@ alias dc='docker compose --env-file .env.production -f deploy/docker-compose.pro
    prints one `PASS` line per check and exits 0. Without `--exercise` the
    object and task checks are `SKIP` and the exit code is 2.
 7. Sign in with an account listed in `ADMIN_EMAILS`, process one sample PDF
-   (Gemini, the worker, and the bucket), and connect Gmail if drafts are used.
+   (the extraction provider, the worker, and the bucket), and connect Gmail if
+   drafts are used.
 
 `COI_IMAGE_TAG` names the image (`coi-app:<tag>`) and becomes
 `WEB_ASSET_VERSION` on `web`, which cache-busts static files. Pass it on every
@@ -249,7 +252,7 @@ before relying on the backups.
 
 1. Prepare `.env.production`, reusing the existing installation's
    `GMAIL_TOKEN_ENCRYPTION_KEY`, `TELEMETRY_HASH_SALT`, Google OAuth client,
-   `GEMINI_API_KEY`, `BITRIX_WEBHOOK_URL`, `ADMIN_EMAILS`, and
+   `GEMINI_API_KEY` (or `OPENAI_API_KEY`), `BITRIX_WEBHOOK_URL`, `ADMIN_EMAILS`, and
    `AUTO_APPROVED_DOMAINS`. New values would break stored Gmail connections and
    telemetry hash correlation.
 2. Stop the old `web`, `worker`, and `scheduler`, so nothing writes to the old

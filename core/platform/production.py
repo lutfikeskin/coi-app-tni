@@ -127,6 +127,7 @@ def validate_production_environment(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
     _validate_assistant(source, configured_role)
+    _validate_extraction_provider(source)
     if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
         # The schedule is in US Eastern time now; a UTC hour must not move silently.
         raise ValueError(
@@ -143,6 +144,12 @@ def _validate_assistant(source: Mapping[str, str], configured_role: str) -> None
     key = settings.api_key_env
     if settings.enabled and configured_role == "web" and not (source.get(key) or "").strip():
         raise ValueError(f"AGENT_ENABLED=true requires {key} on the web service.")
+
+
+def _validate_extraction_provider(source: Mapping[str, str]) -> None:
+    from core.extraction_contract import extraction_provider
+
+    extraction_provider(source)
 
 
 def main() -> int:

@@ -95,7 +95,7 @@ The commands below are starting points—adjust them after inspecting the affect
 
 ## Extraction accuracy
 
-The live accuracy suite calls Gemini and requires `GEMINI_API_KEY`:
+The live accuracy suite calls the configured extraction provider and requires its key (`GEMINI_API_KEY`, or `OPENAI_API_KEY` with `EXTRACTION_PROVIDER=openai`):
 
 ```bash
 pytest tests/test_accuracy.py -v
@@ -115,7 +115,7 @@ Run the no-provider readiness and fixture-inventory report with:
 python scripts/run_extraction_evaluation.py
 ```
 
-Set `ACCURACY_ALLOW_LIVE=1`, `GEMINI_API_KEY`, and an explicitly approved positive `ACCURACY_MAX_PROVIDER_COST_USD` for provider-backed field/cohort metrics. Reports record extraction contract identity plus `CACHE_VERSION`, and history identity changes when either the config fingerprint or cache version changes. Live metrics cover critical scalars, collections, coverage recall, coverage precision from exhaustive structured fixtures only, cost, p95 latency, and a golden-reference correction-burden proxy when reviewer corrections are unavailable. Mixed flat/structured cohorts do not publish an inflated coverage-precision aggregate. The fixture manifest is the live-evaluation cohort. Persisted and printed reports keep aggregate counts, field paths, statuses, timings, costs, and contract/config/manifest fingerprints; they omit fixture ids, source paths, and raw document values. Reports write latest JSON/Markdown plus identity-keyed history under ignored `artifacts/`. Do not treat ignored history as a frozen baseline. When `ACCURACY_BASELINE_REPORT` is unset, compare against the tracked aggregate at `tests/accuracy_baseline.json`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report. Optional env: `ACCURACY_TIER` (`sanitized` | `private` | `release`), `ACCURACY_MAX_CASES`, and `EXTRACTION_PRIVATE_ACCURACY_ROOT` for private holdouts. Exit codes: `0` ok, `1` critical errors, `2` release blocked or incomplete. When touching the evaluation script, manifest, or harness, also run `pytest tests/test_extraction_evaluation_script.py tests/test_accuracy_harness.py tests/test_extraction_compare.py -v`.
+Set `ACCURACY_ALLOW_LIVE=1`, the provider's API key, and an explicitly approved positive `ACCURACY_MAX_PROVIDER_COST_USD` for provider-backed field/cohort metrics. Reports record extraction contract identity plus `CACHE_VERSION`, and history identity changes when either the config fingerprint or cache version changes. Live metrics cover critical scalars, collections, coverage recall, coverage precision from exhaustive structured fixtures only, cost, p95 latency, and a golden-reference correction-burden proxy when reviewer corrections are unavailable. Mixed flat/structured cohorts do not publish an inflated coverage-precision aggregate. The fixture manifest is the live-evaluation cohort. Persisted and printed reports keep aggregate counts, field paths, statuses, timings, costs, and contract/config/manifest fingerprints; they omit fixture ids, source paths, and raw document values. Reports write latest JSON/Markdown plus identity-keyed history under ignored `artifacts/`. Do not treat ignored history as a frozen baseline. When `ACCURACY_BASELINE_REPORT` is unset, compare against the tracked aggregate at `tests/accuracy_baseline.json`. Use `ACCURACY_OUTPUT_DIR` to redirect output and `ACCURACY_BASELINE_REPORT` to compare against a specifically approved prior report. Optional env: `ACCURACY_TIER` (`sanitized` | `private` | `release`), `ACCURACY_MAX_CASES`, and `EXTRACTION_PRIVATE_ACCURACY_ROOT` for private holdouts. Exit codes: `0` ok, `1` critical errors, `2` release blocked or incomplete. When touching the evaluation script, manifest, or harness, also run `pytest tests/test_extraction_evaluation_script.py tests/test_accuracy_harness.py tests/test_extraction_compare.py -v`.
 
 ### Evaluation corpus authoring
 
@@ -151,7 +151,7 @@ Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and o
 .\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env
 ```
 
-For a local extraction that actually calls Gemini, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env`. Live provider runs require explicit authorization. The current pipeline does not redact identifiers before uploading documents; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
+For a local extraction that actually calls the provider, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env` (or `EXTRACTION_PROVIDER=openai` and `OPENAI_API_KEY`). Live provider runs require explicit authorization. The current pipeline does not redact identifiers before uploading documents; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
 
 Exercise the route or workflow changed and verify both full-page and HTMX behavior when the route supports both response modes. Mutations must be checked for authorization, CSRF, validation errors, conflicts/idempotency, and actor/resource ownership.
 

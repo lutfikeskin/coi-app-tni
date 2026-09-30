@@ -128,7 +128,7 @@ preflight → route → product module → AI provider → validate → optional
 ```
 
 - Small extraction runtime with full product-module ownership of schema, prompt/profile, validators, routing metadata, and ontology constraints.
-- Thin Gemini adapter. Gemini-specific SDK types stay inside the adapter.
+- Thin provider adapters (Gemini by default, OpenAI by `EXTRACTION_PROVIDER`). Provider SDK types stay inside their adapter.
 - Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
 - At most one targeted verifier pass per extraction run, then one revalidation.
 - Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy/`, and `PolicyDraftApplicationService` routes canonical content-changing writes through `CanonicalPolicyWriter`. The writer coordinates the current `Policy` projection with `PolicyRevision` creation in the caller's transaction. It does not depend on Gemini or infer tenant; declared provenance, tenant identity, rollback, and canonical no-op behavior remain fail-closed.

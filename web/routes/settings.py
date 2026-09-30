@@ -10,7 +10,13 @@ from sqlalchemy.orm.exc import NoResultFound
 from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.extraction_contract import EXTRACTION_MODEL, ROUTING_MODEL
+from core.extraction_contract import (
+    EXTRACTION_MODEL,
+    EXTRACTION_PROVIDER,
+    PROVIDER_API_KEYS,
+    PROVIDER_LABELS,
+    ROUTING_MODEL,
+)
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability, require_recent_http_capability
 
@@ -62,7 +68,9 @@ def _load_settings(request: Request, context: RequestContext, section: str = "us
         "overview": users,
         "daily_cost": usage[0],
         "daily_calls": usage[1],
-        "gemini_configured": bool(runtime.settings.gemini_api_key),
+        "extraction_configured": bool(runtime.settings.extraction_api_key),
+        "extraction_provider": PROVIDER_LABELS[EXTRACTION_PROVIDER],
+        "extraction_key_name": PROVIDER_API_KEYS[EXTRACTION_PROVIDER],
         "extraction_model": EXTRACTION_MODEL,
         "routing_model": ROUTING_MODEL,
         "event_retention_days": runtime.settings.event_retention_days,

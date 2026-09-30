@@ -41,8 +41,8 @@ Unless a row says otherwise, give all three roles the same environment.
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
-| `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
-| `OPENAI_API_KEY` | web | **Secret.** OpenAI API key for the assistant when `AGENT_PROVIDER=openai`. Not used by extraction. |
+| `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction when `EXTRACTION_PROVIDER=gemini` (the default). Workers need it because extraction runs there. |
+| `OPENAI_API_KEY` | web, worker | **Secret.** OpenAI API key, used for PDF extraction when `EXTRACTION_PROVIDER=openai` (workers need it then) and for the assistant when `AGENT_PROVIDER=openai` (web). |
 | `TELEMETRY_HASH_SALT` | all | **Secret.** Random value of at least 32 characters used as the HMAC-SHA256 key for the pseudonymous policy-number, VIN, name, and address hashes in telemetry and audit metadata. Production startup fails when it is missing or shorter than 32 characters. Use the same value on every role so hashes correlate. |
 | `MALWARE_SCANNER_URL` | web, worker | `tcp://host:3310` of a clamd service. Every uploaded PDF is streamed to it (INSTREAM) before it leaves quarantine; `FOUND` rejects the upload and an unreachable or ambiguous scanner fails closed. Required in production unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` (see [Upload malware scanning](#upload-malware-scanning)). |
 
@@ -138,8 +138,9 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `120` | Scheduler: how often stale jobs are reclaimed. |
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
-| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
-| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by web and worker. |
+| `EXTRACTION_PROVIDER` | `gemini` | Provider for PDF extraction: `gemini` (`gemini-3.1-flash-lite`) or `openai` (`gpt-6-luna`). Set the same value on web and worker; startup fails on any other value. The model name is part of the extraction contract fingerprint, so cached results never cross providers. |
+| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily extraction provider spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
+| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one extraction provider request, Gemini or OpenAI (1 to 600). Keep it below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by web and worker. |
 | `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
 | `EXTRACTION_CACHE_TTL_HOURS` | `24` | How long a local extraction result stays reusable in `EXTRACTION_CACHE_DIR`. |
 | `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker** role. The web role derives it from the two flags above, but the periodic `jobs.reconcile` task, which the scheduler sends and a worker runs, reads this variable directly; without it, recovered jobs run inline inside that worker task instead of being published as separate tasks. The scheduler does not read it. |

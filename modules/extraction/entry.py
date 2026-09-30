@@ -5,7 +5,9 @@ from __future__ import annotations
 from core.application.usage_service import UsageService
 from core.database import get_db_engine, get_session
 
+from .extraction_contract import EXTRACTION_PROVIDER
 from .gemini_transport import GeminiTransport
+from .openai_transport import OpenAITransport
 from .pipeline import ExtractionPipeline
 
 
@@ -26,7 +28,8 @@ def process_pdf(
         session = get_session(get_db_engine())
     try:
         usage_service = UsageService(session)
-        provider = GeminiTransport(
+        transport = OpenAITransport if EXTRACTION_PROVIDER == "openai" else GeminiTransport
+        provider = transport(
             api_key=api_key,
             usage_service=usage_service,
             session_factory=lambda: get_session(session.get_bind()),

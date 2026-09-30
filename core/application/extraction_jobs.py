@@ -80,6 +80,7 @@ from core.audit import AuditActor, AuditService
 from core.customer_resolver import CustomerResolver
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.document_taxonomy import DOCUMENT_TYPES
+from core.extraction_contract import EXTRACTION_PROVIDER, PROVIDER_API_KEYS
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.config import DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
@@ -2097,7 +2098,9 @@ class ExtractionJobExecutor:
             environment=os.environ.get("APP_ENV") or "development"
         )
         self.api_key = (
-            api_key if api_key is not None else os.environ.get("GEMINI_API_KEY") or ""
+            api_key
+            if api_key is not None
+            else os.environ.get(PROVIDER_API_KEYS[EXTRACTION_PROVIDER]) or ""
         ).strip()
         self.worker_id = worker_id
         self._now = now

@@ -229,7 +229,7 @@ def test_failure_summary_keeps_class_and_code_but_not_text():
     transport = GeminiTransport(client=client, usage_service=usage)
 
     with (
-        patch("modules.extraction.gemini_transport.log_event") as log_event,
+        patch("modules.extraction.metered_transport.log_event") as log_event,
         pytest.raises(ProviderError),
     ):
         transport.generate_structured(_request(correlation_id="corr-summary"))
@@ -253,7 +253,7 @@ def test_retry_metadata_records_error_class_not_text():
 
     with (
         patch("modules.extraction.gemini_transport.time.sleep"),
-        patch("modules.extraction.gemini_transport.log_event") as log_event,
+        patch("modules.extraction.metered_transport.log_event") as log_event,
     ):
         transport.generate_structured(_request(correlation_id="corr-retry-meta"))
 

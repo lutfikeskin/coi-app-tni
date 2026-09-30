@@ -57,6 +57,11 @@ class UsageService:
             "output": 0.30 / 1_000_000,
             "cached_input": 0.00937 / 1_000_000,
         },
+        "gpt-6-luna": {
+            "input": 0.10 / 1_000_000,
+            "output": 0.50 / 1_000_000,
+            "cached_input": 0.01 / 1_000_000,
+        },
         "default": {
             "input": 0.25 / 1_000_000,
             "output": 1.50 / 1_000_000,

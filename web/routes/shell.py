@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
+from core.extraction_contract import EXTRACTION_PROVIDER, PROVIDER_LABELS
 from web.presenters.dashboard import present_dashboard
 from web.presenters.gmail import load_gmail_status
 from web.security.authorization import require_http_capability
@@ -201,8 +202,11 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "role_label": "Admin" if context.is_admin else "Operator",
         "csrf_token": request.state.web_session.csrf_token,
         "gmail": gmail,
-        "gemini_status": (
-            "Configured" if request.app.state.runtime.settings.gemini_api_key else "Not configured"
+        "extraction_provider": PROVIDER_LABELS[EXTRACTION_PROVIDER],
+        "extraction_status": (
+            "Configured"
+            if request.app.state.runtime.settings.extraction_api_key
+            else "Not configured"
         ),
         "usage_visible": usage_visible,
         "usage_status": usage_status,

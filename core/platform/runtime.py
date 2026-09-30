@@ -235,7 +235,7 @@ class AppRuntime:
             self.engine,
             self._artifact_store,
             malware_scanner=self._malware_scanner,
-            api_key=self.settings.gemini_api_key,
+            api_key=self.settings.extraction_api_key,
         )
 
     def routed_job_executor(self) -> RoutedJobExecutor:

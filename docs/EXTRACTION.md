@@ -1,6 +1,6 @@
 # Document extraction
 
-This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. Prompt and response-schema details remain in `modules/extraction/`; this document records the behavior that callers and operators can rely on.
+This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary. Gemini is the default provider; OpenAI can be selected with `EXTRACTION_PROVIDER=openai`. Prompt and response-schema details remain in `modules/extraction/`; this document records the behavior that callers and operators can rely on.
 
 ## Pipeline
 
@@ -44,14 +44,21 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ## Provider boundary and contract identity
 
-`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Each provider SDK is confined to its adapter: Gemini to `modules/extraction/gemini_transport.py`, OpenAI to `modules/extraction/openai_transport.py`. Both adapters share `modules/extraction/metered_transport.py`, which tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and retries retryable provider failures up to two times. Each adapter owns its document references, sets deterministic generation temperature and a fixed system instruction, and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.
+
+The two adapters differ in three ways:
+
+- The Gemini adapter uploads the PDF as a temporary file and deletes it after the run. The OpenAI adapter sends the PDF inline with each request, so no file is stored with OpenAI, and turns off response storage (`store=false`).
+- The OpenAI adapter converts each response schema to OpenAI's strict JSON schema. A field the schema leaves optional becomes required but may be `null`. A root that is not an object is wrapped, and unwrapped before the pipeline sees the text.
+- OpenAI has no `minimal` reasoning effort, so the `minimal` thinking level maps to `none`.
 
 The current contract identity is defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
 
 | Field | Current value |
 | --- | --- |
-| Routing model | `gemini-3.1-flash-lite` |
-| Extraction model | `gemini-3.1-flash-lite` |
+| Provider | `EXTRACTION_PROVIDER`: `gemini` (default) or `openai` |
+| Routing model | `gemini-3.1-flash-lite`, or `gpt-6-luna` with `openai` |
+| Extraction model | `gemini-3.1-flash-lite`, or `gpt-6-luna` with `openai` |
 | Thinking level | `minimal` |
 | Contract version | `2026.09.30.1` |
 | Fingerprint | Derived from the values above and the carrier-hints digest |
@@ -74,7 +81,7 @@ The evaluation entry point is:
 .\.venv\Scripts\python.exe scripts\run_extraction_evaluation.py
 ```
 
-Without `ACCURACY_ALLOW_LIVE=1`, the command performs provider-free fixture inventory and readiness checks. Provider-backed runs require `GEMINI_API_KEY`, an explicit positive `ACCURACY_MAX_PROVIDER_COST_USD`, and a selected tier. `ACCURACY_TIER` is `sanitized`, `private`, or `release`; `ACCURACY_MAX_CASES` bounds the run. Release readiness requires the manifest's required sanitized fixtures and the configured private holdout corpus. The private corpus path is supplied by `EXTRACTION_PRIVATE_ACCURACY_ROOT` and stays outside the repository.
+Without `ACCURACY_ALLOW_LIVE=1`, the command performs provider-free fixture inventory and readiness checks. Provider-backed runs require the configured provider's key (`GEMINI_API_KEY`, or `OPENAI_API_KEY` with `EXTRACTION_PROVIDER=openai`), an explicit positive `ACCURACY_MAX_PROVIDER_COST_USD`, and a selected tier. `ACCURACY_TIER` is `sanitized`, `private`, or `release`; `ACCURACY_MAX_CASES` bounds the run. Release readiness requires the manifest's required sanitized fixtures and the configured private holdout corpus. The private corpus path is supplied by `EXTRACTION_PRIVATE_ACCURACY_ROOT` and stays outside the repository.
 
 The committed manifest is [`tests/accuracy_manifest.json`](../tests/accuracy_manifest.json), and the tracked reference is [`tests/accuracy_baseline.json`](../tests/accuracy_baseline.json). Reports are written under the ignored `artifacts/` directory. Reports contain aggregate metrics, contract identity, and bounded diagnostics; they must not contain document text, expected or extracted values, or customer identifiers. A finite fixture corpus describes measured behavior for that cohort and does not establish universal accuracy.
 
@@ -86,7 +93,7 @@ Do not run live provider evaluation against customer PDFs without explicit autho
 
 ## Privacy and operational boundaries
 
-The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
+The current pipeline sends the uploaded PDF to the configured provider (Gemini or OpenAI) through its adapter after local validation. Before switching providers, confirm that the provider account's data-processing terms cover customer documents. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
 
 ## Evidence
 
@@ -95,7 +102,7 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 | Pipeline composition and lifecycle | [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
 | Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`core/document_taxonomy.py`](../core/document_taxonomy.py) |
 | Product profiles | [`modules/extraction/product_profiles.py`](../modules/extraction/product_profiles.py), [`modules/extraction/products/commercial_auto/`](../modules/extraction/products/commercial_auto/) |
-| Provider boundary and Gemini adapter | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
+| Provider boundary and adapters | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/metered_transport.py`](../modules/extraction/metered_transport.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py), [`modules/extraction/openai_transport.py`](../modules/extraction/openai_transport.py) |
 | Contract identity and cache version | [`core/extraction_contract.py`](../core/extraction_contract.py), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
 | Validation and review disposition | [`modules/extraction/validation/`](../modules/extraction/validation/), [`modules/extraction/products/commercial_auto/validators.py`](../modules/extraction/products/commercial_auto/validators.py) |
 | Evaluation harness | [`modules/extraction/evaluation/`](../modules/extraction/evaluation/), [`tests/accuracy_harness.py`](../tests/accuracy_harness.py) |

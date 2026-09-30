@@ -37,6 +37,23 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
     assert offenders == []
 
 
+def test_extraction_openai_sdk_is_confined_to_the_adapter():
+    allowed = {ROOT / "modules" / "extraction" / "openai_transport.py"}
+    offenders: list[str] = []
+    for path in _python_files(ROOT / "modules" / "extraction"):
+        if path in allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(alias.name.split(".")[0] == "openai" for alias in node.names):
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "openai":
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+
+    assert offenders == []
+
+
 def test_extraction_pipeline_does_not_import_or_construct_gemini_adapter():
     path = ROOT / "modules" / "extraction" / "pipeline.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -54,7 +71,9 @@ def test_extraction_pipeline_does_not_import_or_construct_gemini_adapter():
                 constructed_names.append(node.func.attr)
 
     assert not any(module.endswith("gemini_transport") for module in imported_modules)
+    assert not any(module.endswith("openai_transport") for module in imported_modules)
     assert "GeminiTransport" not in constructed_names
+    assert "OpenAITransport" not in constructed_names
 
 
 def test_backend_layers_do_not_import_streamlit():

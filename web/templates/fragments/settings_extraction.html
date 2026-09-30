@@ -2,13 +2,14 @@
   <div class="admin-block">
     <div class="admin-block-head">
       <h2 id="extraction-heading">Extraction</h2>
-      <span class="status-badge status-{{ 'active' if gemini_configured else 'future' }}">{{ 'Configured' if gemini_configured else 'Not configured' }}</span>
+      <span class="status-badge status-{{ 'active' if extraction_configured else 'future' }}">{{ 'Configured' if extraction_configured else 'Not configured' }}</span>
     </div>
     <dl class="admin-card admin-kv">
+      <div><dt>Provider</dt><dd>{{ extraction_provider }}</dd></div>
       <div><dt>Extraction model</dt><dd class="is-mono">{{ extraction_model }}</dd></div>
       <div><dt>Routing model</dt><dd class="is-mono">{{ routing_model }}</dd></div>
-      <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if gemini_configured else 'Set GEMINI_API_KEY in the deployment environment' }}</dd></div>
+      <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if extraction_configured else 'Set ' ~ extraction_key_name ~ ' in the deployment environment' }}</dd></div>
     </dl>
-    <p class="admin-note">Gemini credentials are managed by the deployment environment and are never displayed or stored in the browser.</p>
+    <p class="admin-note">Provider credentials are managed by the deployment environment and are never displayed or stored in the browser.</p>
   </div>
 </section>
