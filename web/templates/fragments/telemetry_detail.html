@@ -1,0 +1,84 @@
+<section id="telemetry-detail" class="admin-block" aria-labelledby="telemetry-detail-heading">
+  <div class="admin-block-head"><h2 id="telemetry-detail-heading">Operational detail</h2><span class="admin-block-note">Event summary and raw records</span></div>
+  <div class="admin-card">
+    <nav class="admin-tabs" aria-label="Operational detail views">
+      {% for option in telemetry.tabs %}
+      <a href="{{ option.href }}" hx-get="{{ option.href }}" hx-target="#telemetry-detail" hx-swap="outerHTML" hx-push-url="true"{% if option.current %} aria-current="page"{% endif %}>{{ option.label }}</a>
+      {% endfor %}
+    </nav>
+    {% if telemetry.tab == "events" %}
+      {% if telemetry.events %}
+      <div class="admin-table-scroll">
+        <table class="admin-table telemetry-record-table">
+          <thead><tr><th scope="col">Time (ET)</th><th scope="col">Event</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col" class="is-num">Count</th><th scope="col" class="is-num">Duration</th><th scope="col">Correlation</th></tr></thead>
+          <tbody>
+            {% for row in telemetry.events %}
+            <tr>
+              <td class="is-muted telemetry-time">{{ row.timestamp.strftime('%b %d · %I:%M %p') }}</td>
+              <td><strong>{{ row.event }}</strong></td>
+              <td class="is-muted">{{ row.category or '—' }}</td>
+              <td>{% if row.status %}<span class="status-badge {{ telemetry.status_badge(row.status) }}">{{ row.status }}</span>{% else %}—{% endif %}</td>
+              <td class="is-num">{{ row.count if row.count is not none else '—' }}</td>
+              <td class="is-num is-muted">{{ telemetry.duration(row.duration_ms) }}</td>
+              <td class="is-muted is-mono">{{ row.correlation_id or '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="admin-card-empty">No recent app events.</p>{% endif %}
+      {% set links = telemetry.event_links %}
+    {% elif telemetry.tab == "usage" %}
+      {% if telemetry.usage_rows %}
+      <div class="admin-table-scroll">
+        <table class="admin-table telemetry-record-table">
+          <thead><tr><th scope="col">Time (ET)</th><th scope="col">Model</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col" class="is-num">Tokens</th><th scope="col" class="is-num">Cost</th><th scope="col" class="is-num">Latency</th></tr></thead>
+          <tbody>
+            {% for row in telemetry.usage_rows %}
+            <tr>
+              <td class="is-muted telemetry-time">{{ row.timestamp.strftime('%b %d · %I:%M %p') }}</td>
+              <td class="is-mono">{{ row.model }}</td>
+              <td>{{ row.request_type }}</td>
+              <td><span class="status-badge {{ telemetry.status_badge(row.status) }}">{{ row.status }}</span></td>
+              <td class="is-num">{{ '{:,}'.format(row.input_tokens + row.output_tokens) }}</td>
+              <td class="is-num">${{ '%.5f' | format(row.cost) }}</td>
+              <td class="is-num is-muted">{{ telemetry.duration(row.latency_ms) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="admin-card-empty">No recent usage rows.</p>{% endif %}
+      {% set links = telemetry.usage_links %}
+    {% else %}
+      {% if telemetry.event_summary %}
+      <div class="admin-table-scroll">
+        <table class="admin-table telemetry-record-table">
+          <thead><tr><th scope="col">Event</th><th scope="col">Status</th><th scope="col" class="is-num">Rows</th><th scope="col" class="is-num">Count value</th></tr></thead>
+          <tbody>
+            {% for row in telemetry.event_summary %}
+            <tr>
+              <td><strong>{{ row.label }}</strong></td>
+              <td><span class="status-badge {{ telemetry.status_badge(row.status) }}">{{ row.status }}</span></td>
+              <td class="is-num">{{ '{:,}'.format(row.count) }}</td>
+              <td class="is-num">{{ '{:,}'.format(row.aggregate_value) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="admin-card-empty">No telemetry events for this range.</p>{% endif %}
+      <p class="admin-pager"><span>{{ telemetry.event_summary | length }} event {{ 'type' if telemetry.event_summary | length == 1 else 'types' }}</span></p>
+    {% endif %}
+    {% if links is defined %}
+    <nav class="admin-pager" aria-label="{{ 'App event' if telemetry.tab == 'events' else 'LLM usage' }} pages">
+      <span>{{ links.label }}</span>
+      <div>
+        {% if links.previous %}<a class="admin-button" href="{{ links.previous }}" hx-get="{{ links.previous }}" hx-target="#telemetry-detail" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span class="admin-button is-disabled" aria-disabled="true">Previous</span>{% endif %}
+        {% if links.next %}<a class="admin-button" href="{{ links.next }}" hx-get="{{ links.next }}" hx-target="#telemetry-detail" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span class="admin-button is-disabled" aria-disabled="true">Next</span>{% endif %}
+      </div>
+    </nav>
+    {% endif %}
+  </div>
+</section>
+{% if detail_only %}{% include "fragments/telemetry_controls.html" %}{% endif %}
