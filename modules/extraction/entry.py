@@ -19,6 +19,7 @@ def process_pdf(
     correlation_id: str | None = None,
     session=None,
     actor_user_id: int | None = None,
+    scanned_policy: str | None = None,
 ):
     """Compose the configured provider and run the extraction pipeline."""
     owns_session = session is None
@@ -44,6 +45,7 @@ def process_pdf(
             user_document_type=user_document_type,
             correlation_id=correlation_id,
             actor_user_id=actor_user_id,
+            scanned_policy=scanned_policy,
         )
     finally:
         if owns_session:

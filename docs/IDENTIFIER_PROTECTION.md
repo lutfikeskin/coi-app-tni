@@ -73,8 +73,23 @@ Inside protection, per document:
 | Variable | Values | Default |
 | --- | --- | --- |
 | `IDENTIFIER_PROTECTION` | `enforce` / `off` | `enforce` (required in production) |
-| `IDENTIFIER_PROTECTION_SCANNED` | `ocr` / `withhold` | `ocr` |
+| `IDENTIFIER_PROTECTION_SCANNED` | `withhold` / `ocr` | `withhold` |
 | `IDENTIFIER_PROTECTION_OCR_WORKERS` | integer | `min(4, cpu count)` |
+
+### Scanned documents and admin approval
+
+With the default `withhold` policy, scanned pages never reach the AI
+provider. In a mixed document the scanned pages are blanked and the digital
+pages are extracted; a mostly scanned document is blocked. Either way the
+job and review pages tell the operator to upload the digitally generated
+PDF or ask an admin to approve OCR.
+
+An admin (capability `extraction.approve_ocr`) can choose **Approve OCR and
+re-run** on that job. This creates a new job for the original uploader from
+the same stored PDF, with OCR for that job only, and records
+`extraction.ocr_approved` in the audit log with the approving admin. Each
+document can be approved once; OCR must be installed. The re-run carries the
+OCR limits below and is flagged `PROTECTION_OCR_USED` for review.
 
 ## Fail policy and reason codes
 
@@ -122,9 +137,8 @@ Validation/review finding codes (never block, surface in review):
   text OCR reads, but a value OCR does not read at all (faint, stamped,
   handwritten) reaches the provider. Clip verification re-reads only
   redacted spots, and a second pass of the same engine would miss the same
-  text. Where that risk is unacceptable, set
-  `IDENTIFIER_PROTECTION_SCANNED=withhold`: scanned pages are blanked and
-  mostly scanned documents are blocked.
+  text. This is why the default policy is `withhold` and OCR runs only on
+  an admin's approval for one document.
 - On native text pages, policy numbers, license numbers and dates of birth
   are protected when labeled, when they match a known shape (SSN, EIN, VIN,
   phone, email), or when they repeat a value found anywhere in the document.

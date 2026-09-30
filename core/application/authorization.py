@@ -54,6 +54,7 @@ class Capability(str, Enum):
     AGENT_USE = "agent.use"
     AGENT_SKILLS_MANAGE = "agent.skills.manage"
     BITRIX_READ = "bitrix.read"
+    EXTRACTION_APPROVE_OCR = "extraction.approve_ocr"
 
 
 _OPERATOR_CAPABILITIES = frozenset(

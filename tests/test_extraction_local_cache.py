@@ -96,7 +96,7 @@ def test_result_storage_key_tracks_protection_configuration(monkeypatch, tmp_pat
     monkeypatch.setattr("modules.extraction.extraction_local_cache.ocr_available", lambda: True)
     assert cache._result_storage_key("filehash", "auto") == base
 
-    monkeypatch.setenv("IDENTIFIER_PROTECTION_SCANNED", "withhold")
+    monkeypatch.setenv("IDENTIFIER_PROTECTION_SCANNED", "ocr")
     assert cache._result_storage_key("filehash", "auto") != base
     monkeypatch.delenv("IDENTIFIER_PROTECTION_SCANNED")
     monkeypatch.setenv("IDENTIFIER_PROTECTION", "off")

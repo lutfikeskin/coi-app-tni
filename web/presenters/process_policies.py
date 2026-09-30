@@ -656,6 +656,42 @@ def present_process_policies_detail(
     )
 
 
+@dataclass(frozen=True)
+class OcrApprovalView:
+    """Scanned-page notice with an admin-only "Approve OCR and re-run" action."""
+
+    can_approve: bool
+    href: str
+    idempotency_key: str
+    approved_job_href: str = ""
+    error: str = ""
+
+
+def present_ocr_approval(
+    detail: ExtractionJobDetail | None, *, can_approve: bool, error: str = ""
+) -> OcrApprovalView | None:
+    """Notice for a job whose scanned content was withheld, or ``None``."""
+    if detail is None:
+        return None
+    job_id = detail.snapshot.job_id
+    if detail.ocr_approved_job_uuid:
+        return OcrApprovalView(
+            can_approve=False,
+            href="",
+            idempotency_key="",
+            approved_job_href=f"/policies/process/jobs/{detail.ocr_approved_job_uuid}",
+            error=error,
+        )
+    if not detail.ocr_approval_available:
+        return None
+    return OcrApprovalView(
+        can_approve=can_approve,
+        href=f"/policies/process/jobs/{job_id}/approve-ocr",
+        idempotency_key=str(uuid4()),
+        error=error,
+    )
+
+
 def present_process_policies_job(
     detail: ExtractionJobDetail,
     *,

@@ -138,6 +138,7 @@ In the Google Cloud project that owns the OAuth client:
 | `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
 | `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below the worker's task time limit. Read by web and worker. |
 | `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
+| `IDENTIFIER_PROTECTION_SCANNED` | `withhold` | Scanned pages are kept from the AI provider; an admin can approve OCR for one document. `ocr` runs local OCR on every scanned page. See `IDENTIFIER_PROTECTION.md`. |
 | `EXTRACTION_CACHE_TTL_HOURS` | `24` | How long a local extraction result stays reusable in `EXTRACTION_CACHE_DIR`. |
 | `WEB_REPORT_JOBS_DISPATCH` | inline | Set to `celery` on the **worker and scheduler** roles. The web role derives it from the two flags above, but the scheduler's `jobs.reconcile` task reads this variable directly; without it, recovered jobs run inside the beat process instead of being published to workers. |
 

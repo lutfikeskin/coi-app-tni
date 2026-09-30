@@ -1,0 +1,18 @@
+{% if ocr_approval %}
+<div id="process-policies-ocr-approval" class="form-notice notice-warning" role="status" aria-label="Scanned pages">
+  {% if ocr_approval.error %}<p class="notice-error" role="alert">{{ ocr_approval.error }}</p>{% endif %}
+  {% if ocr_approval.approved_job_href %}
+  <p><strong>OCR approved.</strong> An admin approved OCR for this document and it is being extracted again. <a class="text-link" href="{{ ocr_approval.approved_job_href }}">Open the approved run</a></p>
+  {% else %}
+  <p><strong>Scanned pages were not sent to the AI.</strong> Upload the digitally generated PDF, or ask an admin to approve OCR for this document.</p>
+  {% if ocr_approval.can_approve %}
+  <p>OCR reads the scanned pages on this server to mask identifiers before extraction. A value OCR cannot read would reach the AI provider.</p>
+  <form hx-boost="false" method="post" action="{{ ocr_approval.href }}" hx-post="{{ ocr_approval.href }}" hx-target="#process-policies-ocr-approval" hx-swap="outerHTML" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ ocr_approval.idempotency_key }}">
+    <button type="submit" class="secondary-button">Approve OCR and re-run</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+{% endif %}

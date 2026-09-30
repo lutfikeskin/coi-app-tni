@@ -180,8 +180,10 @@ restored from a per-run in-memory vault. See `docs/IDENTIFIER_PROTECTION.md`.
 - A page whose text layer cannot be trusted (unmapped glyph runs, Type3
   fonts, outlined vector text) is OCR'd in the first pass, or withheld as
   `untrusted_text` when OCR is unavailable.
-- Scanned pages use local CPU OCR (`rapidocr-onnxruntime`) only to locate
-  identifiers; OCR-located values are restored but flagged for review.
+- Scanned pages are withheld by default (`IDENTIFIER_PROTECTION_SCANNED=withhold`).
+  An admin can approve OCR for one document, which re-runs it with local CPU
+  OCR (`rapidocr-onnxruntime`) used only to locate identifiers; OCR-located
+  values are restored but flagged for review.
 - Detection is deterministic (labels, patterns, sweep of known values,
   recall-favoring heuristics). Do not add provider calls to detection.
 - The `identifier_*` modules are in the extraction cache-version hash list;

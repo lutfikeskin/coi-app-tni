@@ -1271,3 +1271,34 @@ def test_review_read_surfaces_protection_notes_without_treating_block_as_unknown
         "OCR located identifiers on 1 page.",
     )
     assert "identifier_protection" not in {field.label for field in review.unknown_fields}
+
+
+@pytest.mark.parametrize("override", [None, "ocr"])
+def test_pipeline_applies_a_per_run_scanned_policy_to_protection_and_cache(
+    mock_db_session, override
+):
+    cache = MagicMock()
+    cache.get.return_value = None
+    transport = _transport("{}")
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    blocked = ip.ProtectionResult(
+        status=ip.STATUS_BLOCKED,
+        protected_bytes=None,
+        vault=ip.IdentifierVault(),
+        page_count=1,
+        reason_code=ip.REASON_NO_TEXT_LAYER,
+        message="1 of 1 pages are scanned images.",
+    )
+    patches = _pipeline_patches(cache, _processor())
+    for context in patches:
+        context.__enter__()
+    try:
+        with patch("modules.extraction.pipeline.protect_document", return_value=blocked) as protect:
+            pipeline.run(b"%PDF-scan", force_refresh=False, scanned_policy=override)
+    finally:
+        for context in reversed(patches):
+            context.__exit__(None, None, None)
+    assert protect.call_args.kwargs["scanned"] == override
+    scope = cache.get.call_args.args[1]
+    assert scope == ("auto" if override is None else "auto_scanned-ocr")
+    transport.upload_document.assert_not_called()

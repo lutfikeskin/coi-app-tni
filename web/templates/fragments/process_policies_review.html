@@ -53,6 +53,7 @@
     {% for note in review.protection_notes %}<span>{{ note }}</span>{% if not loop.last %} {% endif %}{% endfor %}
   </div>
   {% endif %}
+  {% include "fragments/process_policies_ocr_approval.html" %}
 
   {% if review.can_skip %}
   <form hx-boost="false" id="process-policies-skip-form" method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>

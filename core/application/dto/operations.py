@@ -164,6 +164,9 @@ class ExtractionJobDetail:
     has_review_payload: bool = False
     can_retry: bool = False
     retry_unavailable_reason: str = ""
+    ocr_approval_available: bool = False
+    ocr_approved_job_uuid: str = ""
+    ocr_approved_from: str = ""
     purpose: str = ""
     corpus: Mapping[str, object] = field(default_factory=dict)
 

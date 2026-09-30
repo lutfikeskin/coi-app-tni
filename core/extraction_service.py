@@ -17,6 +17,7 @@ class ExtractionService:
         user_document_type: str | None = None,
         correlation_id: str | None = None,
         actor_user_id: int | None = None,
+        scanned_policy: str | None = None,
     ):
         return process_pdf(
             file_bytes,
@@ -28,4 +29,5 @@ class ExtractionService:
             correlation_id=correlation_id,
             session=self.session,
             actor_user_id=actor_user_id,
+            scanned_policy=scanned_policy,
         )

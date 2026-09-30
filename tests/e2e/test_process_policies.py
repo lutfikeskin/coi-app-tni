@@ -727,3 +727,29 @@ def test_bitrix_cancel_button_counts_the_reasons_picked(admin_page, base_url):
     admin_page.select_option("#r1", "")
     expect(button).to_have_text("Cancel 0 policies")
     expect(button).to_be_disabled()
+
+
+def test_operator_sees_scan_notice_without_approval(operator_page, base_url, e2e_seed):
+    errors = attach_console_collector(operator_page)
+    operator_page.goto(f"{base_url}/policies/process/jobs/{e2e_seed.scanned_job_uuid}")
+    notice = operator_page.locator("#process-policies-ocr-approval")
+    expect(notice).to_be_visible()
+    expect(operator_page.get_by_role("button", name="Approve OCR and re-run")).to_have_count(0)
+    assert_no_console_errors(errors)
+
+
+def test_admin_approves_ocr_and_lands_on_the_new_run(admin_page, base_url, e2e_seed):
+    errors = attach_console_collector(admin_page)
+    original = f"{base_url}/policies/process/jobs/{e2e_seed.scanned_job_uuid}"
+    admin_page.goto(original)
+    notice = admin_page.locator("#process-policies-ocr-approval")
+    expect(notice).to_contain_text("ask an admin to approve OCR")
+    admin_page.get_by_role("button", name="Approve OCR and re-run").click()
+    expect(admin_page).to_have_url(re.compile(r"/policies/process/jobs/[0-9a-f-]+$"))
+    assert e2e_seed.scanned_job_uuid not in admin_page.url
+    assert_no_csrf_json_error(admin_page)
+
+    admin_page.goto(original)
+    expect(admin_page.locator("#process-policies-ocr-approval")).to_contain_text("OCR approved.")
+    expect(admin_page.get_by_role("button", name="Approve OCR and re-run")).to_have_count(0)
+    assert_no_console_errors(errors)

@@ -110,9 +110,42 @@ def protection_mode(env=None) -> str:
 
 
 def scanned_policy(env=None) -> str:
+    """Scanned-page policy; pages without a text layer are withheld unless set to ``ocr``."""
     source = os.environ if env is None else env
-    value = (source.get(SCANNED_ENV) or SCANNED_OCR).strip().lower()
-    return SCANNED_WITHHOLD if value == SCANNED_WITHHOLD else SCANNED_OCR
+    value = (source.get(SCANNED_ENV) or SCANNED_WITHHOLD).strip().lower()
+    return SCANNED_OCR if value == SCANNED_OCR else SCANNED_WITHHOLD
+
+
+def normalize_scanned_policy(value: object) -> str | None:
+    """A per-run override, or ``None`` to use the configured policy."""
+    text = str(value or "").strip().lower()
+    return text if text in {SCANNED_OCR, SCANNED_WITHHOLD} else None
+
+
+_OCR_RECOVERABLE_REASONS = (WITHHELD_REASON_NO_TEXT_LAYER, WITHHELD_REASON_UNTRUSTED_TEXT)
+_OCR_RECOVERABLE_BLOCKS = (REASON_NO_TEXT_LAYER, REASON_MOSTLY_WITHHELD)
+
+
+def ocr_approval_available(summary: Any) -> bool:
+    """Whether an admin-approved OCR run could protect content this run withheld.
+
+    True only for a run under the ``withhold`` policy that withheld scanned or
+    untrusted pages, or blanked images, while local OCR is installed.
+    Unreadable, encrypted or leaking documents never qualify.
+    """
+    if not isinstance(summary, dict) or summary.get("scanned_policy") != SCANNED_WITHHOLD:
+        return False
+    if not ocr_available():
+        return False
+    reasons = summary.get("withheld_reasons")
+    reasons = reasons if isinstance(reasons, dict) else {}
+    recoverable = any(reasons.get(reason) for reason in _OCR_RECOVERABLE_REASONS)
+    images = summary.get("images_blanked")
+    if isinstance(images, int) and images > 0:
+        recoverable = True
+    if summary.get("status") == STATUS_BLOCKED:
+        return recoverable and summary.get("reason_code") in _OCR_RECOVERABLE_BLOCKS
+    return recoverable and summary.get("status") == STATUS_PROTECTED
 
 
 @dataclass
@@ -457,11 +490,19 @@ def _protect(
     }
     withheld = tuple(sorted(withheld_reasons))
     if page_count and len(withheld) * 2 > page_count:
-        ocr_note = (
-            "OCR is disabled by configuration"
-            if scanned == SCANNED_WITHHOLD
-            else "the OCR component is not installed"
-        )
+        if scanned == SCANNED_WITHHOLD and ocr_available():
+            next_step = (
+                "Upload the digitally generated PDF, or ask an admin to approve OCR for this "
+                "document."
+            )
+            ocr_note = "scanned pages are not sent to the AI provider without admin approval"
+        else:
+            next_step = "Upload a digitally generated copy or enter the policy manually."
+            ocr_note = (
+                "OCR is disabled by configuration"
+                if scanned == SCANNED_WITHHOLD
+                else "the OCR component is not installed"
+            )
         reason = REASON_NO_TEXT_LAYER if len(withheld) == page_count else REASON_MOSTLY_WITHHELD
         doc.close()
         return _blocked(
@@ -470,8 +511,7 @@ def _protect(
             reason,
             f"{len(withheld)} of {page_count} pages are scanned images without a machine-readable "
             f"text layer and {ocr_note}, so identifiers on those pages cannot be protected. The "
-            "document was not sent to the AI provider. Upload a digitally generated copy or enter "
-            "the policy manually.",
+            f"document was not sent to the AI provider. {next_step}",
             started,
             scanned,
             withheld_reasons=withheld_reasons,
@@ -702,6 +742,8 @@ __all__ = [
     "ProtectionResult",
     "findings_from_summary",
     "native_rows",
+    "normalize_scanned_policy",
+    "ocr_approval_available",
     "protect_document",
     "protection_mode",
     "scanned_policy",
