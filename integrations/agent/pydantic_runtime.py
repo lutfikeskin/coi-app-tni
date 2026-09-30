@@ -207,8 +207,12 @@ class PydanticAIRuntime:
         return None
 
 
-def build_gemini_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
-    """Gemini through Pydantic AI, with SDK retries off: the service owns retries."""
+def build_gemini_model(model_name: str, api_key: str) -> Model:
+    """One Gemini client, with SDK retries off: the service owns retries.
+
+    Build it once per process and share it across turns, so turns reuse the
+    client's connection pool instead of opening (and leaking) a new one each.
+    """
 
     from google.genai.types import HttpRetryOptions
     from pydantic_ai.models.google import GoogleModel
@@ -217,4 +221,4 @@ def build_gemini_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
     if not api_key:
         raise AgentRuntimeError("agent.provider_unconfigured")
     provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
-    return PydanticAIRuntime(GoogleModel(model_name, provider=provider))
+    return GoogleModel(model_name, provider=provider)

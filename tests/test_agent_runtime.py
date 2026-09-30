@@ -232,3 +232,31 @@ def test_provider_errors_after_output_or_repeated_are_not_retried(monkeypatch):
     with pytest.raises(AgentRuntimeError):
         _collect(PydanticAIRuntime(FunctionModel(stream_function=fails_mid_stream)))
     assert calls["count"] == 1
+
+
+def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch):
+    from core.application.agent.settings import AgentSettings
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.platform.runtime import AppRuntime
+    from integrations.agent import pydantic_runtime
+    from tests.agent_support import make_engine
+
+    built = []
+    monkeypatch.setattr(
+        pydantic_runtime,
+        "build_gemini_model",
+        lambda name, key: (
+            built.append(name) or FunctionModel(stream_function=_stream_tool_then_text)
+        ),
+    )
+    engine = make_engine(tmp_path)
+    try:
+        app = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+        first = AgentSettings(model="model-a")
+        app.agent_runtime(first)
+        app.agent_runtime(first)
+        assert built == ["model-a"]
+        app.agent_runtime(AgentSettings(model="model-b"))
+        assert built == ["model-a", "model-b"]
+    finally:
+        engine.dispose()
