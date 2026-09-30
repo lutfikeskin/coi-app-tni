@@ -114,10 +114,6 @@ pytest tests/test_accuracy.py -v                                      # live acc
   `python scripts/promote_evaluation_fixture.py --bundle <abs-path> --reviewer <id> --confirm-deidentified`
   (dry-run first, add `--apply` to write).
 
-### Identifier protection
-
-Identifier redaction before Gemini exists only on the unmerged `feat/identifier-protection-before-gemini` branch; `main` uploads PDFs unredacted (see `docs/IDENTIFIER_PROTECTION.md`).
-
 ### Operational checks
 
 ```bash
@@ -168,7 +164,7 @@ preflight
 
 Nine identifier kinds — POL, VIN, DL, SSN, EIN, DOB, PHONE, EMAIL and
 fallback ID — are replaced with tokens (`POL-01H`, `VIN-02Q`, `DL-03X`,
-`SSN-04E`, `EIN-06T`, `DOB-07R`, `PHONE-08K`, `EMAIL-09N`, `ID-05M`) in the
+`SSN-04E`, `EIN-06U`, `DOB-07B`, `PHONE-08J`, `EMAIL-09R`, `ID-05M`) in the
 PDF and in every prompt before anything reaches the provider; responses are
 restored from a per-run in-memory vault. See `docs/IDENTIFIER_PROTECTION.md`.
 
