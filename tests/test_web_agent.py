@@ -171,7 +171,9 @@ def test_full_turn_streams_safe_html_and_reloads(app_env):
             == 400
         )
         page = client.get("/admin/assistant")
-        assert "Missed CG-7713" in page.text and "Reply time" in page.text
+        assert "Reply time" in page.text
+        quality = client.get("/admin/assistant?tab=quality")
+        assert "Missed CG-7713" in quality.text
 
         view = client.get(f"/agent/sessions/{session_id}").json()
         assert view["runs"][0]["feedback"] == "down"
@@ -297,9 +299,14 @@ def test_assistant_admin_page_manages_skills(app_env):
             uow.commit()
         page = client.get("/admin/assistant")
         assert page.status_code == 200
-        assert "coi-request-email" in page.text and "Tokens charged" in page.text
-        assert "1,234 of" in page.text
+        assert "Tokens charged" in page.text
+        assert "<dt>Tokens charged</dt><dd>1,234</dd>" in page.text
+        assert "daily limit" in page.text
         assert 'id="agent-panel"' in page.text
+        skills_page = client.get("/admin/assistant?tab=skills")
+        assert "coi-request-email" in skills_page.text
+        # Built-in skills are read-only.
+        assert "Built-in skills ship with the app" in skills_page.text
         form = {
             "_csrf": admin.csrf_token,
             "title": "Cargo certificate check",
@@ -309,21 +316,55 @@ def test_assistant_admin_page_manages_skills(app_env):
         }
         created = client.post("/admin/assistant/skills", data=form, follow_redirects=False)
         assert created.status_code == 303
-        assert "cargo-certificate-check" in client.get("/admin/assistant").text
+        # Back on the Skills tab with the new skill open.
+        assert created.headers["location"] == (
+            "/admin/assistant?tab=skills&skill=cargo-certificate-check"
+        )
+        opened = client.get(created.headers["location"]).text
+        assert '<h2 id="assistant-skill-heading">Cargo certificate check</h2>' in opened
         with UnitOfWork(engine) as uow:
             from core.agent_models import AgentSkill
 
             skill_id = uow.session.query(AgentSkill.id).scalar()
+        # Delete asks first; the page cannot restore a deleted skill.
+        assert f'action="/admin/assistant/skills/{skill_id}/delete"' in opened
+        assert 'data-confirm="Delete the skill “Cargo certificate check”?' in opened
+        edit_form = client.get(
+            "/admin/assistant?tab=skills&skill=cargo-certificate-check&edit=1"
+        ).text
+        assert f'action="/admin/assistant/skills/{skill_id}/edit"' in edit_form
         edited = client.post(
             f"/admin/assistant/skills/{skill_id}/edit",
             data={**form, "body": form["body"] + "\n4. Offer a Gmail draft."},
             follow_redirects=False,
         )
         assert edited.status_code == 303
-        page = client.get("/admin/assistant").text
+        page = client.get(edited.headers["location"]).text
         assert "4. Offer a Gmail draft." in page and "v2" in page
         bad = client.post("/admin/assistant/skills", data={**form, "body": "short"})
         assert bad.status_code == 422 and "Check the skill fields." in bad.text
+        # The add form opens again with what was typed.
+        assert 'value="Cargo certificate check"' in bad.text
+        bad_edit = client.post(
+            f"/admin/assistant/skills/{skill_id}/edit",
+            data={**form, "key": "cargo-certificate-check", "body": "too short"},
+        )
+        assert bad_edit.status_code == 422
+        assert ">too short</textarea>" in bad_edit.text
+        disabled = client.post(
+            f"/admin/assistant/skills/{skill_id}/status",
+            data={"_csrf": admin.csrf_token, "status": "disabled"},
+            follow_redirects=False,
+        )
+        assert disabled.headers["location"].endswith("skill=cargo-certificate-check")
+        filtered = client.get("/admin/assistant?tab=skills&filter=disabled").text
+        assert "Disabled · 1" in filtered and "coi-request-email" not in filtered
+        deleted = client.post(
+            f"/admin/assistant/skills/{skill_id}/delete",
+            data={"_csrf": admin.csrf_token},
+            follow_redirects=False,
+        )
+        assert deleted.headers["location"] == "/admin/assistant?tab=skills"
     finally:
         client.__exit__(None, None, None)
 

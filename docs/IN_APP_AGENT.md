@@ -104,7 +104,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 - `POST /agent/sessions/{id}/runs/{run}/feedback` with `rating` (`up` or `down`) and optional `comment`
 - `GET /agent/hints/{policy|customer}/{id}`: page hints as JSON
 - `GET /agent/crm/deals/{id}` (requires `bitrix.read`): redirects to the deal in the configured Bitrix portal
-- `/admin/assistant` (requires `agent.skills.manage`): status, today's usage, a 7-day quality view (replies, confirmations, failure rate and top error codes, p50/p95 latency, per-tool calls and failures, per-user usage, the latest 20 feedback entries), and skill create, edit, enable/disable and delete (changes need a recent sign-in)
+- `/admin/assistant` (requires `agent.skills.manage`), in three tabs (`?tab=overview|quality|skills`): status, today's usage, a 7-day quality view (replies, confirmations, failure rate and top error codes, p50/p95 latency, per-tool calls and failures, per-user usage, the latest 20 feedback entries), and skill create, edit, enable/disable and delete (changes need a recent sign-in)
 
 ## Activation
 
