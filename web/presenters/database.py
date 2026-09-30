@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from core import business_time
@@ -42,6 +45,7 @@ from core.application.policy_normalization import format_policy_type_label
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import coverage_display_order, format_currency
 from core.insured_entity import is_organization_name
+from core.premium_metadata import parse_premium_parts
 from integrations.bitrix.client import deal_url
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
@@ -120,6 +124,42 @@ class ServicingContactView:
 
 
 @dataclass(frozen=True)
+class PolicyFieldView:
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class PolicyCoverageRowView:
+    name: str
+    scope: str
+    limit: str
+    deductible: str
+
+
+@dataclass(frozen=True)
+class PolicyVehicleRowView:
+    year: str
+    make_model: str
+    vin: str
+    vehicle_type: str
+
+
+@dataclass(frozen=True)
+class PolicyDriverRowView:
+    name: str
+    license_number: str
+    is_excluded: bool
+
+
+@dataclass(frozen=True)
+class PolicyInterestRowView:
+    name: str
+    interest_type: str
+    address: str
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -134,6 +174,18 @@ class PolicyDetailView:
     bitrix: PolicyBitrixView | None = None
     servicing_contact: ServicingContactView | None = None
     assignment_href: str = ""
+    # Section Edit links render only for people who may save the edit.
+    can_edit: bool = False
+    initial: str = "?"
+    effective_label: str = "—"
+    expiration_label: str = "—"
+    relative_label: str = ""
+    relative_tone: str = "none"
+    fields: tuple[PolicyFieldView, ...] = ()
+    coverage_rows: tuple[PolicyCoverageRowView, ...] = ()
+    vehicle_rows: tuple[PolicyVehicleRowView, ...] = ()
+    driver_rows: tuple[PolicyDriverRowView, ...] = ()
+    interest_rows: tuple[PolicyInterestRowView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -152,6 +204,25 @@ class CustomerPolicyView:
     term: str
     status_key: str
     status_label: str
+    insured: str = ""
+    effective_label: str = "—"
+    expiration_label: str = "—"
+    relative_label: str = ""
+    relative_tone: str = "none"
+    premium: str = ""
+    is_active: bool = False
+    # Set only for active policies and people who may compose certificates.
+    create_coi_href: str = ""
+
+
+@dataclass(frozen=True)
+class CustomerCertificateView:
+    issued_label: str
+    holder: str
+    policy_number: str
+    policy_href: str
+    delivery_label: str
+    actor: str
 
 
 @dataclass(frozen=True)
@@ -182,6 +253,22 @@ class CustomerDetailView:
     personal_name_value: str = ""
     entity_name_value: str = ""
     entity_type_value: str = "business"
+    # Which identity form produced identity_message: "personal_name" or "entities".
+    identity_action: str = ""
+    initials: str = "?"
+    status_key: str = "active"
+    status_label: str = "Active"
+    also_known_as: str = ""
+    active_count: int = 0
+    premium_total: str = ""
+    premium_missing: int = 0
+    next_expiration_label: str = ""
+    next_expiration_relative: str = ""
+    next_expiration_tone: str = "none"
+    certificates_last_year: int = 0
+    certificate_count: int = 0
+    since_label: str = ""
+    recent_certificates: tuple[CustomerCertificateView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -193,6 +280,8 @@ class PolicyEditorView:
     errors: dict[str, str]
     message: str | None
     cancel_href: str
+    # Stored values, so a re-rendered draft still marks what differs from them.
+    originals: dict[str, str] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -238,6 +327,9 @@ class VehicleEditorRowView:
     index: int
     values: dict[str, str]
     errors: dict[str, str]
+    # Saved-policy table editor: fields kept behind the row's More toggle.
+    more_hint: str = ""
+    more_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -272,6 +364,14 @@ class CoverageEditorRowView:
     index: int
     values: dict[str, str]
     errors: dict[str, str]
+    # Saved-policy table editor: the limit field(s) shown in the Limit cell;
+    # every other limit field and the vehicle sit behind the row's More toggle.
+    limit_fields: tuple[str, ...] = ("combined_single_limit",)
+    more_fields: tuple[str, ...] = ()
+    more_hint: str = ""
+    more_open: bool = False
+    # Shown under the coverage type, as the read table shows the vehicle.
+    vehicle_hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -284,6 +384,8 @@ class CoverageEditorView:
     message: str | None
     collection_error: str | None
     cancel_href: str
+    # Coverage code -> the limit field(s) its Limit cell edits, for new rows.
+    limit_shapes: dict[str, tuple[str, ...]] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -352,8 +454,9 @@ _LEDGER_COLUMNS = (
     ("expires", "Expires", "expiration", "left"),
     ("servicing", "Servicing", "servicing", "left"),
     ("updated", "Updated", "updated", "left"),
-    ("premium", "Premium", None, "right"),
+    ("premium", "Premium", "premium", "right"),
 )
+_COLUMN_HINTS = {"premium": "Policies without a recorded amount are listed last."}
 # The default sort: best match while searching, otherwise most recently updated.
 POLICY_DEFAULT_SORT = "relevance"
 # Columns whose first click sorts newest first.
@@ -412,6 +515,7 @@ class LedgerColumnView:
     sort_href: str | None
     aria_sort: str | None
     arrow: str
+    hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -630,11 +734,14 @@ def present_policy_ledger(
         )
         for key, label in _LEDGER_SEGMENTS
     )
-    columns = ledger_columns(
-        _LEDGER_COLUMNS,
-        _shown_sort(query.sort, query.query),
-        lambda sort: href(sort=sort),
-        recent_first=_RECENT_FIRST,
+    columns = tuple(
+        replace(column, hint=_COLUMN_HINTS.get(column.key, ""))
+        for column in ledger_columns(
+            _LEDGER_COLUMNS,
+            _shown_sort(query.sort, query.query),
+            lambda sort: href(sort=sort),
+            recent_first=_RECENT_FIRST,
+        )
     )
     start_item = (result.page - 1) * result.page_size + 1 if rows else 0
     end_item = start_item + len(rows) - 1 if rows else 0
@@ -711,7 +818,7 @@ def present_policy_preview(
         policy_id=policy.id,
         status_key=policy.status,
         status_label=_status_label(policy.status),
-        term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+        term=f"{_slash_date(policy.effective_date)} – {_slash_date(policy.expiration_date)}",
         carrier=policy.carrier_name or policy.underwriter_name or "Not recorded",
         naic=policy.naic_number or "—",
         premium=policy.premium or "—",
@@ -1064,7 +1171,11 @@ def present_customer_detail(
     personal_name_value: str = "",
     entity_name_value: str = "",
     entity_type_value: str = "business",
+    can_compose: bool = False,
+    identity_action: str = "",
+    today: date | None = None,
 ) -> CustomerDetailView:
+    today = today or business_time.today()
     entities = tuple(
         CustomerEntityView(
             name=entity.name,
@@ -1089,18 +1200,59 @@ def present_customer_detail(
         )
         for alias in customer.aliases
     )
-    policies = tuple(
-        CustomerPolicyView(
-            detail_href=f"/database/policies/{policy.id}",
-            policy_number=policy.policy_number,
-            policy_type=format_policy_type_label(policy.policy_type),
-            carrier=policy.carrier_name or "Carrier not recorded",
-            term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
-            status_key=policy.status,
-            status_label=_status_label(policy.status),
+    policy_rows = []
+    for policy in customer.policies:
+        relative, tone, _bucket = ledger_timing(policy, today)
+        active = policy.status == "active"
+        policy_rows.append(
+            CustomerPolicyView(
+                detail_href=f"/database/policies/{policy.id}",
+                policy_number=policy.policy_number,
+                policy_type=format_policy_type_label(policy.policy_type),
+                carrier=policy.carrier_name or "Carrier not recorded",
+                term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+                status_key=policy.status,
+                status_label=_status_label(policy.status),
+                insured=policy.insured_name or "",
+                effective_label=_slash_date(policy.effective_date),
+                expiration_label=_slash_date(policy.expiration_date),
+                relative_label=relative,
+                relative_tone=tone,
+                premium=policy.premium or "",
+                is_active=active,
+                create_coi_href=(
+                    f"/coi/create?policy_id={policy.id}" if active and can_compose else ""
+                ),
+            )
         )
-        for policy in customer.policies
+    policies = tuple(policy_rows)
+    active_policies = [policy for policy in customer.policies if policy.status == "active"]
+    premium_total, premium_missing = _premium_total(active_policies)
+    upcoming = sorted(
+        (
+            policy
+            for policy in active_policies
+            if policy.expiration_date and policy.expiration_date >= today
+        ),
+        key=lambda policy: policy.expiration_date,
     )
+    next_relative, next_tone = "", "none"
+    if upcoming:
+        next_relative, next_tone, _bucket = ledger_timing(upcoming[0], today)
+    if customer.needs_real_name_entry:
+        status_key, status_label = "review", "Name review needed"
+    elif customer.is_orphan:
+        status_key, status_label = "expired", "No policies"
+    else:
+        status_key, status_label = "active", "Active"
+    other_names = [
+        entity.name
+        for entity in customer.entities
+        if entity.name.strip().lower() != customer.full_name.strip().lower()
+    ]
+    also_known_as = ", ".join(other_names[:3])
+    if len(other_names) > 3:
+        also_known_as += f" +{len(other_names) - 3} more"
     account_detail = "No account linked"
     if customer.account_name:
         account_detail = (
@@ -1140,8 +1292,8 @@ def present_customer_detail(
     return CustomerDetailView(
         id=customer.id,
         full_name=customer.full_name,
-        email=customer.primary_email or "Not recorded",
-        phone=customer.primary_phone or "Not recorded",
+        email=customer.primary_email or "",
+        phone=customer.primary_phone or "",
         created_label=_datetime_label(customer.created_at)
         if customer.created_at
         else "Not recorded",
@@ -1171,7 +1323,88 @@ def present_customer_detail(
         personal_name_value=personal_name_value,
         entity_name_value=entity_name_value,
         entity_type_value=entity_type_value or "business",
+        identity_action=identity_action,
+        initials=_initials(customer.full_name),
+        status_key=status_key,
+        status_label=status_label,
+        also_known_as=also_known_as,
+        active_count=len(active_policies),
+        premium_total=premium_total,
+        premium_missing=premium_missing,
+        next_expiration_label=_slash_date(upcoming[0].expiration_date) if upcoming else "",
+        next_expiration_relative=next_relative,
+        next_expiration_tone=next_tone,
+        certificates_last_year=customer.certificates_last_year,
+        certificate_count=customer.certificate_count,
+        since_label=(
+            business_time.eastern_date(customer.created_at).strftime("%m/%d/%Y")
+            if customer.created_at
+            else ""
+        ),
+        recent_certificates=tuple(
+            CustomerCertificateView(
+                issued_label=business_time.eastern_date(certificate.issued_at).strftime("%m/%d/%Y"),
+                holder=certificate.holder_name,
+                policy_number=certificate.policy_number or "",
+                policy_href=(
+                    f"/database/policies/{certificate.policy_id}" if certificate.policy_id else ""
+                ),
+                delivery_label=_DELIVERY_LABELS.get(
+                    certificate.delivery_channel,
+                    certificate.delivery_channel.replace("_", " ").capitalize(),
+                ),
+                actor=certificate.actor_email or "",
+            )
+            for certificate in customer.recent_certificates
+        ),
     )
+
+
+_DELIVERY_LABELS = {
+    "single_pdf": "PDF download",
+    "bulk_zip": "ZIP download",
+    "gmail_draft": "Gmail draft",
+    "bulk_gmail_draft": "Gmail draft (bulk)",
+}
+
+
+def _initials(name: str) -> str:
+    words = re.findall(r"[A-Za-z0-9]+", name or "")
+    if not words:
+        return "?"
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[1][0]).upper()
+
+
+def _premium_total(policies) -> tuple[str, int]:
+    """Sum USD premiums; return the total and how many were left out.
+
+    Uses the stored amount, or for older records the premium text read by the
+    same parser that sets the stored amount on save. A premium that does not
+    parse, or is in another currency, is left out and counted, so the total
+    never mixes currencies or guesses.
+    """
+    total = Decimal(0)
+    summed = 0
+    for policy in policies:
+        amount_text, currency = policy.premium_amount, policy.premium_currency
+        if not amount_text and policy.premium:
+            amount_text, currency = parse_premium_parts(policy.premium)
+        currency = (currency or "USD").upper()
+        try:
+            amount = Decimal(str(amount_text)) if amount_text else None
+        except InvalidOperation:
+            amount = None
+        if amount is None or currency != "USD" or not amount.is_finite():
+            continue
+        total += amount
+        summed += 1
+    missing = len(policies) - summed
+    if not summed:
+        return "", missing
+    text = f"${total:,.2f}"
+    return (text.removesuffix(".00")), missing
 
 
 def present_policy_detail(
@@ -1181,11 +1414,14 @@ def present_policy_detail(
     notice: str | None = None,
     notice_tone: str = "success",
     bitrix_portal_url: str = "",
+    can_edit: bool = False,
+    today: date | None = None,
 ) -> PolicyDetailView:
     if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
-        back_label = "← Back to review"
+        back_label = "Review"
     else:
-        back_label = "← Back to policies"
+        back_label = "Policies"
+    relative, tone, _bucket = ledger_timing(policy, today or business_time.today())
     return PolicyDetailView(
         policy=policy,
         status_label=_status_label(policy.status),
@@ -1206,7 +1442,99 @@ def present_policy_detail(
         bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
         servicing_contact=_present_servicing_contact(policy),
         assignment_href=f"/database/needs-customer-assignment/{policy.id}",
+        can_edit=can_edit,
+        initial=(policy.insured_name or "?").strip()[:1].upper() or "?",
+        effective_label=_slash_date(policy.effective_date),
+        expiration_label=_slash_date(policy.expiration_date),
+        relative_label=relative,
+        relative_tone=tone,
+        fields=_policy_fields(policy),
+        coverage_rows=_policy_coverage_rows(policy),
+        vehicle_rows=tuple(
+            PolicyVehicleRowView(
+                year=str(vehicle.year or ""),
+                make_model=" ".join(part for part in (vehicle.make, vehicle.model) if part),
+                vin=vehicle.vin or "",
+                vehicle_type=vehicle.vehicle_type or "",
+            )
+            for vehicle in policy.vehicles
+        ),
+        driver_rows=tuple(
+            PolicyDriverRowView(
+                name=driver.full_name,
+                license_number=driver.license_number or "",
+                is_excluded=driver.is_excluded,
+            )
+            for driver in policy.drivers
+        ),
+        interest_rows=tuple(
+            PolicyInterestRowView(
+                name=interest.name,
+                interest_type=interest.interest_type or "",
+                address=interest.address or "",
+            )
+            for interest in policy.additional_interests
+        ),
     )
+
+
+def _slash_date(value: date | None) -> str:
+    return value.strftime("%m/%d/%Y") if value else "—"
+
+
+def _policy_fields(policy: PolicyDetail) -> tuple[PolicyFieldView, ...]:
+    """The Policy details grid, in the order of its editor cells."""
+    state_zip = " · ".join(part for part in (policy.insured_state_code, policy.insured_zip) if part)
+    return tuple(
+        PolicyFieldView(label, value or "")
+        for label, value in (
+            ("Insured name", policy.insured_name),
+            ("Business name", policy.business_name),
+            ("Carrier", policy.carrier_name),
+            ("Underwriter", policy.underwriter_name),
+            ("NAIC number", policy.naic_number),
+            ("Premium", policy.premium),
+            ("Effective date", policy.effective_date and _slash_date(policy.effective_date)),
+            ("Expiration date", policy.expiration_date and _slash_date(policy.expiration_date)),
+            ("Financial responsibility", policy.financial_responsibility_name),
+            ("Address", policy.insured_address),
+            ("City", policy.insured_city),
+            ("State · ZIP", state_zip),
+        )
+    )
+
+
+def _policy_coverage_rows(policy: PolicyDetail) -> tuple[PolicyCoverageRowView, ...]:
+    vehicles = {
+        (vehicle.vin or "").upper(): " ".join(
+            str(part) for part in (vehicle.year, vehicle.make, vehicle.model) if part
+        )
+        for vehicle in policy.vehicles
+        if vehicle.vin
+    }
+    ordered = sorted(
+        policy.coverages,
+        key=lambda coverage: coverage_display_order(
+            {"coverage_code": coverage.code or "", "vehicle_vin": coverage.vehicle_vin or ""}
+        ),
+    )
+    rows = []
+    for coverage in ordered:
+        vin = (coverage.vehicle_vin or "").upper()
+        scope = ""
+        if vin:
+            scope = f"{vehicles.get(vin) or 'Vehicle'} · VIN …{vin[-6:]}"
+        rows.append(
+            PolicyCoverageRowView(
+                name=_coverage_display_name(coverage),
+                scope=scope,
+                limit=_coverage_limit_label(coverage),
+                deductible=(
+                    format_currency(coverage.deductible) if coverage.deductible is not None else "—"
+                ),
+            )
+        )
+    return tuple(rows)
 
 
 def _tel_href(value: str) -> str:
@@ -1288,7 +1616,8 @@ def present_policy_editor(
         values=values or canonical,
         errors=errors or {},
         message=message,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/details",
+        originals=canonical,
     )
 
 
@@ -1419,12 +1748,12 @@ def present_vehicle_editor(
         policy_id=policy.id,
         version=policy.version,
         rows=tuple(
-            VehicleEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            _vehicle_editor_row(index, row, (errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/vehicles",
     )
 
 
@@ -1454,7 +1783,7 @@ def present_driver_editor(
         ),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/drivers",
     )
 
 
@@ -1467,16 +1796,18 @@ def present_coverage_editor(
     collection_error: str | None = None,
 ) -> CoverageEditorView:
     if rows is None:
+        # Amounts read like the table ("$1,000,000"); the parser reads that back
+        # exactly. A stored 0 stays "$0" rather than turning blank on save.
         rows = [
             {
                 "coverage_code": coverage.code or "",
                 "vehicle_vin": coverage.vehicle_vin or "",
-                "per_person": str(coverage.per_person or ""),
-                "per_accident": str(coverage.per_accident or ""),
-                "per_occurrence": str(coverage.per_occurrence or ""),
-                "combined_single_limit": str(coverage.combined_single_limit or ""),
-                "aggregate": str(coverage.aggregate or ""),
-                "deductible": str(coverage.deductible) if coverage.deductible is not None else "",
+                "per_person": _money_input(coverage.per_person),
+                "per_accident": _money_input(coverage.per_accident),
+                "per_occurrence": _money_input(coverage.per_occurrence),
+                "combined_single_limit": _money_input(coverage.combined_single_limit),
+                "aggregate": _money_input(coverage.aggregate),
+                "deductible": _money_input(coverage.deductible),
                 "limit_descriptor": coverage.descriptor or "",
             }
             for coverage in policy.coverages
@@ -1485,7 +1816,7 @@ def present_coverage_editor(
         policy_id=policy.id,
         version=policy.version,
         rows=tuple(
-            CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            _coverage_editor_row(index, row, (errors or {}).get(index, {}))
             for index, row in sorted(
                 enumerate(rows), key=lambda item: coverage_display_order(item[1])
             )
@@ -1494,7 +1825,109 @@ def present_coverage_editor(
         vehicle_options=eligible_vehicle_options(policy.vehicles),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/coverages",
+        limit_shapes={code: coverage_limit_shape(code) for code in COVERAGE_REGISTRY},
+    )
+
+
+_LIMIT_FIELDS = (
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "limit_descriptor",
+)
+_COVERAGE_FIELD_LABELS = {
+    "vehicle_vin": "Vehicle",
+    "per_person": "Per person",
+    "per_accident": "Per accident",
+    "per_occurrence": "Per occurrence",
+    "combined_single_limit": "CSL",
+    "aggregate": "Aggregate",
+    "limit_descriptor": "Descriptor",
+    "deductible": "Deductible",
+    "coverage_code": "Coverage",
+}
+_VEHICLE_MORE_FIELDS = (("gvw", "GVW pounds"), ("chassis", "Chassis"), ("body", "Body"))
+
+
+def _money_input(value: int | None) -> str:
+    return format_currency(value) if value is not None else ""
+
+
+def coverage_limit_shape(code: str) -> tuple[str, ...]:
+    """The limit field(s) a coverage type's Limit cell edits, from the ontology."""
+    meta = COVERAGE_REGISTRY.get(code)
+    if meta is None:
+        return ("combined_single_limit",)
+    structure = meta["limit_structure"]
+    allowed = tuple(meta.get("allowed_limits") or ())
+    if structure == "deductible_only":
+        return ("limit_descriptor",)
+    if structure == "split":
+        return tuple(f for f in ("per_person", "per_accident") if f in allowed) or ("per_person",)
+    if structure == "csl":
+        return ("combined_single_limit",)
+    if structure == "aggregate":
+        return ("aggregate",)
+    return ("per_occurrence",)
+
+
+def _coverage_row_limit_fields(values: dict[str, str]) -> tuple[str, ...]:
+    """The field(s) behind the row's Limit, matching what the read view shows."""
+    filled = {field for field in _LIMIT_FIELDS if (values.get(field) or "").strip()}
+    if {"per_person", "per_accident"} <= filled:
+        return ("per_person", "per_accident")
+    for field in ("combined_single_limit", "per_occurrence", "per_accident", "per_person"):
+        if field in filled:
+            return (field,)
+    if "aggregate" in filled:
+        return ("aggregate",)
+    if "limit_descriptor" in filled:
+        return ("limit_descriptor",)
+    return coverage_limit_shape(values.get("coverage_code") or "")
+
+
+def _more_hint(labels: list[str]) -> str:
+    return ", ".join(labels[:2]) + (f" +{len(labels) - 2}" if len(labels) > 2 else "")
+
+
+def _coverage_editor_row(
+    index: int, values: dict[str, str], errors: dict[str, str]
+) -> CoverageEditorRowView:
+    limit_fields = _coverage_row_limit_fields(values)
+    more_fields = ("vehicle_vin", *(f for f in _LIMIT_FIELDS if f not in limit_fields))
+    vin = (values.get("vehicle_vin") or "").strip()
+    set_labels = [
+        _COVERAGE_FIELD_LABELS[field]
+        for field in more_fields
+        if field != "vehicle_vin" and (values.get(field) or "").strip()
+    ]
+    return CoverageEditorRowView(
+        index=index,
+        values=values,
+        errors=errors,
+        limit_fields=limit_fields,
+        more_fields=more_fields,
+        more_hint=_more_hint(set_labels),
+        more_open=any(field in errors for field in more_fields),
+        vehicle_hint=f"VIN …{vin[-6:].upper()}" if vin else "",
+    )
+
+
+def _vehicle_editor_row(
+    index: int, values: dict[str, str], errors: dict[str, str]
+) -> VehicleEditorRowView:
+    set_labels = [
+        label for field, label in _VEHICLE_MORE_FIELDS if (values.get(field) or "").strip()
+    ]
+    return VehicleEditorRowView(
+        index=index,
+        values=values,
+        errors=errors,
+        more_hint=_more_hint(set_labels),
+        more_open=any(field in errors for field, _label in _VEHICLE_MORE_FIELDS),
     )
 
 
@@ -1525,7 +1958,7 @@ def present_interest_editor(
         type_options=interest_type_options(),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/interests",
     )
 
 
@@ -1727,7 +2160,7 @@ def present_report_builder(
     jobs_enabled: bool,
     idempotency_key: str,
     days: int = 30,
-    window_options: tuple[int, ...] = (30, 60, 90),
+    window_options: tuple[int, ...] = (30, 60, 90, 120),
     interest_name: str = "",
     interest_type: str = "",
     search_term: str = "",

@@ -80,7 +80,12 @@ def customer_search(call: ToolCall, args: CustomerSearchInput) -> ToolResult:
 
 
 def customer_get(call: ToolCall, args: CustomerGetInput) -> ToolResult:
-    detail = PolicyQueryService(call.session).get_customer_detail_dto(args.customer_id)
+    tenant_id = call.context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        raise ResourceNotFoundError("Customer not found.")
+    detail = PolicyQueryService(call.session).get_customer_detail_dto(
+        args.customer_id, tenant_id=int(tenant_id)
+    )
     if detail is None:
         raise ResourceNotFoundError("Customer not found.")
     start = (args.page - 1) * args.limit

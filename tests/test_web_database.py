@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,6 +25,7 @@ from core.database import (
     Coverage,
     Customer,
     CustomerEntity,
+    DocumentIssuance,
     Driver,
     Job,
     Party,
@@ -152,6 +154,124 @@ def _seed_customer_directory(engine, *, orphan_count: int = 26):
             orphans.append(customer)
         uow.commit()
         return int(active.id), tuple(int(customer.id) for customer in orphans)
+
+
+def test_policy_ledger_sorts_by_recorded_premium_with_unrecorded_last(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-premium-sort.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=5)
+    amounts = {
+        "TNI-0001": ("$1,000.00", "1000", "USD"),
+        "TNI-0002": ("$250.50", "250.50", None),
+        # Older record: text only, no stored amount.
+        "TNI-0003": ("$99,999.00", None, None),
+        # A stored amount the parser could not read, and another currency.
+        "TNI-0004": ("1.000.00", "1.000.00", "USD"),
+        "TNI-0005": ("€5,000", "5000", "EUR"),
+    }
+    with UnitOfWork(engine) as uow:
+        for policy in uow.session.query(Policy).filter(Policy.policy_number.in_(amounts)):
+            policy.premium, policy.premium_amount, policy.premium_currency = amounts[
+                policy.policy_number
+            ]
+        uow.commit()
+
+    def order(response):
+        text = response.text
+        return [
+            number
+            for _, number in sorted((text.index(f">{number}<"), number) for number in amounts)
+        ]
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        ascending = client.get("/database/policies", params={"sort": "premium_asc", "group": "0"})
+        descending = client.get("/database/policies", params={"sort": "premium_desc", "group": "0"})
+
+    assert ascending.status_code == descending.status_code == 200
+    unrecorded = {"TNI-0003", "TNI-0004", "TNI-0005"}
+    assert order(ascending)[:2] == ["TNI-0002", "TNI-0001"]
+    assert set(order(ascending)[2:]) == unrecorded
+    assert order(descending)[:2] == ["TNI-0001", "TNI-0002"]
+    assert set(order(descending)[2:]) == unrecorded
+    assert 'title="Policies without a recorded amount are listed last."' in ascending.text
+    assert "Sort by Premium, currently ascending" in ascending.text
+
+
+def test_customer_detail_summarizes_portfolio_and_recent_certificates(monkeypatch, tmp_path):
+    from core.application.document_issuances import record_certificate_issuance
+
+    db_path = tmp_path / "web-customer-portfolio.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=4)
+    active_id, _orphans = _seed_customer_directory(engine, orphan_count=0)
+    now = datetime.utcnow()
+    with UnitOfWork(engine) as uow:
+        customer = uow.session.get(Customer, active_id)
+        policies = {
+            policy.policy_number: policy
+            for policy in uow.session.query(Policy).filter(
+                Policy.policy_number.in_(["TNI-0002", "TNI-0003", "TNI-0004"])
+            )
+        }
+        for policy in policies.values():
+            policy.customer = customer
+            policy.status = policy.policy_status = "active"
+            policy.expiration_date = business_time.today() + timedelta(days=90)
+        # Stored amount, older text-only premium, and a premium that cannot be summed.
+        policies["TNI-0002"].premium, policies["TNI-0002"].premium_amount = "$1,000.00", "1000"
+        policies["TNI-0003"].premium, policies["TNI-0003"].premium_amount = "$2,500.50", None
+        policies["TNI-0004"].premium, policies["TNI-0004"].premium_amount = "TBD", None
+        policies["TNI-0004"].expiration_date = business_time.today() + timedelta(days=12)
+        for holder, days in (("Recent Holder", 3), ("Year Holder", 200), ("Old Holder", 500)):
+            record_certificate_issuance(
+                uow.session,
+                policy=policies["TNI-0002"],
+                holder_name=holder,
+                holder_address=None,
+                interest_type="Certificate Holder",
+                additional_interest_id=None,
+                delivery_channel="gmail_draft",
+                actor_email="staff@example.com",
+                issued_at=now - timedelta(days=days),
+            )
+        # Issuances reference policies by id only; another tenant's row on the
+        # same policy id must never show or count here.
+        uow.session.add(
+            DocumentIssuance(
+                tenant_id=2,
+                issued_at=now - timedelta(days=1),
+                policy_id=policies["TNI-0002"].id,
+                holder_name="Other Tenant Holder",
+                holder_name_key="other tenant holder",
+                document_kind="certificate_of_insurance",
+                delivery_channel="single_pdf",
+            )
+        )
+        policy_ids = {number: int(policy.id) for number, policy in policies.items()}
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.get(f"/database/customers/{active_id}")
+
+    text = response.text
+    assert response.status_code == 200
+    hero = text.split('id="customer-hero"')[1].split("</section>")[0]
+    assert "$3,500.50" in hero
+    assert "1 not included" in hero
+    assert "in 12 d" in hero
+    assert '<dt>COIs · last 12 months</dt><dd class="is-num">2</dd>' in hero
+    certificates = text.split('id="customer-certificates"')[1].split("</section>")[0]
+    assert "Recent Holder" in certificates and "Old Holder" in certificates
+    assert "Other Tenant Holder" not in text
+    assert '<span class="policy-section-count">3</span>' in certificates
+    assert "Gmail draft · staff@example.com" in certificates
+    assert certificates.index("Recent Holder") < certificates.index("Old Holder")
+    for number, policy_id in policy_ids.items():
+        assert f'href="/coi/create?policy_id={policy_id}"' in text, number
 
 
 def test_needs_customer_assignment_excludes_expired_and_canceled(monkeypatch, tmp_path):
@@ -1070,7 +1190,7 @@ def test_policy_ledger_sort_segments_and_grouping_are_url_backed(monkeypatch, tm
         inactive = client.get("/database/policies?status=inactive")
         expiring = client.get("/database/policies?status=expiring")
         flat = client.get("/database/policies?group=0&sort=carrier_asc&page=2")
-        invalid_sort = client.get("/database/policies?sort=premium_asc")
+        invalid_sort = client.get("/database/policies?sort=customer_email_asc")
 
     assert default.status_code == 200
     assert "data-ledger-toggle" in default.text
@@ -1288,9 +1408,7 @@ def test_customer_ledger_segments_sort_and_preview(monkeypatch, tmp_path):
     assert invalid_sort.status_code == 400
 
 
-def test_customer_detail_is_detached_preserves_list_state_and_shows_identity_forms(
-    monkeypatch, tmp_path
-):
+def test_customer_detail_preserves_list_state_and_shows_identity_forms(monkeypatch, tmp_path):
     db_path = tmp_path / "web-customer-detail.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -1315,7 +1433,14 @@ def test_customer_detail_is_detached_preserves_list_state_and_shows_identity_for
     assert 'name="version"' in detail.text
     assert "Read-only customer migration slice" not in detail.text
     assert orphan.status_code == 200
-    assert "Orphan profile · No linked policies" in orphan.text
+    assert "No linked policies" in orphan.text
+    assert '<span class="status-badge status-expired">No policies</span>' in orphan.text
+    # Record pages sit under the Database tabs; the customer owns the h1.
+    assert 'href="/database/customers"  aria-current="page">Customers' in detail.text
+    assert '<p class="database-hero-title">Database</p>' in detail.text
+    assert '<h1 id="customer-hero-title" class="customer-hero-name">Active Customer LLC</h1>' in (
+        detail.text
+    )
     assert "No account linked" in orphan.text
     assert "No party linked" in orphan.text
     assert "No policies are associated" in orphan.text
@@ -1514,6 +1639,10 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
             "/database/reports?report=expiring&days=60",
             headers={"HX-Request": "true", "HX-Target": "report-results"},
         )
+        window_120 = client.get(
+            "/database/reports?report=expiring&days=120",
+            headers={"HX-Request": "true", "HX-Target": "report-results"},
+        )
         invalid = client.get("/database/reports?days=45")
         invalid_fragment = client.get(
             "/database/reports?days=45",
@@ -1551,10 +1680,14 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
     assert "TNI-0003" not in estimate.text
     assert "<html" not in estimate.text
     assert invalid.status_code == 422
-    assert "30, 60, or 90 days" in invalid.text
+    assert 'value="120"' in page.text
+    # The 120-day window reaches the policy expiring in 120 days.
+    assert window_120.status_code == 200
+    assert "<b>3</b> <span>rows" in window_120.text
+    assert "30, 60, 90, or 120 days" in invalid.text
     assert invalid_fragment.status_code == 422
     assert invalid_fragment.text.lstrip().startswith('<section id="report-results"')
-    assert "30, 60, or 90 days" in invalid_fragment.text
+    assert "30, 60, 90, or 120 days" in invalid_fragment.text
     assert missing_csrf.status_code == 403
     assert "<html" in invalid.text
     assert csv_download.status_code == 200
@@ -1922,7 +2055,7 @@ def test_database_report_generation_failure_does_not_record_success_audit(monkey
         assert uow.session.query(AuditEvent).filter_by(action="database.exported").count() == 0
 
 
-def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_path):
+def test_policy_detail_reads_by_default_inside_the_database_area(monkeypatch, tmp_path):
     db_path = tmp_path / "web-policy-detail.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     engine = init_db(str(db_path))
@@ -1936,22 +2069,105 @@ def test_policy_detail_is_detached_and_exposes_controlled_edit(monkeypatch, tmp_
         missing = client.get("/database/policies/999999")
 
     assert detail.status_code == 200
-    assert "TNI-0002" in detail.text
-    assert "Auto Liability" in detail.text
-    assert 'name="coverages.0.combined_single_limit"' in detail.text
-    assert 'value="1000000"' in detail.text
-    assert 'value="Volvo"' in detail.text
-    assert 'value="VNL"' in detail.text
-    assert "Taylor Morgan" in detail.text
-    assert "Controlled-write migration slice" in detail.text
-    assert f'hx-post="/database/policies/{policy_id}"' in detail.text
-    assert 'id="policy-details"' in detail.text
-    assert 'id="policy-coverages"' in detail.text
-    assert 'class="review-collection-row"' in detail.text
-    assert f'hx-post="/database/policies/{policy_id}/coverages"' in detail.text
-    assert f'hx-post="/database/policies/{policy_id}/vehicles"' in detail.text
+    text = detail.text
+    # The Database header and tabs stay above the record; the record owns the h1.
+    assert 'id="database-tabs"' in text
+    assert 'href="/database/policies"  aria-current="page">Policies' in text
+    assert '<p class="database-hero-title">Database</p>' in text
+    assert '<h1 id="policy-hero-title">TNI-0002</h1>' in text
+    assert text.count("<h1") == 1
+    # Read views show stored values; no section is an open form.
+    assert "Auto Liability" in text
+    assert "$1,000,000" in text
+    assert "Volvo VNL" in text
+    assert "Taylor Morgan" in text
+    assert "<form hx-boost" not in text.split('id="policy-details"')[1].split("</section>")[0]
+    assert 'name="coverages.0.combined_single_limit"' not in text
+    assert 'name="vehicles.0.vin"' not in text
+    for section in ("details", "coverages", "vehicles", "drivers", "interests"):
+        assert f'hx-get="/database/policies/{policy_id}/{section}/edit"' in text
+    assert "Controlled-write migration slice" not in text
     assert missing.status_code == 404
     assert missing.json()["error_code"] == "policy.not_found"
+
+
+def test_policy_section_routes_open_editors_and_read_views(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-policy-sections.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="TNI-0002").one().id)
+
+    htmx = {"HX-Request": "true", "HX-Target": "policy-vehicles"}
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        editor = client.get(f"/database/policies/{policy_id}/vehicles/edit", headers=htmx)
+        read = client.get(f"/database/policies/{policy_id}/vehicles", headers=htmx)
+        page_editor = client.get(f"/database/policies/{policy_id}/vehicles/edit")
+        page_read = client.get(f"/database/policies/{policy_id}/vehicles", follow_redirects=False)
+        missing = client.get("/database/policies/999999/drivers/edit", headers=htmx)
+
+    assert editor.status_code == 200
+    assert editor.text.lstrip().startswith('<section id="policy-vehicles"')
+    assert "data-editing" in editor.text
+    assert f'hx-post="/database/policies/{policy_id}/vehicles"' in editor.text
+    assert '<input type="hidden" name="version" value="1">' in editor.text
+    assert f'name="_csrf" value="{session.csrf_token}"' in editor.text
+    assert 'name="vehicles.0.vin"' in editor.text
+    assert "data-dirty-leave" in editor.text
+    assert "data-section-draft" not in editor.text
+    assert f'hx-get="/database/policies/{policy_id}/vehicles"' in editor.text
+    assert read.status_code == 200
+    assert read.text.lstrip().startswith("{%") is False
+    assert 'id="policy-vehicles"' in read.text and "data-editing" not in read.text
+    # Without HTMX the editor opens inside the full page, and a read link returns to it.
+    assert page_editor.status_code == 200
+    assert 'id="database-tabs"' in page_editor.text
+    assert 'name="vehicles.0.vin"' in page_editor.text
+    assert 'id="policy-cancellation"' in page_editor.text
+    assert page_read.status_code == 303
+    assert page_read.headers["location"] == f"/database/policies/{policy_id}#policy-vehicles"
+    assert missing.status_code == 404
+
+
+def _policy_detail_dto():
+    from datetime import date
+
+    from core.application.dto.policies import PolicyDetail
+
+    return PolicyDetail(
+        id=7,
+        version=1,
+        policy_number="TNI-0007",
+        insured_name="Read Only LLC",
+        business_name=None,
+        carrier_name="Example Mutual",
+        underwriter_name=None,
+        naic_number=None,
+        policy_type="commercial_auto",
+        status="active",
+        effective_date=date(2026, 1, 1),
+        expiration_date=date(2027, 1, 1),
+        premium=None,
+        address="",
+        coverages=(),
+        vehicles=(),
+        drivers=(),
+    )
+
+
+def test_policy_detail_hides_edit_links_without_write_access():
+    from web.presenters.database import present_policy_detail
+    from web.routes.database import templates
+
+    policy = _policy_detail_dto()
+    template = templates.get_template("fragments/policy_details_read.html")
+    readable = template.render(detail=present_policy_detail(policy, can_edit=False))
+    editable = template.render(detail=present_policy_detail(policy, can_edit=True))
+
+    assert "data-section-edit" not in readable
+    assert "data-section-edit" in editable
 
 
 def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_path):
@@ -1972,12 +2188,12 @@ def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_p
         )
 
     assert allowed.status_code == 200
-    assert f'href="{review_back}"' in allowed.text
-    assert "← Back to review" in allowed.text
+    assert f'<a class="back-link" href="{review_back}">' in allowed.text
+    assert '<span aria-hidden="true">‹ </span>Review</a>' in allowed.text
     assert rejected.status_code == 200
-    assert 'href="/database/policies"' in rejected.text
-    assert "← Back to policies" in rejected.text
-    assert "← Back to review" not in rejected.text
+    assert '<a class="back-link" href="/database/policies">' in rejected.text
+    assert '<span aria-hidden="true">‹ </span>Policies</a>' in rejected.text
+    assert "evil.example" not in rejected.text
 
 
 def test_pinned_htmx_asset_is_served_locally(monkeypatch, tmp_path):
@@ -2006,16 +2222,20 @@ def test_policy_detail_editor_contains_canonical_values_version_and_csrf(monkeyp
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         response = client.get(
-            f"/database/policies/{policy_id}",
-            headers={"HX-Request": "true"},
+            f"/database/policies/{policy_id}/details/edit",
+            headers={"HX-Request": "true", "HX-Target": "policy-details"},
         )
 
     assert response.status_code == 200
     assert '<section id="policy-details"' in response.text
     assert '<input type="hidden" name="version" value="1">' in response.text
     assert f'name="_csrf" value="{session.csrf_token}"' in response.text
-    assert 'name="insured_name" value="Fleet 2 LLC"' in response.text
-    assert 'class="review-field-input"' in response.text
+    assert (
+        'name="insured_name"\n            value="Fleet 2 LLC" data-original="Fleet 2 LLC"'
+        in response.text
+    )
+    assert 'class="policy-field-input"' in response.text
+    assert 'aria-label="Save details"' in response.text
 
 
 @pytest.mark.parametrize("premium, amount", [("$2,500.00", "2500"), ("0", "0"), ("", None)])
@@ -2183,7 +2403,7 @@ def test_vehicle_collection_editor_replaces_vehicles_without_clearing_other_coll
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}",
+            f"/database/policies/{policy_id}/vehicles/edit",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2302,7 +2522,7 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}",
+            f"/database/policies/{policy_id}/drivers/edit",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2315,7 +2535,7 @@ def test_driver_collection_editor_updates_drivers_without_clearing_other_collect
     assert 'name="drivers.0.full_name"' in editor.text
     assert response.status_code == 200
     assert "Taylor Morgan Updated" in response.text
-    assert "checked" in response.text
+    assert '<span class="status-badge status-canceled">Excluded</span>' in response.text
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.version == 2
@@ -2403,6 +2623,129 @@ def test_driver_editor_preserves_validation_and_stale_drafts(monkeypatch, tmp_pa
         )
 
 
+def _rendered_form_fields(html: str) -> list[tuple[str, str]]:
+    """The fields a browser would submit from the first form, as rendered."""
+    from html.parser import HTMLParser
+
+    class Collector(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.fields: list[tuple[str, str]] = []
+            self.select: str | None = None
+            self.options: list[tuple[str, bool]] = []
+            self.in_template = 0
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "template":
+                self.in_template += 1
+            if self.in_template or not attributes.get("name"):
+                if tag == "option" and self.select is not None and not self.in_template:
+                    self.options.append((attributes.get("value", ""), "selected" in attributes))
+                return
+            if tag == "input":
+                if attributes.get("type") == "checkbox" and "checked" not in attributes:
+                    return
+                self.fields.append((attributes["name"], attributes.get("value", "")))
+            elif tag == "select":
+                self.select, self.options = attributes["name"], []
+
+        def handle_endtag(self, tag):
+            if tag == "template":
+                self.in_template -= 1
+            if tag == "select" and self.select is not None:
+                chosen = next((value for value, on in self.options if on), None)
+                self.fields.append(
+                    (self.select, chosen if chosen is not None else self.options[0][0])
+                )
+                self.select = None
+
+    collector = Collector()
+    collector.feed(html)
+    return collector.fields
+
+
+@pytest.mark.parametrize("section", ["coverages", "vehicles", "drivers", "interests"])
+def test_untouched_table_editor_save_is_a_no_op(monkeypatch, tmp_path, section):
+    db_path = tmp_path / f"web-{section}-noop.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.coverages[0].coverage_code = "AUTO_LIAB_CSL"
+        policy.coverages[0].family = "auto_liability"
+        policy.coverages[0].type = "Auto Liability - Combined Single Limit - Automobile Liability"
+        policy.coverages[0].deductible = 0
+        uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
+        uow.commit()
+
+    headers = {"HX-Request": "true", "X-CSRF-Token": session.csrf_token}
+
+    def save_as_rendered(client):
+        editor = client.get(f"/database/policies/{policy_id}/{section}/edit", headers=headers)
+        assert editor.status_code == 200
+        fields = _rendered_form_fields(editor.text)
+        saved = client.post(
+            f"/database/policies/{policy_id}/{section}",
+            content=urlencode(fields),
+            headers={**headers, "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert saved.status_code == 200, saved.text
+        return editor, fields, saved
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # The first save may normalize legacy seed values (e.g. "Volvo" to "VOLVO").
+        save_as_rendered(client)
+        with UnitOfWork(engine) as uow:
+            version = uow.session.get(Policy, policy_id).version
+        editor, fields, saved = save_as_rendered(client)
+
+    if section == "coverages":
+        # Amounts read like the table, and a stored $0 is kept rather than blanked.
+        assert ("coverages.0.combined_single_limit", "$1,000,000") in fields
+        assert ("coverages.0.deductible", "$0") in fields
+        assert "data-limit-shapes='" in editor.text
+    assert "No changes detected." in saved.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.version == version
+        assert policy.coverages[0].deductible == 0
+
+
+def test_coverage_editor_limit_cell_follows_the_stored_limit_or_the_type():
+    from web.presenters.database import _coverage_editor_row, coverage_limit_shape
+
+    assert coverage_limit_shape("AUTO_LIAB_BI") == ("per_person", "per_accident")
+    assert coverage_limit_shape("AUTO_LIAB_CSL") == ("combined_single_limit",)
+    assert coverage_limit_shape("COMP") == ("limit_descriptor",)
+    assert coverage_limit_shape("GL_AGGREGATE") == ("aggregate",)
+    assert coverage_limit_shape("unknown") == ("combined_single_limit",)
+
+    split = _coverage_editor_row(
+        0,
+        {"coverage_code": "AUTO_LIAB_BI", "per_person": "$100,000", "per_accident": "$300,000"},
+        {},
+    )
+    assert split.limit_fields == ("per_person", "per_accident")
+    assert "per_person" not in split.more_fields and "vehicle_vin" in split.more_fields
+    # A value stored somewhere the type does not expect still shows in the cell.
+    stored = _coverage_editor_row(0, {"coverage_code": "HIRED_AUTO", "per_occurrence": "$1"}, {})
+    assert stored.limit_fields == ("per_occurrence",)
+    extra = _coverage_editor_row(
+        0,
+        {"coverage_code": "NTL", "per_occurrence": "$1", "aggregate": "$2", "vehicle_vin": "1ABC"},
+        {"aggregate": "Enter one non-negative monetary amount."},
+    )
+    assert extra.more_hint == "Aggregate"
+    assert extra.vehicle_hint == "VIN …1ABC"
+    # An error on a field behind More opens it.
+    assert extra.more_open is True
+
+
 def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
     monkeypatch, tmp_path
 ):
@@ -2436,7 +2779,7 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         editor = client.get(
-            f"/database/policies/{policy_id}",
+            f"/database/policies/{policy_id}/coverages/edit",
             headers={"HX-Request": "true"},
         )
         response = client.post(
@@ -2449,7 +2792,8 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
     assert 'name="coverages.0.coverage_code"' in editor.text
     assert vin in editor.text
     assert response.status_code == 200
-    assert "AUTO_LIAB_CSL" in response.text and "COMP" in response.text
+    assert "Auto Liability - Combined Single Limit" in response.text
+    assert "Comprehensive / OTC" in response.text
     with UnitOfWork(engine) as uow:
         policy = uow.session.get(Policy, policy_id)
         assert policy.version == 2
@@ -2572,7 +2916,9 @@ def test_interest_collection_editor_updates_interests_without_clearing_other_dat
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         detail = client.get(f"/database/policies/{policy_id}")
-        editor = client.get(f"/database/policies/{policy_id}", headers={"HX-Request": "true"})
+        editor = client.get(
+            f"/database/policies/{policy_id}/interests/edit", headers={"HX-Request": "true"}
+        )
         response = client.post(
             f"/database/policies/{policy_id}/interests",
             data=form,

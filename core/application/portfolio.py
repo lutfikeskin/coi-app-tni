@@ -187,8 +187,8 @@ class PortfolioService:
     def count_customer_segments(self, search_term: str = "") -> CustomerSegmentCounts:
         return self.query.count_customer_segments(search_term)
 
-    def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
-        return self.query.get_customer_detail_dto(customer_id)
+    def get_customer_detail_dto(self, customer_id: int, *, tenant_id: int) -> CustomerDetail | None:
+        return self.query.get_customer_detail_dto(customer_id, tenant_id=tenant_id)
 
     def get_policy_deletion_impact(self, policy_id: int):
         return self.query.get_policy_deletion_impact(policy_id)

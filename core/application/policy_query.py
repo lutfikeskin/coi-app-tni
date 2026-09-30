@@ -6,15 +6,17 @@ import calendar
 import json
 import re
 from collections.abc import Iterator, Mapping
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import Numeric, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from core import business_time
+from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
+    CustomerCertificateSummary,
     CustomerDetail,
     CustomerEntitySummary,
     CustomerPolicySummary,
@@ -76,6 +78,7 @@ from core.database import (
     Customer,
     CustomerEntity,
     Document,
+    DocumentIssuance,
     Driver,
     ExternalPremiumSnapshot,
     ExtractionRun,
@@ -737,7 +740,32 @@ class PolicyQueryService:
             return q.outerjoin(Policy.customer).order_by(
                 Customer.full_name.is_(None), ordered(Customer.full_name), tie_break
             )
+        if sort_field == "premium":
+            amount = self._sortable_premium_amount()
+            return q.order_by(amount.is_(None), ordered(amount), tie_break)
         return q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+
+    def _sortable_premium_amount(self):
+        """The stored USD premium amount as a number, or NULL.
+
+        Older policies have premium text but no stored amount, and a stored
+        amount the parser could not read may not be numeric. PostgreSQL rejects
+        casting such text, so only numeric-looking values are cast there;
+        SQLite's cast never fails. Other currencies are left out.
+        """
+        amount = Policy.premium_amount
+        if self.session.get_bind().dialect.name == "postgresql":
+            numeric = amount.op("~")(r"^[0-9]+(\.[0-9]+)?$")
+        else:
+            # The same shape without regex: digits with at most one inner dot.
+            numeric = and_(
+                amount.op("GLOB")("[0-9]*"),
+                ~amount.op("GLOB")("*[^0-9.]*"),
+                ~amount.op("GLOB")("*."),
+                func.length(amount) - func.length(func.replace(amount, ".", "")) <= 1,
+            )
+        usable = and_(func.coalesce(Policy.premium_currency, "USD") == "USD", numeric)
+        return case((usable, cast(amount, Numeric(14, 2))), else_=None)
 
     def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         search_term = str(query.query or "").strip()
@@ -1582,7 +1610,7 @@ class PolicyQueryService:
             total_items=total,
         )
 
-    def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
+    def get_customer_detail_dto(self, customer_id: int, *, tenant_id: int) -> CustomerDetail | None:
         customer = (
             self.session.query(Customer)
             .options(
@@ -1635,6 +1663,12 @@ class PolicyQueryService:
                 effective_date=policy.effective_date,
                 expiration_date=policy.expiration_date,
                 status=resolve_policy_status(policy),
+                insured_name=str(policy.insured_name) if policy.insured_name else None,
+                premium=str(policy.premium) if policy.premium else None,
+                premium_amount=str(policy.premium_amount) if policy.premium_amount else None,
+                premium_currency=(
+                    str(policy.premium_currency) if policy.premium_currency else None
+                ),
             )
             for policy in sorted(
                 customer.policies,
@@ -1649,6 +1683,9 @@ class PolicyQueryService:
         if customer.party is not None:
             party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
         contact = servicing_contact_summary(customer)
+        certificates, certificate_count, certificates_last_year = self._customer_certificates(
+            tuple(policy.id for policy in policies), tenant_id=tenant_id
+        )
         return CustomerDetail(
             id=int(customer.id),
             full_name=str(customer.full_name or "Unknown customer"),
@@ -1671,7 +1708,63 @@ class PolicyQueryService:
             aliases=aliases,
             policies=policies,
             is_orphan=not policies,
+            recent_certificates=certificates,
+            certificate_count=certificate_count,
+            certificates_last_year=certificates_last_year,
         )
+
+    def _customer_certificates(
+        self, policy_ids: tuple[int, ...], *, tenant_id: int, limit: int = 5
+    ) -> tuple[tuple[CustomerCertificateSummary, ...], int, int]:
+        """Certificates issued on the customer's current policies: latest, total, last year.
+
+        Scoped to the tenant too: issuances reference policies by id only, so a
+        row from another tenant must never count here. Matches the
+        (tenant_id, policy_id, issued_at) index.
+        """
+        if not policy_ids:
+            return (), 0, 0
+        scope = (
+            DocumentIssuance.tenant_id == tenant_id,
+            DocumentIssuance.policy_id.in_(policy_ids),
+            DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
+        )
+        # issued_at is stored as naive UTC.
+        year_ago = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=365)
+        total, last_year = self.session.execute(
+            select(
+                func.count(DocumentIssuance.id),
+                func.coalesce(
+                    func.sum(case((DocumentIssuance.issued_at >= year_ago, 1), else_=0)), 0
+                ),
+            ).where(*scope)
+        ).one()
+        rows = self.session.execute(
+            select(
+                DocumentIssuance.issued_at,
+                DocumentIssuance.holder_name,
+                DocumentIssuance.policy_id,
+                Policy.policy_number,
+                DocumentIssuance.delivery_channel,
+                DocumentIssuance.actor_email,
+            )
+            .outerjoin(Policy, Policy.id == DocumentIssuance.policy_id)
+            .where(*scope)
+            .order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
+            .limit(limit)
+        ).all()
+        recent = tuple(
+            CustomerCertificateSummary(
+                issued_at=row.issued_at,
+                holder_name=str(row.holder_name),
+                policy_id=int(row.policy_id) if row.policy_id is not None else None,
+                policy_number=str(row.policy_number) if row.policy_number else None,
+                delivery_channel=str(row.delivery_channel),
+                actor_email=str(row.actor_email) if row.actor_email else None,
+            )
+            for row in rows
+        )
+        return recent, int(total or 0), int(last_year or 0)
 
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         q = self.session.query(Customer)

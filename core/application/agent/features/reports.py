@@ -22,6 +22,7 @@ from core.application.agent.contracts import (
     ToolSpec,
 )
 from core.application.authorization import Capability
+from core.application.dto.reports import EXPIRING_REPORT_WINDOWS
 from core.application.policy_query import PolicyQueryService
 from core.platform.unit_of_work import register_post_commit_callback
 
@@ -42,7 +43,7 @@ class ReportPrepareInput(ToolInput):
     kind: ReportKind
     report_format: Literal["xlsx", "csv"] = "xlsx"
     days: int | None = Field(
-        default=None, ge=30, le=90, description="For expiring_policies: 30, 60 or 90."
+        default=None, ge=30, le=120, description="For expiring_policies: 30, 60, 90 or 120."
     )
     search_term: str | None = Field(
         default=None, min_length=1, max_length=200, description="For search_results."
@@ -52,8 +53,8 @@ class ReportPrepareInput(ToolInput):
     def _options(self):
         if self.kind == "expiring_policies" and self.days is None:
             self.days = 30
-        if self.days is not None and self.days not in (30, 60, 90):
-            raise ValueError("days must be 30, 60 or 90")
+        if self.days is not None and self.days not in EXPIRING_REPORT_WINDOWS:
+            raise ValueError("days must be 30, 60, 90 or 120")
         if self.kind == "search_results" and not (self.search_term or "").strip():
             raise ValueError("search_results needs a search_term")
         if self.kind != "expiring_policies":

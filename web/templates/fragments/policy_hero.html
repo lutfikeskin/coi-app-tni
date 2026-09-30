@@ -1,0 +1,29 @@
+{% import "macros/policy_sections.html" as sections %}
+{% set policy = detail.policy %}
+<section id="policy-hero" class="policy-hero-card" aria-labelledby="policy-hero-title"{% if hero_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <div class="policy-hero-top">
+    <span class="policy-hero-initial" aria-hidden="true">{{ detail.initial }}</span>
+    <div class="policy-hero-copy">
+      <div class="policy-hero-title-row">
+        <h1 id="policy-hero-title">{{ policy.policy_number }}</h1>
+        <span class="status-badge status-{{ policy.status }}">{{ detail.status_label }}</span>
+      </div>
+      <p class="policy-hero-insured">{{ policy.insured_name }}{% if policy.business_name %} <span>· {{ policy.business_name }}</span>{% endif %}</p>
+      {% if policy.address %}<p class="policy-hero-address">{{ policy.address }}</p>{% endif %}
+    </div>
+    <div class="policy-hero-actions">
+      <a class="policy-action" href="{{ detail.history_href }}">View history</a>
+      {% if detail.bitrix and detail.bitrix.deal_href %}
+      <a class="policy-action" href="{{ detail.bitrix.deal_href }}" target="_blank" rel="noopener">Go to Deal on Bitrix <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
+      {% endif %}
+      <a class="policy-action is-primary" href="/coi/create?policy_id={{ policy.id }}">Create COI</a>
+    </div>
+  </div>
+  <dl class="policy-hero-facts">
+    <div><dt>Type</dt><dd>{{ sections.value(detail.policy_type_label) }}</dd></div>
+    <div><dt>Carrier</dt><dd>{{ sections.value(policy.carrier_name) }}</dd></div>
+    <div class="is-wide"><dt>Term</dt><dd class="is-num">{{ detail.effective_label }} – {{ detail.expiration_label }}{% if detail.relative_label %} <span class="ledger-rel ledger-rel-{{ detail.relative_tone }}">{{ detail.relative_label }}</span>{% endif %}</dd></div>
+    <div><dt>Premium</dt><dd class="is-num">{{ sections.value(policy.premium) }}</dd></div>
+    <div><dt>NAIC</dt><dd>{{ sections.value(policy.naic_number, mono=true) }}</dd></div>
+  </dl>
+</section>

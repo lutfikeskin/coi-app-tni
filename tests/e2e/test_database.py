@@ -37,14 +37,24 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
     admin_page.goto(f"{base_url}/database/policies/{e2e_seed.policy_id}")
     expect(admin_page.get_by_role("heading", name=POLICY_NUMBER)).to_be_visible()
     expect(admin_page.get_by_text("Ada Lovelace").first).to_be_visible()
+    expect(admin_page.locator("#database-tabs a[aria-current='page']")).to_have_text("Policies")
     assert_no_csrf_json_error(admin_page)
-    vin = admin_page.locator('[name="vehicles.0.vin"]')
-    vin.fill("WD4PF1CD7KP100001")
+    # Sections read by default: no editor fields until Edit is chosen.
+    expect(admin_page.locator('[name="vehicles.0.vin"]')).to_have_count(0)
+    vehicles = admin_page.locator("#policy-vehicles")
+    coverages = admin_page.locator("#policy-coverages")
     for width in (1365, 1024, 540):
         admin_page.set_viewport_size({"width": width, "height": 900})
         close_nav = admin_page.get_by_role("button", name="Close", exact=True)
         if width == 540 and close_nav.is_visible():
             close_nav.click()
+        vehicles.get_by_role("link", name="Edit vehicles").click()
+        vin = vehicles.locator('[name="vehicles.0.vin"]')
+        expect(vehicles.locator('[name="vehicles.0.year"]')).to_be_focused()
+        vin.fill("WD4PF1CD7KP100001")
+        expect(vehicles.locator("[data-section-changes]")).to_have_text("1 change")
+        # One section at a time: the other Edit links are inert while this one is open.
+        expect(coverages.locator("[data-section-edit]")).to_have_attribute("aria-disabled", "")
         measurement = vin.evaluate("""element => {
             const style = getComputedStyle(element);
             const context = document.createElement('canvas').getContext('2d');
@@ -53,45 +63,50 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
                     available: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
         }""")
         assert measurement["text"] <= measurement["available"], (width, measurement)
-        assert (
-            admin_page.locator("#policy-details .detail-actions").evaluate(
-                "element => getComputedStyle(element).borderBottomWidth"
-            )
-            == "0px"
-        )
-        admin_page.evaluate("window.scrollTo(0, 0)")
-        admin_page.screenshot(path=str(tmp_path / f"policy-fields-{width}.png"), caret="initial")
-        section = admin_page.locator("#policy-coverages")
+        admin_page.screenshot(path=str(tmp_path / f"vehicle-editor-{width}.png"), caret="initial")
+        admin_page.once("dialog", lambda dialog: dialog.accept())
+        vehicles.get_by_role("link", name="Cancel", exact=True).click()
+        expect(vehicles.locator("[data-section-edit]")).to_be_focused()
+        expect(vin).to_have_count(0)
+
+        coverages.get_by_role("link", name="Edit coverages").click()
         # The seeded policy carries its own coverage rows; count relative to them.
-        existing = section.locator("[data-coverage-row]").count()
-        section.get_by_role("button", name="Add coverage", exact=True).click()
-        row = section.locator("[data-coverage-row]").last
+        expect(coverages.get_by_role("button", name="Add coverage", exact=True)).to_be_visible()
+        existing = coverages.locator("[data-coverage-row]").count()
+        coverages.get_by_role("button", name="Add coverage", exact=True).click()
+        row = coverages.locator("[data-coverage-row]").last
         row.get_by_role("combobox", name="New coverage type").select_option("COMP")
+        # The Limit cell takes the chosen type's shape: comprehensive is a descriptor.
+        expect(row.get_by_role("textbox", name="New coverage Descriptor")).to_be_visible()
         row.get_by_role("textbox", name="New coverage Deductible", exact=True).fill("0")
+        # Fields without a column open under the row from More.
+        expect(row.get_by_role("combobox", name="New coverage VIN")).to_be_hidden()
+        row.get_by_role("button", name="More").click()
         expect(row.get_by_role("combobox", name="New coverage VIN")).to_be_visible()
         expect(
             row.get_by_role("textbox", name="New coverage Deductible", exact=True)
         ).to_have_value("0")
-        for field in (
-            admin_page.locator('#policy-details [name="premium"]'),
-            row.get_by_role("textbox", name="New coverage Deductible", exact=True),
-            admin_page.locator('[name="vehicles.0.make"]'),
-        ):
-            field.scroll_into_view_if_needed()
-            field.blur()
-            before = field.bounding_box()
-            field.focus()
-            assert field.bounding_box() == before
+        field = row.get_by_role("textbox", name="New coverage Deductible", exact=True)
+        field.scroll_into_view_if_needed()
+        field.blur()
+        before = field.bounding_box()
+        field.focus()
+        assert field.bounding_box() == before
         assert admin_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-        section.scroll_into_view_if_needed()
+        coverages.scroll_into_view_if_needed()
         admin_page.screenshot(path=str(tmp_path / f"coverage-editor-{width}.png"), caret="initial")
         row.get_by_role("button", name="Remove coverage", exact=True).click()
-        expect(section.locator("[data-coverage-row]")).to_have_count(existing)
-        section.get_by_role("button", name="Add coverage", exact=True).click()
-        expect(section.locator("[data-coverage-row]")).to_have_count(existing + 1)
-        section.get_by_role("link", name="Cancel", exact=True).click()
-        expect(section.get_by_role("button", name="Save coverages")).to_be_visible()
-        expect(section.locator("[data-coverage-row]")).to_have_count(existing)
+        expect(coverages.locator("[data-coverage-row]")).to_have_count(existing)
+        coverages.get_by_role("button", name="Add coverage", exact=True).click()
+        expect(coverages.locator("[data-coverage-row]")).to_have_count(existing + 1)
+        # Declining the discard prompt keeps the editor and its rows.
+        admin_page.once("dialog", lambda dialog: dialog.dismiss())
+        coverages.get_by_role("link", name="Cancel", exact=True).click()
+        expect(coverages.locator("[data-coverage-row]")).to_have_count(existing + 1)
+        admin_page.once("dialog", lambda dialog: dialog.accept())
+        coverages.get_by_role("link", name="Cancel", exact=True).click()
+        expect(coverages.get_by_role("link", name="Edit coverages")).to_be_visible()
+        expect(coverages.locator("[data-coverage-row]")).to_have_count(0)
     # Use a revision-backed fixture for writes; the list fixture is legacy history.
     engine = create_engine(e2e_env["database_url"])
     with UnitOfWork(engine) as uow:
@@ -114,9 +129,12 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         policy_id = policy.id
         uow.commit()
     engine.dispose()
+    admin_page.set_viewport_size({"width": 1365, "height": 900})
     admin_page.goto(f"{base_url}/database/policies/{policy_id}")
     details = admin_page.locator("#policy-details")
+    details.get_by_role("link", name="Edit policy details").click()
     details.locator('[name="premium"]').fill("$1,234.00")
+    expect(details.locator("[data-section-changes]")).to_have_text("1 change")
     with admin_page.expect_response(
         lambda response: (
             response.request.method == "POST"
@@ -125,15 +143,19 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
     ) as saved:
         details.get_by_role("button", name="Save details").click()
     assert saved.value.status == 200, saved.value.text()
-    expect(details.locator('[name="premium"]')).to_have_value("$1,234.00")
-    # Saving another open section must not conflict with our preceding save.
+    expect(details.locator(".policy-section-saved")).to_be_visible()
+    expect(details).to_contain_text("$1,234.00")
+    # The hero repeats the premium; the save refreshes it out of band.
+    expect(admin_page.locator("#policy-hero")).to_contain_text("$1,234.00")
+    # The next editor opens at the version that save produced, so it saves cleanly.
     vehicles = admin_page.locator("#policy-vehicles")
+    vehicles.get_by_role("link", name="Edit vehicles").click()
     with admin_page.expect_response(
         lambda response: response.request.method == "POST" and response.url.endswith("/vehicles")
     ) as saved:
         vehicles.get_by_role("button", name="Save vehicles").click()
     assert saved.value.status == 200, saved.value.text()
-    expect(vehicles.locator('[name="vehicles.0.make"]')).to_have_value("VOLVO")
+    expect(vehicles).to_contain_text("VOLVO VNL")
     assert_no_console_errors(errors)
 
 

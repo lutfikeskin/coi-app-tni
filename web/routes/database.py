@@ -887,7 +887,10 @@ def render_policy_detail_page(
     notice: str | None = None,
     status_code: int = 200,
     cancellation_form: dict | None = None,
+    page_title: str | None = None,
+    extra: dict | None = None,
 ):
+    """Full policy page; ``extra`` opens one section's editor or the delete review."""
     with request.app.state.runtime.unit_of_work() as uow:
         portfolio = request.app.state.runtime.portfolio(uow.session)
         detail = portfolio.get_policy_detail_dto(policy_id)
@@ -903,16 +906,17 @@ def render_policy_detail_page(
     shell = build_shell_context(request, context)
     shell.update(
         {
-            "page_title": detail.policy_number,
-            "detail": present_policy_detail(
-                detail,
-                back_href=back_href,
-                notice=notice,
-                bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
-            ),
+            "page_title": page_title or detail.policy_number,
+            "detail": _present_detail(request, context, detail, back_href=back_href),
+            "page_notice": notice,
             "cancellation": cancellation,
             "csrf_token": request.state.web_session.csrf_token,
-            "delete_view": present_policy_delete_link(policy_id),
+            "delete_view": (
+                present_policy_delete_link(policy_id)
+                if context.has_capability(Capability.POLICY_DELETE)
+                else None
+            ),
+            **(extra or {}),
         }
     )
     return templates.TemplateResponse(
@@ -920,6 +924,37 @@ def render_policy_detail_page(
         name="pages/policy_detail.html",
         context=shell,
         status_code=status_code,
+        headers={"Vary": HTMX_VARY_HEADERS},
+    )
+
+
+def _present_detail(request: Request, context: RequestContext, detail, **kwargs):
+    return present_policy_detail(
+        detail,
+        bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
+        can_edit=context.has_capability(Capability.POLICY_WRITE),
+        **kwargs,
+    )
+
+
+# A save that changed nothing reads as neutral, not as a success.
+_SAVE_NOTICE_TONES = {"No changes detected.": "neutral"}
+
+
+def _render_policy_section_read(
+    request: Request, context: RequestContext, detail, section: str, **fragment
+):
+    """One policy section's read view, e.g. after a save or a cancelled edit."""
+    notices = [value for key, value in fragment.items() if key.endswith("_notice")]
+    return templates.TemplateResponse(
+        request=request,
+        name=f"fragments/policy_{section}_read.html",
+        context={
+            "detail": _present_detail(request, context, detail),
+            "notice_tone": _SAVE_NOTICE_TONES.get(notices[0] if notices else "", "success"),
+            **fragment,
+        },
+        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -1032,21 +1067,13 @@ def _render_vehicle_editor(
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": f"Edit vehicles · {detail.policy_number}",
-            "detail": present_policy_detail(detail),
-            "vehicle_editor": editor,
-            "vehicle_edit_mode": True,
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/policy_detail.html",
-        context=shell,
+    return render_policy_detail_page(
+        request,
+        context,
+        detail.id,
         status_code=status_code,
-        headers={"Vary": HTMX_VARY_HEADERS},
+        page_title=f"Edit vehicles · {detail.policy_number}",
+        extra={"vehicle_editor": editor, "vehicle_edit_mode": True},
     )
 
 
@@ -1117,10 +1144,8 @@ async def policy_vehicles_update(
         )
     if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/policy_vehicles_read.html",
-            context={"detail": present_policy_detail(refreshed), "vehicle_notice": message},
+        return _render_policy_section_read(
+            request, context, refreshed, "vehicles", vehicle_notice=message
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
@@ -1152,21 +1177,13 @@ def _render_driver_editor(
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": f"Edit drivers · {detail.policy_number}",
-            "detail": present_policy_detail(detail),
-            "driver_editor": editor,
-            "driver_edit_mode": True,
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/policy_detail.html",
-        context=shell,
+    return render_policy_detail_page(
+        request,
+        context,
+        detail.id,
         status_code=status_code,
-        headers={"Vary": HTMX_VARY_HEADERS},
+        page_title=f"Edit drivers · {detail.policy_number}",
+        extra={"driver_editor": editor, "driver_edit_mode": True},
     )
 
 
@@ -1233,10 +1250,8 @@ async def policy_drivers_update(
         )
     if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/policy_drivers_read.html",
-            context={"detail": present_policy_detail(refreshed), "driver_notice": message},
+        return _render_policy_section_read(
+            request, context, refreshed, "drivers", driver_notice=message
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
@@ -1264,21 +1279,13 @@ def _render_coverage_editor(
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": f"Edit coverages · {detail.policy_number}",
-            "detail": present_policy_detail(detail),
-            "coverage_editor": editor,
-            "coverage_edit_mode": True,
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/policy_detail.html",
-        context=shell,
+    return render_policy_detail_page(
+        request,
+        context,
+        detail.id,
         status_code=status_code,
-        headers={"Vary": HTMX_VARY_HEADERS},
+        page_title=f"Edit coverages · {detail.policy_number}",
+        extra={"coverage_editor": editor, "coverage_edit_mode": True},
     )
 
 
@@ -1353,10 +1360,8 @@ async def policy_coverages_update(
         )
     if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/policy_coverages_read.html",
-            context={"detail": present_policy_detail(refreshed), "coverage_notice": message},
+        return _render_policy_section_read(
+            request, context, refreshed, "coverages", coverage_notice=message
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
@@ -1384,21 +1389,13 @@ def _render_interest_editor(
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": f"Edit interests · {detail.policy_number}",
-            "detail": present_policy_detail(detail),
-            "interest_editor": editor,
-            "interest_edit_mode": True,
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/policy_detail.html",
-        context=shell,
+    return render_policy_detail_page(
+        request,
+        context,
+        detail.id,
         status_code=status_code,
-        headers={"Vary": HTMX_VARY_HEADERS},
+        page_title=f"Edit interests · {detail.policy_number}",
+        extra={"interest_editor": editor, "interest_edit_mode": True},
     )
 
 
@@ -1464,10 +1461,8 @@ async def policy_interests_update(
         )
     if wants_fragment_response(request):
         refreshed = _load_policy_detail(request, policy_id)
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/policy_interests_read.html",
-            context={"detail": present_policy_detail(refreshed), "interest_notice": message},
+        return _render_policy_section_read(
+            request, context, refreshed, "interests", interest_notice=message
         )
     return RedirectResponse(f"/database/policies/{policy_id}?saved=1", status_code=303)
 
@@ -1490,22 +1485,13 @@ def _render_policy_delete_confirmation(
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    detail = _load_policy_detail(request, impact.policy_id)
-    shell.update(
-        {
-            "page_title": f"Delete {impact.policy_number}",
-            "detail": present_policy_detail(detail),
-            "delete_view": view,
-            "delete_confirm_mode": True,
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/policy_detail.html",
-        context=shell,
+    return render_policy_detail_page(
+        request,
+        context,
+        impact.policy_id,
         status_code=status_code,
-        headers={"Vary": HTMX_VARY_HEADERS},
+        page_title=f"Delete {impact.policy_number}",
+        extra={"delete_view": view, "delete_confirm_mode": True},
     )
 
 
@@ -1698,21 +1684,13 @@ def _render_policy_editor(
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": f"Edit {detail.policy_number}",
-            "detail": present_policy_detail(detail),
-            "editor": editor,
-            "edit_mode": True,
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/policy_detail.html",
-        context=shell,
+    return render_policy_detail_page(
+        request,
+        context,
+        detail.id,
         status_code=status_code,
-        headers={"Vary": HTMX_VARY_HEADERS},
+        page_title=f"Edit {detail.policy_number}",
+        extra={"editor": editor, "edit_mode": True},
     )
 
 
@@ -1808,14 +1786,75 @@ def policy_update(
             request=request,
             name="fragments/policy_details_read.html",
             context={
-                "detail": present_policy_detail(
+                "detail": _present_detail(
+                    request,
+                    context,
                     refreshed,
                     notice=message,
                     notice_tone="neutral" if message == "No changes detected." else "success",
-                )
+                ),
+                # The hero repeats saved fields (insured, term, premium, carrier).
+                "hero_oob": True,
             },
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
     return RedirectResponse(
         f"/database/policies/{policy_id}?saved=1",
         status_code=303,
     )
+
+
+_POLICY_SECTION_EDITORS = {
+    "details": _render_policy_editor,
+    "coverages": _render_coverage_editor,
+    "vehicles": _render_vehicle_editor,
+    "drivers": _render_driver_editor,
+    "interests": _render_interest_editor,
+}
+
+
+def _add_policy_section_routes(section: str) -> None:
+    """GET a section's read view (Cancel, after a save) or its editor (Edit).
+
+    The editor loads the current version, so an edit always starts from what
+    is stored now. Saving still checks that version (409 on a conflict).
+    """
+
+    def read_section(
+        policy_id: int,
+        request: Request,
+        context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
+    ):
+        if not wants_fragment_response(request):
+            return RedirectResponse(
+                f"/database/policies/{policy_id}#policy-{section}", status_code=303
+            )
+        detail = _load_policy_detail(request, policy_id)
+        return _render_policy_section_read(request, context, detail, section)
+
+    def edit_section(
+        policy_id: int,
+        request: Request,
+        context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
+    ):
+        detail = _load_policy_detail(request, policy_id)
+        return _POLICY_SECTION_EDITORS[section](request, context, detail)
+
+    router.add_api_route(
+        f"/database/policies/{{policy_id}}/{section}",
+        read_section,
+        methods=["GET"],
+        response_class=HTMLResponse,
+        name=f"policy_{section}_read",
+    )
+    router.add_api_route(
+        f"/database/policies/{{policy_id}}/{section}/edit",
+        edit_section,
+        methods=["GET"],
+        response_class=HTMLResponse,
+        name=f"policy_{section}_edit",
+    )
+
+
+for _section in _POLICY_SECTION_EDITORS:
+    _add_policy_section_routes(_section)

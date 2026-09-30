@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-EXPIRING_REPORT_WINDOWS = frozenset({30, 60, 90})
+EXPIRING_REPORT_WINDOWS = frozenset({30, 60, 90, 120})
 REPORT_FORMATS = frozenset({"csv", "xlsx"})
 
 
@@ -16,7 +16,7 @@ class ExpiringPoliciesReportRequest:
     def __post_init__(self) -> None:
         object.__setattr__(self, "report_format", self.report_format.strip().lower())
         if self.days not in EXPIRING_REPORT_WINDOWS:
-            raise ValueError("Expiring policy reports support only 30, 60, or 90 days.")
+            raise ValueError("Expiring policy reports support only 30, 60, 90, or 120 days.")
         if self.report_format not in REPORT_FORMATS:
             raise ValueError("Report format must be csv or xlsx.")
 

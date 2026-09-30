@@ -22,6 +22,9 @@ POLICY_SORTS = frozenset(
         "expiration_desc",
         "servicing_asc",
         "servicing_desc",
+        # By recorded amount; policies without one are always listed last.
+        "premium_asc",
+        "premium_desc",
         # The default: best match first for a search term, otherwise most
         # recently updated first.
         "relevance",

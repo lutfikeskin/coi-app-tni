@@ -16,7 +16,7 @@ Find a policy and return a stable ID and context to the parent page. Search norm
 ## Current behavior
 
 - Dashboard `GET /dashboard?query=...` searches policy number, insured, carrier, or customer and renders bounded results.
-- Database `GET /database/policies` accepts query, status, sort, page, and selected columns and renders 25 server-paginated results.
+- Database `GET /database/policies` accepts query, status, sort, group, and page and renders 25 server-paginated results.
 - Create COI, No Loss, and Cancellation expose bounded policy search fragments and selection posts. A selected policy is reflected in the URL and parent workspace.
 - Result labels include policy number and enough insured/carrier/term/status context to distinguish duplicates. Empty and missing-policy states are explicit.
 
