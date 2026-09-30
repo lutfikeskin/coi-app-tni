@@ -95,6 +95,7 @@ class AppRuntime:
         self.gmail_oauth_config = None
         self._agent_registry = None
         self._agent_actions = None
+        self._agent_model = None
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)
@@ -471,15 +472,23 @@ class AppRuntime:
             raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
         return BitrixClient(url, timeout=10, retry_delays=(1.0,))
 
+    def agent_runtime(self, settings: AgentSettings):
+        """A runtime over one shared model client, rebuilt only if the model or key changes."""
+
+        from integrations.agent.pydantic_runtime import PydanticAIRuntime, build_gemini_model
+
+        key = (settings.model, self.settings.gemini_api_key)
+        if self._agent_model is None or self._agent_model[0] != key:
+            self._agent_model = (key, build_gemini_model(*key))
+        return PydanticAIRuntime(self._agent_model[1])
+
     def agent_service(self, context: RequestContext, *, web_session_id: int | None):
         from core.application.agent.executor import ToolExecutor
         from core.application.agent.service import AgentService
         from core.application.agent.skills import skill_catalog_text
-        from integrations.agent.pydantic_runtime import CODEC, build_gemini_runtime
+        from integrations.agent.pydantic_runtime import CODEC
 
-        factory = self.agent_runtime_factory or (
-            lambda settings: build_gemini_runtime(settings.model, self.settings.gemini_api_key)
-        )
+        factory = self.agent_runtime_factory or self.agent_runtime
         registry = self.agent_registry()
         return AgentService(
             unit_of_work=self.unit_of_work,
