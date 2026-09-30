@@ -137,11 +137,7 @@ def run(root, manifest, label):
             raise ValueError("Original hash changed")
         result = protection.protect_document(original.read_bytes(), mode="enforce", scanned="ocr")
         metrics = check_annotations(root, case, result)
-        tokens = list(result.vault._value_by_token)
-        expected = [{"record": index, "value": result.vault._value_by_token[token]} for index, token in enumerate(tokens)]
-        response = json.dumps([{"record": index, "value": token} for index, token in enumerate(tokens)])
-        restored = json.loads(result.vault.restore_text(response))
-        restoration_failures = sum(a != b for a, b in zip(expected, restored))
+        checked_records, restoration_failures = result.vault.restoration_self_check()
         artifact = directory / f"{number:03d}_{case['case_id']}.protected.pdf"
         token_occurrences = 0
         if result.protected_bytes is not None:
@@ -153,7 +149,7 @@ def run(root, manifest, label):
             "document_sha256": member["document_sha256"], **summary,
             "withheld_page_numbers": list(result.pages_withheld),
             "restoration_self_check_failures": restoration_failures,
-            "restoration_self_check_records": len(expected),
+            "restoration_self_check_records": checked_records,
             "readable_token_occurrences": token_occurrences, "annotations": metrics,
             "protected_reference": str(artifact.relative_to(root)) if result.protected_bytes else None}
         rows.append(row)

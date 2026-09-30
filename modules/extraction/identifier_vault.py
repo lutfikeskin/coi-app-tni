@@ -37,14 +37,20 @@ from .identifier_detection import (
 from .provider import StructuredGenerationRequest, StructuredGenerationResult
 
 _TOKEN_CHECK_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"
-_TOKEN_BODY = r"(SSN|VIN|DL|POL|EIN|DOB|PHONE|EMAIL|ID)\s*-?\s*(\d{1,6})\s*([A-HJ-NP-Z])"
+# The token regex and the issuance limit share one digit count so a token can
+# never be issued that the restore pattern cannot read back.
+_TOKEN_DIGITS = 6
+_TOKEN_BODY = (
+    r"(SSN|VIN|DL|POL|EIN|DOB|PHONE|EMAIL|ID)\s*-?\s*"
+    rf"(\d{{1,{_TOKEN_DIGITS}}})\s*([A-HJ-NP-Z])"
+)
 TOKEN_RE = re.compile(rf"(?<![A-Za-z0-9]){_TOKEN_BODY}(?![A-Za-z0-9])", re.IGNORECASE)
 QUOTED_TOKEN_RE = re.compile(rf'"\s*{_TOKEN_BODY}\s*"', re.IGNORECASE)
 _RESTORE_TOKEN_RE = re.compile(
     rf'"\s*{_TOKEN_BODY}\s*"|(?<![A-Za-z0-9]){_TOKEN_BODY}(?![A-Za-z0-9])',
     re.IGNORECASE,
 )
-_MAX_TOKENS_PER_KIND = 999999
+_MAX_TOKENS_PER_KIND = 10**_TOKEN_DIGITS - 1
 
 # Every example token carries a wrong check letter, so an example the model
 # copies into a field restores to nothing instead of a real vault value.
@@ -258,6 +264,23 @@ class IdentifierVault:
             text = _RESTORE_TOKEN_RE.sub(_restore, text)
         self._count_unvaulted(text)
         return text
+
+    def restoration_self_check(self) -> tuple[int, int]:
+        """Restore every issued token; return ``(checked, failures)``.
+
+        Values stay inside the vault, so evaluation tooling can report the
+        counts without reading them.  Run counters are left unchanged.
+        """
+        tokens = list(self._value_by_token)
+        counters = (self.unresolved_tokens, self.unvaulted_values, Counter(self.unvaulted_kinds))
+        try:
+            restored = json.loads(self.restore_text(json.dumps(tokens)))
+        finally:
+            self.unresolved_tokens, self.unvaulted_values, self.unvaulted_kinds = counters
+        failures = sum(
+            value != self._value_by_token[token] for token, value in zip(tokens, restored)
+        )
+        return len(tokens), failures
 
     def _count_unvaulted(self, text: str) -> None:
         """Count identifier-shaped values in a response that are not vault values."""

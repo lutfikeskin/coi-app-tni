@@ -289,6 +289,29 @@ def test_notice_example_tokens_never_restore_to_a_real_value():
     assert vault.unresolved_tokens == len(examples)
 
 
+def test_restoration_self_check_counts_without_touching_run_counters():
+    vault = ip.IdentifierVault()
+    vault.token_for(KIND_POL, POLICY)
+    vault.token_for(KIND_EMAIL, "a.b@example.test")
+    vault.token_for(KIND_VIN, 'AB"C\\D123')
+    vault.restore_text('"POL-99A"')
+    before = (vault.unresolved_tokens, vault.unvaulted_values, dict(vault.unvaulted_kinds))
+
+    assert vault.restoration_self_check() == (3, 0)
+    assert (vault.unresolved_tokens, vault.unvaulted_values, dict(vault.unvaulted_kinds)) == before
+
+
+def test_highest_issuable_token_number_still_restores():
+    from modules.extraction import identifier_vault
+
+    vault = ip.IdentifierVault()
+    vault._counters[KIND_POL] = identifier_vault._MAX_TOKENS_PER_KIND - 1
+    last = vault.token_for(KIND_POL, POLICY)
+    assert vault.restore_text(f'"{last}"') == f'"{POLICY}"'
+    with pytest.raises(ValueError):
+        vault.token_for(KIND_POL, PRIOR_POLICY)
+
+
 def test_email_matching_is_case_sensitive_in_local_part_only():
     vault = ip.IdentifierVault()
     lower = vault.token_for(KIND_EMAIL, "a.b@example.test")
