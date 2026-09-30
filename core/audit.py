@@ -299,10 +299,17 @@ class AuditService:
             page += 1
         return output.getvalue().encode("utf-8")
 
-    def purge_expired(self, retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS) -> int:
+    def _older_than_retention(self, retention_days: int):
         cutoff = datetime.utcnow() - timedelta(days=max(1, int(retention_days)))
+        return self.session.query(AuditEvent).filter(AuditEvent.timestamp < cutoff)
+
+    def count_expired(self, retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS) -> int:
+        """How many events purge_expired would delete right now."""
+        return int(self._older_than_retention(retention_days).count())
+
+    def purge_expired(self, retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS) -> int:
         try:
-            deleted = self.session.query(AuditEvent).filter(AuditEvent.timestamp < cutoff).delete()
+            deleted = self._older_than_retention(retention_days).delete()
             self.session.commit()
             return int(deleted or 0)
         except Exception as exc:

@@ -1,0 +1,6 @@
+{# Each section is its own URL; saves refresh this menu out of band (pending count). #}
+<nav id="settings-nav" class="settings-nav" aria-label="Settings sections"{% if nav_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  {% for key, label in [("users", "Users"), ("extraction", "Extraction"), ("usage", "Usage"), ("retention", "Retention")] %}
+  <a href="/admin/settings?section={{ key }}"{% if section == key %} aria-current="page"{% endif %}>{{ label }}{% if key == "users" and overview.pending %}<span class="settings-nav-count">{{ overview.pending | length }}<span class="visually-hidden"> pending</span></span>{% endif %}</a>
+  {% endfor %}
+</nav>

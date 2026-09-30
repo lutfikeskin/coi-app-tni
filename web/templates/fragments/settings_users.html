@@ -1,34 +1,59 @@
 {% import "macros/ui.html" as ui %}
-<section class="surface-card settings-section" id="users" aria-labelledby="users-heading">
-  <div class="settings-section-heading">
-    <div><span class="settings-kicker">Access control</span><h2 id="users-heading">Users</h2></div>
-    <span class="settings-count">{{ overview.pending | length }} pending</span>
-  </div>
+<section class="settings-panel" id="users" aria-labelledby="users-heading">
   {% if notice %}{{ ui.notice(notice.message, notice.kind, 'alert' if notice.kind == 'error' else 'status') }}{% endif %}
-  {% if overview.pending %}
-  <div class="settings-user-list">
-    {% for user in overview.pending %}
-    <article class="settings-user-row">
-      <div><strong>{{ user.email }}</strong><span>{{ user.name or user.domain or 'No profile name' }}</span></div>
-      <div class="settings-row-actions">
+  <div class="admin-block">
+    <div class="admin-block-head">
+      <h2 id="users-heading">Pending approval</h2>
+      <span class="admin-pill{% if overview.pending %} is-warning{% endif %}">{{ overview.pending | length }} pending</span>
+    </div>
+    <div class="admin-card">
+      {% for user in overview.pending %}
+      <div class="settings-person">
+        <span class="admin-initials is-warning" aria-hidden="true">{{ (user.name or user.email)[:2] | upper }}</span>
+        <div class="settings-user-copy">
+          <strong>{{ user.email }}</strong>
+          <span>{{ user.name or user.domain or 'No profile name' }}{% if user.requested_at %} · requested {{ user.requested_at.strftime('%b %d, %Y · %I:%M %p') }} ET{% endif %}</span>
+        </div>
         <form hx-boost="false" method="post" action="/admin/settings/users/{{ user.id }}/approve" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/admin/settings/users/{{ user.id }}/approve" hx-target="#users" hx-swap="outerHTML">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="secondary-button" type="submit">Approve</button>
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="admin-button" type="submit">Approve<span class="visually-hidden"> {{ user.email }}</span></button>
         </form>
-        <form hx-boost="false" method="post" action="/admin/settings/users/{{ user.id }}/deny" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/admin/settings/users/{{ user.id }}/deny" hx-target="#users" hx-swap="outerHTML">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="danger-button compact" type="submit">Deny</button>
+        <form hx-boost="false" method="post" action="/admin/settings/users/{{ user.id }}/deny" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/admin/settings/users/{{ user.id }}/deny" hx-target="#users" hx-swap="outerHTML"
+          data-confirm="Deny {{ user.email }}? They will not be able to sign in, and a denied user can't be approved again from this page.">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}"><button class="admin-button is-danger" type="submit">Deny<span class="visually-hidden"> {{ user.email }}</span></button>
         </form>
       </div>
-    </article>
-    {% endfor %}
+      {% else %}
+      <p class="admin-card-empty">No pending users.</p>
+      {% endfor %}
+    </div>
   </div>
-  {% else %}<p class="settings-empty">No pending users.</p>{% endif %}
 
-  <details class="settings-disclosure">
-    <summary>Recent app users</summary>
-    {% if overview.recent %}
-    <div class="settings-table-wrap"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last seen</th></tr></thead><tbody>
-      {% for user in overview.recent %}<tr><td><strong>{{ user.email }}</strong><small>{{ user.name or user.domain or '' }}</small></td><td>{{ user.role | title }}</td><td><span class="status-badge status-{{ user.status }}">{{ user.status | title }}</span></td><td>{{ user.last_seen_at.strftime('%b %d, %Y · %I:%M %p') ~ ' ET' if user.last_seen_at else '—' }}</td></tr>{% endfor %}
-    </tbody></table></div>
-    {% else %}<p class="settings-empty">No app users recorded yet.</p>{% endif %}
-  </details>
+  <div class="admin-block">
+    <div class="admin-block-head">
+      <h2>Recent app users</h2>
+      <span class="admin-count">{{ overview.recent | length }}</span>
+    </div>
+    <div class="admin-card">
+      {% if overview.recent %}
+      <div class="admin-table-scroll">
+        <table class="admin-table settings-users-table">
+          <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Last seen</th></tr></thead>
+          <tbody>
+            {% for user in overview.recent %}
+            <tr>
+              <td><strong>{{ user.email }}</strong><small>{{ user.name or user.domain or '' }}</small></td>
+              <td>{{ user.role | title }}</td>
+              <td><span class="status-badge status-{{ {'approved': 'active', 'pending': 'future', 'denied': 'canceled'}.get(user.status, user.status) }}">{{ user.status | title }}</span></td>
+              <td class="is-muted">{{ user.last_seen_at.strftime('%b %d, %Y · %I:%M %p') ~ ' ET' if user.last_seen_at else '—' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="admin-card-empty">No app users recorded yet.</p>
+      {% endif %}
+    </div>
+  </div>
 </section>
+{% if nav_oob %}{% include "fragments/settings_nav.html" %}{% endif %}

@@ -315,6 +315,18 @@
     });
   });
 
+  // Forms marked data-confirm ask first (deny a user, delete a skill). Capture
+  // phase, so declining stops HTMX before it builds a request, and a native
+  // post never leaves the page.
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+    if (!window.confirm(form.dataset.confirm)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
   // Dirty-guard for cross-form navigation. Implementations live in
   // dirty-leave.js (window.TNIDirtyLeave) and form-serialize.js; fall back to
   // allowing the submit if those assets failed to load.
