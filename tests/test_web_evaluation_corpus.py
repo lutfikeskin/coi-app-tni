@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 
@@ -140,11 +140,9 @@ def test_evaluation_corpus_page_requires_intake_questions(monkeypatch, tmp_path)
     assert EXTRACTION_UPLOAD_MAX_FILES == 10
     assert f'data-upload-max-files="{EXTRACTION_UPLOAD_MAX_FILES}"' in process.text
     assert "Saving never writes a Policy" in page.text
-    assert 'data-upload-dropzone tabindex' not in page.text
+    assert "data-upload-dropzone tabindex" not in page.text
     assert 'data-upload-dropzone" tabindex' not in page.text
-    dropzone = re.search(
-        r'<div class="upload-dropzone" data-upload-dropzone[^>]*>', page.text
-    )
+    dropzone = re.search(r'<div class="upload-dropzone" data-upload-dropzone[^>]*>', page.text)
     assert dropzone is not None
     assert "tabindex" not in dropzone.group(0)
     assert "role=" not in dropzone.group(0)
@@ -276,8 +274,8 @@ def test_upload_enqueues_corpus_jobs_hidden_from_process_policies(monkeypatch, t
             correlation_id=correlation_id or "corpus-extract",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -372,8 +370,8 @@ def test_corpus_review_expected_json_updates_without_writing_policy(monkeypatch,
             correlation_id=correlation_id or "corpus-review",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -476,8 +474,8 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
             correlation_id=correlation_id or "corpus-save",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -511,7 +509,8 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
             follow_redirects=False,
         )
         assert save.status_code == 303
-        assert "saved=1" in save.headers["location"]
+        # The only document in the queue: back to the queue once it is saved.
+        assert save.headers["location"] == "/admin/evaluation-corpus?all_saved=1"
 
         directory = tmp_path / "private-corpus" / "progressive" / "declarations_page"
         pdf_path = directory / "dec_page.pdf"
@@ -566,9 +565,10 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         assert second_replace.status_code == 303
         assert pdf_path.read_bytes() == first_pdf_before
         assert golden_path.read_bytes() == first_golden_before
-        assert json.loads(second_golden.read_text(encoding="utf-8"))["policy"][
-            "insured_name"
-        ] == "Replaced Second Fixture"
+        assert (
+            json.loads(second_golden.read_text(encoding="utf-8"))["policy"]["insured_name"]
+            == "Replaced Second Fixture"
+        )
 
         after = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1")
         assert after.status_code == 200
@@ -577,6 +577,59 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
             assert uow.session.query(Policy).count() == 0
 
     assert manifest.read_bytes() == manifest_before
+
+
+def test_corpus_save_moves_on_to_the_next_document_to_review(monkeypatch, tmp_path):
+    db_path = tmp_path / "corpus-next.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, **kwargs):
+        return (
+            {
+                "document_type": "declarations_page",
+                "policy": {"insured_name": "Corpus Fixture", "policy_number": "CORPUS-1"},
+                "coverages": [],
+                "extractable": True,
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+    admin = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    settings = _settings(extraction_jobs_inline_enabled=True)
+
+    def _save(client, job_uuid):
+        return client.post(
+            f"/admin/evaluation-corpus/jobs/{job_uuid}/save",
+            data={"_csrf": admin.csrf_token},
+            headers={"X-CSRF-Token": admin.csrf_token},
+            follow_redirects=False,
+        )
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        first = _upload_corpus_job(client, admin, filename="first.pdf")
+        second = _upload_corpus_job(client, admin, filename="second.pdf")
+        assert first != second
+
+        # The queue is newest first, so the older upload follows the newer one.
+        saved_second = _save(client, second)
+        assert saved_second.status_code == 303
+        assert saved_second.headers["location"] == (
+            f"/admin/evaluation-corpus/jobs/{first}?previous_saved=1"
+        )
+        next_page = client.get(saved_second.headers["location"])
+        assert next_page.status_code == 200
+        assert "Saved the previous document to the corpus." in next_page.text
+        assert 'class="corpus-review-page"' in next_page.text
+
+        # Saving again skips documents that are already saved.
+        saved_first = _save(client, first)
+        assert saved_first.headers["location"] == "/admin/evaluation-corpus?all_saved=1"
+        queue = client.get(saved_first.headers["location"])
+        assert "Every extracted document in the queue is now saved" in queue.text
 
 
 def test_corpus_private_save_without_env_fails(monkeypatch, tmp_path):

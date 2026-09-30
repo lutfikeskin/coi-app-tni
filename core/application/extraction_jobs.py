@@ -664,6 +664,23 @@ class ExtractionJobService:
         corpus = [job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE]
         return [self._job_detail(job) for job in corpus[:limit]]
 
+    def next_corpus_job_to_review(self, current_job_uuid: str, *, limit: int = 80) -> str | None:
+        """The next extracted, unsaved corpus job after the current one, in queue order."""
+
+        jobs = self.operations.list_for_actor(
+            job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 80)
+        )
+        queue = [job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE]
+        queue = queue[:limit]
+        ids = [job.job_uuid for job in queue]
+        start = ids.index(current_job_uuid) + 1 if current_job_uuid in ids else 0
+        for job in queue[start:] + queue[:start]:
+            if job.job_uuid == current_job_uuid or job.status != JobStatus.SUCCEEDED.value:
+                continue
+            if not (job.result_summary_json or {}).get("corpus_saved"):
+                return job.job_uuid
+        return None
+
     def cancel_job(self, job_uuid: str) -> JobSnapshot:
         job = self._visible_owned_extraction_job(job_uuid)
         if job is None:

@@ -473,13 +473,18 @@ async def evaluation_corpus_save(
     collections = _collection_overrides_from_form(form)
     replace = str(form.get("replace") or "").strip().lower() in {"1", "true", "yes", "on"}
     with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).save_corpus_case_for_job(
+        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
+        service.save_corpus_case_for_job(
             job_uuid,
             policy_overrides=overrides,
             collection_overrides=collections,
             replace=replace,
         )
         uow.commit()
-    return RedirectResponse(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1", status_code=303)
+        next_job_uuid = service.next_corpus_job_to_review(job_uuid)
+    # Move on to the next document waiting for review; the queue once none is left.
+    if next_job_uuid is None:
+        return RedirectResponse("/admin/evaluation-corpus?all_saved=1", status_code=303)
+    return RedirectResponse(
+        f"/admin/evaluation-corpus/jobs/{next_job_uuid}?previous_saved=1", status_code=303
+    )
