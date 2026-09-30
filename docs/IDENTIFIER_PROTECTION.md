@@ -118,6 +118,22 @@ Validation/review finding codes (never block, surface in review):
 ## Known limitations
 
 - Names, addresses and other non-identifier PII are not protected by design.
+- OCR recall is not complete. On a scanned page, detection runs over the
+  text OCR reads, but a value OCR does not read at all (faint, stamped,
+  handwritten) reaches the provider. Clip verification re-reads only
+  redacted spots, and a second pass of the same engine would miss the same
+  text. Where that risk is unacceptable, set
+  `IDENTIFIER_PROTECTION_SCANNED=withhold`: scanned pages are blanked and
+  mostly scanned documents are blocked.
+- On native text pages, policy numbers, license numbers and dates of birth
+  are protected when labeled, when they match a known shape (SSN, EIN, VIN,
+  phone, email), or when they repeat a value found anywhere in the document.
+  The recall-favoring pass for other identifier-like tokens runs only on
+  driver schedules and OCR text. An unlabeled value of another shape that
+  appears nowhere else in the document is not protected. The pass is not run
+  on every native page because it would also tokenize form, class and
+  reference numbers the extraction reads; widen it only with evaluation
+  evidence.
 - OCR misreads are restored as read, except VIN confusables (I/O/Q → 1/0/0)
   which are repaired only when the VIN check digit validates.
 - Blank-image redaction (withhold mode) trusts MuPDF pixel redaction and is
