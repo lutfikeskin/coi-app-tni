@@ -1,13 +1,13 @@
 {% import "macros/policy_sections.html" as sections %}
-{% from "fragments/process_policies_review_editors.html" import review_interest_editor %}
+{% from "fragments/policy_table_editors.html" import interest_table_editor %}
 <section id="policy-interests" class="policy-section is-editing" data-policy-section data-editing aria-labelledby="policy-interests-title">
   <form class="interest-editor" {{ sections.form_attrs("/database/policies/%d/interests" % interest_editor.policy_id, "policy-interests", "interest", draft=interest_editor.message is not none) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ interest_editor.version }}">
     {{ sections.edit_head("policy-interests", "Additional interests", "Save interests", interest_editor.cancel_href, count=interest_editor.rows | length) }}
     {% if interest_editor.message %}<p class="form-notice notice-error" role="alert">{{ interest_editor.message }}</p>{% endif %}
-    <div class="policy-card is-editing">
-      {{ review_interest_editor(interest_editor, saved_policy=true) }}
+    <div class="policy-card is-editing is-table-editor">
+      {{ interest_table_editor(interest_editor) }}
     </div>
   </form>
 </section>

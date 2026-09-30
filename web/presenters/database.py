@@ -327,6 +327,9 @@ class VehicleEditorRowView:
     index: int
     values: dict[str, str]
     errors: dict[str, str]
+    # Saved-policy table editor: fields kept behind the row's More toggle.
+    more_hint: str = ""
+    more_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -361,6 +364,14 @@ class CoverageEditorRowView:
     index: int
     values: dict[str, str]
     errors: dict[str, str]
+    # Saved-policy table editor: the limit field(s) shown in the Limit cell;
+    # every other limit field and the vehicle sit behind the row's More toggle.
+    limit_fields: tuple[str, ...] = ("combined_single_limit",)
+    more_fields: tuple[str, ...] = ()
+    more_hint: str = ""
+    more_open: bool = False
+    # Shown under the coverage type, as the read table shows the vehicle.
+    vehicle_hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -373,6 +384,8 @@ class CoverageEditorView:
     message: str | None
     collection_error: str | None
     cancel_href: str
+    # Coverage code -> the limit field(s) its Limit cell edits, for new rows.
+    limit_shapes: dict[str, tuple[str, ...]] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1735,7 +1748,7 @@ def present_vehicle_editor(
         policy_id=policy.id,
         version=policy.version,
         rows=tuple(
-            VehicleEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            _vehicle_editor_row(index, row, (errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
         message=message,
@@ -1783,16 +1796,18 @@ def present_coverage_editor(
     collection_error: str | None = None,
 ) -> CoverageEditorView:
     if rows is None:
+        # Amounts read like the table ("$1,000,000"); the parser reads that back
+        # exactly. A stored 0 stays "$0" rather than turning blank on save.
         rows = [
             {
                 "coverage_code": coverage.code or "",
                 "vehicle_vin": coverage.vehicle_vin or "",
-                "per_person": str(coverage.per_person or ""),
-                "per_accident": str(coverage.per_accident or ""),
-                "per_occurrence": str(coverage.per_occurrence or ""),
-                "combined_single_limit": str(coverage.combined_single_limit or ""),
-                "aggregate": str(coverage.aggregate or ""),
-                "deductible": str(coverage.deductible) if coverage.deductible is not None else "",
+                "per_person": _money_input(coverage.per_person),
+                "per_accident": _money_input(coverage.per_accident),
+                "per_occurrence": _money_input(coverage.per_occurrence),
+                "combined_single_limit": _money_input(coverage.combined_single_limit),
+                "aggregate": _money_input(coverage.aggregate),
+                "deductible": _money_input(coverage.deductible),
                 "limit_descriptor": coverage.descriptor or "",
             }
             for coverage in policy.coverages
@@ -1801,7 +1816,7 @@ def present_coverage_editor(
         policy_id=policy.id,
         version=policy.version,
         rows=tuple(
-            CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            _coverage_editor_row(index, row, (errors or {}).get(index, {}))
             for index, row in sorted(
                 enumerate(rows), key=lambda item: coverage_display_order(item[1])
             )
@@ -1811,6 +1826,108 @@ def present_coverage_editor(
         message=message,
         collection_error=collection_error,
         cancel_href=f"/database/policies/{policy.id}/coverages",
+        limit_shapes={code: coverage_limit_shape(code) for code in COVERAGE_REGISTRY},
+    )
+
+
+_LIMIT_FIELDS = (
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "limit_descriptor",
+)
+_COVERAGE_FIELD_LABELS = {
+    "vehicle_vin": "Vehicle",
+    "per_person": "Per person",
+    "per_accident": "Per accident",
+    "per_occurrence": "Per occurrence",
+    "combined_single_limit": "CSL",
+    "aggregate": "Aggregate",
+    "limit_descriptor": "Descriptor",
+    "deductible": "Deductible",
+    "coverage_code": "Coverage",
+}
+_VEHICLE_MORE_FIELDS = (("gvw", "GVW pounds"), ("chassis", "Chassis"), ("body", "Body"))
+
+
+def _money_input(value: int | None) -> str:
+    return format_currency(value) if value is not None else ""
+
+
+def coverage_limit_shape(code: str) -> tuple[str, ...]:
+    """The limit field(s) a coverage type's Limit cell edits, from the ontology."""
+    meta = COVERAGE_REGISTRY.get(code)
+    if meta is None:
+        return ("combined_single_limit",)
+    structure = meta["limit_structure"]
+    allowed = tuple(meta.get("allowed_limits") or ())
+    if structure == "deductible_only":
+        return ("limit_descriptor",)
+    if structure == "split":
+        return tuple(f for f in ("per_person", "per_accident") if f in allowed) or ("per_person",)
+    if structure == "csl":
+        return ("combined_single_limit",)
+    if structure == "aggregate":
+        return ("aggregate",)
+    return ("per_occurrence",)
+
+
+def _coverage_row_limit_fields(values: dict[str, str]) -> tuple[str, ...]:
+    """The field(s) behind the row's Limit, matching what the read view shows."""
+    filled = {field for field in _LIMIT_FIELDS if (values.get(field) or "").strip()}
+    if {"per_person", "per_accident"} <= filled:
+        return ("per_person", "per_accident")
+    for field in ("combined_single_limit", "per_occurrence", "per_accident", "per_person"):
+        if field in filled:
+            return (field,)
+    if "aggregate" in filled:
+        return ("aggregate",)
+    if "limit_descriptor" in filled:
+        return ("limit_descriptor",)
+    return coverage_limit_shape(values.get("coverage_code") or "")
+
+
+def _more_hint(labels: list[str]) -> str:
+    return ", ".join(labels[:2]) + (f" +{len(labels) - 2}" if len(labels) > 2 else "")
+
+
+def _coverage_editor_row(
+    index: int, values: dict[str, str], errors: dict[str, str]
+) -> CoverageEditorRowView:
+    limit_fields = _coverage_row_limit_fields(values)
+    more_fields = ("vehicle_vin", *(f for f in _LIMIT_FIELDS if f not in limit_fields))
+    vin = (values.get("vehicle_vin") or "").strip()
+    set_labels = [
+        _COVERAGE_FIELD_LABELS[field]
+        for field in more_fields
+        if field != "vehicle_vin" and (values.get(field) or "").strip()
+    ]
+    return CoverageEditorRowView(
+        index=index,
+        values=values,
+        errors=errors,
+        limit_fields=limit_fields,
+        more_fields=more_fields,
+        more_hint=_more_hint(set_labels),
+        more_open=any(field in errors for field in more_fields),
+        vehicle_hint=f"VIN …{vin[-6:].upper()}" if vin else "",
+    )
+
+
+def _vehicle_editor_row(
+    index: int, values: dict[str, str], errors: dict[str, str]
+) -> VehicleEditorRowView:
+    set_labels = [
+        label for field, label in _VEHICLE_MORE_FIELDS if (values.get(field) or "").strip()
+    ]
+    return VehicleEditorRowView(
+        index=index,
+        values=values,
+        errors=errors,
+        more_hint=_more_hint(set_labels),
+        more_open=any(field in errors for field, _label in _VEHICLE_MORE_FIELDS),
     )
 
 

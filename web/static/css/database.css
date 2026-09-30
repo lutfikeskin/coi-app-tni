@@ -1808,13 +1808,10 @@
 }
 
 /* Changed since it was stored: amber, as in the design. The header counts them in words. */
-.policy-section .is-changed,
-.policy-section .review-field-input.is-changed {
+.policy-section .is-changed {
   border-color: #e3b25c;
   background: #fff6e5;
 }
-
-.policy-section .review-collection-row.is-new { border-color: #e3b25c; }
 
 .policy-draft-hint {
   margin: 0 0 8px;
@@ -1975,9 +1972,219 @@
 
 .policy-history-list small { display: block; margin-top: 1px; color: var(--ink-muted); font-size: 11.5px; }
 
-/* Editors reuse the review field set inside the card. */
-.policy-card.is-editing .review-data-section { padding: 12px 14px; }
-.policy-card.is-editing .review-collection-row { background: var(--surface); }
+
+/* In-place table editors: the read table's rows, with each cell as a compact
+   input. Fields without a column open under the row from its More toggle. */
+.policy-card.is-table-editor { overflow: visible; }
+
+.pe-head,
+.pe-line {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+}
+
+.pe-coverage-line { grid-template-columns: minmax(0, 1fr) 186px 110px 44px 22px; }
+.pe-vehicle-line { grid-template-columns: 58px minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1.2fr) 44px 22px; }
+
+.pe-head {
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  color: var(--ink-secondary);
+  background: var(--canvas);
+  font-size: 11.2px;
+  font-weight: 650;
+}
+
+.pe-head .is-num { text-align: right; }
+.pe-row { border-bottom: 1px solid var(--border-soft); }
+.pe-row.is-new { box-shadow: inset 3px 0 0 #e3b25c; }
+.pe-line { padding: 5px 14px; }
+.pe-cell { min-width: 0; }
+.pe-pair { display: flex; gap: 6px; }
+
+.pe-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 1px 6px;
+  border: 1px solid #cfd8df;
+  border-radius: 5px;
+  color: var(--ink-strong);
+  background: #fff;
+  font: 500 12.8px/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  transition: background-color .15s, border-color .15s;
+}
+
+.pe-input.is-strong { font-weight: 600; }
+.pe-input.is-num { text-align: right; }
+.pe-input.is-mono { font: 500 12px/1.4 var(--font-mono); letter-spacing: -.01em; }
+.pe-input.is-small { height: 24px; color: var(--ink-secondary); font-size: 12px; }
+.pe-input::placeholder { color: var(--ink-muted); font-weight: 400; }
+.pe-select { padding-right: 20px; }
+
+.pe-input:focus {
+  border-color: var(--brand);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 90, 169, .15);
+}
+
+.pe-input[aria-invalid="true"] { border-color: var(--signal); background: var(--signal-soft); }
+
+/* In a cell the slot label is for assistive tech; in More it is visible. */
+.pe-field { display: block; min-width: 0; }
+
+.pe-cell .pe-field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.pe-limit-cell { display: flex; align-items: center; gap: 4px; }
+.pe-limit-cell .pe-field { flex: 1; }
+
+.pe-limit-cell .pe-field + .pe-field::before {
+  content: "/";
+  float: left;
+  margin: 3px 4px 0 -2px;
+  color: var(--ink-muted);
+}
+
+.pe-limit-cell .pe-field + .pe-field .pe-input { width: calc(100% - 10px); }
+
+.pe-more-toggle {
+  padding: 2px 0;
+  border: 0;
+  color: var(--brand);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pe-more-toggle { position: relative; text-align: left; }
+.pe-more-toggle[aria-expanded="true"] { color: var(--brand-dark); }
+
+/* Hidden fields hold values: a dot on More; the tooltip and screen-reader text name them. */
+.pe-more-dot {
+  position: absolute;
+  top: 1px;
+  right: -6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.pe-cell-note {
+  display: block;
+  margin: 2px 0 0 7px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.pe-remove {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pe-remove:hover,
+.pe-remove:focus-visible { color: var(--signal); background: var(--signal-soft); }
+
+.pe-more {
+  padding: 4px 14px 10px;
+  background: var(--bg-panel);
+}
+
+.pe-more[hidden] { display: none; }
+
+.pe-more-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 10px;
+}
+
+.pe-more .pe-field-wide { grid-column: span 2; }
+
+.pe-more .pe-field-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pe-more .pe-input.is-num { text-align: left; }
+
+/* Drivers and interests keep the two-line rows of their read lists. */
+.pe-stacked { padding: 6px 0; }
+.pe-stacked .pe-line { padding: 1px 14px; }
+.pe-stack-line { grid-template-columns: minmax(0, 1fr) 22px; }
+.pe-stack-sub { grid-template-columns: minmax(0, 1fr) auto 22px; }
+[data-interest-editor] .pe-stack-sub { grid-template-columns: 158px minmax(0, 1fr) 22px; }
+
+.pe-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pe-add {
+  display: block;
+  width: 100%;
+  padding: 9px 14px;
+  border: 0;
+  color: var(--brand);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pe-add:hover { text-decoration: underline; }
+
+.pe-row-errors {
+  margin: 0;
+  padding: 0 14px 7px;
+  color: var(--signal);
+  font-size: 11.5px;
+  list-style: none;
+}
+
+.pe-collection-error { margin: 0; padding: 8px 14px; }
+
+@media (max-width: 700px) {
+  .pe-head { display: none; }
+  .pe-coverage-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 22px; }
+  .pe-coverage-line > .pe-cell:first-child { grid-column: 1 / -1; }
+  .pe-vehicle-line { display: flex; flex-wrap: wrap; }
+  .pe-vehicle-line > .pe-cell:nth-child(1) { flex: 0 0 58px; }
+  .pe-vehicle-line > .pe-cell:nth-child(2) { flex: 1 1 calc(100% - 66px); }
+  .pe-vehicle-line > .pe-cell:nth-child(3) { flex: 1 1 35%; }
+  .pe-vehicle-line > .pe-cell:nth-child(4) { flex: 1 1 55%; }
+  .pe-more .pe-field-wide { grid-column: 1 / -1; }
+}
 
 .policy-workspace .danger-zone { margin-top: 24px; border-radius: var(--radius-lg); }
 

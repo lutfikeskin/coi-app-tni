@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
@@ -2604,6 +2605,129 @@ def test_driver_editor_preserves_validation_and_stale_drafts(monkeypatch, tmp_pa
             .count()
             == 2
         )
+
+
+def _rendered_form_fields(html: str) -> list[tuple[str, str]]:
+    """The fields a browser would submit from the first form, as rendered."""
+    from html.parser import HTMLParser
+
+    class Collector(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.fields: list[tuple[str, str]] = []
+            self.select: str | None = None
+            self.options: list[tuple[str, bool]] = []
+            self.in_template = 0
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "template":
+                self.in_template += 1
+            if self.in_template or not attributes.get("name"):
+                if tag == "option" and self.select is not None and not self.in_template:
+                    self.options.append((attributes.get("value", ""), "selected" in attributes))
+                return
+            if tag == "input":
+                if attributes.get("type") == "checkbox" and "checked" not in attributes:
+                    return
+                self.fields.append((attributes["name"], attributes.get("value", "")))
+            elif tag == "select":
+                self.select, self.options = attributes["name"], []
+
+        def handle_endtag(self, tag):
+            if tag == "template":
+                self.in_template -= 1
+            if tag == "select" and self.select is not None:
+                chosen = next((value for value, on in self.options if on), None)
+                self.fields.append(
+                    (self.select, chosen if chosen is not None else self.options[0][0])
+                )
+                self.select = None
+
+    collector = Collector()
+    collector.feed(html)
+    return collector.fields
+
+
+@pytest.mark.parametrize("section", ["coverages", "vehicles", "drivers", "interests"])
+def test_untouched_table_editor_save_is_a_no_op(monkeypatch, tmp_path, section):
+    db_path = tmp_path / f"web-{section}-noop.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=3)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).filter_by(policy_number="TNI-0002").one()
+        policy_id = int(policy.id)
+        policy.coverages[0].coverage_code = "AUTO_LIAB_CSL"
+        policy.coverages[0].family = "auto_liability"
+        policy.coverages[0].type = "Auto Liability - Combined Single Limit - Automobile Liability"
+        policy.coverages[0].deductible = 0
+        uow.session.flush()
+        seed_policy_master_term_and_baseline(uow.session, policy)
+        uow.commit()
+
+    headers = {"HX-Request": "true", "X-CSRF-Token": session.csrf_token}
+
+    def save_as_rendered(client):
+        editor = client.get(f"/database/policies/{policy_id}/{section}/edit", headers=headers)
+        assert editor.status_code == 200
+        fields = _rendered_form_fields(editor.text)
+        saved = client.post(
+            f"/database/policies/{policy_id}/{section}",
+            content=urlencode(fields),
+            headers={**headers, "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert saved.status_code == 200, saved.text
+        return editor, fields, saved
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # The first save may normalize legacy seed values (e.g. "Volvo" to "VOLVO").
+        save_as_rendered(client)
+        with UnitOfWork(engine) as uow:
+            version = uow.session.get(Policy, policy_id).version
+        editor, fields, saved = save_as_rendered(client)
+
+    if section == "coverages":
+        # Amounts read like the table, and a stored $0 is kept rather than blanked.
+        assert ("coverages.0.combined_single_limit", "$1,000,000") in fields
+        assert ("coverages.0.deductible", "$0") in fields
+        assert "data-limit-shapes='" in editor.text
+    assert "No changes detected." in saved.text
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        assert policy.version == version
+        assert policy.coverages[0].deductible == 0
+
+
+def test_coverage_editor_limit_cell_follows_the_stored_limit_or_the_type():
+    from web.presenters.database import _coverage_editor_row, coverage_limit_shape
+
+    assert coverage_limit_shape("AUTO_LIAB_BI") == ("per_person", "per_accident")
+    assert coverage_limit_shape("AUTO_LIAB_CSL") == ("combined_single_limit",)
+    assert coverage_limit_shape("COMP") == ("limit_descriptor",)
+    assert coverage_limit_shape("GL_AGGREGATE") == ("aggregate",)
+    assert coverage_limit_shape("unknown") == ("combined_single_limit",)
+
+    split = _coverage_editor_row(
+        0,
+        {"coverage_code": "AUTO_LIAB_BI", "per_person": "$100,000", "per_accident": "$300,000"},
+        {},
+    )
+    assert split.limit_fields == ("per_person", "per_accident")
+    assert "per_person" not in split.more_fields and "vehicle_vin" in split.more_fields
+    # A value stored somewhere the type does not expect still shows in the cell.
+    stored = _coverage_editor_row(0, {"coverage_code": "HIRED_AUTO", "per_occurrence": "$1"}, {})
+    assert stored.limit_fields == ("per_occurrence",)
+    extra = _coverage_editor_row(
+        0,
+        {"coverage_code": "NTL", "per_occurrence": "$1", "aggregate": "$2", "vehicle_vin": "1ABC"},
+        {"aggregate": "Enter one non-negative monetary amount."},
+    )
+    assert extra.more_hint == "Aggregate"
+    assert extra.vehicle_hint == "VIN …1ABC"
+    # An error on a field behind More opens it.
+    assert extra.more_open is True
 
 
 def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(

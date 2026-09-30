@@ -937,14 +937,23 @@ def _present_detail(request: Request, context: RequestContext, detail, **kwargs)
     )
 
 
+# A save that changed nothing reads as neutral, not as a success.
+_SAVE_NOTICE_TONES = {"No changes detected.": "neutral"}
+
+
 def _render_policy_section_read(
     request: Request, context: RequestContext, detail, section: str, **fragment
 ):
     """One policy section's read view, e.g. after a save or a cancelled edit."""
+    notices = [value for key, value in fragment.items() if key.endswith("_notice")]
     return templates.TemplateResponse(
         request=request,
         name=f"fragments/policy_{section}_read.html",
-        context={"detail": _present_detail(request, context, detail), **fragment},
+        context={
+            "detail": _present_detail(request, context, detail),
+            "notice_tone": _SAVE_NOTICE_TONES.get(notices[0] if notices else "", "success"),
+            **fragment,
+        },
         headers={"Vary": HTMX_VARY_HEADERS},
     )
 

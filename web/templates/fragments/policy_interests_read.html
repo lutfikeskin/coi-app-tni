@@ -2,7 +2,7 @@
 <section id="policy-interests" class="policy-section" data-policy-section aria-labelledby="policy-interests-title">
   {{ sections.read_head("policy-interests", "Additional interests", count=detail.interest_rows | length,
      edit_href="/database/policies/%d/interests/edit" % detail.policy.id, can_edit=detail.can_edit,
-     notice=interest_notice) }}
+     notice=interest_notice, notice_tone=notice_tone or "success") }}
   <div class="policy-card">
     {% if detail.interest_rows %}
     <ul class="policy-rows">

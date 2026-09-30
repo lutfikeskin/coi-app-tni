@@ -1,13 +1,13 @@
 {% import "macros/policy_sections.html" as sections %}
-{% from "fragments/process_policies_review_editors.html" import review_vehicle_editor %}
+{% from "fragments/policy_table_editors.html" import vehicle_table_editor %}
 <section id="policy-vehicles" class="policy-section is-editing" data-policy-section data-editing aria-labelledby="policy-vehicles-title">
   <form class="vehicle-editor" {{ sections.form_attrs("/database/policies/%d/vehicles" % vehicle_editor.policy_id, "policy-vehicles", "vehicle", draft=vehicle_editor.message is not none) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ vehicle_editor.version }}">
     {{ sections.edit_head("policy-vehicles", "Vehicles", "Save vehicles", vehicle_editor.cancel_href, count=vehicle_editor.rows | length) }}
     {% if vehicle_editor.message %}<p class="form-notice notice-error" role="alert">{{ vehicle_editor.message }}</p>{% endif %}
-    <div class="policy-card is-editing">
-      {{ review_vehicle_editor(vehicle_editor, saved_policy=true) }}
+    <div class="policy-card is-editing is-table-editor">
+      {{ vehicle_table_editor(vehicle_editor) }}
     </div>
   </form>
 </section>

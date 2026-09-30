@@ -27,7 +27,9 @@
   const fieldChanged = (field) => {
     if ('original' in field.dataset) return field.value !== field.dataset.original;
     if (field instanceof HTMLSelectElement) {
-      return [...field.options].some((option) => option.selected !== option.defaultSelected);
+      // With no option marked selected, a select starts on its first option.
+      const initial = [...field.options].findIndex((option) => option.defaultSelected);
+      return field.selectedIndex !== (initial === -1 ? 0 : initial);
     }
     if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
     return field.value !== field.defaultValue;
@@ -98,7 +100,7 @@
     if (!section?.matches('[data-policy-section]')) return;
     if (section.hasAttribute('data-editing')) {
       const target = section.querySelector('[aria-invalid="true"]')
-        || section.querySelector('.policy-field-input, .review-field-input, [data-add-vehicle], [data-add-driver], [data-add-coverage], [data-add-interest]');
+        || section.querySelector('.policy-field-input, .pe-input, [data-add-vehicle], [data-add-driver], [data-add-coverage], [data-add-interest]');
       target?.focus({ preventScroll: false });
       return;
     }
@@ -138,6 +140,40 @@
       event.stopImmediatePropagation();
     }
   }, true);
+
+  // Table editors: a row's More toggle shows the fields that have no column.
+  document.addEventListener('click', (event) => {
+    const toggle = event.target.closest?.('[data-row-more]');
+    const panel = toggle?.closest('[data-table-row]')?.querySelector('[data-row-more-panel]');
+    if (!panel) return;
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) panel.querySelector('input, select')?.focus();
+  });
+
+  // Coverages: choosing a type puts that type's limit field(s) in the Limit
+  // cell. Only while the row's limits are all empty, so nothing typed moves
+  // out of sight; the inputs themselves move, so every field is sent once.
+  document.addEventListener('change', (event) => {
+    const select = event.target.closest?.('[data-coverage-code]');
+    const row = select?.closest('[data-table-row]');
+    const editor = select?.closest('[data-limit-shapes]');
+    const cell = row?.querySelector('[data-limit-cell]');
+    const more = row?.querySelector('[data-more-fields]');
+    if (!cell || !more) return;
+    const slots = [...row.querySelectorAll('[data-limit-slot]')]
+      .filter((slot) => slot.dataset.limitSlot !== 'deductible');
+    if (slots.some((slot) => slot.querySelector('input')?.value.trim())) return;
+    let shapes = {};
+    try { shapes = JSON.parse(editor.dataset.limitShapes || '{}'); } catch (_err) { return; }
+    const shape = shapes[select.value] || ['combined_single_limit'];
+    slots.forEach((slot) => { if (!shape.includes(slot.dataset.limitSlot)) more.append(slot); });
+    shape.forEach((field) => {
+      const slot = slots.find((candidate) => candidate.dataset.limitSlot === field);
+      if (slot) cell.append(slot);
+    });
+  });
 
   // Customer page: All / Active filter over already-rendered rows. Without
   // JavaScript every row stays visible.

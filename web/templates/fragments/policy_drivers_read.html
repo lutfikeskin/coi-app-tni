@@ -3,7 +3,7 @@
 <section id="policy-drivers" class="policy-section" data-policy-section aria-labelledby="policy-drivers-title">
   {{ sections.read_head("policy-drivers", "Drivers", count=detail.driver_rows | length,
      edit_href="/database/policies/%d/drivers/edit" % detail.policy.id, can_edit=detail.can_edit,
-     notice=driver_notice) }}
+     notice=driver_notice, notice_tone=notice_tone or "success") }}
   <div class="policy-card">
     {% if detail.driver_rows %}
     <ul id="policy-driver-rows" class="policy-rows policy-collapsible" data-ledger-collapsible>

@@ -2,7 +2,7 @@
 <section id="policy-coverages" class="policy-section" data-policy-section aria-labelledby="policy-coverages-title">
   {{ sections.read_head("policy-coverages", "Coverages", count=detail.coverage_rows | length,
      edit_href="/database/policies/%d/coverages/edit" % detail.policy.id, can_edit=detail.can_edit,
-     notice=coverage_notice) }}
+     notice=coverage_notice, notice_tone=notice_tone or "success") }}
   <div class="policy-card">
     {% if detail.coverage_rows %}
     <div class="policy-table-scroll"><table class="policy-detail-table policy-coverage-table">

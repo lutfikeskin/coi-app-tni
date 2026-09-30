@@ -3,7 +3,7 @@
 <section id="policy-vehicles" class="policy-section" data-policy-section aria-labelledby="policy-vehicles-title">
   {{ sections.read_head("policy-vehicles", "Vehicles", count=detail.vehicle_rows | length,
      edit_href="/database/policies/%d/vehicles/edit" % detail.policy.id, can_edit=detail.can_edit,
-     notice=vehicle_notice) }}
+     notice=vehicle_notice, notice_tone=notice_tone or "success") }}
   <div class="policy-card">
     {% if detail.vehicle_rows %}
     <div class="policy-table-scroll"><table class="policy-detail-table policy-vehicle-table">

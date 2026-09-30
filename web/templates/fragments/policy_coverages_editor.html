@@ -1,13 +1,13 @@
 {% import "macros/policy_sections.html" as sections %}
-{% from "fragments/process_policies_review_editors.html" import review_coverage_editor %}
+{% from "fragments/policy_table_editors.html" import coverage_table_editor %}
 <section id="policy-coverages" class="policy-section is-editing" data-policy-section data-editing aria-labelledby="policy-coverages-title">
   <form class="coverage-editor" {{ sections.form_attrs("/database/policies/%d/coverages" % coverage_editor.policy_id, "policy-coverages", "coverage", draft=coverage_editor.message is not none) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ coverage_editor.version }}">
     {{ sections.edit_head("policy-coverages", "Coverages", "Save coverages", coverage_editor.cancel_href, count=coverage_editor.rows | length) }}
     {% if coverage_editor.message %}<p class="form-notice notice-error" role="alert">{{ coverage_editor.message }}</p>{% endif %}
-    <div class="policy-card is-editing">
-      {{ review_coverage_editor(coverage_editor, saved_policy=true) }}
+    <div class="policy-card is-editing is-table-editor">
+      {{ coverage_table_editor(coverage_editor) }}
     </div>
   </form>
 </section>

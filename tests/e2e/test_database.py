@@ -76,7 +76,12 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         coverages.get_by_role("button", name="Add coverage", exact=True).click()
         row = coverages.locator("[data-coverage-row]").last
         row.get_by_role("combobox", name="New coverage type").select_option("COMP")
+        # The Limit cell takes the chosen type's shape: comprehensive is a descriptor.
+        expect(row.get_by_role("textbox", name="New coverage Descriptor")).to_be_visible()
         row.get_by_role("textbox", name="New coverage Deductible", exact=True).fill("0")
+        # Fields without a column open under the row from More.
+        expect(row.get_by_role("combobox", name="New coverage VIN")).to_be_hidden()
+        row.get_by_role("button", name="More").click()
         expect(row.get_by_role("combobox", name="New coverage VIN")).to_be_visible()
         expect(
             row.get_by_role("textbox", name="New coverage Deductible", exact=True)
