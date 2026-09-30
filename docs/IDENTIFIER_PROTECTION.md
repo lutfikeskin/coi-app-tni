@@ -14,14 +14,24 @@ AI provider:
 | `VIN` | `VIN-02Q` | 17-char VINs (check digit validated for high confidence) |
 | `DL` | `DL-03X` | labelled driver license numbers, driver-table columns |
 | `SSN` | `SSN-04E` | `NNN-NN-NNNN` and labelled 9-digit values |
-| `EIN` | `EIN-06T` | `NN-NNNNNNN` and FEIN/EIN/Tax ID labelled values |
-| `DOB` | `DOB-07R` | dates after DOB labels and under DOB columns |
-| `PHONE` | `PHONE-08K` | formatted phone numbers and labelled 10-digit values |
-| `EMAIL` | `EMAIL-09N` | email addresses |
+| `EIN` | `EIN-06U` | `NN-NNNNNNN` and FEIN/EIN/Tax ID labelled values |
+| `DOB` | `DOB-07B` | dates after DOB labels and under DOB columns |
+| `PHONE` | `PHONE-08J` | formatted phone numbers and labelled 10-digit values |
+| `EMAIL` | `EMAIL-09R` | email addresses |
 | `ID` | `ID-05M` | low-confidence fallbacks (bare 9-digit numbers, OCR heuristics) |
 
+Each token is its kind, a per-kind counter and a check letter derived from the
+counter; the shapes above are the first real token for that counter. The
+notice sent to the model uses example tokens with deliberately wrong check
+letters, so an example the model copies restores to nothing
+(`PROTECTION_TOKEN_UNRESOLVED`) rather than to a real value.
+
 Tokens are stable within one run (same value → same token) and restore to the
-original value on the way back from the provider. Names, addresses and other
+original value on the way back from the provider. Identity is per kind: the
+same digits as a policy number and as an SSN get separate tokens. Email
+domains match case-insensitively, but the part before `@` is case-sensitive,
+so `A.B@example.test` and `a.b@example.test` get separate tokens; both are
+protected and each restores to its own spelling. Names, addresses and other
 PII are **not** protected — that is a deliberate scope decision.
 
 ## Pipeline position and flow
@@ -90,6 +100,7 @@ Validation/review finding codes (never block, surface in review):
 | --- | --- | --- |
 | `PROTECTION_PAGES_WITHHELD` | pages were withheld before AI processing | check those pages manually |
 | `PROTECTION_OCR_USED` | identifiers were located via OCR | verify token fields against the document |
+| `PROTECTION_IMAGES_WITHHELD` | embedded images on text pages were blanked because OCR was not used | check those images against the source document |
 | `PROTECTION_TOKEN_UNRESOLVED` | the AI response cited an unknown token | affected fields were left empty; verify |
 | `PROTECTION_UNPROTECTED_VALUE_RETURNED` | the response contained an unprotected identifier shape | verify identifiers against the document |
 
