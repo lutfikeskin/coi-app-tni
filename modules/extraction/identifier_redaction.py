@@ -17,7 +17,12 @@ import numpy as np
 import pymupdf
 
 from .identifier_detection import (
+    CONFIDENCE_HIGH,
     EIN_FORMATTED_RE,
+    EMAIL_RE,
+    KIND_ID,
+    PHONE_VALUE_RE,
+    SSN_DOTTED_RE,
     SSN_FORMATTED_RE,
     VIN_RE,
     Claims,
@@ -26,6 +31,7 @@ from .identifier_detection import (
     assemble_rows,
     compact,
     find_leaks,
+    sweep_values,
     vin_check_digit_valid,
 )
 from .identifier_ocr import OCR_DPI, OcrJob, recognize_many, render_region
@@ -89,11 +95,13 @@ class _PagePlan:
     # Per-region OCR cache keys (aligned with ocr_regions; None when the
     # region cannot reuse another page's recognition result).
     ocr_cache_keys: list[tuple | None] = field(default_factory=list)
+    ocr_required: list[bool] = field(default_factory=list)
     ocr_redactions: list[pymupdf.Rect] = field(default_factory=list)
     withheld: bool = False
     withhold_reason: str | None = None
     scanned: bool = False
     risk_reasons: set[str] = field(default_factory=set)
+    native_on_raster: bool = False
 
     @property
     def visual_risk(self) -> bool:
@@ -158,6 +166,43 @@ def native_rows(page, page_index: int) -> list[TextRow]:
     )
     rows, _unmapped = _rows_from_raw(raw, page_index)
     return rows
+
+
+def native_line_rows(page, page_index: int) -> list[TextRow]:
+    raw = page.get_text(
+        "rawdict",
+        flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_LIGATURES,
+    )
+    rows = []
+    for block in raw.get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            line_rows, _unmapped = _rows_from_raw(
+                {"blocks": [{"type": 0, "lines": [line]}]}, page_index
+            )
+            rows.extend(line_rows)
+    return rows
+
+
+def sweep_native_line_rows(
+    plan: _PagePlan,
+    line_rows: list[TextRow],
+    pattern: re.Pattern[str] | None,
+    kind_for=None,
+) -> None:
+    if pattern is None:
+        return
+    for row in line_rows:
+        hits = sweep_values([row], pattern, Claims(), kind_for=kind_for)
+        if not hits:
+            continue
+        index = len(plan.rows)
+        plan.rows.append(row)
+        for detection in hits:
+            detection = replace(detection, row_index=index)
+            plan.claims.add(index, detection.start, detection.end)
+            plan.detections.append(detection)
 
 
 def _text_capable_images(infos: list[dict], page) -> list[tuple[pymupdf.Rect, dict]]:
@@ -235,6 +280,10 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
     text_chars = sum(len(row.text.strip()) for row in rows)
 
     infos = page.get_image_info(hashes=True)
+    for info in infos:
+        image_box = pymupdf.Rect(info["bbox"]) if info.get("bbox") else None
+        if image_box is None or image_box.is_empty or not page.rect.contains(image_box):
+            plan.risk_reasons.add("clipped_image")
     images = _text_capable_images(infos, page)
     clusters = _cluster_rects([rect for rect, _info in images])
     page_area = abs(page.rect)
@@ -245,6 +294,11 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
     cdrawings = page.get_cdrawings()
     plan.risk_reasons |= _text_layer_risk_reasons(page, unmapped, cdrawings)
 
+    if "clipped_image" in plan.risk_reasons and not use_ocr:
+        plan.withheld = True
+        plan.withhold_reason = "unverified"
+        return plan
+
     if text_chars < MIN_PAGE_TEXT_CHARS:
         has_raster = bool(infos)
         has_vectors = len(cdrawings) >= MIN_DRAWINGS_FOR_VECTOR_PAGE
@@ -252,6 +306,7 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
             if use_ocr:
                 plan.ocr_regions.append(pymupdf.Rect(page.rect))
                 plan.ocr_cache_keys.append(None)
+                plan.ocr_required.append(True)
                 plan.scanned = True
                 plan.risk_reasons.add("image")
             else:
@@ -261,6 +316,7 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
             if use_ocr:
                 plan.ocr_regions.append(pymupdf.Rect(page.rect))
                 plan.ocr_cache_keys.append(None)
+                plan.ocr_required.append(True)
             else:
                 plan.withheld = True
                 plan.withhold_reason = "untrusted_text"
@@ -274,16 +330,24 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
             return plan
         plan.ocr_regions.append(pymupdf.Rect(page.rect))
         plan.ocr_cache_keys.append(None)
+        plan.ocr_required.append(True)
     for rect, members in clusters:
         key = None
         if len(members) == 1:
             image_rect, info = images[members[0]]
             digest = info.get("digest")
-            if digest:
-                key = (digest, round(image_rect.width), round(image_rect.height))
+            transform = info.get("transform")
+            if digest and transform:
+                key = (
+                    digest,
+                    tuple(transform[:4]),
+                    round(image_rect.width),
+                    round(image_rect.height),
+                )
         if use_ocr:
             plan.ocr_regions.append(rect)
             plan.ocr_cache_keys.append(key)
+            plan.ocr_required.append(False)
         else:
             plan.blank_rects.append(rect)
         plan.risk_reasons.add("image")
@@ -325,11 +389,18 @@ def reconcile_ocr_detections(plan: _PagePlan) -> None:
             value = compact(detection.value)
             for candidate in native:
                 known = compact(candidate.value)
-                same_value = value == known or (
+                authoritative = (
+                    plan.native_on_raster
+                    and candidate.confidence == CONFIDENCE_HIGH
+                    and detection.kind in (candidate.kind, KIND_ID)
+                )
+                same_value = authoritative or value == known or (
                     detection.kind == "EMAIL" and known.startswith(value)
                     and len(value) >= 0.75 * len(known)
                 )
-                if candidate.kind != detection.kind or not same_value or box is None:
+                if not (candidate.kind == detection.kind or authoritative):
+                    continue
+                if not same_value or box is None:
                     continue
                 native_box = plan.rows[candidate.row_index].span_box(candidate.start, candidate.end)
                 if native_box is None:
@@ -337,7 +408,9 @@ def reconcile_ocr_detections(plan: _PagePlan) -> None:
                 a, b = pymupdf.Rect(box), pymupdf.Rect(native_box)
                 area = min(abs(a), abs(b))
                 if area and abs(a & b) >= 0.6 * area:
-                    detection = replace(detection, value=candidate.value)
+                    detection = replace(
+                        detection, kind=candidate.kind, value=candidate.value
+                    )
                     break
         kept.append(detection)
     plan.detections = kept
@@ -349,12 +422,21 @@ def _fit_fontsize(token: str, rect: pymupdf.Rect) -> float:
     return max(MIN_TOKEN_FONTSIZE, min(rect.height * 0.8, by_width))
 
 
-def _redaction_rect(row: TextRow, detection: Detection) -> pymupdf.Rect | None:
+def _redaction_rect(
+    row: TextRow, detection: Detection, raster_native: bool = False
+) -> pymupdf.Rect | None:
     if row.source != "ocr":
         box = row.span_box(detection.start, detection.end)
         if box is None:
             return None
         rect = pymupdf.Rect(box)
+        if raster_native:
+            return pymupdf.Rect(
+                rect.x0 - OCR_RECT_PAD,
+                rect.y0 - OCR_RECT_PAD,
+                rect.x1 + OCR_RECT_PAD,
+                rect.y1 + OCR_RECT_PAD,
+            )
         inset = min(NATIVE_RECT_INSET, rect.width / 4)
         return pymupdf.Rect(rect.x0 + inset, rect.y0, rect.x1 - inset, rect.y1)
     # OCR char boxes are even-division estimates and can sit off the true ink,
@@ -402,6 +484,8 @@ def _redact_page(page, plan: _PagePlan, vault: IdentifierVault) -> None:
         notice = (
             UNTRUSTED_TEXT_PAGE_NOTICE
             if plan.withhold_reason == "untrusted_text"
+            else UNVERIFIED_PAGE_NOTICE
+            if plan.withhold_reason == "unverified"
             else WITHHELD_PAGE_NOTICE
         )
         withhold_page(page, notice)
@@ -410,11 +494,13 @@ def _redact_page(page, plan: _PagePlan, vault: IdentifierVault) -> None:
     vertical_tokens = []
     placements = []
     for detection in plan.detections:
-        rect = _redaction_rect(plan.rows[detection.row_index], detection)
+        rect = _redaction_rect(
+            plan.rows[detection.row_index], detection, plan.native_on_raster
+        )
         if rect is None or rect.is_empty:
             continue
         token = vault.token_for(detection.kind, detection.value, detection.source)
-        if detection.source == "ocr":
+        if detection.source == "ocr" or plan.native_on_raster:
             plan.ocr_redactions.append(rect)
         vertical = plan.rows[detection.row_index].vertical
         for existing in placements:
@@ -511,6 +597,18 @@ class VerificationReport:
     ms: int = 0
 
 
+def _residual_shapes(text: str) -> bool:
+    if (
+        SSN_FORMATTED_RE.search(text)
+        or SSN_DOTTED_RE.search(text)
+        or EIN_FORMATTED_RE.search(text)
+        or EMAIL_RE.search(text)
+        or PHONE_VALUE_RE.search(text)
+    ):
+        return True
+    return any(vin_check_digit_valid(match.group(0)) for match in VIN_RE.finditer(text))
+
+
 def visual_text_leak(text: str, pattern: re.Pattern[str] | None) -> bool:
     """True when rendered text still contains a protected or identifier-shaped value.
 
@@ -518,9 +616,7 @@ def visual_text_leak(text: str, pattern: re.Pattern[str] | None) -> bool:
     """
     if pattern is not None and pattern.search(text):
         return True
-    if SSN_FORMATTED_RE.search(text) or EIN_FORMATTED_RE.search(text):
-        return True
-    return any(vin_check_digit_valid(match.group(0)) for match in VIN_RE.finditer(text))
+    return _residual_shapes(text)
 
 
 def _decoded_xref_strings(obj: str) -> list[str]:
@@ -537,16 +633,27 @@ def _decoded_xref_strings(obj: str) -> list[str]:
     return decoded
 
 
+_PLAIN_TEXT_FLAGS = pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_LIGATURES
+
+
+def _xref_string_entry(check, xref: int, key: str) -> str | None:
+    key_type, value = check.xref_get_key(xref, key)
+    return value if key_type == "string" else None
+
+
 def text_and_xref_leaks(protected: bytes, pattern: re.Pattern[str] | None):
     """Checks 1 and 3: per-page text-layer leaks and document-level xref leaks."""
     leak_pages: set[int] = set()
     document_leak = False
-    if pattern is None:
-        return leak_pages, document_leak
     check = pymupdf.open(stream=protected, filetype="pdf")
     try:
         for index, page in enumerate(check):
-            if find_leaks(native_rows(page, index), pattern):
+            if visual_text_leak(page.get_text("text", flags=_PLAIN_TEXT_FLAGS), pattern):
+                leak_pages.add(index)
+                continue
+            if any(
+                visual_text_leak(row.text, pattern) for row in native_rows(page, index)
+            ):
                 leak_pages.add(index)
         for xref in range(1, check.xref_length()):
             try:
@@ -555,7 +662,19 @@ def text_and_xref_leaks(protected: bytes, pattern: re.Pattern[str] | None):
                 continue
             if not obj:
                 continue
-            if pattern.search(obj) or any(pattern.search(text) for text in _decoded_xref_strings(obj)):
+            if pattern is not None and (
+                pattern.search(obj)
+                or any(pattern.search(text) for text in _decoded_xref_strings(obj))
+            ):
+                document_leak = True
+                break
+            strings = _decoded_xref_strings(obj)
+            if obj.lstrip().startswith("<<"):
+                for key in check.xref_get_keys(xref) or ():
+                    value = _xref_string_entry(check, xref, key)
+                    if value:
+                        strings.append(value)
+            if any(_residual_shapes(text) for text in strings):
                 document_leak = True
                 break
     finally:
@@ -625,7 +744,9 @@ __all__ = [
     "UNVERIFIED_PAGE_NOTICE",
     "VerificationReport",
     "WITHHELD_PAGE_NOTICE",
+    "native_line_rows",
     "native_rows",
+    "sweep_native_line_rows",
     "strip_side_channels",
     "text_and_xref_leaks",
     "verify_document",

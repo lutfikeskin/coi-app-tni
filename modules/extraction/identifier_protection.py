@@ -17,12 +17,14 @@ or persists identifier values.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
 import pymupdf
 
 from core.logger import logger
@@ -50,10 +52,12 @@ from .identifier_redaction import (
     _PagePlan,
     _plan_page,
     _redact_page,
+    native_line_rows,
     native_rows,
     rasterize_untrusted_page,
     reconcile_ocr_detections,
     strip_side_channels,
+    sweep_native_line_rows,
     text_and_xref_leaks,
     verify_document,
     withhold_page,
@@ -88,6 +92,7 @@ REASON_FAILED = "PROTECTION_FAILED"
 # Validation reason codes (registered in validation/result.py).
 CODE_PAGES_WITHHELD = "PROTECTION_PAGES_WITHHELD"
 CODE_OCR_USED = "PROTECTION_OCR_USED"
+CODE_IMAGES_WITHHELD = "PROTECTION_IMAGES_WITHHELD"
 CODE_TOKEN_UNRESOLVED = "PROTECTION_TOKEN_UNRESOLVED"
 CODE_UNPROTECTED_VALUE = "PROTECTION_UNPROTECTED_VALUE_RETURNED"
 
@@ -130,6 +135,7 @@ class ProtectionResult:
     ocr_ms: int = 0
     verify_ms: int = 0
     ocr_workers: int = 0
+    ocr_attempted: bool = False
     scanned_policy: str = SCANNED_OCR
 
     @property
@@ -160,6 +166,17 @@ class ProtectionResult:
                     None,
                     f"Pages {_page_list(self.ocr_pages)} relied on OCR to locate identifiers; verify "
                     "policy numbers, VINs and license numbers from those pages against the document.",
+                )
+            )
+        if self.images_blanked:
+            found.append(
+                ValidationFinding(
+                    "WARNING",
+                    CODE_IMAGES_WITHHELD,
+                    "document.images",
+                    None,
+                    f"{self.images_blanked} embedded image region(s) were withheld from AI "
+                    "processing; review them against the source document.",
                 )
             )
         if self.vault.unresolved_tokens:
@@ -245,6 +262,7 @@ class ProtectionResult:
             "ocr_ms": self.ocr_ms,
             "verify_ms": self.verify_ms,
             "ocr_workers": self.ocr_workers,
+            "ocr_attempted": self.ocr_attempted,
             "notes": self.notes(),
         }
 
@@ -265,12 +283,14 @@ def findings_from_summary(summary: Any) -> tuple[ValidationFinding, ...]:
     vault.unresolved_tokens = unresolved if isinstance(unresolved, int) and unresolved > 0 else 0
     unvaulted = summary.get("unvaulted_values")
     vault.unvaulted_values = unvaulted if isinstance(unvaulted, int) and unvaulted > 0 else 0
+    images_blanked = summary.get("images_blanked")
     result = ProtectionResult(
         status=str(summary.get("status") or STATUS_PROTECTED),
         protected_bytes=None,
         vault=vault,
         pages_withheld=tuple(int(p) for p in summary.get("pages_withheld") or [] if isinstance(p, int)),
         ocr_pages=tuple(int(p) for p in summary.get("ocr_pages") or [] if isinstance(p, int)),
+        images_blanked=images_blanked if isinstance(images_blanked, int) and images_blanked > 0 else 0,
     )
     return result.findings()
 
@@ -279,7 +299,7 @@ def _page_list(pages: tuple[int, ...]) -> str:
     return ", ".join(str(page) for page in pages)
 
 
-def _blocked(vault, page_count, reason, message, started, scanned, *, withheld_reasons=None) -> ProtectionResult:
+def _blocked(vault, page_count, reason, message, started, scanned, *, withheld_reasons=None, ocr_attempted=False) -> ProtectionResult:
     return ProtectionResult(
         status=STATUS_BLOCKED,
         protected_bytes=None,
@@ -291,6 +311,7 @@ def _blocked(vault, page_count, reason, message, started, scanned, *, withheld_r
         scanned_policy=scanned,
         pages_withheld=tuple(sorted(withheld_reasons or {})),
         withheld_reasons=dict(withheld_reasons or {}),
+        ocr_attempted=ocr_attempted,
     )
 
 
@@ -380,9 +401,18 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
         # coordinates. Flatten /Rotate first while preserving the appearance.
         doc[index].remove_rotation()
         plan = _plan_page(doc[index], index, use_ocr=use_ocr)
-        if use_ocr and "type3_font" in plan.risk_reasons:
+        if use_ocr and plan.risk_reasons & {"type3_font", "glyph_vectors", "clipped_image"}:
+            trusted_native = (
+                plan.rows
+                if plan.risk_reasons & {"glyph_vectors", "clipped_image"}
+                and not plan.risk_reasons & {"type3_font", "unmapped_glyphs"}
+                else []
+            )
             rasterize_untrusted_page(doc, index)
             plan = _plan_page(doc[index], index, use_ocr=True)
+            if trusted_native:
+                plan.rows.extend(trusted_native)
+                plan.native_on_raster = True
         plans.append(plan)
 
     withheld_reasons = {
@@ -416,46 +446,65 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
     # is recognised once and its rows translated onto each placement.
     ocr_started = time.perf_counter()
     image_ocr_cache: dict[tuple, tuple[pymupdf.Rect, list[TextRow]]] = {}
-    queued_keys: dict[tuple, list[tuple[int, pymupdf.Rect]]] = {}
+    queued_keys: dict[tuple, list[tuple[int, int, pymupdf.Rect]]] = {}
+    region_rows: dict[tuple[int, int], list[TextRow]] = {}
     jobs = []
     job_keys = []
     for index, (page, plan) in enumerate(zip(doc, plans)):
-        for region, key in zip(plan.ocr_regions, plan.ocr_cache_keys):
-            if key is not None and key in queued_keys:
-                queued_keys[key].append((index, region))
-                continue
+        for region_index, (region, key) in enumerate(zip(plan.ocr_regions, plan.ocr_cache_keys)):
             job = render_region(page, region, index)
-            if job is not None:
-                jobs.append((index, job))
-                job_keys.append((key, region))
-                if key is not None:
-                    queued_keys[key] = []
-    for (index, _job), (key, region), rows in zip(
-        jobs, job_keys, recognize_many([job for _index, job in jobs])
+            if job is None:
+                region_rows[(index, region_index)] = []
+                continue
+            if key is not None:
+                key = (
+                    key,
+                    tuple(int(v) for v in job.image.shape),
+                    hashlib.sha256(np.ascontiguousarray(job.image)).digest(),
+                )
+                if key in queued_keys:
+                    queued_keys[key].append((index, region_index, region))
+                    continue
+            jobs.append((index, region_index, job))
+            job_keys.append((key, region))
+            if key is not None:
+                queued_keys[key] = []
+    for (index, region_index, _job), (key, region), rows in zip(
+        jobs, job_keys, recognize_many([job for _index, _rindex, job in jobs])
     ):
         plans[index].rows.extend(rows)
+        region_rows[(index, region_index)] = rows
         if key is not None:
             image_ocr_cache.setdefault(key, (region, rows))
     # Repeated placements reuse the recognised rows, shifted by their delta.
     for key, waiters in queued_keys.items():
         base_rect, base_rows = image_ocr_cache[key]
-        for index, region in waiters:
-            plans[index].rows.extend(
-                _translated_rows(base_rows, region.x0 - base_rect.x0, region.y0 - base_rect.y0, index)
+        for index, region_index, region in waiters:
+            translated = _translated_rows(
+                base_rows, region.x0 - base_rect.x0, region.y0 - base_rect.y0, index
             )
+            plans[index].rows.extend(translated)
+            region_rows[(index, region_index)] = translated
     ocr_ms = _elapsed_ms(ocr_started)
+    ocr_attempted = any(plan.ocr_regions for plan in plans)
 
     for index, plan in enumerate(plans):
-        if plan.scanned and not any(row.text.strip() for row in plan.rows if row.source == "ocr"):
-            plan.withheld = True
-            plan.withhold_reason = "ocr_unreadable"
-            withheld_reasons[index + 1] = "ocr_unreadable"
+        for region_index, (region, required) in enumerate(zip(plan.ocr_regions, plan.ocr_required)):
+            rows = region_rows.get((index, region_index))
+            if rows:
+                continue
+            if required:
+                plan.withheld = True
+                plan.withhold_reason = "ocr_unreadable"
+                withheld_reasons[index + 1] = "ocr_unreadable"
+                break
+            plan.blank_rects.append(pymupdf.Rect(region))
     withheld = tuple(sorted(withheld_reasons))
     if page_count and len(withheld) * 2 > page_count:
         doc.close()
         return _blocked(vault, page_count, REASON_MOSTLY_WITHHELD,
             "Required page content could not be read locally; the document was not sent to the AI provider.",
-            started, scanned, withheld_reasons=withheld_reasons)
+            started, scanned, withheld_reasons=withheld_reasons, ocr_attempted=ocr_attempted)
 
     for plan in plans:
         # Column detection walks rows top to bottom, so native and OCR rows
@@ -493,6 +542,14 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
             )
         plan.detections.sort(key=lambda d: (d.row_index, d.start))
         reconcile_ocr_detections(plan)
+    if combined is not None:
+        for index, (page, plan) in enumerate(zip(doc, plans)):
+            if plan.withheld:
+                continue
+            sweep_native_line_rows(
+                plan, native_line_rows(page, index), combined, kind_for=vault.kind_for_value
+            )
+            plan.detections.sort(key=lambda d: (d.row_index, d.start))
     low_confidence = sum(
         1 for plan in plans for detection in plan.detections if detection.confidence == CONFIDENCE_LOW
     )
@@ -570,11 +627,13 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
         ocr_ms=ocr_ms,
         verify_ms=verify_ms,
         ocr_workers=ocr_workers() if use_ocr else 0,
+        ocr_attempted=ocr_attempted,
         scanned_policy=scanned,
     )
 
 
 __all__ = [
+    "CODE_IMAGES_WITHHELD",
     "CODE_OCR_USED",
     "CODE_PAGES_WITHHELD",
     "CODE_TOKEN_UNRESOLVED",

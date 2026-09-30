@@ -15,6 +15,7 @@ from core.policy_limits import derive_policy_limit_display
 from utils.naic_utils import normalize_naic
 from utils.vehicle_utils import normalize_vin
 
+from modules.extraction.identifier_detection import KIND_VIN
 from modules.extraction.provider import (
     CacheReference,
     DocumentReference,
@@ -210,6 +211,29 @@ def build_targeted_verification_request(
         raise ValueError("targeted verification requires between one and twelve targets")
     if document is None and cache is None:
         raise ValueError("targeted verification requires document or cache context")
+    identifier_values: list[tuple[str, str]] = []
+    declared: set[tuple[str, str]] = set()
+
+    def _declare(kind: str, value: Any) -> None:
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            return
+        text = str(value)
+        if not text.strip():
+            return
+        pair = (kind, text)
+        if pair not in declared:
+            declared.add(pair)
+            identifier_values.append(pair)
+
+    for target in target_list:
+        if target.code == "INVALID_VIN":
+            _declare(KIND_VIN, target.current_value)
+        elif target.code == "COVERAGE_SOURCE_CHECK" and isinstance(target.current_value, Mapping):
+            for vin in target.current_value.get("vehicle_vins") or ():
+                _declare(KIND_VIN, vin)
+            for row in target.current_value.get("rows") or ():
+                if isinstance(row, Mapping):
+                    _declare(KIND_VIN, row.get("vehicle_vin"))
     prompt_targets = [
         {
             "target_id": target.target_id,
@@ -274,6 +298,7 @@ def build_targeted_verification_request(
             "target_count": len(target_list),
             "target_ids": tuple(target.target_id for target in target_list),
         },
+        identifier_values=tuple(identifier_values),
     )
 
 

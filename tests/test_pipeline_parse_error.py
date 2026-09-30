@@ -274,7 +274,9 @@ class TestPipelineDiagnosticStages:
         transport.create_cache.assert_called_once_with(uploaded_file)
         transport.save_cache_metadata.assert_called_once()
         save_args = transport.save_cache_metadata.call_args.args
-        assert save_args[0] == "abc123"
+        assert save_args[0] == pipeline_module._provider_cache_identity(
+            passthrough_identifier_protection.side_effect(b"%PDF-mock-bytes")
+        )
         assert save_args[2] is created_cache
         transport.delete_document.assert_called_once_with(uploaded_file)
 

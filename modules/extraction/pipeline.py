@@ -1,3 +1,4 @@
+import hashlib
 import time
 from typing import Optional
 
@@ -76,6 +77,17 @@ def _provider_context_status(uploaded_file, active_cache) -> str:
     if not active_cache:
         return "unavailable"
     return "created" if uploaded_file else "reused"
+
+
+def _provider_cache_identity(protection) -> str:
+    material = (
+        str(protection.status).encode()
+        + b"\x00"
+        + str(protection.scanned_policy).encode()
+        + b"\x00"
+        + (protection.protected_bytes or b"")
+    )
+    return hashlib.sha256(material).hexdigest()
 
 
 class ExtractionPipeline:
@@ -246,7 +258,13 @@ class ExtractionPipeline:
         try:
             context_started = time.perf_counter()
             uploaded_file, active_cache = self._prepare_provider_context(
-                provider_bytes, processor, ctx, cache_system, status_callback
+                provider_bytes,
+                processor,
+                ctx,
+                cache_system,
+                status_callback,
+                cache_identity=_provider_cache_identity(protection),
+                allow_cache_reuse=not protection.ocr_attempted,
             )
             self._record_run_step(
                 ctx,
@@ -958,11 +976,24 @@ class ExtractionPipeline:
             logger.warning(f"Extraction run failure persistence unavailable: {exc}")
 
     def _prepare_provider_context(
-        self, file_bytes, processor, ctx, cache_system, status_callback
+        self,
+        file_bytes,
+        processor,
+        ctx,
+        cache_system,
+        status_callback,
+        *,
+        cache_identity: str | None = None,
+        allow_cache_reuse: bool = True,
     ):
         if status_callback:
             status_callback(" Checking Context Cache...")
-        active_cache = self._provider.get_reusable_cache(ctx.file_hash, cache_system)
+        identity = cache_identity or hashlib.sha256(file_bytes).hexdigest()
+        active_cache = (
+            self._provider.get_reusable_cache(identity, cache_system)
+            if allow_cache_reuse
+            else None
+        )
         uploaded_file = None
 
         if not active_cache:
@@ -974,17 +1005,20 @@ class ExtractionPipeline:
 
             if status_callback:
                 status_callback(" Creating Context Cache...")
-            if not cache_system.is_marked_non_cacheable(
-                ctx.file_hash
+            if not allow_cache_reuse:
+                if self._should_attempt_cache(processor):
+                    active_cache = self._provider.create_cache(uploaded_file)
+            elif not cache_system.is_marked_non_cacheable(
+                identity
             ) and self._should_attempt_cache(processor):
                 active_cache = self._provider.create_cache(uploaded_file)
                 if active_cache:
                     self._provider.save_cache_metadata(
-                        ctx.file_hash, cache_system, active_cache
+                        identity, cache_system, active_cache
                     )
             else:
                 cache_system.mark_non_cacheable(
-                    ctx.file_hash, "document_too_small_for_cache"
+                    identity, "document_too_small_for_cache"
                 )
                 logger.info("Skipping cache create (small/non-cacheable document).")
 

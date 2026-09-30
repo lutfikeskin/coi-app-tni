@@ -102,10 +102,16 @@ class StructuredGenerationRequest:
     request_type: str = "extraction"
     correlation_id: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    identifier_values: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "response_schema", _frozen_mapping(self.response_schema))
         object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
+        object.__setattr__(
+            self,
+            "identifier_values",
+            tuple(tuple(pair) for pair in self.identifier_values),
+        )
 
     @property
     def document_ref(self) -> OpaqueDocumentReference | None:

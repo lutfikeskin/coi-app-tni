@@ -174,8 +174,9 @@ _YEAR_RE = re.compile(r"^(?:19|20)\d{2}$")
 _ALNUM_RE = re.compile(r"[^A-Za-z0-9]")
 
 SSN_FORMATTED_RE = re.compile(r"(?<![\dA-Za-z-])\d{3}[- ]\d{2}[- ]\d{4}(?![\dA-Za-z-])")
+SSN_DOTTED_RE = re.compile(r"(?<![\dA-Za-z.])\d{3}\.\d{2}\.\d{4}(?![\dA-Za-z.])")
 SSN_BARE_RE = re.compile(r"(?<![\dA-Za-z-])\d{9}(?![\dA-Za-z-])")
-_SSN_LOOSE_RE = re.compile(r"[\s:#.]*(\d[\d\s\-]{7,12}\d)(?![\dA-Za-z])")
+_SSN_LOOSE_RE = re.compile(r"[\s:#.]*(\d[\d\s\-.]{7,12}\d)(?![\dA-Za-z])")
 SSN_LABEL_RE = re.compile(
     r"(?i)\b(?:ssn|ss\s*#|soc(?:ial)?\.?\s*sec(?:urity)?\.?(?:\s*(?:number|num|no|#))?)\b"
 )
@@ -191,7 +192,8 @@ _MONTH_NAME_RE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]
 _COMPACT_MONTH_DATE = rf"{_MONTH_NAME_RE}\d{{1,2}}\d{{4}}"
 _COMPACT_MONTH_DATE_RE = re.compile(rf"(?i)^(?:{_COMPACT_MONTH_DATE})(?:to{_COMPACT_MONTH_DATE})?$")
 DOB_VALUE_RE = re.compile(
-    rf"(?i)(?:\d{{1,2}}[/\-.]\d{{1,2}}[/\-.]\d{{2,4}}"
+    rf"(?i)(?:\d{{4}}-\d{{2}}-\d{{2}}"
+    rf"|\d{{1,2}}[/\-.]\d{{1,2}}[/\-.]\d{{2,4}}"
     rf"|{_MONTH_NAME_RE}\s*\d{{1,2}},?\s*\d{{4}}"
     rf"|\d{{1,2}}\s+{_MONTH_NAME_RE}\s+\d{{4}})"
 )
@@ -750,7 +752,7 @@ def detect_identifiers(rows: list[TextRow]) -> list[Detection]:
     return _ordered(found)
 
 
-def value_pattern(value: str) -> re.Pattern[str] | None:
+def value_pattern(value: str, kind: str | None = None) -> re.Pattern[str] | None:
     """Boundary-aware pattern matching a value with optional separators.
 
     ``"CA 1234567-01"`` and ``"CA1234567 01"`` both match the pattern built
@@ -760,8 +762,18 @@ def value_pattern(value: str) -> re.Pattern[str] | None:
     chars = compact(value)
     if len(chars) < 4:
         return None
-    body = r"[\s\-\u2013.]{0,2}".join(re.escape(char) for char in chars)
-    return re.compile(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])", re.IGNORECASE)
+    if kind == KIND_EMAIL or (kind is None and "@" in value):
+        stripped = value.strip()
+        local, sep, domain = stripped.rpartition("@")
+        if not sep:
+            return re.compile(rf"(?<![A-Za-z0-9])(?-i:{re.escape(stripped)})(?![A-Za-z0-9])")
+        return re.compile(
+            rf"(?<![A-Za-z0-9._%+-])(?-i:{re.escape(local)})@(?i:{re.escape(domain)})"
+            rf"(?![A-Za-z0-9-]|\.[A-Za-z0-9-])"
+        )
+    body = r"[\s\-\u2013./()+]{0,2}".join(re.escape(char) for char in chars)
+    exact = re.escape(value.strip())
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{exact}|{body})(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def sweep_values(
@@ -804,6 +816,7 @@ __all__ = [
     "EMAIL_RE",
     "PHONE_VALUE_RE",
     "SSN_BARE_RE",
+    "SSN_DOTTED_RE",
     "SSN_FORMATTED_RE",
     "VIN_RE",
     "assemble_rows",
