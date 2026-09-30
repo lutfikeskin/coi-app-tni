@@ -210,8 +210,8 @@ COI_IMAGE_TAG=<previous tag> dc up -d --no-build
 
 When it added a migration, the previous image cannot start against the newer
 schema (`migrate` stops at the unknown revision): restore the backup taken
-before the deploy, then start the previous tag. Remove old images now and then
-with `docker image rm coi-app:<tag>`.
+before the deploy as in Backups, ending with the previous tag. Remove old
+images now and then with `docker image rm coi-app:<tag>`.
 
 ### Backups
 
@@ -227,17 +227,23 @@ off the server and keep several days:
 dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > coi-$(date +%F).dump
 ```
 
-Restore into an empty database with only PostgreSQL running:
+To restore, stop everything that writes, replace the database with an empty
+one, restore into it, and start the release that matches the dump:
 
 ```bash
-dc up -d postgres
+dc stop web worker scheduler
+dc exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
 dc exec -T postgres sh -c 'pg_restore --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < coi.dump
+COI_IMAGE_TAG=<tag> dc up -d --no-build
 ```
 
-Then start the rest of the stack. A disk snapshot taken while PostgreSQL runs is
-not a reliable database backup. Dumps contain Gmail tokens that only the same
-`GMAIL_TOKEN_ENCRYPTION_KEY` can decrypt; keep the key with the other secrets.
-Test a restore on another machine before relying on the backups.
+On a new server, whose database is still empty, run only `dc up -d postgres`
+and the `pg_restore` line, then start the stack.
+
+A disk snapshot taken while PostgreSQL runs is not a reliable database backup.
+Dumps contain Gmail tokens that only the same `GMAIL_TOKEN_ENCRYPTION_KEY` can
+decrypt; keep the key with the other secrets. Test a restore on another machine
+before relying on the backups.
 
 ### Moving an existing installation
 
@@ -248,11 +254,13 @@ Test a restore on another machine before relying on the backups.
    telemetry hash correlation.
 2. Stop the old `web`, `worker`, and `scheduler`, so nothing writes to the old
    database and only one scheduler (and one Bitrix sync) ever runs.
-3. Dump the old database: `pg_dump -Fc --no-owner --no-privileges "<old
-   DATABASE_URL>" > coi.dump`. It restores only into the same or a newer
-   PostgreSQL major version; the compose file uses 18.
-4. Restore it as in Backups, **before** the first full start: otherwise
-   `migrate` creates an empty schema first.
+3. Dump the old database with a PostgreSQL 18 (or newer) `pg_dump`, for
+   example `docker run --rm postgres:18-alpine pg_dump -Fc --no-owner
+   --no-privileges "postgresql://<user>:<password>@<host>:<port>/<database>"
+   > coi.dump`. A dump restores only into the same or a newer major version;
+   the compose file uses 18.
+4. Run `dc up -d postgres` and the `pg_restore` line from Backups **before**
+   the first full start: otherwise `migrate` creates an empty schema first.
 5. Start the stack as in First installation (step 5), which also applies any
    newer migrations, and run steps 6 and 7.
 6. Switch DNS. The bucket needs no copy: its files expire within a day, so
@@ -260,6 +268,28 @@ Test a restore on another machine before relying on the backups.
 
 Keep the old installation stopped, not deleted, until the new one has served
 real traffic. Never run both at once.
+
+### Upgrading from the PostgreSQL 16 layout
+
+Installations started from an earlier version of this compose file keep
+PostgreSQL 16 data in the `coi_postgres_data` volume. PostgreSQL 18 refuses to
+start on it, so move the data with a dump before updating the checkout:
+
+1. With the earlier checkout still in place, `dc stop web worker scheduler`
+   and take a dump as in Backups; PostgreSQL 16 is still running and writes it.
+2. `dc down`, then copy the volume aside and remove it. `docker volume ls`
+   shows its full name, which ends in `_coi_postgres_data`:
+
+   ```bash
+   docker volume create coi_postgres16_copy
+   docker run --rm -v <name>:/from -v coi_postgres16_copy:/to alpine cp -a /from/. /to/
+   docker volume rm <name>
+   ```
+
+3. Update the checkout, run `dc up -d postgres` and the `pg_restore` line from
+   Backups, then start with
+   `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`.
+4. Remove `coi_postgres16_copy` once the new installation has run for a while.
 
 ### Behind another reverse proxy
 
