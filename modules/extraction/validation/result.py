@@ -34,6 +34,7 @@ _CODE_ORDER = (
     # Identifier-protection findings (system-owned, product-neutral).
     "PROTECTION_PAGES_WITHHELD",
     "PROTECTION_OCR_USED",
+    "PROTECTION_IMAGES_WITHHELD",
     "PROTECTION_TOKEN_UNRESOLVED",
     "PROTECTION_UNPROTECTED_VALUE_RETURNED",
 )

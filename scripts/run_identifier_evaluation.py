@@ -76,7 +76,7 @@ def check_annotations(root, case, result):
             value = occurrence["value"]
             # Read the existing mapping; never call token_for/protect_text here,
             # as that would manufacture detection success from the oracle.
-            token = result.vault._token_by_compact.get(compact(value))
+            token = result.vault.lookup_token(value=value)
             if token:
                 metrics["detected"] += 1
                 restored = json.loads(result.vault.restore_text(json.dumps({"value": token})))

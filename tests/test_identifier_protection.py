@@ -246,6 +246,99 @@ def test_restore_tolerates_token_drift_and_rejects_bad_check_letters():
     assert vault.unresolved_tokens == 1
 
 
+def json_escape(value: str) -> str:
+    import json
+
+    return json.dumps(value)[1:-1]
+
+
+def test_typed_identity_keeps_distinct_values_and_kinds_separate():
+    vault = ip.IdentifierVault()
+    first = vault.token_for(KIND_EMAIL, "a.b@example.test")
+    second = vault.token_for(KIND_EMAIL, "ab@example.test")
+    assert first != second
+    assert vault.restore_text(f'"{second}"') == '"ab@example.test"'
+    pol = vault.token_for(KIND_POL, "123456789")
+    ssn = vault.token_for(KIND_SSN, "123456789")
+    assert pol != ssn
+    assert vault.lookup_token("123456789", KIND_POL) == pol
+    assert vault.lookup_token("123456789", KIND_SSN) == ssn
+    before = vault.token_count
+    assert vault.lookup_token("a.b@example.test") == first
+    assert vault.lookup_token("nobody@else.test") is None
+    assert vault.token_count == before
+    assert vault.lookup_token("a.b@example.TEST", KIND_EMAIL) == first
+    assert vault.lookup_token("a.b@EXAMPLE.test") == first
+    assert vault.lookup_token("A.B@example.test", KIND_EMAIL) is None
+
+
+def test_email_matching_is_case_sensitive_in_local_part_only():
+    vault = ip.IdentifierVault()
+    lower = vault.token_for(KIND_EMAIL, "a.b@example.test")
+    upper = vault.token_for(KIND_EMAIL, "A.B@example.test")
+    assert lower != upper
+    protected = vault.protect_text("known a.b@example.test and A.B@example.test here")
+    assert protected == f"known {lower} and {upper} here"
+    restored = vault.restore_text(f'["{lower}","{upper}"]')
+    assert restored == '["a.b@example.test","A.B@example.test"]'
+    protected = vault.protect_text("reply a.b@EXAMPLE.test now")
+    assert protected == f"reply {lower} now"
+    protected = vault.protect_text("see prefix.a.b@example.test or a.b@example.test.extra")
+    third = vault.lookup_token("prefix.a.b@example.test", KIND_EMAIL)
+    fourth = vault.lookup_token("a.b@example.test.extra", KIND_EMAIL)
+    assert third is not None and fourth is not None
+    assert third != lower and fourth != lower
+    assert protected == f"see {third} or {fourth}"
+
+
+def test_value_pattern_matches_its_own_original_spelling():
+    for kind, value in (
+        (KIND_EMAIL, "Agent.One@Mail-Example.Test"),
+        (KIND_DOB, "01/02/1980"),
+        (KIND_DOB, "1980-01-02"),
+        (KIND_POL, "ABC/1234567"),
+        (KIND_PHONE, "+1 (212) 555-0148"),
+    ):
+        pattern = value_pattern(value, kind)
+        assert pattern is not None and pattern.search(value), (kind, value)
+    assert value_pattern("a.b@example.test").search("a.b@example.test")
+    pattern = value_pattern(POLICY)
+    assert pattern.search("Policy CA1234567 01 - Page 1")
+    assert not pattern.search("XCA123456701Y")
+
+
+def test_token_like_original_value_restores_without_cascade():
+    vault = ip.IdentifierVault()
+    pol_token = vault.token_for(KIND_POL, "VIN-01H")
+    vin_token = vault.token_for(KIND_VIN, VIN_A)
+    restored = vault.restore_text(f'["{pol_token}", "{vin_token}"]')
+    assert restored == f'["VIN-01H", "{VIN_A}"]'
+    assert vault.unresolved_tokens == 0
+    odd = 'Q\\"B-77'
+    odd_token = vault.token_for(KIND_ID, odd)
+    assert vault.restore_text(f'"{odd_token}"') == f'"{json_escape(odd)}"'
+    assert vault.restore_text("ID-99H") == ""
+    assert vault.restore_text('"ID-99H"') == "null"
+
+
+def test_vault_issues_beyond_three_digits_and_restores_last_exactly():
+    vault = ip.IdentifierVault()
+    values = [f"SYN{index:07d}" for index in range(1000)]
+    for value in values:
+        vault.token_for(KIND_ID, value)
+    token = vault.lookup_token(values[-1])
+    assert token is not None and len(token.split("-")[1]) > 3
+    assert vault.restore_text(f'"{token}"') == f'"{values[-1]}"'
+
+
+def test_token_issuance_fails_closed_at_kind_capacity():
+    vault = ip.IdentifierVault()
+    vault._counters[KIND_ID] = 999999
+    with pytest.raises(ValueError, match="token issuance limit"):
+        vault.token_for(KIND_ID, "SYN-CAP")
+    assert vault.lookup_token("SYN-CAP") is None
+
+
 def test_unvaulted_identifier_in_response_is_counted_and_flagged():
     vault = ip.IdentifierVault()
     vault.token_for(KIND_VIN, VIN_A)
@@ -261,6 +354,14 @@ def test_unvaulted_identifier_in_response_is_counted_and_flagged():
     assert vault2.unvaulted_values == 0
 
 
+def test_protect_text_tokenizes_labelled_dot_ssn():
+    vault = ip.IdentifierVault()
+    protected = vault.protect_text("driver SSN: 123.45.6789 on file")
+    assert "123.45.6789" not in protected
+    assert "SSN-01H" in protected
+    assert vault.restore_text('"SSN-01H"') == '"123.45.6789"'
+
+
 def test_protected_provider_guards_prompt_and_restores_response():
     vault = ip.IdentifierVault()
     vault.token_for(KIND_VIN, VIN_A)
@@ -274,6 +375,42 @@ def test_protected_provider_guards_prompt_and_restores_response():
     assert "VIN-01H" in sent.prompt
     assert ip.PROTECTED_TOKEN_NOTICE.strip() in sent.prompt
     assert result.text == f'{{"vin": "{VIN_A}"}}'
+
+
+def test_protected_provider_strips_declared_values_before_the_adapter():
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(text='{"vin": "VIN-01H"}')
+    guard = ip.ProtectedProvider(inner, vault)
+    malformed = "1HGCM82633AO04352"
+    request = StructuredGenerationRequest(
+        model="m",
+        prompt=f'current_value "{malformed}" and note "bad-naic"',
+        response_schema={},
+        identifier_values=((KIND_VIN, malformed),),
+    )
+    result = guard.generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    assert malformed not in sent.prompt
+    assert "VIN-01H" in sent.prompt
+    assert sent.identifier_values == ()
+    assert "bad-naic" in sent.prompt
+    assert result.text == f'{{"vin": "{malformed}"}}'
+
+
+def test_protected_provider_fails_closed_for_unprotectable_declared_value():
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+    guard = ip.ProtectedProvider(inner, vault)
+    request = StructuredGenerationRequest(
+        model="m",
+        prompt='current_value "AB"',
+        response_schema={},
+        identifier_values=((KIND_VIN, "AB"),),
+    )
+    with pytest.raises(ValueError):
+        guard.generate_structured(request)
+    inner.generate_structured.assert_not_called()
 
 
 # --------------------------------------------------------------------------- #
@@ -370,6 +507,20 @@ def test_same_bytes_yield_identical_tokens():
     assert first.protected_bytes is not None and second.protected_bytes is not None
 
 
+def test_labelled_dot_ssn_and_iso_dob_are_detected_and_redacted():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 80), "Driver record", fontsize=10)
+    page.insert_text((50, 110), "SSN: 123.45.6789", fontsize=10)
+    page.insert_text((50, 140), "DOB: 1980-01-02", fontsize=10)
+    result = ip.protect_document(doc.tobytes())
+    assert result.status == ip.STATUS_PROTECTED
+    text = _all_text(result.protected_bytes)
+    assert "123.45.6789" not in text and "1980-01-02" not in text
+    assert result.vault.restore_text('"SSN-01H"') == '"123.45.6789"'
+    assert result.vault.restore_text('"DOB-01H"') == '"1980-01-02"'
+
+
 def test_form_field_values_are_flattened_and_redacted():
     doc = pymupdf.open()
     page = doc.new_page(width=612, height=792)
@@ -453,7 +604,7 @@ def test_text_image_strip_is_blanked_when_ocr_is_off():
 def test_text_image_strip_is_ocrd_and_redacted():
     result = ip.protect_document(_image_strip_document().tobytes(), scanned=ip.SCANNED_OCR)
     assert result.status == ip.STATUS_PROTECTED
-    assert compact(POLICY) in result.vault._token_by_compact
+    assert result.vault.lookup_token(POLICY) is not None
     protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
     visible = "\n".join(row.text for row in ocr_rows(protected[0], protected[0].rect, 0))
     assert value_pattern(POLICY).search(visible) is None
@@ -582,7 +733,7 @@ def test_untrusted_text_layer_gets_first_pass_ocr_when_available():
         result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
     assert result.status == ip.STATUS_PROTECTED
     assert result.pages_withheld == ()
-    assert compact(POLICY) in result.vault._token_by_compact
+    assert result.vault.lookup_token(POLICY) is not None
 
 
 def test_ocr_vin_confusable_chars_are_repaired():
@@ -665,7 +816,7 @@ def test_repeated_image_ocr_runs_once_per_run():
         result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
     assert result.status == ip.STATUS_PROTECTED
     assert sum(job_counts) == 1
-    assert compact(POLICY) in result.vault._token_by_compact
+    assert result.vault.lookup_token(POLICY) is not None
     protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
     for page in protected:
         visible = "\n".join(
@@ -749,7 +900,7 @@ def test_scanned_document_with_ocr_is_redacted_and_flagged_for_review():
     # The OCR confusable pass can add extra low-confidence VINs (safe direction).
     assert counts["POL"] >= 2 and counts["VIN"] >= 2 and counts["DL"] == 2 and counts["SSN"] == 1
     for value in ALL_VALUES:
-        assert compact(value) in result.vault._token_by_compact
+        assert result.vault.lookup_token(value) is not None
     _assert_no_original_values(result.protected_bytes)
     assert [finding.code for finding in result.findings()] == [ip.CODE_OCR_USED]
     assert result.vault.restore_text('"VIN-01H"') == f'"{VIN_A}"'

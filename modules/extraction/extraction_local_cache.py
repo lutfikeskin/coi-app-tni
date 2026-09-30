@@ -10,6 +10,12 @@ from filelock import FileLock
 from core.logger import logger
 
 from .cache_version import CACHE_VERSION
+from .identifier_ocr import ocr_available
+from .identifier_protection import protection_mode, scanned_policy
+
+
+def _protection_segment() -> str:
+    return f"{protection_mode()}-{scanned_policy()}-{'ocr' if ocr_available() else 'noocr'}"
 
 # Cached results hold full extraction payloads. They are only an
 # optimisation, so anything older than this is a miss and is deleted.
@@ -120,7 +126,7 @@ class ExtractionCache:
     @staticmethod
     def _result_storage_key(file_hash: str, cache_scope: str) -> str:
         """Filesystem-safe key for cached extraction JSON (scope avoids cross-mode hits)."""
-        return f"{CACHE_VERSION}_{cache_scope}_{file_hash}"
+        return f"{CACHE_VERSION}_{cache_scope}_{_protection_segment()}_{file_hash}"
 
     def get(self, file_hash: str, cache_scope: str = "auto") -> dict | None:
         key = self._result_storage_key(file_hash, cache_scope)

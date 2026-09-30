@@ -27,6 +27,7 @@ from .identifier_detection import (
     KIND_DL,
     KINDS,
     PHONE_VALUE_RE,
+    SSN_DOTTED_RE,
     SSN_FORMATTED_RE,
     VIN_RE,
     compact,
@@ -36,9 +37,14 @@ from .identifier_detection import (
 from .provider import StructuredGenerationRequest, StructuredGenerationResult
 
 _TOKEN_CHECK_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"
-_TOKEN_BODY = r"(SSN|VIN|DL|POL|EIN|DOB|PHONE|EMAIL|ID)\s*-?\s*(\d{1,3})\s*([A-HJ-NP-Z])"
+_TOKEN_BODY = r"(SSN|VIN|DL|POL|EIN|DOB|PHONE|EMAIL|ID)\s*-?\s*(\d{1,6})\s*([A-HJ-NP-Z])"
 TOKEN_RE = re.compile(rf"(?<![A-Za-z0-9]){_TOKEN_BODY}(?![A-Za-z0-9])", re.IGNORECASE)
 QUOTED_TOKEN_RE = re.compile(rf'"\s*{_TOKEN_BODY}\s*"', re.IGNORECASE)
+_RESTORE_TOKEN_RE = re.compile(
+    rf'"\s*{_TOKEN_BODY}\s*"|(?<![A-Za-z0-9]){_TOKEN_BODY}(?![A-Za-z0-9])',
+    re.IGNORECASE,
+)
+_MAX_TOKENS_PER_KIND = 999999
 
 PROTECTED_TOKEN_NOTICE = (
     "\n\n--- PROTECTED IDENTIFIERS ---\n"
@@ -71,6 +77,7 @@ _KIND_LABELS = {
 # still tokenized before anything reaches the provider.
 _FRESH_VALUE_PATTERNS = (
     (KIND_SSN, SSN_FORMATTED_RE),
+    (KIND_SSN, SSN_DOTTED_RE),
     (KIND_VIN, VIN_RE),
     (KIND_EIN, EIN_FORMATTED_RE),
     (KIND_EMAIL, EMAIL_RE),
@@ -82,6 +89,7 @@ _FRESH_VALUE_PATTERNS = (
 # never protected.
 _UNVAULTED_CHECKS = (
     (KIND_SSN, SSN_FORMATTED_RE, None),
+    (KIND_SSN, SSN_DOTTED_RE, None),
     (KIND_EIN, EIN_FORMATTED_RE, None),
     (KIND_VIN, VIN_RE, vin_check_digit_valid),
     (KIND_EMAIL, EMAIL_RE, None),
@@ -96,17 +104,26 @@ def _format_token(kind: str, number: int) -> str:
     return f"{kind}-{number:02d}{_token_check(number)}"
 
 
+def _normalized_for(kind: str, value: str) -> str:
+    if kind == KIND_EMAIL:
+        stripped = value.strip()
+        local, sep, domain = stripped.rpartition("@")
+        return f"{local}@{domain.casefold()}" if sep else stripped
+    return compact(value)
+
+
 class IdentifierVault:
     """In-memory, per-run mapping between protected tokens and original values."""
 
     def __init__(self) -> None:
         self._value_by_token: dict[str, str] = {}
-        self._token_by_compact: dict[str, str] = {}
+        self._token_by_key: dict[tuple[str, str], str] = {}
         self._kind_by_token: dict[str, str] = {}
         self._source_by_token: dict[str, str] = {}
         self._counters: dict[str, int] = {kind: 0 for kind in KINDS}
-        self._patterns: dict[str, tuple[str, re.Pattern[str]]] = {}
+        self._patterns: dict[tuple[str, str], re.Pattern[str]] = {}
         self._combined: re.Pattern[str] | None = None
+        self._combined_keys: dict[str, tuple[str, str]] = {}
         self._combined_dirty = False
         self.unresolved_tokens = 0
         self.prompt_detections = 0
@@ -114,18 +131,20 @@ class IdentifierVault:
         self.unvaulted_kinds: Counter = Counter()
 
     def token_for(self, kind: str, value: str, source: str = "native") -> str:
-        key = compact(value)
-        token = self._token_by_compact.get(key)
+        key = (kind, _normalized_for(kind, value))
+        token = self._token_by_key.get(key)
         if token is None:
+            if self._counters[kind] >= _MAX_TOKENS_PER_KIND:
+                raise ValueError("Identifier protection token issuance limit reached.")
             self._counters[kind] += 1
             token = _format_token(kind, self._counters[kind])
-            self._token_by_compact[key] = token
+            self._token_by_key[key] = token
             self._value_by_token[token] = value.strip()
             self._kind_by_token[token] = kind
             self._source_by_token[token] = source
-            pattern = value_pattern(value)
+            pattern = value_pattern(value, kind)
             if pattern is not None:
-                self._patterns[key] = (kind, pattern)
+                self._patterns[key] = pattern
                 self._combined_dirty = True
         elif source != "ocr" and self._source_by_token.get(token) == "ocr":
             # A value first seen by OCR and later confirmed by the text layer
@@ -144,9 +163,18 @@ class IdentifierVault:
     def ocr_token_count(self) -> int:
         return sum(1 for source in self._source_by_token.values() if source == "ocr")
 
+    def lookup_token(self, value: str, kind: str | None = None) -> str | None:
+        if kind is not None:
+            return self._token_by_key.get((kind, _normalized_for(kind, value)))
+        for candidate in KINDS:
+            token = self._token_by_key.get((candidate, _normalized_for(candidate, value)))
+            if token is not None:
+                return token
+        return None
+
     def kind_for_value(self, text: str) -> str:
         """Kind of the vault value matching ``text``, or ``ID`` when unknown."""
-        token = self._token_by_compact.get(compact(text))
+        token = self.lookup_token(text)
         return self._kind_by_token.get(token, KIND_ID) if token else KIND_ID
 
     def combined_pattern(self) -> re.Pattern[str] | None:
@@ -156,13 +184,15 @@ class IdentifierVault:
         the wider span.  Rebuilt lazily whenever a token is added.
         """
         if self._combined_dirty:
-            parts = [
-                self._patterns[key][1].pattern
-                for key in sorted(self._patterns, key=lambda item: -len(item))
-            ]
-            self._combined = (
-                re.compile("|".join(f"(?i:{part})" for part in parts)) if parts else None
-            )
+            keys = sorted(self._patterns, key=lambda item: -len(item[1]))
+            parts = []
+            group_keys = {}
+            for index, key in enumerate(keys):
+                name = f"K{index}"
+                group_keys[name] = key
+                parts.append(f"(?P<{name}>(?i:{self._patterns[key].pattern}))")
+            self._combined = re.compile("|".join(parts)) if parts else None
+            self._combined_keys = group_keys
             self._combined_dirty = False
         return self._combined
 
@@ -179,7 +209,9 @@ class IdentifierVault:
         combined = self.combined_pattern()
         if combined is not None:
             text = combined.sub(
-                lambda match: self._token_by_compact.get(compact(match.group(0)), match.group(0)),
+                lambda match: self._token_by_key.get(
+                    self._combined_keys.get(match.lastgroup), match.group(0)
+                ),
                 text,
             )
         for kind, pattern in _FRESH_VALUE_PATTERNS:
@@ -199,22 +231,29 @@ class IdentifierVault:
             # Without issued tokens the model never saw the notice, so any
             # token-shaped string is document text and must stay untouched.
 
-            def _quoted(match: re.Match[str]) -> str:
-                value = self._resolve(match.group(1), match.group(2), match.group(3))
+            def _restore(match: re.Match[str]) -> str:
+                if match.group(1) is not None:
+                    kind, number, check, quoted = (
+                        match.group(1),
+                        match.group(2),
+                        match.group(3),
+                        True,
+                    )
+                else:
+                    kind, number, check, quoted = (
+                        match.group(4),
+                        match.group(5),
+                        match.group(6),
+                        False,
+                    )
+                value = self._resolve(kind, number, check)
                 if value is None:
                     self.unresolved_tokens += 1
-                    return "null"
-                return json.dumps(value, ensure_ascii=True)
+                    return "null" if quoted else ""
+                dumped = json.dumps(value, ensure_ascii=True)
+                return dumped if quoted else dumped[1:-1]
 
-            def _bare(match: re.Match[str]) -> str:
-                value = self._resolve(match.group(1), match.group(2), match.group(3))
-                if value is None:
-                    self.unresolved_tokens += 1
-                    return ""
-                return json.dumps(value, ensure_ascii=True)[1:-1]
-
-            text = QUOTED_TOKEN_RE.sub(_quoted, text)
-            text = TOKEN_RE.sub(_bare, text)
+            text = _RESTORE_TOKEN_RE.sub(_restore, text)
         self._count_unvaulted(text)
         return text
 
@@ -224,7 +263,7 @@ class IdentifierVault:
             for match in pattern.finditer(text):
                 if verify is not None and not verify(match.group(0)):
                     continue
-                if compact(match.group(0)) not in self._token_by_compact:
+                if self.lookup_token(match.group(0), kind) is None:
                     self.unvaulted_values += 1
                     self.unvaulted_kinds[kind] += 1
 
@@ -237,10 +276,47 @@ class ProtectedProvider:
         self._vault = vault
 
     def generate_structured(self, request: StructuredGenerationRequest) -> StructuredGenerationResult:
-        prompt = self._vault.protect_text(request.prompt)
+        prompt = request.prompt
+        declared_spellings: set[str] = set()
+        for kind, value in request.identifier_values:
+            if isinstance(value, bool) or not isinstance(value, (str, int)):
+                continue
+            value = str(value)
+            if not value.strip():
+                continue
+            pattern = value_pattern(value, kind)
+            if pattern is None:
+                raise ValueError(
+                    "A declared identifier value cannot be protected safely."
+                )
+            token = self._vault.token_for(kind, value, source="prompt")
+            prompt = pattern.sub(lambda _match, _token=token: _token, prompt)
+            encoded = json.dumps(value, ensure_ascii=True)[1:-1]
+            spellings = {
+                value,
+                encoded,
+                json.dumps(encoded, ensure_ascii=True)[1:-1],
+            }
+            literal = re.compile(
+                r"(?<![A-Za-z0-9])(?:"
+                + "|".join(
+                    re.escape(spelling)
+                    for spelling in sorted(spellings, key=len, reverse=True)
+                )
+                + r")(?![A-Za-z0-9])"
+            )
+            prompt = literal.sub(token, prompt)
+            declared_spellings.update(spellings)
+        prompt = self._vault.protect_text(prompt)
+        if any(spelling in prompt for spelling in declared_spellings):
+            raise ValueError(
+                "A declared identifier value cannot be protected safely."
+            )
         if self._vault.token_count:
             prompt = prompt + PROTECTED_TOKEN_NOTICE
-        result = self._provider.generate_structured(replace(request, prompt=prompt))
+        result = self._provider.generate_structured(
+            replace(request, prompt=prompt, identifier_values=())
+        )
         return replace(result, text=self._vault.restore_text(result.text))
 
     def __getattr__(self, name: str):

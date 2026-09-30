@@ -156,6 +156,167 @@ def test_verification_request_requires_the_uploaded_document():
         build_targeted_verification_request((target,))
 
 
+def test_builder_declares_malformed_vin_and_guard_strips_it_before_the_adapter():
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    malformed = "1HGCM82633AO04352"
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", malformed),
+        VerificationTarget("target-1", "INVALID_NAIC", "policy.naic_number", "bad-naic"),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ((KIND_VIN, malformed),)
+
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(
+        text='{"document_value": "VIN-01H"}'
+    )
+    result = ip.ProtectedProvider(inner, vault).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    assert malformed not in sent.prompt
+    assert "VIN-01H" in sent.prompt
+    assert "bad-naic" in sent.prompt
+    assert sent.identifier_values == ()
+    assert result.text == f'{{"document_value": "{malformed}"}}'
+
+
+def test_builder_declared_value_masks_json_escaped_spellings():
+    import json
+
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    tricky = 'AB"C\\DÉ123'
+    row = {"coverage_code": "COLL", "vehicle_vin": tricky, "limits": {"deductible": 500}}
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", tricky),
+        VerificationTarget(
+            "target-1",
+            "COVERAGE_SOURCE_CHECK",
+            "coverages.COLL",
+            {
+                "allowed_codes": ["COLL"],
+                "rows": [row],
+                "source_pages": [1],
+                "vehicle_vins": [tricky],
+            },
+        ),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ((KIND_VIN, tricky),)
+    encoded = json.dumps(tricky, ensure_ascii=True)[1:-1]
+    doubled = json.dumps(encoded, ensure_ascii=True)[1:-1]
+    assert doubled in request.prompt
+
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(
+        text='{"document_value": "VIN-01H"}'
+    )
+    result = ip.ProtectedProvider(inner, vault).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    for spelling in (tricky, encoded, doubled):
+        assert spelling not in sent.prompt
+    assert "VIN-01H" in sent.prompt
+    assert sent.identifier_values == ()
+    assert result.text == json.dumps({"document_value": tricky})
+
+
+def test_declared_prefix_value_does_not_block_a_later_declared_value():
+    import json
+
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    short = "1HGCM82633A00435"
+    full = "1HGCM82633A004352"
+    row = {"coverage_code": "COLL", "vehicle_vin": full, "limits": {"deductible": 500}}
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", short),
+        VerificationTarget(
+            "target-1",
+            "COVERAGE_SOURCE_CHECK",
+            "coverages.COLL",
+            {
+                "allowed_codes": ["COLL"],
+                "rows": [row],
+                "source_pages": [1],
+                "vehicle_vins": [full],
+            },
+        ),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ((KIND_VIN, short), (KIND_VIN, full))
+
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+
+    def respond(_request):
+        return StructuredGenerationResult(
+            text='{"a":"%s","b":"%s"}'
+            % (
+                vault.lookup_token(short, KIND_VIN),
+                vault.lookup_token(full, KIND_VIN),
+            )
+        )
+
+    inner.generate_structured.side_effect = respond
+    result = ip.ProtectedProvider(inner, vault).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    assert short not in sent.prompt
+    assert full not in sent.prompt
+    assert vault.lookup_token(short, KIND_VIN) != vault.lookup_token(full, KIND_VIN)
+    assert result.text == json.dumps({"a": short, "b": full}, separators=(",", ":"))
+
+
+def test_builder_skips_null_bool_and_non_scalar_target_values():
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", None),
+        VerificationTarget("target-1", "INVALID_VIN", "vehicles[1].vin", True),
+        VerificationTarget(
+            "target-2", "INVALID_VIN", "vehicles[2].vin", {"vin": "x"}
+        ),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ()
+
+
+def test_builder_declares_coverage_vehicle_vins_including_nested_rows():
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    target = VerificationTarget(
+        "target-0",
+        "COVERAGE_SOURCE_CHECK",
+        "coverages.COLL",
+        {
+            "allowed_codes": ["COLL"],
+            "rows": [
+                {"coverage_code": "COLL", "vehicle_vin": "1HGCM82633A004352", "limits": {"deductible": 500}},
+                {"coverage_code": "COLL", "vehicle_vin": None, "limits": {"deductible": 1000}},
+            ],
+            "source_pages": [1],
+            "vehicle_vins": ["1HGCM82633A004352", "3AKJHHDR5MSMN1234", "1HGCM82633A004352"],
+        },
+    )
+    request = build_targeted_verification_request(
+        (target,), document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == (
+        (KIND_VIN, "1HGCM82633A004352"),
+        (KIND_VIN, "3AKJHHDR5MSMN1234"),
+    )
+
+
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
     from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
