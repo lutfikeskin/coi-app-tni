@@ -228,6 +228,179 @@
 
 .admin-initials.is-warning { color: var(--warning); background: var(--warning-soft); }
 
+.admin-initials.is-small { width: 22px; height: 22px; font-size: 10px; }
+.admin-hero-note { color: var(--ink-muted); font-size: 11.5px; }
+.admin-button.is-disabled { border-color: var(--border-soft); color: var(--ink-muted); background: var(--surface); cursor: default; }
+
+.admin-text-link {
+  padding: 0 6px;
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.admin-text-link:hover { text-decoration: underline; }
+
+.admin-empty { padding: 44px 20px; text-align: center; }
+.admin-empty p { margin: 0; color: var(--ink-strong); font-weight: 650; }
+.admin-empty span { display: block; margin-top: 4px; color: var(--ink-secondary); font-size: 12.5px; }
+
+.admin-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.admin-pager > div { display: flex; gap: 6px; }
+.admin-pager .admin-button { height: 28px; padding: 0 10px; font-size: 12px; font-weight: 600; }
+.admin-pager a.admin-button { color: var(--brand); }
+
+/* A row that opens a detail panel beneath it. */
+.admin-row-toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.admin-row-toggle::before {
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .15s ease;
+  content: "";
+}
+
+.admin-row-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+.admin-row-toggle:hover { color: var(--ink-strong); background: var(--surface-hover); }
+[data-toggle-row] { cursor: pointer; }
+[data-toggle-row]:hover > td { background: #f3f7fb; }
+[data-toggle-row].is-open > td { background: #f8fbfe; }
+
+/* --- Audit Log ------------------------------------------------------------- */
+.audit-filter-bar {
+  display: grid;
+  grid-template-columns: 130px 130px repeat(5, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+}
+
+.audit-filter-bar label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.audit-filter-bar input,
+.audit-filter-bar select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--ink-strong);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.audit-filter-buttons { display: flex; align-items: center; gap: 2px; height: 32px; }
+.audit-filter-buttons .admin-button { height: 32px; }
+
+.audit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 0 4px 8px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.audit-summary strong { color: var(--ink-strong); }
+.audit-summary-filters { color: var(--ink-muted); }
+
+.audit-events-table { min-width: 860px; }
+.audit-events-table th:last-child,
+.audit-events-table td.audit-event-toggle-cell { width: 28px; padding-left: 0; text-align: right; }
+.audit-events-table tbody tr:last-child td { border-bottom: 1px solid var(--border-soft); }
+.audit-events-table tbody:last-of-type tr:last-child td { border-bottom: 0; }
+.audit-events-table tbody tr.audit-event:has(+ tr:not([hidden])) td { border-bottom: 0; }
+.audit-event-time { color: var(--ink-secondary); font-size: 12.3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.audit-event-actor { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 240px; }
+.audit-event-actor > span:last-child { overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.admin-table .audit-event-action { display: block; color: var(--ink-strong); font: 600 12.5px var(--font-mono); }
+.admin-table .audit-event-category { color: var(--ink-muted); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.audit-event-object { max-width: 240px; }
+.audit-event-object > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audit-event-object a { color: var(--brand); font-weight: 600; text-decoration: none; }
+.audit-event-object a:hover { text-decoration: underline; }
+.audit-event-detail > td { padding: 0 16px 12px 16px; background: #f8fbfe; cursor: auto; }
+
+.audit-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+
+/* Rules on each cell's right and bottom; the card clips those on its edge,
+   so a short last line leaves no grey gap. */
+.audit-facts > div {
+  min-width: 0;
+  padding: 7px 12px;
+  box-shadow: 1px 0 0 var(--border-soft), 0 1px 0 var(--border-soft);
+}
+
+.audit-facts > div.is-wide { grid-column: 1 / -1; }
+.audit-facts dt { color: var(--ink-muted); font: 600 10px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+.audit-facts dd { margin: 1px 0 0; color: var(--ink-strong); font: 12px/1.45 var(--font-mono); overflow-wrap: anywhere; }
+
+.audit-history-link {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.audit-history-link:hover { text-decoration: underline; }
+
+@media (max-width: 1100px) {
+  .audit-filter-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .audit-filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .audit-facts { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* --- Settings -------------------------------------------------------------- */
 .settings-layout {
   display: grid;

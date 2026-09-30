@@ -1,0 +1,3 @@
+{# The export follows the current filters, so a filtered results swap
+   refreshes it out of band. #}
+<a id="audit-export" class="admin-button" href="{{ results.export_href }}"{% if export_oob %} hx-swap-oob="outerHTML"{% endif %}>Export sanitized CSV</a>

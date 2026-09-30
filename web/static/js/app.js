@@ -327,6 +327,27 @@
     }
   }, true);
 
+  // Rows with more detail (audit events, skills): the row's toggle button
+  // shows the panel its aria-controls names. A click elsewhere on the row does
+  // the same, except on links and controls or when it ends a text selection.
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    let toggle = target.closest('[data-row-toggle]');
+    if (!toggle) {
+      const row = target.closest('[data-toggle-row]');
+      if (!row || target.closest('a, button, input, select, textarea, label')) return;
+      if (window.getSelection()?.toString()) return;
+      toggle = row.querySelector('[data-row-toggle]');
+    }
+    const panel = toggle && document.getElementById(toggle.getAttribute('aria-controls'));
+    if (!panel) return;
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.closest('[data-toggle-row]')?.classList.toggle('is-open', open);
+  });
+
   // Dirty-guard for cross-form navigation. Implementations live in
   // dirty-leave.js (window.TNIDirtyLeave) and form-serialize.js; fall back to
   // allowing the submit if those assets failed to load.
