@@ -285,6 +285,16 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
         validate_production_environment(production_env)
     production_env["GEMINI_API_KEY"] = "configured"
     validate_production_environment(production_env)
+    # OpenAI needs its own key; the Gemini key does not count.
+    production_env.update({"AGENT_PROVIDER": "openai", "AGENT_MODEL": "gpt-6-luna"})
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        validate_production_environment(production_env)
+    production_env["OPENAI_API_KEY"] = "configured"
+    validate_production_environment(production_env)
+    production_env["AGENT_PROVIDER"] = "mistral"
+    with pytest.raises(ValueError, match="AGENT_PROVIDER"):
+        validate_production_environment(production_env)
+    production_env["AGENT_PROVIDER"] = "gemini"
     production_env["AGENT_MAX_REQUESTS"] = "999"
     with pytest.raises(ValueError, match="AGENT_MAX_REQUESTS"):
         validate_production_environment(production_env)

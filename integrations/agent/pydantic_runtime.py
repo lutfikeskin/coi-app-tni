@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
+import pydantic_ai
 from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.exceptions import (
     ContentFilterError,
@@ -44,6 +45,8 @@ from core.application.agent.contracts import (
 )
 
 CODEC = "pydantic_ai.messages.v1"
+# The service owns its output; no first-run promotional banner on stdout.
+pydantic_ai.BANNER_ENABLED = False
 # The service owns retries (SDK retries are off): one retry for transient errors.
 PROVIDER_ATTEMPTS = 2
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -75,8 +78,10 @@ class PydanticAIRuntime:
 
     codec = CODEC
 
-    def __init__(self, model: Model) -> None:
+    def __init__(self, model: Model, model_settings: ModelSettings | None = None) -> None:
         self._model = model
+        # Provider-specific settings; the budget limits below always take precedence.
+        self._model_settings = model_settings or ModelSettings()
 
     def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
         built = []
@@ -117,9 +122,12 @@ class PydanticAIRuntime:
         )
         usage = RunUsage()
         settings = ModelSettings(
-            max_tokens=limits.output_tokens,
-            timeout=float(limits.request_seconds),
-            parallel_tool_calls=False,
+            **{
+                **self._model_settings,
+                "max_tokens": limits.output_tokens,
+                "timeout": float(limits.request_seconds),
+                "parallel_tool_calls": False,
+            }
         )
         usage_limits = UsageLimits(
             request_limit=limits.max_requests,
@@ -127,31 +135,33 @@ class PydanticAIRuntime:
             per_request_input_tokens_limit=limits.input_tokens,
         )
         try:
-            for attempt in range(PROVIDER_ATTEMPTS):
-                started = False
-                try:
-                    async with agent.run_stream_events(
-                        message,
-                        message_history=decode_messages(history),
-                        usage=usage,
-                        usage_limits=usage_limits,
-                        model_settings=settings,
-                    ) as events:
-                        async for event in events:
-                            started = True
-                            mapped = self._map(event, outcome)
-                            if mapped is not None:
-                                yield mapped
-                    break
-                except ModelHTTPError as exc:
-                    # Retry once, and only before anything happened: no text and no tool.
-                    if (
-                        started
-                        or attempt + 1 >= PROVIDER_ATTEMPTS
-                        or exc.status_code not in RETRYABLE_STATUS
-                    ):
-                        raise
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
+            # Entering the agent closes the provider's HTTP client when the turn ends.
+            async with agent:
+                for attempt in range(PROVIDER_ATTEMPTS):
+                    started = False
+                    try:
+                        async with agent.run_stream_events(
+                            message,
+                            message_history=decode_messages(history),
+                            usage=usage,
+                            usage_limits=usage_limits,
+                            model_settings=settings,
+                        ) as events:
+                            async for event in events:
+                                started = True
+                                mapped = self._map(event, outcome)
+                                if mapped is not None:
+                                    yield mapped
+                        break
+                    except ModelHTTPError as exc:
+                        # Retry once, and only before anything happened: no text and no tool.
+                        if (
+                            started
+                            or attempt + 1 >= PROVIDER_ATTEMPTS
+                            or exc.status_code not in RETRYABLE_STATUS
+                        ):
+                            raise
+                        await asyncio.sleep(RETRY_DELAY_SECONDS)
         except AgentRuntimeError:
             raise
         except UsageLimitExceeded as exc:
@@ -218,3 +228,33 @@ def build_gemini_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
         raise AgentRuntimeError("agent.provider_unconfigured")
     provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
     return PydanticAIRuntime(GoogleModel(model_name, provider=provider))
+
+
+def build_openai_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
+    """OpenAI through the Responses API, with SDK retries off: the service owns retries.
+
+    Chat Completions only allows function calling with reasoning off on the newest
+    models, so the Responses API is used. ``openai_store=False`` keeps responses off
+    OpenAI's servers; the service already replays history itself. Low reasoning
+    effort keeps reasoning tokens well inside the per-request output budget.
+    """
+
+    from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    if not api_key:
+        raise AgentRuntimeError("agent.provider_unconfigured")
+    provider = OpenAIProvider(api_key=api_key)
+    # The provider owns (and closes) the client; only its retries are turned off.
+    provider.client.max_retries = 0
+    settings = OpenAIResponsesModelSettings(openai_store=False, openai_reasoning_effort="low")
+    return PydanticAIRuntime(OpenAIResponsesModel(model_name, provider=provider), settings)
+
+
+def build_runtime(provider: str, model_name: str, api_key: str) -> PydanticAIRuntime:
+    """The runtime for ``AGENT_PROVIDER``."""
+
+    builders = {"gemini": build_gemini_runtime, "openai": build_openai_runtime}
+    if provider not in builders:
+        raise AgentRuntimeError("agent.provider_unconfigured")
+    return builders[provider](model_name, api_key)

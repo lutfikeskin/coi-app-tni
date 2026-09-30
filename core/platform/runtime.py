@@ -443,6 +443,13 @@ class AppRuntime:
             return current
         return self.agent_settings
 
+    def agent_api_key(self, settings: AgentSettings) -> str:
+        """The API key for the assistant's configured provider."""
+
+        if settings.provider == "openai":
+            return self.settings.openai_api_key
+        return self.settings.gemini_api_key
+
     def agent_registry(self):
         if self._agent_registry is None:
             from core.application.agent.registry import build_default_registry
@@ -475,10 +482,12 @@ class AppRuntime:
         from core.application.agent.executor import ToolExecutor
         from core.application.agent.service import AgentService
         from core.application.agent.skills import skill_catalog_text
-        from integrations.agent.pydantic_runtime import CODEC, build_gemini_runtime
+        from integrations.agent.pydantic_runtime import CODEC, build_runtime
 
         factory = self.agent_runtime_factory or (
-            lambda settings: build_gemini_runtime(settings.model, self.settings.gemini_api_key)
+            lambda settings: build_runtime(
+                settings.provider, settings.model, self.agent_api_key(settings)
+            )
         )
         registry = self.agent_registry()
         return AgentService(

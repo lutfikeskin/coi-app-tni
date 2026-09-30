@@ -232,3 +232,65 @@ def test_provider_errors_after_output_or_repeated_are_not_retried(monkeypatch):
     with pytest.raises(AgentRuntimeError):
         _collect(PydanticAIRuntime(FunctionModel(stream_function=fails_mid_stream)))
     assert calls["count"] == 1
+
+
+def test_provider_settings_are_merged_under_the_budget_limits():
+    seen = {}
+
+    async def record(messages, info: AgentInfo):
+        seen.update(info.model_settings or {})
+        yield "ok"
+
+    settings = {"max_tokens": 99_999, "temperature": 0.1}
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=record), settings)
+    _collect(runtime)
+    assert seen["temperature"] == 0.1
+    assert seen["max_tokens"] == LIMITS.output_tokens
+    assert seen["parallel_tool_calls"] is False
+
+
+def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatch):
+    import httpx
+    from pydantic_ai.providers import _openai_compatible
+
+    requests = []
+    owned = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(400, json={"error": {"message": "fake", "type": "invalid"}})
+
+    real_client = _openai_compatible.AsyncOpenAI
+
+    def client(*, http_client, **kwargs):
+        # Keep the provider's own HTTP client to check it is closed; send through a fake.
+        owned.append(http_client)
+        fake = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        return real_client(**kwargs, http_client=fake)
+
+    monkeypatch.setattr(_openai_compatible, "AsyncOpenAI", client)
+    from integrations.agent.pydantic_runtime import build_runtime
+
+    runtime = build_runtime("openai", "gpt-6-luna", "test-key")
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(runtime)
+    assert caught.value.code == "agent.provider_unavailable"
+    assert len(requests) == 1  # SDK retries are off
+    assert owned[0].is_closed  # the turn closes the provider's client
+    assert requests[0].url.path.endswith("/responses")
+    body = json.loads(requests[0].content)
+    assert body["model"] == "gpt-6-luna"
+    assert body["store"] is False
+    assert body["reasoning"]["effort"] == "low"
+    assert body["max_output_tokens"] == LIMITS.output_tokens
+    assert body["parallel_tool_calls"] is False
+    assert [tool["name"] for tool in body["tools"]] == ["policy_get"]
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai"])
+def test_runtime_refuses_a_missing_api_key(provider):
+    from integrations.agent.pydantic_runtime import build_runtime
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        build_runtime(provider, "some-model", "")
+    assert caught.value.code == "agent.provider_unconfigured"
