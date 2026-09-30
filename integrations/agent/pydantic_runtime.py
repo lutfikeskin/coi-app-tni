@@ -135,33 +135,31 @@ class PydanticAIRuntime:
             per_request_input_tokens_limit=limits.input_tokens,
         )
         try:
-            # Entering the agent closes the provider's HTTP client when the turn ends.
-            async with agent:
-                for attempt in range(PROVIDER_ATTEMPTS):
-                    started = False
-                    try:
-                        async with agent.run_stream_events(
-                            message,
-                            message_history=decode_messages(history),
-                            usage=usage,
-                            usage_limits=usage_limits,
-                            model_settings=settings,
-                        ) as events:
-                            async for event in events:
-                                started = True
-                                mapped = self._map(event, outcome)
-                                if mapped is not None:
-                                    yield mapped
-                        break
-                    except ModelHTTPError as exc:
-                        # Retry once, and only before anything happened: no text and no tool.
-                        if (
-                            started
-                            or attempt + 1 >= PROVIDER_ATTEMPTS
-                            or exc.status_code not in RETRYABLE_STATUS
-                        ):
-                            raise
-                        await asyncio.sleep(RETRY_DELAY_SECONDS)
+            for attempt in range(PROVIDER_ATTEMPTS):
+                started = False
+                try:
+                    async with agent.run_stream_events(
+                        message,
+                        message_history=decode_messages(history),
+                        usage=usage,
+                        usage_limits=usage_limits,
+                        model_settings=settings,
+                    ) as events:
+                        async for event in events:
+                            started = True
+                            mapped = self._map(event, outcome)
+                            if mapped is not None:
+                                yield mapped
+                    break
+                except ModelHTTPError as exc:
+                    # Retry once, and only before anything happened: no text and no tool.
+                    if (
+                        started
+                        or attempt + 1 >= PROVIDER_ATTEMPTS
+                        or exc.status_code not in RETRYABLE_STATUS
+                    ):
+                        raise
+                    await asyncio.sleep(RETRY_DELAY_SECONDS)
         except AgentRuntimeError:
             raise
         except UsageLimitExceeded as exc:
@@ -217,8 +215,12 @@ class PydanticAIRuntime:
         return None
 
 
-def build_gemini_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
-    """Gemini through Pydantic AI, with SDK retries off: the service owns retries."""
+def build_gemini_model(model_name: str, api_key: str) -> Model:
+    """One Gemini client, with SDK retries off: the service owns retries.
+
+    Build it once per process and share it across turns, so turns reuse the
+    client's connection pool instead of opening (and leaking) a new one each.
+    """
 
     from google.genai.types import HttpRetryOptions
     from pydantic_ai.models.google import GoogleModel
@@ -227,34 +229,37 @@ def build_gemini_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
     if not api_key:
         raise AgentRuntimeError("agent.provider_unconfigured")
     provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
-    return PydanticAIRuntime(GoogleModel(model_name, provider=provider))
+    return GoogleModel(model_name, provider=provider)
 
 
-def build_openai_runtime(model_name: str, api_key: str) -> PydanticAIRuntime:
-    """OpenAI through the Responses API, with SDK retries off: the service owns retries.
+# Chat Completions only allows function calling with reasoning off on the newest
+# models, so OpenAI goes through the Responses API. ``openai_store=False`` keeps
+# responses off OpenAI's servers (the service replays history itself); low
+# reasoning effort keeps reasoning tokens well inside the per-request output budget.
+OPENAI_SETTINGS = {"openai_store": False, "openai_reasoning_effort": "low"}
 
-    Chat Completions only allows function calling with reasoning off on the newest
-    models, so the Responses API is used. ``openai_store=False`` keeps responses off
-    OpenAI's servers; the service already replays history itself. Low reasoning
-    effort keeps reasoning tokens well inside the per-request output budget.
+
+def build_openai_model(model_name: str, api_key: str) -> Model:
+    """One OpenAI Responses client, with SDK retries off: the service owns retries.
+
+    Like the Gemini model, build it once per process and share it across turns.
     """
 
-    from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
+    from pydantic_ai.models.openai import OpenAIResponsesModel
     from pydantic_ai.providers.openai import OpenAIProvider
 
     if not api_key:
         raise AgentRuntimeError("agent.provider_unconfigured")
     provider = OpenAIProvider(api_key=api_key)
-    # The provider owns (and closes) the client; only its retries are turned off.
     provider.client.max_retries = 0
-    settings = OpenAIResponsesModelSettings(openai_store=False, openai_reasoning_effort="low")
-    return PydanticAIRuntime(OpenAIResponsesModel(model_name, provider=provider), settings)
+    return OpenAIResponsesModel(model_name, provider=provider)
 
 
-def build_runtime(provider: str, model_name: str, api_key: str) -> PydanticAIRuntime:
-    """The runtime for ``AGENT_PROVIDER``."""
+def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, ModelSettings]:
+    """The shared model for ``AGENT_PROVIDER`` and the settings every turn sends it."""
 
-    builders = {"gemini": build_gemini_runtime, "openai": build_openai_runtime}
-    if provider not in builders:
-        raise AgentRuntimeError("agent.provider_unconfigured")
-    return builders[provider](model_name, api_key)
+    if provider == "gemini":
+        return build_gemini_model(model_name, api_key), ModelSettings()
+    if provider == "openai":
+        return build_openai_model(model_name, api_key), ModelSettings(**OPENAI_SETTINGS)
+    raise AgentRuntimeError("agent.provider_unconfigured")

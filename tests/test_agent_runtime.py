@@ -254,7 +254,6 @@ def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatc
     from pydantic_ai.providers import _openai_compatible
 
     requests = []
-    owned = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
@@ -263,20 +262,17 @@ def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatc
     real_client = _openai_compatible.AsyncOpenAI
 
     def client(*, http_client, **kwargs):
-        # Keep the provider's own HTTP client to check it is closed; send through a fake.
-        owned.append(http_client)
         fake = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         return real_client(**kwargs, http_client=fake)
 
     monkeypatch.setattr(_openai_compatible, "AsyncOpenAI", client)
-    from integrations.agent.pydantic_runtime import build_runtime
+    from integrations.agent.pydantic_runtime import build_model
 
-    runtime = build_runtime("openai", "gpt-6-luna", "test-key")
+    runtime = PydanticAIRuntime(*build_model("openai", "gpt-6-luna", "test-key"))
     with pytest.raises(AgentRuntimeError) as caught:
         _collect(runtime)
     assert caught.value.code == "agent.provider_unavailable"
     assert len(requests) == 1  # SDK retries are off
-    assert owned[0].is_closed  # the turn closes the provider's client
     assert requests[0].url.path.endswith("/responses")
     body = json.loads(requests[0].content)
     assert body["model"] == "gpt-6-luna"
@@ -289,8 +285,44 @@ def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatc
 
 @pytest.mark.parametrize("provider", ["gemini", "openai"])
 def test_runtime_refuses_a_missing_api_key(provider):
-    from integrations.agent.pydantic_runtime import build_runtime
+    from integrations.agent.pydantic_runtime import build_model
 
     with pytest.raises(AgentRuntimeError) as caught:
-        build_runtime(provider, "some-model", "")
+        build_model(provider, "some-model", "")
     assert caught.value.code == "agent.provider_unconfigured"
+
+
+def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from core.application.agent.settings import AgentSettings
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.platform.runtime import AppRuntime
+    from integrations.agent import pydantic_runtime
+    from tests.agent_support import make_engine
+
+    built = []
+    monkeypatch.setattr(
+        pydantic_runtime,
+        "build_gemini_model",
+        lambda name, key: (
+            built.append(name) or FunctionModel(stream_function=_stream_tool_then_text)
+        ),
+    )
+    engine = make_engine(tmp_path)
+    try:
+        app = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+        first = AgentSettings(model="model-a")
+        app.agent_runtime(first)
+        app.agent_runtime(first)
+        assert built == ["model-a"]
+        app.agent_runtime(AgentSettings(model="model-b"))
+        assert built == ["model-a", "model-b"]
+        # Switching provider builds that provider's model, with its settings.
+        app.settings = replace(app.settings, openai_api_key="test-key")
+        runtime = app.agent_runtime(AgentSettings(provider="openai", model="gpt-6-luna"))
+        assert built == ["model-a", "model-b"]
+        assert runtime._model.model_name == "gpt-6-luna"
+        assert runtime._model_settings["openai_store"] is False
+    finally:
+        engine.dispose()
