@@ -1,26 +1,26 @@
 {# Compact Bitrix sync status for the Bitrix header; Sync now swaps this block in place. #}
-<div id="bitrix-sync-status" class="database-hero-actions bx-sync-compact" aria-live="polite">
+<div id="bitrix-sync-status" class="bitrix-sync" aria-live="polite">
   <h2 class="visually-hidden">Bitrix sync</h2>
-  <span class="bx-tip" tabindex="0">
-    <span class="bx-chip {% if bitrix.webhook_configured %}bx-chip-on{% else %}bx-chip-off{% endif %}">{% if bitrix.webhook_configured %}Connected{% else %}Not connected{% endif %}</span>
-    <span class="bx-tip-pop" role="tooltip">{% if bitrix.webhook_configured %}Bitrix webhook is set.{% else %}Add BITRIX_WEBHOOK_URL before sync or fetch can run.{% endif %}</span>
+  <span class="admin-tip" tabindex="0">
+    <span class="admin-state{% if bitrix.webhook_configured %} is-on{% endif %}">{% if bitrix.webhook_configured %}Connected{% else %}Not connected{% endif %}</span>
+    <span class="admin-tip-pop" role="tooltip">{% if bitrix.webhook_configured %}Bitrix webhook is set.{% else %}Add BITRIX_WEBHOOK_URL before sync or fetch can run.{% endif %}</span>
   </span>
-  <span class="bx-sync-summary bx-tip" tabindex="0">
-    Last sync: <strong>{{ bitrix.status }}</strong>{% if bitrix.kind %} · {{ bitrix.kind|lower }}{% endif %}{% if bitrix.fetched and bitrix.fetched not in ("—", "0", 0) %} · {{ bitrix.fetched }} fetched · {{ bitrix.updated }} updated{% if bitrix.failed and bitrix.failed not in ("0", 0, "—") %} · <span class="bx-metric-signal">{{ bitrix.failed }} failed</span>{% endif %}{% endif %}
-    <span class="bx-tip-pop" role="tooltip">Started {{ bitrix.started_at }}. Finished {{ bitrix.finished_at }}. {{ bitrix.skipped_protected }} premiums left as they were; {{ bitrix.protected_mismatch }} where the CRM disagreed. Every hour the app reads only deals changed in Bitrix; every night, and on Sync now, it reads them all.</span>
+  <span class="bitrix-sync-summary admin-tip" tabindex="0">
+    Last sync: <strong>{{ bitrix.status }}</strong>{% if bitrix.kind %} · {{ bitrix.kind|lower }}{% endif %}{% if bitrix.fetched and bitrix.fetched not in ("—", "0", 0) %} · {{ bitrix.fetched }} fetched · {{ bitrix.updated }} updated{% if bitrix.failed and bitrix.failed not in ("0", 0, "—") %} · <span class="is-alert">{{ bitrix.failed }} failed</span>{% endif %}{% endif %}
+    <span class="admin-tip-pop" role="tooltip">Started {{ bitrix.started_at }}. Finished {{ bitrix.finished_at }}. {{ bitrix.skipped_protected }} premiums left as they were; {{ bitrix.protected_mismatch }} where the CRM disagreed. Every hour the app reads only deals changed in Bitrix; every night, and on Sync now, it reads them all.</span>
   </span>
-  <form hx-boost="false" class="bx-sync-form" method="post" action="{{ bitrix.sync_action }}"
+  <form hx-boost="false" class="bitrix-sync-form" method="post" action="{{ bitrix.sync_action }}"
     hx-post="{{ bitrix.sync_action }}" hx-target="#bitrix-sync-status" hx-swap="outerHTML"
     hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
     hx-disable="find button[type='submit']" hx-indicator="#bx-sync-indicator">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <button type="submit" class="secondary-button" {% if bitrix.sync_running %}disabled aria-disabled="true"{% endif %}>{% if bitrix.sync_running %}Sync running…{% else %}Sync now{% endif %}</button>
-    <span id="bx-sync-indicator" class="bx-loading htmx-indicator" role="status">
-      <svg class="bx-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
+    <button type="submit" class="admin-button" {% if bitrix.sync_running %}disabled aria-disabled="true"{% endif %}>{% if bitrix.sync_running %}Sync running…{% else %}Sync now{% endif %}</button>
+    <span id="bx-sync-indicator" class="admin-loading htmx-indicator" role="status">
+      <svg class="admin-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
       Syncing…
     </span>
   </form>
   {% if bitrix.notice %}
-  <p class="form-notice notice-{{ bitrix.notice_tone }} bx-sync-notice" role="alert">{{ bitrix.notice }}</p>
+  <p class="form-notice notice-{{ bitrix.notice_tone }} bitrix-sync-notice" role="alert">{{ bitrix.notice }}</p>
   {% endif %}
 </div>

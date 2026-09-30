@@ -362,6 +362,19 @@ def test_fetch_preview_shows_results_without_webhook_secret(monkeypatch, tmp_pat
     assert "1" in response.text
     assert WEBHOOK_SECRET not in response.text
     import_mock.fetch_preview.assert_called_once()
+    # Rows read as what the import does with them, with plain labels.
+    assert '<span class="status-badge status-future">Ready</span>' in response.text
+    assert '<span class="status-badge status-review">Review</span>' in response.text
+    assert '<span class="status-badge ">No match</span>' in response.text
+    assert '<a class="bitrix-link" href="/database/policies/1">POL-1</a>' in response.text
+    # The tiles filter by match status; the current one is marked.
+    assert 'href="/admin/bitrix-premiums?status=needs_review&amp;changed_only=0"' in response.text
+    assert (
+        'href="/admin/bitrix-premiums?status=All&amp;changed_only=0" '
+        'hx-get="/admin/bitrix-premiums?status=All&amp;changed_only=0" '
+        'hx-target="#bitrix-preview-results" hx-swap="outerHTML" hx-push-url="true" '
+        'aria-current="true"'
+    ) in response.text
 
 
 def test_filter_query_changes_visible_rows(monkeypatch, tmp_path):

@@ -18,7 +18,7 @@ This page is one tab of the admin **Bitrix** area (one sidebar entry, `/admin/bi
 ## Current behavior
 
 - Preview reads local policies, closes the database transaction, then reads the linked deals' contacts from Bitrix. It writes nothing and stores a session-scoped preview for 30 minutes.
-- Rows are grouped: new contact, existing contact, refresh details, attach to current contact (opt-in per row or all), conflict, needs review with a plain reason, and no Bitrix deal (collapsed).
+- Rows are grouped: new contact, existing contact, refresh details, attach to current contact (opt-in per row or all), conflict, needs review with a plain reason, and no Bitrix deal (shown in a shorter panel that scrolls, since it can be long).
 - Apply requires the confirmation checkbox and the current preview token. It never reassigns a policy that already has a servicing contact and never changes phones or emails from other sources. A policy that changed after the preview is skipped and listed.
 - Unassigned policies that were not applied stay in the Needs assignment queue (PC-04).
 

@@ -1,67 +1,55 @@
-<section id="bitrix-preview-criteria" class="bx-preview-card" aria-labelledby="bitrix-preview-heading">
-  <h2 id="bitrix-preview-heading">Compare premiums</h2>
+{% set status_labels = {"All": "All", "auto_match": "Matched", "needs_review": "Review", "no_match": "No match"} %}
+<section id="bitrix-preview-criteria" class="admin-block" aria-labelledby="bitrix-preview-heading">
+  <div class="admin-block-head"><h2 id="bitrix-preview-heading">Compare premiums</h2></div>
 
   {% if not page.criteria.webhook_configured %}
-  <p class="form-notice notice-warning" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then fetch.</p>
+  <p class="form-notice notice-warning bitrix-notice" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then fetch.</p>
   {% endif %}
 
-  <form hx-boost="false" class="bx-criteria-form" method="post" action="{{ page.criteria.preview_action }}"
+  <form hx-boost="false" class="admin-card bitrix-criteria" method="post" action="{{ page.criteria.preview_action }}"
     hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ page.criteria.preview_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
     hx-disable="find button[type='submit']" hx-indicator="#bx-fetch-indicator">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
-    <div class="bx-criteria-bar">
-      <fieldset class="bx-radio-group">
-        <legend class="bx-label">Deals</legend>
-        <label class="bx-radio"><input type="radio" name="stage_mode" value="sold" {% if
-            page.criteria.stage_mode=="sold" %}checked{% endif %}> Sold</label>
-        <label class="bx-radio"><input type="radio" name="stage_mode" value="all" {% if page.criteria.stage_mode=="all"
-            %}checked{% endif %}> All</label>
-      </fieldset>
-
-      <fieldset class="bx-radio-group">
-        <legend class="bx-label">Premium</legend>
-        <label class="bx-radio"><input type="radio" name="premium_mode" value="with_premium" {% if
-            page.criteria.premium_mode=="with_premium" %}checked{% endif %}> Has amount</label>
-        <label class="bx-radio"><input type="radio" name="premium_mode" value="include_missing" {% if
-            page.criteria.premium_mode=="include_missing" %}checked{% endif %}> Include blank</label>
-      </fieldset>
-
-      <div class="bx-field">
-        <label class="bx-label" for="bitrix-max-records">Limit</label>
-        <input id="bitrix-max-records" type="number" name="max_records" min="50" max="10000" step="50"
-          value="{{ page.criteria.max_records }}" class="bx-input-number">
+    <fieldset class="admin-segmented-field">
+      <legend>Deals</legend>
+      <div class="admin-segmented is-radio">
+        <label><input type="radio" name="stage_mode" value="sold" {% if page.criteria.stage_mode == "sold" %}checked{% endif %}><span>Sold</span></label>
+        <label><input type="radio" name="stage_mode" value="all" {% if page.criteria.stage_mode == "all" %}checked{% endif %}><span>All</span></label>
       </div>
+    </fieldset>
 
-      <div class="bx-field">
-        <label class="bx-label" for="bitrix-status">Status</label>
-        <select id="bitrix-status" name="status" class="bx-select">
-          {% for option in page.criteria.status_options %}
-          <option value="{{ option }}" {% if option==page.criteria.status %}selected{% endif %}>{{ option }}</option>
-          {% endfor %}
-        </select>
+    <fieldset class="admin-segmented-field">
+      <legend>Premium</legend>
+      <div class="admin-segmented is-radio">
+        <label><input type="radio" name="premium_mode" value="with_premium" {% if page.criteria.premium_mode == "with_premium" %}checked{% endif %}><span>Has amount</span></label>
+        <label><input type="radio" name="premium_mode" value="include_missing" {% if page.criteria.premium_mode == "include_missing" %}checked{% endif %}><span>Include blank</span></label>
       </div>
+    </fieldset>
 
-      <label class="bx-check" title="Only rows where the Bitrix amount differs from ours.">
-        <input type="checkbox" name="changed_only" value="1" {% if page.criteria.changed_only %}checked{% endif %}>
-        Changed only
-      </label>
+    <label class="bitrix-field">Limit
+      <input id="bitrix-max-records" type="number" name="max_records" min="50" max="10000" step="50" value="{{ page.criteria.max_records }}">
+    </label>
 
-      <label class="bx-check" title="Walk every Bitrix page, not just this limit.">
-        <input type="checkbox" name="fetch_all" value="1" {% if page.criteria.fetch_all %}checked{% endif %}>
-        All pages
-      </label>
+    <label class="bitrix-field">Status
+      <select id="bitrix-status" name="status">
+        {% for option in page.criteria.status_options %}
+        <option value="{{ option }}" {% if option == page.criteria.status %}selected{% endif %}>{{ status_labels.get(option, option) }}</option>
+        {% endfor %}
+      </select>
+    </label>
 
-      <button type="submit" class="bx-btn-primary" {% if not page.criteria.webhook_configured %}disabled
-        aria-disabled="true" {% endif %}>
-        Fetch from Bitrix
-      </button>
-      <span id="bx-fetch-indicator" class="bx-loading htmx-indicator" role="status">
-        <svg class="bx-spinner" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="10" />
-        </svg>
+    <label class="bitrix-check" title="Walk every Bitrix page, not just this limit.">
+      <input type="checkbox" name="fetch_all" value="1" {% if page.criteria.fetch_all %}checked{% endif %}>
+      All pages
+    </label>
+
+    <div class="bitrix-criteria-submit">
+      <span id="bx-fetch-indicator" class="admin-loading htmx-indicator" role="status">
+        <svg class="admin-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
         Fetching…
       </span>
+      <button type="submit" class="admin-button is-primary" {% if not page.criteria.webhook_configured %}disabled aria-disabled="true"{% endif %}>Fetch from Bitrix</button>
     </div>
   </form>
 </section>

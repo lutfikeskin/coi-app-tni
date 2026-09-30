@@ -1,53 +1,58 @@
 {# Sold Bitrix deals whose policy number field is not a clean number. Kept current by
    the syncs; fixing the field in Bitrix clears a row on the next hourly sync. #}
 {% if number_issues and number_issues.any %}
-<section class="bx-preview-card bx-number-issues" aria-labelledby="bx-number-issues-heading">
-  <details{% if number_issues.unreadable %} open{% endif %}>
-    <summary>
-      <h2 id="bx-number-issues-heading">Policy numbers to fix in Bitrix</h2>
-      <span class="bx-number-issues-counts">{% if number_issues.unreadable %}<span class="bx-metric-signal">{{ number_issues.unreadable|length }} can't be read</span>{% endif %}{% if number_issues.unreadable and number_issues.noted %} · {% endif %}{% if number_issues.noted %}{{ number_issues.noted|length }} have a note{% endif %}</span>
-    </summary>
-    <p class="bx-import-scope">Policies match Bitrix deals only by the deal's policy number field. Keep just the number there and put notes in the deal's comments. A fixed deal is picked up by the next hourly sync.</p>
+<section class="admin-card bitrix-issues" aria-labelledby="bx-number-issues-heading">
+  <div class="bitrix-issues-head">
+    <h2 id="bx-number-issues-heading">Policy numbers to fix in Bitrix</h2>
+    <span class="bitrix-issues-counts">{% if number_issues.unreadable %}<strong class="is-alert">{{ number_issues.unreadable|length }} can't be read</strong>{% endif %}{% if number_issues.unreadable and number_issues.noted %} · {% endif %}{% if number_issues.noted %}{{ number_issues.noted|length }} have a note{% endif %}</span>
+    <span class="bitrix-issues-note">Fixed deals clear on the next hourly sync</span>
+  </div>
+  <p class="bitrix-intro">Policies match Bitrix deals only by the deal's policy number field. Keep just the number there and put notes in the deal's comments. A fixed deal is picked up by the next hourly sync.</p>
+  <div class="bitrix-issues-grid">
     {% if number_issues.unreadable %}
-    <section class="bx-contacts-group">
-      <h3 class="bx-results-heading">Can't be read <span class="bx-result-count">{{ number_issues.unreadable|length }}</span></h3>
-      <p class="bx-import-scope">Two numbers, or words before the number. These deals match no policy until the field is fixed.</p>
-      <div class="bx-table-wrap">
-        <table class="bx-table">
-          <thead><tr><th scope="col">Deal</th><th scope="col">Policy number field in Bitrix</th></tr></thead>
-          <tbody>
-            {% for row in number_issues.unreadable %}
-            <tr>
-              <td data-label="Deal">{% if row.deal_href %}<a href="{{ row.deal_href }}" target="_blank" rel="noopener noreferrer">{{ row.deal_label }}</a>{% else %}{{ row.deal_label }}{% endif %}</td>
-              <td data-label="Policy number field">{{ row.raw }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+    <section class="bitrix-issues-group" aria-labelledby="bx-unreadable-heading">
+      <h3 id="bx-unreadable-heading">Can't be read <span class="admin-count">{{ number_issues.unreadable|length }}</span></h3>
+      <p class="bitrix-intro">Two numbers, or words before the number. These deals match no policy until the field is fixed.</p>
+      <div class="admin-card">
+        <div class="admin-table-scroll">
+          <table class="admin-table">
+            <thead><tr><th scope="col">Deal</th><th scope="col">Policy number field in Bitrix</th></tr></thead>
+            <tbody>
+              {% for row in number_issues.unreadable %}
+              <tr>
+                <td>{% if row.deal_href %}<a class="bitrix-link" href="{{ row.deal_href }}" target="_blank" rel="noopener noreferrer">{{ row.deal_label }}<span aria-hidden="true"> ↗</span><span class="visually-hidden"> (opens Bitrix)</span></a>{% else %}{{ row.deal_label }}{% endif %}</td>
+                <td class="is-mono is-alert">{{ row.raw }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
     {% endif %}
     {% if number_issues.noted %}
-    <section class="bx-contacts-group">
-      <h3 class="bx-results-heading">Number with a note <span class="bx-result-count">{{ number_issues.noted|length }}</span></h3>
-      <p class="bx-import-scope">The app reads the number and ignores the note, so these already match. Move the note to comments when convenient.</p>
-      <div class="bx-table-wrap">
-        <table class="bx-table">
-          <thead><tr><th scope="col">Deal</th><th scope="col">Policy number field in Bitrix</th><th scope="col">Read as</th><th scope="col">Policy</th></tr></thead>
-          <tbody>
-            {% for row in number_issues.noted %}
-            <tr>
-              <td data-label="Deal">{% if row.deal_href %}<a href="{{ row.deal_href }}" target="_blank" rel="noopener noreferrer">{{ row.deal_label }}</a>{% else %}{{ row.deal_label }}{% endif %}</td>
-              <td data-label="Policy number field">{{ row.raw }}</td>
-              <td data-label="Read as">{{ row.read_as }}</td>
-              <td data-label="Policy">{% if row.policy_href %}<a href="{{ row.policy_href }}">{{ row.policy_label }}</a>{% else %}<span class="bx-muted">No policy here</span>{% endif %}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+    <section class="bitrix-issues-group" aria-labelledby="bx-noted-heading">
+      <h3 id="bx-noted-heading">Number with a note <span class="admin-count">{{ number_issues.noted|length }}</span></h3>
+      <p class="bitrix-intro">The app reads the number and ignores the note, so these already match. Move the note to comments when convenient.</p>
+      <div class="admin-card">
+        <div class="admin-table-scroll">
+          <table class="admin-table">
+            <thead><tr><th scope="col">Deal</th><th scope="col">Policy number field</th><th scope="col">Read as</th><th scope="col">Policy</th></tr></thead>
+            <tbody>
+              {% for row in number_issues.noted %}
+              <tr>
+                <td>{% if row.deal_href %}<a class="bitrix-link" href="{{ row.deal_href }}" target="_blank" rel="noopener noreferrer">{{ row.deal_label }}<span aria-hidden="true"> ↗</span><span class="visually-hidden"> (opens Bitrix)</span></a>{% else %}{{ row.deal_label }}{% endif %}</td>
+                <td class="is-mono is-muted">{{ row.raw }}</td>
+                <td class="is-mono"><strong>{{ row.read_as }}</strong></td>
+                <td>{% if row.policy_href %}<a class="bitrix-link" href="{{ row.policy_href }}">{{ row.policy_label }}</a>{% else %}<span class="is-muted">No policy here</span>{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
     {% endif %}
-  </details>
+  </div>
 </section>
 {% endif %}
