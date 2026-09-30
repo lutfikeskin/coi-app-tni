@@ -211,11 +211,21 @@ def test_extraction_stats_counts_persisted_events(tmp_path):
         correlation_id="extract_2",
         metadata={"file_hash": "hash2"},
     )
+    persist_event(
+        session,
+        "extraction_completed",
+        category="extraction",
+        status="protection_blocked",
+        correlation_id="extract_3",
+        metadata={"file_hash": "hash3", "reason_code": "PROTECTION_NO_TEXT_LAYER"},
+    )
 
     stats = extraction_stats(session, build_window("Last 30 days"))
 
     assert stats["started"] == 1
     assert stats["completed_success"] == 1
+    assert stats["completed_protection_blocked"] == 1
+    assert stats["completed_total"] == 2
     assert stats["failed"] == 1
     assert stats["total"] >= 2
     session.close()

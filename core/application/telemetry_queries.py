@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from core.application.dto.common import PageResult
 from core.database import ApiUsage, AppEvent
 
-
 RANGE_OPTIONS = {
     "Last 24 hours": 1,
     "Last 7 days": 7,
@@ -199,7 +198,9 @@ class TelemetryQueryService:
                 event=str(row.get("event") or "unknown"),
                 status=str(row.get("status") or "unknown"),
                 detail=str(row.get("detail") or ""),
-                correlation_id=str(row.get("correlation_id")) if row.get("correlation_id") else None,
+                correlation_id=str(row.get("correlation_id"))
+                if row.get("correlation_id")
+                else None,
             )
             for row in incidents_frame.to_dict("records")
         )
@@ -279,11 +280,16 @@ class TelemetryQueryService:
         )
 
     def event_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:
-        rows = apply_window(
-            self.session.query(AppEvent),
-            AppEvent,
-            window,
-        ).order_by(AppEvent.timestamp.desc()).limit(100).all()
+        rows = (
+            apply_window(
+                self.session.query(AppEvent),
+                AppEvent,
+                window,
+            )
+            .order_by(AppEvent.timestamp.desc())
+            .limit(100)
+            .all()
+        )
         return pd.DataFrame(
             [
                 {
@@ -301,7 +307,9 @@ class TelemetryQueryService:
         )
 
     def usage_dataframe(self, window: TelemetryWindow) -> pd.DataFrame:
-        rows = usage_query(self.session, window).order_by(ApiUsage.timestamp.desc()).limit(100).all()
+        rows = (
+            usage_query(self.session, window).order_by(ApiUsage.timestamp.desc()).limit(100).all()
+        )
         return pd.DataFrame(
             [
                 {
@@ -351,9 +359,7 @@ class TelemetryQueryService:
             .filter(
                 (AppEvent.event_name == "extraction_failed")
                 | (
-                    AppEvent.event_name.in_(
-                        ["coi_generated_single", "coi_generated_bulk"]
-                    )
+                    AppEvent.event_name.in_(["coi_generated_single", "coi_generated_bulk"])
                     & (AppEvent.status == "failure")
                 )
             )
@@ -377,10 +383,7 @@ class TelemetryQueryService:
                     "source": "app_event",
                     "event": event.event_name,
                     "status": event.status,
-                    "detail": event.message
-                    or meta.get("error")
-                    or meta.get("document_type")
-                    or "",
+                    "detail": event.message or meta.get("error") or meta.get("document_type") or "",
                     "correlation_id": event.correlation_id,
                 }
             )
@@ -470,7 +473,11 @@ def event_count(
     previous: bool = False,
 ) -> int:
     query = session.query(func.count(AppEvent.id)).filter(AppEvent.event_name == event_name)
-    query = apply_previous_window(query, AppEvent, window) if previous else apply_window(query, AppEvent, window)
+    query = (
+        apply_previous_window(query, AppEvent, window)
+        if previous
+        else apply_window(query, AppEvent, window)
+    )
     if status is not None:
         query = query.filter(AppEvent.status == status)
     return int(query.scalar() or 0)
@@ -484,8 +491,14 @@ def event_sum_count_value(
     status: str | None = None,
     previous: bool = False,
 ) -> int:
-    query = session.query(func.sum(AppEvent.count_value)).filter(AppEvent.event_name.in_(event_names))
-    query = apply_previous_window(query, AppEvent, window) if previous else apply_window(query, AppEvent, window)
+    query = session.query(func.sum(AppEvent.count_value)).filter(
+        AppEvent.event_name.in_(event_names)
+    )
+    query = (
+        apply_previous_window(query, AppEvent, window)
+        if previous
+        else apply_window(query, AppEvent, window)
+    )
     if status is not None:
         query = query.filter(AppEvent.status == status)
     return int(query.scalar() or 0)
@@ -493,7 +506,11 @@ def event_sum_count_value(
 
 def usage_query(session, window: TelemetryWindow, *, previous: bool = False):
     query = session.query(ApiUsage)
-    return apply_previous_window(query, ApiUsage, window) if previous else apply_window(query, ApiUsage, window)
+    return (
+        apply_previous_window(query, ApiUsage, window)
+        if previous
+        else apply_window(query, ApiUsage, window)
+    )
 
 
 def usage_aggregate(session, window: TelemetryWindow, *, previous: bool = False) -> UsageAggregate:
@@ -520,7 +537,11 @@ def usage_aggregate(session, window: TelemetryWindow, *, previous: bool = False)
 
 def batch_totals(session, window: TelemetryWindow, *, previous: bool = False) -> dict[str, int]:
     query = session.query(AppEvent).filter(AppEvent.event_name == "extraction_batch_summary")
-    query = apply_previous_window(query, AppEvent, window) if previous else apply_window(query, AppEvent, window)
+    query = (
+        apply_previous_window(query, AppEvent, window)
+        if previous
+        else apply_window(query, AppEvent, window)
+    )
     totals = {"cache_hits": 0, "retries": 0, "successes": 0, "failures": 0, "total_files": 0}
     for event in query.all():
         metadata = metadata_dict(event.metadata_json)
@@ -541,7 +562,11 @@ def duration_avg_ms(
     previous: bool = False,
 ) -> int:
     query = session.query(func.avg(AppEvent.duration_ms)).filter(AppEvent.event_name == event_name)
-    query = apply_previous_window(query, AppEvent, window) if previous else apply_window(query, AppEvent, window)
+    query = (
+        apply_previous_window(query, AppEvent, window)
+        if previous
+        else apply_window(query, AppEvent, window)
+    )
     if status is not None:
         query = query.filter(AppEvent.status == status)
     return int(query.scalar() or 0)
@@ -562,8 +587,20 @@ def extraction_stats(session, window: TelemetryWindow, *, previous: bool = False
     completed_non_extractable = event_count(
         session, "extraction_completed", window=window, status="non_extractable", previous=previous
     )
+    completed_protection_blocked = event_count(
+        session,
+        "extraction_completed",
+        window=window,
+        status="protection_blocked",
+        previous=previous,
+    )
     failed = event_count(session, "extraction_failed", window=window, previous=previous)
-    completed_total = completed_success + completed_cache + completed_non_extractable
+    completed_total = (
+        completed_success
+        + completed_cache
+        + completed_non_extractable
+        + completed_protection_blocked
+    )
     total = safe_metric_count(started, completed_total, failed)
     batch = batch_totals(session, window, previous=previous)
     cache_hits = completed_cache if completed_cache else batch["cache_hits"]
@@ -572,6 +609,7 @@ def extraction_stats(session, window: TelemetryWindow, *, previous: bool = False
         "completed_success": completed_success,
         "completed_cache": completed_cache,
         "completed_non_extractable": completed_non_extractable,
+        "completed_protection_blocked": completed_protection_blocked,
         "completed_total": completed_total,
         "failed": failed,
         "total": total,
@@ -588,18 +626,26 @@ def extraction_stats(session, window: TelemetryWindow, *, previous: bool = False
     }
 
 
-def coi_success_count(session, event_name: str, window: TelemetryWindow, *, previous: bool = False) -> int:
+def coi_success_count(
+    session, event_name: str, window: TelemetryWindow, *, previous: bool = False
+) -> int:
     query = session.query(AppEvent).filter(
         AppEvent.event_name == event_name,
         AppEvent.status == "success",
     )
-    query = apply_previous_window(query, AppEvent, window) if previous else apply_window(query, AppEvent, window)
+    query = (
+        apply_previous_window(query, AppEvent, window)
+        if previous
+        else apply_window(query, AppEvent, window)
+    )
     total = 0
     for event in query.all():
         metadata = metadata_dict(event.metadata_json)
         count_candidates = [event.count_value]
         if event_name == "coi_generated_bulk":
-            count_candidates.extend([metadata.get("generated_count"), metadata.get("requested_count")])
+            count_candidates.extend(
+                [metadata.get("generated_count"), metadata.get("requested_count")]
+            )
         else:
             count_candidates.append(1)
         counts: list[int] = []
@@ -632,7 +678,9 @@ def retry_count(session, window: TelemetryWindow, *, previous: bool = False) -> 
     return batch_totals(session, window, previous=previous)["retries"]
 
 
-def delta(current: float, previous: float, *, inverse: bool = False, suffix: str = "") -> tuple[str, str]:
+def delta(
+    current: float, previous: float, *, inverse: bool = False, suffix: str = ""
+) -> tuple[str, str]:
     if previous in (0, 0.0):
         if current in (0, 0.0):
             return "0" + suffix, "neutral"
