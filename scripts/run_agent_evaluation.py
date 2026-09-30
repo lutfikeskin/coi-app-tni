@@ -1,8 +1,9 @@
 """Evaluate the in-app assistant on synthetic scenarios.
 
 Without ``AGENT_EVAL_ALLOW_LIVE=1`` this validates the scenario file and prints
-an inventory; it never calls a provider. With it (plus ``GEMINI_API_KEY`` and
-``AGENT_MODEL``), each scenario runs against a fresh synthetic SQLite database
+an inventory; it never calls a provider. With it (plus ``AGENT_MODEL`` and the
+API key for ``AGENT_PROVIDER``: ``GEMINI_API_KEY`` by default, ``OPENAI_API_KEY``
+for ``openai``), each scenario runs against a fresh synthetic SQLite database
 and deterministic checks are scored. Reports hold aggregate results and
 scenario ids only, and land under the ignored ``artifacts/`` directory.
 
@@ -11,6 +12,8 @@ any ``GMAIL_*`` setting is present, so it can never touch production records.
 
     python scripts/run_agent_evaluation.py
     AGENT_EVAL_ALLOW_LIVE=1 AGENT_MODEL=<model> python scripts/run_agent_evaluation.py
+    AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=openai AGENT_MODEL=gpt-6-luna \
+        python scripts/run_agent_evaluation.py
 """
 
 from __future__ import annotations
@@ -243,7 +246,11 @@ def _manifest() -> dict:
         "codec": CODEC,
         "registry": registry.manifest(),
         "instructions_sha256": instructions_hash(registry.instructions(tools)),
-        "limits": {k: v for k, v in settings.manifest().items() if k not in {"enabled", "model"}},
+        "limits": {
+            k: v
+            for k, v in settings.manifest().items()
+            if k not in {"enabled", "provider", "model"}
+        },
     }
 
 
@@ -268,8 +275,11 @@ def main() -> int:
         )
         return 2
     os.environ.setdefault("AGENT_ENABLED", "true")
-    if not os.environ.get("AGENT_MODEL") or not os.environ.get("GEMINI_API_KEY"):
-        print("AGENT_MODEL and GEMINI_API_KEY are required for a live run.")
+    from core.application.agent.settings import AgentSettings
+
+    key = AgentSettings.from_env().api_key_env
+    if not os.environ.get("AGENT_MODEL") or not os.environ.get(key):
+        print(f"AGENT_MODEL and {key} are required for a live run.")
         return 2
     results = []
     for scenario in scenarios:
@@ -282,6 +292,7 @@ def main() -> int:
         print(f"{scenario['id']:<32} {status}")
     passed = sum(result["passed"] for result in results)
     report = {
+        "provider": AgentSettings.from_env().provider,
         "model": os.environ["AGENT_MODEL"],
         "manifest": _manifest(),
         "tokens": {

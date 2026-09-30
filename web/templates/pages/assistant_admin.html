@@ -223,12 +223,13 @@
   <section class="admin-block" aria-labelledby="assistant-config-heading">
     <div class="admin-block-head">
       <h2 id="assistant-config-heading">Configuration</h2>
-      <span class="admin-block-note">Set with <code>AGENT_ENABLED</code> and <code>AGENT_MODEL</code> in the deployment environment. Only admins can use it during the beta.</span>
+      <span class="admin-block-note">Set with <code>AGENT_ENABLED</code>, <code>AGENT_PROVIDER</code> and <code>AGENT_MODEL</code> in the deployment environment. Only admins can use it during the beta.</span>
     </div>
     <div class="admin-card">
       <dl class="admin-kv assistant-config">
+        <div><dt>Provider</dt><dd>{{ {'gemini': 'Google Gemini', 'openai': 'OpenAI'}[assistant.provider] }}</dd></div>
         <div><dt>Model</dt><dd>{{ assistant.model }}</dd></div>
-        <div><dt>Gemini credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (GEMINI_API_KEY)' }}</dd></div>
+        <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (' ~ assistant.provider_key ~ ')' }}</dd></div>
         <div><dt>Per reply</dt><dd>{{ assistant.limits.max_requests }} model requests, {{ assistant.limits.max_tool_calls }} tool calls, {{ assistant.limits.deadline_seconds }} s</dd></div>
         <div><dt>Retention</dt><dd>Messages {{ assistant.limits.content_days }} days, metadata {{ assistant.limits.metadata_days }} days</dd></div>
         <div class="is-wide"><dt>Tools</dt><dd><ul class="assistant-chips is-plain">{% for tool in assistant.tools %}<li><code>{{ tool }}</code></li>{% endfor %}</ul></dd></div>

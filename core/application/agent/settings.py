@@ -24,12 +24,16 @@ _BOUNDS: dict[str, tuple[str, int, int]] = {
 
 _ENABLED_VALUES = {"true": True, "1": True, "false": False, "0": False, "": False}
 
+# Model provider -> the environment variable holding its API key.
+PROVIDER_KEYS = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}
+
 
 @dataclass(frozen=True)
 class AgentSettings:
     """Validated limits. The feature is disabled unless explicitly enabled."""
 
     enabled: bool = False
+    provider: str = "gemini"
     model: str = ""
     max_requests: int = 8
     max_tool_calls: int = 12
@@ -50,8 +54,12 @@ class AgentSettings:
         raw = (source.get("AGENT_ENABLED") or "").strip().lower()
         if raw not in _ENABLED_VALUES:
             raise ValueError("AGENT_ENABLED must be true or false")
+        provider = (source.get("AGENT_PROVIDER") or "gemini").strip().lower()
+        if provider not in PROVIDER_KEYS:
+            raise ValueError(f"AGENT_PROVIDER must be one of {', '.join(sorted(PROVIDER_KEYS))}")
         values: dict[str, object] = {
             "enabled": _ENABLED_VALUES[raw],
+            "provider": provider,
             "model": (source.get("AGENT_MODEL") or "").strip(),
         }
         defaults = cls()
@@ -75,6 +83,12 @@ class AgentSettings:
         if settings.enabled and not settings.model:
             raise ValueError("AGENT_ENABLED=true requires AGENT_MODEL")
         return settings
+
+    @property
+    def api_key_env(self) -> str:
+        """The environment variable that must hold this provider's API key."""
+
+        return PROVIDER_KEYS[self.provider]
 
     @property
     def reservation_tokens(self) -> int:

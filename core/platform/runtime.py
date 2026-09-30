@@ -444,6 +444,13 @@ class AppRuntime:
             return current
         return self.agent_settings
 
+    def agent_api_key(self, settings: AgentSettings) -> str:
+        """The API key for the assistant's configured provider."""
+
+        if settings.provider == "openai":
+            return self.settings.openai_api_key
+        return self.settings.gemini_api_key
+
     def agent_registry(self):
         if self._agent_registry is None:
             from core.application.agent.registry import build_default_registry
@@ -473,14 +480,15 @@ class AppRuntime:
         return BitrixClient(url, timeout=10, retry_delays=(1.0,))
 
     def agent_runtime(self, settings: AgentSettings):
-        """A runtime over one shared model client, rebuilt only if the model or key changes."""
+        """A runtime over one shared model client, rebuilt only if provider, model or key change."""
 
-        from integrations.agent.pydantic_runtime import PydanticAIRuntime, build_gemini_model
+        from integrations.agent.pydantic_runtime import PydanticAIRuntime, build_model
 
-        key = (settings.model, self.settings.gemini_api_key)
+        key = (settings.provider, settings.model, self.agent_api_key(settings))
         if self._agent_model is None or self._agent_model[0] != key:
-            self._agent_model = (key, build_gemini_model(*key))
-        return PydanticAIRuntime(self._agent_model[1])
+            self._agent_model = (key, *build_model(*key))
+        _, model, model_settings = self._agent_model
+        return PydanticAIRuntime(model, model_settings)
 
     def agent_service(self, context: RequestContext, *, web_session_id: int | None):
         from core.application.agent.executor import ToolExecutor

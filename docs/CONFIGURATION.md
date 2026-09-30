@@ -42,6 +42,7 @@ Unless a row says otherwise, give all three roles the same environment.
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
 | `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
+| `OPENAI_API_KEY` | web | **Secret.** OpenAI API key for the assistant when `AGENT_PROVIDER=openai`. Not used by extraction. |
 | `TELEMETRY_HASH_SALT` | all | **Secret.** Random value of at least 32 characters used as the HMAC-SHA256 key for the pseudonymous policy-number, VIN, name, and address hashes in telemetry and audit metadata. Production startup fails when it is missing or shorter than 32 characters. Use the same value on every role so hashes correlate. |
 | `MALWARE_SCANNER_URL` | web, worker | `tcp://host:3310` of a clamd service. Every uploaded PDF is streamed to it (INSTREAM) before it leaves quarantine; `FOUND` rejects the upload and an unreachable or ambiguous scanner fails closed. Required in production unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` (see [Upload malware scanning](#upload-malware-scanning)). |
 
@@ -180,8 +181,9 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and `GEMINI_API_KEY` on the web service. Setting it back to `false` takes effect when the service restarts (a variable change on the host restarts it); running replies then stop. |
-| `AGENT_MODEL` | empty | Gemini model name for the assistant. Changing it starts new conversations. |
+| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and the provider's API key (`GEMINI_API_KEY` or `OPENAI_API_KEY`) on the web service. Setting it back to `false` takes effect when the service restarts (a variable change on the host restarts it); running replies then stop. |
+| `AGENT_PROVIDER` | `gemini` | Model provider for the assistant: `gemini` or `openai`. |
+| `AGENT_MODEL` | empty | Model name for the assistant, e.g. `gemini-3.1-flash-lite` or `gpt-6-luna`. Changing it starts new conversations. |
 | `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000, 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
 | `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |

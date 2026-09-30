@@ -48,7 +48,7 @@ CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one 
 agent.js panel (outside #main-content, survives boosted navigation)
   -> /agent routes (agent.use, CSRF, JSON bodies <= 16 KiB, SSE for a turn)
   -> AgentService: admission, lease heartbeat, cancellation, finalize
-       -> PydanticAIRuntime (integrations/agent) -> Gemini
+       -> PydanticAIRuntime (integrations/agent) -> Gemini or OpenAI (AGENT_PROVIDER)
        -> ToolExecutor: registered tool -> strict args -> access and capability
           checks -> short unit of work (read-only on PostgreSQL for reads) -> bounded JSON
        -> AgentStore: sessions, runs, messages, tool-call metadata, actions, budgets
@@ -62,10 +62,11 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 
 ## Decisions
 
-- Runtime: `pydantic-ai-slim[google]==2.31.0`. It is the newest release that installs with the locked `google-genai` 2.22.0, `pydantic` and `httpx`, so extraction is unaffected. Newer releases need `google-genai>=2.25`; upgrade together with an extraction re-evaluation.
+- Runtime: `pydantic-ai-slim[google,openai]==2.52.0`, the first release that knows `gpt-6-luna` is a reasoning model. It needs `google-genai>=2.25` (locked at 2.25.0), which extraction shares; extraction was re-evaluated on that upgrade.
 - Replaced the earlier Tau-based branch (`codex/in-app-agent-v1`), which needed a hand-written Gemini provider and collided with `main`'s migration ids. Its admission, fencing and COI-confirmation ideas were carried over.
-- History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so Gemini's opaque signatures survive. A different codec or model forces a new conversation.
-- One Gemini client is shared by all turns in a process, so turns reuse its connections instead of opening a new client each time.
+- History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so provider-specific opaque content (Gemini signatures, OpenAI encrypted reasoning) survives. A different codec or model forces a new conversation.
+- One model client is shared by all turns in a process, so turns reuse its connections instead of opening a new client each time. Changing the provider, model or key builds a new one.
+- OpenAI runs through the Responses API with `store=false` (OpenAI keeps no conversation state; the service replays history) and low reasoning effort, so reasoning stays inside the 2k output budget per request. OpenAI still keeps abuse-monitoring logs for up to 30 days unless the account has Zero Data Retention.
 - Workflows are skills of kind `workflow`: reviewed step lists that the assistant follows with its normal tools, so every change still needs a confirmation. There is no unattended or scheduled execution.
 - Assistant-drafted skills are saved disabled. They are not loadable and not in any user's instructions until an admin has read and enabled them on `/admin/assistant`; every skill change there needs a recent sign-in (`WEB_RECENT_AUTH_MINUTES`).
 - Skill text (title, description and body) is linted on save: web addresses, email addresses, "ignore the instructions/rules" phrases and "without confirmation" phrases are refused. The lint catches obvious mistakes and is not a security boundary; the executor, confirmations and authorization apply whatever a skill says.
@@ -110,12 +111,13 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 ## Activation
 
 1. Apply migrations through `z1a2b3c4d5e6` (`alembic upgrade head`).
-2. Confirm that the Gemini account's data-processing terms cover customer data in chats.
+2. Confirm that the provider account's data-processing terms (Google for `gemini`, OpenAI for `openai`) cover customer data in chats.
 3. Run the live evaluation on synthetic data:
-   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.
+   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`,
+   or for OpenAI `AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=openai AGENT_MODEL=gpt-6-luna OPENAI_API_KEY=... python scripts/run_agent_evaluation.py`.
    Run it from a shell without `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*`; the script refuses to start while any of them is set, and builds its own SQLite database per scenario.
    Also read the answers for scenarios marked `judge`.
-4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` (`gemini-3.1-flash-lite`) on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
+4. Set `AGENT_ENABLED=true`, `AGENT_PROVIDER`, `AGENT_MODEL` (`gemini-3.1-flash-lite` or `gpt-6-luna`) and the provider's API key on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
 5. To turn it off, set `AGENT_ENABLED=false` and let the service restart (changing the variable on the host does this). Replies running at that moment are interrupted and their token reservation is released. Keep the tables.
 
 ## Tests
