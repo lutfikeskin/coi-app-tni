@@ -95,7 +95,7 @@ def test_customer_certificates_are_counted_on_postgres(postgres_engine):
 
     try:
         with Session() as session:
-            detail = PolicyQueryService(session).get_customer_detail_dto(customer_id)
+            detail = PolicyQueryService(session).get_customer_detail_dto(customer_id, tenant_id=1)
         assert detail is not None
         assert detail.certificate_count == 2
         assert detail.certificates_last_year == 1

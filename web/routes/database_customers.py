@@ -72,10 +72,22 @@ def _list_query_parts(
     return search, encoded, back_href
 
 
-def _load_customer_detail(request: Request, customer_id: int) -> CustomerDetail:
+def _tenant_id(context: RequestContext) -> int:
+    tenant_id = context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        raise ApplicationValidationError(
+            "Customer details require trusted tenant context.",
+            field_errors=(FieldError("tenant", "Trusted tenant context is required."),),
+        )
+    return int(tenant_id)
+
+
+def _load_customer_detail(
+    request: Request, context: RequestContext, customer_id: int
+) -> CustomerDetail:
     with request.app.state.runtime.unit_of_work() as uow:
         detail = request.app.state.runtime.portfolio(uow.session).get_customer_detail_dto(
-            customer_id
+            customer_id, tenant_id=_tenant_id(context)
         )
     if detail is None:
         raise ResourceNotFoundError(
@@ -247,7 +259,7 @@ def customer_preview(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     _search, encoded, _back_href = _list_query_parts(query, filter, page, sort)
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return templates.TemplateResponse(
         request=request,
         name="fragments/customer_ledger_preview.html",
@@ -267,7 +279,7 @@ def customer_detail(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return _render_customer_response(
         request,
         context,
@@ -290,7 +302,7 @@ def repair_customer_personal_name(
     _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
@@ -319,7 +331,7 @@ def repair_customer_personal_name(
             )
             uow.commit()
     except StaleVersionError:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
@@ -339,7 +351,7 @@ def repair_customer_personal_name(
             status_code=409,
         )
     except ApplicationValidationError as exc:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         field_errors = {item.field: item.message for item in exc.field_errors}
         return _render_customer_response(
             request,
@@ -357,7 +369,7 @@ def repair_customer_personal_name(
             ),
             status_code=422,
         )
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return _render_customer_response(
         request,
         context,
@@ -389,7 +401,7 @@ def add_customer_alternate_entity(
     _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
@@ -420,7 +432,7 @@ def add_customer_alternate_entity(
             )
             uow.commit()
     except StaleVersionError:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
@@ -441,7 +453,7 @@ def add_customer_alternate_entity(
             status_code=409,
         )
     except ApplicationValidationError as exc:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         field_errors = {item.field: item.message for item in exc.field_errors}
         return _render_customer_response(
             request,
@@ -460,7 +472,7 @@ def add_customer_alternate_entity(
             ),
             status_code=422,
         )
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return _render_customer_response(
         request,
         context,

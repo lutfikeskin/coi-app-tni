@@ -1610,7 +1610,7 @@ class PolicyQueryService:
             total_items=total,
         )
 
-    def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
+    def get_customer_detail_dto(self, customer_id: int, *, tenant_id: int) -> CustomerDetail | None:
         customer = (
             self.session.query(Customer)
             .options(
@@ -1684,7 +1684,7 @@ class PolicyQueryService:
             party_name = str(customer.party.display_name or customer.party.legal_name or "") or None
         contact = servicing_contact_summary(customer)
         certificates, certificate_count, certificates_last_year = self._customer_certificates(
-            tuple(policy.id for policy in policies)
+            tuple(policy.id for policy in policies), tenant_id=tenant_id
         )
         return CustomerDetail(
             id=int(customer.id),
@@ -1714,12 +1714,18 @@ class PolicyQueryService:
         )
 
     def _customer_certificates(
-        self, policy_ids: tuple[int, ...], *, limit: int = 5
+        self, policy_ids: tuple[int, ...], *, tenant_id: int, limit: int = 5
     ) -> tuple[tuple[CustomerCertificateSummary, ...], int, int]:
-        """Certificates issued on the customer's current policies: latest, total, last year."""
+        """Certificates issued on the customer's current policies: latest, total, last year.
+
+        Scoped to the tenant too: issuances reference policies by id only, so a
+        row from another tenant must never count here. Matches the
+        (tenant_id, policy_id, issued_at) index.
+        """
         if not policy_ids:
             return (), 0, 0
         scope = (
+            DocumentIssuance.tenant_id == tenant_id,
             DocumentIssuance.policy_id.in_(policy_ids),
             DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
         )

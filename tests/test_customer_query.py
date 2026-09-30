@@ -120,15 +120,9 @@ def test_customer_filters_and_literal_wildcards(tmp_path):
         portfolio = PortfolioService(uow.session)
         active = portfolio.list_customer_summaries(CustomerSearchQuery(filter="active"))
         orphans = portfolio.list_customer_summaries(CustomerSearchQuery(filter="orphans"))
-        percent = portfolio.list_customer_summaries(
-            CustomerSearchQuery(query="%", filter="all")
-        )
-        underscore = portfolio.list_customer_summaries(
-            CustomerSearchQuery(query="_", filter="all")
-        )
-        backslash = portfolio.list_customer_summaries(
-            CustomerSearchQuery(query="\\", filter="all")
-        )
+        percent = portfolio.list_customer_summaries(CustomerSearchQuery(query="%", filter="all"))
+        underscore = portfolio.list_customer_summaries(CustomerSearchQuery(query="_", filter="all"))
+        backslash = portfolio.list_customer_summaries(CustomerSearchQuery(query="\\", filter="all"))
     assert [item.id for item in active.items] == [ids["active_id"]]
     assert ids["active_id"] not in {item.id for item in orphans.items}
     assert {item.id for item in orphans.items} == {
@@ -151,8 +145,8 @@ def test_customer_paging_is_deterministic_and_detail_is_detached(tmp_path):
         second = portfolio.list_customer_summaries(
             CustomerSearchQuery(query="Duplicate Name", filter="all", page=2, page_size=1)
         )
-        detail = portfolio.get_customer_detail_dto(ids["active_id"])
-        missing = portfolio.get_customer_detail_dto(999999)
+        detail = portfolio.get_customer_detail_dto(ids["active_id"], tenant_id=1)
+        missing = portfolio.get_customer_detail_dto(999999, tenant_id=1)
 
     assert [first.items[0].id, second.items[0].id] == list(ids["duplicate_ids"])
     assert first.total_items == second.total_items == 2

@@ -25,6 +25,7 @@ from core.database import (
     Coverage,
     Customer,
     CustomerEntity,
+    DocumentIssuance,
     Driver,
     Job,
     Party,
@@ -236,6 +237,19 @@ def test_customer_detail_summarizes_portfolio_and_recent_certificates(monkeypatc
                 actor_email="staff@example.com",
                 issued_at=now - timedelta(days=days),
             )
+        # Issuances reference policies by id only; another tenant's row on the
+        # same policy id must never show or count here.
+        uow.session.add(
+            DocumentIssuance(
+                tenant_id=2,
+                issued_at=now - timedelta(days=1),
+                policy_id=policies["TNI-0002"].id,
+                holder_name="Other Tenant Holder",
+                holder_name_key="other tenant holder",
+                document_kind="certificate_of_insurance",
+                delivery_channel="single_pdf",
+            )
+        )
         policy_ids = {number: int(policy.id) for number, policy in policies.items()}
         uow.commit()
 
@@ -252,6 +266,8 @@ def test_customer_detail_summarizes_portfolio_and_recent_certificates(monkeypatc
     assert '<dt>COIs · last 12 months</dt><dd class="is-num">2</dd>' in hero
     certificates = text.split('id="customer-certificates"')[1].split("</section>")[0]
     assert "Recent Holder" in certificates and "Old Holder" in certificates
+    assert "Other Tenant Holder" not in text
+    assert '<span class="policy-section-count">3</span>' in certificates
     assert "Gmail draft · staff@example.com" in certificates
     assert certificates.index("Recent Holder") < certificates.index("Old Holder")
     for number, policy_id in policy_ids.items():
