@@ -6,15 +6,14 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
-from pathlib import PurePosixPath
-from typing import Any, Mapping
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 from core.application.errors import ApplicationValidationError, FieldError
 from core.document_taxonomy import DOCUMENT_TYPES
 from modules.extraction.product_profiles import registered_product_types
-
 
 EVALUATION_CORPUS_PURPOSE = "evaluation_corpus"
 CORPUS_UPLOAD_MAX_FILES = 40
@@ -270,7 +269,9 @@ def build_corpus_destination(
     extracted_path = directory / f"{slug}.extracted.json"
     stub_path = directory / f"{slug}.manifest-stub.json"
     if intake.tier == "sanitized":
-        relative_pdf = str(SANITIZED_DATA_DIR / intake.carrier / intake.document_type / f"{slug}.pdf")
+        relative_pdf = str(
+            SANITIZED_DATA_DIR / intake.carrier / intake.document_type / f"{slug}.pdf"
+        )
         relative_golden = str(
             SANITIZED_DATA_DIR / intake.carrier / intake.document_type / f"{slug}.json"
         )
@@ -352,9 +353,7 @@ def corpus_slug_from_summary(summary: Mapping[str, Any], intake: CorpusIntake) -
         if corpus_slug_from_summary(legacy, intake) != stored:
             raise ApplicationValidationError(
                 "The previously saved corpus target cannot be verified.",
-                field_errors=(
-                    FieldError("replace", "Saved target metadata is inconsistent."),
-                ),
+                field_errors=(FieldError("replace", "Saved target metadata is inconsistent."),),
             )
         return stored
 
@@ -424,6 +423,16 @@ def write_corpus_case(
     replace: bool = False,
     exact_slug: str | None = None,
 ) -> CorpusDestination:
+    if exact_slug is None and not replace:
+        # The same PDF already sits in the corpus without a golden (a document
+        # imported for review): add its files under that name, not a copy.
+        existing = build_corpus_destination(intake, repo_root=repo_root, env=env, replace=True)
+        if (
+            existing.pdf_path.is_file()
+            and not existing.golden_path.exists()
+            and existing.pdf_path.read_bytes() == bytes(pdf_bytes)
+        ):
+            exact_slug, replace = existing.slug, True
     destination = build_corpus_destination(
         intake,
         repo_root=repo_root,
