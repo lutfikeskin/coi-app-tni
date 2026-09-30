@@ -61,6 +61,7 @@ class E2ESeed:
     admin_session_token: str
     admin_csrf_token: str
     review_job_uuid: str
+    scanned_job_uuid: str = ""
 
 
 def blank_pdf(*, width: int = 72, height: int = 72, pages: int = 1) -> bytes:
@@ -378,6 +379,7 @@ def seed_e2e_database(
 
     # Sanity: result artifact must exist on disk for the live server to load.
     assert store.get(f"extractions/{job_uuid}/result.json")
+    scanned_job_uuid = _seed_withheld_scan_job(engine, store)
 
     # Release this process's SQLite handles so uvicorn is not blocked by locks.
     if engine.dialect.name == "sqlite":
@@ -400,7 +402,62 @@ def seed_e2e_database(
         admin_session_token=admin.raw_token,
         admin_csrf_token=admin.csrf_token,
         review_job_uuid=job_uuid,
+        scanned_job_uuid=scanned_job_uuid,
     )
+
+
+def _seed_withheld_scan_job(engine, store) -> str:
+    """An operator's scanned upload that identifier protection kept from the provider."""
+    from unittest.mock import patch
+
+    from modules.extraction import identifier_protection as ip
+
+    pdf = blank_pdf()
+    with UnitOfWork(engine) as uow:
+        user = uow.session.query(AppUser).filter_by(email=OPERATOR_EMAIL).one()
+        actor = AuditActor(user_id=int(user.id), email=user.email, role=user.role)
+        created = ExtractionJobService(uow.session, store, actor=actor).create_process_pdf_job(
+            content=pdf,
+            filename="e2e-scan.pdf",
+            content_type="application/pdf",
+            sha256=hashlib.sha256(pdf).hexdigest(),
+            idempotency_key="e2e-scan-seed-1",
+        )
+        uow.commit()
+        job_uuid = str(created.snapshot.job_id)
+
+    def blocked_process_pdf(content, api_key, **kwargs):
+        return (
+            {
+                "document_type": "unknown",
+                "extractable": False,
+                "message": "The scanned document was not sent to the AI provider.",
+                "classification": {"document_type": "unknown", "policy_type": "unknown"},
+                "identifier_protection": {
+                    "status": ip.STATUS_BLOCKED,
+                    "reason_code": ip.REASON_NO_TEXT_LAYER,
+                    "scanned_policy": ip.SCANNED_WITHHOLD,
+                    "withheld_reasons": {ip.WITHHELD_REASON_NO_TEXT_LAYER: 1},
+                    "pages_withheld": [1],
+                    "notes": ["1 of 1 pages are scanned images."],
+                },
+            },
+            {"source": "e2e"},
+            None,
+        )
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="e2e-test-key",
+        process_pdf=blocked_process_pdf,
+    )
+    # The approval flag is recorded when the run finishes; OCR must count as
+    # installed even where the optional OCR engine is absent.
+    with patch.object(ip, "ocr_available", return_value=True):
+        assert executor.execute(job_uuid) is True, "Failed to seed the withheld scan job"
+    return job_uuid
 
 
 def dump_seed_meta(seed: E2ESeed, path: Path) -> None:

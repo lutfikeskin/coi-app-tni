@@ -67,6 +67,7 @@ from .extraction_types import ExtractionContext
 from .identifier_protection import (
     ProtectedProvider,
     findings_from_summary,
+    normalize_scanned_policy,
     protect_document,
 )
 from .knowledge_base import CarrierKnowledgeBase
@@ -115,6 +116,7 @@ class ExtractionPipeline:
         user_document_type: str | None = None,
         correlation_id: str | None = None,
         actor_user_id: int | None = None,
+        scanned_policy: str | None = None,
     ) -> tuple[dict | None, dict, str | None]:
         if user_policy_type is not None and user_policy_type not in POLICY_TYPE_ENUM:
             return None, {"source": "error", "cost": 0}, "Invalid policy type"
@@ -131,6 +133,11 @@ class ExtractionPipeline:
         except UnsupportedMediaError as exc:
             return None, {"source": "error", "cost": 0}, str(exc)
         cache_scope = extraction_result_cache_scope(user_policy_type, user_document_type)
+        scanned_override = normalize_scanned_policy(scanned_policy)
+        if scanned_override is not None:
+            # A per-run override (an admin-approved OCR run) must not reuse a
+            # result produced under the configured scanned-page policy.
+            cache_scope = f"{cache_scope}_scanned-{scanned_override}"
         ctx = ExtractionContext(
             file_bytes=file_bytes,
             file_hash=processor.get_hash(),
@@ -225,7 +232,7 @@ class ExtractionPipeline:
         # measures its own duration so the pipeline clock is not consumed here.
         if status_callback:
             status_callback(" Protecting Identifiers...")
-        protection = protect_document(file_bytes)
+        protection = protect_document(file_bytes, scanned=scanned_override)
         ctx.identifier_protection = protection.summary()
         ctx.protection_findings = protection.findings()
         self._record_run_step(

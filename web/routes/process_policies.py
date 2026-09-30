@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
@@ -48,6 +49,7 @@ from web.htmx import (
 )
 from web.pdfjs import pdfjs_available
 from web.presenters.process_policies import (
+    present_ocr_approval,
     present_process_policies_detail,
     present_process_policies_job,
     present_process_policies_list,
@@ -220,13 +222,14 @@ def _review_page(
     review=None,
     status_code: int = 200,
 ):
-    if review is None:
-        with request.app.state.runtime.unit_of_work() as uow:
-            review = request.app.state.runtime.extraction_jobs(
-                uow.session, actor=context.actor
-            ).get_review_for_job(job_uuid, confidence_filter=confidence_filter)
+    with request.app.state.runtime.unit_of_work() as uow:
+        jobs = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
+        if review is None:
+            review = jobs.get_review_for_job(job_uuid, confidence_filter=confidence_filter)
+        detail = jobs.detail(job_uuid) if review is not None else None
     if review is None:
         raise ResourceNotFoundError("Extraction job was not found.")
+    ocr_approval = _ocr_approval(context, detail)
     view = present_process_policies_review(
         review,
         notice=notice,
@@ -237,7 +240,11 @@ def _review_page(
         return templates.TemplateResponse(
             request=request,
             name="fragments/process_policies_review.html",
-            context={"review": view, "csrf_token": request.state.web_session.csrf_token},
+            context={
+                "review": view,
+                "ocr_approval": ocr_approval,
+                "csrf_token": request.state.web_session.csrf_token,
+            },
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
@@ -246,6 +253,7 @@ def _review_page(
         {
             "page_title": "Extraction review",
             "review": view,
+            "ocr_approval": ocr_approval,
             "pdfjs_available": pdfjs_available(),
         }
     )
@@ -354,6 +362,14 @@ def _queue_status_response(
     return RedirectResponse("/policies/process", status_code=303)
 
 
+def _ocr_approval(context: RequestContext, detail, *, error: str = ""):
+    return present_ocr_approval(
+        detail,
+        can_approve=Capability.EXTRACTION_APPROVE_OCR in context.capabilities,
+        error=error,
+    )
+
+
 def _job_status_response(
     request: Request,
     context: RequestContext,
@@ -384,6 +400,7 @@ def _job_status_response(
         return RedirectResponse(view.review_href, status_code=303)
     template_context = {
         "job": view,
+        "ocr_approval": _ocr_approval(context, detail),
         "csrf_token": request.state.web_session.csrf_token,
     }
     status_fragment = request.url.path.endswith("/status")
@@ -668,6 +685,64 @@ def process_policies_job_retry(
             detail,
             action_error=message,
             status_code=status_code,
+        )
+
+    new_job_uuid = str(created.snapshot.job_id)
+    if created.created:
+        request.app.state.runtime.dispatch_job(new_job_uuid)
+    location = f"/policies/process/jobs/{new_job_uuid}"
+    if request.headers.get("HX-Request", "").lower() == "true":
+        return Response(status_code=204, headers={"HX-Redirect": location})
+    return RedirectResponse(location, status_code=303)
+
+
+@router.post("/policies/process/jobs/{job_uuid}/approve-ocr")
+def process_policies_job_approve_ocr(
+    job_uuid: str,
+    request: Request,
+    idempotency_key: str = Form(...),
+    context: RequestContext = Depends(require_http_capability(Capability.EXTRACTION_APPROVE_OCR)),
+):
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            created = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).approve_ocr_for_job(job_uuid, idempotency_key=idempotency_key)
+            uow.commit()
+    except (ApplicationError, JobIdempotencyConflictError, ValueError) as exc:
+        if isinstance(exc, (ResourceNotFoundError, ForbiddenError)):
+            raise
+        with request.app.state.runtime.unit_of_work() as uow:
+            detail = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).detail(job_uuid)
+        if detail is None:
+            raise ResourceNotFoundError("Extraction job was not found.") from None
+        message = exc.detail if isinstance(exc, ApplicationError) else str(exc)
+        status_code = 409 if isinstance(exc, JobIdempotencyConflictError) else 422
+        if isinstance(exc, ApplicationError) and exc.error_code.startswith(
+            ("operation.", "idempotency.", "resource.conflict")
+        ):
+            status_code = 409
+        if not is_htmx_request(request):
+            return _job_status_response(
+                request, context, detail, action_error=message, status_code=status_code
+            )
+        # Keep a visible notice even when the job is no longer approvable.
+        approval = _ocr_approval(context, detail, error=message) or present_ocr_approval(
+            replace(detail, ocr_approval_available=True),
+            can_approve=False,
+            error=message,
+        )
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/process_policies_ocr_approval.html",
+            context={
+                "ocr_approval": approval,
+                "csrf_token": request.state.web_session.csrf_token,
+            },
+            status_code=status_code,
+            headers={"Vary": HTMX_VARY_HEADERS},
         )
 
     new_job_uuid = str(created.snapshot.job_id)

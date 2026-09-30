@@ -28,6 +28,7 @@
     {% if job.action_error %}
     <p class="form-notice notice-error" role="alert">{{ job.action_error }}</p>
     {% endif %}
+    {% include "fragments/process_policies_ocr_approval.html" %}
 
     {% if job.status == "failed" %}
     <p class="process-job-status-lead" role="status">Extraction failed.</p>

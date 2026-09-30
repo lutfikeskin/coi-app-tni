@@ -34,6 +34,7 @@ from core.application.dto.operations import (
 from core.application.errors import (
     ApplicationValidationError,
     FieldError,
+    ForbiddenError,
     IdempotencyConflictError,
     OperationNotRetryableError,
     ResourceNotFoundError,
@@ -94,6 +95,11 @@ except ImportError:  # pragma: no cover - celery is optional for web-only instal
 
 from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
 from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+from modules.extraction.identifier_protection import (
+    SCANNED_OCR,
+    normalize_scanned_policy,
+    ocr_approval_available,
+)
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 from modules.extraction.validation import (
     SystemReviewResult,
@@ -865,35 +871,7 @@ class ExtractionJobService:
         if not created:
             return CreatedJob(snapshot=self.operations.snapshot(new_job), created=False)
 
-        now = datetime.utcnow()
-        new_storage_key = f"extractions/{new_job.job_uuid}/retry_source.pdf"
-        stored = self.artifact_store.put(
-            new_storage_key, content, content_type=str(source.content_type)
-        )
-        artifact_uuid = str(uuid4())
-        new_artifact = Artifact(
-            artifact_uuid=artifact_uuid,
-            job_id=new_job.id,
-            result_slot="source",
-            kind="pdf_upload",
-            purpose=ArtifactPurpose.PROCESSING.value,
-            status=ArtifactStatus.READY.value,
-            storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
-            storage_key=new_storage_key,
-            content_type=str(source.content_type),
-            filename=str(source.filename),
-            byte_count=stored.size_bytes,
-            sha256=stored.checksum_sha256,
-            created_at=now,
-            ready_at=now,
-            expires_at=now + DEFAULT_SOURCE_ARTIFACT_TTL,
-        )
-        self.session.add(new_artifact)
-        self.session.flush()
-        request_json = dict(new_job.request_json or {})
-        request_json["artifact_uuid"] = artifact_uuid
-        new_job.request_json = request_json
-        self.session.flush()
+        self._copy_source_to_job(new_job, source, content, name="retry_source.pdf")
         AuditService(self.session).record(
             "extraction.job_retry_requested",
             category="extraction",
@@ -905,6 +883,168 @@ class ExtractionJobService:
             commit=False,
         )
         return CreatedJob(snapshot=self.operations.snapshot(new_job), created=True)
+
+    def _copy_source_to_job(
+        self, new_job: Job, source: Artifact, content: bytes, *, name: str
+    ) -> str:
+        """Store ``content`` as the new job's source artifact and link it."""
+        now = datetime.utcnow()
+        new_storage_key = f"extractions/{new_job.job_uuid}/{name}"
+        stored = self.artifact_store.put(
+            new_storage_key, content, content_type=str(source.content_type)
+        )
+        artifact_uuid = str(uuid4())
+        self.session.add(
+            Artifact(
+                artifact_uuid=artifact_uuid,
+                job_id=new_job.id,
+                result_slot="source",
+                kind="pdf_upload",
+                purpose=ArtifactPurpose.PROCESSING.value,
+                status=ArtifactStatus.READY.value,
+                storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                storage_key=new_storage_key,
+                content_type=str(source.content_type),
+                filename=str(source.filename),
+                byte_count=stored.size_bytes,
+                sha256=stored.checksum_sha256,
+                created_at=now,
+                ready_at=now,
+                expires_at=now + DEFAULT_SOURCE_ARTIFACT_TTL,
+            )
+        )
+        self.session.flush()
+        request_json = dict(new_job.request_json or {})
+        request_json["artifact_uuid"] = artifact_uuid
+        new_job.request_json = request_json
+        self.session.flush()
+        return artifact_uuid
+
+    def approve_ocr_for_job(self, job_uuid: str, *, idempotency_key: str) -> CreatedJob:
+        """Re-run a job whose scanned content was withheld, with OCR, on admin approval.
+
+        The new job belongs to the original uploader so it continues in their
+        queue; the approving admin is recorded on the job and in the audit log.
+        """
+        if self.actor is None or self.actor.role not in {"admin", "system"}:
+            raise ForbiddenError("Only an admin can approve OCR for a scanned document.")
+        approval_key = idempotency_key.strip()
+        if not approval_key or len(approval_key) > 128:
+            raise ValueError("A valid approval idempotency key is required.")
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Extraction job was not found.")
+        payload = dict(job.request_json or {})
+        fingerprint_payload: dict[str, object] = {
+            "document_sha256": str(payload.get("document_sha256") or "").lower(),
+            "requested_policy_type": str(payload.get("requested_policy_type") or ""),
+            "scanned_policy": SCANNED_OCR,
+            "ocr_approved_from": job.job_uuid,
+        }
+        document_type = str(payload.get("requested_document_type") or "").strip()
+        if document_type:
+            fingerprint_payload["requested_document_type"] = document_type
+        fingerprint = extraction_request_fingerprint(fingerprint_payload)
+        owner = self._job_owner_actor(job)
+        owner_operations = JobOperationsService(self.session, actor=owner)
+        # A replayed approval (same key) returns the job it already created.
+        existing = (
+            self.session.query(Job)
+            .filter(
+                Job.actor_user_id == (owner.user_id if owner else None),
+                Job.idempotency_key == approval_key,
+            )
+            .one_or_none()
+        )
+        if existing is not None:
+            if (
+                existing.request_fingerprint != fingerprint
+                or existing.job_type != EXTRACTION_PROCESS_PDF_JOB_TYPE
+            ):
+                raise JobIdempotencyConflictError(
+                    "The idempotency key was already used for different job options."
+                )
+            return CreatedJob(snapshot=owner_operations.snapshot(existing), created=False)
+
+        source = self.operations.source_artifact_for_job(job)
+        unavailable_reason = self._ocr_approval_unavailable_reason(job, source)
+        if unavailable_reason:
+            raise OperationNotRetryableError(unavailable_reason)
+        assert source is not None
+        try:
+            content = self.artifact_store.get(str(source.storage_key))
+        except Exception:
+            raise OperationNotRetryableError(
+                "The original PDF could not be read. Upload it again."
+            ) from None
+
+        new_job, created = owner_operations.create_with_outbox(
+            job_type=EXTRACTION_PROCESS_PDF_JOB_TYPE,
+            request_json={
+                "artifact_uuid": "",
+                "document_sha256": str(source.sha256),
+                "requested_policy_type": payload.get("requested_policy_type", ""),
+                "requested_document_type": payload.get("requested_document_type", ""),
+                "force_refresh": True,
+                "display_filename": payload.get("display_filename", ""),
+                "scanned_policy": SCANNED_OCR,
+                "ocr_approved_from": job.job_uuid,
+                "ocr_approved_by_user_id": self.actor.user_id,
+            },
+            request_fingerprint=fingerprint,
+            idempotency_key=approval_key,
+            audit_action="extraction.job_requested",
+            audit_category="extraction",
+        )
+        if not created:
+            return CreatedJob(snapshot=owner_operations.snapshot(new_job), created=False)
+
+        self._copy_source_to_job(new_job, source, content, name="ocr_approved_source.pdf")
+        summary = dict(job.result_summary_json or {})
+        summary["ocr_approved_job_uuid"] = new_job.job_uuid
+        job.result_summary_json = summary
+        self.session.flush()
+        AuditService(self.session).record(
+            "extraction.ocr_approved",
+            category="extraction",
+            outcome="accepted",
+            actor=self.actor,
+            object_type="job",
+            object_id=str(new_job.job_uuid),
+            metadata={"source_job_uuid": job.job_uuid},
+            commit=False,
+        )
+        return CreatedJob(snapshot=owner_operations.snapshot(new_job), created=True)
+
+    def _job_owner_actor(self, job: Job) -> AuditActor | None:
+        if job.actor_user_id is None:
+            return self.actor
+        if self.actor is not None and self.actor.user_id == job.actor_user_id:
+            return self.actor
+        owner = self.session.get(AppUser, job.actor_user_id)
+        if owner is None:
+            return self.actor
+        return AuditActor(
+            user_id=owner.id, email=str(owner.email or ""), role=str(owner.role or "operator")
+        )
+
+    def _ocr_approval_unavailable_reason(self, job: Job, source: Artifact | None) -> str:
+        summary = dict(job.result_summary_json or {})
+        if JobStatus(job.status) != JobStatus.SUCCEEDED or not summary.get(
+            "ocr_approval_available"
+        ):
+            return "OCR approval is only available for documents whose scanned pages were withheld."
+        if summary.get("ocr_approved_job_uuid"):
+            return "OCR was already approved for this document."
+        if source is None or source.status == ArtifactStatus.REJECTED.value:
+            return "The original PDF is no longer available. Upload it again."
+        if source.expires_at is not None and source.expires_at <= datetime.utcnow():
+            return "The original PDF has expired. Upload it again."
+        try:
+            self.artifact_store.stat(str(source.storage_key))
+        except Exception:
+            return "The original PDF could not be read. Upload it again."
+        return ""
 
     def _retry_unavailable_reason(self, job: Job, source: Artifact | None) -> str:
         status = JobStatus(job.status)
@@ -946,6 +1086,10 @@ class ExtractionJobService:
             has_review_payload=result is not None and result.status == ArtifactStatus.READY.value,
             can_retry=not retry_unavailable_reason,
             retry_unavailable_reason=retry_unavailable_reason,
+            ocr_approval_available=bool(summary.get("ocr_approval_available"))
+            and not summary.get("ocr_approved_job_uuid"),
+            ocr_approved_job_uuid=str(summary.get("ocr_approved_job_uuid") or ""),
+            ocr_approved_from=str((job.request_json or {}).get("ocr_approved_from") or ""),
             purpose=self._job_purpose(job),
             corpus=dict((job.request_json or {}).get("corpus") or {}),
         )
@@ -2264,6 +2408,7 @@ class ExtractionJobExecutor:
                 ),
                 correlation_id=correlation_id,
                 actor_user_id=actor.user_id if actor is not None else None,
+                scanned_policy=normalize_scanned_policy(request_payload.get("scanned_policy")),
             )
             data, usage, error = self._unpack_result(result)
             # Persist the extraction result only in a fresh transaction opened
@@ -2328,6 +2473,9 @@ class ExtractionJobExecutor:
                     # payload, findings, messages, and model confidence.
                     "system_review_disposition": system_review.disposition,
                     "system_review_priority": system_review.priority,
+                    "ocr_approval_available": ocr_approval_available(
+                        payload.get("identifier_protection")
+                    ),
                     "system_reason_codes": list(system_review.reason_codes),
                 }
                 operations.mark_succeeded(claim, result_summary=summary)
@@ -2418,7 +2566,11 @@ class ExtractionJobExecutor:
         user_document_type: str | None = None,
         correlation_id: str,
         actor_user_id: int | None = None,
+        scanned_policy: str | None = None,
     ):
+        # Only an approved override is forwarded, so the configured policy
+        # applies to every other run.
+        override = {"scanned_policy": scanned_policy} if scanned_policy else {}
         if self._process_pdf is not None:
             return self._process_pdf(
                 content,
@@ -2429,6 +2581,7 @@ class ExtractionJobExecutor:
                 correlation_id=correlation_id,
                 session=session,
                 actor_user_id=actor_user_id,
+                **override,
             )
         return ExtractionService(session).process_pdf(
             content,
@@ -2438,6 +2591,7 @@ class ExtractionJobExecutor:
             user_document_type=user_document_type,
             correlation_id=correlation_id,
             actor_user_id=actor_user_id,
+            **override,
         )
 
     def _run_extraction_standalone(
@@ -2449,6 +2603,7 @@ class ExtractionJobExecutor:
         correlation_id: str,
         user_document_type: str | None = None,
         actor_user_id: int | None = None,
+        scanned_policy: str | None = None,
     ):
         """Run provider work on a short-lived session, not the job UoW."""
         extraction_session = get_session(self.engine)
@@ -2461,6 +2616,7 @@ class ExtractionJobExecutor:
                 user_document_type=user_document_type,
                 correlation_id=correlation_id,
                 actor_user_id=actor_user_id,
+                scanned_policy=scanned_policy,
             )
             # The extraction pipeline owns lifecycle persistence.  Do not
             # commit here: a best-effort lifecycle failure may have left this
