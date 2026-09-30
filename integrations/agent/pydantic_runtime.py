@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
+import pydantic_ai
 from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.exceptions import (
     ContentFilterError,
@@ -44,6 +45,8 @@ from core.application.agent.contracts import (
 )
 
 CODEC = "pydantic_ai.messages.v1"
+# The service owns its output; no first-run promotional banner on stdout.
+pydantic_ai.BANNER_ENABLED = False
 # The service owns retries (SDK retries are off): one retry for transient errors.
 PROVIDER_ATTEMPTS = 2
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -75,8 +78,10 @@ class PydanticAIRuntime:
 
     codec = CODEC
 
-    def __init__(self, model: Model) -> None:
+    def __init__(self, model: Model, model_settings: ModelSettings | None = None) -> None:
         self._model = model
+        # Provider-specific settings; the budget limits below always take precedence.
+        self._model_settings = model_settings or ModelSettings()
 
     def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
         built = []
@@ -117,9 +122,12 @@ class PydanticAIRuntime:
         )
         usage = RunUsage()
         settings = ModelSettings(
-            max_tokens=limits.output_tokens,
-            timeout=float(limits.request_seconds),
-            parallel_tool_calls=False,
+            **{
+                **self._model_settings,
+                "max_tokens": limits.output_tokens,
+                "timeout": float(limits.request_seconds),
+                "parallel_tool_calls": False,
+            }
         )
         usage_limits = UsageLimits(
             request_limit=limits.max_requests,
@@ -222,3 +230,36 @@ def build_gemini_model(model_name: str, api_key: str) -> Model:
         raise AgentRuntimeError("agent.provider_unconfigured")
     provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
     return GoogleModel(model_name, provider=provider)
+
+
+# Chat Completions only allows function calling with reasoning off on the newest
+# models, so OpenAI goes through the Responses API. ``openai_store=False`` keeps
+# responses off OpenAI's servers (the service replays history itself); low
+# reasoning effort keeps reasoning tokens well inside the per-request output budget.
+OPENAI_SETTINGS = {"openai_store": False, "openai_reasoning_effort": "low"}
+
+
+def build_openai_model(model_name: str, api_key: str) -> Model:
+    """One OpenAI Responses client, with SDK retries off: the service owns retries.
+
+    Like the Gemini model, build it once per process and share it across turns.
+    """
+
+    from pydantic_ai.models.openai import OpenAIResponsesModel
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    if not api_key:
+        raise AgentRuntimeError("agent.provider_unconfigured")
+    provider = OpenAIProvider(api_key=api_key)
+    provider.client.max_retries = 0
+    return OpenAIResponsesModel(model_name, provider=provider)
+
+
+def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, ModelSettings]:
+    """The shared model for ``AGENT_PROVIDER`` and the settings every turn sends it."""
+
+    if provider == "gemini":
+        return build_gemini_model(model_name, api_key), ModelSettings()
+    if provider == "openai":
+        return build_openai_model(model_name, api_key), ModelSettings(**OPENAI_SETTINGS)
+    raise AgentRuntimeError("agent.provider_unconfigured")

@@ -116,7 +116,9 @@ def _overview(request: Request, context: RequestContext, *, tab: str = "overview
         "assistant": {
             "enabled": runtime.current_agent_settings().enabled,
             "model": settings.model or "Not set",
-            "provider_configured": bool(runtime.settings.gemini_api_key),
+            "provider": settings.provider,
+            "provider_key": settings.api_key_env,
+            "provider_configured": bool(runtime.agent_api_key(settings)),
             "limits": settings,
             "tools": sorted(runtime.agent_registry().manifest()["tools"]),
         },
