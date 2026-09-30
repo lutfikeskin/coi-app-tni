@@ -5,7 +5,7 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 ## Status
 
 - Disabled unless `AGENT_ENABLED=true`. Admin-only: only the admin role has `agent.use`.
-- Merged into `main` on September 28, 2026 (PR #80). Tested with a fake model; the live evaluation on synthetic data passed 28 of 28 scenarios on `gemini-3.5-flash`. Production has not been enabled. Before enabling, see [Activation](#activation).
+- Merged into `main` on September 28, 2026 (PR #80). Tested with a fake model; the live evaluation on synthetic data passed 28 of 28 scenarios on `gemini-3.5-flash` and, on September 30, 2026, in five of five runs on `gemini-3.1-flash-lite`, the recommended model: about $0.0034 a reply against about $0.019 on `gemini-3.5-flash`. `gemini-2.5-flash` and `gemini-2.5-flash-lite` are no longer offered to new Gemini API users. Production has not been enabled. Before enabling, see [Activation](#activation).
 
 ## What it can do
 
@@ -65,6 +65,7 @@ A new capability is a feature module: input models, handlers, a `ToolSpec` per t
 - Runtime: `pydantic-ai-slim[google]==2.31.0`. It is the newest release that installs with the locked `google-genai` 2.22.0, `pydantic` and `httpx`, so extraction is unaffected. Newer releases need `google-genai>=2.25`; upgrade together with an extraction re-evaluation.
 - Replaced the earlier Tau-based branch (`codex/in-app-agent-v1`), which needed a hand-written Gemini provider and collided with `main`'s migration ids. Its admission, fencing and COI-confirmation ideas were carried over.
 - History replay stores each completed run's native Pydantic AI messages (codec `pydantic_ai.messages.v1`), so Gemini's opaque signatures survive. A different codec or model forces a new conversation.
+- One Gemini client is shared by all turns in a process, so turns reuse its connections instead of opening a new client each time.
 - Workflows are skills of kind `workflow`: reviewed step lists that the assistant follows with its normal tools, so every change still needs a confirmation. There is no unattended or scheduled execution.
 - Assistant-drafted skills are saved disabled. They are not loadable and not in any user's instructions until an admin has read and enabled them on `/admin/assistant`; every skill change there needs a recent sign-in (`WEB_RECENT_AUTH_MINUTES`).
 - Skill text (title, description and body) is linted on save: web addresses, email addresses, "ignore the instructions/rules" phrases and "without confirmation" phrases are refused. The lint catches obvious mistakes and is not a security boundary; the executor, confirmations and authorization apply whatever a skill says.
@@ -114,7 +115,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
    `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=<model> GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`.
    Run it from a shell without `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*`; the script refuses to start while any of them is set, and builds its own SQLite database per scenario.
    Also read the answers for scenarios marked `judge`.
-4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
+4. Set `AGENT_ENABLED=true` and `AGENT_MODEL` (`gemini-3.1-flash-lite`) on the web service and redeploy. Check that streaming is not buffered by the proxy: replies should appear word by word.
 5. To turn it off, set `AGENT_ENABLED=false` and let the service restart (changing the variable on the host does this). Replies running at that moment are interrupted and their token reservation is released. Keep the tables.
 
 ## Tests
