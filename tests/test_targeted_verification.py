@@ -291,6 +291,64 @@ def test_builder_skips_null_bool_and_non_scalar_target_values():
     assert request.identifier_values == ()
 
 
+@pytest.mark.parametrize("placeholder", ["TBD", "UNK", "123", "Vehicle", "bad-vin"])
+def test_placeholder_vins_are_not_declared_and_the_guard_sends_the_pass(placeholder):
+    from modules.extraction import identifier_protection as ip
+
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", placeholder),
+        VerificationTarget("target-1", "INVALID_NAIC", "policy.naic_number", "bad-naic"),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ()
+
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(text="[]")
+    ip.ProtectedProvider(inner, ip.IdentifierVault()).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    # Nothing was tokenized, so ordinary words such as "vehicle" survive.
+    assert sent.prompt == request.prompt
+
+
+def test_placeholder_vin_does_not_cancel_the_verification_pass():
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.extraction_types import ExtractionContext
+    from modules.extraction.pipeline import ExtractionPipeline
+
+    inner = MagicMock()
+    inner.last_call_retries.return_value = 0
+    inner.retries_for.return_value = 0
+    inner.generate_structured.return_value = StructuredGenerationResult(text="[]")
+    pipeline = object.__new__(ExtractionPipeline)
+    pipeline._provider = inner
+    pipeline.run_service = MagicMock()
+    pipeline.usage_service = MagicMock()
+    context = ExtractionContext(
+        file_bytes=b"", file_hash="placeholder-vin", correlation_id="corr-placeholder-vin"
+    )
+    payload = _payload()
+    payload["vehicles"][0]["vin"] = "TBD"
+    initial = COMMERCIAL_AUTO_PROFILE.validate_result(payload, context, None)
+    assert [(target.code, target.current_value) for target in eligible_verification_targets(
+        payload, initial
+    )] == [("INVALID_VIN", "TBD"), ("INVALID_NAIC", "bad-naic")]
+
+    pipeline._run_targeted_verification(
+        payload,
+        context,
+        COMMERCIAL_AUTO_PROFILE,
+        initial,
+        page_count=2,
+        uploaded_file=OpaqueDocumentReference("document-ref"),
+        transport=ip.ProtectedProvider(inner, ip.IdentifierVault()),
+    )
+
+    inner.generate_structured.assert_called_once()
+    assert payload["verification"]["status"] != "provider_failed"
+
+
 def test_builder_declares_coverage_vehicle_vins_including_nested_rows():
     from modules.extraction.identifier_detection import KIND_VIN
 

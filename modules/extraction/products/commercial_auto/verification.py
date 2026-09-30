@@ -17,7 +17,7 @@ from core.coverage_normalization import (
 from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
 from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
 from core.policy_limits import derive_policy_limit_display
-from modules.extraction.identifier_detection import KIND_VIN
+from modules.extraction.identifier_detection import KIND_VIN, compact
 from modules.extraction.provider import (
     DocumentReference,
     StructuredGenerationRequest,
@@ -277,7 +277,12 @@ def build_targeted_verification_request(
         if isinstance(value, bool) or not isinstance(value, (str, int)):
             return
         text = str(value)
-        if not text.strip():
+        # A VIN, even a misread one, has at least four letters or digits and
+        # at least one digit.  Placeholders such as "TBD", "UNK" or "Vehicle"
+        # carry no identifier, and declaring them would make the protection
+        # guard refuse the whole pass or rewrite ordinary prompt words.
+        chars = compact(text)
+        if len(chars) < 4 or not any(char.isdigit() for char in chars):
             return
         pair = (kind, text)
         if pair not in declared:
