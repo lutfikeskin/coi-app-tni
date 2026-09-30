@@ -342,7 +342,7 @@ def test_admin_page_previews_requires_confirmation_and_applies(admin_app):
     ready = sum(1 for r in stored_preview.rows if r.status == "ready")
     label = f"Cancel {ready} {'policy' if ready == 1 else 'policies'}</button>"
     assert re.search(
-        r'class="bx-btn-primary is-danger" data-cancel-count data-ready="\d+"', preview.text
+        r'class="admin-button is-danger-solid" data-cancel-count data-ready="\d+"', preview.text
     )
     assert label in preview.text
     stored = client.app.state.bitrix_cancellation_preview_store.get(admin.id)

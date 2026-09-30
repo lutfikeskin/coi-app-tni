@@ -13,7 +13,12 @@ from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
 from core.application.errors import ApplicationValidationError, FieldError
 from web.htmx import HTMX_VARY_HEADERS, wants_partial_page
-from web.presenters.audit import AuditFilters, present_audit_results, validate_audit_filters
+from web.presenters.audit import (
+    AuditFilters,
+    object_type_label,
+    present_audit_results,
+    validate_audit_filters,
+)
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
@@ -111,12 +116,18 @@ def audit_log(
         return templates.TemplateResponse(
             request=request,
             name="fragments/audit_results.html",
-            context={"results": results},
+            context={"results": results, "export_oob": True},
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
     shell.update(
-        {"page_title": "Audit Log", "filters": filters, "options": options, "results": results}
+        {
+            "page_title": "Audit Log",
+            "filters": filters,
+            "options": options,
+            "results": results,
+            "object_type_label": object_type_label,
+        }
     )
     return templates.TemplateResponse(
         request=request,

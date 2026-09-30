@@ -1,32 +1,16 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-<div class="settings-page">
-  {{ ui.page_header("settings-heading", "Administration", "Settings", "Manage access, operational controls, and retention from one place.") }}
-
-  <nav class="settings-section-nav" aria-label="Settings sections">
-    <a href="#users">Users</a>
-    <a href="#extraction">Extraction</a>
-    <a href="#usage">Usage</a>
-    <a href="#retention">Retention</a>
-  </nav>
-
-  {% include "fragments/settings_users.html" %}
-
-  <section class="surface-card settings-section" id="extraction" aria-labelledby="extraction-heading">
-    <div class="settings-section-heading">
-      <div><span class="settings-kicker">Configuration</span><h2 id="extraction-heading">Extraction</h2></div>
-      <span class="status-badge status-{{ 'success' if gemini_configured else 'warning' }}">{{ 'Configured' if gemini_configured else 'Not configured' }}</span>
+<div class="admin-page settings-shell">
+  {{ ui.admin_header("Settings", "Manage access, operational controls, and retention from one place.") }}
+  <div class="settings-layout">
+    {% include "fragments/settings_nav.html" %}
+    <div class="settings-body">
+      {% if section == "extraction" %}{% include "fragments/settings_extraction.html" %}
+      {% elif section == "usage" %}{% include "fragments/settings_usage.html" %}
+      {% elif section == "retention" %}{% include "fragments/settings_retention.html" %}
+      {% else %}{% include "fragments/settings_users.html" %}{% endif %}
     </div>
-    <p>Gemini credentials are managed by the deployment environment and are never displayed or stored in the browser.</p>
-    <dl class="settings-detail-list">
-      <div><dt>Extraction model</dt><dd>{{ extraction_model }}</dd></div>
-      <div><dt>Routing model</dt><dd>{{ routing_model }}</dd></div>
-      <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if gemini_configured else 'Set GEMINI_API_KEY in the deployment environment' }}</dd></div>
-    </dl>
-  </section>
-
-  {% include "fragments/settings_usage.html" %}
-  {% include "fragments/settings_retention.html" %}
+  </div>
 </div>
 {% endblock %}

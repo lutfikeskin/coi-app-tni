@@ -686,7 +686,7 @@ def test_cancel_actions_render_red_in_their_real_containers(admin_page, base_url
         <div class="process-upload"><button class="quiet-button is-danger" id="d-upload">Cancel upload</button></div>
         <div class="ledger-line"><a class="ledger-action is-danger" id="d-ledger" href="#">Cancel policy</a></div>
         <div class="ledger-preview-actions"><a class="primary-button is-danger" id="d-preview" href="#">Cancel policy</a></div>
-        <div class="bx-import-bar"><button class="bx-btn-primary is-danger" id="d-bitrix">Cancel 3 policies</button></div>`;
+        <div class="admin-card-footer bitrix-apply"><button class="admin-button is-danger-solid" id="d-bitrix">Cancel 3 policies</button></div>`;
       document.getElementById('main-content').append(host);
       const color = (id, prop) => getComputedStyle(document.getElementById(id))[prop];
       return {

@@ -1,32 +1,32 @@
-<div id="bitrix-cancellations-workspace">
-  <section class="bx-preview-card" aria-labelledby="bitrix-cancellations-preview-heading">
-    <h2 id="bitrix-cancellations-preview-heading">Preview</h2>
-    <p class="bx-import-scope">Reads every deal in Bitrix's Canceled stage and matches it to a policy here by policy number or by the policy's Bitrix deal link. Previewing writes nothing.</p>
-    {% if not page.connected %}
-    <p class="form-notice notice-warning" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then preview.</p>
-    {% endif %}
-    <form hx-boost="false" class="bx-criteria-form" method="post" action="/admin/bitrix-cancellations/preview"
+<div id="bitrix-cancellations-workspace" class="bitrix-workspace">
+  <section class="admin-card bitrix-preview" aria-labelledby="bitrix-cancellations-preview-heading">
+    <div class="bitrix-preview-copy">
+      <h2 id="bitrix-cancellations-preview-heading">Preview</h2>
+      <p class="bitrix-intro">Reads every deal in Bitrix's Canceled stage and matches it to a policy here by policy number or by the policy's Bitrix deal link. Previewing writes nothing.</p>
+      {% if not page.connected %}
+      <p class="form-notice notice-warning bitrix-notice" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then preview.</p>
+      {% endif %}
+    </div>
+    <form hx-boost="false" class="bitrix-preview-form" method="post" action="/admin/bitrix-cancellations/preview"
       hx-post="/admin/bitrix-cancellations/preview" hx-target="#bitrix-cancellations-workspace" hx-swap="outerHTML"
       hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
       hx-status:500="swap:outerHTML push:false"
       hx-disable="find button[type='submit']" hx-indicator="#bx-cancellations-indicator">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <div class="bx-criteria-bar">
-        <button type="submit" class="bx-btn-primary" {% if not page.connected %}disabled aria-disabled="true"{% endif %}>Preview from Bitrix</button>
-        <span id="bx-cancellations-indicator" class="bx-loading htmx-indicator" role="status">
-          <svg class="bx-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
-          Reading Bitrix…
-        </span>
-      </div>
+      <span id="bx-cancellations-indicator" class="admin-loading htmx-indicator" role="status">
+        <svg class="admin-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
+        Reading Bitrix…
+      </span>
+      <button type="submit" class="admin-button is-primary" {% if not page.connected %}disabled aria-disabled="true"{% endif %}>Preview from Bitrix</button>
     </form>
   </section>
 
-  <section id="bitrix-cancellations-results" aria-label="Preview results" aria-live="polite">
-    {% if page.notice %}<p class="form-notice notice-{{ page.notice_tone }}" role="alert">{{ page.notice }}</p>{% endif %}
+  <section id="bitrix-cancellations-results" class="bitrix-results" aria-label="Preview results" aria-live="polite">
+    {% if page.notice %}<p class="form-notice notice-{{ page.notice_tone }} bitrix-notice" role="alert">{{ page.notice }}</p>{% endif %}
     {% if page.applied_summary %}
-    <p class="form-notice notice-{% if page.applied_skipped %}error{% else %}success{% endif %}" role="status">{{ page.applied_summary }}</p>
+    <p class="form-notice notice-{% if page.applied_skipped %}error{% else %}success{% endif %} bitrix-notice" role="status">{{ page.applied_summary }}</p>
     {% if page.applied_skipped %}
-    <div class="bx-table-wrap"><table class="bx-table">
+    <div class="admin-card admin-table-scroll bitrix-skipped"><table class="admin-table">
       <caption class="visually-hidden">Skipped policies</caption>
       <thead><tr><th scope="col">Policy</th><th scope="col">Why it was skipped</th></tr></thead>
       <tbody>{% for number, why in page.applied_skipped %}<tr><td data-label="Policy">{{ number }}</td><td data-label="Why">{{ why }}</td></tr>{% endfor %}</tbody>
@@ -35,16 +35,20 @@
     {% endif %}
 
     {% if not page.has_preview %}
-    {% if not page.applied_summary %}<p class="bx-empty-hint">Preview from Bitrix to see which policies were canceled there.</p>{% endif %}
+    {% if not page.applied_summary %}<p class="admin-card admin-card-empty">Preview from Bitrix to see which policies were canceled there.</p>{% endif %}
     {% else %}
-    <h2 class="bx-results-heading">What would change</h2>
-    {% if not page.complete %}<p class="form-notice notice-error" role="alert">Bitrix could not be read in full, so this preview cannot be applied. Preview again.</p>{% endif %}
-    <p class="bx-import-scope">{{ page.canceled_deals }} canceled deals in Bitrix; {{ page.unmatched_deals }} match no policy here and are ignored.</p>
-    <dl class="bx-metrics">
-      {% for label, value in page.counts %}<div><dt>{{ label }}</dt><dd class="bx-metric-val">{{ value }}</dd></div>{% endfor %}
-    </dl>
+    <div class="admin-block-head">
+      <h2 id="bitrix-cancellations-results-heading">What would change</h2>
+      <span class="admin-block-note">{{ page.canceled_deals }} canceled deals in Bitrix; {{ page.unmatched_deals }} match no policy here and are ignored.</span>
+    </div>
+    {% if not page.complete %}<p class="form-notice notice-error bitrix-notice" role="alert">Bitrix could not be read in full, so this preview cannot be applied. Preview again.</p>{% endif %}
+    <div class="admin-card bitrix-stats-card">
+      <dl class="admin-stats">
+        {% for label, value in page.counts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+      </dl>
+    </div>
 
-    <form hx-boost="false" class="bx-import-form" data-bitrix-cancel-form method="post" action="/admin/bitrix-cancellations/apply"
+    <form hx-boost="false" class="bitrix-apply-form" data-bitrix-cancel-form method="post" action="/admin/bitrix-cancellations/apply"
       hx-post="/admin/bitrix-cancellations/apply" hx-target="#bitrix-cancellations-workspace" hx-swap="outerHTML"
       hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
       hx-status:500="swap:outerHTML push:false"
@@ -52,11 +56,11 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="preview_token" value="{{ page.preview_token }}">
       {% for group in page.groups %}
-      <section class="bx-contacts-group">
-        <h3 class="bx-results-heading">{{ group.title }} <span class="bx-result-count">{{ group.rows|length }}</span></h3>
-        <p class="bx-import-scope">{{ group.description }}</p>
-        <div class="bx-table-wrap">
-          <table class="bx-table">
+      <section class="admin-block bitrix-group" aria-labelledby="bitrix-cancellations-group-{{ loop.index }}">
+        <div class="admin-block-head"><h3 id="bitrix-cancellations-group-{{ loop.index }}">{{ group.title }}</h3><span class="admin-count">{{ group.rows|length }}</span></div>
+        <p class="bitrix-intro">{{ group.description }}</p>
+        <div class="admin-card admin-table-scroll">
+          <table class="admin-table bitrix-cancel-table">
             <caption class="visually-hidden">{{ group.title }}</caption>
             <thead><tr>
               <th scope="col">Policy</th><th scope="col">Insured</th><th scope="col">Canceled on</th>
@@ -66,7 +70,7 @@
             <tbody>
               {% for row in group.rows %}
               <tr>
-                <td data-label="Policy"><a href="{{ row.policy_href }}">{{ row.policy_number }}</a></td>
+                <td data-label="Policy"><a class="bitrix-link" href="{{ row.policy_href }}">{{ row.policy_number }}</a></td>
                 <td data-label="Insured">{{ row.insured_name }}</td>
                 <td data-label="Canceled on">{{ row.cancel_date or "—" }}</td>
                 {% if group.status in ("ready", "needs_reason") %}
@@ -99,13 +103,13 @@
         </div>
       </section>
       {% endfor %}
-      <div class="bx-import-bar">
-        <label class="bx-check">
+      <div class="admin-card-footer bitrix-apply is-standalone">
+        <label class="bitrix-check bitrix-apply-confirm">
           <input type="checkbox" name="confirm" value="1" aria-describedby="bx-cancellations-scope" {% if page.actionable == 0 %}disabled{% endif %}>
           Cancel the ready policies and the ones given a reason
         </label>
-        <button type="submit" class="bx-btn-primary is-danger" data-cancel-count data-ready="{{ page.ready_count }}" {% if page.selected_count == 0 %}disabled aria-disabled="true"{% endif %}>Cancel {{ page.selected_count }} {{ "policy" if page.selected_count == 1 else "policies" }}</button>
-        <p id="bx-cancellations-scope" class="bx-import-scope">Each policy is canceled with source Bitrix, the Bitrix cancellation date, and the comment shown. Admins and the sales manager are notified. Review and already-canceled rows are left alone.</p>
+        <p id="bx-cancellations-scope" class="bitrix-apply-scope">Each policy is canceled with source Bitrix, the Bitrix cancellation date, and the comment shown. Admins and the sales manager are notified. Review and already-canceled rows are left alone.</p>
+        <button type="submit" class="admin-button is-danger-solid" data-cancel-count data-ready="{{ page.ready_count }}" {% if page.selected_count == 0 %}disabled aria-disabled="true"{% endif %}>Cancel {{ page.selected_count }} {{ "policy" if page.selected_count == 1 else "policies" }}</button>
       </div>
     </form>
     {% endif %}

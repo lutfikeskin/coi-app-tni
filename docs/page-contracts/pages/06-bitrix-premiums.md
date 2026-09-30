@@ -17,8 +17,9 @@ This page is one tab of the admin **Bitrix** area (one sidebar entry, `/admin/bi
 
 ## Current behavior
 
-- The page reports configuration and latest sync status and accepts bounded criteria: record limit, status, changed-only, stage mode, and premium mode.
-- Preview fetch stores a session-scoped server preview. Result fragments expose match status, reason, and import eligibility. Protected or ineligible premiums cannot be applied through client edits.
+- The page reports configuration and latest sync status and accepts bounded criteria: deals (sold or all stages), premium (has amount or include blank), record limit, all pages, and the status to show first.
+- Deals whose policy number field cannot be read, or carries a note, are listed above the criteria in an always-open panel, with links to the deals in Bitrix and to matched policies.
+- Preview fetch stores a session-scoped server preview. The result tiles (Fetched, Matched, Review, No match) filter the table by match status through the URL; Ready counts the rows the import would update. Changed only filters to rows whose Bitrix amount differs. Each row reads Ready, Kept (premium entered here, left alone), Matched, Review or No match, with its reason, and links to the policy and the Bitrix deal. Protected or ineligible premiums cannot be applied through client edits.
 - CSV export uses the current preview. Apply requires explicit confirmation and rejects missing or stale preview data.
 - Sync Now runs the existing Bitrix sync service. An active run is rejected and the UI preserves the running state.
 

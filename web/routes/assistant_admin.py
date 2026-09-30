@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Form, Request
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
@@ -24,7 +26,68 @@ MANAGE = require_http_capability(Capability.AGENT_SKILLS_MANAGE)
 MANAGE_RECENT = require_recent_http_capability(Capability.AGENT_SKILLS_MANAGE)
 
 
-def _overview(request: Request, context: RequestContext) -> dict:
+TABS = ("overview", "quality", "skills")
+SKILL_FILTERS = ("all", "active", "disabled")
+
+
+def _skills_url(*, skill: str = "", skill_filter: str = "all", edit: bool = False) -> str:
+    params = {"tab": "skills"}
+    if skill_filter != "all":
+        params["filter"] = skill_filter
+    if skill:
+        params["skill"] = skill
+    if edit:
+        params["edit"] = "1"
+    return "/admin/assistant?" + urlencode(params)
+
+
+def _skills_view(skills, *, selected: str, skill_filter: str, editing: bool) -> dict:
+    """The Skills tab: a filtered list and the one skill shown beside it."""
+    counts = {
+        "all": len(skills),
+        "active": sum(skill.status == "active" for skill in skills),
+        "disabled": sum(skill.status != "active" for skill in skills),
+    }
+    shown = [
+        skill
+        for skill in skills
+        if skill_filter == "all" or (skill.status == "active") == (skill_filter == "active")
+    ]
+    current = None
+    if selected != "new":
+        by_key = {skill.key: skill for skill in skills}
+        current = by_key.get(selected) or (shown[0] if shown else None)
+    return {
+        "filter": skill_filter,
+        "filters": [
+            {
+                "key": key,
+                "label": f"{key.capitalize()} · {counts[key]}",
+                "href": _skills_url(skill_filter=key),
+                "current": key == skill_filter,
+            }
+            for key in SKILL_FILTERS
+        ],
+        "entries": [
+            {
+                "skill": skill,
+                "href": _skills_url(skill=skill.key, skill_filter=skill_filter),
+                "current": current is not None and skill.key == current.key,
+            }
+            for skill in shown
+        ],
+        "adding": selected == "new",
+        "add_href": _skills_url(skill="new", skill_filter=skill_filter),
+        "current": current,
+        "editing": editing and current is not None and current.source == "agency",
+        "edit_href": _skills_url(skill=current.key, skill_filter=skill_filter, edit=True)
+        if current
+        else "",
+        "cancel_href": _skills_url(skill=current.key if current else "", skill_filter=skill_filter),
+    }
+
+
+def _overview(request: Request, context: RequestContext, *, tab: str = "overview") -> dict:
     runtime = request.app.state.runtime
     settings = runtime.agent_settings
     # Runs are stored in UTC; the assistant's day (and its budget) is Eastern.
@@ -41,11 +104,13 @@ def _overview(request: Request, context: RequestContext) -> dict:
         budget = session.query(AgentBudget).filter_by(tenant_id=context.tenant_id).one_or_none()
         charged = budget.charged_tokens if budget is not None and budget.day == today else 0
         skills = SkillService(session, context).list(active_only=False)
-        insights = assistant_insights(session, int(context.tenant_id))
-    insights["negative_feedback"] = [
-        {**item, "at": business_time.to_eastern(item["at"])}
-        for item in insights["negative_feedback"]
-    ]
+        # The last-7-days figures feed Overview and Quality, not Skills.
+        insights = assistant_insights(session, int(context.tenant_id)) if tab != "skills" else {}
+    if insights:
+        insights["negative_feedback"] = [
+            {**item, "at": business_time.to_eastern(item["at"])}
+            for item in insights["negative_feedback"]
+        ]
     return {
         "insights": insights,
         "assistant": {
@@ -65,18 +130,56 @@ def _overview(request: Request, context: RequestContext) -> dict:
     }
 
 
-def _render(request: Request, context: RequestContext, *, notice=None, form=None, status=200):
+def _render(
+    request: Request,
+    context: RequestContext,
+    *,
+    tab: str = "overview",
+    skill: str = "",
+    skill_filter: str = "all",
+    editing: bool = False,
+    notice=None,
+    form=None,
+    status=200,
+):
+    tab = tab if tab in TABS else "overview"
+    skill_filter = skill_filter if skill_filter in SKILL_FILTERS else "all"
     shell = build_shell_context(request, context)
-    shell.update(_overview(request, context))
-    shell.update(notice=notice, form=form or {}, page_title="Assistant")
+    overview = _overview(request, context, tab=tab)
+    shell.update(overview)
+    shell.update(
+        tab=tab,
+        skills_view=_skills_view(
+            overview["skills"], selected=skill, skill_filter=skill_filter, editing=editing
+        ),
+        notice=notice,
+        form=form or {},
+        page_title="Assistant",
+    )
     return templates.TemplateResponse(
         request=request, name="pages/assistant_admin.html", context=shell, status_code=status
     )
 
 
+def _errors(exc: ApplicationError) -> dict:
+    return {
+        "kind": "error",
+        "messages": [exc.detail, *(f"{item.field}: {item.message}" for item in exc.field_errors)],
+    }
+
+
 @router.get("/admin/assistant", response_class=HTMLResponse)
-def assistant_admin(request: Request, context: RequestContext = Depends(MANAGE)):
-    return _render(request, context)
+def assistant_admin(
+    request: Request,
+    tab: str = "overview",
+    skill: str = "",
+    skill_filter: str = Query("all", alias="filter"),
+    edit: str = "",
+    context: RequestContext = Depends(MANAGE),
+):
+    return _render(
+        request, context, tab=tab, skill=skill, skill_filter=skill_filter, editing=edit == "1"
+    )
 
 
 @router.post("/admin/assistant/skills", response_class=HTMLResponse)
@@ -92,7 +195,7 @@ def create_skill(
     form = {"title": title, "description": description, "kind": kind, "body": body, "key": key}
     try:
         with request.app.state.runtime.unit_of_work() as uow:
-            SkillService(uow.session, context).create(
+            created = SkillService(uow.session, context).create(
                 key=key.strip() or slugify(title),
                 kind=kind,
                 title=title,
@@ -101,15 +204,16 @@ def create_skill(
             )
             uow.commit()
     except ApplicationError as exc:
-        messages = [exc.detail, *(f"{item.field}: {item.message}" for item in exc.field_errors)]
         return _render(
             request,
             context,
-            notice={"kind": "error", "messages": messages},
+            tab="skills",
+            skill="new",
+            notice=_errors(exc),
             form=form,
             status=422,
         )
-    return RedirectResponse("/admin/assistant#skills", status_code=303)
+    return RedirectResponse(_skills_url(skill=created.key), status_code=303)
 
 
 @router.post("/admin/assistant/skills/{skill_id}/edit", response_class=HTMLResponse)
@@ -120,18 +224,29 @@ def edit_skill(
     description: str = Form(""),
     kind: str = Form("workflow"),
     body: str = Form(""),
+    key: str = Form(""),
     context: RequestContext = Depends(MANAGE_RECENT),
 ):
+    form = {"title": title, "description": description, "kind": kind, "body": body}
     try:
         with request.app.state.runtime.unit_of_work() as uow:
-            SkillService(uow.session, context).update(
+            updated = SkillService(uow.session, context).update(
                 skill_id, title=title, description=description, body=body, kind=kind
             )
             uow.commit()
     except ApplicationError as exc:
-        messages = [exc.detail, *(f"{item.field}: {item.message}" for item in exc.field_errors)]
-        return _render(request, context, notice={"kind": "error", "messages": messages}, status=422)
-    return RedirectResponse("/admin/assistant#skills", status_code=303)
+        # Keep what was typed: the edit form opens again with it.
+        return _render(
+            request,
+            context,
+            tab="skills",
+            skill=key,
+            editing=True,
+            notice=_errors(exc),
+            form=form,
+            status=422,
+        )
+    return RedirectResponse(_skills_url(skill=updated.key), status_code=303)
 
 
 @router.post("/admin/assistant/skills/{skill_id}/status")
@@ -142,9 +257,9 @@ def set_skill_status(
     context: RequestContext = Depends(MANAGE_RECENT),
 ):
     with request.app.state.runtime.unit_of_work() as uow:
-        SkillService(uow.session, context).set_status(skill_id, status)
+        changed = SkillService(uow.session, context).set_status(skill_id, status)
         uow.commit()
-    return RedirectResponse("/admin/assistant#skills", status_code=303)
+    return RedirectResponse(_skills_url(skill=changed.key), status_code=303)
 
 
 @router.post("/admin/assistant/skills/{skill_id}/delete")
@@ -152,4 +267,4 @@ def delete_skill(skill_id: str, request: Request, context: RequestContext = Depe
     with request.app.state.runtime.unit_of_work() as uow:
         SkillService(uow.session, context).delete(skill_id)
         uow.commit()
-    return RedirectResponse("/admin/assistant#skills", status_code=303)
+    return RedirectResponse(_skills_url(), status_code=303)

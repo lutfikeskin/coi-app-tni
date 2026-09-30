@@ -369,17 +369,13 @@
   box-shadow: none;
 }
 
-.policy-table th,
-.audit-table th,
-.telemetry-table th {
+.policy-table th {
   color: var(--ink-secondary);
   background: var(--surface-sunken);
   border-bottom: 1px solid var(--border);
 }
 
-.policy-table tbody tr:hover,
-.audit-table tbody tr:hover,
-.telemetry-table tbody tr:hover {
+.policy-table tbody tr:hover {
   background: var(--brand-soft);
 }
 
@@ -506,23 +502,17 @@
 }
 
 /* Compact operational tables (Database, Audit, Telemetry). */
-.policy-table,
-.audit-table,
-.telemetry-table {
+.policy-table {
   font-size: .78rem;
   line-height: 1.35;
 }
 
-.policy-table th,
-.audit-table th,
-.telemetry-table th {
+.policy-table th {
   padding: 7px 10px;
   font-size: .62rem;
 }
 
-.policy-table td,
-.audit-table td,
-.telemetry-table td {
+.policy-table td {
   padding: 7px 10px;
   vertical-align: middle;
 }
@@ -533,15 +523,12 @@
 }
 
 .policy-table-wrap,
-.audit-table-wrap,
 .bitrix-table-wrap,
-.bx-table-wrap,
 .table-wrap {
   border-radius: 0;
 }
 
-.database-empty,
-.audit-empty {
+.database-empty {
   border-color: var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-raised);
@@ -1111,28 +1098,6 @@
 }
 
 /* Administration follows the same tables, filters, and state surfaces. */
-.audit-filters,
-.telemetry-range {
-  border-color: var(--border-soft);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-quiet);
-}
-
-.audit-filters label,
-.telemetry-range label {
-  color: var(--ink-secondary);
-  font-family: var(--font-mono);
-  font-size: .68rem;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-}
-
-.telemetry-metrics>div,
-.bx-metrics>div {
-  border-color: var(--border-soft);
-  background: var(--surface-raised);
-}
 
 @media (max-width: 820px) {
   .mobile-bar {
@@ -1465,275 +1430,7 @@
   }
 }
 
-.settings-page {
-  display: grid;
-  gap: 20px;
-  max-width: 1120px;
-}
-
-.settings-section-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  position: sticky;
-  top: 12px;
-  z-index: 4;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  box-shadow: var(--shadow-sm);
-}
-
-.settings-section-nav a {
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  color: var(--ink-secondary);
-  font-weight: 650;
-  text-decoration: none;
-}
-
-.settings-section-nav a:hover {
-  color: var(--brand);
-  background: var(--brand-soft);
-}
-
-.settings-section {
-  scroll-margin-top: 90px;
-  padding: 24px;
-}
-
-.settings-section-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
-}
-
-.settings-section h2 {
-  margin: 2px 0 0;
-  color: var(--ink-strong);
-  font: 700 1.35rem/1.2 var(--font-display);
-}
-
-.settings-kicker {
-  color: var(--brand);
-  font-size: .74rem;
-  font-weight: 800;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-.settings-count {
-  padding: 5px 9px;
-  border-radius: 999px;
-  background: var(--surface-sunken);
-  color: var(--ink-secondary);
-  font-size: .78rem;
-  font-weight: 700;
-}
-
-.settings-user-list,
-.settings-operation-list {
-  display: grid;
-  gap: 10px;
-}
-
-.settings-user-row,
-.settings-operation-list article {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-.settings-user-row>div:first-child,
-.settings-operation-list article>div {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.settings-user-row span,
-.settings-operation-list span {
-  color: var(--ink-secondary);
-  font-size: .82rem;
-}
-
-.settings-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.settings-row-actions form {
-  margin: 0;
-}
-
-.settings-disclosure {
-  margin-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.settings-disclosure summary {
-  padding: 16px 2px 4px;
-  color: var(--ink-secondary);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.settings-table-wrap {
-  margin-top: 12px;
-  overflow-x: auto;
-}
-
-.settings-table-wrap table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.settings-table-wrap th,
-.settings-table-wrap td {
-  padding: 10px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  font-size: .84rem;
-}
-
-.settings-table-wrap td:first-child {
-  display: grid;
-  gap: 2px;
-}
-
-.settings-table-wrap small {
-  color: var(--ink-secondary);
-}
-
-.settings-detail-list {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  margin: 18px 0 0;
-}
-
-.settings-detail-list div,
-.settings-metrics div {
-  padding: 14px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-}
-
-.settings-detail-list dt,
-.settings-metrics span {
-  color: var(--ink-secondary);
-  font-size: .76rem;
-  font-weight: 700;
-}
-
-.settings-detail-list dd {
-  margin: 5px 0 0;
-  overflow-wrap: anywhere;
-  font-weight: 700;
-}
-
-.settings-metrics {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 220px));
-  gap: 10px;
-}
-
-.settings-metrics div {
-  display: grid;
-  gap: 4px;
-}
-
-.settings-metrics strong {
-  color: var(--ink-strong);
-  font: 700 1.35rem var(--font-display);
-}
-
-.settings-confirm-form {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.settings-confirm-form label,
-.settings-operation-list form label {
-  color: var(--ink-secondary);
-  font-size: .82rem;
-}
-
-.settings-operation-list form {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.settings-danger-section {
-  border-color: color-mix(in srgb, var(--signal) 28%, var(--border));
-}
-
-.settings-empty {
-  margin: 8px 0;
-  color: var(--ink-secondary);
-}
-
-@media (max-width: 760px) {
-  .settings-section-nav {
-    position: static;
-  }
-
-  .settings-detail-list {
-    grid-template-columns: 1fr;
-  }
-
-  .settings-user-row,
-  .settings-operation-list article,
-  .settings-confirm-form {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .settings-operation-list form {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .settings-row-actions {
-    flex-wrap: wrap;
-  }
-}
-
 /* Assistant administration */
-.assistant-table-wrap { overflow-x: auto; margin: 12px 0 20px; }
-.assistant-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.assistant-table th,
-.assistant-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; }
-.assistant-table th { color: var(--ink-muted); font-weight: 600; font-size: 12px; }
-.assistant-table summary { cursor: pointer; font-weight: 600; color: var(--ink-strong); }
-.assistant-skill-body { max-height: 260px; overflow: auto; padding: 8px; border-radius: var(--radius-md); background: var(--surface-sunken); white-space: pre-wrap; font-size: 12px; }
-.assistant-inline-form { display: inline-block; margin: 0 4px 4px 0; }
-.assistant-skill-form { display: grid; gap: 10px; max-width: 720px; }
-.assistant-skill-form h3 { margin: 0; font-size: 14px; }
-.assistant-skill-form label { display: grid; gap: 4px; color: var(--ink-secondary); font-size: 12.5px; }
-.assistant-skill-form input,
-.assistant-skill-form select,
-.assistant-skill-form textarea { padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font: inherit; color: var(--ink); }
-.assistant-feedback-list { margin: 0; padding-left: 18px; font-size: 13px; }
-.assistant-feedback-list span { color: var(--ink-muted); margin-right: 6px; }
-.assistant-skill-edit { margin-top: 6px; }
-.assistant-skill-edit summary { cursor: pointer; color: var(--brand); }
-
 
 /* Notification rows, shared by the bell popover and the inbox page. */
 .notification-group + .notification-group {
@@ -1844,72 +1541,6 @@
   background: var(--surface);
 }
 
-
-
 /* Bitrix area: compact sync status in the Database-style header. */
-.bx-sync-compact {
-  justify-content: flex-end;
-  max-width: 560px;
-  color: var(--ink-secondary);
-  font-size: 12.5px;
-}
-
-.bx-sync-compact .bx-sync-form {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.bx-sync-compact .bx-sync-notice {
-  flex-basis: 100%;
-  margin: 0;
-}
-
-@media (max-width: 720px) {
-  .bx-sync-compact {
-    justify-content: flex-start;
-    max-width: none;
-  }
-}
 
 /* Bitrix policy numbers to fix: a collapsible card above the premium preview. */
-.bx-number-issues details {
-  display: grid;
-  gap: 12px;
-}
-
-.bx-number-issues summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  cursor: pointer;
-  list-style-position: outside;
-}
-
-.bx-number-issues summary h2 {
-  display: inline;
-}
-
-.bx-number-issues-counts {
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.bx-number-issues summary + .bx-import-scope {
-  margin-top: 8px;
-}
-
-.bx-number-issues .bx-contacts-group {
-  display: grid;
-  gap: 8px;
-  margin-top: 20px;
-}
-
-.bx-number-issues td {
-  overflow-wrap: anywhere;
-}
-
-.bx-muted {
-  color: var(--muted);
-}

@@ -1,6 +1,6 @@
 /* Shared operational primitives. Existing feature selectors opt in without changing route or HTMX contracts. */
 
-:where(.page-heading, .workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) {
+:where(.page-heading, .workspace-heading, .dashboard-heading, .telemetry-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) {
   position: relative;
 }
 
@@ -10,7 +10,7 @@
   letter-spacing: .08em;
 }
 
-:where(.workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) h1,
+:where(.workspace-heading, .dashboard-heading, .telemetry-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading) h1,
 :where(.page-heading) h1 {
   color: var(--ink-strong);
   font-size: 24px;
@@ -18,14 +18,14 @@
   letter-spacing: -.025em;
 }
 
-:where(.workspace-heading, .dashboard-heading, .telemetry-heading, .audit-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading, .page-heading)>div>p:last-child,
+:where(.workspace-heading, .dashboard-heading, .telemetry-heading, .coi-page-heading, .policy-detail-heading, .process-page-heading, .review-page-heading, .page-heading)>div>p:last-child,
 :where(.page-heading)>p:last-child,
 .page-lede {
   color: var(--ink-secondary);
   font-size: 13px;
 }
 
-:where(.policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview, .telemetry-card, .audit-results, .bitrix-card, .bx-sync-card, .bx-table-wrap) {
+:where(.policy-table-wrap, .report-builder, .report-estimate, .detail-grid, .record-list, .coverage-grid article, .deferred-report-grid article, .expiration-group, .analytics-panel, .recent-panel, .lookup-panel, .process-upload, .process-queue, .review-workspace, .coi-workspace, .coi-panel, .coi-preview) {
   border-color: var(--border-soft);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-quiet);
@@ -247,26 +247,26 @@
   background: var(--brand-soft);
 }
 
-:where(.policy-table th, .audit-table th, .telemetry-table th) {
+:where(.policy-table th) {
   color: var(--ink-secondary);
   background: var(--surface-sunken);
   border-bottom: 1px solid var(--border);
 }
 
-:where(.policy-table td, .audit-table td, .telemetry-table td) {
+:where(.policy-table td) {
   border-color: var(--border-soft);
 }
 
-:where(.policy-table tbody tr:hover, .audit-table tbody tr:hover, .telemetry-table tbody tr:hover) {
+:where(.policy-table tbody tr:hover) {
   background: var(--brand-soft);
 }
 
-:where(.policy-table td:first-child a, .audit-table td:first-child a, .lookup-results a, .expiration-group li a) {
+:where(.policy-table td:first-child a, .lookup-results a, .expiration-group li a) {
   color: var(--brand);
   text-decoration: none;
 }
 
-:where(.policy-table td:first-child a, .audit-table td:first-child a, .lookup-results a, .expiration-group li a):hover {
+:where(.policy-table td:first-child a, .lookup-results a, .expiration-group li a):hover {
   color: var(--brand-dark);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -380,7 +380,6 @@
   color: var(--brand-dark);
   font-weight: 650;
 }
-
 
 .topbar-bell-link {
   border: 0;
@@ -583,17 +582,14 @@
 
 /* Buttons that cancel something (a policy, a job, an upload) are red across
    the app. A "Cancel" that only leaves a form stays neutral. */
-.primary-button.is-danger,
-.bx-btn-primary.is-danger {
+.primary-button.is-danger {
   border-color: var(--signal);
   background: var(--signal);
   color: #fff;
 }
 
 .primary-button.is-danger:hover,
-.primary-button.is-danger:focus-visible,
-.bx-btn-primary.is-danger:hover:not(:disabled),
-.bx-btn-primary.is-danger:focus-visible {
+.primary-button.is-danger:focus-visible {
   border-color: var(--signal-dark);
   background: var(--signal-dark);
   color: #fff;

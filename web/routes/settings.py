@@ -17,15 +17,26 @@ from web.security.authorization import require_http_capability, require_recent_h
 router = APIRouter(tags=["settings"])
 templates = Jinja2Templates(directory="web/templates")
 
+# One section shows at a time; each is its own URL (?section=), like a tab.
+SETTINGS_SECTIONS = ("users", "extraction", "usage", "retention")
 
-def _load_settings(request: Request, context: RequestContext) -> dict:
+
+def _load_settings(request: Request, context: RequestContext, section: str = "users") -> dict:
     runtime = request.app.state.runtime
     with runtime.unit_of_work() as uow:
         admin = runtime.admin(uow.session, context=context)
         overview = admin.user_approval_overview(context.user_email or "")
         users = {
             "pending": [
-                {"id": user.id, "email": user.email, "name": user.name, "domain": user.domain}
+                {
+                    "id": user.id,
+                    "email": user.email,
+                    "name": user.name,
+                    "domain": user.domain,
+                    "requested_at": business_time.to_eastern(user.created_at)
+                    if user.created_at
+                    else None,
+                }
                 for user in overview.pending
             ],
             "recent": [
@@ -43,7 +54,11 @@ def _load_settings(request: Request, context: RequestContext) -> dict:
             ],
         }
         usage = runtime.usage(uow.session).get_today_summary()
+        # What a cleanup would delete now; counted only where it is shown.
+        retention_preview = admin.retention_preview() if section == "retention" else None
     return {
+        "section": section,
+        "retention_preview": retention_preview,
         "overview": users,
         "daily_cost": usage[0],
         "daily_calls": usage[1],
@@ -55,9 +70,15 @@ def _load_settings(request: Request, context: RequestContext) -> dict:
     }
 
 
-def _render_page(request: Request, context: RequestContext, *, notice: dict | None = None):
+def _render_page(
+    request: Request,
+    context: RequestContext,
+    *,
+    section: str = "users",
+    notice: dict | None = None,
+):
     shell = build_shell_context(request, context)
-    shell.update(_load_settings(request, context))
+    shell.update(_load_settings(request, context, section))
     shell["notice"] = notice
     return templates.TemplateResponse(request=request, name="pages/settings.html", context=shell)
 
@@ -70,8 +91,11 @@ def _render_fragment(
     notice: dict | None = None,
     status_code: int = 200,
 ):
-    data = _load_settings(request, context)
-    data.update({"csrf_token": request.state.web_session.csrf_token, "notice": notice})
+    data = _load_settings(request, context, name)
+    # The side menu shows the pending count, which an approval or denial changes.
+    data.update(
+        {"csrf_token": request.state.web_session.csrf_token, "notice": notice, "nav_oob": True}
+    )
     return templates.TemplateResponse(
         request=request,
         name=f"fragments/settings_{name}.html",
@@ -83,9 +107,12 @@ def _render_fragment(
 @router.get("/admin/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,
+    section: str = "users",
     context: RequestContext = Depends(require_http_capability(Capability.ADMIN_USERS)),
 ):
-    return _render_page(request, context)
+    return _render_page(
+        request, context, section=section if section in SETTINGS_SECTIONS else "users"
+    )
 
 
 @router.post("/admin/settings/users/{user_id}/{action}", response_class=HTMLResponse)

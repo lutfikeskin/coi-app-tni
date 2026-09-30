@@ -8,6 +8,7 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from core import business_time
 from core.agent_models import AgentSkill
+from core.application.agent.evidence import links as evidence_links
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.registry import build_default_registry
 from core.application.agent.skills import SkillService, builtin_skills, skill_catalog_text
@@ -119,6 +120,10 @@ def test_builtin_skills_load_and_appear_in_the_catalog(world):
     assert "holder library" in outcome.envelope["data"]["instructions"]
     assert outcome.envelope["evidence"][0]["kind"] == "skill"
     assert outcome.envelope["evidence"][0]["id"].startswith("coi-request-email@")
+    with UnitOfWork(engine) as uow:
+        (link,) = evidence_links(uow.session, outcome.envelope["evidence"])
+    # The link opens that skill on the admin Skills tab.
+    assert link["href"] == "/admin/assistant?tab=skills&skill=coi-request-email"
     assert execute(world, "skill_load", {"key": "does-not-exist"}).status == "not_found"
     with UnitOfWork(engine) as uow:
         catalog = skill_catalog_text(uow.session, context)

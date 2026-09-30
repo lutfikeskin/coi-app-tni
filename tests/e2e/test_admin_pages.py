@@ -49,6 +49,21 @@ def test_admin_can_open_bitrix_telemetry_audit(admin_page, base_url):
     assert not errors
 
 
+def test_audit_export_downloads_the_csv(admin_page, base_url):
+    """The export is a download, not a boosted navigation that rejects the CSV."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}/admin/audit-log")
+    with admin_page.expect_download() as download:
+        admin_page.get_by_role("link", name="Export sanitized CSV").click()
+    assert download.value.suggested_filename.startswith("audit-log-")
+    assert download.value.suggested_filename.endswith(".csv")
+    with open(download.value.path(), encoding="utf-8") as handle:
+        assert handle.readline().startswith("event_uuid,timestamp,actor_email")
+    expect(admin_page).to_have_url(f"{base_url}/admin/audit-log")
+    expect(admin_page.get_by_text("The request could not be completed")).to_have_count(0)
+    assert not errors
+
+
 def test_operator_cannot_open_admin_pages(operator_page, base_url):
     # Prefer the shared cookie jar over full navigations so a slow admin
     # dependency cannot leave the browser waiting on "load".
