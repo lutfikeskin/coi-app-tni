@@ -272,6 +272,23 @@ def test_typed_identity_keeps_distinct_values_and_kinds_separate():
     assert vault.lookup_token("A.B@example.test", KIND_EMAIL) is None
 
 
+def test_notice_example_tokens_never_restore_to_a_real_value():
+    import json
+
+    from modules.extraction.identifier_detection import KINDS
+    from modules.extraction.identifier_vault import TOKEN_RE
+
+    vault = ip.IdentifierVault()
+    for kind in KINDS:
+        for number in range(1, 21):
+            vault.token_for(kind, f"{kind}X{number:04d}")
+    examples = [f"{kind}-{number}{check}" for kind, number, check in TOKEN_RE.findall(ip.PROTECTED_TOKEN_NOTICE)]
+    assert sorted(example.split("-")[0] for example in examples) == sorted(KINDS)
+    for example in examples:
+        assert json.loads(vault.restore_text(json.dumps({"value": example}))) == {"value": None}
+    assert vault.unresolved_tokens == len(examples)
+
+
 def test_email_matching_is_case_sensitive_in_local_part_only():
     vault = ip.IdentifierVault()
     lower = vault.token_for(KIND_EMAIL, "a.b@example.test")

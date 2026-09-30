@@ -46,13 +46,15 @@ _RESTORE_TOKEN_RE = re.compile(
 )
 _MAX_TOKENS_PER_KIND = 999999
 
+# Every example token carries a wrong check letter, so an example the model
+# copies into a field restores to nothing instead of a real vault value.
 PROTECTED_TOKEN_NOTICE = (
     "\n\n--- PROTECTED IDENTIFIERS ---\n"
     "Regulated identifiers in this document were replaced before you received it "
     "with protected tokens such as POL-01K (policy numbers), VIN-02R (vehicle "
     "identification numbers), DL-03A (driver license numbers), SSN-04C (social "
-    "security numbers), EIN-06U (tax ID numbers), DOB-07B (dates of birth), "
-    "PHONE-08J (phone numbers), EMAIL-09R (email addresses) and ID-05H (other "
+    "security numbers), EIN-06D (tax ID numbers), DOB-07M (dates of birth), "
+    "PHONE-08F (phone numbers), EMAIL-09K (email addresses) and ID-05H (other "
     "identifiers). Treat each token as the literal value printed at that "
     "position: copy it exactly, character for character, into the corresponding "
     "field (policy_number, vin, vehicle_vin, license_number, "
