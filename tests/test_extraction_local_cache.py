@@ -87,19 +87,13 @@ def test_purge_expired_removes_stale_results_and_temp_files_only(tmp_path):
 def test_result_storage_key_tracks_protection_configuration(monkeypatch, tmp_path):
     monkeypatch.delenv("IDENTIFIER_PROTECTION", raising=False)
     monkeypatch.delenv("IDENTIFIER_PROTECTION_SCANNED", raising=False)
-    monkeypatch.setattr(
-        "modules.extraction.extraction_local_cache.ocr_available", lambda: True
-    )
+    monkeypatch.setattr("modules.extraction.extraction_local_cache.ocr_available", lambda: True)
     cache = ExtractionCache(cache_dir=str(tmp_path))
     base = cache._result_storage_key("filehash", "auto")
 
-    monkeypatch.setattr(
-        "modules.extraction.extraction_local_cache.ocr_available", lambda: False
-    )
+    monkeypatch.setattr("modules.extraction.extraction_local_cache.ocr_available", lambda: False)
     assert cache._result_storage_key("filehash", "auto") != base
-    monkeypatch.setattr(
-        "modules.extraction.extraction_local_cache.ocr_available", lambda: True
-    )
+    monkeypatch.setattr("modules.extraction.extraction_local_cache.ocr_available", lambda: True)
     assert cache._result_storage_key("filehash", "auto") == base
 
     monkeypatch.setenv("IDENTIFIER_PROTECTION_SCANNED", "withhold")

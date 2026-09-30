@@ -7,7 +7,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent
 MANIFEST_PATH = ROOT / "accuracy_manifest.json"
@@ -149,9 +148,8 @@ def manifest_readiness(private_root: str | Path | None = None) -> dict:
     required_release = int(manifest.get("required_release_fixture_count") or 0)
     required_private = int(manifest.get("required_private_holdout_count") or 0)
     private_count = _private_fixture_count(private_root)
-    sanitized_ready = (
-        len(sanitized) >= required_release
-        and len(available_sanitized) == len(sanitized)
+    sanitized_ready = len(sanitized) >= required_release and len(available_sanitized) == len(
+        sanitized
     )
     private_holdout_ready = private_count >= required_private
     return {

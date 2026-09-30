@@ -21,6 +21,7 @@ from core.application.errors import (
     ResourceNotFoundError,
     UnsupportedMediaError,
 )
+from core.application.evaluation_collection_review import list_collections, load_case
 from core.application.evaluation_corpus import (
     CORPUS_UPLOAD_MAX_FILES,
     build_expected_payload,
@@ -45,9 +46,8 @@ from web.presenters.evaluation_corpus import (
     present_corpus_json_panes,
     present_corpus_review,
 )
-from web.routes.shell import build_shell_context
 from web.routes.evaluation_collection import router as collection_router
-from core.application.evaluation_collection_review import list_collections, load_case
+from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["evaluation-corpus"])
@@ -124,7 +124,9 @@ def _intake_page(
         selected_scanned=selected_scanned,
     )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Evaluation Corpus", "corpus": view, "collections": list_collections()})
+    shell.update(
+        {"page_title": "Evaluation Corpus", "corpus": view, "collections": list_collections()}
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/evaluation_corpus.html",
@@ -482,7 +484,9 @@ async def evaluation_corpus_save(
     replace = str(form.get("replace") or "").strip().lower() in {"1", "true", "yes", "on"}
     approve = form.get("approve_reference") == "1"
     if approve and form.get("reference_checked") != "1":
-        raise ApplicationValidationError("Confirm that you checked all expected fields and relationships against the original.")
+        raise ApplicationValidationError(
+            "Confirm that you checked all expected fields and relationships against the original."
+        )
     with request.app.state.runtime.unit_of_work() as uow:
         request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor

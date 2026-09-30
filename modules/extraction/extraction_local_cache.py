@@ -17,6 +17,7 @@ from .identifier_protection import protection_mode, scanned_policy
 def _protection_segment() -> str:
     return f"{protection_mode()}-{scanned_policy()}-{'ocr' if ocr_available() else 'noocr'}"
 
+
 # Cached results hold full extraction payloads. They are only an
 # optimisation, so anything older than this is a miss and is deleted.
 DEFAULT_CACHE_TTL_HOURS = 24.0

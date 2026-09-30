@@ -8,18 +8,19 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.application.errors import ApplicationValidationError  # noqa: E402
-from core.application.evaluation_corpus import (  # noqa: E402
+from core.application.errors import ApplicationValidationError
+from core.application.evaluation_corpus import (
     build_corpus_destination,
     validate_corpus_intake,
     validate_corpus_slug,
@@ -238,7 +239,7 @@ def promote_bundle(
         exact_slug=slug,
         reviewed=True,
     )
-    reviewed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    reviewed_at = datetime.now(UTC).isoformat(timespec="seconds")
     receipt = {
         "schema_version": RECEIPT_SCHEMA,
         "reviewer": reviewer_id,

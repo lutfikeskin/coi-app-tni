@@ -63,12 +63,11 @@ from .identifier_redaction import (
     withhold_page,
 )
 from .identifier_vault import (
+    _KIND_LABELS,
     PROTECTED_TOKEN_NOTICE,
-    QUOTED_TOKEN_RE,
     TOKEN_RE,
     IdentifierVault,
     ProtectedProvider,
-    _KIND_LABELS,
 )
 from .validation import ValidationFinding
 
@@ -210,7 +209,9 @@ class ProtectionResult:
         if self.status == STATUS_BLOCKED:
             notes.append(self.message)
         elif self.status == STATUS_DISABLED:
-            notes.append("Identifier protection is disabled by configuration; the original document was sent to the AI provider.")
+            notes.append(
+                "Identifier protection is disabled by configuration; the original document was sent to the AI provider."
+            )
         else:
             counts = self.vault.kind_counts()
             parts = [
@@ -230,12 +231,16 @@ class ProtectionResult:
             ]
             if parts:
                 notes.append(
-                    "Identifier protection replaced " + ", ".join(parts) + " with tokens before AI processing."
+                    "Identifier protection replaced "
+                    + ", ".join(parts)
+                    + " with tokens before AI processing."
                 )
             else:
                 notes.append("Identifier protection found no identifiers to replace.")
             if self.images_blanked:
-                notes.append(f"{self.images_blanked} embedded image(s) were blanked before AI processing.")
+                notes.append(
+                    f"{self.images_blanked} embedded image(s) were blanked before AI processing."
+                )
         notes.extend(finding.message for finding in self.findings())
         return notes
 
@@ -288,9 +293,13 @@ def findings_from_summary(summary: Any) -> tuple[ValidationFinding, ...]:
         status=str(summary.get("status") or STATUS_PROTECTED),
         protected_bytes=None,
         vault=vault,
-        pages_withheld=tuple(int(p) for p in summary.get("pages_withheld") or [] if isinstance(p, int)),
+        pages_withheld=tuple(
+            int(p) for p in summary.get("pages_withheld") or [] if isinstance(p, int)
+        ),
         ocr_pages=tuple(int(p) for p in summary.get("ocr_pages") or [] if isinstance(p, int)),
-        images_blanked=images_blanked if isinstance(images_blanked, int) and images_blanked > 0 else 0,
+        images_blanked=images_blanked
+        if isinstance(images_blanked, int) and images_blanked > 0
+        else 0,
     )
     return result.findings()
 
@@ -299,7 +308,17 @@ def _page_list(pages: tuple[int, ...]) -> str:
     return ", ".join(str(page) for page in pages)
 
 
-def _blocked(vault, page_count, reason, message, started, scanned, *, withheld_reasons=None, ocr_attempted=False) -> ProtectionResult:
+def _blocked(
+    vault,
+    page_count,
+    reason,
+    message,
+    started,
+    scanned,
+    *,
+    withheld_reasons=None,
+    ocr_attempted=False,
+) -> ProtectionResult:
     return ProtectionResult(
         status=STATUS_BLOCKED,
         protected_bytes=None,
@@ -372,15 +391,31 @@ def protect_document(
         )
 
 
-def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanned: str, started: float) -> ProtectionResult:
+def _protect(
+    file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanned: str, started: float
+) -> ProtectionResult:
     try:
         doc = pymupdf.open(stream=file_bytes, filetype="pdf")
     except Exception:
-        return _blocked(vault, 0, REASON_UNREADABLE, "The PDF could not be opened for identifier protection, so it was not sent to the AI provider.", started, scanned)
+        return _blocked(
+            vault,
+            0,
+            REASON_UNREADABLE,
+            "The PDF could not be opened for identifier protection, so it was not sent to the AI provider.",
+            started,
+            scanned,
+        )
     if doc.needs_pass:
         page_count = doc.page_count
         doc.close()
-        return _blocked(vault, page_count, REASON_UNREADABLE, "The PDF is password protected; remove the password and upload it again.", started, scanned)
+        return _blocked(
+            vault,
+            page_count,
+            REASON_UNREADABLE,
+            "The PDF is password protected; remove the password and upload it again.",
+            started,
+            scanned,
+        )
     # Sparse exports can contain unreachable, invalid xref entries. Remove
     # unreachable objects before scrub walks the xref table; never skip scrub.
     cleaned = doc.tobytes(garbage=4, deflate=True)
@@ -423,7 +458,8 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
     withheld = tuple(sorted(withheld_reasons))
     if page_count and len(withheld) * 2 > page_count:
         ocr_note = (
-            "OCR is disabled by configuration" if scanned == SCANNED_WITHHOLD
+            "OCR is disabled by configuration"
+            if scanned == SCANNED_WITHHOLD
             else "the OCR component is not installed"
         )
         reason = REASON_NO_TEXT_LAYER if len(withheld) == page_count else REASON_MOSTLY_WITHHELD
@@ -502,9 +538,16 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
     withheld = tuple(sorted(withheld_reasons))
     if page_count and len(withheld) * 2 > page_count:
         doc.close()
-        return _blocked(vault, page_count, REASON_MOSTLY_WITHHELD,
+        return _blocked(
+            vault,
+            page_count,
+            REASON_MOSTLY_WITHHELD,
             "Required page content could not be read locally; the document was not sent to the AI provider.",
-            started, scanned, withheld_reasons=withheld_reasons, ocr_attempted=ocr_attempted)
+            started,
+            scanned,
+            withheld_reasons=withheld_reasons,
+            ocr_attempted=ocr_attempted,
+        )
 
     for plan in plans:
         # Column detection walks rows top to bottom, so native and OCR rows
@@ -551,7 +594,10 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
             )
             plan.detections.sort(key=lambda d: (d.row_index, d.start))
     low_confidence = sum(
-        1 for plan in plans for detection in plan.detections if detection.confidence == CONFIDENCE_LOW
+        1
+        for plan in plans
+        for detection in plan.detections
+        if detection.confidence == CONFIDENCE_LOW
     )
     images_blanked = sum(len(plan.blank_rects) for plan in plans)
     # A logo or signature image that OCR scanned without finding an identifier
@@ -587,7 +633,9 @@ def _protect(file_bytes: bytes, vault: IdentifierVault, *, use_ocr: bool, scanne
             withhold_page(reopened[index], UNVERIFIED_PAGE_NOTICE)
         reserialized = reopened.tobytes(garbage=3, deflate=True)
         reopened.close()
-        residual_pages, residual_document = text_and_xref_leaks(reserialized, vault.combined_pattern())
+        residual_pages, residual_document = text_and_xref_leaks(
+            reserialized, vault.combined_pattern()
+        )
         if residual_pages or residual_document:
             return _blocked(
                 vault,
@@ -638,12 +686,9 @@ __all__ = [
     "CODE_PAGES_WITHHELD",
     "CODE_TOKEN_UNRESOLVED",
     "CODE_UNPROTECTED_VALUE",
-    "IdentifierVault",
     "MODE_ENFORCE",
     "MODE_OFF",
     "PROTECTED_TOKEN_NOTICE",
-    "ProtectedProvider",
-    "ProtectionResult",
     "SCANNED_OCR",
     "SCANNED_WITHHOLD",
     "STATUS_BLOCKED",
@@ -652,6 +697,9 @@ __all__ = [
     "TOKEN_RE",
     "UNVERIFIED_PAGE_NOTICE",
     "WITHHELD_PAGE_NOTICE",
+    "IdentifierVault",
+    "ProtectedProvider",
+    "ProtectionResult",
     "findings_from_summary",
     "native_rows",
     "protect_document",

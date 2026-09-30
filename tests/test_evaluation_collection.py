@@ -50,9 +50,7 @@ def _import(source: Path, root: Path, collection: str = "batch") -> dict:
 
 def _manifest(root: Path, collection: str = "batch") -> dict:
     return json.loads(
-        (root / "_collections" / collection / "manifest.json").read_text(
-            encoding="utf-8"
-        )
+        (root / "_collections" / collection / "manifest.json").read_text(encoding="utf-8")
     )
 
 
@@ -196,9 +194,7 @@ def test_import_collection_accounts_for_unknown_unsupported_encrypted_and_unread
         hashlib.sha256(files["encrypted.pdf"]).hexdigest(): "encrypted",
         hashlib.sha256(files["unreadable.pdf"]).hexdigest(): "unreadable",
     }
-    assert {row["inventory_status"] for row in cases.values()} == set(
-        expected_statuses.values()
-    )
+    assert {row["inventory_status"] for row in cases.values()} == set(expected_statuses.values())
     for sha, status in expected_statuses.items():
         case = cases[sha]
         assert case["inventory_status"] == status
@@ -252,8 +248,7 @@ def test_iter_private_fixtures_filters_sidecars_and_review_statuses(tmp_path):
     )
 
     private = {
-        (pdf_path.name, golden_path.name)
-        for pdf_path, golden_path in iter_private_fixtures(root)
+        (pdf_path.name, golden_path.name) for pdf_path, golden_path in iter_private_fixtures(root)
     }
     heldout = {
         (pdf_path.name, golden_path.name)

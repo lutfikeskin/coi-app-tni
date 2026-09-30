@@ -7,10 +7,10 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.dirname(__file__))
 
+from unittest.mock import patch
+
 from sqlalchemy import func
 from sqlalchemy.engine import make_url
-
-from unittest.mock import patch
 
 from core.database import AppEvent, AuditEvent, Base, create_engine, get_session
 from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url

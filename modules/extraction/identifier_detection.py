@@ -25,8 +25,8 @@ while a missed identifier is a disclosure.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from typing import Iterable, Iterator
 
 KIND_SSN = "SSN"
 KIND_VIN = "VIN"
@@ -98,7 +98,9 @@ def assemble_rows(page_index: int, fragments: Iterable[Fragment], *, source: str
             continue
         if not horizontal:
             real = [box for box in boxes if box is not None]
-            vertical = max(b[3] for b in real) - min(b[1] for b in real) > max(b[2] for b in real) - min(b[0] for b in real)
+            vertical = max(b[3] for b in real) - min(b[1] for b in real) > max(
+                b[2] for b in real
+            ) - min(b[0] for b in real)
             rotated.append(TextRow(page_index, text, tuple(boxes), source, vertical=vertical))
             continue
         real = [box for box in boxes if box is not None]
@@ -141,7 +143,9 @@ def assemble_rows(page_index: int, fragments: Iterable[Fragment], *, source: str
             box_parts.extend(boxes)
             real = [box for box in boxes if box is not None]
             previous_x1 = max(box[2] for box in real)
-            previous_char_width = max(0.5, (previous_x1 - min(box[0] for box in real)) / max(1, len(text)))
+            previous_char_width = max(
+                0.5, (previous_x1 - min(box[0] for box in real)) / max(1, len(text))
+            )
         rows.append(TextRow(page_index, "".join(text_parts), tuple(box_parts), source))
     rows.extend(rotated)
     return rows
@@ -227,9 +231,29 @@ DRIVER_PAGE_RE = re.compile(
 _SEPARATOR_RE = re.compile(r"[\s:#.\-\u2013]*")
 _VIN_TRANSLITERATION = {
     **{str(digit): digit for digit in range(10)},
-    "A": 1, "B": 2, "C": 3, "D": 4, "E": 5, "F": 6, "G": 7, "H": 8,
-    "J": 1, "K": 2, "L": 3, "M": 4, "N": 5, "P": 7, "R": 9,
-    "S": 2, "T": 3, "U": 4, "V": 5, "W": 6, "X": 7, "Y": 8, "Z": 9,
+    "A": 1,
+    "B": 2,
+    "C": 3,
+    "D": 4,
+    "E": 5,
+    "F": 6,
+    "G": 7,
+    "H": 8,
+    "J": 1,
+    "K": 2,
+    "L": 3,
+    "M": 4,
+    "N": 5,
+    "P": 7,
+    "R": 9,
+    "S": 2,
+    "T": 3,
+    "U": 4,
+    "V": 5,
+    "W": 6,
+    "X": 7,
+    "Y": 8,
+    "Z": 9,
 }
 _VIN_WEIGHTS = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
 
@@ -309,7 +333,9 @@ def _tokens(text: str, start: int = 0, end: int | None = None) -> list[tuple[str
             ):
                 run_end += 1
             if run_end - index + 1 >= 4:
-                merged.append((text[token_start : tokens[run_end][2]], token_start, tokens[run_end][2]))
+                merged.append(
+                    (text[token_start : tokens[run_end][2]], token_start, tokens[run_end][2])
+                )
                 index = run_end + 1
                 continue
         merged.append((token, token_start, token_end))
@@ -459,9 +485,7 @@ class Claims:
         self._spans: dict[int, list[tuple[int, int]]] = {}
 
     def free(self, row_index: int, start: int, end: int) -> bool:
-        return all(
-            end <= s or start >= e for s, e in self._spans.get(row_index, ())
-        )
+        return all(end <= s or start >= e for s, e in self._spans.get(row_index, ()))
 
     def add(self, row_index: int, start: int, end: int) -> None:
         self._spans.setdefault(row_index, []).append((start, end))
@@ -478,7 +502,9 @@ def _detect_ssn(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
             for match in SSN_BARE_RE.finditer(row.text):
                 if claims.free(index, match.start(), match.end()):
                     claims.add(index, match.start(), match.end())
-                    yield _detection(KIND_SSN, row, index, match.start(), match.end(), CONFIDENCE_HIGH)
+                    yield _detection(
+                        KIND_SSN, row, index, match.start(), match.end(), CONFIDENCE_HIGH
+                    )
         # Directly after a label, accept any nine digits with irregular
         # separators (OCR often drops or moves a hyphen).
         for label in SSN_LABEL_RE.finditer(row.text):
@@ -486,7 +512,9 @@ def _detect_ssn(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
             if loose is None:
                 continue
             start, end = loose.start(1), loose.end(1)
-            if sum(char.isdigit() for char in loose.group(1)) == 9 and claims.free(index, start, end):
+            if sum(char.isdigit() for char in loose.group(1)) == 9 and claims.free(
+                index, start, end
+            ):
                 claims.add(index, start, end)
                 yield _detection(KIND_SSN, row, index, start, end, CONFIDENCE_HIGH)
 
@@ -538,7 +566,14 @@ def _detect_vin(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
             repaired = _repair_vin(value) if row.source == "ocr" else None
             if repaired is not None:
                 yield Detection(
-                    KIND_VIN, repaired, row.page_index, index, match.start(), match.end(), CONFIDENCE_HIGH, row.source
+                    KIND_VIN,
+                    repaired,
+                    row.page_index,
+                    index,
+                    match.start(),
+                    match.end(),
+                    CONFIDENCE_HIGH,
+                    row.source,
                 )
             else:
                 yield _detection(KIND_VIN, row, index, match.start(), match.end(), CONFIDENCE_LOW)
@@ -552,9 +587,7 @@ def _detect_vin(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
                 continue
             if not any(char.upper() in _VIN_CONFUSABLES for char in read):
                 continue
-            normalised = "".join(
-                _VIN_CONFUSABLES.get(char.upper(), char) for char in read
-            )
+            normalised = "".join(_VIN_CONFUSABLES.get(char.upper(), char) for char in read)
             if not _VIN_FULLMATCH_RE.fullmatch(normalised):
                 continue
             if not (_has_digit(normalised) and any(char.isalpha() for char in normalised)):
@@ -567,7 +600,14 @@ def _detect_vin(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
                 # The check digit proves the repair; store the repaired
                 # value so restore returns the true VIN, not the misread.
                 yield Detection(
-                    KIND_VIN, repaired, row.page_index, index, match.start(), match.end(), CONFIDENCE_HIGH, row.source
+                    KIND_VIN,
+                    repaired,
+                    row.page_index,
+                    index,
+                    match.start(),
+                    match.end(),
+                    CONFIDENCE_HIGH,
+                    row.source,
                 )
             else:
                 yield _detection(KIND_VIN, row, index, match.start(), match.end(), CONFIDENCE_LOW)
@@ -584,7 +624,9 @@ def _detect_ein(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
             if loose is None:
                 continue
             start, end = loose.start(1), loose.end(1)
-            if sum(char.isdigit() for char in loose.group(1)) == 9 and claims.free(index, start, end):
+            if sum(char.isdigit() for char in loose.group(1)) == 9 and claims.free(
+                index, start, end
+            ):
                 claims.add(index, start, end)
                 yield _detection(KIND_EIN, row, index, start, end, CONFIDENCE_HIGH)
 
@@ -594,7 +636,9 @@ def _detect_email(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
         for match in EMAIL_RE.finditer(row.text):
             if claims.free(index, match.start(), match.end()):
                 claims.add(index, match.start(), match.end())
-                yield _detection(KIND_EMAIL, row, index, match.start(), match.end(), CONFIDENCE_HIGH)
+                yield _detection(
+                    KIND_EMAIL, row, index, match.start(), match.end(), CONFIDENCE_HIGH
+                )
 
 
 def _detect_phone(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
@@ -602,7 +646,9 @@ def _detect_phone(rows: list[TextRow], claims: Claims) -> Iterator[Detection]:
         for match in PHONE_VALUE_RE.finditer(row.text):
             if claims.free(index, match.start(), match.end()):
                 claims.add(index, match.start(), match.end())
-                yield _detection(KIND_PHONE, row, index, match.start(), match.end(), CONFIDENCE_HIGH)
+                yield _detection(
+                    KIND_PHONE, row, index, match.start(), match.end(), CONFIDENCE_HIGH
+                )
         # After a phone label accept ten digits with any separators (or eleven
         # starting with a country-code 1).
         for label in PHONE_LABEL_RE.finditer(row.text):
@@ -672,7 +718,9 @@ def _detect_generic(
             yield _detection(kind, row, index, start, end, CONFIDENCE_LOW)
 
 
-def _detection(kind, row: TextRow, row_index: int, start: int, end: int, confidence: str) -> Detection:
+def _detection(
+    kind, row: TextRow, row_index: int, start: int, end: int, confidence: str
+) -> Detection:
     return Detection(
         kind=kind,
         value=row.text[start:end],
@@ -700,10 +748,14 @@ def detect_classified(rows: list[TextRow], claims: Claims) -> list[Detection]:
     found.extend(_detect_ein(rows, claims))
     found.extend(_detect_vin(rows, claims))
     found.extend(
-        _detect_labeled(rows, claims, kind=KIND_POL, label_re=POLICY_LABEL_RE, column_rows=POLICY_COLUMN_ROWS)
+        _detect_labeled(
+            rows, claims, kind=KIND_POL, label_re=POLICY_LABEL_RE, column_rows=POLICY_COLUMN_ROWS
+        )
     )
     found.extend(
-        _detect_labeled(rows, claims, kind=KIND_DL, label_re=DL_LABEL_RE, column_rows=DL_COLUMN_ROWS)
+        _detect_labeled(
+            rows, claims, kind=KIND_DL, label_re=DL_LABEL_RE, column_rows=DL_COLUMN_ROWS
+        )
     )
     found.extend(
         _detect_labeled(
@@ -726,7 +778,9 @@ def detect_generic(rows: list[TextRow], claims: Claims) -> list[Detection]:
     native_rows = [row for row in rows if row.source == "native"]
     if native_rows and is_driver_schedule_page(native_rows):
         found.extend(
-            _detect_generic(rows, claims, kind=KIND_DL, min_alnum=MIN_GENERIC_ALNUM, source="native")
+            _detect_generic(
+                rows, claims, kind=KIND_DL, min_alnum=MIN_GENERIC_ALNUM, source="native"
+            )
         )
     # Labels on raster pages may be misread, so every identifier-like token
     # recognised there is protected, not only the classified ones.
@@ -740,7 +794,9 @@ def detect_generic(rows: list[TextRow], claims: Claims) -> list[Detection]:
                 continue
             if claims.free(index, match.start(), match.end()):
                 claims.add(index, match.start(), match.end())
-                found.append(_detection(KIND_ID, row, index, match.start(), match.end(), CONFIDENCE_LOW))
+                found.append(
+                    _detection(KIND_ID, row, index, match.start(), match.end(), CONFIDENCE_LOW)
+                )
     return _ordered(found)
 
 
@@ -810,18 +866,8 @@ def find_leaks(rows: Iterable[TextRow], pattern: re.Pattern[str] | None) -> int:
 __all__ = [
     "CONFIDENCE_HIGH",
     "CONFIDENCE_LOW",
-    "Claims",
-    "Detection",
     "EIN_FORMATTED_RE",
     "EMAIL_RE",
-    "PHONE_VALUE_RE",
-    "SSN_BARE_RE",
-    "SSN_DOTTED_RE",
-    "SSN_FORMATTED_RE",
-    "VIN_RE",
-    "assemble_rows",
-    "detect_classified",
-    "detect_generic",
     "KINDS",
     "KIND_DL",
     "KIND_DOB",
@@ -832,8 +878,18 @@ __all__ = [
     "KIND_POL",
     "KIND_SSN",
     "KIND_VIN",
+    "PHONE_VALUE_RE",
+    "SSN_BARE_RE",
+    "SSN_DOTTED_RE",
+    "SSN_FORMATTED_RE",
+    "VIN_RE",
+    "Claims",
+    "Detection",
     "TextRow",
+    "assemble_rows",
     "compact",
+    "detect_classified",
+    "detect_generic",
     "detect_identifiers",
     "find_leaks",
     "is_driver_schedule_page",

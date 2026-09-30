@@ -6,15 +6,14 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
-from pathlib import PurePosixPath
-from typing import Any, Mapping
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 from core.application.errors import ApplicationValidationError, FieldError
 from core.document_taxonomy import DOCUMENT_TYPES
 from modules.extraction.product_profiles import registered_product_types
-
 
 EVALUATION_CORPUS_PURPOSE = "evaluation_corpus"
 CORPUS_UPLOAD_MAX_FILES = 40
@@ -270,7 +269,9 @@ def build_corpus_destination(
     extracted_path = directory / f"{slug}.extracted.json"
     stub_path = directory / f"{slug}.manifest-stub.json"
     if intake.tier == "sanitized":
-        relative_pdf = str(SANITIZED_DATA_DIR / intake.carrier / intake.document_type / f"{slug}.pdf")
+        relative_pdf = str(
+            SANITIZED_DATA_DIR / intake.carrier / intake.document_type / f"{slug}.pdf"
+        )
         relative_golden = str(
             SANITIZED_DATA_DIR / intake.carrier / intake.document_type / f"{slug}.json"
         )
@@ -354,9 +355,7 @@ def corpus_slug_from_summary(summary: Mapping[str, Any], intake: CorpusIntake) -
         if corpus_slug_from_summary(legacy, intake) != stored:
             raise ApplicationValidationError(
                 "The previously saved corpus target cannot be verified.",
-                field_errors=(
-                    FieldError("replace", "Saved target metadata is inconsistent."),
-                ),
+                field_errors=(FieldError("replace", "Saved target metadata is inconsistent."),),
             )
         return stored
 
@@ -442,13 +441,19 @@ def write_corpus_case(
     extracted_payload = build_extracted_payload(extracted)
     if not reviewed and destination.golden_path.exists():
         raise ApplicationValidationError("Unreviewed intake cannot replace an existing golden.")
-    expected_payload = build_expected_payload(intake, extracted=extracted, edited=edited, reviewed=reviewed)
+    expected_payload = build_expected_payload(
+        intake, extracted=extracted, edited=edited, reviewed=reviewed
+    )
     stub = build_manifest_stub(intake, destination)
     contents = (
         (destination.pdf_path, bytes(pdf_bytes)),
         (destination.extracted_path, _validated_json_bytes(extracted_payload)),
-        (destination.golden_path if reviewed else destination.directory / f"{destination.slug}.draft.json",
-         _validated_json_bytes(expected_payload)),
+        (
+            destination.golden_path
+            if reviewed
+            else destination.directory / f"{destination.slug}.draft.json",
+            _validated_json_bytes(expected_payload),
+        ),
         (destination.manifest_stub_path, _validated_json_bytes(stub)),
     )
     destination.directory.mkdir(parents=True, exist_ok=True)
@@ -475,13 +480,22 @@ def iter_private_fixtures(root: Path, *, heldout_only: bool = False):
     for golden_path in sorted(root.rglob("*.json")):
         if "_collections" in golden_path.relative_to(root).parts:
             continue
-        if golden_path.name == "ontology_golden.json" or golden_path.name.endswith((
-            ".draft.json", ".extracted.json", ".pii.json", ".case.json",
-            ".manifest-stub.json", ".protected.json", ".metadata.json",
-        )):
+        if golden_path.name == "ontology_golden.json" or golden_path.name.endswith(
+            (
+                ".draft.json",
+                ".extracted.json",
+                ".pii.json",
+                ".case.json",
+                ".manifest-stub.json",
+                ".protected.json",
+                ".metadata.json",
+            )
+        ):
             continue
         pdf_path = golden_path.with_suffix(".pdf")
-        if not pdf_path.is_file() or not all(path.resolve().is_relative_to(root.resolve()) for path in (pdf_path, golden_path)):
+        if not pdf_path.is_file() or not all(
+            path.resolve().is_relative_to(root.resolve()) for path in (pdf_path, golden_path)
+        ):
             continue
         try:
             golden = json.loads(golden_path.read_text(encoding="utf-8"))
@@ -501,10 +515,15 @@ def iter_private_fixtures(root: Path, *, heldout_only: bool = False):
                 # Existing reviewed/legacy goldens remain available when intake
                 # discovers a duplicate; collection metadata cannot approve them.
                 if not case.get("existing_golden_preserved") and (
-                    case.get("extraction_review_status") != "human_verified" or status != "human_verified"
+                    case.get("extraction_review_status") != "human_verified"
+                    or status != "human_verified"
                 ):
                     continue
-                if heldout_only and case.get("usage_role") == "development_regression" and not case.get("existing_golden_preserved"):
+                if (
+                    heldout_only
+                    and case.get("usage_role") == "development_regression"
+                    and not case.get("existing_golden_preserved")
+                ):
                     continue
             if heldout_only and meta.get("usage_role") == "development_regression":
                 continue

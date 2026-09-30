@@ -56,7 +56,9 @@ ALL_VALUES = (POLICY, VIN_A, VIN_B, DL_A, DL_B, SSN, PRIOR_POLICY)
 # --------------------------------------------------------------------------- #
 
 
-def _row(text: str, *, y: float = 0.0, page: int = 0, char_width: float = 5.0, source: str = "native") -> TextRow:
+def _row(
+    text: str, *, y: float = 0.0, page: int = 0, char_width: float = 5.0, source: str = "native"
+) -> TextRow:
     boxes = tuple((i * char_width, y, (i + 1) * char_width, y + 10.0) for i in range(len(text)))
     return TextRow(page, text, boxes, source)
 
@@ -76,7 +78,9 @@ def test_policy_number_label_variants_same_row():
 
 
 def test_policy_number_column_below_header_and_date_money_excluded():
-    found = _kinds(_rows("Prior Policy Number        Premium", f"{PRIOR_POLICY}                $1,234.00"))
+    found = _kinds(
+        _rows("Prior Policy Number        Premium", f"{PRIOR_POLICY}                $1,234.00")
+    )
     assert found == {(KIND_POL, PRIOR_POLICY)}
 
 
@@ -162,7 +166,9 @@ def test_bare_nine_digit_number_is_low_confidence_id():
 
 
 def test_driver_page_heuristic_protects_unlabelled_codes_but_not_dates_or_money():
-    rows = _rows("Schedule of Drivers - Date of Birth", "JOHN DOE  01/02/1980  X7Y8Z9Q1  $1,000  2019")
+    rows = _rows(
+        "Schedule of Drivers - Date of Birth", "JOHN DOE  01/02/1980  X7Y8Z9Q1  $1,000  2019"
+    )
     found = _kinds(rows)
     assert (KIND_DL, "X7Y8Z9Q1") in found
     assert {value for _, value in found} == {"X7Y8Z9Q1"}
@@ -206,7 +212,10 @@ def test_restore_text_replaces_tokens_and_nulls_unresolvable_ones():
     vault.token_for(KIND_VIN, VIN_A)
     response = '{"policy_number": "POL-01H", "vins": ["VIN-01H", "VIN-07Z"], "note": "see VIN-01H"}'
     restored = vault.restore_text(response)
-    assert restored == f'{{"policy_number": "{POLICY}", "vins": ["{VIN_A}", null], "note": "see {VIN_A}"}}'
+    assert (
+        restored
+        == f'{{"policy_number": "{POLICY}", "vins": ["{VIN_A}", null], "note": "see {VIN_A}"}}'
+    )
     assert vault.unresolved_tokens == 1
     # A mangled check letter never resolves to a different value.
     assert vault.restore_text('"POL-01X"') == "null"
@@ -232,7 +241,7 @@ def test_protect_text_tokenizes_known_values_and_fresh_patterns():
 def test_protect_text_uses_combined_pattern_for_alternate_spellings():
     vault = ip.IdentifierVault()
     token = vault.token_for(KIND_POL, POLICY)
-    protected = vault.protect_text(f"renewal of CA1234567 01 filed")
+    protected = vault.protect_text("renewal of CA1234567 01 filed")
     assert token in protected and "CA1234567 01" not in protected
     assert vault.prompt_detections == 0
 
@@ -282,7 +291,10 @@ def test_notice_example_tokens_never_restore_to_a_real_value():
     for kind in KINDS:
         for number in range(1, 21):
             vault.token_for(kind, f"{kind}X{number:04d}")
-    examples = [f"{kind}-{number}{check}" for kind, number, check in TOKEN_RE.findall(ip.PROTECTED_TOKEN_NOTICE)]
+    examples = [
+        f"{kind}-{number}{check}"
+        for kind, number, check in TOKEN_RE.findall(ip.PROTECTED_TOKEN_NOTICE)
+    ]
     assert sorted(example.split("-")[0] for example in examples) == sorted(KINDS)
     for example in examples:
         assert json.loads(vault.restore_text(json.dumps({"value": example}))) == {"value": None}
@@ -463,18 +475,56 @@ def _native_document() -> pymupdf.Document:
     page = doc.new_page(width=612, height=792)
     page.insert_text((50, 70), "COMMERCIAL AUTO DECLARATIONS", fontsize=10, fontname="hebo")
     page.insert_text((350, 70), f"Policy Number: {POLICY}", fontsize=10, fontname="helv")
-    page.insert_text((50, 90), "Named Insured: ACME TRUCKING LLC   Policy Period: 01/01/2025 to 01/01/2026", fontsize=9)
-    page.insert_text((50, 130), "No.  Year  Make          Model     VIN                  GVW", fontsize=8, fontname="cour")
-    page.insert_text((50, 145), f"1    2019  FORD          F-150     {VIN_A}    7000", fontsize=8, fontname="cour")
-    page.insert_text((50, 160), f"2    2021  FREIGHTLINER  CASCADIA  {VIN_B}    80000", fontsize=8, fontname="cour")
+    page.insert_text(
+        (50, 90),
+        "Named Insured: ACME TRUCKING LLC   Policy Period: 01/01/2025 to 01/01/2026",
+        fontsize=9,
+    )
+    page.insert_text(
+        (50, 130),
+        "No.  Year  Make          Model     VIN                  GVW",
+        fontsize=8,
+        fontname="cour",
+    )
+    page.insert_text(
+        (50, 145),
+        f"1    2019  FORD          F-150     {VIN_A}    7000",
+        fontsize=8,
+        fontname="cour",
+    )
+    page.insert_text(
+        (50, 160),
+        f"2    2021  FREIGHTLINER  CASCADIA  {VIN_B}    80000",
+        fontsize=8,
+        fontname="cour",
+    )
     page.insert_text((50, 200), "SCHEDULE OF DRIVERS", fontsize=10, fontname="hebo")
-    page.insert_text((50, 220), "Name              DOB         State  License Number   Yrs Exp", fontsize=8, fontname="cour")
-    page.insert_text((50, 235), f"JOHN DOE          01/02/1980  TX     {DL_A}         15", fontsize=8, fontname="cour")
-    page.insert_text((50, 250), f"JANE ROE          03/04/1975  CA     {DL_B}         20", fontsize=8, fontname="cour")
+    page.insert_text(
+        (50, 220),
+        "Name              DOB         State  License Number   Yrs Exp",
+        fontsize=8,
+        fontname="cour",
+    )
+    page.insert_text(
+        (50, 235),
+        f"JOHN DOE          01/02/1980  TX     {DL_A}         15",
+        fontsize=8,
+        fontname="cour",
+    )
+    page.insert_text(
+        (50, 250),
+        f"JANE ROE          03/04/1975  CA     {DL_B}         20",
+        fontsize=8,
+        fontname="cour",
+    )
     page.insert_text((50, 290), f"SSN: {SSN}", fontsize=8, fontname="cour")
     page.insert_text((50, 320), "Prior Policy Number", fontsize=8)
     page.insert_text((50, 332), PRIOR_POLICY, fontsize=8)
-    page.insert_text((50, 770), "Policy CA1234567 01 - Page 1 of 2   Limit $1,000,000  Form CA 20 48 10 13", fontsize=7)
+    page.insert_text(
+        (50, 770),
+        "Policy CA1234567 01 - Page 1 of 2   Limit $1,000,000  Form CA 20 48 10 13",
+        fontsize=7,
+    )
     page2 = doc.new_page(width=612, height=792)
     page2.insert_text((50, 70), f"Policy No. {POLICY}   Page 2", fontsize=9)
     page2.insert_text((50, 115), f"Comprehensive  ACV  $1,000  {VIN_A}", fontsize=9)
@@ -523,7 +573,11 @@ def test_native_document_is_redacted_labels_kept_and_tokens_restore_exactly():
     }
     _assert_no_original_values(result.protected_bytes)
     text = _all_text(result.protected_bytes)
-    assert "Policy Number:" in text and "License Number" in text and "Named Insured: ACME TRUCKING LLC" in text
+    assert (
+        "Policy Number:" in text
+        and "License Number" in text
+        and "Named Insured: ACME TRUCKING LLC" in text
+    )
     assert "POL-01H" in text and "VIN-02Q" in text and "DL-02Q" in text and "SSN-01H" in text
     protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
     assert not protected.metadata.get("title")
@@ -536,14 +590,18 @@ def test_native_document_is_redacted_labels_kept_and_tokens_restore_exactly():
         f' "drivers": [{{"license_number": "{DL_A}"}}, {{"license_number": "{DL_B}"}}], "prior": "{PRIOR_POLICY}"}}'
     )
     assert result.findings() == ()
-    assert result.notes()[0].startswith("Identifier protection replaced 2 policy numbers, 2 VINs, 2 driver license numbers, 1 SSN")
+    assert result.notes()[0].startswith(
+        "Identifier protection replaced 2 policy numbers, 2 VINs, 2 driver license numbers, 1 SSN"
+    )
 
 
 def test_same_bytes_yield_identical_tokens():
     data = _native_document().tobytes()
     first = ip.protect_document(data)
     second = ip.protect_document(data)
-    assert first.vault.restore_text('"POL-01H VIN-02Q DL-01H"') == second.vault.restore_text('"POL-01H VIN-02Q DL-01H"')
+    assert first.vault.restore_text('"POL-01H VIN-02Q DL-01H"') == second.vault.restore_text(
+        '"POL-01H VIN-02Q DL-01H"'
+    )
     assert first.protected_bytes is not None and second.protected_bytes is not None
 
 
@@ -673,7 +731,11 @@ def test_document_side_channels_cannot_carry_values():
     doc = _native_document()
     page = doc[0]
     page.insert_link(
-        {"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(50, 400, 200, 415), "uri": f"https://x/{POLICY}"}
+        {
+            "kind": pymupdf.LINK_URI,
+            "from": pymupdf.Rect(50, 400, 200, 415),
+            "uri": f"https://x/{POLICY}",
+        }
     )
     doc.embfile_add(f"policy-{POLICY}.txt", f"ref {POLICY}".encode())
     doc.set_toc([[1, f"Policy {POLICY}", 1]])
@@ -690,7 +752,7 @@ def test_document_side_channels_cannot_carry_values():
     for xref in range(1, protected.xref_length()):
         try:
             obj = protected.xref_object(xref, compressed=True)
-        except Exception:
+        except Exception:  # noqa: S112
             continue
         assert needle not in compact(obj or ""), f"xref {xref} object"
         try:
@@ -715,14 +777,18 @@ def test_unverifiable_page_is_withheld_and_majority_rule_still_blocks():
     second = doc.new_page()
     second.insert_text((50, 60), "Second page of ordinary declarations text.", fontsize=9)
     leaking_rows = [
-        TextRow(0, f"saw {POLICY} again", ((0.0, 0.0, 1.0, 1.0),) * len(f"saw {POLICY} again"), "ocr")
+        TextRow(
+            0, f"saw {POLICY} again", ((0.0, 0.0, 1.0, 1.0),) * len(f"saw {POLICY} again"), "ocr"
+        )
     ]
 
     # The clip re-OCR of page 1's OCR-sourced redaction still finds the value.
     def fake_recognize(jobs):
         return [leaking_rows if job.page_index == 0 else [] for job in jobs]
 
-    with patch("modules.extraction.identifier_redaction.recognize_many", side_effect=fake_recognize):
+    with patch(
+        "modules.extraction.identifier_redaction.recognize_many", side_effect=fake_recognize
+    ):
         result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
     assert result.status == ip.STATUS_PROTECTED
     assert result.pages_withheld == (1,)
@@ -735,7 +801,9 @@ def test_unverifiable_page_is_withheld_and_majority_rule_still_blocks():
         ip.CODE_OCR_USED,
     }
 
-    with patch("modules.extraction.identifier_redaction.recognize_many", side_effect=fake_recognize):
+    with patch(
+        "modules.extraction.identifier_redaction.recognize_many", side_effect=fake_recognize
+    ):
         blocked = ip.protect_document(_image_strip_document().tobytes(), scanned=ip.SCANNED_OCR)
     assert blocked.blocked and blocked.reason_code == ip.REASON_MOSTLY_WITHHELD
 
@@ -800,7 +868,9 @@ def test_isolated_unmappable_glyphs_do_not_mark_the_page_untrusted():
                     "lines": [
                         {
                             "dir": (1.0, 0.0),
-                            "spans": [{"chars": [{"c": c, "bbox": (0.0, 0.0, 1.0, 1.0)} for c in text]}],
+                            "spans": [
+                                {"chars": [{"c": c, "bbox": (0.0, 0.0, 1.0, 1.0)} for c in text]}
+                            ],
                         }
                     ],
                 }
@@ -813,12 +883,8 @@ def test_isolated_unmappable_glyphs_do_not_mark_the_page_untrusted():
     assert run == 2
     _rows, run = _rows_from_raw(raw_for("broken \ufffd\ufffd \ufffd here"), 0)
     assert run == 3
-    assert "unmapped_glyphs" in _text_layer_risk_reasons(
-        pymupdf.open().new_page(), 3, []
-    )
-    assert "unmapped_glyphs" not in _text_layer_risk_reasons(
-        pymupdf.open().new_page(), 2, []
-    )
+    assert "unmapped_glyphs" in _text_layer_risk_reasons(pymupdf.open().new_page(), 3, [])
+    assert "unmapped_glyphs" not in _text_layer_risk_reasons(pymupdf.open().new_page(), 2, [])
 
 
 @pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
@@ -841,7 +907,12 @@ def test_repeated_image_ocr_runs_once_per_run():
     text = f"Policy Number: {POLICY}"
     ink = pymupdf.Rect(55, 100, 200, 120)
     boxes = tuple(
-        (ink.x0 + i * (ink.width / len(text)), ink.y0, ink.x0 + (i + 1) * (ink.width / len(text)), ink.y1)
+        (
+            ink.x0 + i * (ink.width / len(text)),
+            ink.y0,
+            ink.x0 + (i + 1) * (ink.width / len(text)),
+            ink.y1,
+        )
         for i in range(len(text))
     )
     fake_rows = [TextRow(0, text, boxes, "ocr")]
@@ -850,8 +921,11 @@ def test_repeated_image_ocr_runs_once_per_run():
         job_counts.append(len(jobs))
         return [list(fake_rows) for _job in jobs]
 
-    with patch("modules.extraction.identifier_protection.recognize_many", side_effect=fake_recognize), patch(
-        "modules.extraction.identifier_redaction.recognize_many", return_value=[]
+    with (
+        patch(
+            "modules.extraction.identifier_protection.recognize_many", side_effect=fake_recognize
+        ),
+        patch("modules.extraction.identifier_redaction.recognize_many", return_value=[]),
     ):
         result = ip.protect_document(doc.tobytes(), scanned=ip.SCANNED_OCR)
     assert result.status == ip.STATUS_PROTECTED
@@ -859,9 +933,7 @@ def test_repeated_image_ocr_runs_once_per_run():
     assert result.vault.lookup_token(POLICY) is not None
     protected = pymupdf.open(stream=result.protected_bytes, filetype="pdf")
     for page in protected:
-        visible = "\n".join(
-            row.text for row in ocr_rows(page, pymupdf.Rect(50, 100, 450, 120), 0)
-        )
+        visible = "\n".join(row.text for row in ocr_rows(page, pymupdf.Rect(50, 100, 450, 120), 0))
         assert value_pattern(POLICY).search(visible) is None
 
 
@@ -869,16 +941,22 @@ def test_visual_leak_check_ignores_tokens():
     pattern = None
     text = "SSN-01H VIN-02Q EIN-03X POL-01H ID-05H"
     from modules.extraction.identifier_redaction import visual_text_leak
+
     assert not visual_text_leak(text, pattern)
 
 
 def test_recognize_many_preserves_order_with_fake_engine():
     import numpy as np
+
     from modules.extraction import identifier_ocr as ocr
     from modules.extraction.identifier_ocr import OcrJob
 
     jobs = [
-        OcrJob(image=np.full((2, 2, 3), index, dtype=np.uint8), clip=pymupdf.Rect(0, 0, 100, 20), page_index=index)
+        OcrJob(
+            image=np.full((2, 2, 3), index, dtype=np.uint8),
+            clip=pymupdf.Rect(0, 0, 100, 20),
+            page_index=index,
+        )
         for index in range(4)
     ]
 
@@ -888,16 +966,23 @@ def test_recognize_many_preserves_order_with_fake_engine():
             quad = [[0, 0], [10, 0], [10, 10], [0, 10]]
             return [[quad, f"job{marker}", 0.9]], 0
 
-    with patch.object(ocr, "_thread_engine", return_value=FakeEngine()), patch.object(
-        ocr, "ocr_workers", return_value=1
+    with (
+        patch.object(ocr, "_thread_engine", return_value=FakeEngine()),
+        patch.object(ocr, "ocr_workers", return_value=1),
     ):
         one = ocr.recognize_many(jobs)
-    with patch.object(ocr, "_thread_engine", return_value=FakeEngine()), patch.object(
-        ocr, "ocr_workers", return_value=3
+    with (
+        patch.object(ocr, "_thread_engine", return_value=FakeEngine()),
+        patch.object(ocr, "ocr_workers", return_value=3),
     ):
         three = ocr.recognize_many(jobs)
     for result in (one, three):
-        assert [rows[0].text if rows else None for rows in result] == ["job0", "job1", "job2", "job3"]
+        assert [rows[0].text if rows else None for rows in result] == [
+            "job0",
+            "job1",
+            "job2",
+            "job3",
+        ]
 
 
 def test_unreadable_and_encrypted_documents_are_blocked_before_upload():
@@ -905,7 +990,9 @@ def test_unreadable_and_encrypted_documents_are_blocked_before_upload():
     assert unreadable.blocked and unreadable.reason_code == ip.REASON_UNREADABLE
     assert unreadable.protected_bytes is None
     doc = _native_document()
-    encrypted = doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner")
+    encrypted = doc.tobytes(
+        encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner"
+    )
     result = ip.protect_document(encrypted)
     assert result.blocked and result.reason_code == ip.REASON_UNREADABLE
 
@@ -991,7 +1078,11 @@ def _processor():
 
 def _decision():
     return RoutingDecision(
-        classification={"document_type": "declarations_page", "policy_type": "commercial_auto", "confidence": "high"},
+        classification={
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+            "confidence": "high",
+        },
         scoped_policy_type="commercial_auto",
         extraction_goal="full_policy",
         extractable=True,
@@ -1014,7 +1105,9 @@ def _pipeline_patches(cache, processor, carrier_hint: str = ""):
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
         patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
         patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
-        patch("modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE),
+        patch(
+            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+        ),
         patch("modules.extraction.pipeline.get_cached_registry_json", return_value="{}"),
         patch(
             "modules.extraction.pipeline.build_carrier_context",
@@ -1053,7 +1146,7 @@ def test_blocked_protection_never_uploads_and_returns_visible_reason(mock_db_ses
     patches = _pipeline_patches(cache, _processor()) + [
         patch("modules.extraction.pipeline.protect_document", return_value=blocked)
     ]
-    data, usage, error = _run(pipeline, patches)
+    data, _usage, error = _run(pipeline, patches)
     assert error is None
     transport.upload_document.assert_not_called()
     transport.generate_structured.assert_not_called()
@@ -1081,14 +1174,25 @@ def test_pipeline_uploads_protected_bytes_tokenizes_prompts_and_restores_results
 
     def fake_assemble(ctx, processor):
         captured["extracted"] = ctx.extracted_data
-        return {"classification": _decision().classification, "policy": {}, "coverages": [], "vehicles": [], "extraction_audit": {}}
+        return {
+            "classification": _decision().classification,
+            "policy": {},
+            "coverages": [],
+            "vehicles": [],
+            "extraction_audit": {},
+        }
 
     patches = _pipeline_patches(cache, _processor(), carrier_hint=f"Known VIN {VIN_B}") + [
         patch("modules.extraction.pipeline.protect_document", return_value=protection),
         patch("modules.extraction.pipeline.assemble_extraction_result", side_effect=fake_assemble),
-        patch("modules.extraction.pipeline.parse_json_response", side_effect=lambda text, ctx: ctx.extracted_data.update({"raw": text}) or {"policy": {}}),
+        patch(
+            "modules.extraction.pipeline.parse_json_response",
+            side_effect=lambda text, ctx: (
+                ctx.extracted_data.update({"raw": text}) or {"policy": {}}
+            ),
+        ),
     ]
-    data, usage, error = _run(pipeline, patches)
+    data, _usage, error = _run(pipeline, patches)
     assert error is None
     transport.upload_document.assert_called_once_with(b"%PDF-protected")
     sent_prompt = transport.generate_structured.call_args.args[0].prompt
@@ -1112,17 +1216,25 @@ def test_cached_result_rederives_protection_findings(mock_db_session):
         "policy": {"policy_number": POLICY},
         "coverages": [],
         "vehicles": [],
-        "identifier_protection": {"status": "protected", "pages_withheld": [2], "ocr_pages": [], "unresolved_tokens": 0},
+        "identifier_protection": {
+            "status": "protected",
+            "pages_withheld": [2],
+            "ocr_pages": [],
+            "unresolved_tokens": 0,
+        },
     }
     cache.get.return_value = cached
     transport = _transport("{}")
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
-    with patch("modules.extraction.pipeline.ExtractionCache", return_value=cache), patch(
-        "modules.extraction.pipeline.PdfProcessor", return_value=_processor()
-    ), patch("modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE), patch(
-        "modules.extraction.pipeline.protect_document"
-    ) as protect:
-        data, usage, error = pipeline.run(b"%PDF-cached", force_refresh=False)
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=_processor()),
+        patch(
+            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+        ),
+        patch("modules.extraction.pipeline.protect_document") as protect,
+    ):
+        data, _usage, error = pipeline.run(b"%PDF-cached", force_refresh=False)
     assert error is None
     protect.assert_not_called()
     transport.upload_document.assert_not_called()
@@ -1136,11 +1248,17 @@ def test_review_read_surfaces_protection_notes_without_treating_block_as_unknown
         extraction_run_id=None,
         data={
             "extractable": True,
-            "classification": {"policy_type": "commercial_auto", "document_type": "declarations_page"},
+            "classification": {
+                "policy_type": "commercial_auto",
+                "document_type": "declarations_page",
+            },
             "policy": {"policy_number": POLICY},
             "identifier_protection": {
                 "status": "protected",
-                "notes": ["Page 2 was withheld from the AI provider.", "OCR located identifiers on 1 page."],
+                "notes": [
+                    "Page 2 was withheld from the AI provider.",
+                    "OCR located identifiers on 1 page.",
+                ],
             },
         },
         preview=None,

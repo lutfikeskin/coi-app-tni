@@ -621,7 +621,9 @@ def _protection_notes(data: Mapping[str, Any]) -> tuple[str, ...]:
     notes = summary.get("notes")
     if not isinstance(notes, list):
         return ()
-    return tuple(str(note).strip()[:400] for note in notes if isinstance(note, str) and note.strip())
+    return tuple(
+        str(note).strip()[:400] for note in notes if isinstance(note, str) and note.strip()
+    )
 
 
 def _unknown_fields(data: Mapping[str, Any]) -> tuple[ExtractionReviewField, ...]:

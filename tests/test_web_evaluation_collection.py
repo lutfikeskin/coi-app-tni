@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 
 from core.application.evaluation_collection import import_collection
@@ -76,9 +76,7 @@ def _register_collection(
     )
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(root))
     manifest = json.loads(
-        (root / "_collections" / collection / "manifest.json").read_text(
-            encoding="utf-8"
-        )
+        (root / "_collections" / collection / "manifest.json").read_text(encoding="utf-8")
     )
     case_id = manifest["cases"][0]["case_id"]
     return root, content, case_id, load_case(collection, case_id)
@@ -125,8 +123,8 @@ def _patch_provider(monkeypatch, calls: list[bytes]):
             correlation_id=correlation_id or "collection-extract",
             document_sha256=hashlib.sha256(file_bytes).hexdigest(),
             status="succeeded",
-            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            started_at=datetime.now(UTC).replace(tzinfo=None),
+            completed_at=datetime.now(UTC).replace(tzinfo=None),
             steps_json=[],
         )
         self.session.add(run)
@@ -220,14 +218,14 @@ def test_admin_can_list_and_render_original_and_protected_pages_without_provider
         calls.append(b"provider-called")
         raise AssertionError("GET collection routes must not invoke extraction")
 
-    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _unexpected_provider)
+    monkeypatch.setattr(
+        "core.extraction_service.ExtractionService.process_pdf", _unexpected_provider
+    )
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", admin.raw_token)
         listing = client.get("/admin/evaluation-corpus/collections/review_batch")
-        detail = client.get(
-            f"/admin/evaluation-corpus/collections/review_batch/{case_id}"
-        )
+        detail = client.get(f"/admin/evaluation-corpus/collections/review_batch/{case_id}")
         original = client.get(
             f"/admin/evaluation-corpus/collections/review_batch/{case_id}/document/original"
         )
@@ -400,9 +398,7 @@ def test_collection_extract_draft_approval_and_idempotent_repeat(monkeypatch, tm
     final_case = load_case("review_batch", case_id)
     assert final_case["metadata"]["extraction_review_status"] == "human_verified"
     assert final_case["golden"]["_meta"]["extraction_review_status"] == "human_verified"
-    assert (final_case["original"], final_case["golden_path"]) in list(
-        iter_private_fixtures(root)
-    )
+    assert (final_case["original"], final_case["golden_path"]) in list(iter_private_fixtures(root))
     assert (final_case["original"], final_case["golden_path"]) not in list(
         iter_private_fixtures(root, heldout_only=True)
     )

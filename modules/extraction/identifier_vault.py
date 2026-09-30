@@ -16,6 +16,7 @@ from dataclasses import replace
 from .identifier_detection import (
     EIN_FORMATTED_RE,
     EMAIL_RE,
+    KIND_DL,
     KIND_DOB,
     KIND_EIN,
     KIND_EMAIL,
@@ -24,7 +25,6 @@ from .identifier_detection import (
     KIND_POL,
     KIND_SSN,
     KIND_VIN,
-    KIND_DL,
     KINDS,
     PHONE_VALUE_RE,
     SSN_DOTTED_RE,
@@ -300,7 +300,9 @@ class ProtectedProvider:
         self._provider = provider
         self._vault = vault
 
-    def generate_structured(self, request: StructuredGenerationRequest) -> StructuredGenerationResult:
+    def generate_structured(
+        self, request: StructuredGenerationRequest
+    ) -> StructuredGenerationResult:
         prompt = request.prompt
         declared_spellings: set[str] = set()
         for kind, value in request.identifier_values:
@@ -311,9 +313,7 @@ class ProtectedProvider:
                 continue
             pattern = value_pattern(value, kind)
             if pattern is None:
-                raise ValueError(
-                    "A declared identifier value cannot be protected safely."
-                )
+                raise ValueError("A declared identifier value cannot be protected safely.")
             token = self._vault.token_for(kind, value, source="prompt")
             prompt = pattern.sub(lambda _match, _token=token: _token, prompt)
             encoded = json.dumps(value, ensure_ascii=True)[1:-1]
@@ -325,8 +325,7 @@ class ProtectedProvider:
             literal = re.compile(
                 r"(?<![A-Za-z0-9])(?:"
                 + "|".join(
-                    re.escape(spelling)
-                    for spelling in sorted(spellings, key=len, reverse=True)
+                    re.escape(spelling) for spelling in sorted(spellings, key=len, reverse=True)
                 )
                 + r")(?![A-Za-z0-9])"
             )
@@ -334,9 +333,7 @@ class ProtectedProvider:
             declared_spellings.update(spellings)
         prompt = self._vault.protect_text(prompt)
         if any(spelling in prompt for spelling in declared_spellings):
-            raise ValueError(
-                "A declared identifier value cannot be protected safely."
-            )
+            raise ValueError("A declared identifier value cannot be protected safely.")
         if self._vault.token_count:
             prompt = prompt + PROTECTED_TOKEN_NOTICE
         result = self._provider.generate_structured(
@@ -349,9 +346,9 @@ class ProtectedProvider:
 
 
 __all__ = [
-    "IdentifierVault",
     "PROTECTED_TOKEN_NOTICE",
-    "ProtectedProvider",
     "QUOTED_TOKEN_RE",
     "TOKEN_RE",
+    "IdentifierVault",
+    "ProtectedProvider",
 ]

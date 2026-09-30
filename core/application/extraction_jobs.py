@@ -396,6 +396,7 @@ class ExtractionJobService:
 
     def link_corpus_collection(self, job_uuid: str, *, collection: str, case_id: str) -> None:
         from core.application.evaluation_collection_review import load_case
+
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("Evaluation corpus job was not found.")
@@ -412,12 +413,14 @@ class ExtractionJobService:
     @staticmethod
     def _saved_corpus_draft(job: Job, prediction: dict) -> dict:
         from core.application.evaluation_collection_review import load_case
+
         corpus = (job.request_json or {}).get("corpus") or {}
         if corpus.get("collection") and corpus.get("case_id"):
             case = load_case(corpus["collection"], corpus["case_id"])
             draft = case["draft"]
-            if (draft.get("origin") == "human_review"
-                    and draft.get("source_job_uuid") == str(job.job_uuid)):
+            if draft.get("origin") == "human_review" and draft.get("source_job_uuid") == str(
+                job.job_uuid
+            ):
                 return copy.deepcopy(draft["payload"])
         return copy.deepcopy(prediction)
 
@@ -534,8 +537,10 @@ class ExtractionJobService:
         if corpus.get("collection") and corpus.get("case_id"):
             # Registered originals outlive the job artifact's retention period.
             has_source_document = True
-            document_href = (f"/admin/evaluation-corpus/collections/{corpus['collection']}/"
-                             f"{corpus['case_id']}/document/original")
+            document_href = (
+                f"/admin/evaluation-corpus/collections/{corpus['collection']}/"
+                f"{corpus['case_id']}/document/original"
+            )
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
         extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
@@ -645,15 +650,23 @@ class ExtractionJobService:
         if collection_overrides is not None and collection_overrides.has_errors:
             raise ApplicationValidationError("Correct the collection editor errors before saving.")
         intake = intake_from_corpus_metadata(
-            corpus, source_filename=str(request.get("display_filename") or "document.pdf"),
+            corpus,
+            source_filename=str(request.get("display_filename") or "document.pdf"),
         )
         if linked:
             from core.application.evaluation_collection_review import save_extraction_review
+
             destination = save_extraction_review(
-                corpus["collection"], corpus["case_id"], expected_version=collection_version,
-                job_uuid=job_uuid, document_sha256=request["document_sha256"], intake=intake,
-                extracted=sanitize_extraction_payload(extracted), expected=sanitize_extraction_payload(edited),
-                approve=approve_reference, replace_reviewed=replace,
+                corpus["collection"],
+                corpus["case_id"],
+                expected_version=collection_version,
+                job_uuid=job_uuid,
+                document_sha256=request["document_sha256"],
+                intake=intake,
+                extracted=sanitize_extraction_payload(extracted),
+                expected=sanitize_extraction_payload(edited),
+                approve=approve_reference,
+                replace_reviewed=replace,
                 reviewer=str(self.actor.user_id) if self.actor else "system",
             )
             summary["corpus_draft_saved"] = True

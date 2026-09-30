@@ -16,7 +16,6 @@ from modules.extraction.identifier_detection import (
 )
 from modules.extraction.identifier_ocr import OcrJob, ocr_available, ocr_rows
 
-
 PHONE = "(212)555-0148"
 POLICY = "CA 1234567-01"
 
@@ -135,7 +134,9 @@ def test_ocr_coverage_words_and_compact_policy_dates_are_not_identifiers():
     assert detect_identifiers([TextRow(0, text, row.boxes, source="ocr")]) == []
     dob = "DOB MAR142021"
     row = _row(dob)
-    assert [(d.kind, d.value) for d in detect_identifiers([TextRow(0, dob, row.boxes, source="ocr")])] == [("DOB", "MAR142021")]
+    assert [
+        (d.kind, d.value) for d in detect_identifiers([TextRow(0, dob, row.boxes, source="ocr")])
+    ] == [("DOB", "MAR142021")]
 
 
 def test_ocr_money_glued_to_coverage_words_remains_available():
@@ -357,9 +358,7 @@ def test_partly_off_page_image_is_flattened_and_recognized_per_rendered_pixels(
     doc = pymupdf.open()
     for x0 in (-40.0, 552.0):
         page = doc.new_page()
-        page.insert_text(
-            (50, 60), "Ordinary readable policy declaration coverage content."
-        )
+        page.insert_text((50, 60), "Ordinary readable policy declaration coverage content.")
         page.insert_image(pymupdf.Rect(x0, 120, x0 + 100, 260), stream=image)
     infos = [doc[index].get_image_info(hashes=True)[0] for index in (0, 1)]
     assert infos[0]["digest"] == infos[1]["digest"]
@@ -370,9 +369,7 @@ def test_partly_off_page_image_is_flattened_and_recognized_per_rendered_pixels(
     seen = []
 
     def spy(jobs):
-        seen.append(
-            [hashlib.sha256(np.ascontiguousarray(job.image)).digest() for job in jobs]
-        )
+        seen.append([hashlib.sha256(np.ascontiguousarray(job.image)).digest() for job in jobs])
         text = f"SSN {value}"
         return [
             [
@@ -430,9 +427,7 @@ def test_rendered_clip_pixels_defeat_digest_reuse_when_overlay_differs(monkeypat
     doc = pymupdf.open()
     for overlay in overlays:
         page = doc.new_page()
-        page.insert_text(
-            (50, 60), "Ordinary readable policy declaration coverage content."
-        )
+        page.insert_text((50, 60), "Ordinary readable policy declaration coverage content.")
         page.insert_image(pymupdf.Rect(50, 200, 150, 340), stream=image)
         page.insert_text((52, 240), overlay, fontsize=8)
     infos = [doc[index].get_image_info(hashes=True)[0] for index in (0, 1)]
@@ -444,9 +439,7 @@ def test_rendered_clip_pixels_defeat_digest_reuse_when_overlay_differs(monkeypat
     seen = []
 
     def spy(jobs):
-        seen.append(
-            [hashlib.sha256(np.ascontiguousarray(job.image)).digest() for job in jobs]
-        )
+        seen.append([hashlib.sha256(np.ascontiguousarray(job.image)).digest() for job in jobs])
         return [[] for _ in jobs]
 
     monkeypatch.setattr(ip, "ocr_available", lambda: True)
@@ -463,9 +456,7 @@ def test_rendered_clip_pixels_defeat_digest_reuse_when_overlay_differs(monkeypat
         for index, overlay in enumerate(overlays):
             text = protected[index].get_text()
             assert overlay not in text
-            assert (
-                "Ordinary readable policy declaration coverage content." in text
-            )
+            assert "Ordinary readable policy declaration coverage content." in text
 
 
 @pytest.mark.skipif(not ocr_available(), reason="rapidocr_onnxruntime not installed")
@@ -479,12 +470,8 @@ def test_rotated_reused_image_is_recognized_and_redacted_at_each_transform():
     doc = pymupdf.open()
     for rotation in (0, 180):
         page = doc.new_page()
-        page.insert_text(
-            (50, 60), "Ordinary readable policy declaration coverage content."
-        )
-        page.insert_image(
-            pymupdf.Rect(50, 100, 350, 400), stream=image, rotate=rotation
-        )
+        page.insert_text((50, 60), "Ordinary readable policy declaration coverage content.")
+        page.insert_image(pymupdf.Rect(50, 100, 350, 400), stream=image, rotate=rotation)
     infos0 = doc[0].get_image_info(hashes=True)[0]
     infos1 = doc[1].get_image_info(hashes=True)[0]
     assert infos0["digest"] == infos1["digest"]
@@ -500,10 +487,7 @@ def test_rotated_reused_image_is_recognized_and_redacted_at_each_transform():
             page = protected[index]
             visible = " ".join(r.text for r in ocr_rows(page, page.rect, index))
             assert value not in visible
-            assert (
-                "Ordinary readable policy declaration coverage content."
-                in page.get_text()
-            )
+            assert "Ordinary readable policy declaration coverage content." in page.get_text()
         original = pymupdf.open(stream=source, filetype="pdf")
         before = _pixmap_array(original[1])
         after = _pixmap_array(protected[1])
@@ -517,13 +501,25 @@ def test_vector_identifier_paths_are_removed_not_just_covered(monkeypatch):
     from modules.extraction.identifier_ocr import OcrJob
 
     segments = {
-        "0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg",
-        "5": "acdfg", "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg",
+        "0": "abcdef",
+        "1": "bc",
+        "2": "abdeg",
+        "3": "abcdg",
+        "4": "bcfg",
+        "5": "acdfg",
+        "6": "acdefg",
+        "7": "abc",
+        "8": "abcdefg",
+        "9": "abcdfg",
         "-": "g",
     }
     coords = {
-        "a": (1, 0, 8, 2), "b": (7, 1, 9, 9), "c": (7, 9, 9, 17),
-        "d": (1, 16, 8, 18), "e": (0, 9, 2, 17), "f": (0, 1, 2, 9),
+        "a": (1, 0, 8, 2),
+        "b": (7, 1, 9, 9),
+        "c": (7, 9, 9, 17),
+        "d": (1, 16, 8, 18),
+        "e": (0, 9, 2, 17),
+        "f": (0, 1, 2, 9),
         "g": (1, 8, 8, 10),
     }
     value = "123-45-6789"
@@ -534,17 +530,13 @@ def test_vector_identifier_paths_are_removed_not_just_covered(monkeypatch):
         for segment in segments[char]:
             x0, y0, x1, y1 = coords[segment]
             page.draw_rect(
-                pymupdf.Rect(
-                    50 + i * 10 + x0, 100 + y0, 50 + i * 10 + x1, 100 + y1
-                ),
+                pymupdf.Rect(50 + i * 10 + x0, 100 + y0, 50 + i * 10 + x1, 100 + y1),
                 color=None,
                 fill=(0, 0, 0),
                 overlay=True,
             )
     original_black = [
-        tuple(d["rect"])
-        for d in page.get_cdrawings()
-        if d.get("fill") == (0.0, 0.0, 0.0)
+        tuple(d["rect"]) for d in page.get_cdrawings() if d.get("fill") == (0.0, 0.0, 0.0)
     ]
     source = doc.tobytes()
     doc.close()
@@ -553,22 +545,15 @@ def test_vector_identifier_paths_are_removed_not_just_covered(monkeypatch):
     monkeypatch.setattr(
         ip,
         "render_region",
-        lambda p, c, i: OcrJob(
-            np.zeros((10, 10, 3), dtype=np.uint8), pymupdf.Rect(c), i
-        ),
+        lambda p, c, i: OcrJob(np.zeros((10, 10, 3), dtype=np.uint8), pymupdf.Rect(c), i),
     )
     ocr_row = TextRow(
         0,
         value,
-        tuple(
-            (50 + i * 10, 100, 50 + (i + 1) * 10, 118)
-            for i in range(len(value))
-        ),
+        tuple((50 + i * 10, 100, 50 + (i + 1) * 10, 118) for i in range(len(value))),
         source="ocr",
     )
-    monkeypatch.setattr(
-        ip, "recognize_many", lambda jobs: [[ocr_row] for _ in jobs]
-    )
+    monkeypatch.setattr(ip, "recognize_many", lambda jobs: [[ocr_row] for _ in jobs])
     monkeypatch.setattr(
         "modules.extraction.identifier_redaction.recognize_many",
         lambda jobs: [[] for _ in jobs],
@@ -576,9 +561,10 @@ def test_vector_identifier_paths_are_removed_not_just_covered(monkeypatch):
     result = ip.protect_document(source, scanned=ip.SCANNED_OCR)
     assert result.status == ip.STATUS_PROTECTED
     assert result.vault.restore_text("SSN-01H") == value
-    with pymupdf.open(stream=source, filetype="pdf") as original, pymupdf.open(
-        stream=result.protected_bytes, filetype="pdf"
-    ) as protected:
+    with (
+        pymupdf.open(stream=source, filetype="pdf") as original,
+        pymupdf.open(stream=result.protected_bytes, filetype="pdf") as protected,
+    ):
         remaining = [
             tuple(d["rect"])
             for d in protected[0].get_cdrawings()
@@ -600,12 +586,8 @@ def test_native_email_is_authoritative_for_overlapping_ocr_on_glyph_vector_page(
     other = "contact@elsewhere.test"
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_text(
-        (50, 60), "Ordinary readable policy declaration coverage content."
-    )
-    page.insert_text(
-        (50, 80), f"Contact {email} for claims handling and service details."
-    )
+    page.insert_text((50, 60), "Ordinary readable policy declaration coverage content.")
+    page.insert_text((50, 80), f"Contact {email} for claims handling and service details.")
     for i in range(45):
         x = 50 + (i % 15) * 12
         y = 110 + (i // 15) * 22
@@ -617,9 +599,7 @@ def test_native_email_is_authoritative_for_overlapping_ocr_on_glyph_vector_page(
         )
     email_rect = page.search_for(email)[0]
     original_glyphs = [
-        tuple(d["rect"])
-        for d in page.get_cdrawings()
-        if d.get("fill") == (0.0, 0.0, 0.0)
+        tuple(d["rect"]) for d in page.get_cdrawings() if d.get("fill") == (0.0, 0.0, 0.0)
     ]
     source = doc.tobytes()
     doc.close()
@@ -648,9 +628,7 @@ def test_native_email_is_authoritative_for_overlapping_ocr_on_glyph_vector_page(
     monkeypatch.setattr(
         ip,
         "render_region",
-        lambda p, c, i: OcrJob(
-            np.zeros((10, 10, 3), dtype=np.uint8), pymupdf.Rect(c), i
-        ),
+        lambda p, c, i: OcrJob(np.zeros((10, 10, 3), dtype=np.uint8), pymupdf.Rect(c), i),
     )
     monkeypatch.setattr(ip, "recognize_many", lambda jobs: [rows for _ in jobs])
     monkeypatch.setattr(
@@ -666,9 +644,10 @@ def test_native_email_is_authoritative_for_overlapping_ocr_on_glyph_vector_page(
     assert result.vault._source_by_token[token] == "native"
     other_token = result.vault.lookup_token(other, KIND_EMAIL)
     assert other_token is not None and other_token != token
-    with pymupdf.open(stream=source, filetype="pdf") as original, pymupdf.open(
-        stream=result.protected_bytes, filetype="pdf"
-    ) as protected:
+    with (
+        pymupdf.open(stream=source, filetype="pdf") as original,
+        pymupdf.open(stream=result.protected_bytes, filetype="pdf") as protected,
+    ):
         page = protected[0]
         text = page.get_text()
         assert email not in text and "agent@wrong.test" not in text
@@ -676,16 +655,12 @@ def test_native_email_is_authoritative_for_overlapping_ocr_on_glyph_vector_page(
         found = page.search_for(token)
         assert len(found) == 1 and found[0].intersects(email_rect)
         remaining = [
-            tuple(d["rect"])
-            for d in page.get_cdrawings()
-            if d.get("fill") == (0.0, 0.0, 0.0)
+            tuple(d["rect"]) for d in page.get_cdrawings() if d.get("fill") == (0.0, 0.0, 0.0)
         ]
         assert sum(r in remaining for r in original_glyphs) == 0
         before = _pixmap_array(original[0])
         after = _pixmap_array(page)
-        assert not np.array_equal(
-            _crop(before, email_rect), _crop(after, email_rect)
-        )
+        assert not np.array_equal(_crop(before, email_rect), _crop(after, email_rect))
 
 
 def test_xref_numeric_arrays_do_not_resemble_identifiers():
@@ -759,7 +734,10 @@ def test_vector_art_does_not_discard_readable_native_identifiers():
 
 def test_truncated_ocr_email_does_not_overlay_a_second_restoration_value():
     from modules.extraction.identifier_redaction import (
-        _PagePlan, _redact_page, reconcile_ocr_detections, native_rows,
+        _PagePlan,
+        _redact_page,
+        native_rows,
+        reconcile_ocr_detections,
     )
 
     email = "synthetic.agent@mail.example.test"
@@ -769,11 +747,20 @@ def test_truncated_ocr_email_does_not_overlay_a_second_restoration_value():
         native = native_rows(page, 0)[0]
         optical = TextRow(0, email[:-5], native.boxes[:-5], source="ocr")
         # A different record with the same prefix must remain separate.
-        other = TextRow(0, email[:-5], tuple((b[0], b[1] + 40, b[2], b[3] + 40) for b in optical.boxes), source="ocr")
+        other = TextRow(
+            0,
+            email[:-5],
+            tuple((b[0], b[1] + 40, b[2], b[3] + 40) for b in optical.boxes),
+            source="ocr",
+        )
         plan = _PagePlan(rows=[native, optical, other])
         plan.detections = detect_identifiers(plan.rows)
         reconcile_ocr_detections(plan)
-        assert [(d.value, d.row_index) for d in plan.detections] == [(email, 0), (email, 1), (email[:-5], 2)]
+        assert [(d.value, d.row_index) for d in plan.detections] == [
+            (email, 0),
+            (email, 1),
+            (email[:-5], 2),
+        ]
         vault = ip.IdentifierVault()
         _redact_page(page, plan, vault)
         words = page.get_text("words")

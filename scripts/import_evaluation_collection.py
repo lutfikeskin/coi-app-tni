@@ -1,4 +1,5 @@
 """Register originals privately without provider calls or golden creation."""
+
 from __future__ import annotations
 
 import argparse
@@ -22,14 +23,21 @@ def main():
     args = parser.parse_args()
     if args.env_file:
         from dotenv import dotenv_values
+
         configured = dotenv_values(args.env_file).get("EXTRACTION_PRIVATE_ACCURACY_ROOT")
         if configured:
             os.environ.setdefault("EXTRACTION_PRIVATE_ACCURACY_ROOT", configured)
     os.umask(0o077)
     root = private_corpus_root().resolve()
-    if any(root.is_relative_to(path.resolve()) for path in (Path(tempfile.gettempdir()), Path("/tmp"), Path("/var/tmp"))):
-        parser.error("A persistent private corpus root is required; temporary storage is not allowed")
+    if any(
+        root.is_relative_to(path.resolve())
+        for path in (Path(tempfile.gettempdir()), Path("/tmp"), Path("/var/tmp"))
+    ):
+        parser.error(
+            "A persistent private corpus root is required; temporary storage is not allowed"
+        )
     import pymupdf
+
     pymupdf.TOOLS.mupdf_display_errors(False)
     pymupdf.TOOLS.mupdf_display_warnings(False)
     print(json.dumps(import_collection(args.source, args.collection), sort_keys=True))

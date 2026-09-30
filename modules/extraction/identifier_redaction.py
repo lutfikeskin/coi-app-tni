@@ -16,6 +16,8 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import pymupdf
 
+from core.logger import logger
+
 from .identifier_detection import (
     CONFIDENCE_HIGH,
     EIN_FORMATTED_RE,
@@ -34,7 +36,7 @@ from .identifier_detection import (
     sweep_values,
     vin_check_digit_valid,
 )
-from .identifier_ocr import OCR_DPI, OcrJob, recognize_many, render_region
+from .identifier_ocr import OCR_DPI, OcrJob, recognize_many
 from .identifier_vault import IdentifierVault
 
 MIN_PAGE_TEXT_CHARS = 25
@@ -57,9 +59,7 @@ OCR_CLIP_PAD_Y = 4.0
 # are verified through their redaction clips instead.
 UNTRUSTED_TEXT_REASONS = frozenset({"unmapped_glyphs", "type3_font", "glyph_vectors"})
 WITHHELD_PAGE_NOTICE = "Page withheld before AI processing: no machine-readable text layer."
-UNTRUSTED_TEXT_PAGE_NOTICE = (
-    "Page withheld before AI processing: its text layer could not be trusted and OCR is unavailable."
-)
+UNTRUSTED_TEXT_PAGE_NOTICE = "Page withheld before AI processing: its text layer could not be trusted and OCR is unavailable."
 UNVERIFIED_PAGE_NOTICE = (
     "Page withheld before AI processing: identifier protection could not be verified on this page."
 )
@@ -210,10 +210,17 @@ def _text_capable_images(infos: list[dict], page) -> list[tuple[pymupdf.Rect, di
     images = []
     for info in infos:
         rect = pymupdf.Rect(info["bbox"]) & page.rect
-        if rect.is_empty or rect.height < TEXT_IMAGE_MIN_HEIGHT or rect.width < TEXT_IMAGE_MIN_WIDTH:
+        if (
+            rect.is_empty
+            or rect.height < TEXT_IMAGE_MIN_HEIGHT
+            or rect.width < TEXT_IMAGE_MIN_WIDTH
+        ):
             continue
         # Images below the pixel floor cannot hold glyphs the OCR engine reads.
-        if info.get("height", 0) < TEXT_IMAGE_MIN_PIXEL_HEIGHT or info.get("width", 0) < TEXT_IMAGE_MIN_PIXEL_WIDTH:
+        if (
+            info.get("height", 0) < TEXT_IMAGE_MIN_PIXEL_HEIGHT
+            or info.get("width", 0) < TEXT_IMAGE_MIN_PIXEL_WIDTH
+        ):
             continue
         images.append((rect, info))
     return images
@@ -287,7 +294,11 @@ def _plan_page(page, page_index: int, *, use_ocr: bool) -> _PagePlan:
     images = _text_capable_images(infos, page)
     clusters = _cluster_rects([rect for rect, _info in images])
     page_area = abs(page.rect)
-    if clusters and page_area > 0 and sum(abs(rect) for rect, _members in clusters) > IMAGE_CLUSTER_PAGE_FRACTION * page_area:
+    if (
+        clusters
+        and page_area > 0
+        and sum(abs(rect) for rect, _members in clusters) > IMAGE_CLUSTER_PAGE_FRACTION * page_area
+    ):
         # One full-page region; it is never a single-image placement.
         clusters = [(pymupdf.Rect(page.rect), tuple(range(len(images))))]
 
@@ -394,9 +405,14 @@ def reconcile_ocr_detections(plan: _PagePlan) -> None:
                     and candidate.confidence == CONFIDENCE_HIGH
                     and detection.kind in (candidate.kind, KIND_ID)
                 )
-                same_value = authoritative or value == known or (
-                    detection.kind == "EMAIL" and known.startswith(value)
-                    and len(value) >= 0.75 * len(known)
+                same_value = (
+                    authoritative
+                    or value == known
+                    or (
+                        detection.kind == "EMAIL"
+                        and known.startswith(value)
+                        and len(value) >= 0.75 * len(known)
+                    )
                 )
                 if not (candidate.kind == detection.kind or authoritative):
                     continue
@@ -408,9 +424,7 @@ def reconcile_ocr_detections(plan: _PagePlan) -> None:
                 a, b = pymupdf.Rect(box), pymupdf.Rect(native_box)
                 area = min(abs(a), abs(b))
                 if area and abs(a & b) >= 0.6 * area:
-                    detection = replace(
-                        detection, kind=candidate.kind, value=candidate.value
-                    )
+                    detection = replace(detection, kind=candidate.kind, value=candidate.value)
                     break
         kept.append(detection)
     plan.detections = kept
@@ -494,9 +508,7 @@ def _redact_page(page, plan: _PagePlan, vault: IdentifierVault) -> None:
     vertical_tokens = []
     placements = []
     for detection in plan.detections:
-        rect = _redaction_rect(
-            plan.rows[detection.row_index], detection, plan.native_on_raster
-        )
+        rect = _redaction_rect(plan.rows[detection.row_index], detection, plan.native_on_raster)
         if rect is None or rect.is_empty:
             continue
         token = vault.token_for(detection.kind, detection.value, detection.source)
@@ -580,7 +592,8 @@ def strip_side_channels(doc, bake_ok: bool) -> None:
         for xref in page.get_contents():
             try:
                 data = doc.xref_stream(xref)
-            except Exception:
+            except Exception as exc:
+                logger.debug(f"unreadable content stream left as is: {type(exc).__name__}")
                 continue
             if data is None:
                 continue
@@ -651,14 +664,13 @@ def text_and_xref_leaks(protected: bytes, pattern: re.Pattern[str] | None):
             if visual_text_leak(page.get_text("text", flags=_PLAIN_TEXT_FLAGS), pattern):
                 leak_pages.add(index)
                 continue
-            if any(
-                visual_text_leak(row.text, pattern) for row in native_rows(page, index)
-            ):
+            if any(visual_text_leak(row.text, pattern) for row in native_rows(page, index)):
                 leak_pages.add(index)
         for xref in range(1, check.xref_length()):
             try:
                 obj = check.xref_object(xref, compressed=True)
-            except Exception:
+            except Exception as exc:
+                logger.debug(f"unreadable PDF object skipped in leak check: {type(exc).__name__}")
                 continue
             if not obj:
                 continue
@@ -682,7 +694,9 @@ def text_and_xref_leaks(protected: bytes, pattern: re.Pattern[str] | None):
     return leak_pages, document_leak
 
 
-def verify_document(protected: bytes, plans: list[_PagePlan], vault: IdentifierVault) -> VerificationReport:
+def verify_document(
+    protected: bytes, plans: list[_PagePlan], vault: IdentifierVault
+) -> VerificationReport:
     """Re-check the protected document for residual identifier values.
 
     Checks: the protected text layer per page plus a document-level xref
@@ -712,18 +726,21 @@ def verify_document(protected: bytes, plans: list[_PagePlan], vault: IdentifierV
                     pixmap.height, pixmap.width, pixmap.n
                 )
                 for rect in plan.ocr_redactions:
-                    clip = pymupdf.Rect(
-                        rect.x0 - OCR_CLIP_PAD_X,
-                        rect.y0 - OCR_CLIP_PAD_Y,
-                        rect.x1 + OCR_CLIP_PAD_X,
-                        rect.y1 + OCR_CLIP_PAD_Y,
-                    ) & page.rect
+                    clip = (
+                        pymupdf.Rect(
+                            rect.x0 - OCR_CLIP_PAD_X,
+                            rect.y0 - OCR_CLIP_PAD_Y,
+                            rect.x1 + OCR_CLIP_PAD_X,
+                            rect.y1 + OCR_CLIP_PAD_Y,
+                        )
+                        & page.rect
+                    )
                     if clip.is_empty:
                         continue
                     px0 = max(0, int((clip.x0 - page.rect.x0) * scale))
                     py0 = max(0, int((clip.y0 - page.rect.y0) * scale))
-                    px1 = min(pixmap.width, int(round((clip.x1 - page.rect.x0) * scale)))
-                    py1 = min(pixmap.height, int(round((clip.y1 - page.rect.y0) * scale)))
+                    px1 = min(pixmap.width, round((clip.x1 - page.rect.x0) * scale))
+                    py1 = min(pixmap.height, round((clip.y1 - page.rect.y0) * scale))
                     if px1 <= px0 or py1 <= py0:
                         continue
                     crop = np.ascontiguousarray(image[py0:py1, px0:px1])
@@ -742,12 +759,12 @@ __all__ = [
     "MIN_PAGE_TEXT_CHARS",
     "UNTRUSTED_TEXT_PAGE_NOTICE",
     "UNVERIFIED_PAGE_NOTICE",
-    "VerificationReport",
     "WITHHELD_PAGE_NOTICE",
+    "VerificationReport",
     "native_line_rows",
     "native_rows",
-    "sweep_native_line_rows",
     "strip_side_channels",
+    "sweep_native_line_rows",
     "text_and_xref_leaks",
     "verify_document",
     "visual_text_leak",

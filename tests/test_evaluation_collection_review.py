@@ -4,8 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-import pytest
 import pymupdf
+import pytest
 
 from core.application.errors import ApplicationValidationError, StaleVersionError
 from core.application.evaluation_collection import import_collection, write_private_json
@@ -59,9 +59,7 @@ def _import_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, page_count:
     )
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(root))
     manifest = json.loads(
-        (root / "_collections" / "review_batch" / "manifest.json").read_text(
-            encoding="utf-8"
-        )
+        (root / "_collections" / "review_batch" / "manifest.json").read_text(encoding="utf-8")
     )
     case_id = manifest["cases"][0]["case_id"]
     return root, load_case("review_batch", case_id)
@@ -117,9 +115,7 @@ def test_partial_pii_page_review_stays_in_progress_and_stale_version_is_rejected
         )
 
 
-def test_complete_pii_reviews_and_rejected_labels_become_human_verified(
-    tmp_path, monkeypatch
-):
+def test_complete_pii_reviews_and_rejected_labels_become_human_verified(tmp_path, monkeypatch):
     _root, case = _import_case(tmp_path, monkeypatch, page_count=2)
     occurrences = [
         {
@@ -178,7 +174,9 @@ def test_extraction_draft_preserves_existing_golden_and_new_draft_is_not_scored(
     legacy_golden = root / "legacy.synthetic.json"
     root.mkdir()
     legacy_pdf.write_bytes(legacy_bytes)
-    legacy_golden_bytes = b'{"_meta":{"extraction_review_status":"human_verified"},"synthetic":true}\n'
+    legacy_golden_bytes = (
+        b'{"_meta":{"extraction_review_status":"human_verified"},"synthetic":true}\n'
+    )
     legacy_golden.write_bytes(legacy_golden_bytes)
     (source / "legacy-copy.pdf").write_bytes(legacy_bytes)
     (source / "new.pdf").write_bytes(new_bytes)
@@ -190,12 +188,13 @@ def test_extraction_draft_preserves_existing_golden_and_new_draft_is_not_scored(
     )
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(root))
     manifest = json.loads(
-        (root / "_collections" / "review_batch" / "manifest.json").read_text(
-            encoding="utf-8"
-        )
+        (root / "_collections" / "review_batch" / "manifest.json").read_text(encoding="utf-8")
     )
     legacy_sha = hashlib.sha256(legacy_bytes).hexdigest()
-    cases = {row["document_sha256"]: load_case("review_batch", row["case_id"]) for row in manifest["cases"]}
+    cases = {
+        row["document_sha256"]: load_case("review_batch", row["case_id"])
+        for row in manifest["cases"]
+    }
     legacy_case = cases[legacy_sha]
     new_case = cases[hashlib.sha256(new_bytes).hexdigest()]
     intake = _intake()
@@ -237,9 +236,7 @@ def test_extraction_draft_preserves_existing_golden_and_new_draft_is_not_scored(
     assert all(pdf != new_after["original"] for pdf, _golden in iter_private_fixtures(root))
 
 
-def test_approval_creates_development_fixture_but_not_heldout_fixture(
-    tmp_path, monkeypatch
-):
+def test_approval_creates_development_fixture_but_not_heldout_fixture(tmp_path, monkeypatch):
     root, case = _import_case(tmp_path, monkeypatch)
     save_extraction_review(
         "review_batch",
@@ -258,9 +255,7 @@ def test_approval_creates_development_fixture_but_not_heldout_fixture(
     approved = load_case("review_batch", case["entry"]["case_id"])
     assert approved["metadata"]["extraction_review_status"] == "human_verified"
     assert approved["golden"]["_meta"]["extraction_review_status"] == "human_verified"
-    assert (approved["original"], approved["golden_path"]) in list(
-        iter_private_fixtures(root)
-    )
+    assert (approved["original"], approved["golden_path"]) in list(iter_private_fixtures(root))
     assert (approved["original"], approved["golden_path"]) not in list(
         iter_private_fixtures(root, heldout_only=True)
     )
@@ -286,9 +281,7 @@ def test_existing_golden_requires_replace_reviewed_and_wrong_job_sha_is_rejected
     )
     monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(root))
     manifest = json.loads(
-        (root / "_collections" / "review_batch" / "manifest.json").read_text(
-            encoding="utf-8"
-        )
+        (root / "_collections" / "review_batch" / "manifest.json").read_text(encoding="utf-8")
     )
     case = load_case("review_batch", manifest["cases"][0]["case_id"])
     golden_before = case["golden_path"].read_bytes()
@@ -337,4 +330,7 @@ def test_existing_golden_requires_replace_reviewed_and_wrong_job_sha_is_rejected
         replace_reviewed=True,
         reviewer="synthetic-reviewer",
     )
-    assert load_case("review_batch", case["entry"]["case_id"])["golden_path"].read_bytes() != golden_before
+    assert (
+        load_case("review_batch", case["entry"]["case_id"])["golden_path"].read_bytes()
+        != golden_before
+    )

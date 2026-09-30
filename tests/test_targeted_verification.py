@@ -281,9 +281,7 @@ def test_builder_skips_null_bool_and_non_scalar_target_values():
     targets = (
         VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", None),
         VerificationTarget("target-1", "INVALID_VIN", "vehicles[1].vin", True),
-        VerificationTarget(
-            "target-2", "INVALID_VIN", "vehicles[2].vin", {"vin": "x"}
-        ),
+        VerificationTarget("target-2", "INVALID_VIN", "vehicles[2].vin", {"vin": "x"}),
     )
     request = build_targeted_verification_request(
         targets, document=OpaqueDocumentReference("opaque-document")
@@ -331,9 +329,10 @@ def test_placeholder_vin_does_not_cancel_the_verification_pass():
     payload = _payload()
     payload["vehicles"][0]["vin"] = "TBD"
     initial = COMMERCIAL_AUTO_PROFILE.validate_result(payload, context, None)
-    assert [(target.code, target.current_value) for target in eligible_verification_targets(
-        payload, initial
-    )] == [("INVALID_VIN", "TBD"), ("INVALID_NAIC", "bad-naic")]
+    assert [
+        (target.code, target.current_value)
+        for target in eligible_verification_targets(payload, initial)
+    ] == [("INVALID_VIN", "TBD"), ("INVALID_NAIC", "bad-naic")]
 
     pipeline._run_targeted_verification(
         payload,
@@ -359,7 +358,11 @@ def test_builder_declares_coverage_vehicle_vins_including_nested_rows():
         {
             "allowed_codes": ["COLL"],
             "rows": [
-                {"coverage_code": "COLL", "vehicle_vin": "1HGCM82633A004352", "limits": {"deductible": 500}},
+                {
+                    "coverage_code": "COLL",
+                    "vehicle_vin": "1HGCM82633A004352",
+                    "limits": {"deductible": 500},
+                },
                 {"coverage_code": "COLL", "vehicle_vin": None, "limits": {"deductible": 1000}},
             ],
             "source_pages": [1],
@@ -568,7 +571,9 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(
     # document_value (a valid VIN) is flagged as an unprotected value.
     assert data["validation"]["summary"]["total_count"] == 1
     assert (
-        data["validation"]["summary"]["reason_code_counts"].get("PROTECTION_UNPROTECTED_VALUE_RETURNED")
+        data["validation"]["summary"]["reason_code_counts"].get(
+            "PROTECTION_UNPROTECTED_VALUE_RETURNED"
+        )
         == 1
     )
     assert data["verification"]["used_in_current_run"] is True
