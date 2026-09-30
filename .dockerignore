@@ -1,6 +1,9 @@
 .git
 .gitignore
 .venv
+.venv-*/
+.ruff_cache/
+work/
 .streamlit/secrets.toml
 __pycache__
 *.pyc
