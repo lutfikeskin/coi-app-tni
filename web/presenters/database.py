@@ -441,8 +441,9 @@ _LEDGER_COLUMNS = (
     ("expires", "Expires", "expiration", "left"),
     ("servicing", "Servicing", "servicing", "left"),
     ("updated", "Updated", "updated", "left"),
-    ("premium", "Premium", None, "right"),
+    ("premium", "Premium", "premium", "right"),
 )
+_COLUMN_HINTS = {"premium": "Policies without a recorded amount are listed last."}
 # The default sort: best match while searching, otherwise most recently updated.
 POLICY_DEFAULT_SORT = "relevance"
 # Columns whose first click sorts newest first.
@@ -501,6 +502,7 @@ class LedgerColumnView:
     sort_href: str | None
     aria_sort: str | None
     arrow: str
+    hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -719,11 +721,14 @@ def present_policy_ledger(
         )
         for key, label in _LEDGER_SEGMENTS
     )
-    columns = ledger_columns(
-        _LEDGER_COLUMNS,
-        _shown_sort(query.sort, query.query),
-        lambda sort: href(sort=sort),
-        recent_first=_RECENT_FIRST,
+    columns = tuple(
+        replace(column, hint=_COLUMN_HINTS.get(column.key, ""))
+        for column in ledger_columns(
+            _LEDGER_COLUMNS,
+            _shown_sort(query.sort, query.query),
+            lambda sort: href(sort=sort),
+            recent_first=_RECENT_FIRST,
+        )
     )
     start_item = (result.page - 1) * result.page_size + 1 if rows else 0
     end_item = start_item + len(rows) - 1 if rows else 0
@@ -800,7 +805,7 @@ def present_policy_preview(
         policy_id=policy.id,
         status_key=policy.status,
         status_label=_status_label(policy.status),
-        term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+        term=f"{_slash_date(policy.effective_date)} – {_slash_date(policy.expiration_date)}",
         carrier=policy.carrier_name or policy.underwriter_name or "Not recorded",
         naic=policy.naic_number or "—",
         premium=policy.premium or "—",
@@ -2038,7 +2043,7 @@ def present_report_builder(
     jobs_enabled: bool,
     idempotency_key: str,
     days: int = 30,
-    window_options: tuple[int, ...] = (30, 60, 90),
+    window_options: tuple[int, ...] = (30, 60, 90, 120),
     interest_name: str = "",
     interest_type: str = "",
     search_term: str = "",

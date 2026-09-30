@@ -245,7 +245,7 @@ def test_expiring_report_request_estimate_and_format_specific_files(mock_db_sess
     workbook = load_workbook(BytesIO(xlsx_file.content), read_only=True)
     assert workbook.sheetnames == ["Expiring Policies"]
 
-    with pytest.raises(ValueError, match="30, 60, or 90"):
+    with pytest.raises(ValueError, match="30, 60, 90, or 120"):
         ExpiringPoliciesReportRequest(days=45)
     with pytest.raises(ValueError, match="csv or xlsx"):
         ExpiringPoliciesReportRequest(report_format="pdf")

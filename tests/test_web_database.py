@@ -154,6 +154,49 @@ def _seed_customer_directory(engine, *, orphan_count: int = 26):
         return int(active.id), tuple(int(customer.id) for customer in orphans)
 
 
+def test_policy_ledger_sorts_by_recorded_premium_with_unrecorded_last(monkeypatch, tmp_path):
+    db_path = tmp_path / "web-premium-sort.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _seed(engine, count=5)
+    amounts = {
+        "TNI-0001": ("$1,000.00", "1000", "USD"),
+        "TNI-0002": ("$250.50", "250.50", None),
+        # Older record: text only, no stored amount.
+        "TNI-0003": ("$99,999.00", None, None),
+        # A stored amount the parser could not read, and another currency.
+        "TNI-0004": ("1.000.00", "1.000.00", "USD"),
+        "TNI-0005": ("€5,000", "5000", "EUR"),
+    }
+    with UnitOfWork(engine) as uow:
+        for policy in uow.session.query(Policy).filter(Policy.policy_number.in_(amounts)):
+            policy.premium, policy.premium_amount, policy.premium_currency = amounts[
+                policy.policy_number
+            ]
+        uow.commit()
+
+    def order(response):
+        text = response.text
+        return [
+            number
+            for _, number in sorted((text.index(f">{number}<"), number) for number in amounts)
+        ]
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        ascending = client.get("/database/policies", params={"sort": "premium_asc", "group": "0"})
+        descending = client.get("/database/policies", params={"sort": "premium_desc", "group": "0"})
+
+    assert ascending.status_code == descending.status_code == 200
+    unrecorded = {"TNI-0003", "TNI-0004", "TNI-0005"}
+    assert order(ascending)[:2] == ["TNI-0002", "TNI-0001"]
+    assert set(order(ascending)[2:]) == unrecorded
+    assert order(descending)[:2] == ["TNI-0001", "TNI-0002"]
+    assert set(order(descending)[2:]) == unrecorded
+    assert 'title="Policies without a recorded amount are listed last."' in ascending.text
+    assert "Sort by Premium, currently ascending" in ascending.text
+
+
 def test_customer_detail_summarizes_portfolio_and_recent_certificates(monkeypatch, tmp_path):
     from core.application.document_issuances import record_certificate_issuance
 
@@ -1130,7 +1173,7 @@ def test_policy_ledger_sort_segments_and_grouping_are_url_backed(monkeypatch, tm
         inactive = client.get("/database/policies?status=inactive")
         expiring = client.get("/database/policies?status=expiring")
         flat = client.get("/database/policies?group=0&sort=carrier_asc&page=2")
-        invalid_sort = client.get("/database/policies?sort=premium_asc")
+        invalid_sort = client.get("/database/policies?sort=customer_email_asc")
 
     assert default.status_code == 200
     assert "data-ledger-toggle" in default.text
@@ -1579,6 +1622,10 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
             "/database/reports?report=expiring&days=60",
             headers={"HX-Request": "true", "HX-Target": "report-results"},
         )
+        window_120 = client.get(
+            "/database/reports?report=expiring&days=120",
+            headers={"HX-Request": "true", "HX-Target": "report-results"},
+        )
         invalid = client.get("/database/reports?days=45")
         invalid_fragment = client.get(
             "/database/reports?days=45",
@@ -1616,10 +1663,14 @@ def test_database_reports_estimate_download_headers_and_audit(monkeypatch, tmp_p
     assert "TNI-0003" not in estimate.text
     assert "<html" not in estimate.text
     assert invalid.status_code == 422
-    assert "30, 60, or 90 days" in invalid.text
+    assert 'value="120"' in page.text
+    # The 120-day window reaches the policy expiring in 120 days.
+    assert window_120.status_code == 200
+    assert "<b>3</b> <span>rows" in window_120.text
+    assert "30, 60, 90, or 120 days" in invalid.text
     assert invalid_fragment.status_code == 422
     assert invalid_fragment.text.lstrip().startswith('<section id="report-results"')
-    assert "30, 60, or 90 days" in invalid_fragment.text
+    assert "30, 60, 90, or 120 days" in invalid_fragment.text
     assert missing_csrf.status_code == 403
     assert "<html" in invalid.text
     assert csv_download.status_code == 200

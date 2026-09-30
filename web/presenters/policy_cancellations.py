@@ -45,6 +45,10 @@ def _date_label(value: date | None) -> str:
     return value.strftime("%b %d, %Y") if value else ""
 
 
+def _slash_date(value: date | None) -> str:
+    return value.strftime("%m/%d/%Y") if value else ""
+
+
 def _datetime_label(value: datetime | None) -> str:
     return business_time.format_datetime(value)
 
@@ -320,8 +324,8 @@ def present_pending_cancellations(
                 status_key=item.status,
                 status_label=item.status.replace("_", " ").title(),
                 term=(
-                    f"{_date_label(item.effective_date) or '—'} – "
-                    f"{_date_label(item.expiration_date) or '—'}"
+                    f"{_slash_date(item.effective_date) or '—'} – "
+                    f"{_slash_date(item.expiration_date) or '—'}"
                 ),
                 expires_label=(
                     item.expiration_date.strftime("%m/%d/%Y") if item.expiration_date else "—"

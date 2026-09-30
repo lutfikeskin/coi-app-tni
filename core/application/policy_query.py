@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import Numeric, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from core import business_time
@@ -740,7 +740,32 @@ class PolicyQueryService:
             return q.outerjoin(Policy.customer).order_by(
                 Customer.full_name.is_(None), ordered(Customer.full_name), tie_break
             )
+        if sort_field == "premium":
+            amount = self._sortable_premium_amount()
+            return q.order_by(amount.is_(None), ordered(amount), tie_break)
         return q.order_by(Policy.updated_at.desc(), Policy.id.desc())
+
+    def _sortable_premium_amount(self):
+        """The stored USD premium amount as a number, or NULL.
+
+        Older policies have premium text but no stored amount, and a stored
+        amount the parser could not read may not be numeric. PostgreSQL rejects
+        casting such text, so only numeric-looking values are cast there;
+        SQLite's cast never fails. Other currencies are left out.
+        """
+        amount = Policy.premium_amount
+        if self.session.get_bind().dialect.name == "postgresql":
+            numeric = amount.op("~")(r"^[0-9]+(\.[0-9]+)?$")
+        else:
+            # The same shape without regex: digits with at most one inner dot.
+            numeric = and_(
+                amount.op("GLOB")("[0-9]*"),
+                ~amount.op("GLOB")("*[^0-9.]*"),
+                ~amount.op("GLOB")("*."),
+                func.length(amount) - func.length(func.replace(amount, ".", "")) <= 1,
+            )
+        usable = and_(func.coalesce(Policy.premium_currency, "USD") == "USD", numeric)
+        return case((usable, cast(amount, Numeric(14, 2))), else_=None)
 
     def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
         search_term = str(query.query or "").strip()
