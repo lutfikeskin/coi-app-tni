@@ -367,6 +367,8 @@ def test_fetch_preview_shows_results_without_webhook_secret(monkeypatch, tmp_pat
     assert '<span class="status-badge status-review">Review</span>' in response.text
     assert '<span class="status-badge ">No match</span>' in response.text
     assert '<a class="bitrix-link" href="/database/policies/1">POL-1</a>' in response.text
+    # The CSV is a file download, not a boosted navigation.
+    assert 'class="admin-text-link" hx-boost="false" download>Download CSV</a>' in response.text
     # The tiles filter by match status; the current one is marked.
     assert 'href="/admin/bitrix-premiums?status=needs_review&amp;changed_only=0"' in response.text
     assert (

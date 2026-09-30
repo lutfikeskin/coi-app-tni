@@ -19,7 +19,7 @@
       <noscript><button type="submit" class="admin-button">Filter</button></noscript>
     </form>
     <span class="admin-count">{{ results.visible_count }} shown</span>
-    <a href="{{ results.export_href }}" class="admin-text-link">Download CSV</a>
+    <a href="{{ results.export_href }}" class="admin-text-link" hx-boost="false" download>Download CSV</a>
   </div>
 
   <div class="admin-card">

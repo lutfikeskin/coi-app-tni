@@ -93,6 +93,10 @@ def test_audit_log_renders_filters_sanitized_rows_and_htmx_fragment(monkeypatch,
     assert "Action: policy.saved · Outcome: success" in full.text
     assert '<section id="audit-results"' in fragment.text
     assert "<html" not in fragment.text
+    # The export is a file download: boosted navigation would fetch it with
+    # HTMX and reject the CSV body, so the link opts out.
+    export_link = full.text.split('id="audit-export"')[1].split(">")[0]
+    assert 'hx-boost="false"' in export_link and " download" in export_link
     # The export link follows the filters, so the fragment refreshes it.
     assert 'id="audit-export"' in fragment.text
     assert 'hx-swap-oob="outerHTML"' in fragment.text

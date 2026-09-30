@@ -1,3 +1,4 @@
 {# The export follows the current filters, so a filtered results swap
-   refreshes it out of band. #}
-<a id="audit-export" class="admin-button" href="{{ results.export_href }}"{% if export_oob %} hx-swap-oob="outerHTML"{% endif %}>Export sanitized CSV</a>
+   refreshes it out of band. A file download, so the browser fetches it rather
+   than the boosted navigation, which would reject a CSV body. #}
+<a id="audit-export" class="admin-button" href="{{ results.export_href }}" hx-boost="false" download{% if export_oob %} hx-swap-oob="outerHTML"{% endif %}>Export sanitized CSV</a>
