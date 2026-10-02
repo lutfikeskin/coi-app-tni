@@ -1,0 +1,21 @@
+{% import "macros/ui.html" as ui %}
+<aside id="verify-preview" class="verify-preview" aria-labelledby="verify-preview-heading"{% if preview_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <div class="verify-preview-head">
+    <div>
+      <p class="page-kicker">Preview</p>
+      <h2 id="verify-preview-heading">Checked file</h2>
+    </div>
+    {% if preview_href and filename %}<span class="verify-preview-meta">{{ filename }}</span>{% endif %}
+  </div>
+  {% if preview_href %}
+  <div class="pdf-preview-frame verify-pdf-frame">
+    <iframe src="{{ preview_href }}#navpanes=0" title="Checked PDF{% if filename %}: {{ filename }}{% endif %}" width="100%" height="780"></iframe>
+  </div>
+  <p class="verify-preview-note">Use the viewer controls to zoom, download or print. This copy is deleted after 10 minutes.</p>
+  {% else %}
+  <div class="verify-preview-empty">
+    {{ ui.icon("document") }}
+    <p><strong>No file checked yet</strong><span>The PDF opens here after you check it.</span></p>
+  </div>
+  {% endif %}
+</aside>

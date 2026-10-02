@@ -1404,6 +1404,7 @@ class DocumentIssuance(Base):
         Index("ix_document_issuances_holder_key", "tenant_id", "holder_name_key"),
         Index("ix_document_issuances_batch_uuid", "batch_uuid"),
         Index("ix_document_issuances_correlation_id", "correlation_id"),
+        Index("ix_document_issuances_content_sha256", "tenant_id", "content_sha256"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1425,10 +1426,51 @@ class DocumentIssuance(Base):
     actor_email = Column(String, nullable=True)
     correlation_id = Column(String, nullable=True)
     source_table = Column(String, nullable=True)
+    # SHA-256 of the exact PDF delivered; links the delivery to its DocumentFingerprintRecord.
+    content_sha256 = Column(String(64), nullable=True)
 
     policy = relationship("Policy", back_populates="document_issuances")
     customer = relationship("Customer")
     additional_interest = relationship("AdditionalInterest")
+
+
+class DocumentFingerprintRecord(Base):
+    """Append-only fingerprint of one final PDF the app produced.
+
+    Written when a certificate or letter is generated, so a copy saved from a
+    preview viewer is as verifiable as one downloaded. Deliveries are the
+    DocumentIssuance rows with the same content_sha256.
+    """
+
+    __tablename__ = "document_fingerprints"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_document_fingerprints_tenant_positive"),
+        CheckConstraint(
+            "length(content_sha256) = 64", name="ck_document_fingerprints_sha256_length"
+        ),
+        Index("ix_document_fingerprints_sha256", "tenant_id", "content_sha256"),
+        Index("ix_document_fingerprints_document_uid", "tenant_id", "document_uid"),
+        Index("ix_document_fingerprints_policy_number_key", "tenant_id", "policy_number_key"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    document_kind = Column(String, nullable=False)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    # Snapshot as written, for display: a deleted policy clears policy_id, not this.
+    policy_number = Column(String, nullable=True)
+    # The same number in matching form (letters and digits only), used to find
+    # a copy that lost its hidden id however the number was spaced or dashed.
+    policy_number_key = Column(String, nullable=True)
+    holder_name = Column(String, nullable=True)
+    content_sha256 = Column(String(64), nullable=False)
+    document_uid = Column(String(64), nullable=True)
+    content_text = Column(Text, nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    actor_email = Column(String, nullable=True)
+
+    policy = relationship("Policy")
 
 
 class PolicyCancellationEvent(Base):
@@ -1787,6 +1829,19 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                     "ADD COLUMN cc_recipients_json JSON NOT NULL DEFAULT '[]'"
                 )
             )
+
+    if "document_issuances" in table_names:
+        issuance_cols = {c["name"] for c in insp.get_columns("document_issuances")}
+        if "content_sha256" not in issuance_cols:
+            connection.execute(
+                text("ALTER TABLE document_issuances ADD COLUMN content_sha256 VARCHAR(64)")
+            )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_document_issuances_content_sha256 "
+                "ON document_issuances (tenant_id, content_sha256)"
+            )
+        )
 
     if "coverages" in table_names:
         coverage_cols = {c["name"] for c in insp.get_columns("coverages")}
