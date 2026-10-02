@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core import business_time
@@ -14,7 +14,11 @@ from core.application.document_verification import (
     VerificationResult,
 )
 from core.application.errors import ApplicationError, PayloadTooLargeError
-from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES, validate_pdf_magic_and_type
+from core.application.pdf_upload import (
+    DEFAULT_MAX_PDF_BYTES,
+    sanitize_pdf_filename,
+    validate_pdf_magic_and_type,
+)
 from web.htmx import HTMX_VARY_HEADERS, wants_fragment_response
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
@@ -33,8 +37,10 @@ def _page(
     result: VerificationResult | None = None,
     filename: str = "",
     error: str = "",
+    preview_id: str | None = None,
     status_code: int = 200,
 ):
+    preview_href = f"{VERIFY_PATH}/preview/{preview_id}" if preview_id else ""
     issued_label = (
         business_time.format_datetime(result.issued.issued_at)
         if result is not None and result.issued is not None
@@ -49,6 +55,8 @@ def _page(
                 "filename": filename,
                 "error": error,
                 "issued_label": issued_label,
+                "preview_href": preview_href,
+                "preview_oob": True,
             },
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
@@ -61,6 +69,7 @@ def _page(
             "filename": filename,
             "error": error,
             "issued_label": issued_label,
+            "preview_href": preview_href,
             "max_mb": VERIFY_MAX_BYTES // (1024 * 1024),
         }
     )
@@ -94,13 +103,46 @@ async def verify_document(
     file: UploadFile = File(...),
     context: RequestContext = Depends(require_http_capability(Capability.DOCUMENT_VERIFY)),
 ):
-    """Check one uploaded PDF. Nothing is stored; the result is shown on the page."""
+    """Check one uploaded PDF and keep it briefly for the browser's PDF viewer."""
     filename = (file.filename or "").replace("\\", "/").split("/")[-1][:180]
     try:
         content = await _read_pdf(file)
     except ApplicationError as exc:
         return _page(request, context, filename=filename, error=str(exc.detail), status_code=422)
     with request.app.state.runtime.unit_of_work() as uow:
-        service = DocumentVerificationService(uow.session, tenant_id=int(context.tenant_id or 1))
+        service = _service(request, context, uow.session)
         result = service.verify(content)
-    return _page(request, context, result=result, filename=filename)
+        preview_id = service.store_preview(content, sanitize_pdf_filename(filename))
+        uow.commit()
+    return _page(request, context, result=result, filename=filename, preview_id=preview_id)
+
+
+@router.get(VERIFY_PATH + "/preview/{preview_id}")
+def verify_document_preview(
+    preview_id: str,
+    request: Request,
+    context: RequestContext = Depends(require_http_capability(Capability.DOCUMENT_VERIFY)),
+):
+    """Serve the checked file inline to the admin who uploaded it, while it lasts."""
+    with request.app.state.runtime.unit_of_work() as uow:
+        content, filename = _service(request, context, uow.session).load_preview(preview_id)
+    safe_name = filename.replace('"', "")
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{safe_name}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Length": str(len(content)),
+        },
+    )
+
+
+def _service(request: Request, context: RequestContext, session) -> DocumentVerificationService:
+    return DocumentVerificationService(
+        session,
+        tenant_id=int(context.tenant_id or 1),
+        artifact_store=request.app.state.runtime.artifact_store(),
+        actor=context.actor,
+    )

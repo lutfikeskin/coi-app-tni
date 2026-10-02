@@ -11,7 +11,7 @@
   "bulk_gmail_draft": "Bulk Gmail draft",
 } %}
 <div id="verify-result" class="verify-result" aria-live="polite"
-  {% if result %}data-verify-status="{{ result.status }}" data-verify-highlights='{{ result.changed_lines | list | tojson }}'{% endif %}>
+  {% if result %}data-verify-status="{{ result.status }}"{% endif %}>
 {% if error %}
   <div class="verify-verdict is-error" role="alert">
     <span class="verify-verdict-icon">{{ ui.icon("circle-x") }}</span>
@@ -26,7 +26,7 @@
   {% elif result.status == "modified" and result.changes %}
   <div class="verify-verdict is-changed" role="status">
     <span class="verify-verdict-icon">{{ ui.icon("alert") }}</span>
-    <div><h2>Changed after we issued it</h2><p>This file was edited after it left us. {{ result.changes | length }} change{{ "" if result.changes | length == 1 else "s" }} found; the edited text is highlighted in the preview.</p></div>
+    <div><h2>Changed after we issued it</h2><p>This file was edited after it left us. {{ result.changes | length }} change{{ "" if result.changes | length == 1 else "s" }} found — each one is listed below.</p></div>
   </div>
   {% elif result.status == "modified" %}
   <div class="verify-verdict is-resaved" role="status">
@@ -112,3 +112,4 @@
   </div>
 {% endif %}
 </div>
+{% if preview_oob %}{% include "fragments/document_verification_preview.html" %}{% endif %}

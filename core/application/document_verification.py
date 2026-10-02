@@ -11,14 +11,20 @@ from __future__ import annotations
 import difflib
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.application.artifact_storage import ArtifactStorageError, ArtifactStore
 from core.application.document_fingerprints import normalized_text, pdf_sha256, read_document_id
-from core.database import DocumentIssuance, Policy
+from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
+from core.application.errors import ResourceNotFoundError
+from core.application.job_operations import JobOperationsService
+from core.audit import AuditActor
+from core.database import Artifact, DocumentIssuance, Job, Policy
 
 VerificationStatus = Literal["genuine", "modified", "not_found", "no_text"]
 MatchedBy = Literal["hash", "document_id", "policy_number", ""]
@@ -26,6 +32,11 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 # A policy-number match must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
 MAX_CANDIDATES = 200
+# The checked file is kept briefly so the browser's own PDF viewer can show it,
+# like the Create COI preview; expired copies are deleted by artifact cleanup.
+PREVIEW_JOB_TYPE = "document.verify_preview"
+PREVIEW_TTL = timedelta(minutes=10)
+_PREVIEW_SLOT = "preview"
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/.]{3,39}")
 
 
@@ -58,16 +69,96 @@ class VerificationResult:
     similarity: float = 0.0
     issued_text: str = ""
 
-    @property
-    def changed_lines(self) -> tuple[str, ...]:
-        """Lines on the checked copy that differ from the issued text."""
-        return tuple(line for change in self.changes for line in change.received)
-
 
 class DocumentVerificationService:
-    def __init__(self, session: Session, *, tenant_id: int):
+    def __init__(
+        self,
+        session: Session,
+        *,
+        tenant_id: int,
+        artifact_store: ArtifactStore | None = None,
+        actor: AuditActor | None = None,
+    ):
         self.session = session
         self.tenant_id = int(tenant_id)
+        self.artifact_store = artifact_store
+        self.actor = actor
+
+    def store_preview(self, pdf: bytes, filename: str) -> str | None:
+        """Keep the checked file for PREVIEW_TTL; return its preview id, or None."""
+        if self.artifact_store is None:
+            return None
+        operations = JobOperationsService(self.session, actor=self.actor)
+        now = datetime.utcnow()
+        job = Job(
+            job_uuid=str(uuid4()),
+            job_type=PREVIEW_JOB_TYPE,
+            status=JobStatus.SUCCEEDED.value,
+            request_json={},
+            request_fingerprint="preview",
+            actor_user_id=self.actor.user_id if self.actor else None,
+            available_at=now,
+            created_at=now,
+            updated_at=now,
+            started_at=now,
+            finished_at=now,
+            result_summary_json={},
+        )
+        self.session.add(job)
+        self.session.flush()
+        storage_key = f"jobs/{job.job_uuid}/preview/{uuid4()}.pdf"
+        try:
+            stored = self.artifact_store.put(storage_key, pdf, content_type="application/pdf")
+        except ArtifactStorageError:
+            return None
+        operations.attach_ready_artifact(
+            job,
+            artifact_uuid=str(uuid4()),
+            storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+            storage_key=storage_key,
+            filename=filename or "document.pdf",
+            content_type="application/pdf",
+            byte_count=stored.size_bytes,
+            sha256=stored.checksum_sha256,
+            expires_at=now + PREVIEW_TTL,
+            kind="verify_preview_pdf",
+            purpose=ArtifactPurpose.PROCESSING,
+            result_slot=_PREVIEW_SLOT,
+        )
+        return str(job.job_uuid)
+
+    def load_preview(self, preview_id: str) -> tuple[bytes, str]:
+        """Return (content, filename) of the current user's unexpired preview."""
+        not_found = ResourceNotFoundError("The preview has expired. Check the file again.")
+        if self.artifact_store is None:
+            raise not_found
+        job = (
+            self.session.query(Job)
+            .filter(
+                Job.job_uuid == str(preview_id),
+                Job.job_type == PREVIEW_JOB_TYPE,
+                Job.actor_user_id == (self.actor.user_id if self.actor else None),
+            )
+            .one_or_none()
+        )
+        artifact = (
+            self.session.query(Artifact)
+            .filter(Artifact.job_id == job.id, Artifact.result_slot == _PREVIEW_SLOT)
+            .one_or_none()
+            if job is not None
+            else None
+        )
+        if (
+            artifact is None
+            or artifact.status != ArtifactStatus.READY.value
+            or (artifact.expires_at is not None and artifact.expires_at <= datetime.utcnow())
+        ):
+            raise not_found
+        try:
+            content = self.artifact_store.get(str(artifact.storage_key))
+        except ArtifactStorageError:
+            raise not_found from None
+        return content, str(artifact.filename)
 
     def verify(self, pdf: bytes) -> VerificationResult:
         exact = self._issuances(DocumentIssuance.content_sha256 == pdf_sha256(pdf))

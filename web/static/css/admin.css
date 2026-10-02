@@ -1265,42 +1265,28 @@
 .verify-preview-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px; }
 .verify-preview-head h2 { margin: 2px 0 0; font: 600 1.05rem var(--font-display); }
 .verify-preview-meta { color: var(--ink-muted); font: 11.5px var(--font-mono); overflow-wrap: anywhere; }
-.verify-legend { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-secondary); font-size: 12px; }
-.verify-legend-swatch, .verify-highlight {
-  border: 1.5px solid var(--signal);
-  background: rgba(214, 69, 55, .18);
-}
-.verify-legend-swatch { width: 14px; height: 10px; border-radius: 2px; }
-.verify-preview-body {
-  min-height: 520px;
-  max-height: calc(100vh - 220px);
-  overflow: auto;
-  padding: 14px;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-}
+.verify-preview.is-stale { opacity: .5; }
+.verify-page .verify-pdf-frame { min-height: 720px; }
+.verify-page .verify-pdf-frame iframe { display: block; width: 100%; min-height: 720px; border: 0; }
+.verify-preview-note { margin: 0; color: var(--ink-muted); font-size: 12px; }
 .verify-preview-empty {
   display: grid;
   place-items: center;
   align-content: center;
   gap: 10px;
-  min-height: 490px;
+  min-height: 520px;
+  border-radius: var(--radius-md);
   color: var(--ink-muted);
+  background: var(--surface-sunken);
   text-align: center;
 }
 .verify-preview-empty .nav-icon-svg { width: 34px; height: 34px; }
 .verify-preview-empty p { display: grid; gap: 4px; margin: 0; font-size: 12.5px; }
 .verify-preview-empty strong { color: var(--ink-secondary); font-size: 13.5px; }
-.verify-preview-status { margin: 0 0 10px; color: var(--ink-secondary); font-size: 12.5px; }
-.verify-pages { display: grid; gap: 14px; justify-items: center; }
-.verify-page-sheet { position: relative; max-width: 100%; box-shadow: 0 1px 3px rgba(17, 24, 39, .18); background: #fff; }
-.verify-page-sheet canvas { display: block; max-width: 100%; height: auto; }
-.verify-highlight { position: absolute; border-radius: 2px; pointer-events: none; }
 
 @media (max-width: 1100px) {
   .verify-workspace { grid-template-columns: 1fr; }
   .verify-preview { position: static; }
-  .verify-preview-body { max-height: none; min-height: 0; }
   .verify-preview-empty { min-height: 180px; }
 }
 @media (max-width: 640px) {

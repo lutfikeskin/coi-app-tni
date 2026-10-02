@@ -1,9 +1,9 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-<div class="admin-page verify-page" data-verify-page data-pdfjs-src="{{ url_for('static', path='/vendor/pdfjs/pdf.min.js') }}" data-pdfjs-worker="{{ url_for('static', path='/vendor/pdfjs/pdf.worker.min.js') }}">
+<div class="admin-page verify-page" data-verify-page>
   {% call ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If someone edited it, see exactly what they changed.", title_id="verify-heading") %}
-    <span class="admin-hero-note">Files are checked, not stored.</span>
+    <span class="admin-hero-note">Checked files are kept for 10 minutes for the preview, then deleted.</span>
   {% endcall %}
 
   <ol class="process-stepper verify-stepper" aria-label="Verification steps" data-verify-stepper>
@@ -54,24 +54,7 @@
       {% include "fragments/document_verification_result.html" %}
     </div>
 
-    <aside class="verify-preview" aria-labelledby="verify-preview-heading" data-verify-preview>
-      <div class="verify-preview-head">
-        <div>
-          <p class="page-kicker">Preview</p>
-          <h2 id="verify-preview-heading">Uploaded file</h2>
-        </div>
-        <span class="verify-preview-meta" data-verify-preview-meta></span>
-      </div>
-      <p class="verify-legend" data-verify-legend hidden><span class="verify-legend-swatch" aria-hidden="true"></span>Highlighted text differs from what we issued.</p>
-      <div class="verify-preview-body" data-verify-preview-body>
-        <div class="verify-preview-empty" data-verify-preview-empty>
-          {{ ui.icon("document") }}
-          <p><strong>No file selected</strong><span>Choose a PDF to see it here before you check it.</span></p>
-        </div>
-        <p class="verify-preview-status" data-verify-preview-status hidden role="status"></p>
-        <div class="verify-pages" data-verify-pages aria-label="Rendered pages of the uploaded PDF"></div>
-      </div>
-    </aside>
+    {% include "fragments/document_verification_preview.html" %}
   </div>
 </div>
 {% endblock %}

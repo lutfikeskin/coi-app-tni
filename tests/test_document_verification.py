@@ -6,6 +6,7 @@ import hashlib
 import io
 import re
 import zipfile
+from datetime import datetime, timedelta
 
 import fitz
 import pypdf
@@ -22,7 +23,7 @@ from core.application.document_issuances import record_document_issuance
 from core.application.document_verification import DocumentVerificationService
 from core.application.letter_documents import LetterDocumentService
 from core.audit import AuditActor
-from core.database import DocumentIssuance, Policy, init_db
+from core.database import Artifact, DocumentIssuance, Policy, init_db
 from core.platform.unit_of_work import UnitOfWork
 from tests.agent_support import seed_policies
 from tests.test_web_coi import _patch_holders, _seed_policy, _session, _settings, _write_holders
@@ -187,6 +188,7 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
     engine = init_db(str(db_path))
     operator = _session(engine)
     admin = _session(engine, role="admin", email="admin@example.com")
+    other_admin = _session(engine, role="admin", email="second-admin@example.com")
     policy_id = _seed_policy(engine)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
@@ -225,6 +227,24 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
         assert genuine.text.lstrip().startswith('<div id="verify-result"')
         assert "Genuine — unchanged" in genuine.text
         assert "Acme Logistics" in genuine.text
+
+        # The checked file opens in the browser's own viewer for its uploader only.
+        assert 'id="verify-preview" class="verify-preview"' in genuine.text
+        preview_href = re.search(r'<iframe src="([^"#]+)#navpanes=0"', genuine.text).group(1)
+        preview = client.get(preview_href)
+        assert preview.status_code == 200
+        assert preview.content == single
+        assert preview.headers["content-type"] == "application/pdf"
+        assert preview.headers["content-disposition"].startswith("inline;")
+        client.cookies.set("coi_session", other_admin.raw_token)
+        assert client.get(preview_href).status_code == 404
+        with UnitOfWork(engine) as uow:
+            uow.session.query(Artifact).filter_by(kind="verify_preview_pdf").update(
+                {"expires_at": datetime.utcnow() - timedelta(seconds=1)}
+            )
+            uow.commit()
+        client.cookies.set("coi_session", admin.raw_token)
+        assert client.get(preview_href).status_code == 404
 
         edited = _with_document_id(
             _text_pdf(["Insured: Ada Lovelace", "Certificate holder: Someone Else"]),
