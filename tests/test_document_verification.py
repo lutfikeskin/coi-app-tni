@@ -1,0 +1,270 @@
+"""Issued-document fingerprints and the admin Verify Document check."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import zipfile
+
+import fitz
+import pypdf
+from fastapi.testclient import TestClient
+
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.document_fingerprints import (
+    DOCUMENT_ID_METADATA_KEY,
+    fingerprint_pdf,
+    read_document_id,
+    stamp_document_id,
+)
+from core.application.document_issuances import record_document_issuance
+from core.application.document_verification import DocumentVerificationService
+from core.application.letter_documents import LetterDocumentService
+from core.audit import AuditActor
+from core.database import DocumentIssuance, Policy, init_db
+from core.platform.unit_of_work import UnitOfWork
+from tests.agent_support import seed_policies
+from tests.test_web_coi import _patch_holders, _seed_policy, _session, _settings, _write_holders
+from web.app import create_app
+from web.security.rate_limit import MemoryRateLimiter
+
+ISSUED_LINES = (
+    "CERTIFICATE OF LIABILITY INSURANCE",
+    "Insured: Ada Lovelace",
+    "Policy number: COI-WEB-1",
+    "General aggregate: $1,000,000",
+    "Certificate holder: Acme Logistics",
+)
+
+
+def _text_pdf(lines) -> bytes:
+    doc = fitz.open()
+    page = doc.new_page()
+    for index, line in enumerate(lines):
+        page.insert_text((72, 72 + index * 16), line)
+    return doc.tobytes()
+
+
+def _with_document_id(pdf: bytes, document_uid: str) -> bytes:
+    writer = pypdf.PdfWriter(clone_from=io.BytesIO(pdf))
+    writer.add_metadata({DOCUMENT_ID_METADATA_KEY: document_uid})
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def _issue(engine, pdf: bytes) -> int:
+    policy_id = _seed_policy(engine)
+    with UnitOfWork(engine) as uow:
+        row = record_document_issuance(
+            uow.session,
+            policy=uow.session.get(Policy, policy_id),
+            document_kind="certificate_of_insurance",
+            holder_name="Acme Logistics",
+            delivery_channel="single_pdf",
+            actor_email="operator@example.com",
+            fingerprint=fingerprint_pdf(pdf),
+        )
+        uow.commit()
+        return int(row.id)
+
+
+def _verify(engine, pdf: bytes, *, tenant_id: int = 1):
+    with UnitOfWork(engine) as uow:
+        return DocumentVerificationService(uow.session, tenant_id=tenant_id).verify(pdf)
+
+
+def test_stamp_adds_a_readable_id_and_leaves_unparseable_bytes_alone():
+    pdf = _text_pdf(ISSUED_LINES)
+    stamped = stamp_document_id(pdf)
+    assert read_document_id(stamped)
+    assert read_document_id(stamp_document_id(pdf)) != read_document_id(stamped)
+    fingerprint = fingerprint_pdf(stamped)
+    assert fingerprint.sha256 == hashlib.sha256(stamped).hexdigest()
+    assert "General aggregate: $1,000,000" in fingerprint.text.split("\n")
+
+    broken = b"%PDF-1.4\n%not really a pdf"
+    assert stamp_document_id(broken) == broken
+    assert fingerprint_pdf(broken).text is None
+    assert fingerprint_pdf(broken).document_uid is None
+
+
+def test_verify_tells_genuine_edited_unknown_and_unreadable_copies_apart(tmp_path):
+    engine = init_db(str(tmp_path / "verify.db"))
+    issued = stamp_document_id(_text_pdf(ISSUED_LINES))
+    issuance_id = _issue(engine, issued)
+
+    genuine = _verify(engine, issued)
+    assert genuine.status == "genuine"
+    assert genuine.matched_by == "hash"
+    assert genuine.issued.issuance_id == issuance_id
+    assert genuine.issued.policy_number == "COI-WEB-1"
+
+    edited_lines = [
+        line.replace("$1,000,000", "$2,000,000") if "aggregate" in line else line
+        for line in ISSUED_LINES
+    ]
+    # An editor that keeps the hidden id: found by id, the changed line is shown.
+    edited = _with_document_id(_text_pdf(edited_lines), read_document_id(issued))
+    result = _verify(engine, edited)
+    assert result.status == "modified"
+    assert result.matched_by == "document_id"
+    assert [(c.issued, c.received) for c in result.changes] == [
+        (("General aggregate: $1,000,000",), ("General aggregate: $2,000,000",))
+    ]
+
+    # An editor that drops the id: found by the policy number in the text.
+    result = _verify(engine, _text_pdf(edited_lines))
+    assert result.status == "modified"
+    assert result.matched_by == "policy_number"
+    assert result.issued.issuance_id == issuance_id
+    assert len(result.changes) == 1
+
+    # Same text, different bytes: not the delivered file, but nothing to list.
+    resaved = _verify(engine, _text_pdf(ISSUED_LINES))
+    assert resaved.status == "modified"
+    assert resaved.changes == ()
+
+    assert _verify(engine, _text_pdf(["An unrelated letter", "Policy XYZ-999"])).status == (
+        "not_found"
+    )
+    blank = fitz.open()
+    blank.new_page()
+    assert _verify(engine, blank.tobytes()).status == "no_text"
+    # Another tenant's issuances are never matched.
+    assert _verify(engine, issued, tenant_id=2).status == "not_found"
+
+
+def _fake_text_generator(monkeypatch) -> None:
+    class _TextGenerator:
+        def generate_coi(self, policy_data, holder_data, desc_font_size=8):
+            return _text_pdf(
+                [
+                    f"Insured: {policy_data.get('insured_name')}",
+                    f"Certificate holder: {holder_data.get('name')}",
+                ]
+            )
+
+    monkeypatch.setattr(
+        "core.application.coi_composition.COIGenerator", lambda *args, **kwargs: _TextGenerator()
+    )
+
+
+def _generate(client, session, policy_id, holders, mode):
+    workspace = client.get(f"/coi/create?policy_id={policy_id}&mode={mode}")
+    key = re.search(r'name="idempotency_key" value="([^"]+)"', workspace.text).group(1)
+    generated = client.post(
+        "/coi/create/generate",
+        data={
+            "_csrf": session.csrf_token,
+            "policy_id": str(policy_id),
+            "holder": holders,
+            "mode": mode,
+            "idempotency_key": key,
+        },
+        follow_redirects=False,
+    )
+    assert generated.status_code == 303
+    job = re.search(r"[?&]job=([^&]+)", generated.headers["location"]).group(1)
+    download = client.get(f"/coi/create/jobs/{job}/artifact")
+    assert download.status_code == 200
+    return download.content
+
+
+def _htmx(session) -> dict[str, str]:
+    # The page posts through HTMX, which sends the CSRF token as a header.
+    return {"HX-Request": "true", "X-CSRF-Token": session.csrf_token}
+
+
+def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tmp_path):
+    db_path = tmp_path / "coi-fingerprints.db"
+    holders = tmp_path / "holders.json"
+    _write_holders(holders)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    _patch_holders(monkeypatch, holders)
+    _fake_text_generator(monkeypatch)
+    engine = init_db(str(db_path))
+    operator = _session(engine)
+    admin = _session(engine, role="admin", email="admin@example.com")
+    policy_id = _seed_policy(engine)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", operator.raw_token)
+        single = _generate(client, operator, policy_id, ["Acme Logistics"], "single")
+        bulk = _generate(client, operator, policy_id, ["Acme Logistics", "Beta Brokers"], "bulk")
+
+        with UnitOfWork(engine) as uow:
+            rows = uow.session.query(DocumentIssuance).order_by(DocumentIssuance.id).all()
+            assert [(r.holder_name, r.delivery_channel) for r in rows] == [
+                ("Acme Logistics", "single_pdf"),
+                ("Acme Logistics", "bulk_zip"),
+                ("Beta Brokers", "bulk_zip"),
+            ]
+            with zipfile.ZipFile(io.BytesIO(bulk)) as archive:
+                members = [archive.read(name) for name in archive.namelist()]
+            assert [r.content_sha256 for r in rows] == [
+                hashlib.sha256(pdf).hexdigest() for pdf in (single, *members)
+            ]
+            assert all(r.document_uid for r in rows)
+            assert len({r.document_uid for r in rows}) == 3
+            assert "Certificate holder: Beta Brokers" in rows[2].content_text
+
+        page = client.get("/admin/document-verification")
+        assert page.status_code == 403
+        files = {"file": ("returned.pdf", single, "application/pdf")}
+        denied = client.post("/admin/document-verification", files=files, headers=_htmx(operator))
+        assert denied.status_code == 403
+
+        client.cookies.set("coi_session", admin.raw_token)
+        page = client.get("/admin/document-verification")
+        assert page.status_code == 200
+        assert "Check document" in page.text
+        genuine = client.post("/admin/document-verification", files=files, headers=_htmx(admin))
+        assert genuine.status_code == 200, genuine.text[-600:]
+        assert genuine.text.lstrip().startswith('<div id="verify-result"')
+        assert "Genuine." in genuine.text
+        assert "Acme Logistics" in genuine.text
+
+        edited = _with_document_id(
+            _text_pdf(["Insured: Ada Lovelace", "Certificate holder: Someone Else"]),
+            read_document_id(single),
+        )
+        changed = client.post(
+            "/admin/document-verification",
+            files={"file": ("edited.pdf", edited, "application/pdf")},
+            headers=_htmx(admin),
+        )
+        assert "Changed after we issued it." in changed.text
+        assert "Certificate holder: Someone Else" in changed.text
+
+        not_pdf = client.post(
+            "/admin/document-verification",
+            files={"file": ("notes.txt", b"hello", "text/plain")},
+            headers=_htmx(admin),
+        )
+        assert not_pdf.status_code == 422
+        assert "Only PDF documents are accepted." in not_pdf.text
+
+
+def test_letter_download_records_the_stamped_pdf_fingerprint(tmp_path):
+    engine = init_db(str(tmp_path / "letter-fingerprint.db"))
+    ids = seed_policies(engine)
+    with UnitOfWork(engine) as uow:
+        actor = AuditActor(user_id=3, email="operator@example.com", role="user")
+        service = LetterDocumentService(uow.session, InMemoryArtifactStore(), actor=actor)
+        letter = service.generate("no_loss", ids["auto"], {"insured_name": "Stored Name LLC"})
+        loaded = service.load("no_loss", letter.preview_key)
+        assert service.record_download(loaded) is True
+        uow.commit()
+        delivered = loaded.pdf
+
+    assert read_document_id(delivered)
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(DocumentIssuance).one()
+        assert row.content_sha256 == hashlib.sha256(delivered).hexdigest()
+        assert row.document_uid == read_document_id(delivered)
+        assert row.content_text
+        result = DocumentVerificationService(uow.session, tenant_id=1).verify(delivered)
+    assert result.status == "genuine"
+    assert result.issued.document_kind == "no_loss_statement"

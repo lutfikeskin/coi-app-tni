@@ -7,19 +7,18 @@ import pickle
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
+from core.application.document_fingerprints import DocumentFingerprint
 from core.application.document_issuances import record_certificate_issuance
-from core.audit import AuditActor, AuditService
 from core.application.policy_persistence import PolicyPersistenceService
-from core.collection_compare import additional_interest_compare_sig
+from core.audit import AuditActor, AuditService
 from core.coi_draft_operations import COIDraftOperationService, validate_recipients
 from core.coi_payload import COIService
-from core.database import AdditionalInterest, DocumentIssuance, Policy
-from core.history_service import HistoryService
+from core.collection_compare import additional_interest_compare_sig
+from core.database import DocumentIssuance, Policy
 from core.policy_limits import format_policy_limits, resolve_policy_limits
 from core.telemetry import TelemetryService, new_correlation_id
 from modules.coi import COIGenerator
@@ -303,9 +302,7 @@ class COIWorkflowService:
         # Caller owns the transaction (UnitOfWork / session_scope). Flush so
         # interest_id is available without a nested commit.
         self.session.flush()
-        return COIInterestRecordResult(
-            created=created, interest_id=interest_id
-        )
+        return COIInterestRecordResult(created=created, interest_id=interest_id)
 
     def record_certificate_issuance(
         self,
@@ -315,6 +312,7 @@ class COIWorkflowService:
         delivery_channel: str,
         correlation_id: str | None = None,
         batch_uuid: str | None = None,
+        fingerprint: DocumentFingerprint | None = None,
     ) -> DocumentIssuance:
         """Record one delivered certificate even when the holder already exists."""
         if self.session is None:
@@ -339,6 +337,7 @@ class COIWorkflowService:
             actor_user_id=self.actor.user_id if self.actor is not None else None,
             actor_email=self.actor.email if self.actor is not None else None,
             correlation_id=correlation_id,
+            fingerprint=fingerprint,
         )
 
     def prepare_draft_operation(self, **kwargs):
@@ -500,9 +499,13 @@ def validate_coi_generation(
         if not selected_vehicle_objs:
             errors.append("Lienholder COIs require at least one selected vehicle.")
         if not has_meaningful_limit(p_data.get("comp_deductible")):
-            warnings.append("Comp deductible is missing; the PDF will show a blank/placeholder value.")
+            warnings.append(
+                "Comp deductible is missing; the PDF will show a blank/placeholder value."
+            )
         if not has_meaningful_limit(p_data.get("coll_deductible")):
-            warnings.append("Collision deductible is missing; the PDF will show a blank/placeholder value.")
+            warnings.append(
+                "Collision deductible is missing; the PDF will show a blank/placeholder value."
+            )
 
     for label, value in {
         "NAIC number": p_data.get("naic_number"),
@@ -511,7 +514,11 @@ def validate_coi_generation(
         if not clean_coi_text(value):
             warnings.append(f"{label} is blank.")
 
-    if not (p_data.get("has_general_liability") or p_data.get("has_auto_liability") or p_data.get("has_cargo")):
+    if not (
+        p_data.get("has_general_liability")
+        or p_data.get("has_auto_liability")
+        or p_data.get("has_cargo")
+    ):
         warnings.append("No coverage sections are selected.")
     return errors, warnings
 

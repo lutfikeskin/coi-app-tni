@@ -7,7 +7,7 @@ import io
 import json
 import logging
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,6 +32,7 @@ from core.application.coi_workflow import (
     safe_bulk_zip_filename,
     safe_coi_pdf_filename,
 )
+from core.application.document_fingerprints import fingerprint_pdf, stamp_document_id
 from core.application.dto.coi import (
     COI_TYPES,
     CoiCompositionJobRead,
@@ -833,7 +834,14 @@ class CoiCompositionService:
             str(artifact.artifact_uuid),
         )
 
-    def record_download(self, *, job_uuid: str, artifact_uuid: str, byte_count: int) -> None:
+    def record_download(
+        self,
+        *,
+        job_uuid: str,
+        artifact_uuid: str,
+        byte_count: int,
+        content: bytes | None = None,
+    ) -> None:
         detail = self.job_detail(job_uuid)
         policy_id = detail.policy_id if detail is not None else None
         if policy_id is None:
@@ -843,6 +851,7 @@ class CoiCompositionService:
         correlation_id = detail.correlation_id if detail else None
         self.record_generated_interests_for_job(
             job_uuid,
+            delivered_pdfs=self.delivered_pdfs(job_uuid, content) if content else None,
             correlation_id=correlation_id,
             delivery_channel=(
                 "bulk_zip"
@@ -869,14 +878,23 @@ class CoiCompositionService:
         job_uuid: str,
         *,
         holder_names: list[str] | tuple[str, ...] | None = None,
+        delivered_pdfs: Mapping[str, bytes] | None = None,
         correlation_id: str | None = None,
         delivery_channel: str = "single_pdf",
     ) -> list[COIInterestRecordResult]:
-        """Persist generated COI holders after download or successful Gmail draft delivery."""
+        """Persist generated COI holders after download or successful Gmail draft delivery.
+
+        ``delivered_pdfs`` maps holder name to the exact PDF delivered ("" for a
+        single job's one PDF) so each issuance records its fingerprint. Callers
+        pass bytes they already hold; this never fetches the artifact again.
+        """
         interests = self._generated_interests_for_job(
             job_uuid,
             holder_names=holder_names,
         )
+        fingerprints = {
+            name: fingerprint_pdf(pdf) for name, pdf in (delivered_pdfs or {}).items() if pdf
+        }
         results: list[COIInterestRecordResult] = []
         for interest in interests:
             result = self.workflow.record_generated_interest(
@@ -888,9 +906,29 @@ class CoiCompositionService:
                 interest_id=result.interest_id,
                 delivery_channel=delivery_channel,
                 correlation_id=correlation_id,
+                fingerprint=fingerprints.get(interest.holder_name, fingerprints.get("")),
             )
             results.append(result)
         return results
+
+    def delivered_pdfs(self, job_uuid: str, content: bytes) -> dict[str, bytes]:
+        """Map holder name to certificate PDF for a downloaded artifact.
+
+        A single job's PDF is keyed by "". Bulk ZIP members follow the order of
+        the generated holder names, as the bulk Gmail drafts do.
+        """
+        if content.startswith(b"%PDF"):
+            return {"": content}
+        detail = self.job_detail(job_uuid)
+        names = list(detail.holder_names) if detail is not None else []
+        pdfs: dict[str, bytes] = {}
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                for name, member in zip(names, archive.namelist(), strict=False):
+                    pdfs.setdefault(name, archive.read(member))
+        except zipfile.BadZipFile:
+            return {}
+        return pdfs
 
     def _holder_snapshot(self, holder: dict) -> dict[str, str]:
         return {
@@ -1193,7 +1231,7 @@ class CoiCompositionService:
             )
             stored = self.artifact_store.put(
                 storage_key,
-                result.pdf,
+                stamp_document_id(result.pdf),
                 content_type="application/pdf",
             )
             running = self.operations.get(job.job_uuid)
@@ -1332,7 +1370,7 @@ class CoiCompositionService:
                         insured_name,
                         holder_name,
                     )
-                    archive.writestr(filename, pdf)
+                    archive.writestr(filename, stamp_document_id(pdf))
                     holder_names.append(holder_name)
                     generated_count += 1
 

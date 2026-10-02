@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
+from core.application.document_fingerprints import fingerprint_pdf, stamp_document_id
 from core.application.document_issuances import (
     DOCUMENT_KIND_CANCELLATION,
     DOCUMENT_KIND_NO_LOSS,
@@ -196,6 +197,7 @@ class LetterDocumentService:
                 },
             )
             return GeneratedLetter(errors=(self._failure_message(letter, correlation_id),))
+        pdf = stamp_document_id(pdf)
         insured_name = str(payload.get("insured_name") or "")
         filename = letter.filename(insured_name, str(payload.get("policy_number") or ""))
         preview_uuid = str(uuid4())
@@ -304,6 +306,7 @@ class LetterDocumentService:
             actor_email=self.actor.email if self.actor else None,
             correlation_id=str(row.correlation_id),
             issued_at=now,
+            fingerprint=fingerprint_pdf(loaded.pdf),
         )
         if letter.issuance_kind == DOCUMENT_KIND_CANCELLATION:
             # Same transaction as the issuance: the policy now shows on Pending

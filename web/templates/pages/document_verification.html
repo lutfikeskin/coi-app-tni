@@ -1,0 +1,21 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+<div class="admin-page verify-page">
+  {{ ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If it was changed, see what was changed.", title_id="verify-heading") }}
+
+  {# HTMX sends the CSRF header, so the multipart body reaches the route intact. #}
+  <form hx-boost="false" class="admin-card verify-form" method="post" action="/admin/document-verification" enctype="multipart/form-data" aria-labelledby="verify-heading"
+    hx-post="/admin/document-verification" hx-target="#verify-result" hx-swap="outerHTML" hx-push-url="false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']" hx-indicator="#verify-progress">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label for="verify-file">PDF to check
+      <input id="verify-file" type="file" name="file" accept="application/pdf,.pdf" required>
+    </label>
+    <p class="admin-hero-note">Up to {{ max_mb }} MB. The file is checked and discarded; it is not saved. Only documents issued after this check was introduced can be verified.</p>
+    <div><button class="admin-button is-primary" type="submit">Check document</button></div>
+    {{ ui.loading_status("verify-progress", "Checking document…") }}
+  </form>
+
+  {% include "fragments/document_verification_result.html" %}
+</div>
+{% endblock %}

@@ -1404,6 +1404,8 @@ class DocumentIssuance(Base):
         Index("ix_document_issuances_holder_key", "tenant_id", "holder_name_key"),
         Index("ix_document_issuances_batch_uuid", "batch_uuid"),
         Index("ix_document_issuances_correlation_id", "correlation_id"),
+        Index("ix_document_issuances_content_sha256", "tenant_id", "content_sha256"),
+        Index("ix_document_issuances_document_uid", "tenant_id", "document_uid"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1425,6 +1427,10 @@ class DocumentIssuance(Base):
     actor_email = Column(String, nullable=True)
     correlation_id = Column(String, nullable=True)
     source_table = Column(String, nullable=True)
+    # Fingerprint of the exact PDF delivered, used to tell an issued copy from an edited one.
+    content_sha256 = Column(String(64), nullable=True)
+    document_uid = Column(String(64), nullable=True)
+    content_text = Column(Text, nullable=True)
 
     policy = relationship("Policy", back_populates="document_issuances")
     customer = relationship("Customer")
@@ -1785,6 +1791,26 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                 text(
                     "ALTER TABLE coi_email_operations "
                     "ADD COLUMN cc_recipients_json JSON NOT NULL DEFAULT '[]'"
+                )
+            )
+
+    if "document_issuances" in table_names:
+        issuance_cols = {c["name"] for c in insp.get_columns("document_issuances")}
+        for name, ddl in (
+            ("content_sha256", "VARCHAR(64)"),
+            ("document_uid", "VARCHAR(64)"),
+            ("content_text", "TEXT"),
+        ):
+            if name not in issuance_cols:
+                connection.execute(text(f"ALTER TABLE document_issuances ADD COLUMN {name} {ddl}"))
+        for index, column in (
+            ("ix_document_issuances_content_sha256", "content_sha256"),
+            ("ix_document_issuances_document_uid", "document_uid"),
+        ):
+            connection.execute(
+                text(
+                    f"CREATE INDEX IF NOT EXISTS {index} "
+                    f"ON document_issuances (tenant_id, {column})"
                 )
             )
 

@@ -529,3 +529,51 @@ def test_selected_policy_controls_reflow_without_clipping(admin_page, base_url):
     assert zoomed["clearLeft"] >= zoomed["rowLeft"] - 1
     assert zoomed["clearRight"] <= zoomed["rowRight"] + 1
     assert zoomed["documentOverflow"] <= 1
+
+
+def _edited_copy(pdf: bytes) -> bytes:
+    """Overlay new text the way a PDF editor would, keeping the file's metadata."""
+    import fitz
+
+    doc = fitz.open(stream=pdf, filetype="pdf")
+    doc[0].insert_text((40, 40), "EDITED BY A THIRD PARTY")
+    return doc.tobytes()
+
+
+def _upload(page, name, content):
+    page.locator("#verify-file").set_input_files(
+        {"name": name, "mimeType": "application/pdf", "buffer": content}
+    )
+    with page.expect_response(lambda r: r.url.endswith("/admin/document-verification")) as done:
+        page.get_by_role("button", name="Check document").click()
+    assert done.value.status == 200
+
+
+def test_verify_document_page_checks_issued_and_edited_copies(
+    admin_page, base_url, coi_switching_data, tmp_path
+):
+    _, (policy_a, _) = coi_switching_data
+    page = admin_page
+    _check_preview(
+        page,
+        lambda: page.goto(f"{base_url}/coi/create?policy_id={policy_a}&holder=Switch%20Holder%20A"),
+        "Switch Insured A",
+        "Switch Holder A",
+    )
+    with page.expect_download(lambda item: "/coi/create/jobs/" in item.url) as download:
+        page.get_by_role("button", name="Download PDF", exact=True).click()
+    issued = download.value.path().read_bytes()
+    assert PdfReader(BytesIO(issued)).metadata.get("/TNIDocumentID")
+
+    page.get_by_role("link", name="Verify Document").click()
+    expect(page.get_by_role("heading", name="Verify Document")).to_be_visible()
+
+    _upload(page, "issued.pdf", issued)
+    result = page.locator("#verify-result")
+    expect(result).to_contain_text("Genuine.")
+    expect(result).to_contain_text("Switch Holder A")
+
+    _upload(page, "edited.pdf", _edited_copy(issued))
+    expect(result).to_contain_text("Changed after we issued it.")
+    expect(result.locator(".verify-received")).to_contain_text("EDITED BY A THIRD PARTY")
+    expect(page.locator(".global-errors")).to_have_text("")

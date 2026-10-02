@@ -1336,6 +1336,7 @@ def _serve_coi_artifact(
                 job_uuid=job_uuid,
                 artifact_uuid=artifact_uuid,
                 byte_count=len(content),
+                content=content,
             )
             uow.commit()
     safe_name = filename.replace('"', "")

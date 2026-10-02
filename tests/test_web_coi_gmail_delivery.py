@@ -1,5 +1,6 @@
 """Document delivery: frozen recipients, attachments, draft links and safe retries."""
 
+import hashlib
 import json
 from urllib.parse import parse_qs, urlparse
 
@@ -337,6 +338,21 @@ def test_single_draft_click_fetches_artifact_bytes_exactly_once(monkeypatch, tmp
         assert response.status_code == 200
         assert len(fetches) == 1
 
+    # The issuance fingerprints the exact attachment without a second fetch.
+    _assert_issuances_fingerprint_attachments(engine, "gmail_draft")
+
+
+def _assert_issuances_fingerprint_attachments(engine, delivery_channel):
+    with UnitOfWork(engine) as uow:
+        attachments = {
+            op.holder_name: hashlib.sha256(op.attachment_pdf).hexdigest()
+            for op in uow.session.query(COIEmailOperation).filter_by(status="succeeded")
+        }
+        issuances = uow.session.query(DocumentIssuance).filter_by(delivery_channel=delivery_channel)
+        recorded = {row.holder_name: row.content_sha256 for row in issuances}
+    assert recorded
+    assert recorded == attachments
+
 
 def test_bulk_confirm_does_not_fetch_artifact_bytes(monkeypatch, tmp_path):
     engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "bulkfetch.db")
@@ -358,6 +374,8 @@ def test_bulk_confirm_does_not_fetch_artifact_bytes(monkeypatch, tmp_path):
         )
         assert confirmed.status_code == 200
         assert fetches == []
+
+    _assert_issuances_fingerprint_attachments(engine, "bulk_gmail_draft")
 
 
 def _second_operator(engine, *, email: str = "other@example.com"):

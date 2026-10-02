@@ -268,6 +268,7 @@ class CoiGmailDraftService:
                 policy_id=detail.policy_id,
                 job_uuid=job_uuid,
                 holder_name=detail.holder_name,
+                attachment_pdf=pdf_bytes,
             )
 
         if existing.status == "succeeded":
@@ -281,6 +282,7 @@ class CoiGmailDraftService:
                 policy_id=detail.policy_id,
                 job_uuid=job_uuid,
                 holder_name=detail.holder_name,
+                attachment_pdf=pdf_bytes,
             )
         if existing.status in {"queued", "processing"}:
             return self._process_and_record(
@@ -290,6 +292,7 @@ class CoiGmailDraftService:
                 policy_id=detail.policy_id,
                 job_uuid=job_uuid,
                 holder_name=detail.holder_name,
+                attachment_pdf=pdf_bytes,
             )
         # Ambiguous: never auto-replace; the caller must reconcile explicitly.
         return self.draft_operations.snapshot(existing)
@@ -332,6 +335,7 @@ class CoiGmailDraftService:
         policy_id: int,
         job_uuid: str,
         holder_name: str,
+        attachment_pdf: bytes,
     ) -> COIDraftOperationResult:
         run_id = COIDeliveryService.new_correlation_id("gmail")
         started_at = datetime.utcnow()
@@ -350,6 +354,7 @@ class CoiGmailDraftService:
             self.composition.record_generated_interests_for_job(
                 job_uuid,
                 holder_names=(holder_name,),
+                delivered_pdfs={holder_name: attachment_pdf},
                 correlation_id=run_id,
                 delivery_channel="gmail_draft",
             )
@@ -558,9 +563,17 @@ class CoiGmailDraftService:
             and str(getattr(row, "holder_name", "") or "").strip()
         )
         if succeeded_holders:
+            # Each draft carries its own certificate; no artifact fetch is needed.
+            attachments = {
+                str(operation.holder_name).strip(): operation.attachment_pdf
+                for operation in operations
+                if operation.operation_uuid in queued_uuids
+                and str(operation.holder_name or "").strip() in succeeded_holders
+            }
             self.composition.record_generated_interests_for_job(
                 job_uuid,
                 holder_names=succeeded_holders,
+                delivered_pdfs=attachments,
                 delivery_channel="bulk_gmail_draft",
             )
         return results

@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from core.application.document_fingerprints import DocumentFingerprint
 from core.application.identity_service import DEFAULT_TENANT_ID
 from core.collection_compare import additional_interest_compare_sig
 from core.database import (
@@ -41,6 +42,7 @@ def record_document_issuance(
     actor_email: str | None = None,
     correlation_id: str | None = None,
     issued_at: datetime | None = None,
+    fingerprint: DocumentFingerprint | None = None,
 ) -> DocumentIssuance:
     """Record one delivered/printed document of any kind."""
     name = str(holder_name or "").strip()
@@ -69,6 +71,9 @@ def record_document_issuance(
         actor_email=actor_email,
         correlation_id=correlation_id,
         source_table=None,
+        content_sha256=fingerprint.sha256 if fingerprint else None,
+        document_uid=fingerprint.document_uid if fingerprint else None,
+        content_text=fingerprint.text if fingerprint else None,
     )
     session.add(row)
     session.flush()
@@ -89,6 +94,7 @@ def record_certificate_issuance(
     actor_email: str | None = None,
     correlation_id: str | None = None,
     issued_at: datetime | None = None,
+    fingerprint: DocumentFingerprint | None = None,
 ) -> DocumentIssuance:
     """Record one delivered certificate. Duplicates are intentional (count prints)."""
     return record_document_issuance(
@@ -105,6 +111,7 @@ def record_certificate_issuance(
         actor_email=actor_email,
         correlation_id=correlation_id,
         issued_at=issued_at,
+        fingerprint=fingerprint,
     )
 
 

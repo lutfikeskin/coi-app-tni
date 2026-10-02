@@ -1155,3 +1155,22 @@
   .admin-stats > div { border-right: 0; border-bottom: 1px solid var(--border-soft); }
   .settings-person { flex-wrap: wrap; }
 }
+
+/* Verify Document: upload card, result facts, and issued-vs-received diff. */
+.verify-page { display: grid; gap: 16px; }
+.verify-page .verify-form { display: grid; gap: .75rem; max-width: 40rem; padding: 16px 18px; }
+.verify-page .verify-result { display: grid; gap: 1rem; padding: 16px 18px; }
+.verify-page .verify-result h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.verify-page .verify-facts { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 0; }
+.verify-page .verify-facts dt { color: var(--ink-muted); }
+.verify-page .verify-facts dd { margin: 0; overflow-wrap: anywhere; }
+.verify-page .verify-diff { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: var(--font-mono); font-size: .8125rem; }
+.verify-page .verify-diff th { text-align: left; font-family: var(--font-body); padding: .5rem; border-bottom: 1px solid var(--line); }
+.verify-page .verify-diff td { vertical-align: top; padding: .5rem; border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.verify-page .verify-issued { background: var(--success-soft); }
+.verify-page .verify-received { background: var(--signal-soft); }
+.verify-page .verify-empty { color: var(--ink-muted); font-style: italic; }
+@media (max-width: 640px) {
+  .verify-page .verify-facts { grid-template-columns: 1fr; }
+  .verify-page .verify-facts dt { margin-top: .35rem; }
+}
