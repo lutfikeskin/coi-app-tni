@@ -79,9 +79,7 @@ def downgrade() -> None:
     with op.batch_alter_table("document_issuances") as batch:
         batch.drop_index(_ISSUANCE_SHA_INDEX)
         batch.drop_column("content_sha256")
-    op.drop_index(
-        "ix_document_fingerprints_policy_number_key", table_name="document_fingerprints"
-    )
+    op.drop_index("ix_document_fingerprints_policy_number_key", table_name="document_fingerprints")
     op.drop_index("ix_document_fingerprints_document_uid", table_name="document_fingerprints")
     op.drop_index("ix_document_fingerprints_sha256", table_name="document_fingerprints")
     op.drop_table("document_fingerprints")
