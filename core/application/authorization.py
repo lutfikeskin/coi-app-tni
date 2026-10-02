@@ -67,6 +67,7 @@ _OPERATOR_CAPABILITIES = frozenset(
         Capability.NO_LOSS_COMPOSE,
         Capability.CANCELLATION_COMPOSE,
         Capability.GMAIL_CONNECT,
+        Capability.DOCUMENT_VERIFY,
     }
 )
 

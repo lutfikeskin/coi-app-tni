@@ -544,7 +544,7 @@ def _upload(page, name, content):
     page.locator("#verify-file").set_input_files(
         {"name": name, "mimeType": "application/pdf", "buffer": content}
     )
-    with page.expect_response(lambda r: r.url.endswith("/admin/document-verification")) as done:
+    with page.expect_response(lambda r: r.url.endswith("/documents/verify")) as done:
         page.get_by_role("button", name="Check document").click()
     assert done.value.status == 200
 

@@ -278,7 +278,7 @@ def upload_request_limits(settings: WebSettings) -> dict[str, int]:
         "/admin/evaluation-corpus/uploads": (
             CORPUS_UPLOAD_MAX_FILES * per_file + _UPLOAD_FORM_OVERHEAD_BYTES
         ),
-        "/admin/document-verification": DEFAULT_MAX_PDF_BYTES + _UPLOAD_FORM_OVERHEAD_BYTES,
+        "/documents/verify": DEFAULT_MAX_PDF_BYTES + _UPLOAD_FORM_OVERHEAD_BYTES,
     }
 
 

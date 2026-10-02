@@ -2,7 +2,7 @@
 {% import "macros/ui.html" as ui %}
 {% block content %}
 <div class="admin-page verify-page" data-verify-page>
-  {% call ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If someone edited it, see exactly what they changed.", title_id="verify-heading") %}
+  {% call ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If someone edited it, see exactly what they changed.", kicker="Documents", title_id="verify-heading") %}
     <span class="admin-hero-note">Checked files are kept for 10 minutes for the preview, then deleted.</span>
   {% endcall %}
 
@@ -23,9 +23,9 @@
           <span class="process-upload-limit">1 PDF · up to {{ max_mb }} MB</span>
         </div>
         {# HTMX sends the CSRF header, so the multipart body reaches the route intact. #}
-        <form hx-boost="false" class="process-upload-form verify-form" method="post" action="/admin/document-verification" enctype="multipart/form-data"
+        <form hx-boost="false" class="process-upload-form verify-form" method="post" action="{{ verify_path }}" enctype="multipart/form-data"
           data-upload-form data-upload-max-files="1" data-upload-max-bytes="{{ max_mb * 1024 * 1024 }}" data-verify-form
-          hx-post="/admin/document-verification" hx-target="#verify-result" hx-swap="outerHTML" hx-push-url="false" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']" hx-indicator="#verify-progress">
+          hx-post="{{ verify_path }}" hx-target="#verify-result" hx-swap="outerHTML" hx-push-url="false" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']" hx-indicator="#verify-progress">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <div class="upload-dropzone verify-dropzone" data-upload-dropzone>
             <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
