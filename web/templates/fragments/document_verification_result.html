@@ -4,51 +4,111 @@
   "no_loss_statement": "No loss statement",
   "cancellation_request": "Cancellation request",
 } %}
-<div id="verify-result" aria-live="polite">
+{% set channel_labels = {
+  "single_pdf": "PDF download",
+  "bulk_zip": "Bulk ZIP download",
+  "gmail_draft": "Gmail draft",
+  "bulk_gmail_draft": "Bulk Gmail draft",
+} %}
+<div id="verify-result" class="verify-result" aria-live="polite"
+  {% if result %}data-verify-status="{{ result.status }}" data-verify-highlights='{{ result.changed_lines | list | tojson }}'{% endif %}>
 {% if error %}
-{{ ui.notice(error, kind="error", role="alert") }}
+  <div class="verify-verdict is-error" role="alert">
+    <span class="verify-verdict-icon">{{ ui.icon("circle-x") }}</span>
+    <div><h2>The file could not be checked</h2><p>{{ error }}</p></div>
+  </div>
 {% elif result %}
-<section class="admin-card verify-result" aria-labelledby="verify-result-heading">
-  <h2 id="verify-result-heading">{% if filename %}{{ filename }}{% else %}Result{% endif %}</h2>
-
   {% if result.status == "genuine" %}
-  <p class="form-notice notice-success" role="status"><strong>Genuine.</strong> This file is exactly the document we issued. It has not been changed.</p>
+  <div class="verify-verdict is-genuine" role="status">
+    <span class="verify-verdict-icon">{{ ui.icon("check-circle") }}</span>
+    <div><h2>Genuine — unchanged</h2><p>This file is byte-for-byte the document we issued. Nothing has been edited.</p></div>
+  </div>
   {% elif result.status == "modified" and result.changes %}
-  <p class="form-notice notice-error" role="status"><strong>Changed after we issued it.</strong> This file does not match the document we issued. The differences are listed below.</p>
+  <div class="verify-verdict is-changed" role="status">
+    <span class="verify-verdict-icon">{{ ui.icon("alert") }}</span>
+    <div><h2>Changed after we issued it</h2><p>This file was edited after it left us. {{ result.changes | length }} change{{ "" if result.changes | length == 1 else "s" }} found; the edited text is highlighted in the preview.</p></div>
+  </div>
   {% elif result.status == "modified" %}
-  <p class="form-notice notice-warning" role="status"><strong>Re-saved or altered outside its text.</strong> The text matches the document we issued, but the file is not the one we delivered. It may have been re-saved, printed to PDF, or changed in images, layout, or signatures.</p>
+  <div class="verify-verdict is-resaved" role="status">
+    <span class="verify-verdict-icon">{{ ui.icon("rotate") }}</span>
+    <div><h2>Re-saved — text unchanged</h2><p>The wording matches what we issued, but this is not the file we delivered. It may have been re-saved, printed to PDF, or changed in images, layout or signatures.</p></div>
+  </div>
   {% elif result.status == "no_text" %}
-  <p class="form-notice notice-warning" role="status"><strong>Cannot compare.</strong> This file is not one we issued, and it has no readable text (it may be a scan or photo), so its contents cannot be compared.</p>
+  <div class="verify-verdict is-unknown" role="status">
+    <span class="verify-verdict-icon">{{ ui.icon("circle-x") }}</span>
+    <div><h2>Cannot compare</h2><p>This is not a file we issued, and it has no readable text — it may be a scan or a photo — so its contents cannot be compared.</p></div>
+  </div>
   {% else %}
-  <p class="form-notice notice-warning" role="status"><strong>Not found.</strong> This file does not match any document we issued, and no issued document is close enough to compare with.</p>
+  <div class="verify-verdict is-unknown" role="status">
+    <span class="verify-verdict-icon">{{ ui.icon("circle-x") }}</span>
+    <div><h2>Not found in our records</h2><p>This file does not match any document we issued, and none is close enough to compare with.</p></div>
+  </div>
   {% endif %}
 
   {% if result.issued %}
   {% set issued = result.issued %}
-  <dl class="verify-facts">
-    <dt>Document</dt><dd>{{ kind_labels.get(issued.document_kind, issued.document_kind) }}</dd>
-    <dt>Issued</dt><dd>{{ issued_label }}{% if issued.actor_email %} by {{ issued.actor_email }}{% endif %}</dd>
-    {% if issued.policy_id %}<dt>Policy</dt><dd><a href="/database/policies/{{ issued.policy_id }}">{{ issued.policy_number or "Policy" }}</a>{% if issued.insured_name %} · {{ issued.insured_name }}{% endif %}</dd>{% endif %}
-    <dt>Holder / addressee</dt><dd>{{ issued.holder_name }}</dd>
-    {% if result.status == "genuine" and result.issue_count > 1 %}<dt>Times delivered</dt><dd>{{ result.issue_count }}</dd>{% endif %}
-    {% if result.status == "modified" %}<dt>Matched by</dt><dd>{% if result.matched_by == "document_id" %}Hidden document ID{% else %}Policy number and text ({{ (result.similarity * 100) | round | int }}% similar){% endif %}</dd>{% endif %}
-  </dl>
+  <section class="admin-card verify-card" aria-labelledby="verify-summary-heading">
+    <h3 id="verify-summary-heading" class="visually-hidden">Summary</h3>
+    <dl class="admin-stats">
+      {% if result.status == "genuine" %}
+      <div><dt>Match</dt><dd>Exact<small>Same file fingerprint</small></dd></div>
+      <div><dt>Times delivered</dt><dd>{{ result.issue_count }}<small>Of this exact file</small></dd></div>
+      {% else %}
+      <div><dt>Changes found</dt><dd>{{ result.changes | length }}<small>Text differences</small></dd></div>
+      <div><dt>Text similarity</dt><dd>{{ '%.1f' | format(result.similarity * 100) }}%<small>To the issued text</small></dd></div>
+      <div><dt>Matched by</dt><dd class="verify-stat-text">{% if result.matched_by == "document_id" %}Hidden ID{% else %}Policy number{% endif %}<small>{% if result.matched_by == "document_id" %}Embedded when issued{% else %}Found in the text{% endif %}</small></dd></div>
+      {% endif %}
+    </dl>
+  </section>
+
+  <section class="admin-block" aria-labelledby="verify-issued-heading">
+    <div class="admin-block-head"><h3 id="verify-issued-heading">Issued document</h3></div>
+    <div class="admin-card">
+      <dl class="admin-kv">
+        <div><dt>Document</dt><dd>{{ kind_labels.get(issued.document_kind, issued.document_kind) }}</dd></div>
+        {% if issued.policy_id %}<div><dt>Policy</dt><dd><a class="admin-text-link" href="/database/policies/{{ issued.policy_id }}">{{ issued.policy_number or "Open policy" }}</a>{% if issued.insured_name %} · {{ issued.insured_name }}{% endif %}</dd></div>{% endif %}
+        <div><dt>Holder / addressee</dt><dd>{{ issued.holder_name }}</dd></div>
+        <div><dt>Issued</dt><dd>{{ issued_label }}</dd></div>
+        {% if issued.actor_email %}<div><dt>Issued by</dt><dd>{{ issued.actor_email }}</dd></div>{% endif %}
+        <div><dt>Delivered as</dt><dd>{{ channel_labels.get(issued.delivery_channel, issued.delivery_channel) }}</dd></div>
+      </dl>
+    </div>
+  </section>
   {% endif %}
 
   {% if result.changes %}
-  <table class="verify-diff">
-    <caption class="visually-hidden">Differences between the issued document and this file</caption>
-    <thead><tr><th scope="col">As we issued it</th><th scope="col">On this file</th></tr></thead>
-    <tbody>
+  <section class="admin-block" aria-labelledby="verify-changes-heading">
+    <div class="admin-block-head"><h3 id="verify-changes-heading">What changed</h3><span class="admin-count">{{ result.changes | length }}</span></div>
+    <ol class="verify-changes">
       {% for change in result.changes %}
-      <tr>
-        <td class="verify-issued">{% for line in change.issued %}<div>{{ line }}</div>{% else %}<span class="verify-empty">(not present)</span>{% endfor %}</td>
-        <td class="verify-received">{% for line in change.received %}<div>{{ line }}</div>{% else %}<span class="verify-empty">(removed)</span>{% endfor %}</td>
-      </tr>
+      <li class="admin-card verify-change">
+        <div class="verify-change-side is-issued">
+          <span class="verify-change-label">As we issued it</span>
+          {% for line in change.issued %}<p>{{ line }}</p>{% else %}<p class="verify-change-empty">Not on our document</p>{% endfor %}
+        </div>
+        <div class="verify-change-side is-received">
+          <span class="verify-change-label">On this file</span>
+          {% for line in change.received %}<p>{{ line }}</p>{% else %}<p class="verify-change-empty">Removed from this file</p>{% endfor %}
+        </div>
+      </li>
       {% endfor %}
-    </tbody>
-  </table>
+    </ol>
+  </section>
   {% endif %}
-</section>
+
+  {% if result.issued_text %}
+  {% call ui.disclosure("Full text as we issued it", "record-disclosure verify-issued-text") %}
+  <pre>{{ result.issued_text }}</pre>
+  {% endcall %}
+  {% endif %}
+{% else %}
+  <div class="verify-awaiting">
+    <p class="verify-awaiting-title">Results appear here</p>
+    <ul>
+      <li><span class="admin-state is-on">Genuine</span>Exactly the file we issued.</li>
+      <li><span class="admin-state is-changed">Changed</span>Edited after it left us — every change is listed.</li>
+      <li><span class="admin-state">Not found</span>Not a document from our records.</li>
+    </ul>
+  </div>
 {% endif %}
 </div>

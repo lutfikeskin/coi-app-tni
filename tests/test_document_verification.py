@@ -223,7 +223,7 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
         genuine = client.post("/admin/document-verification", files=files, headers=_htmx(admin))
         assert genuine.status_code == 200, genuine.text[-600:]
         assert genuine.text.lstrip().startswith('<div id="verify-result"')
-        assert "Genuine." in genuine.text
+        assert "Genuine — unchanged" in genuine.text
         assert "Acme Logistics" in genuine.text
 
         edited = _with_document_id(
@@ -235,7 +235,7 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
             files={"file": ("edited.pdf", edited, "application/pdf")},
             headers=_htmx(admin),
         )
-        assert "Changed after we issued it." in changed.text
+        assert "Changed after we issued it" in changed.text
         assert "Certificate holder: Someone Else" in changed.text
 
         not_pdf = client.post(

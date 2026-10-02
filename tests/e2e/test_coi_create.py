@@ -570,10 +570,16 @@ def test_verify_document_page_checks_issued_and_edited_copies(
 
     _upload(page, "issued.pdf", issued)
     result = page.locator("#verify-result")
-    expect(result).to_contain_text("Genuine.")
+    expect(result).to_contain_text("Genuine — unchanged")
     expect(result).to_contain_text("Switch Holder A")
+    # The chosen file is rendered in the browser; nothing is stored server side.
+    expect(page.locator("[data-verify-pages] canvas")).to_have_count(1)
 
     _upload(page, "edited.pdf", _edited_copy(issued))
-    expect(result).to_contain_text("Changed after we issued it.")
-    expect(result.locator(".verify-received")).to_contain_text("EDITED BY A THIRD PARTY")
+    expect(result).to_contain_text("Changed after we issued it")
+    expect(result.locator(".verify-change-side.is-received")).to_contain_text(
+        "EDITED BY A THIRD PARTY"
+    )
+    expect(page.locator("[data-verify-pages] .verify-highlight").first).to_be_visible()
+    expect(page.locator("[data-verify-stepper] .is-active")).to_contain_text("Review")
     expect(page.locator(".global-errors")).to_have_text("")

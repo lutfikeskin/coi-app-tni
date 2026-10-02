@@ -56,6 +56,12 @@ class VerificationResult:
     issue_count: int = 0
     changes: tuple[TextChange, ...] = ()
     similarity: float = 0.0
+    issued_text: str = ""
+
+    @property
+    def changed_lines(self) -> tuple[str, ...]:
+        """Lines on the checked copy that differ from the issued text."""
+        return tuple(line for change in self.changes for line in change.received)
 
 
 class DocumentVerificationService:
@@ -108,6 +114,7 @@ class DocumentVerificationService:
             issue_count=len(candidates) if matched_by == "document_id" else 0,
             changes=_changes(issued, received),
             similarity=ratio,
+            issued_text=row.content_text or "",
         )
 
     def _issuances(self, condition) -> list[DocumentIssuance]:

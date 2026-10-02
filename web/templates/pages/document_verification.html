@@ -1,21 +1,77 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-<div class="admin-page verify-page">
-  {{ ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If it was changed, see what was changed.", title_id="verify-heading") }}
+<div class="admin-page verify-page" data-verify-page data-pdfjs-src="{{ url_for('static', path='/vendor/pdfjs/pdf.min.js') }}" data-pdfjs-worker="{{ url_for('static', path='/vendor/pdfjs/pdf.worker.min.js') }}">
+  {% call ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If someone edited it, see exactly what they changed.", title_id="verify-heading") %}
+    <span class="admin-hero-note">Files are checked, not stored.</span>
+  {% endcall %}
 
-  {# HTMX sends the CSRF header, so the multipart body reaches the route intact. #}
-  <form hx-boost="false" class="admin-card verify-form" method="post" action="/admin/document-verification" enctype="multipart/form-data" aria-labelledby="verify-heading"
-    hx-post="/admin/document-verification" hx-target="#verify-result" hx-swap="outerHTML" hx-push-url="false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']" hx-indicator="#verify-progress">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <label for="verify-file">PDF to check
-      <input id="verify-file" type="file" name="file" accept="application/pdf,.pdf" required>
-    </label>
-    <p class="admin-hero-note">Up to {{ max_mb }} MB. The file is checked and discarded; it is not saved. Only documents issued after this check was introduced can be verified.</p>
-    <div><button class="admin-button is-primary" type="submit">Check document</button></div>
-    {{ ui.loading_status("verify-progress", "Checking document…") }}
-  </form>
+  <ol class="process-stepper verify-stepper" aria-label="Verification steps" data-verify-stepper>
+    <li class="is-active" aria-current="step" data-verify-step="1"><span>1</span><div><strong>Upload</strong><small>Choose the PDF you received</small></div></li>
+    <li data-verify-step="2"><span>2</span><div><strong>Check</strong><small>Compared with our records</small></div></li>
+    <li data-verify-step="3"><span>3</span><div><strong>Review</strong><small>See what changed</small></div></li>
+  </ol>
 
-  {% include "fragments/document_verification_result.html" %}
+  <div class="verify-workspace">
+    <div class="verify-main">
+      <section class="process-upload verify-upload" aria-labelledby="verify-upload-heading">
+        <div class="section-heading">
+          <div>
+            <p class="page-kicker">Upload</p>
+            <h2 id="verify-upload-heading">Document to check</h2>
+          </div>
+          <span class="process-upload-limit">1 PDF · up to {{ max_mb }} MB</span>
+        </div>
+        {# HTMX sends the CSRF header, so the multipart body reaches the route intact. #}
+        <form hx-boost="false" class="process-upload-form verify-form" method="post" action="/admin/document-verification" enctype="multipart/form-data"
+          data-upload-form data-upload-max-files="1" data-upload-max-bytes="{{ max_mb * 1024 * 1024 }}" data-verify-form
+          hx-post="/admin/document-verification" hx-target="#verify-result" hx-swap="outerHTML" hx-push-url="false" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']" hx-indicator="#verify-progress">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <div class="upload-dropzone verify-dropzone" data-upload-dropzone>
+            <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
+            <p><strong>Drop the PDF here</strong><span>or choose it from your computer</span></p>
+            <label class="visually-hidden" for="verify-file">PDF to check</label>
+            <input id="verify-file" type="file" name="file" accept="application/pdf,.pdf" required data-upload-input>
+          </div>
+          <div class="upload-selection" data-upload-selection hidden>
+            <div class="upload-selection-heading">
+              <strong data-upload-summary></strong>
+              <button type="button" class="quiet-button" data-upload-clear>Clear</button>
+            </div>
+            <ul data-upload-list></ul>
+          </div>
+          <div class="process-upload-actions verify-actions">
+            <button class="primary-button process-primary-action" type="submit">Check document</button>
+            <span id="verify-progress" class="admin-loading htmx-indicator" role="status">
+              <svg class="admin-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
+              Checking against our records…
+            </span>
+          </div>
+          <p class="verify-footnote">Only documents issued after verification was introduced can be confirmed. Scans and photos have no text to compare.</p>
+        </form>
+      </section>
+
+      {% include "fragments/document_verification_result.html" %}
+    </div>
+
+    <aside class="verify-preview" aria-labelledby="verify-preview-heading" data-verify-preview>
+      <div class="verify-preview-head">
+        <div>
+          <p class="page-kicker">Preview</p>
+          <h2 id="verify-preview-heading">Uploaded file</h2>
+        </div>
+        <span class="verify-preview-meta" data-verify-preview-meta></span>
+      </div>
+      <p class="verify-legend" data-verify-legend hidden><span class="verify-legend-swatch" aria-hidden="true"></span>Highlighted text differs from what we issued.</p>
+      <div class="verify-preview-body" data-verify-preview-body>
+        <div class="verify-preview-empty" data-verify-preview-empty>
+          {{ ui.icon("document") }}
+          <p><strong>No file selected</strong><span>Choose a PDF to see it here before you check it.</span></p>
+        </div>
+        <p class="verify-preview-status" data-verify-preview-status hidden role="status"></p>
+        <div class="verify-pages" data-verify-pages aria-label="Rendered pages of the uploaded PDF"></div>
+      </div>
+    </aside>
+  </div>
 </div>
 {% endblock %}
