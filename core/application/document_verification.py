@@ -1,9 +1,11 @@
-"""Check whether a returned PDF is a document this agency issued, unchanged.
+"""Check whether a returned PDF is a document this agency produced, unchanged.
 
-Only the SHA-256 of the exact delivered bytes proves a copy is genuine. When it
-does not match, the hidden document id (or a policy number in the text) finds
-the issuance it was most likely made from, and the issued text is compared
-line by line with the copy's text so staff can show what was changed.
+Only the SHA-256 of the exact bytes proves a copy is genuine. When it does not
+match, the hidden document id (or a policy number in the text) finds the
+generated document it was most likely made from, and the recorded text is
+compared line by line with the copy's text so staff can show what changed.
+Fingerprints are recorded at generation; deliveries are the issuances that
+share the document's hash.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.application.artifact_storage import ArtifactStorageError, ArtifactStore
@@ -24,12 +26,12 @@ from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, Job
 from core.application.errors import ResourceNotFoundError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
-from core.database import Artifact, DocumentIssuance, Job
+from core.database import Artifact, DocumentFingerprintRecord, DocumentIssuance, Job
 
 VerificationStatus = Literal["genuine", "modified", "not_found", "no_text"]
 MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 
-# A policy-number match must share most of its text to count as the source.
+# A candidate must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
 MAX_CANDIDATES = 200
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
@@ -42,15 +44,19 @@ _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/.]{3,39}")
 
 @dataclass(frozen=True)
 class IssuedDocument:
-    issuance_id: int
+    """A document we generated, with what is known about its delivery."""
+
+    fingerprint_id: int
     document_kind: str
-    issued_at: datetime
+    prepared_at: datetime
+    prepared_by: str
     holder_name: str
-    delivery_channel: str
-    actor_email: str
     policy_id: int | None
     policy_number: str
     insured_name: str
+    delivery_count: int = 0
+    last_delivered_at: datetime | None = None
+    delivery_channels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -64,7 +70,6 @@ class VerificationResult:
     status: VerificationStatus
     matched_by: MatchedBy = ""
     issued: IssuedDocument | None = None
-    issue_count: int = 0
     changes: tuple[TextChange, ...] = ()
     similarity: float = 0.0
     issued_text: str = ""
@@ -161,39 +166,42 @@ class DocumentVerificationService:
         return content, str(artifact.filename)
 
     def verify(self, pdf: bytes) -> VerificationResult:
-        exact = self._issuances(DocumentIssuance.content_sha256 == pdf_sha256(pdf))
+        exact = self._fingerprints(DocumentFingerprintRecord.content_sha256 == pdf_sha256(pdf))
         if exact:
             return VerificationResult(
                 status="genuine",
                 matched_by="hash",
                 issued=self._issued(exact[0]),
-                issue_count=len(exact),
                 similarity=1.0,
             )
 
         text = normalized_text(pdf)
-        document_uid = read_document_id(pdf)
-        received = text.split("\n") if text else []
         if not text:
             # Without text nothing can corroborate a match, not even a hidden id.
             return VerificationResult(status="no_text")
+        received = text.split("\n")
         # Metadata is writable, so the hidden id only picks candidates; the text
         # must still be close enough before a copy counts as one of ours.
+        document_uid = read_document_id(pdf)
         if document_uid:
-            candidates = self._issuances(DocumentIssuance.document_uid == document_uid)
+            candidates = self._fingerprints(DocumentFingerprintRecord.document_uid == document_uid)
             result = self._compare(candidates, received, matched_by="document_id")
             if result.similarity >= MIN_TEXT_SIMILARITY:
                 return result
-        candidates = self._issuances_for_policy_numbers(text)
+        candidates = self._fingerprints_for_policy_numbers(text)
         result = self._compare(candidates, received, matched_by="policy_number")
         if result.similarity < MIN_TEXT_SIMILARITY:
             return VerificationResult(status="not_found")
         return result
 
     def _compare(
-        self, candidates: list[DocumentIssuance], received: list[str], *, matched_by: MatchedBy
+        self,
+        candidates: list[DocumentFingerprintRecord],
+        received: list[str],
+        *,
+        matched_by: MatchedBy,
     ) -> VerificationResult:
-        best: tuple[float, DocumentIssuance, list[str]] | None = None
+        best: tuple[float, DocumentFingerprintRecord, list[str]] | None = None
         for row in candidates:
             issued = (row.content_text or "").split("\n") if row.content_text else []
             ratio = difflib.SequenceMatcher(None, issued, received, autojunk=False).ratio()
@@ -206,54 +214,75 @@ class DocumentVerificationService:
             status="modified",
             matched_by=matched_by,
             issued=self._issued(row),
-            issue_count=len(candidates) if matched_by == "document_id" else 0,
             changes=_changes(issued, received),
             similarity=ratio,
             issued_text=row.content_text or "",
         )
 
-    def _issuances(self, condition) -> list[DocumentIssuance]:
+    def _fingerprints(self, condition) -> list[DocumentFingerprintRecord]:
         return list(
             self.session.scalars(
-                select(DocumentIssuance)
-                .where(DocumentIssuance.tenant_id == self.tenant_id, condition)
-                .order_by(DocumentIssuance.issued_at, DocumentIssuance.id)
+                select(DocumentFingerprintRecord)
+                .where(DocumentFingerprintRecord.tenant_id == self.tenant_id, condition)
+                .order_by(DocumentFingerprintRecord.created_at, DocumentFingerprintRecord.id)
                 .limit(MAX_CANDIDATES)
             )
         )
 
-    def _issuances_for_policy_numbers(self, text: str) -> list[DocumentIssuance]:
+    def _fingerprints_for_policy_numbers(self, text: str) -> list[DocumentFingerprintRecord]:
+        # Matches the policy number snapshot, so a deleted policy still matches.
         tokens = {match.group(0) for match in _TOKEN.finditer(text)}
         if not tokens:
             return []
         return list(
             self.session.scalars(
-                select(DocumentIssuance)
+                select(DocumentFingerprintRecord)
                 .where(
-                    DocumentIssuance.tenant_id == self.tenant_id,
-                    DocumentIssuance.content_text.is_not(None),
-                    DocumentIssuance.policy_number.in_(sorted(tokens)),
+                    DocumentFingerprintRecord.tenant_id == self.tenant_id,
+                    DocumentFingerprintRecord.content_text.is_not(None),
+                    DocumentFingerprintRecord.policy_number.in_(sorted(tokens)),
                 )
-                .order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
+                .order_by(
+                    DocumentFingerprintRecord.created_at.desc(),
+                    DocumentFingerprintRecord.id.desc(),
+                )
                 .limit(MAX_CANDIDATES)
             )
         )
 
-    def _issued(self, row: DocumentIssuance) -> IssuedDocument:
+    def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:
         policy = row.policy
+        deliveries = self.session.execute(
+            select(
+                func.count(DocumentIssuance.id),
+                func.max(DocumentIssuance.issued_at),
+            ).where(
+                DocumentIssuance.tenant_id == self.tenant_id,
+                DocumentIssuance.content_sha256 == row.content_sha256,
+            )
+        ).one()
+        channels = self.session.scalars(
+            select(DocumentIssuance.delivery_channel)
+            .where(
+                DocumentIssuance.tenant_id == self.tenant_id,
+                DocumentIssuance.content_sha256 == row.content_sha256,
+            )
+            .distinct()
+        ).all()
         return IssuedDocument(
-            issuance_id=int(row.id),
+            fingerprint_id=int(row.id),
             document_kind=str(row.document_kind),
-            issued_at=row.issued_at,
+            prepared_at=row.created_at,
+            prepared_by=str(row.actor_email or ""),
             holder_name=str(row.holder_name or ""),
-            delivery_channel=str(row.delivery_channel or ""),
-            actor_email=str(row.actor_email or ""),
             policy_id=row.policy_id,
-            # The issuance keeps its own copy, so a deleted policy still shows its number.
             policy_number=str(
                 row.policy_number or (policy.policy_number if policy is not None else "") or ""
             ),
             insured_name=str(policy.insured_name or "") if policy is not None else "",
+            delivery_count=int(deliveries[0] or 0),
+            last_delivered_at=deliveries[1],
+            delivery_channels=tuple(sorted(str(channel) for channel in channels)),
         )
 
 

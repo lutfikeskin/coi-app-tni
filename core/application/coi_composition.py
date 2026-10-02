@@ -32,7 +32,12 @@ from core.application.coi_workflow import (
     safe_bulk_zip_filename,
     safe_coi_pdf_filename,
 )
-from core.application.document_fingerprints import fingerprint_pdf, stamp_document_id
+from core.application.document_fingerprints import (
+    pdf_sha256,
+    record_fingerprint,
+    stamp_document_id,
+)
+from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
 from core.application.dto.coi import (
     COI_TYPES,
     CoiCompositionJobRead,
@@ -885,16 +890,14 @@ class CoiCompositionService:
         """Persist generated COI holders after download or successful Gmail draft delivery.
 
         ``delivered_pdfs`` maps holder name to the exact PDF delivered ("" for a
-        single job's one PDF) so each issuance records its fingerprint. Callers
-        pass bytes they already hold; this never fetches the artifact again.
+        single job's one PDF) so each issuance links to its fingerprint by hash.
+        Callers pass bytes they already hold; this never fetches the artifact.
         """
         interests = self._generated_interests_for_job(
             job_uuid,
             holder_names=holder_names,
         )
-        fingerprints = {
-            name: fingerprint_pdf(pdf) for name, pdf in (delivered_pdfs or {}).items() if pdf
-        }
+        hashes = {name: pdf_sha256(pdf) for name, pdf in (delivered_pdfs or {}).items() if pdf}
         results: list[COIInterestRecordResult] = []
         for interest in interests:
             result = self.workflow.record_generated_interest(
@@ -906,10 +909,21 @@ class CoiCompositionService:
                 interest_id=result.interest_id,
                 delivery_channel=delivery_channel,
                 correlation_id=correlation_id,
-                fingerprint=fingerprints.get(interest.holder_name, fingerprints.get("")),
+                content_sha256=hashes.get(interest.holder_name, hashes.get("")),
             )
             results.append(result)
         return results
+
+    def _record_fingerprint(self, pdf: bytes, policy, holder_name: str) -> None:
+        if self.session is not None:
+            record_fingerprint(
+                self.session,
+                pdf,
+                document_kind=DOCUMENT_KIND_CERTIFICATE,
+                policy=policy,
+                holder_name=holder_name,
+                actor=self.actor,
+            )
 
     def delivered_pdfs(self, job_uuid: str, content: bytes) -> dict[str, bytes]:
         """Map holder name to certificate PDF for a downloaded artifact.
@@ -1229,11 +1243,13 @@ class CoiCompositionService:
                 str(payload.get("insured_name") or policy.insured_name or ""),
                 str(holder.get("name") or ""),
             )
+            final_pdf = stamp_document_id(result.pdf)
             stored = self.artifact_store.put(
                 storage_key,
-                stamp_document_id(result.pdf),
+                final_pdf,
                 content_type="application/pdf",
             )
+            self._record_fingerprint(final_pdf, policy, str(holder.get("name") or ""))
             running = self.operations.get(job.job_uuid)
             if running is None:
                 raise ApplicationValidationError("The certificate generation job was lost.")
@@ -1370,7 +1386,9 @@ class CoiCompositionService:
                         insured_name,
                         holder_name,
                     )
-                    archive.writestr(filename, stamp_document_id(pdf))
+                    final_pdf = stamp_document_id(pdf)
+                    archive.writestr(filename, final_pdf)
+                    self._record_fingerprint(final_pdf, policy, holder_name)
                     holder_names.append(holder_name)
                     generated_count += 1
 

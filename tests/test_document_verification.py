@@ -1,4 +1,4 @@
-"""Issued-document fingerprints and the admin Verify Document check."""
+"""Generated-document fingerprints and the admin Verify Document check."""
 
 from __future__ import annotations
 
@@ -17,13 +17,19 @@ from core.application.document_fingerprints import (
     DOCUMENT_ID_METADATA_KEY,
     fingerprint_pdf,
     read_document_id,
+    record_fingerprint,
     stamp_document_id,
 )
-from core.application.document_issuances import record_document_issuance
 from core.application.document_verification import DocumentVerificationService
 from core.application.letter_documents import LetterDocumentService
 from core.audit import AuditActor
-from core.database import Artifact, DocumentIssuance, Policy, init_db
+from core.database import (
+    Artifact,
+    DocumentFingerprintRecord,
+    DocumentIssuance,
+    Policy,
+    init_db,
+)
 from core.platform.unit_of_work import UnitOfWork
 from tests.agent_support import seed_policies
 from tests.test_web_coi import _patch_holders, _seed_policy, _session, _settings, _write_holders
@@ -55,17 +61,17 @@ def _with_document_id(pdf: bytes, document_uid: str) -> bytes:
     return buffer.getvalue()
 
 
-def _issue(engine, pdf: bytes) -> int:
+def _produce(engine, pdf: bytes) -> int:
+    """Record a generated certificate the way generation does; return its id."""
     policy_id = _seed_policy(engine)
     with UnitOfWork(engine) as uow:
-        row = record_document_issuance(
+        row = record_fingerprint(
             uow.session,
-            policy=uow.session.get(Policy, policy_id),
+            pdf,
             document_kind="certificate_of_insurance",
+            policy=uow.session.get(Policy, policy_id),
             holder_name="Acme Logistics",
-            delivery_channel="single_pdf",
-            actor_email="operator@example.com",
-            fingerprint=fingerprint_pdf(pdf),
+            actor=AuditActor(user_id=None, email="operator@example.com", role="user"),
         )
         uow.commit()
         return int(row.id)
@@ -94,12 +100,14 @@ def test_stamp_adds_a_readable_id_and_leaves_unparseable_bytes_alone():
 def test_verify_tells_genuine_edited_unknown_and_unreadable_copies_apart(tmp_path):
     engine = init_db(str(tmp_path / "verify.db"))
     issued = stamp_document_id(_text_pdf(ISSUED_LINES))
-    issuance_id = _issue(engine, issued)
+    fingerprint_id = _produce(engine, issued)
 
     genuine = _verify(engine, issued)
     assert genuine.status == "genuine"
     assert genuine.matched_by == "hash"
-    assert genuine.issued.issuance_id == issuance_id
+    assert genuine.issued.fingerprint_id == fingerprint_id
+    assert genuine.issued.prepared_by == "operator@example.com"
+    assert genuine.issued.delivery_count == 0
     assert genuine.issued.policy_number == "COI-WEB-1"
 
     edited_lines = [
@@ -119,7 +127,7 @@ def test_verify_tells_genuine_edited_unknown_and_unreadable_copies_apart(tmp_pat
     result = _verify(engine, _text_pdf(edited_lines))
     assert result.status == "modified"
     assert result.matched_by == "policy_number"
-    assert result.issued.issuance_id == issuance_id
+    assert result.issued.fingerprint_id == fingerprint_id
     assert len(result.changes) == 1
 
     # Same text, different bytes: not the delivered file, but nothing to list.
@@ -133,14 +141,14 @@ def test_verify_tells_genuine_edited_unknown_and_unreadable_copies_apart(tmp_pat
     blank = fitz.open()
     blank.new_page()
     assert _verify(engine, blank.tobytes()).status == "no_text"
-    # Another tenant's issuances are never matched.
+    # Another tenant's documents are never matched.
     assert _verify(engine, issued, tenant_id=2).status == "not_found"
 
 
 def test_copied_hidden_id_alone_never_proves_a_document_is_ours(tmp_path):
     engine = init_db(str(tmp_path / "forged-id.db"))
     issued = stamp_document_id(_text_pdf(ISSUED_LINES))
-    _issue(engine, issued)
+    _produce(engine, issued)
     # Metadata is writable: an unrelated PDF carrying a real id is still not ours.
     forged = _with_document_id(
         _text_pdf(["Quarterly newsletter", "Nothing to do with insurance"]),
@@ -158,10 +166,10 @@ def test_copied_hidden_id_alone_never_proves_a_document_is_ours(tmp_path):
 def test_policy_number_match_survives_policy_deletion(tmp_path):
     engine = init_db(str(tmp_path / "deleted-policy.db"))
     issued = stamp_document_id(_text_pdf(ISSUED_LINES))
-    issuance_id = _issue(engine, issued)
+    fingerprint_id = _produce(engine, issued)
     with UnitOfWork(engine) as uow:
         # What ON DELETE SET NULL leaves behind once the policy row is gone.
-        row = uow.session.get(DocumentIssuance, issuance_id)
+        row = uow.session.get(DocumentFingerprintRecord, fingerprint_id)
         assert row.policy_number == "COI-WEB-1"
         policy = uow.session.get(Policy, row.policy_id)
         row.policy_id = None
@@ -172,7 +180,7 @@ def test_policy_number_match_survives_policy_deletion(tmp_path):
     result = _verify(engine, _text_pdf(edited))
     assert result.status == "modified"
     assert result.matched_by == "policy_number"
-    assert result.issued.issuance_id == issuance_id
+    assert result.issued.fingerprint_id == fingerprint_id
     assert result.issued.policy_number == "COI-WEB-1"
 
 
@@ -217,7 +225,7 @@ def _htmx(session) -> dict[str, str]:
     return {"HX-Request": "true", "X-CSRF-Token": session.csrf_token}
 
 
-def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tmp_path):
+def test_coi_generation_records_fingerprints_and_admins_can_verify(monkeypatch, tmp_path):
     db_path = tmp_path / "coi-fingerprints.db"
     holders = tmp_path / "holders.json"
     _write_holders(holders)
@@ -235,21 +243,29 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
         single = _generate(client, operator, policy_id, ["Acme Logistics"], "single")
         bulk = _generate(client, operator, policy_id, ["Acme Logistics", "Beta Brokers"], "bulk")
 
+        with zipfile.ZipFile(io.BytesIO(bulk)) as archive:
+            members = [archive.read(name) for name in archive.namelist()]
+        delivered = [hashlib.sha256(pdf).hexdigest() for pdf in (single, *members)]
         with UnitOfWork(engine) as uow:
+            # Every generated certificate is fingerprinted, each with its own id.
+            prints = uow.session.query(DocumentFingerprintRecord).order_by(
+                DocumentFingerprintRecord.id
+            )
+            assert [(r.holder_name, r.content_sha256) for r in prints] == list(
+                zip(["Acme Logistics", "Acme Logistics", "Beta Brokers"], delivered, strict=True)
+            )
+            assert len({r.document_uid for r in prints}) == 3
+            assert "Certificate holder: Beta Brokers" in prints[2].content_text
+            # Deliveries link to those fingerprints by hash.
             rows = uow.session.query(DocumentIssuance).order_by(DocumentIssuance.id).all()
-            assert [(r.holder_name, r.delivery_channel) for r in rows] == [
-                ("Acme Logistics", "single_pdf"),
-                ("Acme Logistics", "bulk_zip"),
-                ("Beta Brokers", "bulk_zip"),
-            ]
-            with zipfile.ZipFile(io.BytesIO(bulk)) as archive:
-                members = [archive.read(name) for name in archive.namelist()]
-            assert [r.content_sha256 for r in rows] == [
-                hashlib.sha256(pdf).hexdigest() for pdf in (single, *members)
-            ]
-            assert all(r.document_uid for r in rows)
-            assert len({r.document_uid for r in rows}) == 3
-            assert "Certificate holder: Beta Brokers" in rows[2].content_text
+            assert [(r.holder_name, r.delivery_channel, r.content_sha256) for r in rows] == list(
+                zip(
+                    ["Acme Logistics", "Acme Logistics", "Beta Brokers"],
+                    ["single_pdf", "bulk_zip", "bulk_zip"],
+                    delivered,
+                    strict=True,
+                )
+            )
 
         page = client.get("/admin/document-verification")
         assert page.status_code == 403
@@ -266,6 +282,7 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
         assert genuine.text.lstrip().startswith('<div id="verify-result"')
         assert "Genuine — unchanged" in genuine.text
         assert "Acme Logistics" in genuine.text
+        assert "PDF download · 1 time" in genuine.text
 
         # The checked file opens in the browser's own viewer for its uploader only.
         assert 'id="verify-preview" class="verify-preview"' in genuine.text
@@ -306,24 +323,36 @@ def test_coi_downloads_record_fingerprints_and_admins_can_verify(monkeypatch, tm
         assert "Only PDF documents are accepted." in not_pdf.text
 
 
-def test_letter_download_records_the_stamped_pdf_fingerprint(tmp_path):
+def test_letter_is_verifiable_from_generation_even_if_saved_from_the_preview(tmp_path):
     engine = init_db(str(tmp_path / "letter-fingerprint.db"))
     ids = seed_policies(engine)
+    store = InMemoryArtifactStore()
+    actor = AuditActor(user_id=3, email="operator@example.com", role="user")
     with UnitOfWork(engine) as uow:
-        actor = AuditActor(user_id=3, email="operator@example.com", role="user")
-        service = LetterDocumentService(uow.session, InMemoryArtifactStore(), actor=actor)
+        service = LetterDocumentService(uow.session, store, actor=actor)
         letter = service.generate("no_loss", ids["auto"], {"insured_name": "Stored Name LLC"})
-        loaded = service.load("no_loss", letter.preview_key)
-        assert service.record_download(loaded) is True
+        pdf = service.load("no_loss", letter.preview_key).pdf
         uow.commit()
-        delivered = loaded.pdf
 
-    assert read_document_id(delivered)
+    assert read_document_id(pdf)
+    # Saved from the preview viewer: never downloaded, still provably ours.
     with UnitOfWork(engine) as uow:
-        row = uow.session.query(DocumentIssuance).one()
-        assert row.content_sha256 == hashlib.sha256(delivered).hexdigest()
-        assert row.document_uid == read_document_id(delivered)
+        row = uow.session.query(DocumentFingerprintRecord).one()
+        assert row.content_sha256 == hashlib.sha256(pdf).hexdigest()
+        assert row.document_uid == read_document_id(pdf)
         assert row.content_text
-        result = DocumentVerificationService(uow.session, tenant_id=1).verify(delivered)
+        result = DocumentVerificationService(uow.session, tenant_id=1).verify(pdf)
     assert result.status == "genuine"
     assert result.issued.document_kind == "no_loss_statement"
+    assert result.issued.delivery_count == 0
+
+    with UnitOfWork(engine) as uow:
+        service = LetterDocumentService(uow.session, store, actor=actor)
+        assert service.record_download(service.load("no_loss", letter.preview_key)) is True
+        uow.commit()
+    with UnitOfWork(engine) as uow:
+        issuance = uow.session.query(DocumentIssuance).one()
+        assert issuance.content_sha256 == hashlib.sha256(pdf).hexdigest()
+        result = DocumentVerificationService(uow.session, tenant_id=1).verify(pdf)
+    assert result.issued.delivery_count == 1
+    assert result.issued.delivery_channels == ("single_pdf",)

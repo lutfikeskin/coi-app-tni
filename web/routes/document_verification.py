@@ -41,9 +41,11 @@ def _page(
     status_code: int = 200,
 ):
     preview_href = f"{VERIFY_PATH}/preview/{preview_id}" if preview_id else ""
-    issued_label = (
-        business_time.format_datetime(result.issued.issued_at)
-        if result is not None and result.issued is not None
+    issued = result.issued if result is not None else None
+    issued_label = business_time.format_datetime(issued.prepared_at) if issued else ""
+    delivered_label = (
+        business_time.format_datetime(issued.last_delivered_at)
+        if issued is not None and issued.last_delivered_at is not None
         else ""
     )
     if request.method == "POST" and wants_fragment_response(request):
@@ -55,6 +57,7 @@ def _page(
                 "filename": filename,
                 "error": error,
                 "issued_label": issued_label,
+                "delivered_label": delivered_label,
                 "preview_href": preview_href,
                 "preview_oob": True,
             },
@@ -69,6 +72,7 @@ def _page(
             "filename": filename,
             "error": error,
             "issued_label": issued_label,
+            "delivered_label": delivered_label,
             "preview_href": preview_href,
             "max_mb": VERIFY_MAX_BYTES // (1024 * 1024),
         }

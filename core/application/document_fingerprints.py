@@ -1,10 +1,11 @@
-"""Fingerprints that prove which issued documents were changed after delivery.
+"""Fingerprints that prove whether a returned document is one we produced.
 
-Each delivered PDF gets an invisible document id in its metadata when it is
-generated. When the PDF is issued, its exact SHA-256 and normalized page text
-are stored on the issuance row. A copy sent back later is genuine only when its
-hash matches; otherwise its text is compared with the issued text. The hidden id
-only helps find the original record and is never treated as proof.
+Each final PDF gets an invisible document id in its metadata and, when it is
+generated, a DocumentFingerprintRecord with its exact SHA-256, the id and its
+normalized page text. Recording at generation (not delivery) keeps copies saved
+from a preview viewer verifiable. A copy sent back later is genuine only when
+its hash matches; otherwise its text is compared with the recorded text. The
+hidden id only helps find the record and is never treated as proof.
 """
 
 from __future__ import annotations
@@ -16,6 +17,11 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 import pypdf
+from sqlalchemy.orm import Session
+
+from core.application.identity_service import DEFAULT_TENANT_ID
+from core.audit import AuditActor
+from core.database import DocumentFingerprintRecord, Policy
 
 logger = logging.getLogger(__name__)
 
@@ -75,3 +81,30 @@ def fingerprint_pdf(pdf: bytes) -> DocumentFingerprint:
         document_uid=read_document_id(pdf),
         text=normalized_text(pdf),
     )
+
+
+def record_fingerprint(
+    session: Session,
+    pdf: bytes,
+    *,
+    document_kind: str,
+    policy: Policy,
+    holder_name: str = "",
+    actor: AuditActor | None = None,
+) -> DocumentFingerprintRecord:
+    """Record one generated PDF so any copy of it can be verified later."""
+    fingerprint = fingerprint_pdf(pdf)
+    row = DocumentFingerprintRecord(
+        tenant_id=DEFAULT_TENANT_ID,
+        document_kind=document_kind,
+        policy_id=policy.id,
+        policy_number=str(policy.policy_number or "").strip() or None,
+        holder_name=str(holder_name or "").strip() or None,
+        content_sha256=fingerprint.sha256,
+        document_uid=fingerprint.document_uid,
+        content_text=fingerprint.text,
+        actor_user_id=actor.user_id if actor is not None else None,
+        actor_email=actor.email if actor is not None else None,
+    )
+    session.add(row)
+    return row
