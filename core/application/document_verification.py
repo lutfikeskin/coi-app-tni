@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -33,7 +34,7 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 
 # A candidate must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
-MAX_CANDIDATES = 200
+_CANDIDATE_BATCH = 500
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
 # like the Create COI preview; expired copies are deleted by artifact cleanup.
 PREVIEW_JOB_TYPE = "document.verify_preview"
@@ -166,12 +167,12 @@ class DocumentVerificationService:
         return content, str(artifact.filename)
 
     def verify(self, pdf: bytes) -> VerificationResult:
-        exact = self._fingerprints(DocumentFingerprintRecord.content_sha256 == pdf_sha256(pdf))
-        if exact:
+        exact = self._exact(pdf_sha256(pdf))
+        if exact is not None:
             return VerificationResult(
                 status="genuine",
                 matched_by="hash",
-                issued=self._issued(exact[0]),
+                issued=self._issued(exact),
                 similarity=1.0,
             )
 
@@ -184,32 +185,43 @@ class DocumentVerificationService:
         # must still be close enough before a copy counts as one of ours.
         document_uid = read_document_id(pdf)
         if document_uid:
-            candidates = self._fingerprints(DocumentFingerprintRecord.document_uid == document_uid)
+            candidates = self._candidate_texts(
+                DocumentFingerprintRecord.document_uid == document_uid
+            )
             result = self._compare(candidates, received, matched_by="document_id")
             if result.similarity >= MIN_TEXT_SIMILARITY:
                 return result
-        candidates = self._fingerprints_for_policy_numbers(text)
-        result = self._compare(candidates, received, matched_by="policy_number")
+        condition = self._policy_number_condition(text)
+        if condition is None:
+            return VerificationResult(status="not_found")
+        result = self._compare(
+            self._candidate_texts(condition), received, matched_by="policy_number"
+        )
         if result.similarity < MIN_TEXT_SIMILARITY:
             return VerificationResult(status="not_found")
         return result
 
     def _compare(
-        self,
-        candidates: list[DocumentFingerprintRecord],
-        received: list[str],
-        *,
-        matched_by: MatchedBy,
+        self, candidates: Iterable[tuple[int, str]], received: list[str], *, matched_by: MatchedBy
     ) -> VerificationResult:
-        best: tuple[float, DocumentFingerprintRecord, list[str]] | None = None
-        for row in candidates:
-            issued = (row.content_text or "").split("\n") if row.content_text else []
-            ratio = difflib.SequenceMatcher(None, issued, received, autojunk=False).ratio()
-            if best is None or ratio > best[0]:
-                best = (ratio, row, issued)
+        """Pick the closest candidate text. Every candidate is considered; the
+        cheap upper bounds skip those that cannot beat the best so far."""
+        matcher = difflib.SequenceMatcher(None, autojunk=False)
+        matcher.set_seq2(received)
+        best: tuple[float, int, list[str]] | None = None
+        for fingerprint_id, content_text in candidates:
+            issued = content_text.split("\n") if content_text else []
+            matcher.set_seq1(issued)
+            floor = best[0] if best is not None else -1.0
+            if matcher.real_quick_ratio() <= floor or matcher.quick_ratio() <= floor:
+                continue
+            ratio = matcher.ratio()
+            if ratio > floor:
+                best = (ratio, fingerprint_id, issued)
         if best is None:
             return VerificationResult(status="not_found")
-        ratio, row, issued = best
+        ratio, fingerprint_id, issued = best
+        row = self.session.get(DocumentFingerprintRecord, fingerprint_id)
         return VerificationResult(
             status="modified",
             matched_by=matched_by,
@@ -219,36 +231,39 @@ class DocumentVerificationService:
             issued_text=row.content_text or "",
         )
 
-    def _fingerprints(self, condition) -> list[DocumentFingerprintRecord]:
-        return list(
-            self.session.scalars(
-                select(DocumentFingerprintRecord)
-                .where(DocumentFingerprintRecord.tenant_id == self.tenant_id, condition)
-                .order_by(DocumentFingerprintRecord.created_at, DocumentFingerprintRecord.id)
-                .limit(MAX_CANDIDATES)
+    def _exact(self, sha256: str) -> DocumentFingerprintRecord | None:
+        return self.session.scalars(
+            select(DocumentFingerprintRecord)
+            .where(
+                DocumentFingerprintRecord.tenant_id == self.tenant_id,
+                DocumentFingerprintRecord.content_sha256 == sha256,
             )
-        )
+            .order_by(DocumentFingerprintRecord.created_at, DocumentFingerprintRecord.id)
+            .limit(1)
+        ).first()
 
-    def _fingerprints_for_policy_numbers(self, text: str) -> list[DocumentFingerprintRecord]:
+    def _candidate_texts(self, condition) -> Iterator[tuple[int, str]]:
+        # Stream id and text only (newest first), never truncating: an older
+        # document must stay matchable however many were generated since.
+        rows = self.session.execute(
+            select(DocumentFingerprintRecord.id, DocumentFingerprintRecord.content_text)
+            .where(
+                DocumentFingerprintRecord.tenant_id == self.tenant_id,
+                DocumentFingerprintRecord.content_text.is_not(None),
+                condition,
+            )
+            .order_by(
+                DocumentFingerprintRecord.created_at.desc(), DocumentFingerprintRecord.id.desc()
+            )
+            .execution_options(yield_per=_CANDIDATE_BATCH)
+        )
+        for fingerprint_id, content_text in rows:
+            yield int(fingerprint_id), str(content_text)
+
+    def _policy_number_condition(self, text: str):
         # Matches the policy number snapshot, so a deleted policy still matches.
         tokens = {match.group(0) for match in _TOKEN.finditer(text)}
-        if not tokens:
-            return []
-        return list(
-            self.session.scalars(
-                select(DocumentFingerprintRecord)
-                .where(
-                    DocumentFingerprintRecord.tenant_id == self.tenant_id,
-                    DocumentFingerprintRecord.content_text.is_not(None),
-                    DocumentFingerprintRecord.policy_number.in_(sorted(tokens)),
-                )
-                .order_by(
-                    DocumentFingerprintRecord.created_at.desc(),
-                    DocumentFingerprintRecord.id.desc(),
-                )
-                .limit(MAX_CANDIDATES)
-            )
-        )
+        return DocumentFingerprintRecord.policy_number.in_(sorted(tokens)) if tokens else None
 
     def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:
         policy = row.policy

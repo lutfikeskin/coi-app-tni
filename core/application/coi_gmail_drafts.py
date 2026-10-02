@@ -319,11 +319,22 @@ class CoiGmailDraftService:
             raise ApplicationValidationError(
                 "Only ambiguous or failed Gmail draft operations can be reconciled."
             )
+        was_succeeded = operation.status == "succeeded"
         reconciled = self.draft_operations.reconcile_operation(
             operation,
             credentials_info=credentials_info,
             account_email=account_email,
         )
+        # A draft confirmed by reconciliation was delivered like any other:
+        # record it once, on the transition, so repeat reconciles add nothing.
+        if not was_succeeded and reconciled.status == "succeeded" and detail.holder_name:
+            self.composition.record_generated_interests_for_job(
+                job_uuid,
+                holder_names=(detail.holder_name,),
+                delivered_pdfs={detail.holder_name: reconciled.attachment_pdf},
+                correlation_id=COIDeliveryService.new_correlation_id("gmail"),
+                delivery_channel="gmail_draft",
+            )
         return self.draft_operations.snapshot(reconciled)
 
     def _process_and_record(

@@ -465,10 +465,22 @@ def test_owner_can_reconcile_own_ambiguous_draft(monkeypatch, tmp_path):
             data={"_csrf": session.csrf_token, "operation_uuid": own_uuid},
             headers={"X-CSRF-Token": session.csrf_token},
         )
+        # Reconciling an already-confirmed draft must not record it twice.
+        again = client.post(
+            f"{job_url}/gmail-draft/reconcile",
+            data={"_csrf": session.csrf_token, "operation_uuid": own_uuid},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
 
     assert response.status_code == 200
+    assert again.status_code == 200
     assert "Gmail draft operation was not found." not in response.text
     with UnitOfWork(engine) as uow:
         row = uow.session.query(COIEmailOperation).filter_by(operation_uuid=own_uuid).one()
         assert row.status == "succeeded"
         assert row.provider_draft_id == "draft-9"
+        # The confirmed draft counts as a delivery of its exact attachment.
+        deliveries = uow.session.query(DocumentIssuance).filter_by(delivery_channel="gmail_draft")
+        assert [d.content_sha256 for d in deliveries] == [
+            hashlib.sha256(row.attachment_pdf).hexdigest()
+        ]

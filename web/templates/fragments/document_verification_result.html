@@ -52,7 +52,7 @@
     <dl class="admin-stats">
       {% if result.status == "genuine" %}
       <div><dt>Match</dt><dd>Exact<small>Same file fingerprint</small></dd></div>
-      <div><dt>Times delivered</dt><dd>{{ result.issued.delivery_count }}<small>{% if result.issued.delivery_count %}Downloads and Gmail drafts{% else %}Saved from a preview{% endif %}</small></dd></div>
+      <div><dt>Times delivered</dt><dd>{{ result.issued.delivery_count }}<small>{% if result.issued.delivery_count %}Downloads and Gmail drafts{% else %}None recorded{% endif %}</small></dd></div>
       {% else %}
       <div><dt>Changes found</dt><dd>{{ result.changes | length }}<small>Text differences</small></dd></div>
       <div><dt>Text similarity</dt><dd>{{ '%.1f' | format(result.similarity * 100) }}%<small>To the issued text</small></dd></div>
@@ -69,7 +69,7 @@
         {% if issued.policy_id %}<div><dt>Policy</dt><dd><a class="admin-text-link" href="/database/policies/{{ issued.policy_id }}">{{ issued.policy_number or "Open policy" }}</a>{% if issued.insured_name %} · {{ issued.insured_name }}{% endif %}</dd></div>{% endif %}
         <div><dt>Holder / addressee</dt><dd>{{ issued.holder_name }}</dd></div>
         <div><dt>Prepared</dt><dd>{{ issued_label }}{% if issued.prepared_by %} by {{ issued.prepared_by }}{% endif %}</dd></div>
-        <div><dt>Delivered</dt><dd>{% if issued.delivery_count %}{% for channel in issued.delivery_channels %}{{ channel_labels.get(channel, channel) }}{% if not loop.last %}, {% endif %}{% endfor %} · {{ issued.delivery_count }} time{{ "" if issued.delivery_count == 1 else "s" }}, last {{ delivered_label }}{% else %}No download or Gmail draft recorded — likely saved from a preview{% endif %}</dd></div>
+        <div><dt>Delivered</dt><dd>{% if issued.delivery_count %}{% for channel in issued.delivery_channels %}{{ channel_labels.get(channel, channel) }}{% if not loop.last %}, {% endif %}{% endfor %} · {{ issued.delivery_count }} time{{ "" if issued.delivery_count == 1 else "s" }}, last {{ delivered_label }}{% else %}No download or Gmail draft recorded{% endif %}</dd></div>
       </dl>
     </div>
   </section>

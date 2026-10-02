@@ -184,6 +184,30 @@ def test_policy_number_match_survives_policy_deletion(tmp_path):
     assert result.issued.policy_number == "COI-WEB-1"
 
 
+def test_older_documents_stay_matchable_behind_many_newer_ones(tmp_path):
+    engine = init_db(str(tmp_path / "many-candidates.db"))
+    oldest = stamp_document_id(_text_pdf(ISSUED_LINES))
+    oldest_id = _produce(engine, oldest)
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(
+            Policy, uow.session.get(DocumentFingerprintRecord, oldest_id).policy_id
+        )
+        for index in range(250):
+            record_fingerprint(
+                uow.session,
+                _text_pdf(["Policy number: COI-WEB-1", f"Unrelated letter {index}"]),
+                document_kind="no_loss_statement",
+                policy=policy,
+            )
+        uow.commit()
+
+    # The id is gone (re-saved elsewhere), so only the policy number can find it.
+    edited = [line.replace("Acme Logistics", "Someone Else") for line in ISSUED_LINES]
+    result = _verify(engine, _text_pdf(edited))
+    assert result.status == "modified"
+    assert result.issued.fingerprint_id == oldest_id
+
+
 def _fake_text_generator(monkeypatch) -> None:
     class _TextGenerator:
         def generate_coi(self, policy_data, holder_data, desc_font_size=8):
