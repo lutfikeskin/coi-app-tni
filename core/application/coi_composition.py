@@ -856,7 +856,7 @@ class CoiCompositionService:
         correlation_id = detail.correlation_id if detail else None
         self.record_generated_interests_for_job(
             job_uuid,
-            delivered_pdfs=self.delivered_pdfs(job_uuid, content) if content else None,
+            delivered_sha256=self.delivered_hashes(job_uuid, content) if content else None,
             correlation_id=correlation_id,
             delivery_channel=(
                 "bulk_zip"
@@ -883,21 +883,21 @@ class CoiCompositionService:
         job_uuid: str,
         *,
         holder_names: list[str] | tuple[str, ...] | None = None,
-        delivered_pdfs: Mapping[str, bytes] | None = None,
+        delivered_sha256: Mapping[str, str] | None = None,
         correlation_id: str | None = None,
         delivery_channel: str = "single_pdf",
     ) -> list[COIInterestRecordResult]:
         """Persist generated COI holders after download or successful Gmail draft delivery.
 
-        ``delivered_pdfs`` maps holder name to the exact PDF delivered ("" for a
-        single job's one PDF) so each issuance links to its fingerprint by hash.
-        Callers pass bytes they already hold; this never fetches the artifact.
+        ``delivered_sha256`` maps holder name to the SHA-256 of the exact PDF
+        delivered ("" for a single job's one PDF) so each issuance links to its
+        fingerprint. Callers pass hashes they already hold; nothing is fetched.
         """
         interests = self._generated_interests_for_job(
             job_uuid,
             holder_names=holder_names,
         )
-        hashes = {name: pdf_sha256(pdf) for name, pdf in (delivered_pdfs or {}).items() if pdf}
+        hashes = {name: sha for name, sha in (delivered_sha256 or {}).items() if sha}
         results: list[COIInterestRecordResult] = []
         for interest in interests:
             result = self.workflow.record_generated_interest(
@@ -925,24 +925,24 @@ class CoiCompositionService:
                 actor=self.actor,
             )
 
-    def delivered_pdfs(self, job_uuid: str, content: bytes) -> dict[str, bytes]:
-        """Map holder name to certificate PDF for a downloaded artifact.
+    def delivered_hashes(self, job_uuid: str, content: bytes) -> dict[str, str]:
+        """Map holder name to certificate PDF hash for a downloaded artifact.
 
         A single job's PDF is keyed by "". Bulk ZIP members follow the order of
         the generated holder names, as the bulk Gmail drafts do.
         """
         if content.startswith(b"%PDF"):
-            return {"": content}
+            return {"": pdf_sha256(content)}
         detail = self.job_detail(job_uuid)
         names = list(detail.holder_names) if detail is not None else []
-        pdfs: dict[str, bytes] = {}
+        hashes: dict[str, str] = {}
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 for name, member in zip(names, archive.namelist(), strict=False):
-                    pdfs.setdefault(name, archive.read(member))
+                    hashes.setdefault(name, pdf_sha256(archive.read(member)))
         except zipfile.BadZipFile:
             return {}
-        return pdfs
+        return hashes
 
     def _holder_snapshot(self, holder: dict) -> dict[str, str]:
         return {

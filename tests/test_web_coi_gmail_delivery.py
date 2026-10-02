@@ -456,6 +456,12 @@ def test_owner_can_reconcile_own_ambiguous_draft(monkeypatch, tmp_path):
         lambda gmail_service, message_id: {"id": "draft-9", "message": {"id": "msg-9"}},
     )
     own_uuid = _ambiguous_operation(engine, actor_user_id=owner_id, policy_id=policy_id)
+    # Reconciled after the attachment bytes' retention ran: only the hash remains.
+    with UnitOfWork(engine) as uow:
+        uow.session.query(COIEmailOperation).filter_by(operation_uuid=own_uuid).update(
+            {"attachment_pdf": None}
+        )
+        uow.commit()
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -481,6 +487,4 @@ def test_owner_can_reconcile_own_ambiguous_draft(monkeypatch, tmp_path):
         assert row.provider_draft_id == "draft-9"
         # The confirmed draft counts as a delivery of its exact attachment.
         deliveries = uow.session.query(DocumentIssuance).filter_by(delivery_channel="gmail_draft")
-        assert [d.content_sha256 for d in deliveries] == [
-            hashlib.sha256(row.attachment_pdf).hexdigest()
-        ]
+        assert [d.content_sha256 for d in deliveries] == [row.attachment_sha256]
