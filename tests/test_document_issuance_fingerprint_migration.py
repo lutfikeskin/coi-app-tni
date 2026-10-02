@@ -7,8 +7,12 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
 
-_COLUMNS = {"content_sha256", "document_uid", "content_text"}
-_INDEXES = {"ix_document_issuances_content_sha256", "ix_document_issuances_document_uid"}
+_COLUMNS = {"content_sha256", "document_uid", "content_text", "policy_number"}
+_INDEXES = {
+    "ix_document_issuances_content_sha256",
+    "ix_document_issuances_document_uid",
+    "ix_document_issuances_policy_number",
+}
 _LEGACY_TABLE = (
     "CREATE TABLE document_issuances ("
     "id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL DEFAULT 1, "

@@ -137,6 +137,45 @@ def test_verify_tells_genuine_edited_unknown_and_unreadable_copies_apart(tmp_pat
     assert _verify(engine, issued, tenant_id=2).status == "not_found"
 
 
+def test_copied_hidden_id_alone_never_proves_a_document_is_ours(tmp_path):
+    engine = init_db(str(tmp_path / "forged-id.db"))
+    issued = stamp_document_id(_text_pdf(ISSUED_LINES))
+    _issue(engine, issued)
+    # Metadata is writable: an unrelated PDF carrying a real id is still not ours.
+    forged = _with_document_id(
+        _text_pdf(["Quarterly newsletter", "Nothing to do with insurance"]),
+        read_document_id(issued),
+    )
+    assert _verify(engine, forged).status == "not_found"
+    # A copy with the id but no text cannot be corroborated either.
+    blank = fitz.open()
+    blank.new_page()
+    assert _verify(engine, _with_document_id(blank.tobytes(), read_document_id(issued))).status == (
+        "no_text"
+    )
+
+
+def test_policy_number_match_survives_policy_deletion(tmp_path):
+    engine = init_db(str(tmp_path / "deleted-policy.db"))
+    issued = stamp_document_id(_text_pdf(ISSUED_LINES))
+    issuance_id = _issue(engine, issued)
+    with UnitOfWork(engine) as uow:
+        # What ON DELETE SET NULL leaves behind once the policy row is gone.
+        row = uow.session.get(DocumentIssuance, issuance_id)
+        assert row.policy_number == "COI-WEB-1"
+        policy = uow.session.get(Policy, row.policy_id)
+        row.policy_id = None
+        policy.policy_number = "RENUMBERED-1"
+        uow.commit()
+
+    edited = [line.replace("Acme Logistics", "Someone Else") for line in ISSUED_LINES]
+    result = _verify(engine, _text_pdf(edited))
+    assert result.status == "modified"
+    assert result.matched_by == "policy_number"
+    assert result.issued.issuance_id == issuance_id
+    assert result.issued.policy_number == "COI-WEB-1"
+
+
 def _fake_text_generator(monkeypatch) -> None:
     class _TextGenerator:
         def generate_coi(self, policy_data, holder_data, desc_font_size=8):

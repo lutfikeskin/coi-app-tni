@@ -74,6 +74,7 @@ def record_document_issuance(
         content_sha256=fingerprint.sha256 if fingerprint else None,
         document_uid=fingerprint.document_uid if fingerprint else None,
         content_text=fingerprint.text if fingerprint else None,
+        policy_number=str(policy.policy_number or "").strip() or None,
     )
     session.add(row)
     session.flush()

@@ -24,7 +24,7 @@ from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, Job
 from core.application.errors import ResourceNotFoundError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
-from core.database import Artifact, DocumentIssuance, Job, Policy
+from core.database import Artifact, DocumentIssuance, Job
 
 VerificationStatus = Literal["genuine", "modified", "not_found", "no_text"]
 MatchedBy = Literal["hash", "document_id", "policy_number", ""]
@@ -174,12 +174,16 @@ class DocumentVerificationService:
         text = normalized_text(pdf)
         document_uid = read_document_id(pdf)
         received = text.split("\n") if text else []
+        if not text:
+            # Without text nothing can corroborate a match, not even a hidden id.
+            return VerificationResult(status="no_text")
+        # Metadata is writable, so the hidden id only picks candidates; the text
+        # must still be close enough before a copy counts as one of ours.
         if document_uid:
             candidates = self._issuances(DocumentIssuance.document_uid == document_uid)
-            if candidates:
-                return self._compare(candidates, received, matched_by="document_id")
-        if not text:
-            return VerificationResult(status="no_text")
+            result = self._compare(candidates, received, matched_by="document_id")
+            if result.similarity >= MIN_TEXT_SIMILARITY:
+                return result
         candidates = self._issuances_for_policy_numbers(text)
         result = self._compare(candidates, received, matched_by="policy_number")
         if result.similarity < MIN_TEXT_SIMILARITY:
@@ -225,11 +229,10 @@ class DocumentVerificationService:
         return list(
             self.session.scalars(
                 select(DocumentIssuance)
-                .join(Policy, Policy.id == DocumentIssuance.policy_id)
                 .where(
                     DocumentIssuance.tenant_id == self.tenant_id,
                     DocumentIssuance.content_text.is_not(None),
-                    Policy.policy_number.in_(sorted(tokens)),
+                    DocumentIssuance.policy_number.in_(sorted(tokens)),
                 )
                 .order_by(DocumentIssuance.issued_at.desc(), DocumentIssuance.id.desc())
                 .limit(MAX_CANDIDATES)
@@ -246,7 +249,10 @@ class DocumentVerificationService:
             delivery_channel=str(row.delivery_channel or ""),
             actor_email=str(row.actor_email or ""),
             policy_id=row.policy_id,
-            policy_number=str(policy.policy_number or "") if policy is not None else "",
+            # The issuance keeps its own copy, so a deleted policy still shows its number.
+            policy_number=str(
+                row.policy_number or (policy.policy_number if policy is not None else "") or ""
+            ),
             insured_name=str(policy.insured_name or "") if policy is not None else "",
         )
 
