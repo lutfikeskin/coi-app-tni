@@ -23,10 +23,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Timeouts are about 3x a normal run, so a hung test stops within minutes
+# instead of GitHub's 6-hour default.
 jobs:
   provider-free:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +43,7 @@ jobs:
   chromium-e2e:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,6 +61,7 @@ jobs:
   postgresql:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16
@@ -98,22 +103,35 @@ jobs:
     # The daily schedule runs only this check.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # Decide before installing anything: without the key the run is a no-op,
+      # and the daily schedule should not pay for a dependency install.
+      - name: Check protected evaluation prerequisites
+        id: prerequisites
+        env:
+          GEMINI_API_KEY: ${{ secrets.EXTRACTION_ACCURACY_GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "Live evaluation is not configured; skipping."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.prerequisites.outputs.configured == 'true'
+        uses: actions/checkout@v4
+      - if: steps.prerequisites.outputs.configured == 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.lock
-      - run: pip install -c requirements.lock -r requirements.txt
-      - name: Check protected evaluation prerequisites
+      - if: steps.prerequisites.outputs.configured == 'true'
+        run: pip install -c requirements.lock -r requirements.txt
+      - name: Run the live extraction evaluation
+        if: steps.prerequisites.outputs.configured == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.EXTRACTION_ACCURACY_GEMINI_API_KEY }}
           ACCURACY_TIER: ${{ inputs.tier || 'sanitized' }}
           ACCURACY_ALLOW_LIVE: "1"
-        run: |
-          if [ -z "$GEMINI_API_KEY" ]; then
-            echo "Live evaluation is not configured; skipping."
-            exit 0
-          fi
-          python scripts/run_extraction_evaluation.py
+        run: python scripts/run_extraction_evaluation.py
