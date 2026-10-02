@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from core.application.identity_service import DEFAULT_TENANT_ID
 from core.audit import AuditActor
 from core.database import DocumentFingerprintRecord, Policy
+from utils.policy_number_utils import normalize_policy_number_for_matching
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ def record_fingerprint(
         document_kind=document_kind,
         policy_id=policy.id,
         policy_number=str(policy.policy_number or "").strip() or None,
+        policy_number_key=normalize_policy_number_for_matching(policy.policy_number),
         holder_name=str(holder_name or "").strip() or None,
         content_sha256=fingerprint.sha256,
         document_uid=fingerprint.document_uid,

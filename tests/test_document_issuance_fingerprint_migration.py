@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, inspect, text
 _FINGERPRINT_INDEXES = {
     "ix_document_fingerprints_sha256",
     "ix_document_fingerprints_document_uid",
-    "ix_document_fingerprints_policy_number",
+    "ix_document_fingerprints_policy_number_key",
 }
 _ISSUANCE_INDEX = "ix_document_issuances_content_sha256"
 _LEGACY_TABLE = (

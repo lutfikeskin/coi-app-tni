@@ -1450,7 +1450,7 @@ class DocumentFingerprintRecord(Base):
         ),
         Index("ix_document_fingerprints_sha256", "tenant_id", "content_sha256"),
         Index("ix_document_fingerprints_document_uid", "tenant_id", "document_uid"),
-        Index("ix_document_fingerprints_policy_number", "tenant_id", "policy_number"),
+        Index("ix_document_fingerprints_policy_number_key", "tenant_id", "policy_number_key"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1458,8 +1458,11 @@ class DocumentFingerprintRecord(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     document_kind = Column(String, nullable=False)
     policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
-    # Snapshot: a deleted policy clears policy_id but the number stays matchable.
+    # Snapshot as written, for display: a deleted policy clears policy_id, not this.
     policy_number = Column(String, nullable=True)
+    # The same number in matching form (letters and digits only), used to find
+    # a copy that lost its hidden id however the number was spaced or dashed.
+    policy_number_key = Column(String, nullable=True)
     holder_name = Column(String, nullable=True)
     content_sha256 = Column(String(64), nullable=False)
     document_uid = Column(String(64), nullable=True)

@@ -184,6 +184,35 @@ def test_policy_number_match_survives_policy_deletion(tmp_path):
     assert result.issued.policy_number == "COI-WEB-1"
 
 
+def test_policy_numbers_match_however_they_are_spaced_or_dashed(tmp_path):
+    engine = init_db(str(tmp_path / "spaced-number.db"))
+    policy_id = _seed_policy(engine)
+    lines = [line.replace("COI-WEB-1", "ca 7713042 05") for line in ISSUED_LINES]
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, policy_id)
+        policy.policy_number = "ca 7713042 05"  # kept as written
+        row = record_fingerprint(
+            uow.session,
+            stamp_document_id(_text_pdf(lines)),
+            document_kind="certificate_of_insurance",
+            policy=policy,
+        )
+        uow.session.flush()
+        issued_id = row.id
+        uow.commit()
+
+    # Re-saved without its hidden id, with the number printed another way.
+    edited = [
+        line.replace("ca 7713042 05", "CA-7713042-05").replace("Acme Logistics", "Someone Else")
+        for line in lines
+    ]
+    result = _verify(engine, _text_pdf(edited))
+    assert result.status == "modified"
+    assert result.matched_by == "policy_number"
+    assert result.issued.fingerprint_id == issued_id
+    assert result.issued.policy_number == "ca 7713042 05"
+
+
 def test_older_documents_stay_matchable_behind_many_newer_ones(tmp_path):
     engine = init_db(str(tmp_path / "many-candidates.db"))
     oldest = stamp_document_id(_text_pdf(ISSUED_LINES))

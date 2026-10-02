@@ -28,6 +28,7 @@ from core.application.errors import ResourceNotFoundError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
 from core.database import Artifact, DocumentFingerprintRecord, DocumentIssuance, Job
+from utils.policy_number_utils import normalize_policy_number_for_matching
 
 VerificationStatus = Literal["genuine", "modified", "not_found", "no_text"]
 MatchedBy = Literal["hash", "document_id", "policy_number", ""]
@@ -40,7 +41,11 @@ _CANDIDATE_BATCH = 500
 PREVIEW_JOB_TYPE = "document.verify_preview"
 PREVIEW_TTL = timedelta(minutes=10)
 _PREVIEW_SLOT = "preview"
-_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-/.]{3,39}")
+_WORD = re.compile(r"\S+")
+# A policy number may be printed across several words ("CA 7713042 05").
+_MAX_NUMBER_WORDS = 5
+_MIN_KEY_LENGTH = 4
+_MAX_KEY_LENGTH = 40
 
 
 @dataclass(frozen=True)
@@ -261,9 +266,9 @@ class DocumentVerificationService:
             yield int(fingerprint_id), str(content_text)
 
     def _policy_number_condition(self, text: str):
-        # Matches the policy number snapshot, so a deleted policy still matches.
-        tokens = {match.group(0) for match in _TOKEN.finditer(text)}
-        return DocumentFingerprintRecord.policy_number.in_(sorted(tokens)) if tokens else None
+        # Matches the snapshot's matching key, so a deleted policy still matches.
+        keys = policy_number_keys(text)
+        return DocumentFingerprintRecord.policy_number_key.in_(sorted(keys)) if keys else None
 
     def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:
         policy = row.policy
@@ -299,6 +304,23 @@ class DocumentVerificationService:
             last_delivered_at=deliveries[1],
             delivery_channels=tuple(sorted(str(channel) for channel in channels)),
         )
+
+
+def policy_number_keys(text: str) -> set[str]:
+    """Matching keys of every run of up to five words on each line of the text.
+
+    Keys use the policy-number matching rule (letters and digits only), so a
+    number matches however it is spaced, dashed or cased on the document.
+    """
+    keys: set[str] = set()
+    for line in text.splitlines():
+        words = _WORD.findall(line)
+        for start in range(len(words)):
+            for end in range(start + 1, min(start + _MAX_NUMBER_WORDS, len(words)) + 1):
+                key = normalize_policy_number_for_matching(" ".join(words[start:end]))
+                if key and _MIN_KEY_LENGTH <= len(key) <= _MAX_KEY_LENGTH:
+                    keys.add(key)
+    return keys
 
 
 def _changes(issued: list[str], received: list[str]) -> tuple[TextChange, ...]:

@@ -6,9 +6,9 @@ Create Date: 2026-10-02
 
 document_fingerprints is an append-only record of every final certificate or
 letter PDF the app produces: the SHA-256 of its exact bytes, the hidden
-document id stamped into it, its normalized page text and a policy number
-snapshot. It is written at generation, so a copy saved from a preview viewer
-is verifiable too. document_issuances gains content_sha256, linking each
+document id stamped into it, its normalized page text and the policy number
+(as written, plus its letters-and-digits matching key). It is written at
+generation, so a copy saved from a preview viewer is verifiable too. document_issuances gains content_sha256, linking each
 delivery to its fingerprint. Earlier documents have no fingerprint.
 """
 
@@ -38,6 +38,7 @@ def upgrade() -> None:
             nullable=True,
         ),
         sa.Column("policy_number", sa.String(), nullable=True),
+        sa.Column("policy_number_key", sa.String(), nullable=True),
         sa.Column("holder_name", sa.String(), nullable=True),
         sa.Column("content_sha256", sa.String(length=64), nullable=False),
         sa.Column("document_uid", sa.String(length=64), nullable=True),
@@ -65,9 +66,9 @@ def upgrade() -> None:
         ["tenant_id", "document_uid"],
     )
     op.create_index(
-        "ix_document_fingerprints_policy_number",
+        "ix_document_fingerprints_policy_number_key",
         "document_fingerprints",
-        ["tenant_id", "policy_number"],
+        ["tenant_id", "policy_number_key"],
     )
     with op.batch_alter_table("document_issuances") as batch:
         batch.add_column(sa.Column("content_sha256", sa.String(length=64), nullable=True))
@@ -78,7 +79,9 @@ def downgrade() -> None:
     with op.batch_alter_table("document_issuances") as batch:
         batch.drop_index(_ISSUANCE_SHA_INDEX)
         batch.drop_column("content_sha256")
-    op.drop_index("ix_document_fingerprints_policy_number", table_name="document_fingerprints")
+    op.drop_index(
+        "ix_document_fingerprints_policy_number_key", table_name="document_fingerprints"
+    )
     op.drop_index("ix_document_fingerprints_document_uid", table_name="document_fingerprints")
     op.drop_index("ix_document_fingerprints_sha256", table_name="document_fingerprints")
     op.drop_table("document_fingerprints")
