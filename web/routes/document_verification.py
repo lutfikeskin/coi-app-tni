@@ -1,9 +1,9 @@
-"""Admin check of a returned PDF against the documents this agency issued."""
+"""Check a returned PDF against the documents this agency issued (any signed-in user)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core import business_time
@@ -26,7 +26,9 @@ from web.security.authorization import require_http_capability
 router = APIRouter(tags=["document-verification"])
 templates = Jinja2Templates(directory="web/templates")
 
-VERIFY_PATH = "/admin/document-verification"
+VERIFY_PATH = "/documents/verify"
+# The page started as admin-only under /admin; keep old bookmarks working.
+LEGACY_VERIFY_PATH = "/admin/document-verification"
 VERIFY_MAX_BYTES = DEFAULT_MAX_PDF_BYTES
 
 
@@ -74,6 +76,7 @@ def _page(
             "issued_label": issued_label,
             "delivered_label": delivered_label,
             "preview_href": preview_href,
+            "verify_path": VERIFY_PATH,
             "max_mb": VERIFY_MAX_BYTES // (1024 * 1024),
         }
     )
@@ -91,6 +94,11 @@ async def _read_pdf(upload: UploadFile) -> bytes:
         raise PayloadTooLargeError(f"PDFs are limited to {VERIFY_MAX_BYTES // (1024 * 1024)} MB.")
     validate_pdf_magic_and_type(head=content[:8], content_type=upload.content_type)
     return content
+
+
+@router.get(LEGACY_VERIFY_PATH, include_in_schema=False)
+def legacy_document_verification_page():
+    return RedirectResponse(VERIFY_PATH, status_code=308)
 
 
 @router.get(VERIFY_PATH, response_class=HTMLResponse)

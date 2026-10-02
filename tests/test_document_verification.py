@@ -289,6 +289,7 @@ def test_coi_generation_records_fingerprints_and_admins_can_verify(monkeypatch, 
     operator = _session(engine)
     admin = _session(engine, role="admin", email="admin@example.com")
     other_admin = _session(engine, role="admin", email="second-admin@example.com")
+    pending = _session(engine, role="pending", email="pending@example.com")
     policy_id = _seed_policy(engine)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
@@ -320,17 +321,16 @@ def test_coi_generation_records_fingerprints_and_admins_can_verify(monkeypatch, 
                 )
             )
 
-        page = client.get("/admin/document-verification")
-        assert page.status_code == 403
-        files = {"file": ("returned.pdf", single, "application/pdf")}
-        denied = client.post("/admin/document-verification", files=files, headers=_htmx(operator))
-        assert denied.status_code == 403
-
-        client.cookies.set("coi_session", admin.raw_token)
-        page = client.get("/admin/document-verification")
+        # Any signed-in user can verify; the old admin URL still lands here.
+        legacy = client.get("/admin/document-verification", follow_redirects=False)
+        assert legacy.status_code == 308
+        assert legacy.headers["location"] == "/documents/verify"
+        page = client.get("/documents/verify")
         assert page.status_code == 200
         assert "Check document" in page.text
-        genuine = client.post("/admin/document-verification", files=files, headers=_htmx(admin))
+        assert 'href="/documents/verify"' in page.text  # in the operator's navigation
+        files = {"file": ("returned.pdf", single, "application/pdf")}
+        genuine = client.post("/documents/verify", files=files, headers=_htmx(operator))
         assert genuine.status_code == 200, genuine.text[-600:]
         assert genuine.text.lstrip().startswith('<div id="verify-result"')
         assert "Genuine — unchanged" in genuine.text
@@ -340,11 +340,14 @@ def test_coi_generation_records_fingerprints_and_admins_can_verify(monkeypatch, 
         # The checked file opens in the browser's own viewer for its uploader only.
         assert 'id="verify-preview" class="verify-preview"' in genuine.text
         preview_href = re.search(r'<iframe src="([^"#]+)#navpanes=0"', genuine.text).group(1)
+        assert preview_href.startswith("/documents/verify/preview/")
         preview = client.get(preview_href)
         assert preview.status_code == 200
         assert preview.content == single
         assert preview.headers["content-type"] == "application/pdf"
         assert preview.headers["content-disposition"].startswith("inline;")
+        client.cookies.set("coi_session", admin.raw_token)
+        assert client.get(preview_href).status_code == 404
         client.cookies.set("coi_session", other_admin.raw_token)
         assert client.get(preview_href).status_code == 404
         with UnitOfWork(engine) as uow:
@@ -352,15 +355,16 @@ def test_coi_generation_records_fingerprints_and_admins_can_verify(monkeypatch, 
                 {"expires_at": datetime.utcnow() - timedelta(seconds=1)}
             )
             uow.commit()
-        client.cookies.set("coi_session", admin.raw_token)
+        client.cookies.set("coi_session", operator.raw_token)
         assert client.get(preview_href).status_code == 404
 
         edited = _with_document_id(
             _text_pdf(["Insured: Ada Lovelace", "Certificate holder: Someone Else"]),
             read_document_id(single),
         )
+        client.cookies.set("coi_session", admin.raw_token)
         changed = client.post(
-            "/admin/document-verification",
+            "/documents/verify",
             files={"file": ("edited.pdf", edited, "application/pdf")},
             headers=_htmx(admin),
         )
@@ -368,12 +372,15 @@ def test_coi_generation_records_fingerprints_and_admins_can_verify(monkeypatch, 
         assert "Certificate holder: Someone Else" in changed.text
 
         not_pdf = client.post(
-            "/admin/document-verification",
+            "/documents/verify",
             files={"file": ("notes.txt", b"hello", "text/plain")},
             headers=_htmx(admin),
         )
         assert not_pdf.status_code == 422
         assert "Only PDF documents are accepted." in not_pdf.text
+
+        client.cookies.set("coi_session", pending.raw_token)
+        assert client.get("/documents/verify").status_code in {302, 303, 401, 403}
 
 
 def test_letter_is_verifiable_from_generation_even_if_saved_from_the_preview(tmp_path):
