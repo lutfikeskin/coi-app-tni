@@ -677,9 +677,20 @@ class ExtractionJobService:
         for job in queue[start:] + queue[:start]:
             if job.job_uuid == current_job_uuid or job.status != JobStatus.SUCCEEDED.value:
                 continue
-            if not (job.result_summary_json or {}).get("corpus_saved"):
+            if (job.result_summary_json or {}).get("corpus_saved"):
+                continue
+            # Expired PDFs and snapshots leave the job succeeded but unreviewable.
+            if self._artifact_available(
+                self.operations.source_artifact_for_job(job)
+            ) and self._artifact_available(self.operations.result_artifact_for_job(job)):
                 return job.job_uuid
         return None
+
+    @staticmethod
+    def _artifact_available(artifact: Artifact | None) -> bool:
+        if artifact is None or artifact.status != ArtifactStatus.READY.value:
+            return False
+        return artifact.expires_at is None or artifact.expires_at > datetime.utcnow()
 
     def cancel_job(self, job_uuid: str) -> JobSnapshot:
         job = self._visible_owned_extraction_job(job_uuid)
@@ -1934,9 +1945,7 @@ class ExtractionJobService:
 
     def _load_review_draft_payload(self, job: Job) -> dict | None:
         artifact = self.operations.draft_artifact_for_job(job)
-        if artifact is None or artifact.status != ArtifactStatus.READY.value:
-            return None
-        if artifact.expires_at is not None and artifact.expires_at <= datetime.utcnow():
+        if not self._artifact_available(artifact):
             return None
         try:
             raw = self.artifact_store.get(str(artifact.storage_key))

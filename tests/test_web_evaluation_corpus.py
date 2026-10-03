@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from pypdf import PdfWriter
 
 from core.application.evaluation_corpus import CORPUS_UPLOAD_MAX_FILES
 from core.application.web_sessions import WebSessionService
-from core.database import AppUser, ExtractionRun, Policy, init_db
+from core.database import AppUser, Artifact, ExtractionRun, Job, Policy, init_db
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.routes.process_policies import EXTRACTION_UPLOAD_MAX_FILES
@@ -630,6 +630,54 @@ def test_corpus_save_moves_on_to_the_next_document_to_review(monkeypatch, tmp_pa
         assert saved_first.headers["location"] == "/admin/evaluation-corpus?all_saved=1"
         queue = client.get(saved_first.headers["location"])
         assert "Every extracted document in the queue is now saved" in queue.text
+
+
+def test_corpus_save_skips_documents_whose_files_expired(monkeypatch, tmp_path):
+    db_path = tmp_path / "corpus-expired.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(self, file_bytes, api_key, **kwargs):
+        return (
+            {
+                "document_type": "declarations_page",
+                "policy": {"insured_name": "Corpus Fixture", "policy_number": "CORPUS-1"},
+                "coverages": [],
+                "extractable": True,
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+    engine = init_db(str(db_path))
+    admin = _session(engine, role="admin", email="admin@example.com")
+    settings = _settings(extraction_jobs_inline_enabled=True)
+
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        oldest = _upload_corpus_job(client, admin, filename="oldest.pdf")
+        expired = _upload_corpus_job(client, admin, filename="expired.pdf")
+        newest = _upload_corpus_job(client, admin, filename="newest.pdf")
+
+        # Past the artifact TTL the job stays succeeded, but its PDF and
+        # snapshot are gone, so it can no longer be reviewed.
+        with UnitOfWork(engine) as uow:
+            job = uow.session.query(Job).filter_by(job_uuid=expired).one()
+            for artifact in uow.session.query(Artifact).filter_by(job_id=job.id):
+                artifact.expires_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+            uow.commit()
+
+        saved = client.post(
+            f"/admin/evaluation-corpus/jobs/{newest}/save",
+            data={"_csrf": admin.csrf_token},
+            headers={"X-CSRF-Token": admin.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        assert saved.headers["location"] == (
+            f"/admin/evaluation-corpus/jobs/{oldest}?previous_saved=1"
+        )
 
 
 def test_corpus_private_save_without_env_fails(monkeypatch, tmp_path):
