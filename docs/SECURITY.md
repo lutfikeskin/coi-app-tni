@@ -260,7 +260,8 @@ form bodies, document bytes, policy numbers, VINs, names, addresses, phone
 numbers, and email addresses. Preserve only approved hashes, field names,
 counts, statuses, timings, and stable correlation identifiers.
 
-Audit and telemetry are separate data sets with configurable retention. Keep
+Audit and telemetry are separate data sets with configurable retention; an
+admin removes expired records from Settings > Retention. Keep
 the user-facing audit export sanitized and restrict it to the audit capability.
 Never use raw provider responses as an audit or telemetry payload.
 

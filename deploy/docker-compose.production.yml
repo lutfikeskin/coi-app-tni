@@ -1,20 +1,32 @@
-# Single-server production layout (for example one Hetzner VM).
+# Single-server production layout.
 #
-#   docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d
+#   COI_IMAGE_TAG=$(git rev-parse --short HEAD) \
+#     docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build
 #
 # Every application setting comes from .env.production (see docs/CONFIGURATION.md;
-# the file is gitignored). Only Caddy publishes ports; the application, PostgreSQL,
-# Redis, MinIO and clamd are reachable solely on the compose network, where the
-# `*.internal` aliases satisfy the private-network transport rule. Backups of the
-# PostgreSQL volume and the MinIO bucket are the host operator's job.
+# the file is gitignored). COI_IMAGE_TAG names the image after the release, so a
+# rollback can start the previous one, and becomes WEB_ASSET_VERSION on web.
+# Only Caddy publishes ports; the application, PostgreSQL and Redis are reachable
+# solely on the compose network, where the `*.internal` aliases satisfy the
+# private-network transport rule. Artifacts go to an S3-compatible bucket outside
+# this file (WEB_S3_* in .env.production). Install, deploy, backup and rollback:
+# docs/OPERATIONS.md ("Self-hosting on one server").
+
+# Docker keeps each container's stdout/stderr; cap it so logs cannot fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 x-app: &app
   build:
     context: ..
     dockerfile: Dockerfile
-  image: coi-app:latest
+  image: coi-app:${COI_IMAGE_TAG:-latest}
   env_file: ../.env.production
   restart: unless-stopped
+  logging: *logging
   depends_on:
     migrate:
       condition: service_completed_successfully
@@ -22,17 +34,15 @@ x-app: &app
       condition: service_healthy
     redis:
       condition: service_healthy
-    minio:
-      condition: service_healthy
-    minio-init:
-      condition: service_completed_successfully
-    clamav:
-      condition: service_healthy
 
 services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    logging: *logging
+    environment:
+      # The public hostname, used by deploy/Caddyfile for the site and its certificate.
+      COI_PUBLIC_HOST: ${COI_PUBLIC_HOST:?set in .env.production}
     ports:
       - "80:80"
       - "443:443"
@@ -48,8 +58,9 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: coi-app:latest
+    image: coi-app:${COI_IMAGE_TAG:-latest}
     env_file: ../.env.production
+    logging: *logging
     environment:
       SERVICE_ROLE: web
       # The validator applies the web-role checks; this container never serves HTTP.
@@ -66,14 +77,18 @@ services:
       SERVICE_ROLE: web
       # The web port is not published; only Caddy on this network can reach it.
       WEB_FORWARDED_ALLOW_IPS: "*"
+      # Cache-busts static files; the release id from the deploy command.
+      WEB_ASSET_VERSION: ${COI_IMAGE_TAG:-latest}
     expose:
       - "8080"
     healthcheck:
+      # The app accepts only its public host name (Host header), so the probe
+      # sends it; a bare request to 127.0.0.1 is refused with 400.
       test:
         - CMD
         - python
         - -c
-        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=5).status == 200 else 1)"
+        - "import os,sys,urllib.parse as p,urllib.request as u; h=p.urlsplit(os.environ['WEB_PUBLIC_ORIGIN']).netloc; sys.exit(0 if u.urlopen(u.Request('http://127.0.0.1:8080/health/ready', headers={'Host': h}), timeout=5).status == 200 else 1)"
       interval: 30s
       timeout: 10s
       retries: 5
@@ -93,14 +108,19 @@ services:
       replicas: 1
 
   postgres:
-    image: postgres:16-alpine
+    # Same major version as the Railway database (18): a dump restores only into
+    # the same or a newer major version.
+    image: postgres:18-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set in .env.production}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.production}
       POSTGRES_DB: ${POSTGRES_DB:-coi_app}
     volumes:
-      - coi_postgres_data:/var/lib/postgresql/data
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/18/docker and
+      # refuse to start with a volume at the old /var/lib/postgresql/data.
+      - coi_postgres_data:/var/lib/postgresql
     networks:
       default:
         aliases:
@@ -115,6 +135,7 @@ services:
   redis:
     image: redis:8-alpine
     restart: unless-stopped
+    logging: *logging
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - coi_redis_data:/data
@@ -128,62 +149,8 @@ services:
       timeout: 3s
       retries: 12
 
-  minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    restart: unless-stopped
-    command: ["server", "/data"]
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env.production}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env.production}
-    volumes:
-      - coi_minio_data:/data
-    networks:
-      default:
-        aliases:
-          - minio.internal
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-
-  minio-init:
-    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
-      mc mb --ignore-existing local/$${WEB_S3_BUCKET} &&
-      exit 0
-      "
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env.production}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env.production}
-      WEB_S3_BUCKET: ${WEB_S3_BUCKET:-coi-artifacts}
-    restart: "no"
-
-  clamav:
-    image: clamav/clamav:stable
-    restart: unless-stopped
-    volumes:
-      - coi_clamav_db:/var/lib/clamav
-    networks:
-      default:
-        aliases:
-          - clamd.internal
-    healthcheck:
-      test: ["CMD", "clamdcheck.sh"]
-      interval: 60s
-      timeout: 10s
-      retries: 5
-      start_period: 300s
-
 volumes:
   caddy_data:
   caddy_config:
   coi_postgres_data:
   coi_redis_data:
-  coi_minio_data:
-  coi_clamav_db:

@@ -1,6 +1,6 @@
 {% extends "shell/base.html" %}
 {% block content %}
-<div class="process-job-page corpus-review-page">
+<div class="corpus-review-page">
   <header class="review-page-heading process-job-page-heading">
     <a class="review-back-link" href="/admin/evaluation-corpus">← Back to Evaluation Corpus</a>
     {% if linked_case %}<a class="review-back-link" href="/admin/evaluation-corpus/collections/{{ linked_case.collection }}/{{ linked_case.metadata.case_id }}">← Original and PII review</a>{% endif %}

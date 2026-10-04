@@ -217,6 +217,41 @@ def test_unreviewed_replace_cannot_overwrite_reviewed_golden(tmp_path):
     assert reviewed.golden_path.read_bytes() == golden_bytes
 
 
+def test_a_pdf_already_in_the_corpus_without_a_golden_keeps_its_name(tmp_path):
+    intake = _intake()
+    directory = tmp_path / SANITIZED_DATA_DIR / "progressive" / "declarations_page"
+    directory.mkdir(parents=True)
+    (directory / "acme_dec_page.pdf").write_bytes(b"%PDF-imported")
+    (directory / "acme_dec_page.case.json").write_text("{}", encoding="utf-8")
+
+    saved = write_corpus_case(
+        intake,
+        pdf_bytes=b"%PDF-imported",
+        extracted={"policy": {"insured_name": "Original"}},
+        edited={"policy": {"insured_name": "Corrected"}},
+        reviewed=True,
+        repo_root=tmp_path,
+    )
+
+    assert saved.slug == "acme_dec_page"
+    assert not (directory / "acme_dec_page_2.pdf").exists()
+    assert json.loads(saved.golden_path.read_text(encoding="utf-8"))["policy"] == {
+        "insured_name": "Corrected"
+    }
+    # Files that are not the fixture's own stay untouched.
+    assert (directory / "acme_dec_page.case.json").read_text(encoding="utf-8") == "{}"
+
+    # A different PDF, or one that already has a golden, still gets its own name.
+    other = write_corpus_case(
+        intake, pdf_bytes=b"%PDF-other", extracted={"policy": {}}, repo_root=tmp_path
+    )
+    again = write_corpus_case(
+        intake, pdf_bytes=b"%PDF-imported", extracted={"policy": {}}, repo_root=tmp_path
+    )
+    assert other.slug == "acme_dec_page_2"
+    assert again.slug == "acme_dec_page_3"
+
+
 def test_replace_overwrites_existing_slug(tmp_path):
     intake = _intake()
     write_corpus_case(

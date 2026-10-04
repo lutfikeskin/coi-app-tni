@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from core.application.context import RequestContext
 from core.application.errors import PayloadTooLargeError
 from core.application.evaluation_corpus import CORPUS_UPLOAD_MAX_FILES
+from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES
 from core.audit import AuditActor
 from web.routes.process_policies import EXTRACTION_UPLOAD_MAX_FILES
 from web.security.cookies import clear_session_cookie
@@ -277,6 +278,7 @@ def upload_request_limits(settings: WebSettings) -> dict[str, int]:
         "/admin/evaluation-corpus/uploads": (
             CORPUS_UPLOAD_MAX_FILES * per_file + _UPLOAD_FORM_OVERHEAD_BYTES
         ),
+        "/documents/verify": DEFAULT_MAX_PDF_BYTES + _UPLOAD_FORM_OVERHEAD_BYTES,
     }
 
 

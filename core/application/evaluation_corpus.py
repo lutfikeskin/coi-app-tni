@@ -426,6 +426,16 @@ def write_corpus_case(
     exact_slug: str | None = None,
     reviewed: bool = False,
 ) -> CorpusDestination:
+    if exact_slug is None and not replace:
+        # The same PDF already sits in the corpus without a golden (a document
+        # imported for review): add its files under that name, not a copy.
+        existing = build_corpus_destination(intake, repo_root=repo_root, env=env, replace=True)
+        if (
+            existing.pdf_path.is_file()
+            and not existing.golden_path.exists()
+            and existing.pdf_path.read_bytes() == bytes(pdf_bytes)
+        ):
+            exact_slug, replace = existing.slug, True
     destination = build_corpus_destination(
         intake,
         repo_root=repo_root,

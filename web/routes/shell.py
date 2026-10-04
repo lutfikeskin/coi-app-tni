@@ -60,6 +60,9 @@ NAV_ITEMS = (
         ),
     ),
     NavItem(
+        "Verify Document", "/documents/verify", Capability.DOCUMENT_VERIFY, icon="check-circle"
+    ),
+    NavItem(
         "Bitrix",
         "/admin/bitrix-premiums",
         Capability.BITRIX_MANAGE,
@@ -94,6 +97,7 @@ PAGE_TITLES = {
     "/admin/telemetry": "Telemetry",
     "/admin/evaluation-corpus": "Evaluation Corpus",
     "/admin/audit-log": "Audit Log",
+    "/documents/verify": "Verify Document",
     "/admin/settings": "Settings",
     "/admin/assistant": "Assistant",
 }

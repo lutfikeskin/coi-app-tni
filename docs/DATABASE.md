@@ -75,7 +75,7 @@ Audit events are append-only, user-attributed records of critical actions. Telem
 
 Assistant tables (`agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, `agent_skills`) hold private conversations, run leases and usage, safe tool-call metadata, pending proposals and agency skills. They never hold business truth; confirmed actions write through the normal services. Retention is described in [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
 
-Jobs are durable records claimed under an expiring lease. `job_outbox` provides transactional delivery records, and `artifacts` stores private artifact metadata while bytes remain behind the configured storage adapter. Browser routes authorize before serving an artifact. Gmail refresh tokens are encrypted and excluded from portable backups.
+Jobs are durable records claimed under an expiring lease. `job_outbox` provides transactional delivery records, and `artifacts` stores private artifact metadata while bytes remain behind the configured storage adapter. Browser routes authorize before serving an artifact. Gmail refresh tokens are stored encrypted with `GMAIL_TOKEN_ENCRYPTION_KEY`; a database dump includes them, and only the same key can decrypt them.
 
 ## Imports and migration safety
 

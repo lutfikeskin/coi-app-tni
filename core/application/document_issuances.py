@@ -41,6 +41,7 @@ def record_document_issuance(
     actor_email: str | None = None,
     correlation_id: str | None = None,
     issued_at: datetime | None = None,
+    content_sha256: str | None = None,
 ) -> DocumentIssuance:
     """Record one delivered/printed document of any kind."""
     name = str(holder_name or "").strip()
@@ -69,6 +70,7 @@ def record_document_issuance(
         actor_email=actor_email,
         correlation_id=correlation_id,
         source_table=None,
+        content_sha256=content_sha256,
     )
     session.add(row)
     session.flush()
@@ -89,6 +91,7 @@ def record_certificate_issuance(
     actor_email: str | None = None,
     correlation_id: str | None = None,
     issued_at: datetime | None = None,
+    content_sha256: str | None = None,
 ) -> DocumentIssuance:
     """Record one delivered certificate. Duplicates are intentional (count prints)."""
     return record_document_issuance(
@@ -105,6 +108,7 @@ def record_certificate_issuance(
         actor_email=actor_email,
         correlation_id=correlation_id,
         issued_at=issued_at,
+        content_sha256=content_sha256,
     )
 
 

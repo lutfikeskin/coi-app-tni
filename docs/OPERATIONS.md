@@ -129,68 +129,198 @@ keep every log line on stderr because several print JSON reports on stdout.
 
 ## Self-hosting on one server
 
-`deploy/docker-compose.production.yml` runs the whole stack on a single Linux
-host such as a Hetzner VM: Caddy (TLS termination), `web`, `worker`, one
-`scheduler`, a one-shot `migrate` job, PostgreSQL, Redis, MinIO, and clamd. It
-reads every application setting from `.env.production` in the repository root
-(gitignored). Nothing except Caddy publishes a port.
+`deploy/docker-compose.production.yml` runs the stack on a single Linux host:
+Caddy (TLS termination), a one-shot `migrate` job, `web`, `worker`, one
+`scheduler`, PostgreSQL 18, and Redis. Uploaded PDFs and generated files go to
+a private S3-compatible bucket outside the compose file (`WEB_S3_*`). Every
+application setting comes from `.env.production` in the repository root
+(gitignored). Only Caddy publishes ports.
 
-First-time setup:
+The commands below use this shorthand, run from the repository root:
 
-1. Install Docker Engine with the compose plugin on the host, point the DNS
-   record at it, and open ports 80 and 443.
-2. `cp deploy/env.production.example .env.production`, then replace every
-   `CHANGE` value. The template also holds `POSTGRES_*` and `MINIO_ROOT_*`,
-   which the compose file needs to create the database and bucket; the
-   application's `DATABASE_URL` and `WEB_S3_*` values must agree with them.
-3. Put the public hostname in `deploy/Caddyfile` and register both Google
-   redirect URIs for it.
-4. `docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build`.
-   The first start waits for clamd to download its signatures (several
-   minutes).
-5. `docker compose -f deploy/docker-compose.production.yml exec web python scripts/check_operational_dependencies.py`
-   must report every component as ok, then sign in with a Google account listed
-   in `ADMIN_EMAILS`.
+```bash
+alias dc='docker compose --env-file .env.production -f deploy/docker-compose.production.yml'
+```
 
-Points that differ from Railway:
+### Server
 
-- **Private network.** The compose file gives PostgreSQL, Redis, MinIO, and
-  clamd the aliases `postgres.internal`, `redis.internal`, `minio.internal`,
-  and `clamd.internal`. Use those names in `DATABASE_URL`, `REDIS_URL`,
-  `WEB_S3_ENDPOINT_URL` (`http://minio.internal:9000`), and
-  `MALWARE_SCANNER_URL` (`tcp://clamd.internal:3310`) so the production TLS
-  rule is satisfied without `ALLOW_PLAINTEXT_PRIVATE_NETWORK`. Anything that
-  leaves the host (a managed database, a remote bucket) must use TLS.
-- **Trusted proxy.** The `web` port is not published, so only Caddy can reach
-  it; the compose file therefore sets `WEB_FORWARDED_ALLOW_IPS=*`. If the
-  application port is ever exposed on the host, replace `*` with Caddy's
-  address.
-- **Public origin.** Set `WEB_PUBLIC_ORIGIN`, the hostname in
-  `deploy/Caddyfile`, and both Google redirect URIs to the new domain, and
-  register the URIs in Google Cloud before cutover.
-- **Asset version.** Set `WEB_ASSET_VERSION` to the release or commit id on
-  every deploy; there is no platform variable to fall back on.
-- **Migrations.** `migrate` runs `scripts/migrate.sh` and the application
-  containers wait for it. Rebuild and restart with
-  `docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build`.
-- **Logs.** Docker keeps stdout and stderr per container (`docker compose logs
-  web`); ship them to the company's log store or rotate them with the Docker
-  `json-file` driver options.
-- **Backups.** Schedule `pg_dump` of the `postgres` container (or run
-  PostgreSQL on a managed instance with point-in-time recovery) and mirror the
-  MinIO bucket off the host. Test a restore before the first cutover.
-- **clamd.** The `clamav/clamav` image downloads its signature database on
-  first start, which can take several minutes; `web` and `worker` wait for its
-  health check. Keep the container running so signatures stay current.
-- **Secrets.** `.env.production` holds every secret; restrict it to the
-  deploying user (`chmod 600`) and keep it out of images and backups.
+- Linux on x86-64 (`linux/amd64`, the architecture the image is built and
+  tested for) with Docker Engine and the compose plugin.
+- Memory and CPU: in September 2026 production used about 1.2 GB of memory on
+  average and under 3 GB at peak across `web`, `worker`, `scheduler`,
+  PostgreSQL, and Redis, with very little CPU. A server with 4 GB and 2 vCPUs
+  fits; the database used 0.3 GB of disk.
+- Inbound: 80 and 443 (Caddy), plus administrative SSH. Ports that Docker
+  publishes bypass host firewalls such as `ufw`, so filter at the network
+  firewall.
+- Outbound: the Gemini API (`generativelanguage.googleapis.com`), Google
+  sign-in and Gmail (`accounts.google.com`, `oauth2.googleapis.com`,
+  `www.googleapis.com`, `gmail.googleapis.com`), the Bitrix24 portal, the
+  bucket endpoint, `vpic.nhtsa.dot.gov` unless `VIN_DECODE_ENABLED=false`,
+  Let's Encrypt for Caddy, and Docker Hub and PyPI while building.
 
-Moving from Railway: export the PostgreSQL database with `pg_dump` and restore
-it into the new instance, copy the bucket (artifacts are short-lived, so an
-empty bucket is acceptable), set the new environment file, run the stack, run
-`python scripts/check_operational_dependencies.py` from inside the `web`
-container, sign in with Google, then switch DNS. Keep the Railway services
-until the new host has served real traffic.
+### First installation
+
+1. Point the DNS record at the server.
+2. `cp deploy/env.production.example .env.production`, `chmod 600
+   .env.production`, and replace every `CHANGE` value. Generate passwords with
+   letters and digits only (`openssl rand -hex 32`): they go into URLs, and
+   docker compose interpolates `$`. `grep -n CHANGE .env.production` prints
+   nothing when the file is complete.
+3. Create the bucket and a key limited to it (read, write, delete), and fill in
+   `WEB_S3_*`.
+4. Register `https://<host>/auth/callback` and `https://<host>/gmail/callback`
+   in the Google OAuth client.
+5. Start the stack:
+
+   ```bash
+   COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build
+   ```
+
+   `migrate` creates the schema in the empty database, the application
+   containers start after it, and Caddy starts once `web` is healthy and
+   obtains the certificate.
+6. `dc exec web python scripts/check_operational_dependencies.py --exercise`
+   prints one `PASS` line per check and exits 0. Without `--exercise` the
+   object and task checks are `SKIP` and the exit code is 2.
+7. Sign in with an account listed in `ADMIN_EMAILS`, process one sample PDF
+   (Gemini, the worker, and the bucket), and connect Gmail if drafts are used.
+
+`COI_IMAGE_TAG` names the image (`coi-app:<tag>`) and becomes
+`WEB_ASSET_VERSION` on `web`, which cache-busts static files. Pass it on every
+`up` that builds or recreates containers.
+
+### Deploying a release
+
+1. Back up the database (see Backups).
+2. Check out the release (`git pull`).
+3. `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`. `migrate`
+   applies new migrations before the application containers restart; the site
+   is briefly unavailable while `web` restarts.
+4. `dc ps` shows every service running and `web` healthy.
+
+### Rolling back
+
+Earlier images stay available as `coi-app:<tag>` (`docker image ls coi-app`).
+When the release added no migration, start the previous one:
+
+```bash
+COI_IMAGE_TAG=<previous tag> dc up -d --no-build
+```
+
+When it added a migration, the previous image cannot start against the newer
+schema (`migrate` stops at the unknown revision): restore the backup taken
+before the deploy as in Backups, ending with the previous tag. Remove old
+images now and then with `docker image rm coi-app:<tag>`.
+
+### Backups
+
+PostgreSQL holds everything that must survive: policies, customers, revisions,
+audit, users, Gmail draft PDFs, and the encrypted Gmail tokens. Bucket objects
+expire within hours and Redis carries only queue messages (job state is in
+PostgreSQL), so neither needs a backup.
+
+Dump the database at least daily and before every deploy, then copy the file
+off the server and keep several days:
+
+```bash
+dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > coi-$(date +%F).dump
+```
+
+To restore, stop everything that writes, replace the database with an empty
+one, restore into it, and start the release that matches the dump:
+
+```bash
+dc stop web worker scheduler
+dc exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+dc exec -T postgres sh -c 'pg_restore --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < coi.dump
+COI_IMAGE_TAG=<tag> dc up -d --no-build
+```
+
+On a new server, whose database is still empty, run only `dc up -d postgres`
+and the `pg_restore` line, then start the stack.
+
+A disk snapshot taken while PostgreSQL runs is not a reliable database backup.
+Dumps contain Gmail tokens that only the same `GMAIL_TOKEN_ENCRYPTION_KEY` can
+decrypt; keep the key with the other secrets. Test a restore on another machine
+before relying on the backups.
+
+### Moving an existing installation
+
+1. Prepare `.env.production`, reusing the existing installation's
+   `GMAIL_TOKEN_ENCRYPTION_KEY`, `TELEMETRY_HASH_SALT`, Google OAuth client,
+   `GEMINI_API_KEY`, `BITRIX_WEBHOOK_URL`, `ADMIN_EMAILS`, and
+   `AUTO_APPROVED_DOMAINS`. New values would break stored Gmail connections and
+   telemetry hash correlation.
+2. Stop the old `web`, `worker`, and `scheduler`, so nothing writes to the old
+   database and only one scheduler (and one Bitrix sync) ever runs.
+3. Dump the old database with a PostgreSQL 18 (or newer) `pg_dump`, for
+   example `docker run --rm postgres:18-alpine pg_dump -Fc --no-owner
+   --no-privileges "postgresql://<user>:<password>@<host>:<port>/<database>"
+   > coi.dump`. A dump restores only into the same or a newer major version;
+   the compose file uses 18.
+4. Run `dc up -d postgres` and the `pg_restore` line from Backups **before**
+   the first full start: otherwise `migrate` creates an empty schema first.
+5. Start the stack as in First installation (step 5), which also applies any
+   newer migrations, and run steps 6 and 7.
+6. Switch DNS. The bucket needs no copy: its files expire within a day, so
+   finish open extraction reviews before step 2.
+
+Keep the old installation stopped, not deleted, until the new one has served
+real traffic. Never run both at once.
+
+### Upgrading from the PostgreSQL 16 layout
+
+Installations started from an earlier version of this compose file keep
+PostgreSQL 16 data in the `coi_postgres_data` volume. PostgreSQL 18 refuses to
+start on it, so move the data with a dump before updating the checkout:
+
+1. With the earlier checkout still in place, `dc stop web worker scheduler`
+   and take a dump as in Backups; PostgreSQL 16 is still running and writes it.
+2. `dc down`, then copy the volume aside and remove it. `docker volume ls`
+   shows its full name, which ends in `_coi_postgres_data`:
+
+   ```bash
+   docker volume create coi_postgres16_copy
+   docker run --rm -v <name>:/from -v coi_postgres16_copy:/to alpine cp -a /from/. /to/
+   docker volume rm <name>
+   ```
+
+3. Update the checkout, run `dc up -d postgres` and the `pg_restore` line from
+   Backups, then start with
+   `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`.
+4. Remove `coi_postgres16_copy` once the new installation has run for a while.
+
+### Behind another reverse proxy
+
+Caddy's defaults suit the application. A different proxy or load balancer in
+front of `web` must:
+
+- pass the original `Host` (the application accepts only the host of
+  `WEB_PUBLIC_ORIGIN`) and `X-Forwarded-For` / `X-Forwarded-Proto`, and appear
+  in `WEB_FORWARDED_ALLOW_IPS` (addresses or CIDR ranges; the compose file
+  uses `*` because `web` is not published);
+- accept request bodies of at least 256 MB (up to 10 PDFs of 25 MB per upload);
+- allow read timeouts of several minutes (Bitrix **Sync now** runs a full sync
+  within the request);
+- not buffer responses under `/agent/`, where assistant replies stream;
+- redirect any other host name to the public one (origin checks are exact).
+
+### Running it
+
+- **One scheduler.** Never scale `scheduler`; a second one would run the
+  periodic tasks and Bitrix syncs twice.
+- **Logs.** `dc logs -f web` (or `worker`, `scheduler`). The compose file
+  rotates them at 10 MB, five files per container.
+- **Health.** `https://<host>/health/ready` checks the database; watch it from
+  an external monitor. It does not cover Redis, the bucket, or the worker: run
+  the checker above after changes, and watch `dc ps` for restarts.
+- **Retention.** Audit and telemetry records past their retention period are
+  removed only when an admin runs the cleanup in **Settings > Retention**; run
+  it periodically. Artifacts, draft PDFs, and assistant data are cleaned
+  automatically by the scheduler.
+- **Secrets.** `.env.production` holds every secret; keep it readable by the
+  deploying user only. `.dockerignore` keeps it out of the image.
 
 ## Database and schema changes
 
@@ -344,7 +474,9 @@ checks were intentionally skipped.
 The web application does not create or restore backups.
 
 Infrastructure backups, PostgreSQL point-in-time recovery, bucket versioning,
-and restore ownership are managed by the hosting and storage operators. Test a
+and restore ownership are managed by the hosting and storage operators. The
+single-server layout's dump and restore commands are in "Self-hosting on one
+server". Test a
 restore in an isolated environment and verify authentication, row counts,
 invariants, object checksums, and representative workflows before reopening
 writes. Never test destructive recovery against a live database or bucket.

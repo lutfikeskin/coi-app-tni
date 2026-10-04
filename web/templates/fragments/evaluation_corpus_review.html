@@ -8,6 +8,8 @@
   </div>
   {% if request.query_params.get('saved') == '1' %}
   <p class="form-notice notice-success" role="status">{% if linked_case %}Review saved to the registered case. Draft: {{ linked_case.draft.review_status|replace('_', ' ') }}. The original PDF is unchanged.{% else %}Saved PDF, extracted JSON, expected JSON, and a manifest stub. The accuracy manifest was not changed.{% endif %}</p>
+  {% elif request.query_params.get('previous_saved') == '1' %}
+  <p class="form-notice notice-success" role="status">Saved the previous document to the corpus. This is the next one waiting for review.</p>
   {% endif %}
 
   {% if not review.available %}

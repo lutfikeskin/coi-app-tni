@@ -3,6 +3,10 @@
 {% block content %}
 {{ ui.page_header("process-page-heading", "Administration", "Evaluation Corpus", "Answer the batch questions, upload PDFs, and extract them for the evaluation fixture corpus. Saving never writes a Policy.") }}
 
+{% if request.query_params.get('all_saved') == '1' %}
+<p class="form-notice notice-success" role="status">Saved. Every extracted document in the queue is now saved to the corpus.</p>
+{% endif %}
+
 {% if collections %}
 <section class="review-data-section" aria-labelledby="registered-collections-heading">
   <h2 id="registered-collections-heading">Registered private collections</h2>
