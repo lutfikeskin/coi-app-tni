@@ -480,3 +480,31 @@ def test_issuance_history_lists_certificates_by_policy_and_holder(world):
         "coi_issuance_history", {}, context=world.context, allowed={"coi_issuance_history"}
     )
     assert missing.status == "invalid_arguments"
+
+
+def test_prepare_masks_vins_in_what_the_model_reads(world):
+    """L4: the standard wording lists VINs; the model gets them masked, the card in full."""
+
+    import json
+
+    _holder(world.engine)
+    base = _stream_for(world.ids["auto"])
+    seen: list[str] = []
+
+    async def stream(messages, info):
+        for message in messages:
+            for part in message.parts:
+                if part.part_kind == "tool-return":
+                    seen.append(json.dumps(part.content, default=str, ensure_ascii=False))
+        async for chunk in base(messages, info):
+            yield chunk
+
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI for Rebber to HH Express", "v" * 20, 1))
+    proposed = [event for event in events if event["type"] == "action.proposed"]
+    card = {f["label"]: f["value"] for f in proposed[0]["action"]["summary"]["fields"]}
+    assert "1FUJHHDR0LLLH1234" in card["Description"]  # printed on the certificate in full
+    model_text = "".join(seen)
+    assert "1FUJHHDR0LLLH1234" not in model_text
+    assert "…LH1234" in model_text

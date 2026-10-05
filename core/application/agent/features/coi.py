@@ -28,7 +28,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
-from core.application.agent.masking import mask_email, mask_vin
+from core.application.agent.masking import mask_email, mask_text, mask_vin
 from core.application.agent.text import collapse_lines
 from core.application.authorization import Capability
 from core.application.coi_query import CoiQueryService
@@ -353,7 +353,9 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
             "coi_type": preparation.coi_type,
             "vehicles": vehicles,
             "coverages": _coverage_label(coverage),
-            "description": description,
+            # The standard wording lists every vehicle's VIN; the model gets them
+            # masked, the card and the certificate keep the full text.
+            "description": mask_text(description, vins=True),
             "warnings": list(preparation.validation.warnings),
         },
         evidence=evidence,

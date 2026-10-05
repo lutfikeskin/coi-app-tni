@@ -219,7 +219,11 @@ class ToolExecutor:
         # confirmation card's recipients). The staged action keeps full values.
         envelope["data"] = mask_text(envelope["data"])
         if "confirmation" in envelope:
-            envelope["confirmation"]["summary"] = mask_text(envelope["confirmation"]["summary"])
+            # The model's copy of the card; the card itself shows full values.
+            # VINs too: a COI's standard wording lists them.
+            envelope["confirmation"]["summary"] = mask_text(
+                envelope["confirmation"]["summary"], vins=True
+            )
         size = len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
         if size > spec.result_byte_limit:
             return ToolOutcome(
