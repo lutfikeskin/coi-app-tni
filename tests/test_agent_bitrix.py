@@ -420,6 +420,35 @@ def test_crm_text_masks_addresses_and_vins_before_truncation(world, monkeypatch)
         assert raw not in text
 
 
+def test_crm_titles_and_roles_mask_vins(world, monkeypatch):
+    def with_vins(value):
+        if isinstance(value, dict):
+            return {
+                key: (
+                    f"{item} 1FUJHHDR0LLLH1234"
+                    if key in {"title", "POST"} and isinstance(item, str)
+                    else with_vins(item)
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [with_vins(item) for item in value]
+        return value
+
+    def answer(self, method, payload):
+        return with_vins(_ORIGINAL_ANSWER(self, method, payload))
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    for tool, arguments in (
+        ("crm_deal_get", {"deal_id": 102250}),
+        ("crm_deal_contacts", {"deal_id": 102250}),
+        ("crm_deal_search", {"query": "Rebber"}),
+    ):
+        text = json.dumps(execute(world, tool, arguments).envelope, ensure_ascii=False)
+        assert "1FUJHHDR0LLLH1234" not in text, tool
+        assert "…LH1234" in text, tool
+
+
 def test_crm_failure_is_a_safe_unavailable_result(world):
     _, _, _, runtime, _ = world
     failing = FakeBitrix(fail=True)

@@ -344,7 +344,7 @@ def _deal_view(
     return {
         "deal_id": int(item.get("id")),
         "pipeline": _pipeline(item),
-        "title": _text(item.get("title"), 160),
+        "title": _free_text(item.get("title"), 160),
         "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
         "premium": premium.display if premium else None,
@@ -429,7 +429,7 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
         items = [
             {
                 "deal_id": deal_id,
-                "title": _text(item.get("title"), 160),
+                "title": _free_text(item.get("title"), 160),
                 "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
                 "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
                 "exact_policy_number_match": _reads_as(item, compact, queries),
@@ -569,7 +569,7 @@ def crm_deal_contacts(call: ToolCall, args: DealRef) -> RemoteStep:
                         "name": _text(
                             " ".join(filter(None, [row.get("NAME"), row.get("LAST_NAME")])), 120
                         ),
-                        "role": _text(row.get("POST"), 80),
+                        "role": _free_text(row.get("POST"), 80),
                         # Masked; staff open the deal in Bitrix for the full values.
                         "email": mask_email(_first(row.get("EMAIL"))),
                         "phone": mask_phone(_first(row.get("PHONE"))),
@@ -593,7 +593,7 @@ def crm_deal_contacts(call: ToolCall, args: DealRef) -> RemoteStep:
                 .get("item")
                 or {}
             )
-            company = _text(record.get("title"), 160)
+            company = _free_text(record.get("title"), 160)
         return ToolResult(
             data={"deal_id": deal_id, "company": company, "contacts": contacts},
             evidence=[Evidence("crm_deal", deal_id)],
@@ -854,7 +854,7 @@ def crm_comment_prepare(call: ToolCall, args: CommentInput) -> RemoteStep:
         item = result.get("item")
         if not item:
             raise ResourceNotFoundError("That deal was not found in Bitrix.")
-        title = _text(item.get("title"), 160) or f"Deal #{deal_id}"
+        title = _free_text(item.get("title"), 160) or f"Deal #{deal_id}"
         crm_number = _text(item.get(NEW_POLICY_NUMBER_FIELD), 60)
         payload = {"deal_id": deal_id, "comment": comment}
         if _pipeline(item) == "service_request":
