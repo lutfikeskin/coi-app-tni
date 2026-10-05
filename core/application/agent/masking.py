@@ -21,11 +21,15 @@ from typing import Any
 
 MASK = "…"
 
-# Starts only where a local part starts (the lookbehind), so a long run of
-# address-like characters is scanned once, not once per position.
+# Any address-like token, internationalized ones included (josé@example.com,
+# 用户@例子.公司): a local part and a dotted domain of characters other than
+# whitespace and common delimiters. It starts only where a token starts (the
+# lookbehind), so a long run without an "@" is scanned once, not once per
+# position.
+_ADDRESS_CHAR = r"[^\s@<>()\[\]{},;:\"'`]"
 _EMAIL = re.compile(
-    r"(?<![A-Z0-9._%+-])([A-Z0-9._%+-])[A-Z0-9._%+-]*@([A-Z0-9.-]+\.[A-Z]{2,})",
-    re.IGNORECASE,
+    rf"(?<!{_ADDRESS_CHAR})({_ADDRESS_CHAR}){_ADDRESS_CHAR}*@"
+    rf"({_ADDRESS_CHAR}+\.[^\s@<>()\[\]{{}},;:\"'`.]+)"
 )
 # A VIN in free text: 17 characters without I, O or Q (letters and digits
 # both present, checked after the match so the pattern stays linear).

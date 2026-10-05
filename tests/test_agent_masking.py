@@ -66,6 +66,11 @@ def test_free_text_masks_addresses_and_only_mixed_17_character_vins():
         "Call j…@example.com about …LH1234; policy 12345678901234567 stays."
     )
     assert mask_text({"a": ["x@y.io", 3]}) == {"a": ["x…@y.io", 3]}
+    assert mask_text("Mail josé@example.com or 用户@例子.公司.") == (
+        "Mail j…@example.com or 用…@例子.公司."
+    )
+    assert mask_text("(ops+coi@carrier.example.com)") == "(o…@carrier.example.com)"
+    assert mask_text("@team handles it") == "@team handles it"
 
 
 def test_masking_long_text_stays_fast():
