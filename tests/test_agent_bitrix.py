@@ -385,18 +385,39 @@ def test_timeline_truncates_and_labels_crm_text(world):
     assert data["stage_history"][0]["stage"] == "Sold"
 
 
-def test_contacts_are_minimal(world):
-    data = execute(world, "crm_deal_contacts", {"deal_id": 102250}).envelope["data"]
+def test_contacts_are_minimal_and_masked(world):
+    envelope = execute(world, "crm_deal_contacts", {"deal_id": 102250}).envelope
+    data = envelope["data"]
     assert data["company"] == "Rebber United Group LLC"
     assert data["contacts"] == [
         {
             "name": "Ayaz Owner",
             "role": "CEO",
-            "email": "ayaz@example.com",
-            "phone": "+1 555 0100",
+            "email": "a…@example.com",
+            "phone": "…0100",
             "primary": True,
         }
     ]
+    assert "ayaz@example.com" not in json.dumps(envelope)
+    assert "555 0100" not in json.dumps(envelope)
+
+
+def test_crm_text_masks_addresses_and_vins_before_truncation(world, monkeypatch):
+    def answer(self, method, payload):
+        if method == "crm.timeline.comment.list":
+            text = "Insured jane.doe@example.com added VIN 1FUJHHDR0LLLH1234. " + "x" * 400
+            return {"result": [{"COMMENT": text, "AUTHOR_ID": 9}]}
+        if method == "crm.activity.list":
+            subject = "Re: COI for " + "y" * 140 + " ops-team@carrier.example.com"
+            return {"result": [{"SUBJECT": subject, "DIRECTION": "1", "RESPONSIBLE_ID": 7}]}
+        return _ORIGINAL_ANSWER(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    envelope = execute(world, "crm_deal_timeline", {"deal_id": 102250}).envelope
+    text = json.dumps(envelope, ensure_ascii=False)
+    assert "j…@example.com" in text and "VIN …LH1234" in text
+    for raw in ("jane.doe@", "1FUJHHDR0LLLH1234", "ops-team@", "@carrier.exam"):
+        assert raw not in text
 
 
 def test_crm_failure_is_a_safe_unavailable_result(world):

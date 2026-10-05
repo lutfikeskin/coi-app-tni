@@ -32,6 +32,7 @@ from core.application.agent.contracts import (
     ToolSpec,
 )
 from core.application.agent.logs import log_failure
+from core.application.agent.masking import mask_text
 from core.application.agent.registry import FeatureRegistry
 from core.application.authorization import require_capability
 from core.application.context import RequestContext
@@ -204,6 +205,12 @@ class ToolExecutor:
                 "note": "The person confirms with the button shown by the application.",
             }
         envelope = to_json_safe(envelope)
+        # Tools mask the identifier fields they return; this also masks any email
+        # address left in what the model reads (free text, staff addresses, the
+        # confirmation card's recipients). The staged action keeps full values.
+        envelope["data"] = mask_text(envelope["data"])
+        if "confirmation" in envelope:
+            envelope["confirmation"]["summary"] = mask_text(envelope["confirmation"]["summary"])
         size = len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
         if size > spec.result_byte_limit:
             return ToolOutcome(
