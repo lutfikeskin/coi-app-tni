@@ -36,6 +36,7 @@ class DocumentFingerprint:
     sha256: str
     document_uid: str | None
     text: str | None
+    page_count: int | None = None
 
 
 def pdf_sha256(pdf: bytes) -> str:
@@ -55,32 +56,67 @@ def stamp_document_id(pdf: bytes) -> bytes:
         return pdf
 
 
-def read_document_id(pdf: bytes) -> str | None:
+def _reader(pdf: bytes) -> pypdf.PdfReader | None:
     try:
-        metadata = pypdf.PdfReader(io.BytesIO(pdf)).metadata or {}
+        return pypdf.PdfReader(io.BytesIO(pdf))
+    except Exception:  # an unreadable copy has no id and no text
+        return None
+
+
+def _document_id(reader: pypdf.PdfReader) -> str | None:
+    try:
+        metadata = reader.metadata or {}
         value = str(metadata.get(DOCUMENT_ID_METADATA_KEY) or "").strip()
     except Exception:  # an unreadable copy simply has no id
         return None
     return value[:64] or None
 
 
-def normalized_text(pdf: bytes) -> str | None:
-    """Return the page text as trimmed, single-spaced, non-empty lines."""
+def _normalized_text(reader: pypdf.PdfReader) -> str | None:
+    # Page by page, so a long document stops being read once the kept text is
+    # full; the result is the same as normalizing every page and truncating.
+    lines: list[str] = []
+    length = 0
     try:
-        reader = pypdf.PdfReader(io.BytesIO(pdf))
-        raw = "\n".join(page.extract_text() or "" for page in reader.pages[:MAX_TEXT_PAGES])
+        for page in reader.pages[:MAX_TEXT_PAGES]:
+            for line in (page.extract_text() or "").splitlines():
+                line = " ".join(line.split())
+                if line:
+                    lines.append(line)
+                    length += len(line) + 1
+            if length > MAX_TEXT_CHARS:
+                break
     except Exception:  # scans and damaged files have no comparable text
         return None
-    lines = [" ".join(line.split()) for line in raw.splitlines()]
-    text = "\n".join(line for line in lines if line)[:MAX_TEXT_CHARS]
+    text = "\n".join(lines)[:MAX_TEXT_CHARS]
     return text or None
 
 
+def read_document_id(pdf: bytes) -> str | None:
+    reader = _reader(pdf)
+    return _document_id(reader) if reader is not None else None
+
+
+def normalized_text(pdf: bytes) -> str | None:
+    """Return the page text as trimmed, single-spaced, non-empty lines."""
+    reader = _reader(pdf)
+    return _normalized_text(reader) if reader is not None else None
+
+
 def fingerprint_pdf(pdf: bytes) -> DocumentFingerprint:
+    """Hash, hidden id and text of a PDF, parsing it once."""
+    reader = _reader(pdf)
+    if reader is None:
+        return DocumentFingerprint(sha256=pdf_sha256(pdf), document_uid=None, text=None)
+    try:
+        pages = len(reader.pages)
+    except Exception:  # a broken page tree has no comparable text either
+        pages = None
     return DocumentFingerprint(
         sha256=pdf_sha256(pdf),
-        document_uid=read_document_id(pdf),
-        text=normalized_text(pdf),
+        document_uid=_document_id(reader),
+        text=_normalized_text(reader) if pages else None,
+        page_count=pages,
     )
 
 

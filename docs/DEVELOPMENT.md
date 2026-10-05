@@ -188,8 +188,10 @@ Schema, cutover, worker, object-storage, and recovery changes require the focuse
 
 Set `DATABASE_URL` to an isolated, Alembic-current PostgreSQL test database before running the integration and contention suite. Set `POSTGRES_ADMIN_URL` to a PostgreSQL administration database when running lifecycle tests; those tests create UUID-named databases owned by the application role and force-drop only those generated databases during fixture cleanup. Omit the admin URL to skip lifecycle creation explicitly.
 
+The fixtures refuse a `DATABASE_URL` whose database name does not start with `coi_pytest_` or end with `_test` (a local host alone is not enough, since a local copy of production also lives there); set `COI_POSTGRES_TESTS_ALLOW_ANY=1` only to override that on purpose. Tests without the `postgres` marker never see `DATABASE_URL` or `SQLITE_DB_PATH`, so an exported value cannot send them to a real database.
+
 ```bash
-DATABASE_URL="postgresql+psycopg2://coi_app@127.0.0.1:5432/<test_db>" \
+DATABASE_URL="postgresql+psycopg2://coi_app@127.0.0.1:5432/coi_app_test" \
 POSTGRES_ADMIN_URL="postgresql+psycopg2:///postgres" \
 pytest -m postgres tests/test_postgres_lifecycle.py tests/test_postgres_integration.py tests/test_identity_assignment_postgres.py tests/test_job_concurrency_postgres.py -v
 ```

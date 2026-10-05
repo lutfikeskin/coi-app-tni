@@ -454,3 +454,25 @@ def test_reconcile_rejects_operations_that_are_not_ambiguous_or_failed(
 
     assert calls == []
     assert service.get(operation.operation_uuid).status == "queued"
+
+
+def test_failed_reconcile_stores_a_fixed_message_not_provider_text(mock_db_session, monkeypatch):
+    service = COIDraftOperationService(mock_db_session)
+    operation = _enqueue(service)
+    operation.status = "ambiguous"
+    mock_db_session.commit()
+
+    def failing_lookup(gmail_service, message_id):
+        raise RuntimeError("HttpError 500 for subject 'COI for Ada Lovelace' to ada@example.com")
+
+    monkeypatch.setattr(operations_module, "find_gmail_draft_by_message_id", failing_lookup)
+    result = service.reconcile(
+        operation.operation_uuid,
+        credentials_info={"token": "token"},
+        account_email="agent@example.com",
+        gmail_service=object(),
+    )
+
+    assert result.error_code == "reconciliation_failed"
+    assert result.error_message == "Gmail could not be checked for this draft. Try Reconcile again."
+    assert "Ada" not in result.error_message

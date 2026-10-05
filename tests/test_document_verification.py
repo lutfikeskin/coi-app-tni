@@ -416,3 +416,130 @@ def test_letter_is_verifiable_from_generation_even_if_saved_from_the_preview(tmp
         result = DocumentVerificationService(uow.session, tenant_id=1).verify(pdf)
     assert result.issued.delivery_count == 1
     assert result.issued.delivery_channels == ("single_pdf",)
+
+
+def _pages_pdf(pages) -> bytes:
+    doc = fitz.open()
+    for lines in pages:
+        page = doc.new_page()
+        for index, line in enumerate(lines):
+            page.insert_text((72, 72 + index * 14), line)
+    return doc.tobytes()
+
+
+def test_text_reading_stops_once_full_with_the_same_result():
+    from core.application.document_fingerprints import MAX_TEXT_CHARS, MAX_TEXT_PAGES
+
+    pages = [[f"Page {page} line {line} " + "x" * 60 for line in range(45)] for page in range(12)]
+    pdf = _pages_pdf(pages)
+    # The previous rule: read the first pages in full, normalize, then truncate.
+    reader = pypdf.PdfReader(io.BytesIO(pdf))
+    raw = "\n".join(page.extract_text() or "" for page in reader.pages[:MAX_TEXT_PAGES])
+    lines = [" ".join(line.split()) for line in raw.splitlines()]
+    expected = "\n".join(line for line in lines if line)[:MAX_TEXT_CHARS]
+
+    fingerprint = fingerprint_pdf(pdf)
+    assert fingerprint.text == expected
+    assert len(fingerprint.text) == MAX_TEXT_CHARS
+    assert fingerprint.page_count == 12
+
+
+def test_verify_refuses_long_pdfs_before_comparing(tmp_path):
+    import pytest
+
+    from core.application.document_verification import MAX_VERIFY_PAGES
+    from core.application.errors import UnsupportedMediaError
+
+    engine = init_db(str(tmp_path / "long.db"))
+    _produce(engine, stamp_document_id(_text_pdf(ISSUED_LINES)))
+    long_pdf = _pages_pdf([list(ISSUED_LINES)] * (MAX_VERIFY_PAGES + 1))
+    with pytest.raises(UnsupportedMediaError, match=f"up to {MAX_VERIFY_PAGES} pages"):
+        _verify(engine, long_pdf)
+    assert _verify(engine, _pages_pdf([list(ISSUED_LINES)] * MAX_VERIFY_PAGES)).status in {
+        "modified",
+        "not_found",
+    }
+
+
+def test_letter_only_policy_numbers_still_match_and_only_known_keys_are_queried(tmp_path):
+    from core.application.document_verification import (
+        DocumentVerificationService,
+        policy_number_keys,
+    )
+
+    engine = init_db(str(tmp_path / "letter-only.db"))
+    lines = [line.replace("COI-WEB-1", "TEST-MEMO") for line in ISSUED_LINES]
+    issued_id = _produce(engine, stamp_document_id(_text_pdf(lines)))
+    with UnitOfWork(engine) as uow:
+        uow.session.get(DocumentFingerprintRecord, issued_id).policy_number_key = "TESTMEMO"
+        uow.commit()
+    assert "TESTMEMO" in policy_number_keys("Policy number: TEST-MEMO")
+
+    edited = [line.replace("Acme Logistics", "Someone Else") for line in lines]
+    result = _verify(engine, _text_pdf(edited))
+    assert result.status == "modified"
+    assert result.issued.fingerprint_id == issued_id
+
+    crafted = "\n".join(" ".join(f"N{row}x{column}" for column in range(40)) for row in range(80))
+    assert len(policy_number_keys(crafted)) > 1000
+    with UnitOfWork(engine) as uow:
+        service = DocumentVerificationService(uow.session, tenant_id=1)
+        assert service._policy_number_condition(crafted) is None
+        condition = service._policy_number_condition(crafted + "\nPolicy TEST-MEMO")
+        assert list(condition.right.value) == ["TESTMEMO"]
+        # Lookups are chunked by the document's keys, not the tenant's history.
+        statements: list[str] = []
+        from sqlalchemy import event
+
+        bind = uow.session.get_bind()
+        listener = lambda *args: statements.append(args[2])
+        event.listen(bind, "before_cursor_execute", listener)
+        try:
+            service._policy_number_condition("Policy TEST-MEMO")
+        finally:
+            event.remove(bind, "before_cursor_execute", listener)
+        assert len(statements) == 1 and " IN " in statements[0]
+
+
+def test_verify_page_parses_off_the_event_loop_and_reports_long_pdfs(monkeypatch, tmp_path):
+    import asyncio
+
+    from core.application.document_verification import (
+        MAX_VERIFY_PAGES,
+        DocumentVerificationService,
+    )
+
+    db_path = tmp_path / "verify-thread.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    operator = _session(engine)
+    original = DocumentVerificationService.verify
+    loops: list[bool] = []
+
+    def recording_verify(self, pdf):
+        try:
+            asyncio.get_running_loop()
+            loops.append(True)
+        except RuntimeError:
+            loops.append(False)
+        return original(self, pdf)
+
+    monkeypatch.setattr(DocumentVerificationService, "verify", recording_verify)
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", operator.raw_token)
+        checked = client.post(
+            "/documents/verify",
+            files={"file": ("returned.pdf", _text_pdf(ISSUED_LINES), "application/pdf")},
+            headers=_htmx(operator),
+        )
+        assert checked.status_code == 200, checked.text[-600:]
+        long_pdf = _pages_pdf([list(ISSUED_LINES)] * (MAX_VERIFY_PAGES + 1))
+        refused = client.post(
+            "/documents/verify",
+            files={"file": ("long.pdf", long_pdf, "application/pdf")},
+            headers=_htmx(operator),
+        )
+        assert refused.status_code == 422
+        assert f"up to {MAX_VERIFY_PAGES} pages" in refused.text
+    # No running event loop inside verify: it ran in a worker thread.
+    assert loops == [False, False]
