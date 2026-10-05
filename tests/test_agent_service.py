@@ -277,8 +277,10 @@ def _budget_and_run(world, run_id):
 
 def test_interrupted_run_releases_all_but_one_request_of_its_reservation(tmp_path):
     # Two full reservations would exceed this budget; one plus an interrupted
-    # run's remainder fits.
-    settings = AgentSettings(enabled=True, model="fake-model", daily_tokens=250_000)
+    # run's remainder fits. The user may use all of it (this is about the tenant).
+    settings = AgentSettings(
+        enabled=True, model="fake-model", daily_tokens=250_000, user_daily_tokens=250_000
+    )
     one_request = settings.input_tokens + settings.output_tokens
     world = World(tmp_path, settings=settings)
     service = world.service()
@@ -771,3 +773,51 @@ def test_a_lock_wait_timeout_during_admission_answers_busy(world, monkeypatch):
     assert caught.value.error_code == "agent.busy"
     with world.uow() as uow:
         assert uow.session.query(AgentRun).count() == 0
+
+
+def test_user_daily_tokens_default_to_half_the_budget_and_are_bounded():
+    base = {"AGENT_ENABLED": "true", "AGENT_MODEL": "m"}
+    default = AgentSettings.from_env(base)
+    assert default.user_daily_tokens == 0  # unset
+    assert default.user_daily_limit == default.daily_tokens // 2 == 1_000_000
+    assert default.manifest()["user_daily_tokens"] == 1_000_000
+    explicit = AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": "300000"})
+    assert explicit.user_daily_limit == 300_000
+    # Half of a small budget would be less than one reply: one reservation instead.
+    small = AgentSettings.from_env({**base, "AGENT_DAILY_TOKENS": "250000"})
+    assert small.user_daily_limit == small.reservation_tokens
+    for value in ("0", "100000", "2000001"):
+        with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS"):
+            AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": value})
+
+
+def test_one_user_cannot_use_another_users_share_of_the_daily_budget(tmp_path):
+    """M8: a per-user daily limit under the tenant budget, on Eastern days."""
+
+    from dataclasses import replace
+
+    from core import business_time
+
+    one_turn = SETTINGS.reservation_tokens
+    world = World(tmp_path, settings=replace(SETTINGS, user_daily_tokens=one_turn))
+    first = world.service()
+    session = asyncio.run(first.create_session())
+    admission, _ = run_turn(first, session["id"], command())
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(first.admit(session["id"], command("again", version=2, key="u" * 20)))
+    assert caught.value.error_code == "agent.user_daily_limit"
+
+    # The tenant budget has room, and another user has their own share.
+    world.context = context_for(add_user(world.engine, email="other@example.com"))
+    second = world.service()
+    other = asyncio.run(second.create_session())
+    assert asyncio.run(second.admit(other["id"], command(key="o" * 20))).status == "running"
+
+    # Usage from before midnight Eastern does not count against today.
+    with world.uow() as uow:
+        uow.session.get(AgentRun, admission.run_id).created_at = (
+            business_time.start_of_day_utc() - timedelta(minutes=1)
+        )
+        uow.commit()
+    again = asyncio.run(first.admit(session["id"], command("again", version=2, key="u" * 20)))
+    assert again.status == "running"

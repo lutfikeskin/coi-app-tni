@@ -303,6 +303,11 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env["AGENT_DAILY_TOKENS"] = "100000"
     with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS"):
         validate_production_environment(production_env)
+    # So would a per-user limit below one reservation.
+    production_env["AGENT_DAILY_TOKENS"] = "2000000"
+    production_env["AGENT_USER_DAILY_TOKENS"] = "100000"
+    with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS"):
+        validate_production_environment(production_env)
 
 
 def test_scheduler_does_not_need_malware_scanner_settings(production_env):

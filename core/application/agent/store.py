@@ -510,6 +510,13 @@ class AgentStore:
             raise ConflictError(
                 "The assistant's daily usage limit was reached.", error_code="agent.daily_limit"
             )
+        if reservation and self._user_charged_today(now) + reservation > (
+            self.settings.user_daily_limit
+        ):
+            raise ConflictError(
+                "You reached your daily assistant limit. It resets at midnight Eastern time.",
+                error_code="agent.user_daily_limit",
+            )
         turn_number = (
             self.db.query(func.max(AgentRun.turn_number)).filter_by(session_id=row.id).scalar() or 0
         ) + 1
@@ -553,6 +560,26 @@ class AgentStore:
             page=page,
             notes=notes,
         )
+
+    def _user_charged_today(self, now: datetime) -> int:
+        """This user's tokens since midnight Eastern: charged, plus open reservations.
+
+        A running run's ``charged_tokens`` is its reservation until it ends, so
+        one sum covers both. Called under the budget lock, which serializes
+        admissions; ``ix_agent_runs_user_created`` serves the query.
+        """
+
+        since = business_time.start_of_day_utc(business_time.eastern_date(now))
+        total = (
+            self.db.query(func.coalesce(func.sum(AgentRun.charged_tokens), 0))
+            .filter(
+                AgentRun.tenant_id == self.tenant_id,
+                AgentRun.user_id == self.user_id,
+                AgentRun.created_at >= since,
+            )
+            .scalar()
+        )
+        return int(total or 0)
 
     def action_notes(self, row: AgentSession) -> tuple[str, ...]:
         """Outcomes of confirmations since the last message turn, for the model."""

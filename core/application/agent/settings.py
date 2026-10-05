@@ -47,6 +47,8 @@ class AgentSettings:
     content_days: int = 30
     metadata_days: int = 180
     turns_per_minute: int = 6
+    # AGENT_USER_DAILY_TOKENS; 0 means the default (see ``user_daily_limit``).
+    user_daily_tokens: int = 0
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> AgentSettings:
@@ -69,6 +71,8 @@ class AgentSettings:
             if not minimum <= value <= maximum:
                 raise ValueError(f"{env_name} must be between {minimum} and {maximum}")
             values[name] = value
+        user_daily = (source.get("AGENT_USER_DAILY_TOKENS") or "").strip()
+        values["user_daily_tokens"] = int(user_daily) if user_daily else 0
         settings = cls(**values)  # type: ignore[arg-type]
         if settings.metadata_days < settings.content_days:
             raise ValueError("AGENT_METADATA_DAYS must be at least AGENT_CONTENT_DAYS")
@@ -79,6 +83,16 @@ class AgentSettings:
                 "AGENT_DAILY_TOKENS must be at least one turn's reservation, "
                 f"AGENT_MAX_REQUESTS x (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS) = "
                 f"{settings.reservation_tokens}"
+            )
+        if user_daily and not (
+            settings.reservation_tokens <= settings.user_daily_tokens <= settings.daily_tokens
+        ):
+            # Below one reservation a user could never send a message; above the
+            # deployment budget the per-user limit would never apply.
+            raise ValueError(
+                "AGENT_USER_DAILY_TOKENS must be between one turn's reservation "
+                f"({settings.reservation_tokens}) and AGENT_DAILY_TOKENS "
+                f"({settings.daily_tokens})"
             )
         if settings.enabled and not settings.model:
             raise ValueError("AGENT_ENABLED=true requires AGENT_MODEL")
@@ -96,7 +110,23 @@ class AgentSettings:
 
         return self.max_requests * (self.input_tokens + self.output_tokens)
 
+    @property
+    def user_daily_limit(self) -> int:
+        """Tokens one user may have charged or reserved per US Eastern day.
+
+        ``AGENT_USER_DAILY_TOKENS`` when set. The default is half the deployment
+        budget, and never less than one turn's reservation: no single account
+        can use up the day for everyone. A finished reply is charged its actual
+        usage, not its reservation, so half the budget still covers many replies.
+        """
+
+        if self.user_daily_tokens:
+            return self.user_daily_tokens
+        return min(self.daily_tokens, max(self.reservation_tokens, self.daily_tokens // 2))
+
     def manifest(self) -> dict[str, object]:
         """Budget values recorded with each run for reproducibility."""
 
-        return {field.name: getattr(self, field.name) for field in fields(self)}
+        values = {field.name: getattr(self, field.name) for field in fields(self)}
+        values["user_daily_tokens"] = self.user_daily_limit
+        return values
