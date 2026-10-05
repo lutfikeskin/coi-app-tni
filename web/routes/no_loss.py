@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from urllib.parse import urlencode
 
@@ -25,6 +26,18 @@ from web.presenters.no_loss import (
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from web.security.origins import require_same_origin_navigation
+
+# Form fields that overlay the policy's stored values in a letter.
+_POLICY_FIELDS = (
+    "insured_name",
+    "insured_address",
+    "insured_city",
+    "insured_state_code",
+    "insured_zip",
+    "carrier_name",
+    "naic_number",
+)
 
 router = APIRouter(tags=["create-no-loss"])
 templates = Jinja2Templates(directory="web/templates")
@@ -127,24 +140,19 @@ def _build_no_loss_page(
         notice=notice,
         default_cancellation_date=business_time.today().isoformat(),
     )
-    preview: NoLossPreviewPanel
-    if parsed_id is not None and policy_ctx is not None:
-        preview = _build_no_loss_preview(
-            request,
-            context,
-            parsed_id,
-            {"cancellation_date": None},
-        )
-    else:
-        preview = NoLossPreviewPanel(
-            ok=False,
-            preview_href="",
-            download_href="",
-            filename="",
-            errors=(),
-            warnings=(),
-            has_last_good=False,
-        )
+    # Rendering the page only reads. A preview stores a PDF, a fingerprint and
+    # an audit event, so it is made by the CSRF-protected preview POST when the
+    # user asks for it, never by opening (or being linked to) this page.
+    preview = NoLossPreviewPanel(
+        ok=False,
+        preview_href="",
+        download_href="",
+        filename="",
+        errors=(),
+        warnings=(),
+        has_last_good=False,
+        can_preview=parsed_id is not None and policy_ctx is not None,
+    )
     return no_loss, preview
 
 
@@ -273,6 +281,7 @@ def _build_no_loss_preview(
             errors=letter.errors,
             warnings=(),
             has_last_good=False,
+            can_preview=True,
         )
     return present_preview(
         preview_key=letter.preview_key,
@@ -281,6 +290,46 @@ def _build_no_loss_preview(
         insured_name=letter.insured_name,
         correlation_id=letter.correlation_id,
     )
+
+
+def _no_loss_preview_response(
+    request: Request,
+    context: RequestContext,
+    preview: NoLossPreviewPanel,
+    *,
+    policy_id: int | None,
+    submitted: dict[str, str | date | None] | None = None,
+    removal: bool = False,
+):
+    """The preview panel for HTMX; the whole page for a native form submit.
+
+    The page shows what was submitted (the preview was made from it), not the
+    policy's stored values, so working input survives a failed preview too.
+    """
+    if _is_htmx(request):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/create_no_loss_preview.html",
+            context={"preview": preview, "pdfjs_available": pdfjs_available()},
+            headers={"Vary": HTMX_VARY_HEADERS},
+        )
+    page, _ = _build_no_loss_page(request, context, policy_id=policy_id, query="")
+    values = submitted or {}
+    if page.policy is not None:
+        fields = {key: values[key] for key in _POLICY_FIELDS if key in values}
+        page = replace(page, policy=replace(page.policy, **fields))
+    submitted_date = values.get("cancellation_date")
+    page = replace(
+        page,
+        removal_checked=removal,
+        default_cancellation_date=(
+            submitted_date.isoformat()
+            if isinstance(submitted_date, date)
+            else page.default_cancellation_date
+        ),
+    )
+    preview = replace(preview, native=True, can_preview=page.policy is not None)
+    return _render_no_loss(request, context, page, preview)
 
 
 @router.post("/no-loss/create/preview", response_class=HTMLResponse)
@@ -300,22 +349,19 @@ def no_loss_preview(
 ):
     parsed_id = _parse_policy_id(policy_id)
     if parsed_id is None:
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/create_no_loss_preview.html",
-            context={
-                "preview": NoLossPreviewPanel(
-                    ok=False,
-                    preview_href="",
-                    download_href="",
-                    filename="",
-                    errors=("Select a policy to preview a Statement of No Loss.",),
-                    warnings=(),
-                    has_last_good=False,
-                ),
-                "pdfjs_available": pdfjs_available(),
-            },
-            status_code=200,
+        return _no_loss_preview_response(
+            request,
+            context,
+            NoLossPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=("Select a policy to preview a Statement of No Loss.",),
+                warnings=(),
+                has_last_good=False,
+            ),
+            policy_id=None,
         )
 
     effective_cancellation_date = (
@@ -332,13 +378,13 @@ def no_loss_preview(
         "cancellation_date": effective_cancellation_date,
     }
     preview = _build_no_loss_preview(request, context, parsed_id, overlay)
-    return templates.TemplateResponse(
-        request=request,
-        name="fragments/create_no_loss_preview.html",
-        context={
-            "preview": preview,
-            "pdfjs_available": pdfjs_available(),
-        },
+    return _no_loss_preview_response(
+        request,
+        context,
+        preview,
+        policy_id=parsed_id,
+        submitted={**overlay, "cancellation_date": _parse_cancellation_date(cancellation_date)},
+        removal=removal == "on",
     )
 
 
@@ -366,7 +412,10 @@ def no_loss_artifact(
     )
 
 
-@router.get("/no-loss/create/artifact/{key}/download")
+@router.get(
+    "/no-loss/create/artifact/{key}/download",
+    dependencies=[Depends(require_same_origin_navigation)],
+)
 def no_loss_download(
     key: str,
     request: Request,
@@ -375,7 +424,8 @@ def no_loss_download(
     """Serve the stored PDF and record its first download as an issuance.
 
     Every detail of the issuance comes from the stored preview, so the URL
-    carries nothing but the preview id.
+    carries nothing but the preview id. The download writes, so a request
+    another site started is refused before anything is recorded.
     """
     with request.app.state.runtime.unit_of_work() as uow:
         service = LetterDocumentService(

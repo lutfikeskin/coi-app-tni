@@ -6,23 +6,37 @@ import re
 import pypdf
 
 from core.logger import logger
+from core.platform.pdf_sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, read_pdf
 
 # Stop decoding page text past this many characters. Real policy pages are a
 # few thousand characters each; a crafted stream cannot grow the string
 # without bound.
-EXTRACTED_TEXT_CHAR_BUDGET = 200_000
+EXTRACTED_TEXT_CHAR_BUDGET = PAGE_TEXT_CHAR_BUDGET
 
 
 class PdfProcessor:
     """
     Handles all PDF manipulation logic: hashing, dimension reading, and slicing.
     Isolates pypdf dependency from the main pipeline.
+
+    Page count, page sizes and page text come from one read in the PDF sandbox
+    (``core.platform.pdf_sandbox``): handed in by a caller that already
+    validated the upload there, or made on first use. Only ``create_slice``
+    still parses in this process.
     """
 
-    def __init__(self, file_bytes: bytes):
+    def __init__(self, file_bytes: bytes, *, document: SandboxedPdf | None = None):
         self.file_bytes = file_bytes
+        self._document = document
         self._reader = None
         self._early_page_text: str | None = None
+
+    @property
+    def document(self) -> SandboxedPdf:
+        """The sandbox read. Raises ``UnsupportedMediaError`` for a refused PDF."""
+        if self._document is None:
+            self._document = read_pdf(self.file_bytes, page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET)
+        return self._document
 
     @property
     def reader(self):
@@ -43,8 +57,8 @@ class PdfProcessor:
         """
         try:
             pages = []
-            for index, page in enumerate(self.reader.pages[:2]):
-                text = page.extract_text() or ""
+            for index, page in enumerate(self.document.pages[:2]):
+                text = page.text
                 lines = []
                 for line in text.splitlines()[:120]:
                     tokens = re.findall(r"[A-Za-z]+|\d+|[^\w\s]", line)
@@ -63,8 +77,8 @@ class PdfProcessor:
                 pages.append(
                     {
                         "page": index,
-                        "width": round(float(page.mediabox.width), 1),
-                        "height": round(float(page.mediabox.height), 1),
+                        "width": round(page.width, 1),
+                        "height": round(page.height, 1),
                         "lines": lines,
                     }
                 )
@@ -77,12 +91,7 @@ class PdfProcessor:
     def get_dimensions(self) -> list[dict]:
         """Returns list of {width, height} for each page."""
         try:
-            dims = []
-            for page in self.reader.pages:
-                dims.append(
-                    {"width": float(page.mediabox.width), "height": float(page.mediabox.height)}
-                )
-            return dims
+            return [{"width": page.width, "height": page.height} for page in self.document.pages]
         except Exception as e:
             logger.error(f"Error getting dimensions: {e}")
             return []
@@ -120,7 +129,7 @@ class PdfProcessor:
             return self.file_bytes
 
     def get_page_count(self) -> int:
-        return len(self.reader.pages)
+        return self.document.page_count
 
     def early_page_text(self) -> str:
         """Cached text from pages 0-1 for routing hints and carrier matching."""
@@ -139,13 +148,13 @@ class PdfProcessor:
         try:
             full_text = []
             remaining = EXTRACTED_TEXT_CHAR_BUDGET
-            total_pages = len(self.reader.pages)
-            valid_pages = [p for p in page_indices if 0 <= p < total_pages]
+            pages = self.document.pages
+            valid_pages = [p for p in page_indices if 0 <= p < len(pages)]
 
             for p_idx in valid_pages:
                 if remaining <= 0:
                     break
-                text = self.reader.pages[p_idx].extract_text()
+                text = pages[p_idx].text
                 if text:
                     full_text.append(text[:remaining])
                     remaining -= len(text) + 2

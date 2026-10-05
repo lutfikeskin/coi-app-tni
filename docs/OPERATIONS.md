@@ -445,6 +445,16 @@ uploads unscanned; development and test use the allow-all scanner. Run clamd
 (for example the `clamav/clamav` image) as a private service and keep its
 signatures updated; readiness does not check it.
 
+After the scan the worker reads the PDF once, in a child process
+(`core/platform/pdf_sandbox.py`) started from the worker's own interpreter with
+no application environment: a compressed or crafted PDF cannot hold the worker
+past `PDF_SANDBOX_TIMEOUT_SECONDS` (default 60, also its CPU-time limit) or, on
+Linux, grow past `PDF_SANDBOX_MAX_MEMORY_MB` (default 1024). A PDF that does is
+killed, its job fails with `unsafe_pdf` and the message "This PDF could not be
+read safely…", and the upload is rejected like any unreadable PDF. Size worker
+memory for `CELERY_WORKER_CONCURRENCY` such children at that limit on top of
+the worker processes. Inline development extraction uses the same sandbox.
+
 ## Health and dependency checks
 
 `GET /health/live` returns {"status":"ok"} when the process can serve a

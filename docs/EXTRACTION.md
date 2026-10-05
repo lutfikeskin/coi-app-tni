@@ -21,7 +21,7 @@ PDF preflight
 → local cache save and cleanup
 ```
 
-PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata.
+PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata. The PDF is parsed once, in a child process with a deadline and CPU/memory limits (`core/platform/pdf_sandbox.py`, `PDF_SANDBOX_TIMEOUT_SECONDS`, `PDF_SANDBOX_MAX_MEMORY_MB`); the pipeline reads page count, sizes and text from that result, and a PDF that overruns the limits fails as `unsafe_pdf`.
 
 The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation, verification, ontology, and the Commercial Auto product module. Re-upload with `force_refresh=True` bypasses the local result cache.
 

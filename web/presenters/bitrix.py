@@ -209,9 +209,18 @@ def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
         extras.append(f"{result.failed_count:,} failed")
     if extras:
         parts.append(", ".join(extras) + ".")
+    if result.changed_in_bitrix_count:
+        parts.append(
+            f"{result.changed_in_bitrix_count:,} changed in Bitrix since the preview and "
+            "were not applied. Fetch the preview again to import them."
+        )
 
     if not parts:
         return "No premiums were imported."
+    if result.changed_in_bitrix_count and not (
+        result.updated_count or result.metadata_updated_count or result.failed_count
+    ):
+        parts.insert(0, "No premiums were imported.")
     return " ".join(parts)
 
 
@@ -219,6 +228,8 @@ def apply_result_notice_tone(result: BitrixPremiumApplyResult) -> str:
     if result.failed_count:
         if result.updated_count == 0 and result.metadata_updated_count == 0:
             return "error"
+        return "warning"
+    if result.changed_in_bitrix_count:
         return "warning"
     return "success"
 

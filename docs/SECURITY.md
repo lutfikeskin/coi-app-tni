@@ -119,6 +119,14 @@ may supply `X-CSRF-Token`. The local login endpoint has its own double-submit
 CSRF cookie because it runs before an authenticated web session exists. Logout
 is a protected POST.
 
+GETs must not write. The few that do record something (the first download of a
+cancellation request or Statement of No Loss is its issuance) also depend on
+`require_same_origin_navigation` (`web/security/origins.py`): a SameSite=Lax
+cookie still rides on a cross-site top-level GET, so they accept only
+`Sec-Fetch-Site: same-origin` or `none`. Without that header (an old browser or
+a script) they refuse an `Origin` or `Referer` naming another origin and allow a
+request carrying neither; every supported browser sends Fetch Metadata.
+
 Production accepts the configured public origin only. Development also allows
 the local `localhost` and `127.0.0.1` aliases for the configured origin. Machine
 integrations must use their own provider authentication and must not bypass

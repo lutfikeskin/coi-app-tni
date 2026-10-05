@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 from dataclasses import dataclass
 from uuid import uuid4
-
-import pypdf
 
 from core.application.artifact_storage import ArtifactStore, StoredArtifact
 from core.application.errors import PayloadTooLargeError, UnsupportedMediaError
@@ -46,17 +43,15 @@ def validate_pdf_magic_and_type(*, head: bytes, content_type: str | None) -> Non
 
 
 def validate_pdf_structure(content: bytes, *, max_pages: int = DEFAULT_MAX_PDF_PAGES) -> int:
-    """Reject encrypted or oversize-page PDFs before Gemini extraction."""
+    """Reject unparseable, encrypted or oversize-page PDFs before Gemini extraction.
 
-    try:
-        reader = pypdf.PdfReader(io.BytesIO(content))
-    except Exception as exc:
-        raise UnsupportedMediaError("The PDF could not be parsed.") from exc
-    if getattr(reader, "is_encrypted", False):
-        raise UnsupportedMediaError("Encrypted PDFs are not accepted.")
-    page_count = len(reader.pages)
-    validate_pdf_page_count(page_count, max_pages=max_pages)
-    return page_count
+    The parse runs in the PDF sandbox (``core.platform.pdf_sandbox``), which
+    also refuses a PDF that overruns its deadline or limits. Callers that also
+    need the page text use ``read_pdf`` directly so the PDF is parsed once.
+    """
+    from core.platform.pdf_sandbox import read_pdf
+
+    return read_pdf(content, max_pages=max_pages, text_pages=0).page_count
 
 
 def validate_pdf_page_count(page_count: int, *, max_pages: int = DEFAULT_MAX_PDF_PAGES) -> None:

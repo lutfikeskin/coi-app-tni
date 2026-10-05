@@ -73,7 +73,6 @@ from core.application.pdf_upload import (
     DEFAULT_MAX_PDF_PAGES,
     QuarantinedPdfUpload,
     store_quarantine_pdf,
-    validate_pdf_structure,
 )
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
@@ -83,6 +82,7 @@ from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.config import DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
+from core.platform.pdf_sandbox import SandboxedPdf, UnsafePdfError, read_pdf
 
 try:
     from celery.exceptions import SoftTimeLimitExceeded
@@ -2173,7 +2173,9 @@ class ExtractionJobExecutor:
             stage = "malware_scan"
             self._promote_or_reject(artifact_id, storage_key, content, source_sha=source_sha)
             stage = "validate_pdf"
-            validate_pdf_structure(content, max_pages=self.max_pages)
+            # The one parse of this PDF: a child process with a deadline and
+            # memory/CPU limits. Its page text feeds the extraction pipeline.
+            document = read_pdf(content, max_pages=self.max_pages)
             stage = "provider_configuration"
             if not self.api_key and self._process_pdf is None:
                 # Terminal configuration failure: no provider request occurred, so no
@@ -2217,6 +2219,7 @@ class ExtractionJobExecutor:
                 ),
                 correlation_id=correlation_id,
                 actor_user_id=actor.user_id if actor is not None else None,
+                document=document,
             )
             data, usage, error = self._unpack_result(result)
             # Persist the extraction result only in a fresh transaction opened
@@ -2303,7 +2306,9 @@ class ExtractionJobExecutor:
                 self._reject_artifact(uow.session, artifact_id)
                 operations.mark_failed(
                     claim,
-                    error_code="invalid_pdf",
+                    # unsafe_pdf: the sandbox stopped the reader (deadline,
+                    # memory or CPU limit); the same file would stop again.
+                    error_code=("unsafe_pdf" if isinstance(exc, UnsafePdfError) else "invalid_pdf"),
                     safe_error_message=str(exc)[:500],
                 )
                 uow.commit()
@@ -2371,6 +2376,7 @@ class ExtractionJobExecutor:
         user_document_type: str | None = None,
         correlation_id: str,
         actor_user_id: int | None = None,
+        document: SandboxedPdf | None = None,
     ):
         if self._process_pdf is not None:
             return self._process_pdf(
@@ -2391,6 +2397,7 @@ class ExtractionJobExecutor:
             user_document_type=user_document_type,
             correlation_id=correlation_id,
             actor_user_id=actor_user_id,
+            pdf_document=document,
         )
 
     def _run_extraction_standalone(
@@ -2402,6 +2409,7 @@ class ExtractionJobExecutor:
         correlation_id: str,
         user_document_type: str | None = None,
         actor_user_id: int | None = None,
+        document: SandboxedPdf | None = None,
     ):
         """Run provider work on a short-lived session, not the job UoW."""
         extraction_session = get_session(self.engine)
@@ -2414,6 +2422,7 @@ class ExtractionJobExecutor:
                 user_document_type=user_document_type,
                 correlation_id=correlation_id,
                 actor_user_id=actor_user_id,
+                document=document,
             )
             # The extraction pipeline owns lifecycle persistence.  Do not
             # commit here: a best-effort lifecycle failure may have left this

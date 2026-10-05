@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 from uuid import UUID, uuid4
 
 from fastapi import Request, Response
@@ -19,6 +19,7 @@ from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES
 from core.audit import AuditActor
 from web.routes.process_policies import EXTRACTION_UPLOAD_MAX_FILES
 from web.security.cookies import clear_session_cookie
+from web.security.origins import allowed_origins, normalize_origin
 from web.security.rate_limit import RateLimitResult, rate_limit_key
 from web.security.unauthorized import unauthorized_response
 from web.settings import WebSettings
@@ -70,57 +71,11 @@ def _safe_identifier(value: str | None) -> str:
     return str(uuid4())
 
 
-def _normalize_origin(origin: str) -> str:
-    return origin.rstrip("/")
-
-
-def _origin_from_url_parts(scheme: str, hostname: str | None, port: int | None) -> str:
-    if not hostname:
-        return ""
-    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
-        return _normalize_origin(f"{scheme}://{hostname}:{port}")
-    return _normalize_origin(f"{scheme}://{hostname}")
-
-
-def _request_base_origin(request: Request) -> str:
-    return _origin_from_url_parts(
-        request.url.scheme,
-        request.url.hostname,
-        request.url.port,
-    )
-
-
-def _dev_origin_aliases(origin: str) -> set[str]:
-    parsed = urlsplit(origin)
-    if not parsed.scheme or not parsed.hostname:
-        return set()
-    port_suffix = f":{parsed.port}" if parsed.port else ""
-    aliases = {_normalize_origin(origin)}
-    if parsed.hostname == "localhost":
-        aliases.add(_normalize_origin(f"{parsed.scheme}://127.0.0.1{port_suffix}"))
-    elif parsed.hostname == "127.0.0.1":
-        aliases.add(_normalize_origin(f"{parsed.scheme}://localhost{port_suffix}"))
-    return aliases
-
-
-def _allowed_csrf_origins(request: Request, settings: WebSettings) -> set[str | None]:
-    allowed: set[str | None] = {None, _normalize_origin(settings.public_origin)}
-    if settings.is_production:
-        return allowed
-    for origin in (
-        _request_base_origin(request),
-        _normalize_origin(settings.public_origin),
-    ):
-        if origin:
-            allowed.update(_dev_origin_aliases(origin))
-    return allowed
-
-
 def _csrf_origin_allowed(request: Request, settings: WebSettings) -> bool:
     origin = request.headers.get("Origin")
     if origin is None:
         return True
-    return _normalize_origin(origin) in _allowed_csrf_origins(request, settings)
+    return normalize_origin(origin) in allowed_origins(request, settings)
 
 
 def _safe_error(
