@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import uuid
@@ -24,6 +25,8 @@ from core.gmail_service import (
     extract_draft_message_id,
     find_gmail_draft_by_message_id,
 )
+
+logger = logging.getLogger(__name__)
 
 PDF_RETENTION_DAYS = max(1, int(os.getenv("COI_DRAFT_PDF_RETENTION_DAYS", "30")))
 OPERATION_RETENTION_DAYS = max(
@@ -484,8 +487,15 @@ class COIDraftOperationService:
         try:
             draft = find_gmail_draft_by_message_id(active_service, message_id_header)
         except Exception as exc:
+            # Provider error text can quote request details; keep it out of the
+            # stored message the owner sees and log only its type.
+            logger.warning("Gmail reconciliation failed: %s", type(exc).__name__)
             operation.error_code = "reconciliation_failed"
-            operation.error_message = f"Gmail reconciliation failed: {exc}"
+            operation.error_message = (
+                str(exc)
+                if isinstance(exc, GmailDraftError)
+                else "Gmail could not be checked for this draft. Try Reconcile again."
+            )
             operation.updated_at = datetime.utcnow()
             self.session.commit()
             return operation

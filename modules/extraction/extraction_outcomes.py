@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 
 from core.document_taxonomy import DOCUMENT_TYPES
-from core.telemetry import persist_event, short_hash
+from core.telemetry import error_summary, persist_event, short_hash
 
 from .extraction_types import NON_EXTRACTABLE_MESSAGES, ExtractionContext
 from .pdf_ops import PdfProcessor
@@ -157,13 +157,15 @@ def exception_outcome(
         event_name="extraction_failed",
         status="exception",
         level="error",
-        message=str(exc),
+        # Exception text (provider SDK, database) can quote document values;
+        # admins see this event, so keep only the class and status code.
+        message=error_summary(exc),
         metadata={
             "document_type": ctx.classification.get("document_type", "unknown"),
             "policy_type": ctx.policy_type,
         },
     )
-    return PipelineReturn(data=None, usage=None, error=f"Extraction Error: {exc!s}")
+    return PipelineReturn(data=None, usage=None, error=f"Extraction Error: {error_summary(exc)}")
 
 
 def success_outcome(

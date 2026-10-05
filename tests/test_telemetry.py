@@ -273,3 +273,25 @@ def test_recent_usage_entries_survive_closed_session(tmp_path):
     assert recent[0].model_name == "gemini-3.1-flash-lite"
     assert recent[0].request_type == "classification"
     assert recent[0].cost > 0
+
+
+def test_log_event_redacts_identifiers_in_free_text_messages():
+    from core.telemetry import log_event
+
+    payload = log_event(
+        "extraction_failed",
+        message="Lookup failed for CA-12345678 and ada@example.com, VIN 1HGCM82633A004352",
+    )
+    assert "CA-12345678" not in payload["message"]
+    assert "ada@example.com" not in payload["message"]
+    assert "1HGCM82633A004352" not in payload["message"]
+
+
+def test_error_summary_keeps_only_the_class_and_a_numeric_code():
+    from core.telemetry import error_summary
+
+    class ProviderError(Exception):
+        code = 429
+
+    assert error_summary(ValueError("policy CA-12345678 for Ada Lovelace")) == "ValueError"
+    assert error_summary(ProviderError("quota for ada@example.com")) == "ProviderError 429"

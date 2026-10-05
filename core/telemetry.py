@@ -97,6 +97,24 @@ def _redact_free_text(text: str) -> str:
     return redacted[:1000]
 
 
+def error_summary(exc: BaseException) -> str:
+    """Bounded, content-free description of a failure.
+
+    Exception text can echo request details, document values or SQL
+    parameters; keep only the class plus a numeric status/code when one is
+    exposed.
+    """
+    summary = type(exc).__name__
+    code = getattr(exc, "code", None)
+    if code is None:
+        code = getattr(exc, "status_code", None)
+    if isinstance(code, bool):
+        code = None
+    if isinstance(code, int) or (isinstance(code, str) and code.isdigit()):
+        summary = f"{summary} {code}"
+    return summary[:120]
+
+
 def redact_value(value: Any, key: str | None = None) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -178,7 +196,7 @@ def log_event(
     if duration_ms is not None:
         payload["duration_ms"] = duration_ms
     if message:
-        payload["message"] = redact_value(message)
+        payload["message"] = redact_value(message, key="message")
     if metadata:
         payload["metadata"] = redact_payload(metadata)
 
