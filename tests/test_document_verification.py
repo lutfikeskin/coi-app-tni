@@ -461,13 +461,32 @@ def test_verify_refuses_long_pdfs_before_comparing(tmp_path):
     }
 
 
-def test_policy_number_keys_need_a_digit_and_are_bounded():
-    from core.application.document_verification import MAX_NUMBER_KEYS, policy_number_keys
+def test_letter_only_policy_numbers_still_match_and_only_known_keys_are_queried(tmp_path):
+    from core.application.document_verification import (
+        DocumentVerificationService,
+        policy_number_keys,
+    )
 
-    assert policy_number_keys("Certificate of liability insurance") == set()
-    assert "CA771304205" in policy_number_keys("Policy: CA 7713042 05")
+    engine = init_db(str(tmp_path / "letter-only.db"))
+    lines = [line.replace("COI-WEB-1", "TEST-MEMO") for line in ISSUED_LINES]
+    issued_id = _produce(engine, stamp_document_id(_text_pdf(lines)))
+    with UnitOfWork(engine) as uow:
+        uow.session.get(DocumentFingerprintRecord, issued_id).policy_number_key = "TESTMEMO"
+        uow.commit()
+    assert "TESTMEMO" in policy_number_keys("Policy number: TEST-MEMO")
+
+    edited = [line.replace("Acme Logistics", "Someone Else") for line in lines]
+    result = _verify(engine, _text_pdf(edited))
+    assert result.status == "modified"
+    assert result.issued.fingerprint_id == issued_id
+
     crafted = "\n".join(" ".join(f"N{row}x{column}" for column in range(40)) for row in range(80))
-    assert len(policy_number_keys(crafted)) == MAX_NUMBER_KEYS
+    assert len(policy_number_keys(crafted)) > 1000
+    with UnitOfWork(engine) as uow:
+        service = DocumentVerificationService(uow.session, tenant_id=1)
+        assert service._policy_number_condition(crafted) is None
+        condition = service._policy_number_condition(crafted + "\nPolicy TEST-MEMO")
+        assert list(condition.right.value) == ["TESTMEMO"]
 
 
 def test_verify_page_parses_off_the_event_loop_and_reports_long_pdfs(monkeypatch, tmp_path):

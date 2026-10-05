@@ -40,7 +40,6 @@ _CANDIDATE_BATCH = 500
 # policy has far fewer documents than the candidate cap, so neither bound can
 # hide a real match; they stop a crafted file from costing unbounded work.
 MAX_VERIFY_PAGES = 10
-MAX_NUMBER_KEYS = 500
 MAX_TEXT_CANDIDATES = 5_000
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
 # like the Create COI preview; expired copies are deleted by artifact cleanup.
@@ -282,7 +281,22 @@ class DocumentVerificationService:
     def _policy_number_condition(self, text: str):
         # Matches the snapshot's matching key, so a deleted policy still matches.
         keys = policy_number_keys(text)
-        return DocumentFingerprintRecord.policy_number_key.in_(sorted(keys)) if keys else None
+        if not keys:
+            return None
+        # Every run of words is a possible key; only those that are a recorded
+        # policy number go into the query, so a crafted file cannot inflate it.
+        known = set(
+            self.session.scalars(
+                select(DocumentFingerprintRecord.policy_number_key)
+                .where(
+                    DocumentFingerprintRecord.tenant_id == self.tenant_id,
+                    DocumentFingerprintRecord.policy_number_key.is_not(None),
+                )
+                .distinct()
+            )
+        )
+        matched = sorted(keys & known)
+        return DocumentFingerprintRecord.policy_number_key.in_(matched) if matched else None
 
     def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:
         policy = row.policy
@@ -324,25 +338,17 @@ def policy_number_keys(text: str) -> set[str]:
     """Matching keys of every run of up to five words on each line of the text.
 
     Keys use the policy-number matching rule (letters and digits only), so a
-    number matches however it is spaced, dashed or cased on the document. Only
-    runs containing a digit can be policy numbers; the first MAX_NUMBER_KEYS
-    are kept so a crafted file cannot build an unbounded query.
+    number matches however it is spaced, dashed or cased on the document.
     """
-    keys: dict[str, None] = {}
+    keys: set[str] = set()
     for line in text.splitlines():
         words = _WORD.findall(line)
         for start in range(len(words)):
             for end in range(start + 1, min(start + _MAX_NUMBER_WORDS, len(words)) + 1):
                 key = normalize_policy_number_for_matching(" ".join(words[start:end]))
-                if (
-                    key
-                    and _MIN_KEY_LENGTH <= len(key) <= _MAX_KEY_LENGTH
-                    and any(character.isdigit() for character in key)
-                ):
-                    keys[key] = None
-                    if len(keys) >= MAX_NUMBER_KEYS:
-                        return set(keys)
-    return set(keys)
+                if key and _MIN_KEY_LENGTH <= len(key) <= _MAX_KEY_LENGTH:
+                    keys.add(key)
+    return keys
 
 
 def _changes(issued: list[str], received: list[str]) -> tuple[TextChange, ...]:
