@@ -2332,6 +2332,74 @@ def test_executor_soft_time_limit_marks_job_failed_with_timeout_code(tmp_path):
         assert job.lease_token is None
 
 
+def test_executor_reports_a_pdf_the_sandbox_refused_as_a_failed_job(tmp_path, monkeypatch):
+    from core.platform.pdf_sandbox import UNSAFE_PDF_MESSAGE, UnsafePdfError
+
+    engine = init_db(str(tmp_path / "extract-unsafe.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="unsafe-pdf")
+
+    def refuse(content, **kwargs):
+        raise UnsafePdfError(UNSAFE_PDF_MESSAGE)
+
+    def must_not_extract(*args, **kwargs):
+        raise AssertionError("an unsafe PDF must not reach extraction")
+
+    monkeypatch.setattr("core.application.extraction_jobs.read_pdf", refuse)
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=must_not_extract,
+    )
+    assert executor.execute(job_uuid) is False
+
+    with UnitOfWork(engine) as uow:
+        ops = JobOperationsService(uow.session)
+        job = ops.get(job_uuid)
+        assert job.status == JobStatus.FAILED.value
+        assert job.error_code == "unsafe_pdf"
+        assert job.error_detail == UNSAFE_PDF_MESSAGE
+        assert job.lease_token is None
+        assert ops.source_artifact_for_job(job).status == ArtifactStatus.REJECTED.value
+        assert uow.session.query(ExtractionRun).count() == 0
+
+
+def test_executor_parses_the_pdf_once_and_hands_the_read_to_extraction(tmp_path, monkeypatch):
+    from core.platform import pdf_sandbox
+
+    engine = init_db(str(tmp_path / "extract-sandbox-once.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="sandbox-once")
+    reads: list = []
+
+    def counting_read(content, **kwargs):
+        document = pdf_sandbox.read_pdf(content, **kwargs)
+        reads.append(document)
+        return document
+
+    handed: dict = {}
+
+    def fake_process_pdf(self, content, api_key, **kwargs):
+        handed.update(kwargs)
+        return ({}, {"source": "test"}, None)
+
+    monkeypatch.setattr("core.application.extraction_jobs.read_pdf", counting_read)
+    monkeypatch.setattr(ExtractionService, "process_pdf", fake_process_pdf)
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+    )
+    assert executor.execute(job_uuid) is True
+
+    assert len(reads) == 1
+    assert reads[0].page_count == 1
+    assert handed["pdf_document"] is reads[0]
+
+
 def test_create_process_pdf_job_caps_outstanding_jobs_per_user(tmp_path):
     from core.application.errors import TooManyRequestsError
     from web.errors import _application_status

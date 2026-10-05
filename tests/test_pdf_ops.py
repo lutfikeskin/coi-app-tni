@@ -50,18 +50,17 @@ def test_early_page_text_lower_uses_cache():
 
 
 def test_extract_text_stops_at_the_character_budget():
-    from types import SimpleNamespace
-
+    from core.platform.pdf_sandbox import PdfPage, SandboxedPdf
     from modules.extraction.pdf_ops import EXTRACTED_TEXT_CHAR_BUDGET
 
-    pages = [MagicMock(**{"extract_text.return_value": "x" * 150_000}) for _ in range(3)]
-    processor = PdfProcessor(b"")
-    processor._reader = SimpleNamespace(pages=pages)
+    # Page text comes from the sandbox read (each page already capped there).
+    pages = (PdfPage("x" * 150_000, 612.0, 792.0), PdfPage("y" * 150_000, 612.0, 792.0)) + (
+        PdfPage("z" * 150_000, 612.0, 792.0),
+    )
+    processor = PdfProcessor(b"", document=SandboxedPdf(page_count=3, pages=pages, metadata={}))
 
     text = processor.extract_text([0, 1, 2])
 
     assert len(text) <= EXTRACTED_TEXT_CHAR_BUDGET
     assert text.startswith("x" * 150_000 + "\n\n")
-    pages[0].extract_text.assert_called_once()
-    pages[1].extract_text.assert_called_once()
-    pages[2].extract_text.assert_not_called()
+    assert "z" not in text

@@ -14,6 +14,7 @@ from core.application.extraction_runs import ExtractionRunService
 from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
+from core.platform.pdf_sandbox import SandboxedPdf
 
 
 @contextlib.contextmanager
@@ -109,7 +110,14 @@ class ExtractionPipeline:
         user_document_type: str | None = None,
         correlation_id: str | None = None,
         actor_user_id: int | None = None,
+        pdf_document: SandboxedPdf | None = None,
     ) -> tuple[dict | None, dict, str | None]:
+        """Extract one PDF.
+
+        ``pdf_document`` is the sandbox read the caller already made while
+        validating the upload, so the PDF is parsed once; without it the
+        processor reads it in the sandbox on first use.
+        """
         if user_policy_type is not None and user_policy_type not in POLICY_TYPE_ENUM:
             return None, {"source": "error", "cost": 0}, "Invalid policy type"
         if user_document_type is not None:
@@ -118,9 +126,11 @@ class ExtractionPipeline:
             if user_document_type not in DOCUMENT_TYPES:
                 return None, {"source": "error", "cost": 0}, "Invalid document type"
 
-        processor = PdfProcessor(file_bytes)
-        page_count = processor.get_page_count()
+        processor = PdfProcessor(file_bytes, document=pdf_document)
         try:
+            # The first sandbox read: an unreadable, encrypted, over-long or
+            # unsafe PDF stops here, before any provider call.
+            page_count = processor.get_page_count()
             validate_pdf_page_count(page_count)
         except UnsupportedMediaError as exc:
             return None, {"source": "error", "cost": 0}, str(exc)
