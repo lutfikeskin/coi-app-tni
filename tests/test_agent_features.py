@@ -52,7 +52,7 @@ def one_tool_stream(name, args, final="Done."):
     return stream
 
 
-def run_and_confirm(world, name, args):
+def run_and_confirm(world, name, args, before_confirm=None):
     _, _, context, runtime = world
     runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
         FunctionModel(stream_function=one_tool_stream(name, args))
@@ -68,6 +68,8 @@ def run_and_confirm(world, name, args):
     events = asyncio.run(turn())
     proposed = [event for event in events if event["type"] == "action.proposed"]
     assert proposed, events
+    if before_confirm is not None:
+        before_confirm()
     return asyncio.run(
         service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
     ), proposed[0]["action"]
@@ -109,6 +111,33 @@ def test_report_is_queued_only_after_confirmation(world):
         job = session.query(Job).one()
         assert job.request_json == {"days": 60, "report_format": "xlsx"}
         assert job.idempotency_key == f"agent-action-{action['id']}"
+    finally:
+        session.close()
+
+
+def test_confirming_after_the_role_lost_the_capability_is_refused(world, monkeypatch):
+    """L13: a confirmation requires the action's capabilities from the current role."""
+
+    from core.application.agent import service as service_module
+    from core.application.authorization import Capability
+
+    granted = service_module.capabilities_for_role
+
+    def lose_export():
+        monkeypatch.setattr(
+            service_module,
+            "capabilities_for_role",
+            lambda role: granted(role) - {Capability.DATABASE_EXPORT},
+        )
+
+    with pytest.raises(ForbiddenError) as caught:
+        run_and_confirm(
+            world, "report_prepare", {"kind": "customer_directory"}, before_confirm=lose_export
+        )
+    assert caught.value.error_code == "auth.missing_capability"
+    session = get_session(world[0])
+    try:
+        assert session.query(Job).count() == 0
     finally:
         session.close()
 

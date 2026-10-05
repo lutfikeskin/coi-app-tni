@@ -478,6 +478,30 @@ def test_tool_results_never_carry_full_vins_emails_or_phones(world):
     assert changes["primary_phone"]["new_value"] == "…0199"
 
 
+def test_tools_require_their_capabilities_from_the_current_role(world):
+    """L13: the role's capabilities now, not the reply's starting snapshot."""
+
+    _, ids, context, _, executor = world
+    args = {"policy_id": ids["auto"]}
+    demoted = executor.execute(
+        "policy_get",
+        args,
+        context=context,
+        allowed=READ_TOOLS,
+        check_active=lambda session: frozenset({Capability.AGENT_USE}),
+    )
+    assert demoted.status == "unavailable"
+    assert "9300217157" not in str(demoted.envelope)
+    current = executor.execute(
+        "policy_get",
+        args,
+        context=context,
+        allowed=READ_TOOLS,
+        check_active=lambda session: context.capabilities,
+    )
+    assert current.status == "ok"
+
+
 @pytest.mark.parametrize("query", [VIN, "…LH1234", "LLLH1234"])
 def test_policy_search_still_finds_a_vin_server_side(world, query):
     _, ids, context, _, executor = world

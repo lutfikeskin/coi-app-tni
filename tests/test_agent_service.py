@@ -958,3 +958,51 @@ def test_a_conversation_with_an_unresolved_action_is_kept(world):
     asyncio.run(service.delete_session(session["id"]))
     with world.uow() as uow:
         assert uow.session.query(AgentSession).count() == 0
+
+
+def test_a_role_change_mid_reply_refuses_the_next_tool(world, monkeypatch):
+    """L13: a demoted user keeps agent.use but loses policy.read between two tools."""
+
+    import json
+
+    from core.application.authorization import Capability
+
+    granted = service_module.capabilities_for_role
+
+    def capabilities(role):
+        # A role that may still chat but no longer read policies.
+        return frozenset({Capability.AGENT_USE}) if role == "chat_only" else granted(role)
+
+    monkeypatch.setattr(service_module, "capabilities_for_role", capabilities)
+    results = []
+
+    async def demote_after_the_first_tool(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned:
+            yield {0: DeltaToolCall(name="policy_search", json_args='{"query": "9300217157"}')}
+            return
+        results.append(returned[-1].content)
+        if len(returned) == 1:
+            db = get_session(world.engine)
+            try:
+                db.get(AppUser, world.user_id).role = "chat_only"
+                db.commit()
+            finally:
+                db.close()
+            args = json.dumps({"policy_id": world.ids["auto"]})
+            yield {0: DeltaToolCall(name="policy_get", json_args=args)}
+            return
+        yield "I can no longer read that policy."
+
+    service = world.service(stream=demote_after_the_first_tool)
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert [result["status"] for result in results] == ["ok", "unavailable"]
+    assert "9300217157" not in json.dumps(results[1])
+    assert events[-1]["type"] == "run.completed"
+    with world.uow() as uow:
+        calls = uow.session.query(AgentToolCall).filter_by(run_id=admission.run_id).all()
+        assert sorted((c.tool_name, c.status) for c in calls) == [
+            ("policy_get", "failed"),
+            ("policy_search", "completed"),
+        ]

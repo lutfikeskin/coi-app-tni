@@ -86,18 +86,20 @@ class AgentService:
 
     # Access ---------------------------------------------------------------
 
-    def check_active(self, session: Session) -> None:
-        """Re-check the flag, the account and the browser session from the database."""
+    def check_active(self, session: Session) -> frozenset[Capability]:
+        """Re-check the flag, the account and the browser session from the database.
+
+        Returns the capabilities the account's role grants now, so each tool
+        and each confirmed action can require its own capabilities against
+        them rather than against the request's snapshot.
+        """
 
         current = self.settings_source() if self.settings_source else self.settings
         if not current.enabled:
             raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
         user = session.get(AppUser, self.context.user_id)
-        if (
-            user is None
-            or user.status != "approved"
-            or Capability.AGENT_USE not in capabilities_for_role(user.role)
-        ):
+        granted = capabilities_for_role(user.role) if user is not None else frozenset()
+        if user is None or user.status != "approved" or Capability.AGENT_USE not in granted:
             raise ForbiddenError("Assistant access was revoked.", error_code="agent.access_revoked")
         if self.web_session_id is not None:
             now = datetime.utcnow()
@@ -114,6 +116,16 @@ class AgentService:
             )
             if web is None:
                 raise ForbiddenError("Your session ended.", error_code="agent.access_revoked")
+        return granted
+
+    def require_current(self, session: Session, capabilities) -> None:
+        """``check_active``, then require ``capabilities`` from the current role."""
+
+        granted = self.check_active(session)
+        if any(capability not in granted for capability in capabilities):
+            raise ForbiddenError(
+                "You no longer have permission for this.", error_code="auth.missing_capability"
+            )
 
     def _transaction(self, operation, *, commit: bool, require_active: bool = True):
         with self.unit_of_work() as uow:
@@ -230,6 +242,7 @@ class AgentService:
                 )
             for capability in spec.capabilities:
                 require_capability(self.context, capability)
+            self.require_current(store.db, spec.capabilities)
             row = store.owned(session_id)
             admission = store.admit(
                 session_id,
@@ -253,7 +266,7 @@ class AgentService:
             return {"run_id": admission.run_id, "status": admission.status, "duplicate": True}
 
         def execute(session: Session):
-            self.check_active(session)
+            self.require_current(session, spec.capabilities)
             call = ToolCall(
                 session=session,
                 context=self.context,
@@ -268,7 +281,7 @@ class AgentService:
         def execute_remote():
             # Access is re-checked first; the external call runs outside any transaction.
             with self.unit_of_work() as uow:
-                self.check_active(uow.session)
+                self.require_current(uow.session, spec.capabilities)
             call = ToolCall(
                 session=None,
                 context=self.context,
