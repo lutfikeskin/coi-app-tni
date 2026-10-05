@@ -293,6 +293,13 @@ def test_free_text_redaction_masks_all_numeric_identifiers():
     assert log_event("x", message="123456789012")["message"] == "[ID]"
     payload = log_event("x", message="Policy 1234567 failed after 3 retries in 1500 ms")
     assert payload["message"] == "Policy [ID] failed after 3 retries in 1500 ms"
+    for number in ("1234-5678-9012", "123 456 789 012", "1234/5678/9012", "12.345.678"):
+        assert log_event("x", message=f"Policy {number} failed")["message"] == (
+            "Policy [ID] failed"
+        )
+    assert log_event("x", message="Retry 2 of 3 after 1.5 s")["message"] == (
+        "Retry 2 of 3 after 1.5 s"
+    )
 
 
 def test_error_summary_keeps_only_the_class_and_a_numeric_code():

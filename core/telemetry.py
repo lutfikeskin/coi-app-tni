@@ -54,9 +54,11 @@ POLICY_LIKE_RE = re.compile(
     r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}\b",
     re.IGNORECASE,
 )
-# All-digit identifiers (numeric policy, account or claim numbers). Seven or
-# more digits: shorter runs are counts, codes and durations.
-NUMERIC_ID_RE = re.compile(r"\b\d{7,}\b")
+# Numeric identifiers (policy, account or claim numbers), whole or split into
+# groups by dashes, slashes, dots or spaces ("1234-5678-9012"). Seven or more
+# digits in all: shorter numbers are counts, codes and durations.
+NUMERIC_ID_RE = re.compile(r"\b\d+(?:[-/. ]\d+)*\b")
+NUMERIC_ID_MIN_DIGITS = 7
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))
 
 
@@ -91,13 +93,20 @@ def _mask_text(text: str, *, keep_tail: int = 4) -> str:
     return f"***{text[-keep_tail:]}"
 
 
+def _mask_numeric_id(match: re.Match[str]) -> str:
+    number = match.group(0)
+    if sum(character.isdigit() for character in number) >= NUMERIC_ID_MIN_DIGITS:
+        return "[ID]"
+    return number
+
+
 def _redact_free_text(text: str) -> str:
     redacted = API_KEY_RE.sub("[API_KEY]", text)
     redacted = EMAIL_RE.sub("[EMAIL]", redacted)
     redacted = PHONE_RE.sub("[PHONE]", redacted)
     redacted = VIN_RE.sub("[VIN]", redacted)
     redacted = POLICY_LIKE_RE.sub("[ID]", redacted)
-    redacted = NUMERIC_ID_RE.sub("[ID]", redacted)
+    redacted = NUMERIC_ID_RE.sub(_mask_numeric_id, redacted)
     return redacted[:1000]
 
 
