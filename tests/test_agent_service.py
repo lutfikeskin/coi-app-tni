@@ -844,6 +844,31 @@ def test_reported_usage_beyond_the_reservation_is_charged_in_full(world, status)
     assert charged == expected  # the excess was added to the budget row
 
 
+@pytest.mark.parametrize(
+    ("requests", "attempted", "extra"), [(0, False, 0), (2, False, 0), (2, True, 1)]
+)
+def test_a_refusal_before_sending_charges_only_reported_requests(world, requests, attempted, extra):
+    """A limit checked before a request is sent leaves nothing in flight to charge for."""
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    usage = AgentUsage(
+        input_tokens=1_000 * requests,
+        output_tokens=100 * requests,
+        requests=requests,
+        attempted=attempted,
+    )
+    with world.uow() as uow:
+        world.store(uow.session).finalize(
+            admission.run_id, admission.fence, status="failed", error_code=None, usage=usage
+        )
+        uow.commit()
+    one_request = SETTINGS.input_tokens + SETTINGS.output_tokens
+    _, _, run_charged = _budget_and_run(world, admission.run_id)
+    assert run_charged == 1_100 * requests + extra * one_request
+
+
 def test_interrupted_charge_is_not_capped_at_the_reservation():
     from types import SimpleNamespace
 

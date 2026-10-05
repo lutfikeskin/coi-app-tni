@@ -855,7 +855,9 @@ class AgentStore:
 
         if not usage.requests and not usage.attempted:
             return 0
-        if status == "completed":
+        if status == "completed" or not usage.attempted:
+            # Completed, or refused before a further request was sent: every
+            # request made was reported.
             return usage.total_tokens
         one_request = self.settings.input_tokens + self.settings.output_tokens
         return usage.total_tokens + one_request

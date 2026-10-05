@@ -75,6 +75,22 @@ def counts_tokens_first(model: Model) -> bool:
     return type(model).count_tokens is not Model.count_tokens
 
 
+# pydantic-ai functions that check a limit before a request is sent. If the
+# library renames them, a refusal is treated as in flight and charged: safe.
+_BEFORE_SENDING = frozenset(
+    {"_prepare_request", "_prepare_resume_request", "check_before_tool_call"}
+)
+
+
+def _refused_before_sending(exc: BaseException) -> bool:
+    traceback = exc.__traceback__
+    while traceback is not None:
+        if traceback.tb_frame.f_code.co_name in _BEFORE_SENDING:
+            return True
+        traceback = traceback.tb_next
+    return False
+
+
 def _timed_out(exc: BaseException) -> bool:
     """Whether a ``ModelAPIError`` was a request timeout.
 
@@ -172,6 +188,9 @@ class PydanticAIRuntime:
             per_request_input_tokens_limit=limits.input_tokens,
             count_tokens_before_request=self._count_tokens_first,
         )
+        # Whether a request may be in flight with usage the provider never
+        # reported; the store then charges one more request for it.
+        in_flight = True
         try:
             for attempt in range(PROVIDER_ATTEMPTS):
                 started = False
@@ -201,6 +220,10 @@ class PydanticAIRuntime:
         except AgentRuntimeError:
             raise
         except UsageLimitExceeded as exc:
+            # A limit checked before sending (the token count, the request or
+            # tool-call limit) refuses the next request outright: nothing was
+            # sent, so nothing unreported is in flight.
+            in_flight = not _refused_before_sending(exc)
             raise AgentRuntimeError("agent.budget_exceeded") from exc
         except ContentFilterError as exc:
             raise AgentRuntimeError("agent.provider_refusal") from exc
@@ -220,7 +243,7 @@ class PydanticAIRuntime:
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
                 requests=usage.requests,
-                attempted=True,
+                attempted=in_flight,
             )
 
     @staticmethod

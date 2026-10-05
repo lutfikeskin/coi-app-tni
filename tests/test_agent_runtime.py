@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import pytest
+from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from core.application.agent.contracts import (
@@ -162,10 +163,49 @@ def test_an_oversized_request_is_refused_before_it_is_sent():
 
     model = _CountingModel(LIMITS.input_tokens + 1, stream_function=never)
     runtime = PydanticAIRuntime(model)
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in runtime.run(
+            instructions="You are a test.",
+            history=[],
+            message="hi",
+            tools=[TOOL],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=outcome,
+        ):
+            pass
+
     with pytest.raises(AgentRuntimeError) as caught:
-        _collect(runtime)
+        asyncio.run(main())
     assert caught.value.code == "agent.budget_exceeded"
     assert model.counts == 1 and sent == []
+    # Nothing was sent, so nothing unreported is in flight to charge for.
+    assert outcome.usage.requests == 0 and outcome.usage.attempted is False
+
+
+def test_a_limit_hit_while_a_response_streams_still_counts_as_in_flight():
+    from integrations.agent.pydantic_runtime import _refused_before_sending
+
+    def _prepare_request():
+        raise UsageLimitExceeded("limit")
+
+    def check_before_tool_call():
+        raise UsageLimitExceeded("limit")
+
+    def _stream_response():
+        raise UsageLimitExceeded("limit")
+
+    def raise_from(function):
+        try:
+            function()
+        except UsageLimitExceeded as exc:
+            return exc
+
+    assert _refused_before_sending(raise_from(_prepare_request)) is True
+    assert _refused_before_sending(raise_from(check_before_tool_call)) is True
+    assert _refused_before_sending(raise_from(_stream_response)) is False
 
 
 def test_requests_within_the_input_limit_are_counted_then_sent():
