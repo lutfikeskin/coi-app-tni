@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from urllib.parse import urlencode
 
@@ -30,6 +31,17 @@ from web.presenters.cancellation import (
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 from web.security.origins import require_same_origin_navigation
+
+# Form fields that overlay the policy's stored values in a letter.
+_POLICY_FIELDS = (
+    "insured_name",
+    "insured_address",
+    "insured_city",
+    "insured_state_code",
+    "insured_zip",
+    "carrier_name",
+    "naic_number",
+)
 
 router = APIRouter(tags=["create-cancellation"])
 templates = Jinja2Templates(directory="web/templates")
@@ -327,8 +339,13 @@ def _cancellation_preview_response(
     preview: CancellationPreviewPanel,
     *,
     policy_id: int | None,
+    submitted: dict[str, str | date | None] | None = None,
 ):
-    """The preview panel for HTMX; the whole page for a native form submit."""
+    """The preview panel for HTMX; the whole page for a native form submit.
+
+    The page shows what was submitted (the preview was made from it), not the
+    policy's stored values, so working input survives a failed preview too.
+    """
     if _is_htmx(request):
         return templates.TemplateResponse(
             request=request,
@@ -337,6 +354,21 @@ def _cancellation_preview_response(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     page, _ = _build_cancellation_page(request, context, policy_id=policy_id, query="")
+    values = submitted or {}
+    if page.policy is not None:
+        fields = {key: values[key] for key in _POLICY_FIELDS if key in values}
+        page = replace(page, policy=replace(page.policy, **fields))
+    submitted_date = values.get("cancellation_date")
+    page = replace(
+        page,
+        default_policy_type=str(values.get("policy_type") or page.default_policy_type),
+        default_cancellation_date=(
+            submitted_date.isoformat()
+            if isinstance(submitted_date, date)
+            else page.default_cancellation_date
+        ),
+    )
+    preview = replace(preview, native=True, can_preview=page.policy is not None)
     return _render_cancellation(request, context, page, preview)
 
 
@@ -384,7 +416,9 @@ def cancellation_preview(
         "cancellation_date": _parse_cancellation_date(cancellation_date),
     }
     preview = _build_cancellation_preview(request, context, parsed_id, overlay)
-    return _cancellation_preview_response(request, context, preview, policy_id=parsed_id)
+    return _cancellation_preview_response(
+        request, context, preview, policy_id=parsed_id, submitted=overlay
+    )
 
 
 @router.get("/cancellation/create/artifact/{key}")

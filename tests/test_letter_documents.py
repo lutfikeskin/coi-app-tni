@@ -410,3 +410,22 @@ def test_preview_returns_the_panel_to_htmx_and_the_whole_page_to_a_native_submit
             assert page.status_code == 200
             assert "<html" in page.text and f'id="{panel}"' in page.text
             assert "/download" in page.text
+            # The page keeps what was submitted and a button to preview again.
+            assert 'value="Rebber United Group LLC"' in page.text
+            assert "Refresh preview" in page.text
+            assert 'value="2026-10-01"' in page.text
+        edited = client.post(
+            "/no-loss/create/preview",
+            data={
+                "policy_id": str(ids["auto"]),
+                "insured_name": "Edited Insured LLC",
+                "removal": "on",
+                "cancellation_date": "2026-11-15",
+                "_csrf": owner.csrf_token,
+            },
+        )
+        assert 'value="Edited Insured LLC"' in edited.text
+        assert 'value="2026-11-15"' in edited.text
+        assert 'value="on"\n          data-enable-target="no-loss-cancellation-date" checked' in (
+            edited.text
+        )
