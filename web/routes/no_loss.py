@@ -280,6 +280,25 @@ def _build_no_loss_preview(
     )
 
 
+def _no_loss_preview_response(
+    request: Request,
+    context: RequestContext,
+    preview: NoLossPreviewPanel,
+    *,
+    policy_id: int | None,
+):
+    """The preview panel for HTMX; the whole page for a native form submit."""
+    if _is_htmx(request):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/create_no_loss_preview.html",
+            context={"preview": preview, "pdfjs_available": pdfjs_available()},
+            headers={"Vary": HTMX_VARY_HEADERS},
+        )
+    page, _ = _build_no_loss_page(request, context, policy_id=policy_id, query="")
+    return _render_no_loss(request, context, page, preview)
+
+
 @router.post("/no-loss/create/preview", response_class=HTMLResponse)
 def no_loss_preview(
     request: Request,
@@ -297,22 +316,19 @@ def no_loss_preview(
 ):
     parsed_id = _parse_policy_id(policy_id)
     if parsed_id is None:
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/create_no_loss_preview.html",
-            context={
-                "preview": NoLossPreviewPanel(
-                    ok=False,
-                    preview_href="",
-                    download_href="",
-                    filename="",
-                    errors=("Select a policy to preview a Statement of No Loss.",),
-                    warnings=(),
-                    has_last_good=False,
-                ),
-                "pdfjs_available": pdfjs_available(),
-            },
-            status_code=200,
+        return _no_loss_preview_response(
+            request,
+            context,
+            NoLossPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=("Select a policy to preview a Statement of No Loss.",),
+                warnings=(),
+                has_last_good=False,
+            ),
+            policy_id=None,
         )
 
     effective_cancellation_date = (
@@ -329,14 +345,7 @@ def no_loss_preview(
         "cancellation_date": effective_cancellation_date,
     }
     preview = _build_no_loss_preview(request, context, parsed_id, overlay)
-    return templates.TemplateResponse(
-        request=request,
-        name="fragments/create_no_loss_preview.html",
-        context={
-            "preview": preview,
-            "pdfjs_available": pdfjs_available(),
-        },
-    )
+    return _no_loss_preview_response(request, context, preview, policy_id=parsed_id)
 
 
 @router.get("/no-loss/create/artifact/{key}")

@@ -321,6 +321,25 @@ def _build_cancellation_preview(
     )
 
 
+def _cancellation_preview_response(
+    request: Request,
+    context: RequestContext,
+    preview: CancellationPreviewPanel,
+    *,
+    policy_id: int | None,
+):
+    """The preview panel for HTMX; the whole page for a native form submit."""
+    if _is_htmx(request):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/create_cancellation_preview.html",
+            context={"preview": preview, "pdfjs_available": pdfjs_available()},
+            headers={"Vary": HTMX_VARY_HEADERS},
+        )
+    page, _ = _build_cancellation_page(request, context, policy_id=policy_id, query="")
+    return _render_cancellation(request, context, page, preview)
+
+
 @router.post("/cancellation/create/preview", response_class=HTMLResponse)
 def cancellation_preview(
     request: Request,
@@ -338,22 +357,19 @@ def cancellation_preview(
 ):
     parsed_id = _parse_policy_id(policy_id)
     if parsed_id is None:
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/create_cancellation_preview.html",
-            context={
-                "preview": CancellationPreviewPanel(
-                    ok=False,
-                    preview_href="",
-                    download_href="",
-                    filename="",
-                    errors=("Select a policy to preview a cancellation request.",),
-                    warnings=(),
-                    has_last_good=False,
-                ),
-                "pdfjs_available": pdfjs_available(),
-            },
-            status_code=200,
+        return _cancellation_preview_response(
+            request,
+            context,
+            CancellationPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=("Select a policy to preview a cancellation request.",),
+                warnings=(),
+                has_last_good=False,
+            ),
+            policy_id=None,
         )
 
     overlay: dict[str, str | date] = {
@@ -368,14 +384,7 @@ def cancellation_preview(
         "cancellation_date": _parse_cancellation_date(cancellation_date),
     }
     preview = _build_cancellation_preview(request, context, parsed_id, overlay)
-    return templates.TemplateResponse(
-        request=request,
-        name="fragments/create_cancellation_preview.html",
-        context={
-            "preview": preview,
-            "pdfjs_available": pdfjs_available(),
-        },
-    )
+    return _cancellation_preview_response(request, context, preview, policy_id=parsed_id)
 
 
 @router.get("/cancellation/create/artifact/{key}")

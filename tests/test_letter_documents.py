@@ -377,3 +377,36 @@ def test_first_party_navigation_rules():
         assert first_party_navigation(request(headers), production), headers
     for headers in refused:
         assert not first_party_navigation(request(headers), production), headers
+
+
+def test_preview_returns_the_panel_to_htmx_and_the_whole_page_to_a_native_submit(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "letters-native.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    ids = seed_policies(engine)
+    _, owner = _web_user(engine, "owner@example.com")
+    settings = WebSettings(
+        environment="development", public_origin="http://testserver", allowed_hosts=("testserver",)
+    )
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", owner.raw_token)
+        for path, panel in (
+            ("/no-loss/create/preview", "create-no-loss-preview-panel"),
+            ("/cancellation/create/preview", "create-cancellation-preview-panel"),
+        ):
+            data = {
+                "policy_id": str(ids["auto"]),
+                "insured_name": "Rebber United Group LLC",
+                "cancellation_date": "2026-10-01",
+                "_csrf": owner.csrf_token,
+            }
+            fragment = client.post(path, data=data, headers={"HX-Request": "true"})
+            assert fragment.status_code == 200
+            assert "<html" not in fragment.text and "/download" in fragment.text
+            # Without HTMX (or JavaScript) the form posts natively: a whole page.
+            page = client.post(path, data=data)
+            assert page.status_code == 200
+            assert "<html" in page.text and f'id="{panel}"' in page.text
+            assert "/download" in page.text
