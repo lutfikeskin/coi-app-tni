@@ -54,6 +54,9 @@ POLICY_LIKE_RE = re.compile(
     r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}\b",
     re.IGNORECASE,
 )
+# All-digit identifiers (numeric policy, account or claim numbers). Seven or
+# more digits: shorter runs are counts, codes and durations.
+NUMERIC_ID_RE = re.compile(r"\b\d{7,}\b")
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))
 
 
@@ -94,6 +97,7 @@ def _redact_free_text(text: str) -> str:
     redacted = PHONE_RE.sub("[PHONE]", redacted)
     redacted = VIN_RE.sub("[VIN]", redacted)
     redacted = POLICY_LIKE_RE.sub("[ID]", redacted)
+    redacted = NUMERIC_ID_RE.sub("[ID]", redacted)
     return redacted[:1000]
 
 

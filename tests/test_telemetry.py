@@ -287,6 +287,14 @@ def test_log_event_redacts_identifiers_in_free_text_messages():
     assert "1HGCM82633A004352" not in payload["message"]
 
 
+def test_free_text_redaction_masks_all_numeric_identifiers():
+    from core.telemetry import log_event
+
+    assert log_event("x", message="123456789012")["message"] == "[ID]"
+    payload = log_event("x", message="Policy 1234567 failed after 3 retries in 1500 ms")
+    assert payload["message"] == "Policy [ID] failed after 3 retries in 1500 ms"
+
+
 def test_error_summary_keeps_only_the_class_and_a_numeric_code():
     from core.telemetry import error_summary
 
