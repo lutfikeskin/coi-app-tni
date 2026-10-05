@@ -224,6 +224,42 @@ def test_a_failed_token_count_is_not_charged_as_a_request(monkeypatch):
     assert outcome.usage.requests == 0 and outcome.usage.attempted is False
 
 
+def test_stopping_during_the_retry_wait_after_a_failed_count_is_not_charged(monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    import integrations.agent.pydantic_runtime as runtime_module
+
+    async def stopped(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(runtime_module.asyncio, "sleep", stopped)
+
+    async def never(messages, info):
+        yield "should not be generated"
+
+    class _FailingCount(_CountingModel):
+        async def count_tokens(self, messages, model_settings, model_request_parameters):
+            raise ModelHTTPError(503, "fake-model")
+
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in PydanticAIRuntime(_FailingCount(10, stream_function=never)).run(
+            instructions="You are a test.",
+            history=[],
+            message="hi",
+            tools=[TOOL],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=outcome,
+        ):
+            pass
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main())
+    assert outcome.usage.requests == 0 and outcome.usage.attempted is False
+
+
 def test_a_limit_hit_while_a_response_streams_still_counts_as_in_flight():
     from integrations.agent.pydantic_runtime import _refused_before_sending
 

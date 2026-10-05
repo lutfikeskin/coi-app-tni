@@ -196,6 +196,7 @@ class PydanticAIRuntime:
             try:
                 for attempt in range(PROVIDER_ATTEMPTS):
                     started = False
+                    in_flight = True
                     try:
                         async with agent.run_stream_events(
                             message,
@@ -218,6 +219,9 @@ class PydanticAIRuntime:
                             or exc.status_code not in RETRYABLE_STATUS
                         ):
                             raise
+                        # A failed count sent nothing; keep that known while
+                        # waiting, in case the run is stopped before the retry.
+                        in_flight = not _refused_before_sending(exc)
                         await asyncio.sleep(RETRY_DELAY_SECONDS)
             except BaseException as exc:
                 # Anything raised before a request is sent (the token count
