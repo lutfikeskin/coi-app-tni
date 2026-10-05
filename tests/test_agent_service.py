@@ -1063,3 +1063,26 @@ def test_turning_the_assistant_off_mid_reply_stops_it_before_the_next_tool(world
         assert (run.status, run.error_code) == ("failed", "agent.disabled")
         calls = uow.session.query(AgentToolCall).filter_by(run_id=run.id).all()
         assert [call.tool_name for call in calls] == ["policy_search"]
+
+
+def test_purge_writes_conversations_before_actions(world):
+    """Confirming locks the conversation, then the action; cleanup keeps that order."""
+
+    from sqlalchemy import event
+
+    statements: list[str] = []
+    with world.uow() as uow:
+        bind = uow.session.get_bind()
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement.lstrip().upper())
+
+        event.listen(bind, "before_cursor_execute", record)
+        try:
+            purge_agent_data(uow.session, SETTINGS)
+        finally:
+            event.remove(bind, "before_cursor_execute", record)
+    writes = [s for s in statements if s.startswith(("UPDATE", "DELETE"))]
+    first_session = next(i for i, s in enumerate(writes) if "AGENT_SESSIONS" in s.split("WHERE")[0])
+    first_action = next(i for i, s in enumerate(writes) if "AGENT_ACTIONS" in s.split("WHERE")[0])
+    assert first_session < first_action

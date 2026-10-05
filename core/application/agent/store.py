@@ -1078,18 +1078,33 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
     of ``PURGE_BATCH`` ids, at most ``PURGE_MAX_BATCHES`` per call; a backlog
     drains over successive scheduled cleanups.
 
-    Conversation rows (titles, empty conversations) are written before stale
-    runs are interrupted, because interrupting locks the budget row and the lock
-    order is conversations, then budget, then runs.
+    The lock order is conversations, then actions or the budget, then runs:
+    titles are erased before any action is touched (confirming locks the
+    conversation, then the action), and stale runs are interrupted last
+    (interrupting locks the budget row). Empty conversations, deleted after
+    their actions, hold no runs, so no confirmation can be waiting on them.
     """
 
     now = now or datetime.utcnow()
+    content_cutoff = now - timedelta(days=settings.content_days)
+    # Conversation rows first: confirming an action locks its conversation and
+    # then the action, so writing actions before titles could deadlock.
+    # Titles are content (usually the first message, or a name the user typed)
+    # and expire from the time they were set, whether or not the conversation
+    # is still in use. The panel shows "New conversation" for an erased title.
+    titles_erased = (
+        session.query(AgentSession)
+        .filter(
+            AgentSession.title.is_not(None),
+            func.coalesce(AgentSession.title_set_at, AgentSession.created_at) < content_cutoff,
+        )
+        .update({"title": None, "title_set_at": None}, synchronize_session=False)
+    )
     expired_actions = (
         session.query(AgentAction)
         .filter(AgentAction.status == "pending", AgentAction.expires_at <= now)
         .update({"status": "expired", "payload": None}, synchronize_session=False)
     )
-    content_cutoff = now - timedelta(days=settings.content_days)
     # request_digest is set on every admitted run and cleared only here, so it
     # marks the runs whose content is still present. JSON columns are set to
     # SQL NULL (not JSON null) so the same check works for them.
@@ -1119,17 +1134,6 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
             },
             synchronize_session=False,
         )
-    )
-    # Titles are content (usually the first message, or a name the user typed)
-    # and expire from the time they were set, whether or not the conversation
-    # is still in use. The panel shows "New conversation" for an erased title.
-    titles_erased = (
-        session.query(AgentSession)
-        .filter(
-            AgentSession.title.is_not(None),
-            func.coalesce(AgentSession.title_set_at, AgentSession.created_at) < content_cutoff,
-        )
-        .update({"title": None, "title_set_at": None}, synchronize_session=False)
     )
     metadata_cutoff = now - timedelta(days=settings.metadata_days)
     deleted_runs = 0
