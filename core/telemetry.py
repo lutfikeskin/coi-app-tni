@@ -55,9 +55,9 @@ POLICY_LIKE_RE = re.compile(
     re.IGNORECASE,
 )
 # Numeric identifiers (policy, account or claim numbers), whole or split into
-# groups by dashes, slashes, dots or spaces ("1234-5678-9012"). Seven or more
+# groups by dashes, slashes, dots or whitespace ("1234 - 5678 - 9012"). Seven or more
 # digits in all: shorter numbers are counts, codes and durations.
-NUMERIC_ID_RE = re.compile(r"\b\d+(?:[-/. ]\d+)*\b")
+NUMERIC_ID_RE = re.compile(r"\b\d+(?:(?:\s*[-/.]\s*|\s+)\d+)*\b")
 NUMERIC_ID_MIN_DIGITS = 7
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))
 
