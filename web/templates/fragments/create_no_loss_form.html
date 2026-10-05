@@ -1,6 +1,6 @@
 {% if no_loss.policy %}
 <form hx-boost="false" id="create-no-loss-form" method="post" action="{{ no_loss.preview_action }}" class="coi-compose-form"
-  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ no_loss.preview_action }}" hx-trigger="change delay:600ms, input delay:600ms"
+  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ no_loss.preview_action }}" hx-trigger="submit, change delay:600ms, input delay:600ms"
   hx-target="#create-no-loss-preview-panel" hx-swap="outerHTML" hx-sync="this:replace">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="policy_id" value="{{ no_loss.selected_policy_id }}">

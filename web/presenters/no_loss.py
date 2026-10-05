@@ -45,6 +45,9 @@ class NoLossPreviewPanel:
     errors: tuple[str, ...]
     warnings: tuple[str, ...]
     has_last_good: bool
+    # A policy is selected but no preview exists yet: offer the Preview button.
+    # Opening the page never generates one (that would write on a GET).
+    can_preview: bool = False
 
 
 def present_search_results(

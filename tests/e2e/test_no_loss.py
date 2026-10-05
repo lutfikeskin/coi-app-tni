@@ -1,17 +1,88 @@
-"""No-loss statement browser coverage (Wave 4 toggle behavior)."""
+"""Letter pages in the browser: No Loss toggles, and preview on request."""
 
 from __future__ import annotations
 
 import pytest
 from playwright.sync_api import expect
-
+from sqlalchemy import create_engine
 from support.assertions import (
     assert_no_console_errors,
     assert_no_csrf_json_error,
     attach_console_collector,
 )
 
+from core.database import DocumentIssuance, LetterPreview
+from core.platform.unit_of_work import UnitOfWork
+
 pytestmark = pytest.mark.e2e
+
+
+@pytest.mark.parametrize(
+    ("path", "panel_id", "kind"),
+    (
+        ("/no-loss/create", "#create-no-loss-preview-panel", "no_loss"),
+        ("/cancellation/create", "#create-cancellation-preview-panel", "cancellation"),
+    ),
+)
+def test_letter_page_previews_only_when_asked(
+    admin_page, base_url, e2e_seed, e2e_env, path, panel_id, kind
+):
+    """Opening the page writes nothing; Preview posts the form with its token."""
+    page = admin_page
+    errors = attach_console_collector(page)
+    engine = create_engine(e2e_env["database_url"])
+
+    def previews() -> int:
+        with UnitOfWork(engine) as uow:
+            return uow.session.query(LetterPreview).filter_by(kind=kind).count()
+
+    before = previews()
+    preview_posts: list[str] = []
+    page.on(
+        "request",
+        lambda request: (
+            preview_posts.append(request.url) if request.url.endswith(f"{path}/preview") else None
+        ),
+    )
+    page.goto(f"{base_url}{path}?policy_id={e2e_seed.policy_id}")
+    panel = page.locator(panel_id)
+    expect(panel.get_by_text("choose Preview")).to_be_visible()
+    expect(panel.locator("iframe")).to_have_count(0)
+    page.wait_for_load_state("networkidle")
+    assert preview_posts == []
+    assert previews() == before
+
+    with page.expect_response(lambda response: response.url.endswith(f"{path}/preview")) as done:
+        panel.get_by_role("button", name="Preview", exact=True).click()
+    assert done.value.status == 200
+    expect(panel.locator("iframe")).to_have_count(1)
+    expect(panel.get_by_role("link", name="Download PDF")).to_be_visible()
+    expect(panel.get_by_role("button", name="Preview", exact=True)).to_have_count(0)
+    assert previews() == before + 1
+
+    if kind == "no_loss":
+        # The same-origin link downloads and issues the letter. (A cancellation
+        # download would also move the shared seed policy to Pending.)
+        with page.expect_download() as download:
+            panel.get_by_role("link", name="Download PDF").click()
+        assert download.value.path().read_bytes().startswith(b"%PDF")
+        with UnitOfWork(engine) as uow:
+            row = (
+                uow.session.query(LetterPreview)
+                .filter_by(kind=kind)
+                .order_by(LetterPreview.id.desc())
+                .first()
+            )
+            assert row is not None and row.issued_at is not None
+            assert (
+                uow.session.query(DocumentIssuance)
+                .filter_by(correlation_id=row.correlation_id)
+                .count()
+                == 1
+            )
+    engine.dispose()
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(page)
 
 
 def test_removal_checkbox_enables_cancellation_date(admin_page, base_url, e2e_seed):

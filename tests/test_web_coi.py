@@ -865,7 +865,9 @@ def test_create_coi_generate_preview_and_download(monkeypatch, tmp_path):
         assert _job_url_from_create_redirect(replay.headers["location"]) == job_url
 
 
-def test_document_create_pages_preview_the_recent_policy_on_first_load(monkeypatch, tmp_path):
+def test_document_create_pages_select_the_recent_policy_without_generating(monkeypatch, tmp_path):
+    from core.database import DocumentFingerprintRecord, LetterPreview
+
     db_path = tmp_path / "recent-document-preview.db"
     holders = tmp_path / "holders.json"
     _write_holders(holders)
@@ -875,24 +877,74 @@ def test_document_create_pages_preview_the_recent_policy_on_first_load(monkeypat
     session = _session(engine)
     policy_id = _seed_policy(engine)
 
+    def written() -> tuple[int, int, int]:
+        with UnitOfWork(engine) as uow:
+            return (
+                uow.session.query(LetterPreview).count(),
+                uow.session.query(DocumentFingerprintRecord).count(),
+                uow.session.query(AuditEvent)
+                .filter(AuditEvent.action.in_(("no_loss.generated", "cancellation.generated")))
+                .count(),
+            )
+
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
+
+        for path, form_id, artifact_prefix in (
+            ("/no-loss/create", "create-no-loss-form", "/no-loss/create/artifact/"),
+            ("/cancellation/create", "create-cancellation-form", "/cancellation/create/artifact/"),
+        ):
+            # Opening the page, with or without a policy id, or as an HTMX
+            # swap, only reads: a cross-site link cannot make it write.
+            for url, headers in (
+                (path, {}),
+                (f"{path}?policy_id={policy_id}", {}),
+                (f"{path}?policy_id={policy_id}", {"HX-Request": "true"}),
+            ):
+                page = client.get(url, headers=headers)
+                assert page.status_code == 200
+                assert f'name="policy_id" value="{policy_id}"' in page.text
+                assert "/artifact/" not in page.text
+                assert "Download PDF" not in page.text
+                assert f'form="{form_id}"' in page.text
+                assert 'hx-trigger="submit, change delay:600ms' in page.text
+            assert written() == (0, 0, 0)
+
+            # Selecting a policy is a POST, but it still only renders the form.
+            selected = client.post(
+                path + "/select-policy",
+                data={"_csrf": session.csrf_token, "policy_id": str(policy_id)},
+                headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+            )
+            assert selected.status_code == 200
+            assert "/artifact/" not in selected.text
+            assert written() == (0, 0, 0)
 
         for path, artifact_prefix in (
             ("/no-loss/create", "/no-loss/create/artifact/"),
             ("/cancellation/create", "/cancellation/create/artifact/"),
         ):
-            page = client.get(path)
-            assert page.status_code == 200
-            assert f'name="policy_id" value="{policy_id}"' in page.text
-            assert "Download PDF" in page.text
-            preview_match = re.search(r'src="([^"]+/artifact/[^"]+)"', page.text)
+            # Choosing Preview posts the form (prefilled from the policy) with
+            # its CSRF token.
+            generated = client.post(
+                path + "/preview",
+                data={
+                    "_csrf": session.csrf_token,
+                    "policy_id": str(policy_id),
+                    "insured_name": "Acme Freight LLC",
+                },
+                headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+            )
+            assert generated.status_code == 200
+            assert "Download PDF" in generated.text
+            preview_match = re.search(r'src="([^"]+/artifact/[^"]+)"', generated.text)
             assert preview_match is not None
             assert preview_match.group(1).startswith(artifact_prefix)
             preview = client.get(preview_match.group(1))
             assert preview.status_code == 200
             assert preview.content.startswith(b"%PDF")
             assert preview.headers["content-type"].startswith("application/pdf")
+        assert written() == (2, 2, 2)
 
 
 def test_create_coi_generate_with_coverage_overrides(monkeypatch, tmp_path):

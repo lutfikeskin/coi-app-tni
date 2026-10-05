@@ -25,6 +25,7 @@ from web.presenters.no_loss import (
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from web.security.origins import require_same_origin_navigation
 
 router = APIRouter(tags=["create-no-loss"])
 templates = Jinja2Templates(directory="web/templates")
@@ -127,24 +128,19 @@ def _build_no_loss_page(
         notice=notice,
         default_cancellation_date=business_time.today().isoformat(),
     )
-    preview: NoLossPreviewPanel
-    if parsed_id is not None and policy_ctx is not None:
-        preview = _build_no_loss_preview(
-            request,
-            context,
-            parsed_id,
-            {"cancellation_date": None},
-        )
-    else:
-        preview = NoLossPreviewPanel(
-            ok=False,
-            preview_href="",
-            download_href="",
-            filename="",
-            errors=(),
-            warnings=(),
-            has_last_good=False,
-        )
+    # Rendering the page only reads. A preview stores a PDF, a fingerprint and
+    # an audit event, so it is made by the CSRF-protected preview POST when the
+    # user asks for it, never by opening (or being linked to) this page.
+    preview = NoLossPreviewPanel(
+        ok=False,
+        preview_href="",
+        download_href="",
+        filename="",
+        errors=(),
+        warnings=(),
+        has_last_good=False,
+        can_preview=parsed_id is not None and policy_ctx is not None,
+    )
     return no_loss, preview
 
 
@@ -273,6 +269,7 @@ def _build_no_loss_preview(
             errors=letter.errors,
             warnings=(),
             has_last_good=False,
+            can_preview=True,
         )
     return present_preview(
         preview_key=letter.preview_key,
@@ -366,7 +363,10 @@ def no_loss_artifact(
     )
 
 
-@router.get("/no-loss/create/artifact/{key}/download")
+@router.get(
+    "/no-loss/create/artifact/{key}/download",
+    dependencies=[Depends(require_same_origin_navigation)],
+)
 def no_loss_download(
     key: str,
     request: Request,
@@ -375,7 +375,8 @@ def no_loss_download(
     """Serve the stored PDF and record its first download as an issuance.
 
     Every detail of the issuance comes from the stored preview, so the URL
-    carries nothing but the preview id.
+    carries nothing but the preview id. The download writes, so a request
+    another site started is refused before anything is recorded.
     """
     with request.app.state.runtime.unit_of_work() as uow:
         service = LetterDocumentService(

@@ -258,3 +258,122 @@ def test_download_routes_ignore_query_metadata_and_refuse_other_operators(tmp_pa
         assert [(row.policy_id, row.holder_name) for row in issuances] == [
             (ids["auto"], "Rebber United Group LLC")
         ]
+
+
+def test_download_refuses_requests_another_site_started(tmp_path, monkeypatch):
+    """The first download issues the letter (a cancellation also moves the
+    policy to Pending Cancellations), so a cross-site start records nothing."""
+    import re
+
+    db_path = tmp_path / "letters-cross-site.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    ids = seed_policies(engine)
+    _, owner = _web_user(engine, "owner@example.com")
+    settings = WebSettings(
+        environment="development", public_origin="http://testserver", allowed_hosts=("testserver",)
+    )
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", owner.raw_token)
+        preview = client.post(
+            "/cancellation/create/preview",
+            data={"policy_id": str(ids["auto"]), "insured_name": "Rebber United Group LLC"},
+            headers={"X-CSRF-Token": owner.csrf_token},
+        )
+        href = re.search(r'href="(/cancellation/create/artifact/[^"]+/download)"', preview.text)
+        assert href is not None
+        download_url = href.group(1)
+
+        for headers in (
+            {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"},
+            {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "navigate"},
+            # A browser without Fetch Metadata: the Referer or Origin gives it away.
+            {"Referer": "https://evil.example/page"},
+            {"Origin": "https://evil.example"},
+            {"Referer": "not a url"},
+        ):
+            refused = client.get(download_url, headers=headers)
+            assert refused.status_code == 403, headers
+            assert refused.json()["error_code"] == "csrf.cross_site_navigation"
+            assert b"%PDF" not in refused.content
+
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(DocumentIssuance).count() == 0
+            assert uow.session.query(LetterPreview).one().issued_at is None
+            assert (
+                uow.session.query(AuditEvent).filter_by(action="cancellation.downloaded").count()
+                == 0
+            )
+
+        # The Download PDF link on our own page, and a URL typed by the user.
+        same_origin = client.get(
+            download_url,
+            headers={
+                "Sec-Fetch-Site": "same-origin",
+                "Referer": "http://testserver/cancellation/create",
+            },
+        )
+        typed = client.get(download_url, headers={"Sec-Fetch-Site": "none"})
+        assert same_origin.status_code == 200 and same_origin.content.startswith(b"%PDF")
+        assert typed.status_code == 200
+        # The inline preview only reads, so it needs no guard.
+        inline = client.get(
+            download_url.removesuffix("/download"), headers={"Sec-Fetch-Site": "cross-site"}
+        )
+        assert inline.status_code == 200
+
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(DocumentIssuance).count() == 1
+        assert uow.session.query(LetterPreview).one().issued_at is not None
+
+
+def test_first_party_navigation_rules():
+    from starlette.requests import Request
+
+    from web.security.origins import first_party_navigation
+
+    production = WebSettings(
+        environment="production",
+        public_origin="https://ops.example.com",
+        allowed_hosts=("ops.example.com",),
+    )
+
+    def request(headers: dict[str, str]) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "scheme": "https",
+                "server": ("ops.example.com", 443),
+                "path": "/no-loss/create/artifact/x/download",
+                "query_string": b"",
+                "headers": [
+                    (name.lower().encode("latin-1"), value.encode("latin-1"))
+                    for name, value in headers.items()
+                ],
+            }
+        )
+
+    allowed = (
+        {},
+        {"Sec-Fetch-Site": "same-origin"},
+        {"Sec-Fetch-Site": "none"},
+        {"Sec-Fetch-Site": "Same-Origin"},
+        {"Referer": "https://ops.example.com/no-loss/create"},
+        {"Origin": "https://ops.example.com"},
+        # Fetch Metadata wins: a same-origin request is not judged by Referer.
+        {"Sec-Fetch-Site": "same-origin", "Referer": "https://ops.example.com/"},
+    )
+    refused = (
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": ""},
+        {"Referer": "https://ops.example.com.evil.example/"},
+        {"Referer": "http://ops.example.com/"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site", "Referer": "https://ops.example.com/"},
+    )
+    for headers in allowed:
+        assert first_party_navigation(request(headers), production), headers
+    for headers in refused:
+        assert not first_party_navigation(request(headers), production), headers

@@ -1,6 +1,6 @@
 {% if cancellation.policy %}
 <form hx-boost="false" id="create-cancellation-form" method="post" action="{{ cancellation.preview_action }}" class="coi-compose-form"
-  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ cancellation.preview_action }}" hx-trigger="change delay:600ms, input delay:600ms"
+  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ cancellation.preview_action }}" hx-trigger="submit, change delay:600ms, input delay:600ms"
   hx-target="#create-cancellation-preview-panel" hx-swap="outerHTML" hx-sync="this:replace">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="policy_id" value="{{ cancellation.selected_policy_id }}">

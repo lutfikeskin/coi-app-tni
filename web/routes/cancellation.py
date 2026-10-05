@@ -29,6 +29,7 @@ from web.presenters.cancellation import (
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from web.security.origins import require_same_origin_navigation
 
 router = APIRouter(tags=["create-cancellation"])
 templates = Jinja2Templates(directory="web/templates")
@@ -166,27 +167,19 @@ def _build_cancellation_page(
         notice=notice,
         default_cancellation_date=business_time.today().isoformat(),
     )
-    preview: CancellationPreviewPanel
-    if parsed_id is not None and policy_ctx is not None:
-        preview = _build_cancellation_preview(
-            request,
-            context,
-            parsed_id,
-            {
-                "policy_type": default_policy_type,
-                "cancellation_date": business_time.today(),
-            },
-        )
-    else:
-        preview = CancellationPreviewPanel(
-            ok=False,
-            preview_href="",
-            download_href="",
-            filename="",
-            errors=(),
-            warnings=(),
-            has_last_good=False,
-        )
+    # Rendering the page only reads. A preview stores a PDF, a fingerprint and
+    # an audit event, so it is made by the CSRF-protected preview POST when the
+    # user asks for it, never by opening (or being linked to) this page.
+    preview = CancellationPreviewPanel(
+        ok=False,
+        preview_href="",
+        download_href="",
+        filename="",
+        errors=(),
+        warnings=(),
+        has_last_good=False,
+        can_preview=parsed_id is not None and policy_ctx is not None,
+    )
     return cancellation, preview
 
 
@@ -317,6 +310,7 @@ def _build_cancellation_preview(
             errors=letter.errors,
             warnings=(),
             has_last_good=False,
+            can_preview=True,
         )
     return present_preview(
         preview_key=letter.preview_key,
@@ -408,7 +402,10 @@ def cancellation_artifact(
     )
 
 
-@router.get("/cancellation/create/artifact/{key}/download")
+@router.get(
+    "/cancellation/create/artifact/{key}/download",
+    dependencies=[Depends(require_same_origin_navigation)],
+)
 def cancellation_download(
     key: str,
     request: Request,
@@ -417,7 +414,9 @@ def cancellation_download(
     """Serve the stored PDF and record its first download as an issuance.
 
     Every detail of the issuance comes from the stored preview, so the URL
-    carries nothing but the preview id.
+    carries nothing but the preview id. The first download moves the policy to
+    Pending Cancellations and notifies people, so a request another site
+    started is refused before anything is recorded.
     """
     with request.app.state.runtime.unit_of_work() as uow:
         service = LetterDocumentService(
