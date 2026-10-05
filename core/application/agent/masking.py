@@ -28,6 +28,13 @@ MASK = "…"
 # local part starts (the lookbehind), so a long run without an "@" is scanned
 # once, not once per position.
 _EMAIL = re.compile(r"(?<![\w.%+-])([\w.%+-])[\w.%+-]*@([\w-]+(?:\.[\w-]+)+)")
+# Address forms the pattern above leaves out: a quoted local part
+# ("John Doe"@example.com) and a domain literal (ops@[192.0.2.1]). Both are
+# bounded, so they stay linear.
+_QUOTED_OR_LITERAL = re.compile(
+    r'"[^"\r\n]{1,64}"@(?P<domain>[\w-]+(?:\.[\w-]+)+|\[[^\]\s]{1,64}\])'
+    r"|(?<![\w.%+-])[\w.%+-]{1,64}@(?P<literal>\[[^\]\s]{1,64}\])"
+)
 # A VIN in free text: 17 characters without I, O or Q (letters and digits
 # both present, checked after the match so the pattern stays linear).
 _VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.IGNORECASE)
@@ -51,13 +58,22 @@ def _email(match: re.Match[str]) -> str:
     return f"{match.group(1)}{MASK}@{match.group(2)}"
 
 
+def _other_address(match: re.Match[str]) -> str:
+    domain = match.group("domain")
+    return f"{MASK}@{domain}" if domain and not domain.startswith("[") else f"{MASK}@[{MASK}]"
+
+
+def _mask_addresses(text: str) -> str:
+    return _EMAIL.sub(_email, _QUOTED_OR_LITERAL.sub(_other_address, text))
+
+
 def mask_email(value: Any) -> Any:
     """``jane@example.com`` -> ``j…@example.com``; text that is not an address is hidden."""
 
     if value is None or value == "":
         return value
     text = str(value)
-    masked = _EMAIL.sub(_email, text)
+    masked = _mask_addresses(text)
     return masked if masked != text else MASK
 
 
@@ -89,7 +105,7 @@ def mask_text(value: Any, *, vins: bool = False) -> Any:
     """
 
     if isinstance(value, str):
-        masked = _EMAIL.sub(_email, value)
+        masked = _mask_addresses(value)
         return _VIN.sub(_vin_in_text, masked) if vins else masked
     if isinstance(value, dict):
         # A field named as a number (policy_number, crm_number) holds a policy
