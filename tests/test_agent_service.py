@@ -692,3 +692,82 @@ def test_confirmations_have_their_own_rate_limit(world, monkeypatch):
     with world.uow() as uow, pytest.raises(ConflictError) as caught:
         world.store(uow.session).admit(session["id"], action("b"), codec=CODEC, manifest={})
     assert caught.value.error_code == "agent.rate_limit"
+
+
+def _budget_version(world):
+    db = get_session(world.engine)
+    try:
+        budget = db.query(AgentBudget).one_or_none()
+        return budget.version if budget is not None else None
+    finally:
+        db.close()
+
+
+def test_admission_replays_history_before_taking_the_budget_lock(world, monkeypatch):
+    """L8: per-conversation work runs under the conversation lock only."""
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    order = []
+    for name in ("resolve_page", "replay_history", "action_notes", "_budget_lock", "recover"):
+        original = getattr(AgentStore, name)
+
+        def spy(self, *args, _name=name, _original=original, **kwargs):
+            order.append(_name)
+            return _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(AgentStore, name, spy)
+    owned = AgentStore.owned
+
+    def owned_spy(self, session_id, *, lock=False):
+        if lock:
+            order.append("session_lock")
+        return owned(self, session_id, lock=lock)
+
+    monkeypatch.setattr(AgentStore, "owned", owned_spy)
+    run_turn(service, session["id"], command("And the carrier?", version=2, key="j" * 20))
+    admission = order[: order.index("recover") + 1]
+    assert admission == [
+        "session_lock",
+        "resolve_page",
+        "replay_history",
+        "action_notes",
+        "_budget_lock",
+        "recover",
+    ]
+    # Finalization takes the same order: conversation, then budget.
+    finalize = order[order.index("recover") + 1 :]
+    assert finalize.index("session_lock") < finalize.index("_budget_lock")
+
+
+def test_duplicate_and_refused_admissions_never_take_the_budget_lock(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    before = _budget_version(world)
+    duplicate = asyncio.run(service.admit(session["id"], command()))
+    assert duplicate.duplicate
+    with pytest.raises(ConflictError) as stale:
+        asyncio.run(service.admit(session["id"], command("hi", version=9, key="s" * 20)))
+    assert stale.value.error_code == "agent.stale_version"
+    assert _budget_version(world) == before
+
+
+def test_a_lock_wait_timeout_during_admission_answers_busy(world, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    class LockNotAvailable(Exception):
+        pgcode = "55P03"
+
+    def timed_out(self):
+        raise OperationalError("UPDATE agent_budgets", {}, LockNotAvailable())
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    monkeypatch.setattr(AgentStore, "_budget_lock", timed_out)
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.admit(session["id"], command()))
+    assert caught.value.error_code == "agent.busy"
+    with world.uow() as uow:
+        assert uow.session.query(AgentRun).count() == 0

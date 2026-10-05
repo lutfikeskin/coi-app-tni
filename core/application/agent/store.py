@@ -5,6 +5,10 @@ cap, rate limit and daily token reservation hold across every web process.
 Partial unique indexes additionally allow one running run per session and per
 user. Every write from a running turn carries the run's ``fence``; a process
 whose lease expired cannot write or finalize.
+
+Row locks are always taken in the same order: the conversation
+(``agent_sessions``), then the budget, then runs. Admission, finalization and
+the retention sweep follow it, so they cannot deadlock one another.
 """
 
 from __future__ import annotations
@@ -16,8 +20,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, null, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, null, text, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from core import business_time
@@ -47,6 +51,21 @@ ACTIONS_PER_MINUTE = 10
 _SAFE_LABEL = re.compile(r"[^A-Za-z0-9 ./-]")
 MAX_SESSIONS_PER_USER = 100
 LOADED_RUNS = 40
+# PostgreSQL: an admission that waits longer than this for a row lock answers
+# "busy" instead of queueing behind another transaction.
+ADMISSION_LOCK_TIMEOUT_MS = 2000
+# SQLSTATEs for lock_timeout (lock_not_available) and deadlock_detected.
+_LOCK_WAIT_FAILURES = frozenset({"55P03", "40P01"})
+
+
+def _busy() -> ConflictError:
+    return ConflictError("The assistant is busy. Try again.", error_code="agent.busy")
+
+
+def _lock_wait_failed(exc: DBAPIError) -> bool:
+    orig = exc.orig
+    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    return code in _LOCK_WAIT_FAILURES
 
 
 @dataclass(frozen=True)
@@ -336,9 +355,7 @@ class AgentStore:
                         )
                     )
             except IntegrityError as exc:
-                raise ConflictError(
-                    "The assistant is busy. Try again.", error_code="agent.busy"
-                ) from exc
+                raise _busy() from exc
         return (
             self.db.query(AgentBudget).filter_by(tenant_id=self.tenant_id).populate_existing().one()
         )
@@ -373,6 +390,10 @@ class AgentStore:
             "label": label,
         }
 
+    def _bound_lock_waits(self) -> None:
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(text(f"SET LOCAL lock_timeout = '{ADMISSION_LOCK_TIMEOUT_MS}ms'"))
+
     def admit(
         self,
         session_id: str,
@@ -381,8 +402,33 @@ class AgentStore:
         codec: str,
         manifest: dict[str, Any],
     ) -> Admission:
-        budget = self._budget_lock()
-        self.recover()
+        """Admit one turn, or return the run an earlier identical request admitted.
+
+        Everything that concerns only this conversation (idempotency, version,
+        page context, history replay and action notes) runs under the
+        conversation's row lock alone. The tenant-wide budget lock is taken last,
+        for the concurrency, rate and budget checks and the inserts, so one
+        user's long history never holds up everyone else's admission. On
+        PostgreSQL a lock wait longer than ``ADMISSION_LOCK_TIMEOUT_MS`` (or a
+        deadlock) answers ``agent.busy``.
+        """
+
+        self._bound_lock_waits()
+        try:
+            return self._admit(session_id, command, codec=codec, manifest=manifest)
+        except DBAPIError as exc:
+            if _lock_wait_failed(exc):
+                raise _busy() from exc
+            raise
+
+    def _admit(
+        self,
+        session_id: str,
+        command: TurnCommand,
+        *,
+        codec: str,
+        manifest: dict[str, Any],
+    ) -> Admission:
         row = self.owned(session_id, lock=True)
         digest = command.digest()
         key = hash_key(command.idempotency_key)
@@ -415,6 +461,13 @@ class AgentStore:
                 "The assistant was updated. Start a new conversation.",
                 error_code="agent.config_changed",
             )
+        page = self.resolve_page(command.page_context)
+        history = self.replay_history(row, codec) if command.kind == "message" else []
+        notes = self.action_notes(row) if command.kind == "message" else ()
+
+        # Tenant-wide checks last: the budget row serializes every admission.
+        budget = self._budget_lock()
+        self.recover()
         running = self.db.query(AgentRun).filter_by(tenant_id=self.tenant_id, status="running")
         if running.filter_by(user_id=self.user_id).first() is not None:
             raise ConflictError("A reply is already running.", error_code="agent.busy")
@@ -457,9 +510,6 @@ class AgentStore:
             raise ConflictError(
                 "The assistant's daily usage limit was reached.", error_code="agent.daily_limit"
             )
-        page = self.resolve_page(command.page_context)
-        history = self.replay_history(row, codec) if command.kind == "message" else []
-        notes = self.action_notes(row) if command.kind == "message" else ()
         turn_number = (
             self.db.query(func.max(AgentRun.turn_number)).filter_by(session_id=row.id).scalar() or 0
         ) + 1
@@ -669,6 +719,15 @@ class AgentStore:
         codec: str | None = None,
         evidence: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        # Same lock order as admission: conversation, budget, then the run.
+        session_id = (
+            self.db.query(AgentRun.session_id)
+            .filter_by(id=run_id, tenant_id=self.tenant_id, user_id=self.user_id)
+            .scalar()
+        )
+        if session_id is None:
+            raise ConflictError("This reply is no longer active.", error_code="agent.interrupted")
+        session = self.owned(session_id, lock=True)
         budget = self._budget_lock()
         run = self.active_run(run_id, fence)
         if run.cancel_requested and status != "completed":
@@ -696,7 +755,6 @@ class AgentStore:
                 )
             run.charged_tokens = charged
         self._close_tool_calls(run.id, error_code or "agent.interrupted")
-        session = self.owned(run.session_id)
         session.updated_at = now
         TelemetryService(self.db).record_event(
             "agent.run.finished",
@@ -880,7 +938,8 @@ def interrupt_expired_runs(
     """Interrupt runs whose lease expired and release the rest of their reservation.
 
     Locks the tenant's budget row before its run rows, the order ``admit`` and
-    ``finalize`` use, so the refund cannot race a concurrent admission.
+    ``finalize`` use, so the refund cannot race a concurrent admission. Callers
+    must not lock a conversation row after this (conversations come first).
     """
 
     tenants = session.query(AgentRun.tenant_id).filter(
@@ -962,12 +1021,13 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
     sweep of an already-clean database writes nothing. Deletes run in batches
     of ``PURGE_BATCH`` ids, at most ``PURGE_MAX_BATCHES`` per call; a backlog
     drains over successive scheduled cleanups.
+
+    Conversation rows (titles, empty conversations) are written before stale
+    runs are interrupted, because interrupting locks the budget row and the lock
+    order is conversations, then budget, then runs.
     """
 
     now = now or datetime.utcnow()
-    stale = interrupt_expired_runs(session, settings, now)
-    expire_stranded_actions(session, now)
-    session.flush()
     expired_actions = (
         session.query(AgentAction)
         .filter(AgentAction.status == "pending", AgentAction.expires_at <= now)
@@ -1049,6 +1109,9 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
             .filter(AgentSession.id.in_(empty_sessions))
             .delete(synchronize_session=False)
         )
+    stale = interrupt_expired_runs(session, settings, now)
+    expire_stranded_actions(session, now)
+    session.flush()
     return {
         "runs_interrupted": stale,
         "actions_expired": expired_actions,
