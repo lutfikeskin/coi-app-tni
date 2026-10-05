@@ -209,7 +209,10 @@ def log_event(
     if duration_ms is not None:
         payload["duration_ms"] = duration_ms
     if message:
-        payload["message"] = redact_value(message, key="message")
+        # Free-text redaction, then the generic identifier fallback the message
+        # always had (it masks a whole identifier-like message such as
+        # "Policy A1234 failed", which no free-text pattern recognizes).
+        payload["message"] = redact_value(redact_value(message, key="message"))
     if metadata:
         payload["metadata"] = redact_payload(metadata)
 

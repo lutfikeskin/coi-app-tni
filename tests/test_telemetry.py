@@ -305,6 +305,9 @@ def test_free_text_redaction_masks_all_numeric_identifiers():
         assert log_event("x", message=f"Policy {number} failed")["message"] == (
             "Policy [ID] failed"
         )
+    # Short identifiers no pattern recognizes keep the generic fallback.
+    assert "A1234" not in log_event("x", message="Policy A1234 failed")["message"]
+    assert "123456" not in log_event("x", message="Policy 123456 failed")["message"]
     assert log_event("x", message="Retry 2 of 3 after 1.5 s")["message"] == (
         "Retry 2 of 3 after 1.5 s"
     )
