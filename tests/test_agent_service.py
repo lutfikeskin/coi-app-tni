@@ -821,3 +821,61 @@ def test_one_user_cannot_use_another_users_share_of_the_daily_budget(tmp_path):
         uow.commit()
     again = asyncio.run(first.admit(session["id"], command("again", version=2, key="u" * 20)))
     assert again.status == "running"
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_reported_usage_beyond_the_reservation_is_charged_in_full(world, status):
+    """M9: the budget records what the provider reported, even past the reservation."""
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    reserved = SETTINGS.reservation_tokens
+    usage = AgentUsage(input_tokens=reserved, output_tokens=10_000, requests=8, attempted=True)
+    with world.uow() as uow:
+        world.store(uow.session).finalize(
+            admission.run_id, admission.fence, status=status, error_code=None, usage=usage
+        )
+        uow.commit()
+    one_request = SETTINGS.input_tokens + SETTINGS.output_tokens
+    expected = reserved + 10_000 + (0 if status == "completed" else one_request)
+    charged, _, run_charged = _budget_and_run(world, admission.run_id)
+    assert run_charged == expected > reserved
+    assert charged == expected  # the excess was added to the budget row
+
+
+def test_interrupted_charge_is_not_capped_at_the_reservation():
+    from types import SimpleNamespace
+
+    run = SimpleNamespace(
+        reserved_tokens=208_384,
+        input_tokens=300_000,
+        output_tokens=5_000,
+        manifest={"limits": {"input_tokens": 24_000, "output_tokens": 2_048}},
+    )
+    assert store_module.interrupted_charge(run, SETTINGS) == 305_000 + 26_048
+
+
+def test_oversized_input_fails_the_reply_before_the_model_is_called(world):
+    """M9 end to end: a fake model counts more input than the per-request limit."""
+
+    from pydantic_ai.usage import RequestUsage
+
+    called = []
+
+    async def never(messages, info):
+        called.append(1)
+        yield "should not be generated"
+
+    class Oversized(FunctionModel):
+        async def count_tokens(self, messages, model_settings, model_request_parameters):
+            return RequestUsage(input_tokens=SETTINGS.input_tokens + 1)
+
+    service = world.service()
+    service.runtime_factory = lambda settings: PydanticAIRuntime(Oversized(stream_function=never))
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert events[-1] == {"type": "run.failed", "code": "agent.budget_exceeded"}
+    assert called == []
+    with world.uow() as uow:
+        assert uow.session.get(AgentRun, admission.run_id).model_requests == 0

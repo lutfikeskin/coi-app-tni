@@ -775,7 +775,8 @@ class AgentStore:
         if usage.known:
             if usage.requests:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
-            charged = self._charge(status, usage, run.reserved_tokens)
+            charged = self._charge(status, usage)
+            # Releases the unused reservation, or adds spend beyond it.
             if budget.day == business_time.eastern_date(run.created_at):
                 budget.charged_tokens = max(
                     0, budget.charged_tokens - (run.charged_tokens - charged)
@@ -818,13 +819,17 @@ class AgentStore:
             ),
         }
 
-    def _charge(self, status: str, usage: AgentUsage, reserved: int) -> int:
+    def _charge(self, status: str, usage: AgentUsage) -> int:
         """Tokens to keep charged when a run ends.
 
         Completed runs pay what the provider reported. A run that stopped early
         may have one request in flight whose usage was never reported (the
         provider bills it even when stopped), so it pays its reported usage plus
-        at most one request. Only a run that never reached the model pays nothing.
+        one request. Only a run that never reached the model pays nothing.
+
+        Neither is capped at the reservation: reported usage can exceed it (a
+        response larger than the per-request limits), and the budget must record
+        what was actually spent. ``finalize`` adds any excess to the budget row.
         """
 
         if not usage.requests and not usage.attempted:
@@ -832,7 +837,7 @@ class AgentStore:
         if status == "completed":
             return usage.total_tokens
         one_request = self.settings.input_tokens + self.settings.output_tokens
-        return min(reserved, usage.total_tokens + one_request)
+        return usage.total_tokens + one_request
 
     def run_status(self, session_id: str, run_id: str) -> dict[str, Any]:
         self.owned(session_id)
@@ -944,9 +949,10 @@ def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
     """Tokens an interrupted run keeps: what it recorded plus at most one request.
 
     Its process died without reporting usage, so one request may have been in
-    flight. Bounded by the reservation, as in ``AgentStore._charge``. The
+    flight. Not capped at the reservation, as in ``AgentStore._charge``. The
     request size comes from the limits the run was admitted under (its
     manifest), since the recovering process may run with different settings.
+    A run that reserved nothing (a confirmation) never called a model.
     """
 
     if not run.reserved_tokens:
@@ -956,7 +962,7 @@ def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
         limits.get("output_tokens") or settings.output_tokens
     )
     recorded = (run.input_tokens or 0) + (run.output_tokens or 0)
-    return min(run.reserved_tokens, recorded + one_request)
+    return recorded + one_request
 
 
 def interrupt_expired_runs(

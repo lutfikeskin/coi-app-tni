@@ -136,6 +136,55 @@ def test_request_limit_ends_the_run_with_a_budget_code():
     assert caught.value.code == "agent.budget_exceeded"
 
 
+class _CountingModel(FunctionModel):
+    """A fake model whose token count (before each request) is fixed."""
+
+    def __init__(self, counted: int, **kwargs):
+        super().__init__(**kwargs)
+        self.counted = counted
+        self.counts = 0
+
+    async def count_tokens(self, messages, model_settings, model_request_parameters):
+        from pydantic_ai.usage import RequestUsage
+
+        self.counts += 1
+        return RequestUsage(input_tokens=self.counted)
+
+
+def test_an_oversized_request_is_refused_before_it_is_sent():
+    """M9: the per-request input limit holds before the provider bills the request."""
+
+    sent = []
+
+    async def never(messages, info):
+        sent.append(1)
+        yield "should not be generated"
+
+    model = _CountingModel(LIMITS.input_tokens + 1, stream_function=never)
+    runtime = PydanticAIRuntime(model)
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(runtime)
+    assert caught.value.code == "agent.budget_exceeded"
+    assert model.counts == 1 and sent == []
+
+
+def test_requests_within_the_input_limit_are_counted_then_sent():
+    model = _CountingModel(LIMITS.input_tokens, stream_function=_stream_tool_then_text)
+    _, outcome, calls = _collect(PydanticAIRuntime(model))
+    assert outcome.text == "Policy 7 is active."
+    assert model.counts == outcome.usage.requests == 2  # one count per model request
+    assert len(calls) == 1
+
+
+def test_production_models_count_tokens_before_each_request():
+    from integrations.agent.pydantic_runtime import build_model, counts_tokens_first
+
+    gemini, _ = build_model("gemini", "gemini-3.1-flash-lite", "test-key")
+    openai, _ = build_model("openai", "gpt-6-luna", "test-key")
+    assert counts_tokens_first(gemini) and counts_tokens_first(openai)
+    assert not counts_tokens_first(FunctionModel(stream_function=_stream_tool_then_text))
+
+
 def test_usage_is_recorded_even_when_the_provider_fails_mid_stream():
     async def broken(messages, info):
         yield "partial"
@@ -257,6 +306,8 @@ def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatc
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if request.url.path.endswith("/responses/input_tokens"):
+            return httpx.Response(200, json={"object": "response.input_tokens", "input_tokens": 9})
         return httpx.Response(400, json={"error": {"message": "fake", "type": "invalid"}})
 
     real_client = _openai_compatible.AsyncOpenAI
@@ -272,9 +323,15 @@ def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatc
     with pytest.raises(AgentRuntimeError) as caught:
         _collect(runtime)
     assert caught.value.code == "agent.provider_unavailable"
-    assert len(requests) == 1  # SDK retries are off
-    assert requests[0].url.path.endswith("/responses")
-    body = json.loads(requests[0].content)
+    # The input is counted first (M9), then sent once: SDK retries are off.
+    assert [request.url.path for request in requests] == [
+        "/v1/responses/input_tokens",
+        "/v1/responses",
+    ]
+    counted = json.loads(requests[0].content)
+    assert counted["model"] == "gpt-6-luna"
+    assert [tool["name"] for tool in counted["tools"]] == ["policy_get"]
+    body = json.loads(requests[1].content)
     assert body["model"] == "gpt-6-luna"
     assert body["store"] is False
     assert body["reasoning"]["effort"] == "low"

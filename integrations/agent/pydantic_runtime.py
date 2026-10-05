@@ -64,6 +64,17 @@ def decode_messages(payload: Sequence[dict[str, Any]]) -> list[Any]:
         raise AgentRuntimeError("agent.history_incompatible") from exc
 
 
+def counts_tokens_first(model: Model) -> bool:
+    """Whether ``model`` can count a request's input tokens before sending it.
+
+    Gemini and the OpenAI Responses API implement ``count_tokens``; the
+    per-request input limit is then enforced before a request is sent (and
+    billed), not only after the provider reports its usage.
+    """
+
+    return type(model).count_tokens is not Model.count_tokens
+
+
 def _tool_status(part: Any) -> str:
     if isinstance(part, ToolReturnPart):
         content = part.content
@@ -82,6 +93,9 @@ class PydanticAIRuntime:
         self._model = model
         # Provider-specific settings; the budget limits below always take precedence.
         self._model_settings = model_settings or ModelSettings()
+        # One extra count call per model request, so an oversized request is
+        # refused before it is sent. Models without counting (test fakes) skip it.
+        self._count_tokens_first = counts_tokens_first(model)
 
     def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
         built = []
@@ -133,6 +147,7 @@ class PydanticAIRuntime:
             request_limit=limits.max_requests,
             tool_calls_limit=limits.max_tool_calls,
             per_request_input_tokens_limit=limits.input_tokens,
+            count_tokens_before_request=self._count_tokens_first,
         )
         try:
             for attempt in range(PROVIDER_ATTEMPTS):
