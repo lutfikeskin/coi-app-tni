@@ -285,7 +285,7 @@ def _option(options: dict[str, str], value: Any) -> str | None:
         value = value[0] if value else None
     if value in (None, ""):
         return None
-    return options.get(str(value)) or _text(value, 80)
+    return options.get(str(value)) or _free_text(value, 80)
 
 
 def _service_view(
@@ -304,7 +304,7 @@ def _service_view(
         "stage": stages.get(stage_id, stage_id),
         "status": REQUEST_STATUS.get(semantics.get(stage_id, "process"), "open"),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
-        "reference": _text(item.get(SERVICE_REFERENCE_FIELD), 60),
+        "reference": _free_text(item.get(SERVICE_REFERENCE_FIELD), 60),
         "opened": item.get("createdTime"),
         "updated": item.get("updatedTime"),
     }
@@ -566,7 +566,7 @@ def crm_deal_contacts(call: ToolCall, args: DealRef) -> RemoteStep:
             for row in rows:
                 contacts.append(
                     {
-                        "name": _text(
+                        "name": _free_text(
                             " ".join(filter(None, [row.get("NAME"), row.get("LAST_NAME")])), 120
                         ),
                         "role": _free_text(row.get("POST"), 80),

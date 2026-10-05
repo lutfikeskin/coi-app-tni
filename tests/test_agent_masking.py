@@ -72,6 +72,11 @@ def test_free_text_masks_addresses_and_only_mixed_17_character_vins():
     assert mask_text("(ops+coi@carrier.example.com)") == "(o…@carrier.example.com)"
     assert mask_text("@team handles it") == "@team handles it"
     assert mask_text("a@b.com/c@d.com|e@f.org") == "a…@b.com/c…@d.com|e…@f.org"
+    record = {"title": "Truck 1FUJHHDR0LLLH1234", "policy_number": "AB12CD34EF56GH78J"}
+    assert mask_text(record, vins=True) == {
+        "title": "Truck …LH1234",
+        "policy_number": "AB12CD34EF56GH78J",
+    }
 
 
 def test_masking_long_text_stays_fast():

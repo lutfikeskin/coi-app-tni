@@ -77,6 +77,10 @@ def _vin_in_text(match: re.Match[str]) -> str:
     return mask_vin(token)
 
 
+def _is_number_field(key: Any) -> bool:
+    return "number" in set(re.split(r"[^a-z0-9]+", str(key).lower()))
+
+
 def mask_text(value: Any, *, vins: bool = False) -> Any:
     """Mask email addresses (and, with ``vins``, VINs) inside free text.
 
@@ -88,7 +92,12 @@ def mask_text(value: Any, *, vins: bool = False) -> Any:
         masked = _EMAIL.sub(_email, value)
         return _VIN.sub(_vin_in_text, masked) if vins else masked
     if isinstance(value, dict):
-        return {key: mask_text(item, vins=vins) for key, item in value.items()}
+        # A field named as a number (policy_number, crm_number) holds a policy
+        # number, which can be 17 mixed characters: never VIN-mask it.
+        return {
+            key: mask_text(item, vins=vins and not _is_number_field(key))
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple)):
         return [mask_text(item, vins=vins) for item in value]
     return value

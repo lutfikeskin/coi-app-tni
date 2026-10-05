@@ -426,7 +426,7 @@ def test_crm_titles_and_roles_mask_vins(world, monkeypatch):
             return {
                 key: (
                     f"{item} 1FUJHHDR0LLLH1234"
-                    if key in {"title", "POST"} and isinstance(item, str)
+                    if key in {"title", "POST", "NAME"} and isinstance(item, str)
                     else with_vins(item)
                 )
                 for key, item in value.items()

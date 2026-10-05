@@ -217,7 +217,9 @@ class ToolExecutor:
         # Tools mask the identifier fields they return; this also masks any email
         # address left in what the model reads (free text, staff addresses, the
         # confirmation card's recipients). The staged action keeps full values.
-        envelope["data"] = mask_text(envelope["data"])
+        # CRM data is customer-editable everywhere (titles, names, stages), so
+        # VINs are masked in all of it, policy-number fields aside.
+        envelope["data"] = mask_text(envelope["data"], vins=spec.name.startswith("crm_"))
         if "confirmation" in envelope:
             # The model's copy of the card; the card itself shows full values.
             # VINs too: a COI's standard wording lists them.
