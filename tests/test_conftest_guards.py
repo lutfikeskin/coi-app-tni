@@ -100,6 +100,16 @@ def test_query_string_hosts_do_not_pass_as_local_sockets(url):
     assert is_disposable_postgres_url(url, env={}, allow_local_host=True) is False
 
 
+def test_the_browser_seed_opens_exactly_its_own_sqlite_file(tmp_path, monkeypatch):
+    from tests.e2e.support import seed as seed_module
+
+    opened = []
+    monkeypatch.setattr(seed_module, "init_sqlite_db", lambda path: opened.append(path) or 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        seed_module.seed_e2e_database(db_path=tmp_path / "e2e.db", artifact_dir=tmp_path / "a")
+    assert opened == [str(tmp_path / "e2e.db")]
+
+
 def test_unit_tests_do_not_see_an_exported_database(tmp_path):
     import os
 

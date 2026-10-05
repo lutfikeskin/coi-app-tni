@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.engine import make_url
 
 from core.database import AppEvent, AuditEvent, Base, create_engine, get_session
-from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
+from core.db_config import engine_kwargs, is_postgres_url
 from core.postgres_schema import verify_postgres_schema
 from modules.extraction.extraction_types import ExtractionContext
 
@@ -29,6 +29,13 @@ DISPOSABLE_DATABASE_RULE = (
 # Exported by a developer's shell, these would send unit tests that build their
 # own SQLite files (init_db(tmp_path / ...)) to a real database instead.
 AMBIENT_DATABASE_VARS = ("DATABASE_URL", "SQLITE_DB_PATH")
+# Values taken out of the environment at configure time, before any fixture of
+# any scope runs; only PostgreSQL-marked tests and fixtures get them back.
+_AMBIENT_DATABASE: dict[str, str] = {}
+
+
+def ambient_database_url() -> str:
+    return (_AMBIENT_DATABASE.get("DATABASE_URL") or "").strip()
 
 
 def is_disposable_postgres_url(url_text: str, env=None, *, allow_local_host: bool = False) -> bool:
@@ -86,10 +93,16 @@ def pytest_configure(config):
         "markers",
         "postgres: integration tests requiring DATABASE_URL PostgreSQL",
     )
+    # Session-scoped fixtures (the browser suite's seed among them) run before
+    # any function-scoped guard, so hide an exported database here.
+    for name in AMBIENT_DATABASE_VARS:
+        value = os.environ.pop(name, None)
+        if value is not None:
+            _AMBIENT_DATABASE[name] = value
 
 
 def pytest_collection_modifyitems(config, items):
-    if os.getenv("DATABASE_URL"):
+    if ambient_database_url():
         return
     skip = pytest.mark.skip(reason="DATABASE_URL not set")
     for item in items:
@@ -99,10 +112,13 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(autouse=True)
 def _isolate_from_ambient_database(request, monkeypatch):
-    """Only PostgreSQL-marked tests may see DATABASE_URL; the rest stay on SQLite."""
+    """Only PostgreSQL-marked tests see DATABASE_URL; the rest stay on SQLite."""
     if request.node.get_closest_marker("postgres") is None:
         for name in AMBIENT_DATABASE_VARS:
             monkeypatch.delenv(name, raising=False)
+    else:
+        for name, value in _AMBIENT_DATABASE.items():
+            monkeypatch.setenv(name, value)
 
 
 @pytest.fixture(autouse=True)
@@ -127,7 +143,7 @@ def mock_db_session():
 @pytest.fixture(scope="session")
 def postgres_engine():
     """Connect to an explicitly configured, Alembic-current PostgreSQL test DB."""
-    url = resolve_database_url()
+    url = ambient_database_url()
     if not is_postgres_url(url):
         pytest.skip("DATABASE_URL not set to PostgreSQL")
     assert_disposable_postgres_url(url, setting="DATABASE_URL")
@@ -158,7 +174,7 @@ def postgres_engine():
 @pytest.fixture
 def postgres_database_factory():
     """Create Alembic lifecycle databases through an explicit admin URL."""
-    target_url_text = (os.getenv("DATABASE_URL") or "").strip()
+    target_url_text = ambient_database_url()
     admin_url_text = (os.getenv("POSTGRES_ADMIN_URL") or "").strip()
     if not target_url_text or not is_postgres_url(target_url_text):
         pytest.skip("DATABASE_URL not set to PostgreSQL")
