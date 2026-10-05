@@ -196,3 +196,53 @@ def test_admission_behind_a_held_budget_lock_answers_busy(postgres_database_fact
         assert admission.status == "running" and not admission.duplicate
     finally:
         engine.dispose()
+
+
+def test_finalize_then_the_per_user_limit_on_postgres(postgres_database_factory, monkeypatch):
+    """M8, M9 and L8 paths on PostgreSQL: lock order, uncapped charge, per-user sum."""
+
+    from dataclasses import replace
+
+    from core.agent_models import AgentBudget, AgentRun
+    from core.application.agent.contracts import AgentUsage
+
+    url = postgres_database_factory()
+    _alembic(monkeypatch, url, "head")
+    engine = create_engine(url)
+    settings = replace(SETTINGS, user_daily_tokens=SETTINGS.reservation_tokens)
+    try:
+        context, session_id = _admin_context_and_session(engine)
+        with UnitOfWork(engine) as uow:
+            admission = AgentStore(uow.session, context, settings).admit(
+                session_id,
+                TurnCommand(message="hi", expected_version=1, idempotency_key="f" * 20),
+                codec="c",
+                manifest={},
+            )
+            uow.commit()
+        spent = SETTINGS.reservation_tokens + 1_000  # more than was reserved
+        with UnitOfWork(engine) as uow:
+            AgentStore(uow.session, context, settings).finalize(
+                admission.run_id,
+                admission.fence,
+                status="completed",
+                error_code=None,
+                usage=AgentUsage(input_tokens=spent, output_tokens=0, requests=8),
+                text="done",
+            )
+            uow.commit()
+        with UnitOfWork(engine) as uow:
+            assert uow.session.get(AgentRun, admission.run_id).charged_tokens == spent
+            assert uow.session.query(AgentBudget).filter_by(tenant_id=1).one().charged_tokens == (
+                spent
+            )
+        with UnitOfWork(engine) as uow, pytest.raises(ConflictError) as caught:
+            AgentStore(uow.session, context, settings).admit(
+                session_id,
+                TurnCommand(message="again", expected_version=2, idempotency_key="g" * 20),
+                codec="c",
+                manifest={},
+            )
+        assert caught.value.error_code == "agent.user_daily_limit"
+    finally:
+        engine.dispose()
