@@ -22,9 +22,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.application.artifact_storage import ArtifactStorageError, ArtifactStore
-from core.application.document_fingerprints import normalized_text, pdf_sha256, read_document_id
+from core.application.document_fingerprints import fingerprint_pdf, pdf_sha256
 from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
-from core.application.errors import ResourceNotFoundError
+from core.application.errors import ResourceNotFoundError, UnsupportedMediaError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
 from core.database import Artifact, DocumentFingerprintRecord, DocumentIssuance, Job
@@ -36,6 +36,12 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 # A candidate must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
 _CANDIDATE_BATCH = 500
+# Work bounds for an uploaded file. Issued documents are a page or two, and one
+# policy has far fewer documents than the candidate cap, so neither bound can
+# hide a real match; they stop a crafted file from costing unbounded work.
+MAX_VERIFY_PAGES = 10
+MAX_NUMBER_KEYS = 500
+MAX_TEXT_CANDIDATES = 5_000
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
 # like the Create COI preview; expired copies are deleted by artifact cleanup.
 PREVIEW_JOB_TYPE = "document.verify_preview"
@@ -181,14 +187,20 @@ class DocumentVerificationService:
                 similarity=1.0,
             )
 
-        text = normalized_text(pdf)
+        fingerprint = fingerprint_pdf(pdf)
+        if fingerprint.page_count is not None and fingerprint.page_count > MAX_VERIFY_PAGES:
+            raise UnsupportedMediaError(
+                f"This PDF has {fingerprint.page_count} pages. Only PDFs of up to "
+                f"{MAX_VERIFY_PAGES} pages can be checked."
+            )
+        text = fingerprint.text
         if not text:
             # Without text nothing can corroborate a match, not even a hidden id.
             return VerificationResult(status="no_text")
         received = text.split("\n")
         # Metadata is writable, so the hidden id only picks candidates; the text
         # must still be close enough before a copy counts as one of ours.
-        document_uid = read_document_id(pdf)
+        document_uid = fingerprint.document_uid
         if document_uid:
             candidates = self._candidate_texts(
                 DocumentFingerprintRecord.document_uid == document_uid
@@ -248,8 +260,9 @@ class DocumentVerificationService:
         ).first()
 
     def _candidate_texts(self, condition) -> Iterator[tuple[int, str]]:
-        # Stream id and text only (newest first), never truncating: an older
-        # document must stay matchable however many were generated since.
+        # Stream id and text only (newest first). The cap is far above the
+        # documents of the few policies a real copy names, so an older
+        # document stays matchable however many were generated since.
         rows = self.session.execute(
             select(DocumentFingerprintRecord.id, DocumentFingerprintRecord.content_text)
             .where(
@@ -260,6 +273,7 @@ class DocumentVerificationService:
             .order_by(
                 DocumentFingerprintRecord.created_at.desc(), DocumentFingerprintRecord.id.desc()
             )
+            .limit(MAX_TEXT_CANDIDATES)
             .execution_options(yield_per=_CANDIDATE_BATCH)
         )
         for fingerprint_id, content_text in rows:
@@ -310,17 +324,25 @@ def policy_number_keys(text: str) -> set[str]:
     """Matching keys of every run of up to five words on each line of the text.
 
     Keys use the policy-number matching rule (letters and digits only), so a
-    number matches however it is spaced, dashed or cased on the document.
+    number matches however it is spaced, dashed or cased on the document. Only
+    runs containing a digit can be policy numbers; the first MAX_NUMBER_KEYS
+    are kept so a crafted file cannot build an unbounded query.
     """
-    keys: set[str] = set()
+    keys: dict[str, None] = {}
     for line in text.splitlines():
         words = _WORD.findall(line)
         for start in range(len(words)):
             for end in range(start + 1, min(start + _MAX_NUMBER_WORDS, len(words)) + 1):
                 key = normalize_policy_number_for_matching(" ".join(words[start:end]))
-                if key and _MIN_KEY_LENGTH <= len(key) <= _MAX_KEY_LENGTH:
-                    keys.add(key)
-    return keys
+                if (
+                    key
+                    and _MIN_KEY_LENGTH <= len(key) <= _MAX_KEY_LENGTH
+                    and any(character.isdigit() for character in key)
+                ):
+                    keys[key] = None
+                    if len(keys) >= MAX_NUMBER_KEYS:
+                        return set(keys)
+    return set(keys)
 
 
 def _changes(issued: list[str], received: list[str]) -> tuple[TextChange, ...]:
