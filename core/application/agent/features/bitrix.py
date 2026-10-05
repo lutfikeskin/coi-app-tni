@@ -10,7 +10,8 @@ description, source, result), carrying the policy's New policy # and the same
 contact. The server labels every deal with its pipeline; the model never
 infers it. Deal search covers policy deals only, and service requests are read
 through ``crm_service_requests``. Contact details are minimal: name,
-role, one email and one phone. Requisites (tax or bank details) are never read.
+role, one masked email and one masked phone; addresses and VINs in CRM text are
+masked too. Requisites (tax or bank details) are never read.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.masking import mask_email, mask_phone, mask_text
 from core.application.agent.text import collapse_lines, link_or_markup_problem
 from core.application.authorization import Capability
 from core.application.errors import (
@@ -124,6 +126,15 @@ def _text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
     if not cleaned:
         return None
     return cleaned if len(cleaned) <= limit else cleaned[: limit - 1] + "…"
+
+
+def _free_text(value: Any, limit: int = TEXT_LIMIT) -> str | None:
+    """Text people wrote in the CRM: email addresses and VINs masked, then truncated.
+
+    Masked before truncation, so a cut never leaves part of an address behind.
+    """
+
+    return _text(mask_text(str(value or ""), vins=True), limit)
 
 
 def _remote(call: ToolCall, work: Callable[[BitrixClient], ToolResult]) -> RemoteStep:
@@ -274,7 +285,7 @@ def _option(options: dict[str, str], value: Any) -> str | None:
         value = value[0] if value else None
     if value in (None, ""):
         return None
-    return options.get(str(value)) or _text(value, 80)
+    return options.get(str(value)) or _free_text(value, 80)
 
 
 def _service_view(
@@ -287,13 +298,13 @@ def _service_view(
     return {
         "request_id": int(item.get("id")),
         "subject": _option(enums[SERVICE_SUBJECT_FIELD], item.get(SERVICE_SUBJECT_FIELD)),
-        "description": _text(item.get(SERVICE_DESCRIPTION_FIELD)),
+        "description": _free_text(item.get(SERVICE_DESCRIPTION_FIELD)),
         "source": _option(enums[SERVICE_SOURCE_FIELD], item.get(SERVICE_SOURCE_FIELD)),
-        "result": _text(item.get(SERVICE_RESULT_FIELD)),
+        "result": _free_text(item.get(SERVICE_RESULT_FIELD)),
         "stage": stages.get(stage_id, stage_id),
         "status": REQUEST_STATUS.get(semantics.get(stage_id, "process"), "open"),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
-        "reference": _text(item.get(SERVICE_REFERENCE_FIELD), 60),
+        "reference": _free_text(item.get(SERVICE_REFERENCE_FIELD), 60),
         "opened": item.get("createdTime"),
         "updated": item.get("updatedTime"),
     }
@@ -333,7 +344,7 @@ def _deal_view(
     return {
         "deal_id": int(item.get("id")),
         "pipeline": _pipeline(item),
-        "title": _text(item.get("title"), 160),
+        "title": _free_text(item.get("title"), 160),
         "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
         "premium": premium.display if premium else None,
@@ -418,7 +429,7 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
         items = [
             {
                 "deal_id": deal_id,
-                "title": _text(item.get("title"), 160),
+                "title": _free_text(item.get("title"), 160),
                 "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
                 "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
                 "exact_policy_number_match": _reads_as(item, compact, queries),
@@ -498,7 +509,7 @@ def crm_deal_timeline(call: ToolCall, args: DealRef) -> RemoteStep:
             "deal_id": deal_id,
             "activities": [
                 {
-                    "subject": _text(row.get("SUBJECT"), 160),
+                    "subject": _free_text(row.get("SUBJECT"), 160),
                     "provider": row.get("PROVIDER_ID"),
                     "direction": direction.get(str(row.get("DIRECTION")), None),
                     "created": row.get("CREATED"),
@@ -512,7 +523,7 @@ def crm_deal_timeline(call: ToolCall, args: DealRef) -> RemoteStep:
                 {
                     "created": row.get("CREATED"),
                     "author": names.get(str(row.get("AUTHOR_ID") or "")),
-                    "text": _text(row.get("COMMENT")),
+                    "text": _free_text(row.get("COMMENT")),
                 }
                 for row in comments[:5]
             ],
@@ -555,12 +566,13 @@ def crm_deal_contacts(call: ToolCall, args: DealRef) -> RemoteStep:
             for row in rows:
                 contacts.append(
                     {
-                        "name": _text(
+                        "name": _free_text(
                             " ".join(filter(None, [row.get("NAME"), row.get("LAST_NAME")])), 120
                         ),
-                        "role": _text(row.get("POST"), 80),
-                        "email": _first(row.get("EMAIL")),
-                        "phone": _first(row.get("PHONE")),
+                        "role": _free_text(row.get("POST"), 80),
+                        # Masked; staff open the deal in Bitrix for the full values.
+                        "email": mask_email(_first(row.get("EMAIL"))),
+                        "phone": mask_phone(_first(row.get("PHONE"))),
                         "primary": primary.get(str(row.get("ID")), False),
                     }
                 )
@@ -581,7 +593,7 @@ def crm_deal_contacts(call: ToolCall, args: DealRef) -> RemoteStep:
                 .get("item")
                 or {}
             )
-            company = _text(record.get("title"), 160)
+            company = _free_text(record.get("title"), 160)
         return ToolResult(
             data={"deal_id": deal_id, "company": company, "contacts": contacts},
             evidence=[Evidence("crm_deal", deal_id)],
@@ -842,7 +854,7 @@ def crm_comment_prepare(call: ToolCall, args: CommentInput) -> RemoteStep:
         item = result.get("item")
         if not item:
             raise ResourceNotFoundError("That deal was not found in Bitrix.")
-        title = _text(item.get("title"), 160) or f"Deal #{deal_id}"
+        title = _free_text(item.get("title"), 160) or f"Deal #{deal_id}"
         crm_number = _text(item.get(NEW_POLICY_NUMBER_FIELD), 60)
         payload = {"deal_id": deal_id, "comment": comment}
         if _pipeline(item) == "service_request":
@@ -959,7 +971,7 @@ FEATURE = FeatureSpec(
         ToolSpec(
             name="crm_deal_contacts",
             label="Read Bitrix contacts",
-            description="The deal's company and contacts (name, role, email, phone).",
+            description="The deal's company and contacts (name, role, masked email and phone).",
             input_model=DealRef,
             handler=crm_deal_contacts,
             capabilities=READ,

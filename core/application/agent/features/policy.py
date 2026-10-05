@@ -15,6 +15,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.masking import MASK, mask_email, mask_fields, mask_vin
 from core.application.errors import ApplicationValidationError, ResourceNotFoundError
 from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
@@ -35,7 +36,8 @@ class PolicySearchInput(ToolInput):
     @field_validator("query")
     @classmethod
     def _strip(cls, value: str) -> str:
-        cleaned = " ".join(value.split())
+        # A masked VIN ("…LH1234") searches by its visible characters.
+        cleaned = " ".join(value.replace(MASK, " ").split())
         if not cleaned:
             raise ValueError("query must not be blank")
         return cleaned
@@ -161,11 +163,16 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
             key for key, value in data["summary"].items() if value in (None, "")
         )
     if "contacts" in sections:
-        # Personal contact details reach the model only when asked for.
-        data["contacts"] = {"contact_email": detail.bitrix_contact_email}
+        # Personal contact details reach the model only when asked for, and masked.
+        data["contacts"] = {"contact_email": mask_email(detail.bitrix_contact_email)}
     list_sections = {
+        # Coverages carry vehicle_vin: masked like the vehicles section.
         "coverages": lambda: tuple(
-            {key: value for key, value in asdict(item).items() if value not in (None, "")}
+            {
+                key: value
+                for key, value in mask_fields(asdict(item)).items()
+                if value not in (None, "")
+            }
             for item in detail.coverages
         ),
         "vehicles": lambda: tuple(
@@ -173,7 +180,7 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
                 "year": item.year,
                 "make": item.make,
                 "model": item.model,
-                "vin": item.vin,
+                "vin": mask_vin(item.vin),
                 "vehicle_type": item.vehicle_type,
                 "gvw": item.gvw,
             }
@@ -184,7 +191,9 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
             {"full_name": item.full_name, "is_excluded": item.is_excluded}
             for item in detail.drivers
         ),
-        "additional_interests": lambda: tuple(asdict(item) for item in detail.additional_interests),
+        "additional_interests": lambda: tuple(
+            mask_fields(asdict(item)) for item in detail.additional_interests
+        ),
     }
     for section, build in list_sections.items():
         if section in sections:
@@ -206,23 +215,18 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
 
 
 # History changes carry whole old and new driver lists. The model sees the same
-# driver fields as ``policy_get``; license numbers never reach it.
+# driver fields as ``policy_get``; license numbers never reach it. VINs, emails
+# and phones are masked like everywhere else, whether a change's field names
+# them ("vin", "bitrix_contact_email") or a nested key does ("vehicle_vin").
 _HISTORY_DRIVER_FIELDS = ("full_name", "is_excluded")
-_HISTORY_HIDDEN_KEYS = frozenset({"license_number"})
 
 
 def _scrub_history_value(field: str, value: Any) -> Any:
-    if isinstance(value, dict):
-        if field == "drivers":
+    if field == "drivers" and isinstance(value, (dict, list, tuple)):
+        if isinstance(value, dict):
             return {key: value.get(key) for key in _HISTORY_DRIVER_FIELDS if key in value}
-        return {
-            key: _scrub_history_value(field, item)
-            for key, item in value.items()
-            if key not in _HISTORY_HIDDEN_KEYS
-        }
-    if isinstance(value, (list, tuple)):
         return [_scrub_history_value(field, item) for item in value]
-    return value
+    return mask_fields(value, field)
 
 
 def policy_history(call: ToolCall, args: PolicyHistoryInput) -> ToolResult:
@@ -340,7 +344,7 @@ def policy_compare(call: ToolCall, args: PolicyCompareInput) -> ToolResult:
         before, after = old_cov.get(key), new_cov.get(key)
         current = after or before
         label = (current.name or "Coverage") + (
-            f" (VIN …{current.vehicle_vin[-6:]})" if current.vehicle_vin else ""
+            f" (VIN {mask_vin(current.vehicle_vin)})" if current.vehicle_vin else ""
         )
         if before is None or after is None:
             coverage_changes.append(
@@ -355,19 +359,33 @@ def policy_compare(call: ToolCall, args: PolicyCompareInput) -> ToolResult:
         if diffs:
             coverage_changes.append({"coverage": label, "change": "changed", "fields": diffs})
 
-    def vin_set(detail):
-        return {v.vin or f"{v.year} {v.make} {v.model}" for v in detail.vehicles}
+    def vehicles(detail) -> dict[str, str]:
+        """Vehicles keyed by full VIN (compared exactly), labelled with a masked one."""
+
+        result = {}
+        for v in detail.vehicles:
+            name = " ".join(str(part) for part in (v.year, v.make, v.model) if part)
+            if v.vin:
+                result[v.vin] = f"{name or 'Vehicle'} (VIN {mask_vin(v.vin)})"
+            else:
+                result[f"{v.year} {v.make} {v.model}"] = name or "Vehicle"
+        return result
 
     def driver_set(detail):
         return {d.full_name for d in detail.drivers}
 
+    new_vehicles, old_vehicles = vehicles(new), vehicles(old)
     data = {
         "newer_policy_id": new.id,
         "older_policy_id": old.id,
         "summary_changes": summary_changes,
         "coverage_changes": coverage_changes,
-        "vehicles_added": sorted(vin_set(new) - vin_set(old)),
-        "vehicles_removed": sorted(vin_set(old) - vin_set(new)),
+        "vehicles_added": sorted(
+            label for key, label in new_vehicles.items() if key not in old_vehicles
+        ),
+        "vehicles_removed": sorted(
+            label for key, label in old_vehicles.items() if key not in new_vehicles
+        ),
         "drivers_added": sorted(driver_set(new) - driver_set(old)),
         "drivers_removed": sorted(driver_set(old) - driver_set(new)),
     }
@@ -394,14 +412,16 @@ FEATURE = FeatureSpec(
             name="policy_search",
             label="Searched policies",
             description="Find policies by number, insured or business name, VIN, carrier, "
-            "customer, email or agent. Returns candidates with total_matches.",
+            "customer, email or agent. Returns candidates with total_matches. Search with "
+            "the full VIN or email the person typed, or a VIN's last characters.",
             input_model=PolicySearchInput,
             handler=policy_search,
         ),
         ToolSpec(
             name="policy_get",
             label="Read policy",
-            description="Read the CURRENT recorded policy, by section.",
+            description="Read the CURRENT recorded policy, by section. VINs show their last "
+            "6 characters and the contact email is masked.",
             input_model=PolicyGetInput,
             handler=policy_get,
             result_byte_limit=24_576,

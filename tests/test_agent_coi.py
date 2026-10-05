@@ -373,6 +373,69 @@ def test_gmail_draft_uses_record_recipients_and_needs_confirmation(world, monkey
     assert calls[0][1]["recipient_text"] == "" and calls[0][1]["allow_blank_recipient"] is True
 
 
+def test_gmail_draft_recipients_are_masked_for_the_model_but_not_for_the_draft(world, monkeypatch):
+    """L4: the model sees j…@domain; the card and the Gmail draft use the records."""
+
+    import json as _json
+
+    from core.application import coi_gmail_drafts
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+    from core.database import Customer
+    from core.platform.unit_of_work import UnitOfWork
+
+    holder_email, customer_email = "certs@hhexpress.example.com", "jane.doe@rebber.example.com"
+    with UnitOfWork(world.engine) as uow:
+        uow.session.get(Customer, world.ids["rebber"]).primary_email = customer_email
+        uow.commit()
+    _holder(world.engine, email=holder_email)
+    service = world.service(_stream_for(world.ids["auto"]))
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI for Rebber", "k" * 20, 1))
+    coi_card = next(e for e in events if e["type"] == "action.proposed")["action"]
+    generated = asyncio.run(service.confirm_action(session["id"], coi_card["id"], "c" * 20))
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+    seen = []
+
+    async def draft(messages, info):
+        returned = [p for p in messages[-1].parts if p.part_kind == "tool-return"]
+        if returned:
+            seen.extend(part.content for part in returned)
+            yield "Draft ready to confirm."
+            return
+        args = _json.dumps({"job_uuid": job_uuid})
+        yield {0: DeltaToolCall(name="coi_email_draft_prepare", json_args=args)}
+
+    drafter = world.service(draft)
+    view = asyncio.run(drafter.load_session(session["id"]))
+    events = asyncio.run(_turn(drafter, session["id"], "Draft it", "d" * 20, view["version"]))
+    model_view = _json.dumps(seen, ensure_ascii=False)
+    assert holder_email not in model_view and customer_email not in model_view
+    assert seen[0]["data"]["to"] == "c…@hhexpress.example.com"
+    assert seen[0]["data"]["cc"] == "j…@rebber.example.com"
+    card = next(e for e in events if e["type"] == "action.proposed")["action"]
+    fields = {f["label"]: f["value"] for f in card["summary"]["fields"]}
+    assert (fields["To"], fields["CC"]) == (holder_email, customer_email)
+
+    calls = []
+    monkeypatch.setattr(
+        coi_gmail_drafts,
+        "resolve_gmail_credentials",
+        lambda *a, **k: ({"token": "x"}, "admin@example.com", ""),
+    )
+
+    class Result:
+        status, operation_uuid = "succeeded", "op-1"
+
+    def fake_create(self, job, **kwargs):
+        calls.append(kwargs)
+        return Result()
+
+    monkeypatch.setattr(CoiGmailDraftService, "create_or_resume_single", fake_create)
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert result["action_status"] == "executed"
+    assert calls[0]["recipient_text"] == holder_email
+
+
 def test_gmail_draft_tool_has_no_recipient_argument():
     from core.application.agent.features.coi import EmailDraftInput
 
@@ -412,7 +475,36 @@ def test_issuance_history_lists_certificates_by_policy_and_holder(world):
     )
     assert outcome.status == "ok"
     assert outcome.envelope["data"]["issuances"][0]["holder"] == "HH EXPRESS INC"
+    assert outcome.envelope["data"]["issuances"][0]["issued_by"] == "a…@example.com"
     missing = executor.execute(
         "coi_issuance_history", {}, context=world.context, allowed={"coi_issuance_history"}
     )
     assert missing.status == "invalid_arguments"
+
+
+def test_prepare_masks_vins_in_what_the_model_reads(world):
+    """L4: the standard wording lists VINs; the model gets them masked, the card in full."""
+
+    import json
+
+    _holder(world.engine)
+    base = _stream_for(world.ids["auto"])
+    seen: list[str] = []
+
+    async def stream(messages, info):
+        for message in messages:
+            for part in message.parts:
+                if part.part_kind == "tool-return":
+                    seen.append(json.dumps(part.content, default=str, ensure_ascii=False))
+        async for chunk in base(messages, info):
+            yield chunk
+
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI for Rebber to HH Express", "v" * 20, 1))
+    proposed = [event for event in events if event["type"] == "action.proposed"]
+    card = {f["label"]: f["value"] for f in proposed[0]["action"]["summary"]["fields"]}
+    assert "1FUJHHDR0LLLH1234" in card["Description"]  # printed on the certificate in full
+    model_text = "".join(seen)
+    assert "1FUJHHDR0LLLH1234" not in model_text
+    assert "…LH1234" in model_text

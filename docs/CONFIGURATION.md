@@ -191,6 +191,7 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 | `AGENT_MODEL` | empty | Model name for the assistant, e.g. `gemini-3.1-flash-lite` or `gpt-6-luna`. Changing it starts new conversations. |
 | `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000, 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
+| `AGENT_USER_DAILY_TOKENS` | half of `AGENT_DAILY_TOKENS` | Tokens one user may use per US Eastern day (charged, plus the reservation of a running reply), so no single account can use up the deployment budget. Must be between one reply's reservation (`AGENT_MAX_REQUESTS` × (`AGENT_INPUT_TOKENS` + `AGENT_OUTPUT_TOKENS`), 208,384 by default) and `AGENT_DAILY_TOKENS`; the default is never below one reservation. |
 | `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |
 
 ## Development only

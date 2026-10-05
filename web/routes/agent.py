@@ -223,8 +223,14 @@ def crm_deal_redirect(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.BITRIX_READ)),
 ):
-    """Server-built link to the Bitrix deal; the model never supplies URLs."""
+    """Server-built link to the Bitrix deal; the model never supplies URLs.
 
+    Assistant answers are the only source of these links, so they stop working
+    with the assistant (audit I4).
+    """
+
+    if not request.app.state.runtime.current_agent_settings().enabled:
+        raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
     url = deal_url(bitrix_portal_url(request.app.state.runtime.settings), str(deal_id))
     if not url:
         raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")

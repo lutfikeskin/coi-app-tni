@@ -64,6 +64,57 @@ def decode_messages(payload: Sequence[dict[str, Any]]) -> list[Any]:
         raise AgentRuntimeError("agent.history_incompatible") from exc
 
 
+def counts_tokens_first(model: Model) -> bool:
+    """Whether ``model`` can count a request's input tokens before sending it.
+
+    Gemini and the OpenAI Responses API implement ``count_tokens``; the
+    per-request input limit is then enforced before a request is sent (and
+    billed), not only after the provider reports its usage.
+    """
+
+    return type(model).count_tokens is not Model.count_tokens
+
+
+# pydantic-ai functions that run before a request is sent (the token count is
+# made inside _prepare_request). If the library renames them, a failure there
+# is treated as in flight and charged: the safe side.
+_BEFORE_SENDING = frozenset(
+    {"_prepare_request", "_prepare_resume_request", "check_before_tool_call"}
+)
+
+
+def _refused_before_sending(exc: BaseException) -> bool:
+    traceback = exc.__traceback__
+    while traceback is not None:
+        if traceback.tb_frame.f_code.co_name in _BEFORE_SENDING:
+            return True
+        traceback = traceback.tb_next
+    return False
+
+
+def _timed_out(exc: BaseException) -> bool:
+    """Whether a ``ModelAPIError`` was a request timeout.
+
+    Pydantic AI maps the OpenAI SDK's ``APITimeoutError`` to a plain
+    ``ModelAPIError``; the original error stays on the cause chain.
+    """
+
+    try:
+        from openai import APITimeoutError
+    except ImportError:  # pragma: no cover - the openai extra is always installed
+        timeouts: tuple[type[BaseException], ...] = (TimeoutError,)
+    else:
+        timeouts = (TimeoutError, APITimeoutError)
+    cause = exc.__cause__
+    for _ in range(5):
+        if cause is None:
+            return False
+        if isinstance(cause, timeouts):
+            return True
+        cause = cause.__cause__
+    return False
+
+
 def _tool_status(part: Any) -> str:
     if isinstance(part, ToolReturnPart):
         content = part.content
@@ -82,6 +133,9 @@ class PydanticAIRuntime:
         self._model = model
         # Provider-specific settings; the budget limits below always take precedence.
         self._model_settings = model_settings or ModelSettings()
+        # One extra count call per model request, so an oversized request is
+        # refused before it is sent. Models without counting (test fakes) skip it.
+        self._count_tokens_first = counts_tokens_first(model)
 
     def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
         built = []
@@ -133,33 +187,49 @@ class PydanticAIRuntime:
             request_limit=limits.max_requests,
             tool_calls_limit=limits.max_tool_calls,
             per_request_input_tokens_limit=limits.input_tokens,
+            count_tokens_before_request=self._count_tokens_first,
         )
+        # Whether a request may be in flight with usage the provider never
+        # reported; the store then charges one more request for it.
+        in_flight = True
         try:
-            for attempt in range(PROVIDER_ATTEMPTS):
-                started = False
-                try:
-                    async with agent.run_stream_events(
-                        message,
-                        message_history=decode_messages(history),
-                        usage=usage,
-                        usage_limits=usage_limits,
-                        model_settings=settings,
-                    ) as events:
-                        async for event in events:
-                            started = True
-                            mapped = self._map(event, outcome)
-                            if mapped is not None:
-                                yield mapped
-                    break
-                except ModelHTTPError as exc:
-                    # Retry once, and only before anything happened: no text and no tool.
-                    if (
-                        started
-                        or attempt + 1 >= PROVIDER_ATTEMPTS
-                        or exc.status_code not in RETRYABLE_STATUS
-                    ):
-                        raise
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
+            try:
+                for attempt in range(PROVIDER_ATTEMPTS):
+                    started = False
+                    in_flight = True
+                    try:
+                        async with agent.run_stream_events(
+                            message,
+                            message_history=decode_messages(history),
+                            usage=usage,
+                            usage_limits=usage_limits,
+                            model_settings=settings,
+                        ) as events:
+                            async for event in events:
+                                started = True
+                                mapped = self._map(event, outcome)
+                                if mapped is not None:
+                                    yield mapped
+                        break
+                    except ModelHTTPError as exc:
+                        # Retry once, and only before anything happened: no text and no tool.
+                        if (
+                            started
+                            or attempt + 1 >= PROVIDER_ATTEMPTS
+                            or exc.status_code not in RETRYABLE_STATUS
+                        ):
+                            raise
+                        # A failed count sent nothing; keep that known while
+                        # waiting, in case the run is stopped before the retry.
+                        in_flight = not _refused_before_sending(exc)
+                        await asyncio.sleep(RETRY_DELAY_SECONDS)
+            except BaseException as exc:
+                # Anything raised before a request is sent (the token count
+                # failing or over its limit, the request or tool-call limit)
+                # leaves nothing unreported in flight.
+                if _refused_before_sending(exc):
+                    in_flight = False
+                raise
         except AgentRuntimeError:
             raise
         except UsageLimitExceeded as exc:
@@ -175,13 +245,14 @@ class PydanticAIRuntime:
             code = "agent.provider_busy" if exc.status_code == 429 else "agent.provider_unavailable"
             raise AgentRuntimeError(code) from exc
         except ModelAPIError as exc:
-            raise AgentRuntimeError("agent.provider_unavailable") from exc
+            code = "agent.provider_timeout" if _timed_out(exc) else "agent.provider_unavailable"
+            raise AgentRuntimeError(code) from exc
         finally:
             outcome.usage = AgentUsage(
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
                 requests=usage.requests,
-                attempted=True,
+                attempted=in_flight,
             )
 
     @staticmethod
@@ -237,6 +308,9 @@ def build_gemini_model(model_name: str, api_key: str) -> Model:
 # responses off OpenAI's servers (the service replays history itself); low
 # reasoning effort keeps reasoning tokens well inside the per-request output budget.
 OPENAI_SETTINGS = {"openai_store": False, "openai_reasoning_effort": "low"}
+# Explicit, so an OPENAI_BASE_URL in the environment cannot send customer data
+# (and the API key) to another host.
+OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 
 def build_openai_model(model_name: str, api_key: str) -> Model:
@@ -250,7 +324,7 @@ def build_openai_model(model_name: str, api_key: str) -> Model:
 
     if not api_key:
         raise AgentRuntimeError("agent.provider_unconfigured")
-    provider = OpenAIProvider(api_key=api_key)
+    provider = OpenAIProvider(api_key=api_key, base_url=OPENAI_BASE_URL)
     provider.client.max_retries = 0
     return OpenAIResponsesModel(model_name, provider=provider)
 

@@ -35,6 +35,7 @@ from core.application.agent.prompt import build_instructions, instructions_hash
 from core.application.agent.registry import FeatureRegistry
 from core.application.agent.settings import AgentSettings
 from core.application.agent.store import Admission, AgentStore, TurnCommand
+from core.application.audit_telemetry_support import record_audit
 from core.application.authorization import Capability, capabilities_for_role, require_capability
 from core.application.context import RequestContext
 from core.application.errors import ApplicationError, ConflictError, ForbiddenError
@@ -85,18 +86,20 @@ class AgentService:
 
     # Access ---------------------------------------------------------------
 
-    def check_active(self, session: Session) -> None:
-        """Re-check the flag, the account and the browser session from the database."""
+    def check_active(self, session: Session) -> frozenset[Capability]:
+        """Re-check the flag, the account and the browser session from the database.
+
+        Returns the capabilities the account's role grants now, so each tool
+        and each confirmed action can require its own capabilities against
+        them rather than against the request's snapshot.
+        """
 
         current = self.settings_source() if self.settings_source else self.settings
         if not current.enabled:
             raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
         user = session.get(AppUser, self.context.user_id)
-        if (
-            user is None
-            or user.status != "approved"
-            or Capability.AGENT_USE not in capabilities_for_role(user.role)
-        ):
+        granted = capabilities_for_role(user.role) if user is not None else frozenset()
+        if user is None or user.status != "approved" or Capability.AGENT_USE not in granted:
             raise ForbiddenError("Assistant access was revoked.", error_code="agent.access_revoked")
         if self.web_session_id is not None:
             now = datetime.utcnow()
@@ -113,6 +116,16 @@ class AgentService:
             )
             if web is None:
                 raise ForbiddenError("Your session ended.", error_code="agent.access_revoked")
+        return granted
+
+    def require_current(self, session: Session, capabilities) -> None:
+        """``check_active``, then require ``capabilities`` from the current role."""
+
+        granted = self.check_active(session)
+        if any(capability not in granted for capability in capabilities):
+            raise ForbiddenError(
+                "You no longer have permission for this.", error_code="auth.missing_capability"
+            )
 
     def _transaction(self, operation, *, commit: bool, require_active: bool = True):
         with self.unit_of_work() as uow:
@@ -229,6 +242,7 @@ class AgentService:
                 )
             for capability in spec.capabilities:
                 require_capability(self.context, capability)
+            self.require_current(store.db, spec.capabilities)
             row = store.owned(session_id)
             admission = store.admit(
                 session_id,
@@ -252,7 +266,7 @@ class AgentService:
             return {"run_id": admission.run_id, "status": admission.status, "duplicate": True}
 
         def execute(session: Session):
-            self.check_active(session)
+            self.require_current(session, spec.capabilities)
             call = ToolCall(
                 session=session,
                 context=self.context,
@@ -267,7 +281,7 @@ class AgentService:
         def execute_remote():
             # Access is re-checked first; the external call runs outside any transaction.
             with self.unit_of_work() as uow:
-                self.check_active(uow.session)
+                self.require_current(uow.session, spec.capabilities)
             call = ToolCall(
                 session=None,
                 context=self.context,
@@ -280,6 +294,7 @@ class AgentService:
                 AgentStore(session, self.context, self.settings).settle_action(
                     action_id, ok=True, outcome=result.outcome, error_code=None
                 )
+                self._audit_remote(session, spec.action_type, action_id, "success")
 
             try:
                 self._in_uow(settle)
@@ -301,6 +316,13 @@ class AgentService:
         except _OutcomeUnknownError as exc:
             # Left executing: the stranded-action sweep records an unknown outcome.
             log_failure(logger, "agent remote action outcome not recorded", exc)
+            with suppress(Exception):
+                await asyncio.to_thread(
+                    self._in_uow,
+                    lambda session: self._audit_remote(
+                        session, spec.action_type, action_id, "unknown"
+                    ),
+                )
             status, code = "failed", "agent.action_outcome_unknown"
             text = (
                 "The request reached the other system, but saving the result failed. "
@@ -365,6 +387,27 @@ class AgentService:
             result = operation(uow.session)
             uow.commit()
             return result
+
+    def _audit_remote(self, session: Session, action_type: str, action_id: str, outcome: str):
+        """Audit a confirmed change in another system, e.g. ``agent.crm.timeline_comment``.
+
+        ``unknown`` means the other system was called but the result could not
+        be saved here. No content (comment text, ids in the other system) is
+        recorded; the action row holds that for reconciliation.
+        """
+
+        record_audit(
+            session,
+            f"agent.{action_type}",
+            category="agent",
+            outcome=outcome,
+            actor=self.context.actor,
+            correlation_id=self.context.correlation_id,
+            object_type="agent_action",
+            object_id=action_id,
+            metadata={"source": "assistant"},
+            commit=False,
+        )
 
     async def _settle_failed(self, action_id: str, code: str) -> None:
         with suppress(Exception):

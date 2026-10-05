@@ -37,6 +37,7 @@
     'agent.busy': 'A reply is already running. Wait for it or press Stop.',
     'agent.rate_limit': 'Too many messages in a minute. Wait a moment.',
     'agent.daily_limit': "The assistant's daily limit was reached.",
+    'agent.user_daily_limit': 'You reached your daily assistant limit. It resets at midnight Eastern time.',
     'agent.stale_version': 'The conversation changed in another tab. It was reloaded.',
     'agent.disabled': 'The assistant is turned off.',
     'agent.access_revoked': 'Your access to the assistant ended. Sign in again.',

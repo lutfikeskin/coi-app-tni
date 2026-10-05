@@ -5,6 +5,10 @@ cap, rate limit and daily token reservation hold across every web process.
 Partial unique indexes additionally allow one running run per session and per
 user. Every write from a running turn carries the run's ``fence``; a process
 whose lease expired cannot write or finalize.
+
+Row locks are always taken in the same order: the conversation
+(``agent_sessions``), then the budget, then runs. Admission, finalization and
+the retention sweep follow it, so they cannot deadlock one another.
 """
 
 from __future__ import annotations
@@ -16,8 +20,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, null, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, null, or_, text, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from core import business_time
@@ -47,6 +51,21 @@ ACTIONS_PER_MINUTE = 10
 _SAFE_LABEL = re.compile(r"[^A-Za-z0-9 ./-]")
 MAX_SESSIONS_PER_USER = 100
 LOADED_RUNS = 40
+# PostgreSQL: an admission that waits longer than this for a row lock answers
+# "busy" instead of queueing behind another transaction.
+ADMISSION_LOCK_TIMEOUT_MS = 2000
+# SQLSTATEs for lock_timeout (lock_not_available) and deadlock_detected.
+_LOCK_WAIT_FAILURES = frozenset({"55P03", "40P01"})
+
+
+def _busy() -> ConflictError:
+    return ConflictError("The assistant is busy. Try again.", error_code="agent.busy")
+
+
+def _lock_wait_failed(exc: DBAPIError) -> bool:
+    orig = exc.orig
+    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+    return code in _LOCK_WAIT_FAILURES
 
 
 @dataclass(frozen=True)
@@ -180,6 +199,27 @@ class AgentStore:
             is not None
         ):
             raise ConflictError("Stop the running reply first.", error_code="agent.busy")
+        # A confirmed action that is still executing, or whose remote effect may
+        # have happened without being recorded, is the only record of what was
+        # done; keep it for reconciliation (retention removes it later).
+        unresolved = (
+            self.db.query(AgentAction.id)
+            .filter(
+                AgentAction.session_id == row.id,
+                AgentAction.tenant_id == self.tenant_id,
+                or_(
+                    AgentAction.status == "executing",
+                    AgentAction.error_code == "agent.action_outcome_unknown",
+                ),
+            )
+            .first()
+        )
+        if unresolved is not None:
+            raise ConflictError(
+                "A confirmed action in this conversation is still running or has an unknown "
+                "outcome, so the conversation is kept. Check the action in the other system.",
+                error_code="agent.action_unresolved",
+            )
         # Explicit child deletes: SQLite development databases do not enforce cascades.
         for model in (AgentMessage, AgentToolCall, AgentAction, AgentRun):
             self.db.execute(delete(model).where(model.session_id == row.id))
@@ -336,9 +376,7 @@ class AgentStore:
                         )
                     )
             except IntegrityError as exc:
-                raise ConflictError(
-                    "The assistant is busy. Try again.", error_code="agent.busy"
-                ) from exc
+                raise _busy() from exc
         return (
             self.db.query(AgentBudget).filter_by(tenant_id=self.tenant_id).populate_existing().one()
         )
@@ -373,6 +411,10 @@ class AgentStore:
             "label": label,
         }
 
+    def _bound_lock_waits(self) -> None:
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(text(f"SET LOCAL lock_timeout = '{ADMISSION_LOCK_TIMEOUT_MS}ms'"))
+
     def admit(
         self,
         session_id: str,
@@ -381,8 +423,33 @@ class AgentStore:
         codec: str,
         manifest: dict[str, Any],
     ) -> Admission:
-        budget = self._budget_lock()
-        self.recover()
+        """Admit one turn, or return the run an earlier identical request admitted.
+
+        Everything that concerns only this conversation (idempotency, version,
+        page context, history replay and action notes) runs under the
+        conversation's row lock alone. The tenant-wide budget lock is taken last,
+        for the concurrency, rate and budget checks and the inserts, so one
+        user's long history never holds up everyone else's admission. On
+        PostgreSQL a lock wait longer than ``ADMISSION_LOCK_TIMEOUT_MS`` (or a
+        deadlock) answers ``agent.busy``.
+        """
+
+        self._bound_lock_waits()
+        try:
+            return self._admit(session_id, command, codec=codec, manifest=manifest)
+        except DBAPIError as exc:
+            if _lock_wait_failed(exc):
+                raise _busy() from exc
+            raise
+
+    def _admit(
+        self,
+        session_id: str,
+        command: TurnCommand,
+        *,
+        codec: str,
+        manifest: dict[str, Any],
+    ) -> Admission:
         row = self.owned(session_id, lock=True)
         digest = command.digest()
         key = hash_key(command.idempotency_key)
@@ -415,6 +482,13 @@ class AgentStore:
                 "The assistant was updated. Start a new conversation.",
                 error_code="agent.config_changed",
             )
+        page = self.resolve_page(command.page_context)
+        history = self.replay_history(row, codec) if command.kind == "message" else []
+        notes = self.action_notes(row) if command.kind == "message" else ()
+
+        # Tenant-wide checks last: the budget row serializes every admission.
+        budget = self._budget_lock()
+        self.recover()
         running = self.db.query(AgentRun).filter_by(tenant_id=self.tenant_id, status="running")
         if running.filter_by(user_id=self.user_id).first() is not None:
             raise ConflictError("A reply is already running.", error_code="agent.busy")
@@ -457,9 +531,13 @@ class AgentStore:
             raise ConflictError(
                 "The assistant's daily usage limit was reached.", error_code="agent.daily_limit"
             )
-        page = self.resolve_page(command.page_context)
-        history = self.replay_history(row, codec) if command.kind == "message" else []
-        notes = self.action_notes(row) if command.kind == "message" else ()
+        if reservation and self._user_charged_today(now) + reservation > (
+            self.settings.user_daily_limit
+        ):
+            raise ConflictError(
+                "You reached your daily assistant limit. It resets at midnight Eastern time.",
+                error_code="agent.user_daily_limit",
+            )
         turn_number = (
             self.db.query(func.max(AgentRun.turn_number)).filter_by(session_id=row.id).scalar() or 0
         ) + 1
@@ -503,6 +581,26 @@ class AgentStore:
             page=page,
             notes=notes,
         )
+
+    def _user_charged_today(self, now: datetime) -> int:
+        """This user's tokens since midnight Eastern: charged, plus open reservations.
+
+        A running run's ``charged_tokens`` is its reservation until it ends, so
+        one sum covers both. Called under the budget lock, which serializes
+        admissions; ``ix_agent_runs_user_created`` serves the query.
+        """
+
+        since = business_time.start_of_day_utc(business_time.eastern_date(now))
+        total = (
+            self.db.query(func.coalesce(func.sum(AgentRun.charged_tokens), 0))
+            .filter(
+                AgentRun.tenant_id == self.tenant_id,
+                AgentRun.user_id == self.user_id,
+                AgentRun.created_at >= since,
+            )
+            .scalar()
+        )
+        return int(total or 0)
 
     def action_notes(self, row: AgentSession) -> tuple[str, ...]:
         """Outcomes of confirmations since the last message turn, for the model."""
@@ -669,6 +767,15 @@ class AgentStore:
         codec: str | None = None,
         evidence: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        # Same lock order as admission: conversation, budget, then the run.
+        session_id = (
+            self.db.query(AgentRun.session_id)
+            .filter_by(id=run_id, tenant_id=self.tenant_id, user_id=self.user_id)
+            .scalar()
+        )
+        if session_id is None:
+            raise ConflictError("This reply is no longer active.", error_code="agent.interrupted")
+        session = self.owned(session_id, lock=True)
         budget = self._budget_lock()
         run = self.active_run(run_id, fence)
         if run.cancel_requested and status != "completed":
@@ -689,14 +796,14 @@ class AgentStore:
         if usage.known:
             if usage.requests:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
-            charged = self._charge(status, usage, run.reserved_tokens)
+            charged = self._charge(status, usage)
+            # Releases the unused reservation, or adds spend beyond it.
             if budget.day == business_time.eastern_date(run.created_at):
                 budget.charged_tokens = max(
                     0, budget.charged_tokens - (run.charged_tokens - charged)
                 )
             run.charged_tokens = charged
         self._close_tool_calls(run.id, error_code or "agent.interrupted")
-        session = self.owned(run.session_id)
         session.updated_at = now
         TelemetryService(self.db).record_event(
             "agent.run.finished",
@@ -733,21 +840,27 @@ class AgentStore:
             ),
         }
 
-    def _charge(self, status: str, usage: AgentUsage, reserved: int) -> int:
+    def _charge(self, status: str, usage: AgentUsage) -> int:
         """Tokens to keep charged when a run ends.
 
         Completed runs pay what the provider reported. A run that stopped early
         may have one request in flight whose usage was never reported (the
         provider bills it even when stopped), so it pays its reported usage plus
-        at most one request. Only a run that never reached the model pays nothing.
+        one request. Only a run that never reached the model pays nothing.
+
+        Neither is capped at the reservation: reported usage can exceed it (a
+        response larger than the per-request limits), and the budget must record
+        what was actually spent. ``finalize`` adds any excess to the budget row.
         """
 
         if not usage.requests and not usage.attempted:
             return 0
-        if status == "completed":
+        if status == "completed" or not usage.attempted:
+            # Completed, or refused before a further request was sent: every
+            # request made was reported.
             return usage.total_tokens
         one_request = self.settings.input_tokens + self.settings.output_tokens
-        return min(reserved, usage.total_tokens + one_request)
+        return usage.total_tokens + one_request
 
     def run_status(self, session_id: str, run_id: str) -> dict[str, Any]:
         self.owned(session_id)
@@ -859,9 +972,10 @@ def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
     """Tokens an interrupted run keeps: what it recorded plus at most one request.
 
     Its process died without reporting usage, so one request may have been in
-    flight. Bounded by the reservation, as in ``AgentStore._charge``. The
+    flight. Not capped at the reservation, as in ``AgentStore._charge``. The
     request size comes from the limits the run was admitted under (its
     manifest), since the recovering process may run with different settings.
+    A run that reserved nothing (a confirmation) never called a model.
     """
 
     if not run.reserved_tokens:
@@ -871,7 +985,7 @@ def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
         limits.get("output_tokens") or settings.output_tokens
     )
     recorded = (run.input_tokens or 0) + (run.output_tokens or 0)
-    return min(run.reserved_tokens, recorded + one_request)
+    return recorded + one_request
 
 
 def interrupt_expired_runs(
@@ -880,7 +994,8 @@ def interrupt_expired_runs(
     """Interrupt runs whose lease expired and release the rest of their reservation.
 
     Locks the tenant's budget row before its run rows, the order ``admit`` and
-    ``finalize`` use, so the refund cannot race a concurrent admission.
+    ``finalize`` use, so the refund cannot race a concurrent admission. Callers
+    must not lock a conversation row after this (conversations come first).
     """
 
     tenants = session.query(AgentRun.tenant_id).filter(
@@ -962,18 +1077,34 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
     sweep of an already-clean database writes nothing. Deletes run in batches
     of ``PURGE_BATCH`` ids, at most ``PURGE_MAX_BATCHES`` per call; a backlog
     drains over successive scheduled cleanups.
+
+    The lock order is conversations, then actions or the budget, then runs:
+    titles are erased before any action is touched (confirming locks the
+    conversation, then the action), and stale runs are interrupted last
+    (interrupting locks the budget row). Empty conversations, deleted after
+    their actions, hold no runs, so no confirmation can be waiting on them.
     """
 
     now = now or datetime.utcnow()
-    stale = interrupt_expired_runs(session, settings, now)
-    expire_stranded_actions(session, now)
-    session.flush()
+    content_cutoff = now - timedelta(days=settings.content_days)
+    # Conversation rows first: confirming an action locks its conversation and
+    # then the action, so writing actions before titles could deadlock.
+    # Titles are content (usually the first message, or a name the user typed)
+    # and expire from the time they were set, whether or not the conversation
+    # is still in use. The panel shows "New conversation" for an erased title.
+    titles_erased = (
+        session.query(AgentSession)
+        .filter(
+            AgentSession.title.is_not(None),
+            func.coalesce(AgentSession.title_set_at, AgentSession.created_at) < content_cutoff,
+        )
+        .update({"title": None, "title_set_at": None}, synchronize_session=False)
+    )
     expired_actions = (
         session.query(AgentAction)
         .filter(AgentAction.status == "pending", AgentAction.expires_at <= now)
         .update({"status": "expired", "payload": None}, synchronize_session=False)
     )
-    content_cutoff = now - timedelta(days=settings.content_days)
     # request_digest is set on every admitted run and cleared only here, so it
     # marks the runs whose content is still present. JSON columns are set to
     # SQL NULL (not JSON null) so the same check works for them.
@@ -1003,17 +1134,6 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
             },
             synchronize_session=False,
         )
-    )
-    # Titles are content (usually the first message, or a name the user typed)
-    # and expire from the time they were set, whether or not the conversation
-    # is still in use. The panel shows "New conversation" for an erased title.
-    titles_erased = (
-        session.query(AgentSession)
-        .filter(
-            AgentSession.title.is_not(None),
-            func.coalesce(AgentSession.title_set_at, AgentSession.created_at) < content_cutoff,
-        )
-        .update({"title": None, "title_set_at": None}, synchronize_session=False)
     )
     metadata_cutoff = now - timedelta(days=settings.metadata_days)
     deleted_runs = 0
@@ -1049,6 +1169,9 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
             .filter(AgentSession.id.in_(empty_sessions))
             .delete(synchronize_session=False)
         )
+    stale = interrupt_expired_runs(session, settings, now)
+    expire_stranded_actions(session, now)
+    session.flush()
     return {
         "runs_interrupted": stale,
         "actions_expired": expired_actions,

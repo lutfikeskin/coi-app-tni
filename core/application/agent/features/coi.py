@@ -28,6 +28,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.masking import mask_email, mask_text, mask_vin
 from core.application.agent.text import collapse_lines
 from core.application.authorization import Capability
 from core.application.coi_query import CoiQueryService
@@ -226,7 +227,7 @@ def add_confirmed_holder(call: ToolCall, request: ActionRequest) -> ActionResult
 
 def _vehicle_label(vehicle) -> str:
     parts = [str(part) for part in (vehicle.year, vehicle.make, vehicle.model) if part]
-    vin = f"VIN …{str(vehicle.vin)[-6:]}" if vehicle.vin else "no VIN"
+    vin = f"VIN {mask_vin(vehicle.vin)}" if vehicle.vin else "no VIN"
     return f"{' '.join(parts) or 'Vehicle'} ({vin})"
 
 
@@ -352,7 +353,9 @@ def coi_prepare(call: ToolCall, args: CoiPrepareInput) -> ToolResult:
             "coi_type": preparation.coi_type,
             "vehicles": vehicles,
             "coverages": _coverage_label(coverage),
-            "description": description,
+            # The standard wording lists every vehicle's VIN; the model gets them
+            # masked, the card and the certificate keep the full text.
+            "description": mask_text(description, vins=True),
             "warnings": list(preparation.validation.warnings),
         },
         evidence=evidence,
@@ -442,7 +445,7 @@ def issuance_history(call: ToolCall, args: IssuanceInput) -> ToolResult:
             "type": row.interest_type,
             "channel": row.delivery_channel,
             "policy_id": row.policy_id,
-            "issued_by": row.actor_email,
+            "issued_by": mask_email(row.actor_email),
         }
         for row in rows
     ]
@@ -478,7 +481,8 @@ def email_draft_prepare(call: ToolCall, args: EmailDraftInput) -> ToolResult:
     to = defaults.to_by_holder.get(detail.holder_name, "")
     payload = {"job_uuid": args.job_uuid, "to": to, "cc": defaults.cc}
     return ToolResult(
-        data={"ready": True, "to": to or None, "cc": defaults.cc or None},
+        # The model sees masked recipients; the card and the draft use the records.
+        data={"ready": True, "to": mask_email(to) or None, "cc": mask_email(defaults.cc) or None},
         evidence=[Evidence("coi_job", args.job_uuid)],
         action=PreparedAction(
             action_type=DRAFT_ACTION_TYPE,
