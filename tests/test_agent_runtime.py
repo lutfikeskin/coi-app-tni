@@ -185,6 +185,45 @@ def test_an_oversized_request_is_refused_before_it_is_sent():
     assert outcome.usage.requests == 0 and outcome.usage.attempted is False
 
 
+def test_a_failed_token_count_is_not_charged_as_a_request(monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    import integrations.agent.pydantic_runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "RETRY_DELAY_SECONDS", 0)
+    sent = []
+
+    async def never(messages, info):
+        sent.append(1)
+        yield "should not be generated"
+
+    class _FailingCount(_CountingModel):
+        async def count_tokens(self, messages, model_settings, model_request_parameters):
+            self.counts += 1
+            raise ModelHTTPError(503, "fake-model")
+
+    model = _FailingCount(10, stream_function=never)
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in PydanticAIRuntime(model).run(
+            instructions="You are a test.",
+            history=[],
+            message="hi",
+            tools=[TOOL],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=outcome,
+        ):
+            pass
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        asyncio.run(main())
+    assert caught.value.code == "agent.provider_unavailable"
+    assert sent == [] and model.counts >= 1
+    assert outcome.usage.requests == 0 and outcome.usage.attempted is False
+
+
 def test_a_limit_hit_while_a_response_streams_still_counts_as_in_flight():
     from integrations.agent.pydantic_runtime import _refused_before_sending
 

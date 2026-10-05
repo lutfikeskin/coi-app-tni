@@ -75,8 +75,9 @@ def counts_tokens_first(model: Model) -> bool:
     return type(model).count_tokens is not Model.count_tokens
 
 
-# pydantic-ai functions that check a limit before a request is sent. If the
-# library renames them, a refusal is treated as in flight and charged: safe.
+# pydantic-ai functions that run before a request is sent (the token count is
+# made inside _prepare_request). If the library renames them, a failure there
+# is treated as in flight and charged: the safe side.
 _BEFORE_SENDING = frozenset(
     {"_prepare_request", "_prepare_resume_request", "check_before_tool_call"}
 )
@@ -192,38 +193,42 @@ class PydanticAIRuntime:
         # reported; the store then charges one more request for it.
         in_flight = True
         try:
-            for attempt in range(PROVIDER_ATTEMPTS):
-                started = False
-                try:
-                    async with agent.run_stream_events(
-                        message,
-                        message_history=decode_messages(history),
-                        usage=usage,
-                        usage_limits=usage_limits,
-                        model_settings=settings,
-                    ) as events:
-                        async for event in events:
-                            started = True
-                            mapped = self._map(event, outcome)
-                            if mapped is not None:
-                                yield mapped
-                    break
-                except ModelHTTPError as exc:
-                    # Retry once, and only before anything happened: no text and no tool.
-                    if (
-                        started
-                        or attempt + 1 >= PROVIDER_ATTEMPTS
-                        or exc.status_code not in RETRYABLE_STATUS
-                    ):
-                        raise
-                    await asyncio.sleep(RETRY_DELAY_SECONDS)
+            try:
+                for attempt in range(PROVIDER_ATTEMPTS):
+                    started = False
+                    try:
+                        async with agent.run_stream_events(
+                            message,
+                            message_history=decode_messages(history),
+                            usage=usage,
+                            usage_limits=usage_limits,
+                            model_settings=settings,
+                        ) as events:
+                            async for event in events:
+                                started = True
+                                mapped = self._map(event, outcome)
+                                if mapped is not None:
+                                    yield mapped
+                        break
+                    except ModelHTTPError as exc:
+                        # Retry once, and only before anything happened: no text and no tool.
+                        if (
+                            started
+                            or attempt + 1 >= PROVIDER_ATTEMPTS
+                            or exc.status_code not in RETRYABLE_STATUS
+                        ):
+                            raise
+                        await asyncio.sleep(RETRY_DELAY_SECONDS)
+            except BaseException as exc:
+                # Anything raised before a request is sent (the token count
+                # failing or over its limit, the request or tool-call limit)
+                # leaves nothing unreported in flight.
+                if _refused_before_sending(exc):
+                    in_flight = False
+                raise
         except AgentRuntimeError:
             raise
         except UsageLimitExceeded as exc:
-            # A limit checked before sending (the token count, the request or
-            # tool-call limit) refuses the next request outright: nothing was
-            # sent, so nothing unreported is in flight.
-            in_flight = not _refused_before_sending(exc)
             raise AgentRuntimeError("agent.budget_exceeded") from exc
         except ContentFilterError as exc:
             raise AgentRuntimeError("agent.provider_refusal") from exc
