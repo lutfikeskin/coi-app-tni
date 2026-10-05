@@ -1006,3 +1006,35 @@ def test_a_role_change_mid_reply_refuses_the_next_tool(world, monkeypatch):
             ("policy_get", "failed"),
             ("policy_search", "completed"),
         ]
+
+
+def test_turning_the_assistant_off_mid_reply_stops_it_before_the_next_tool(world):
+    """I10: the flag is re-read during a reply, not only at admission."""
+
+    import json
+
+    flag = {"enabled": True}
+
+    def current_settings():
+        return SETTINGS if flag["enabled"] else AgentSettings()
+
+    async def switch_off_after_the_first_tool(messages, info):
+        if not any(p.part_kind == "tool-return" for m in messages for p in m.parts):
+            yield {0: DeltaToolCall(name="policy_search", json_args='{"query": "9300217157"}')}
+            return
+        flag["enabled"] = False  # an admin turns the assistant off
+        args = json.dumps({"policy_id": world.ids["auto"]})
+        yield {0: DeltaToolCall(name="policy_get", json_args=args)}
+
+    service = world.service(
+        stream=switch_off_after_the_first_tool, settings_source=current_settings
+    )
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert events[-1] == {"type": "run.failed", "code": "agent.disabled"}
+    assert [e["label"] for e in events if e["type"] == "tool.completed"] == ["Searched policies"]
+    with world.uow() as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        assert (run.status, run.error_code) == ("failed", "agent.disabled")
+        calls = uow.session.query(AgentToolCall).filter_by(run_id=run.id).all()
+        assert [call.tool_name for call in calls] == ["policy_search"]

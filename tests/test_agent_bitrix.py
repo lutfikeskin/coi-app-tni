@@ -530,6 +530,37 @@ def test_comment_blank_lines_are_collapsed_so_the_card_shows_everything(world):
     assert outcome.action.payload["comment"] == comment["value"]
 
 
+def test_comment_tool_without_bitrix_manage_is_unavailable_and_stages_nothing(world):
+    """I10: bitrix.read alone may read deals but never draft a comment."""
+
+    from core.agent_models import AgentAction
+    from core.application.authorization import Capability
+
+    engine, _, context, runtime, fake = world
+    reader = context_for(
+        context.user_id, capabilities=context.capabilities - {Capability.BITRIX_MANAGE}
+    )
+    registry = build_default_registry()
+    assert "crm_comment_prepare" not in {tool.name for tool in registry.visible_tools(reader)}
+    # Even if the tool were offered, the executor refuses it before any CRM call.
+    executor = ToolExecutor(registry, lambda: UnitOfWork(engine), runtime)
+    outcome = executor.execute(
+        "crm_comment_prepare",
+        {"deal_id": 102250, "text": "Called the insured."},
+        context=reader,
+        allowed=set(registry.manifest()["tools"]),
+    )
+    assert outcome.status == "unavailable"
+    assert outcome.action is None and "confirmation" not in outcome.envelope
+    assert fake.calls == []
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AgentAction).count() == 0
+    reading = executor.execute(
+        "crm_deal_get", {"deal_id": 102250}, context=reader, allowed={"crm_deal_get"}
+    )
+    assert reading.status == "ok"
+
+
 def test_comment_for_a_missing_deal_is_not_staged(world):
     outcome = execute(world, "crm_comment_prepare", {"deal_id": 555, "text": "Called the insured."})
     assert outcome.status == "not_found"

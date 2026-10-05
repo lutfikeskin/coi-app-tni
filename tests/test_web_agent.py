@@ -120,6 +120,81 @@ def test_anonymous_and_missing_csrf_requests_are_refused(app_env):
         client.__exit__(None, None, None)
 
 
+_SOME_ID = "00000000-0000-0000-0000-000000000000"
+# Every state-changing /agent route, with a body it would otherwise accept.
+UNSAFE_AGENT_ROUTES = [
+    ("POST", "/agent/sessions", {}),
+    ("POST", "/agent/sessions/{session_id}/title", {"title": "Renamed"}),
+    ("DELETE", "/agent/sessions/{session_id}", None),
+    (
+        "POST",
+        "/agent/sessions/{session_id}/turns",
+        {"message": "hi", "expected_version": 1, "idempotency_key": "a" * 24},
+    ),
+    ("POST", "/agent/sessions/{session_id}/runs/{run_id}/cancel", {}),
+    ("POST", "/agent/sessions/{session_id}/runs/{run_id}/feedback", {"rating": "up"}),
+    (
+        "POST",
+        "/agent/sessions/{session_id}/actions/{action_id}/confirm",
+        {"idempotency_key": "b" * 24},
+    ),
+]
+CSRF_ATTACKS = {
+    "no_token": (lambda session: {"Origin": "http://testserver"}, "csrf.invalid"),
+    "wrong_token": (
+        lambda session: {"X-CSRF-Token": "not-the-token", "Origin": "http://testserver"},
+        "csrf.invalid",
+    ),
+    "foreign_origin": (
+        lambda session: {"X-CSRF-Token": session.csrf_token, "Origin": "https://evil.example"},
+        "csrf.invalid_origin",
+    ),
+    "cross_site": (
+        lambda session: {**_headers(session), "Sec-Fetch-Site": "cross-site"},
+        "csrf.cross_site",
+    ),
+}
+
+
+def test_the_csrf_cases_cover_every_unsafe_agent_route():
+    from web.routes.agent import router
+
+    unsafe = {
+        (method, route.path)
+        for route in router.routes
+        for method in route.methods - {"GET", "HEAD", "OPTIONS"}
+    }
+    assert unsafe == {(method, path) for method, path, _ in UNSAFE_AGENT_ROUTES}
+
+
+@pytest.mark.parametrize("attack", sorted(CSRF_ATTACKS))
+@pytest.mark.parametrize(("method", "path", "body"), UNSAFE_AGENT_ROUTES)
+def test_every_unsafe_agent_route_refuses_requests_without_csrf_proof(
+    app_env, method, path, body, attack
+):
+    """I10: CSRF token, Origin allow-list and Sec-Fetch-Site, route by route."""
+
+    from core.agent_models import AgentRun, AgentSession
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        session_id = client.post("/agent/sessions", json={}, headers=_headers(admin)).json()["id"]
+        url = path.format(session_id=session_id, run_id=_SOME_ID, action_id=_SOME_ID)
+        headers, code = CSRF_ATTACKS[attack]
+        response = client.request(method, url, json=body, headers=headers(admin))
+        assert response.status_code == 403
+        assert response.json()["error_code"] == code
+    finally:
+        client.__exit__(None, None, None)
+    with UnitOfWork(engine) as uow:
+        sessions = uow.session.query(AgentSession).all()
+        assert [(row.id, row.title) for row in sessions] == [(session_id, None)]
+        assert uow.session.query(AgentRun).count() == 0
+
+
 def test_full_turn_streams_safe_html_and_reloads(app_env):
     engine, ids = app_env
     admin = _user(engine, "admin")
