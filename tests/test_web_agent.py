@@ -460,6 +460,16 @@ def test_crm_deal_links_redirect_to_the_configured_portal(app_env, monkeypatch):
         assert client.get("/agent/crm/deals/102250", follow_redirects=False).status_code == 403
     finally:
         client.__exit__(None, None, None)
+    # The links come from assistant answers; they stop with the assistant (audit I4).
+    monkeypatch.setenv("AGENT_ENABLED", "false")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        response = client.get("/agent/crm/deals/102250", follow_redirects=False)
+        assert response.status_code == 403
+        assert response.json()["error_code"] == "agent.disabled"
+    finally:
+        client.__exit__(None, None, None)
 
 
 def test_page_hints_route_requires_access_and_returns_hints(app_env):
