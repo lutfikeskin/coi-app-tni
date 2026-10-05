@@ -10,6 +10,12 @@ from core.application.bitrix_sync import BITRIX_PREMIUM_INTEGRATION, RUNNING, Bi
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, IntegrationSyncRun, init_db
 from core.platform.unit_of_work import UnitOfWork
+from integrations.bitrix.client import (
+    NEW_POLICY_NUMBER_FIELD,
+    PREMIUM_PRICE_FIELD,
+    RESPONSIBLE_AGENT_FIELD,
+    BitrixApiError,
+)
 from integrations.bitrix.premium_import import (
     BitrixPremiumApplyResult,
     BitrixPremiumMatch,
@@ -90,6 +96,35 @@ def _sample_matches() -> list[BitrixPremiumMatch]:
             ),
             premium_changed=False,
         ),
+    ]
+
+
+def _deal_item(record: BitrixPremiumRecord) -> dict:
+    """The deal as Bitrix lists it, carrying what ``record`` was read from."""
+    return {
+        "id": record.deal_id,
+        NEW_POLICY_NUMBER_FIELD: record.policy_number,
+        PREMIUM_PRICE_FIELD: (
+            f"{record.premium_amount}|{record.premium_currency}" if record.has_premium else ""
+        ),
+        "stageId": record.stage_id,
+        "contactId": record.contact_id,
+        "assignedById": record.sales_manager_id,
+        RESPONSIBLE_AGENT_FIELD: record.responsible_agent_id,
+    }
+
+
+def _bitrix_still_shows(client_mock: MagicMock, matches, **changed: dict) -> None:
+    """Apply reads the previewed deals again; answer with them as previewed.
+
+    ``changed`` maps ``deal_<id>`` to fields that differ in Bitrix now.
+    """
+    items = {match.bitrix.deal_id: _deal_item(match.bitrix) for match in matches}
+    for deal_id, fields in changed.items():
+        items[deal_id.removeprefix("deal_")] |= fields
+    client_mock.last_list_truncated = False
+    client_mock.fetch_deals_by_ids.side_effect = lambda ids: [
+        items[deal_id] for deal_id in ids if deal_id in items
     ]
 
 
@@ -483,6 +518,7 @@ def test_apply_requires_confirm_and_valid_token(monkeypatch, tmp_path):
 
     client_mock = MagicMock()
     client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    _bitrix_still_shows(client_mock, matches)
     import_mock = MagicMock()
     import_mock.fetch_preview.return_value = matches
     import_mock.apply_auto_matches.return_value = apply_result
@@ -599,6 +635,7 @@ def test_import_bar_counts_protected_premiums_and_ignores_table_filters(monkeypa
     )
     client_mock = MagicMock()
     client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    _bitrix_still_shows(client_mock, matches)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         runtime = client.app.state.runtime
@@ -726,6 +763,7 @@ def test_apply_sends_the_previewed_policy_version_to_the_import(monkeypatch, tmp
     )
     client_mock = MagicMock()
     client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    _bitrix_still_shows(client_mock, matches)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         runtime = client.app.state.runtime
@@ -758,6 +796,113 @@ def test_apply_sends_the_previewed_policy_version_to_the_import(monkeypatch, tmp
     assert applied.status_code == 200
     sent = import_mock.apply_auto_matches.call_args.args[0]
     assert [match.policy_version for match in sent] == [5]
+
+
+def _protected_match() -> BitrixPremiumMatch:
+    return BitrixPremiumMatch(
+        status="auto_match",
+        reason="Exact normalized policy number match.",
+        bitrix=BitrixPremiumRecord(
+            deal_id="104",
+            policy_number="POL-4",
+            premium="$4,000.00",
+            premium_amount="4000.00",
+            premium_currency="USD",
+            has_premium=True,
+            stage_id="C1:WON",
+        ),
+        policy_id=4,
+        local_policy_number="POL-4",
+        local_premium="$3,500.00",
+        premium_changed=True,
+        premium_protected=True,
+        links_policy=True,
+        policy_version=1,
+    )
+
+
+def _preview_then_apply(monkeypatch, tmp_path, name, matches, client_mock, import_mock):
+    db_path = tmp_path / f"{name}.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", WEBHOOK_SECRET)
+    session = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    client_mock.sold_stage_ids.return_value = ["C1:WON"]
+    import_mock.fetch_preview.return_value = matches
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        runtime = client.app.state.runtime
+        monkeypatch.setattr(runtime, "bitrix_client", lambda: client_mock)
+        monkeypatch.setattr(
+            runtime, "bitrix_premium_import", lambda session, actor=None: import_mock
+        )
+        client.cookies.set("coi_session", session.raw_token)
+        client.post(
+            "/admin/bitrix-premiums/preview",
+            data={"_csrf": session.csrf_token, "max_records": "200"},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        stored = client.app.state.bitrix_preview_store.get(session.id)
+        applied = client.post(
+            "/admin/bitrix-premiums/apply",
+            data={
+                "_csrf": session.csrf_token,
+                "preview_token": stored.preview_token,
+                "confirm": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        kept = client.app.state.bitrix_preview_store.get(session.id)
+    return applied, kept
+
+
+def test_apply_skips_deals_changed_in_bitrix_since_the_preview(monkeypatch, tmp_path):
+    matches = [replace(_sample_matches()[0], policy_version=3), _protected_match()]
+    client_mock = MagicMock()
+    # Deal 104's premium was edited in Bitrix after the preview; 101 was not.
+    _bitrix_still_shows(client_mock, matches, deal_104={PREMIUM_PRICE_FIELD: "4100|USD"})
+    import_mock = MagicMock()
+    import_mock.apply_auto_matches.return_value = BitrixPremiumApplyResult(
+        updated_count=1,
+        unchanged_count=0,
+        skipped_count=0,
+        skipped_protected_count=0,
+        protected_mismatch_count=0,
+        metadata_updated_count=0,
+        failed_count=0,
+        messages=[],
+    )
+
+    applied, kept = _preview_then_apply(
+        monkeypatch, tmp_path, "bitrix-apply-changed", matches, client_mock, import_mock
+    )
+
+    assert applied.status_code == 200
+    (asked,) = client_mock.fetch_deals_by_ids.call_args_list
+    assert sorted(asked.args[0]) == ["101", "104"]
+    sent = import_mock.apply_auto_matches.call_args.args[0]
+    assert [match.bitrix.deal_id for match in sent] == ["101"]
+    assert "Imported 1 premiums." in applied.text
+    assert "1 changed in Bitrix since the preview and were not applied." in applied.text
+    assert "notice-warning" in applied.text
+    assert kept is None
+
+
+def test_apply_imports_nothing_when_bitrix_cannot_confirm_the_preview(monkeypatch, tmp_path):
+    matches = [replace(_sample_matches()[0], policy_version=3), _protected_match()]
+    client_mock = MagicMock()
+    client_mock.fetch_deals_by_ids.side_effect = BitrixApiError("Bitrix request failed")
+    import_mock = MagicMock()
+
+    applied, kept = _preview_then_apply(
+        monkeypatch, tmp_path, "bitrix-apply-down", matches, client_mock, import_mock
+    )
+
+    assert applied.status_code == 409
+    assert "could not be reached to confirm the preview, so nothing was imported" in applied.text
+    import_mock.apply_auto_matches.assert_not_called()
+    # The preview stays, so Import can be retried once Bitrix answers.
+    assert kept is not None
+    assert WEBHOOK_SECRET not in applied.text
 
 
 def test_bitrix_is_one_area_with_tabs_and_a_shared_sync_header(monkeypatch, tmp_path):
