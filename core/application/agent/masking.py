@@ -21,16 +21,13 @@ from typing import Any
 
 MASK = "…"
 
-# Any address-like token, internationalized ones included (josé@example.com,
-# 用户@例子.公司): a local part and a dotted domain of characters other than
-# whitespace and common delimiters. It starts only where a token starts (the
-# lookbehind), so a long run without an "@" is scanned once, not once per
-# position.
-_ADDRESS_CHAR = r"[^\s@<>()\[\]{},;:\"'`]"
-_EMAIL = re.compile(
-    rf"(?<!{_ADDRESS_CHAR})({_ADDRESS_CHAR}){_ADDRESS_CHAR}*@"
-    rf"({_ADDRESS_CHAR}+\.[^\s@<>()\[\]{{}},;:\"'`.]+)"
-)
+# Any address, internationalized ones included (josé@example.com,
+# 用户@例子.公司): a local part of word characters and . % + -, and a dotted
+# domain of word characters and hyphens. Anything else (/ | , ; spaces) ends an
+# address, so joined addresses are masked one by one. It starts only where a
+# local part starts (the lookbehind), so a long run without an "@" is scanned
+# once, not once per position.
+_EMAIL = re.compile(r"(?<![\w.%+-])([\w.%+-])[\w.%+-]*@([\w-]+(?:\.[\w-]+)+)")
 # A VIN in free text: 17 characters without I, O or Q (letters and digits
 # both present, checked after the match so the pattern stays linear).
 _VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.IGNORECASE)
