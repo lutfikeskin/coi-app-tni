@@ -22,9 +22,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from core.application.artifact_storage import ArtifactStorageError, ArtifactStore
-from core.application.document_fingerprints import normalized_text, pdf_sha256, read_document_id
+from core.application.document_fingerprints import fingerprint_pdf, pdf_sha256
 from core.application.dto.operations import ArtifactPurpose, ArtifactStatus, JobStatus
-from core.application.errors import ResourceNotFoundError
+from core.application.errors import ResourceNotFoundError, UnsupportedMediaError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
 from core.database import Artifact, DocumentFingerprintRecord, DocumentIssuance, Job
@@ -36,6 +36,9 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 # A candidate must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
 _CANDIDATE_BATCH = 500
+_KEY_LOOKUP_CHUNK = 500
+# Issued documents are a page or two; a longer upload cannot be one of ours.
+MAX_VERIFY_PAGES = 10
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
 # like the Create COI preview; expired copies are deleted by artifact cleanup.
 PREVIEW_JOB_TYPE = "document.verify_preview"
@@ -181,14 +184,20 @@ class DocumentVerificationService:
                 similarity=1.0,
             )
 
-        text = normalized_text(pdf)
+        fingerprint = fingerprint_pdf(pdf)
+        if fingerprint.page_count is not None and fingerprint.page_count > MAX_VERIFY_PAGES:
+            raise UnsupportedMediaError(
+                f"This PDF has {fingerprint.page_count} pages. Only PDFs of up to "
+                f"{MAX_VERIFY_PAGES} pages can be checked."
+            )
+        text = fingerprint.text
         if not text:
             # Without text nothing can corroborate a match, not even a hidden id.
             return VerificationResult(status="no_text")
         received = text.split("\n")
         # Metadata is writable, so the hidden id only picks candidates; the text
         # must still be close enough before a copy counts as one of ours.
-        document_uid = read_document_id(pdf)
+        document_uid = fingerprint.document_uid
         if document_uid:
             candidates = self._candidate_texts(
                 DocumentFingerprintRecord.document_uid == document_uid
@@ -249,7 +258,8 @@ class DocumentVerificationService:
 
     def _candidate_texts(self, condition) -> Iterator[tuple[int, str]]:
         # Stream id and text only (newest first), never truncating: an older
-        # document must stay matchable however many were generated since.
+        # document must stay matchable however many were generated since. The
+        # condition names only recorded policy numbers found in the copy.
         rows = self.session.execute(
             select(DocumentFingerprintRecord.id, DocumentFingerprintRecord.content_text)
             .where(
@@ -268,7 +278,29 @@ class DocumentVerificationService:
     def _policy_number_condition(self, text: str):
         # Matches the snapshot's matching key, so a deleted policy still matches.
         keys = policy_number_keys(text)
-        return DocumentFingerprintRecord.policy_number_key.in_(sorted(keys)) if keys else None
+        if not keys:
+            return None
+        # Every run of words is a possible key; only those that are a recorded
+        # policy number go into the candidate query. Looking them up in chunks
+        # of the document's own keys bounds the work by the document (its text
+        # is capped), not by how many policies the tenant has ever had.
+        ordered = sorted(keys)
+        known: set[str] = set()
+        for start in range(0, len(ordered), _KEY_LOOKUP_CHUNK):
+            known.update(
+                self.session.scalars(
+                    select(DocumentFingerprintRecord.policy_number_key)
+                    .where(
+                        DocumentFingerprintRecord.tenant_id == self.tenant_id,
+                        DocumentFingerprintRecord.policy_number_key.in_(
+                            ordered[start : start + _KEY_LOOKUP_CHUNK]
+                        ),
+                    )
+                    .distinct()
+                )
+            )
+        matched = sorted(known)
+        return DocumentFingerprintRecord.policy_number_key.in_(matched) if matched else None
 
     def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:
         policy = row.policy

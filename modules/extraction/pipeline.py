@@ -28,7 +28,7 @@ def _best_effort():
         logger.debug(f"best-effort step skipped: {type(exc).__name__}")
 
 
-from core.telemetry import new_correlation_id, persist_event, short_hash
+from core.telemetry import error_summary, new_correlation_id, persist_event, short_hash
 
 from .cache_version import POLICY_TYPE_ENUM
 from .coverage_registry_minify import get_cached_registry_json
@@ -158,7 +158,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run persistence unavailable: {exc}")
+            logger.warning(f"Extraction run persistence unavailable: {error_summary(exc)}")
 
         strategy_decision = select_extraction_strategy(
             collect_preflight_signals(processor, file_bytes),
@@ -433,7 +433,7 @@ class ExtractionPipeline:
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
-                logger.error(f"Failed to save cache: {e}")
+                logger.error(f"Failed to save cache: {error_summary(e)}")
                 self._record_run_step(
                     ctx,
                     "local_cache_save",
@@ -854,7 +854,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run step unavailable: {exc}")
+            logger.warning(f"Extraction run step unavailable: {error_summary(exc)}")
 
     def _finish_run(
         self,
@@ -915,7 +915,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run finish unavailable: {exc}")
+            logger.warning(f"Extraction run finish unavailable: {error_summary(exc)}")
 
     def _fail_run(self, ctx: ExtractionContext, error_class: str, usage: dict | None) -> None:
         if not ctx.extraction_run_id:
@@ -929,7 +929,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run failure persistence unavailable: {exc}")
+            logger.warning(f"Extraction run failure persistence unavailable: {error_summary(exc)}")
 
     def _upload_document(self, file_bytes, status_callback):
         logger.info("Uploading document to extraction provider...")

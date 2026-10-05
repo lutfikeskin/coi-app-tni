@@ -273,3 +273,51 @@ def test_recent_usage_entries_survive_closed_session(tmp_path):
     assert recent[0].model_name == "gemini-3.1-flash-lite"
     assert recent[0].request_type == "classification"
     assert recent[0].cost > 0
+
+
+def test_log_event_redacts_identifiers_in_free_text_messages():
+    from core.telemetry import log_event
+
+    payload = log_event(
+        "extraction_failed",
+        message="Lookup failed for CA-12345678 and ada@example.com, VIN 1HGCM82633A004352",
+    )
+    assert "CA-12345678" not in payload["message"]
+    assert "ada@example.com" not in payload["message"]
+    assert "1HGCM82633A004352" not in payload["message"]
+
+
+def test_free_text_redaction_masks_all_numeric_identifiers():
+    from core.telemetry import log_event
+
+    assert log_event("x", message="123456789012")["message"] == "[ID]"
+    payload = log_event("x", message="Policy 1234567 failed after 3 retries in 1500 ms")
+    assert payload["message"] == "Policy [ID] failed after 3 retries in 1500 ms"
+    for number in (
+        "1234-5678-9012",
+        "123 456 789 012",
+        "1234/5678/9012",
+        "12.345.678",
+        "1234 - 5678 - 9012",
+        "1234  5678  9012",
+        "1234 /5678",
+    ):
+        assert log_event("x", message=f"Policy {number} failed")["message"] == (
+            "Policy [ID] failed"
+        )
+    # Short identifiers no pattern recognizes keep the generic fallback.
+    assert "A1234" not in log_event("x", message="Policy A1234 failed")["message"]
+    assert "123456" not in log_event("x", message="Policy 123456 failed")["message"]
+    assert log_event("x", message="Retry 2 of 3 after 1.5 s")["message"] == (
+        "Retry 2 of 3 after 1.5 s"
+    )
+
+
+def test_error_summary_keeps_only_the_class_and_a_numeric_code():
+    from core.telemetry import error_summary
+
+    class ProviderError(Exception):
+        code = 429
+
+    assert error_summary(ValueError("policy CA-12345678 for Ada Lovelace")) == "ValueError"
+    assert error_summary(ProviderError("quota for ada@example.com")) == "ProviderError 429"

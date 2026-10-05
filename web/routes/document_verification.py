@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from core import business_time
 from core.application.authorization import Capability
@@ -119,14 +120,25 @@ async def verify_document(
     filename = (file.filename or "").replace("\\", "/").split("/")[-1][:180]
     try:
         content = await _read_pdf(file)
+        # Parsing an uploaded PDF is slow, blocking work; keep it off the event
+        # loop so one file cannot stall every other request on this worker.
+        result, preview_id = await run_in_threadpool(
+            _verify_and_keep, request, context, content, sanitize_pdf_filename(filename)
+        )
     except ApplicationError as exc:
         return _page(request, context, filename=filename, error=str(exc.detail), status_code=422)
+    return _page(request, context, result=result, filename=filename, preview_id=preview_id)
+
+
+def _verify_and_keep(
+    request: Request, context: RequestContext, content: bytes, filename: str
+) -> tuple[VerificationResult, str | None]:
     with request.app.state.runtime.unit_of_work() as uow:
         service = _service(request, context, uow.session)
         result = service.verify(content)
-        preview_id = service.store_preview(content, sanitize_pdf_filename(filename))
+        preview_id = service.store_preview(content, filename)
         uow.commit()
-    return _page(request, context, result=result, filename=filename, preview_id=preview_id)
+    return result, preview_id
 
 
 @router.get(VERIFY_PATH + "/preview/{preview_id}")

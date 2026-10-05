@@ -32,7 +32,7 @@ from core.database import (
     Party,
     Policy,
     Vehicle,
-    init_db,
+    init_sqlite_db,
 )
 from core.db_config import engine_kwargs
 from core.history_model import PolicyHistory
@@ -121,7 +121,8 @@ def seed_e2e_database(
                 f"E2E_DATABASE_URL must reference a fresh database; populated tables: {populated}"
             )
     else:
-        engine = init_db(str(db_path))
+        # Exactly this file: an exported DATABASE_URL must never become the seed target.
+        engine = init_sqlite_db(str(db_path))
     store = FileSystemArtifactStore(artifact_dir)
 
     with UnitOfWork(engine) as uow:
