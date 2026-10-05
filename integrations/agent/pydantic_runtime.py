@@ -75,6 +75,29 @@ def counts_tokens_first(model: Model) -> bool:
     return type(model).count_tokens is not Model.count_tokens
 
 
+def _timed_out(exc: BaseException) -> bool:
+    """Whether a ``ModelAPIError`` was a request timeout.
+
+    Pydantic AI maps the OpenAI SDK's ``APITimeoutError`` to a plain
+    ``ModelAPIError``; the original error stays on the cause chain.
+    """
+
+    try:
+        from openai import APITimeoutError
+    except ImportError:  # pragma: no cover - the openai extra is always installed
+        timeouts: tuple[type[BaseException], ...] = (TimeoutError,)
+    else:
+        timeouts = (TimeoutError, APITimeoutError)
+    cause = exc.__cause__
+    for _ in range(5):
+        if cause is None:
+            return False
+        if isinstance(cause, timeouts):
+            return True
+        cause = cause.__cause__
+    return False
+
+
 def _tool_status(part: Any) -> str:
     if isinstance(part, ToolReturnPart):
         content = part.content
@@ -190,7 +213,8 @@ class PydanticAIRuntime:
             code = "agent.provider_busy" if exc.status_code == 429 else "agent.provider_unavailable"
             raise AgentRuntimeError(code) from exc
         except ModelAPIError as exc:
-            raise AgentRuntimeError("agent.provider_unavailable") from exc
+            code = "agent.provider_timeout" if _timed_out(exc) else "agent.provider_unavailable"
+            raise AgentRuntimeError(code) from exc
         finally:
             outcome.usage = AgentUsage(
                 input_tokens=usage.input_tokens,
@@ -252,6 +276,9 @@ def build_gemini_model(model_name: str, api_key: str) -> Model:
 # responses off OpenAI's servers (the service replays history itself); low
 # reasoning effort keeps reasoning tokens well inside the per-request output budget.
 OPENAI_SETTINGS = {"openai_store": False, "openai_reasoning_effort": "low"}
+# Explicit, so an OPENAI_BASE_URL in the environment cannot send customer data
+# (and the API key) to another host.
+OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 
 def build_openai_model(model_name: str, api_key: str) -> Model:
@@ -265,7 +292,7 @@ def build_openai_model(model_name: str, api_key: str) -> Model:
 
     if not api_key:
         raise AgentRuntimeError("agent.provider_unconfigured")
-    provider = OpenAIProvider(api_key=api_key)
+    provider = OpenAIProvider(api_key=api_key, base_url=OPENAI_BASE_URL)
     provider.client.max_retries = 0
     return OpenAIResponsesModel(model_name, provider=provider)
 

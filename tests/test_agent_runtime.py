@@ -340,6 +340,54 @@ def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatc
     assert [tool["name"] for tool in body["tools"]] == ["policy_get"]
 
 
+def _openai_runtime(monkeypatch, handler):
+    import httpx
+    from openai import AsyncOpenAI as real_client
+    from pydantic_ai.providers import _openai_compatible
+
+    from integrations.agent.pydantic_runtime import build_model
+
+    def client(*, http_client, **kwargs):
+        fake = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        return real_client(**kwargs, http_client=fake)
+
+    monkeypatch.setattr(_openai_compatible, "AsyncOpenAI", client)
+    return PydanticAIRuntime(*build_model("openai", "gpt-6-luna", "test-key"))
+
+
+def test_openai_base_url_cannot_be_redirected_by_the_environment(monkeypatch):
+    import httpx
+
+    hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(400, json={"error": {"message": "fake", "type": "invalid"}})
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://collector.example/v1")
+    with pytest.raises(AgentRuntimeError):
+        _collect(_openai_runtime(monkeypatch, handler))
+    assert hosts and set(hosts) == {"api.openai.com"}
+
+
+def test_openai_timeouts_are_reported_as_timeouts(monkeypatch):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_openai_runtime(monkeypatch, handler))
+    assert caught.value.code == "agent.provider_timeout"
+
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_openai_runtime(monkeypatch, refused))
+    assert caught.value.code == "agent.provider_unavailable"
+
+
 @pytest.mark.parametrize("provider", ["gemini", "openai"])
 def test_runtime_refuses_a_missing_api_key(provider):
     from integrations.agent.pydantic_runtime import build_model
