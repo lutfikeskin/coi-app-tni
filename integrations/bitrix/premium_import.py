@@ -258,6 +258,11 @@ def recheck_with_bitrix(
             current.append(match)
         else:
             changed.append(match)
+    # The deal still names the same people, but their email or display name
+    # may have changed since the preview: look them up again, as the preview
+    # did, so apply never writes a stale contact email. A failed lookup marks
+    # the values unknown and apply keeps what the policy has.
+    current, _ = resolve_deal_people(client, current)
     return BitrixRecheck(current=current, changed=changed)
 
 

@@ -561,12 +561,22 @@ def test_apply_refuses_matches_without_a_recorded_policy_version(mock_db_session
 class _FakeBitrix:
     """Answers fetch_deals_by_ids from a dict, or fails like an unreachable portal."""
 
-    def __init__(self, items=(), *, error: Exception | None = None, truncated=False):
+    def __init__(
+        self, items=(), *, error: Exception | None = None, truncated=False, emails=None, names=None
+    ):
         self.items = list(items)
         self.error = error
         self.truncated = truncated
+        self.emails = dict(emails or {})
+        self.names = dict(names or {})
         self.requested: list[list[str]] = []
         self.last_list_truncated = False
+
+    def contact_emails(self, contact_ids):
+        return {str(i): self.emails[str(i)] for i in contact_ids if str(i) in self.emails}
+
+    def user_names(self, user_ids):
+        return {str(i): self.names[str(i)] for i in user_ids if i and str(i) in self.names}
 
     def fetch_deals_by_ids(self, deal_ids):
         self.requested.append(list(deal_ids))
@@ -638,6 +648,31 @@ def test_recheck_keeps_unchanged_deals_and_holds_back_changed_ones(mock_db_sessi
     assert policies[0].premium == "$425.00"
     assert [policy.premium for policy in policies[1:]] == [None, None, None, None]
     assert [policy.bitrix_deal_id for policy in policies[1:]] == [None, None, None, None]
+
+
+def test_recheck_applies_current_people_details_not_the_previewed_ones(mock_db_session):
+    from dataclasses import replace
+
+    from integrations.bitrix.premium_import import recheck_with_bitrix
+
+    deal = _deal(1, "PEOPLE-1", stageId="C0:WON", contactId="55")
+    service, policies, matches = _previewed(mock_db_session, deal)
+    # The preview resolved the contact's email at the time.
+    matches = [
+        replace(
+            m, bitrix=replace(m.bitrix, contact_email="old@example.com", contact_lookup_ok=True)
+        )
+        for m in matches
+    ]
+    service.end_read_transaction()
+    fake = _FakeBitrix([deal], emails={"55": "new@example.com"})
+
+    recheck = recheck_with_bitrix(fake, matches)
+    assert [m.bitrix.contact_email for m in recheck.current] == ["new@example.com"]
+
+    service.apply_auto_matches(recheck.current)
+    mock_db_session.refresh(policies[0])
+    assert policies[0].bitrix_contact_email == "new@example.com"
 
 
 def test_recheck_fails_closed_when_bitrix_cannot_answer(mock_db_session):
