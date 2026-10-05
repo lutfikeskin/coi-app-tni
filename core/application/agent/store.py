@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, null, text, update
+from sqlalchemy import delete, func, null, or_, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -199,6 +199,27 @@ class AgentStore:
             is not None
         ):
             raise ConflictError("Stop the running reply first.", error_code="agent.busy")
+        # A confirmed action that is still executing, or whose remote effect may
+        # have happened without being recorded, is the only record of what was
+        # done; keep it for reconciliation (retention removes it later).
+        unresolved = (
+            self.db.query(AgentAction.id)
+            .filter(
+                AgentAction.session_id == row.id,
+                AgentAction.tenant_id == self.tenant_id,
+                or_(
+                    AgentAction.status == "executing",
+                    AgentAction.error_code == "agent.action_outcome_unknown",
+                ),
+            )
+            .first()
+        )
+        if unresolved is not None:
+            raise ConflictError(
+                "A confirmed action in this conversation is still running or has an unknown "
+                "outcome, so the conversation is kept. Check the action in the other system.",
+                error_code="agent.action_unresolved",
+            )
         # Explicit child deletes: SQLite development databases do not enforce cascades.
         for model in (AgentMessage, AgentToolCall, AgentAction, AgentRun):
             self.db.execute(delete(model).where(model.session_id == row.id))

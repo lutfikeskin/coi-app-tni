@@ -489,6 +489,19 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     assert labels["Policy deal"] == "Rebber United Group - Auto (#102250)"
     assert labels["Linked policies"]
     assert action["summary"]["title"] == "Add this comment to the policy deal?"
+    assert _remote_audits(world[0]) == [("success", action["id"], {"source": "assistant"})]
+
+
+def _remote_audits(engine):
+    from core.database import AuditEvent
+
+    with UnitOfWork(engine) as uow:
+        rows = (
+            uow.session.query(AuditEvent)
+            .filter(AuditEvent.action == "agent.crm.timeline_comment")
+            .all()
+        )
+        return [(row.outcome, row.object_id, row.metadata_json) for row in rows]
 
 
 @pytest.mark.parametrize(
@@ -585,3 +598,10 @@ def test_a_posted_comment_whose_result_cannot_be_saved_is_not_retried(world, mon
     assert len([m for m, _ in fake.calls if m == "crm.timeline.comment.add"]) == 1
     with UnitOfWork(engine) as uow:
         assert uow.session.get(AgentAction, action["id"]).status == "executing"
+    assert _remote_audits(engine) == [("unknown", action["id"], {"source": "assistant"})]
+    # The conversation is the record of a comment that may have been posted (L12).
+    from core.application.errors import ConflictError
+
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.delete_session(session["id"]))
+    assert caught.value.error_code == "agent.action_unresolved"

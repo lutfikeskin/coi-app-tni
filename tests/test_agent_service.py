@@ -879,3 +879,82 @@ def test_oversized_input_fails_the_reply_before_the_model_is_called(world):
     assert called == []
     with world.uow() as uow:
         assert uow.session.get(AgentRun, admission.run_id).model_requests == 0
+
+
+def test_a_conversation_with_an_unresolved_action_is_kept(world):
+    """L12: an executing or unknown-outcome action is the record of what was done."""
+
+    from core.agent_models import AgentAction
+    from core.application.agent.store import expire_stranded_actions
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, _ = run_turn(service, session["id"], command())
+    with world.uow() as uow:
+        action = AgentAction(
+            tenant_id=1,
+            user_id=world.user_id,
+            session_id=session["id"],
+            run_id=admission.run_id,
+            action_type="crm.timeline_comment",
+            status="pending",
+            payload={"deal_id": 1, "comment": "x"},
+            fingerprint="f" * 64,
+            expires_at=datetime.utcnow() + timedelta(minutes=10),
+            created_at=datetime.utcnow(),
+        )
+        uow.session.add(action)
+        uow.commit()
+        action_id = action.id
+    # Confirm (claim) the action, then end its run as the remote path does
+    # when the other system answered but the outcome could not be saved.
+    with world.uow() as uow:
+        store = world.store(uow.session)
+        confirm = store.admit(
+            session["id"],
+            TurnCommand(
+                message="Confirmed",
+                expected_version=99,
+                idempotency_key="c" * 20,
+                kind="action",
+                action_id=action_id,
+            ),
+            codec=CODEC,
+            manifest={},
+        )
+        store.claim_action(action_id)
+        uow.commit()
+    with world.uow() as uow:
+        world.store(uow.session).finalize(
+            confirm.run_id,
+            confirm.fence,
+            status="failed",
+            error_code="agent.action_outcome_unknown",
+            usage=AgentUsage(known=True),
+        )
+        uow.commit()
+
+    def delete_refused() -> str:
+        with pytest.raises(ConflictError) as caught:
+            asyncio.run(service.delete_session(session["id"]))
+        return caught.value.error_code
+
+    assert delete_refused() == "agent.action_unresolved"
+    # The stranded sweep marks it failed with an unknown outcome: still kept.
+    with world.uow() as uow:
+        expire_stranded_actions(uow.session, datetime.utcnow() + timedelta(hours=1))
+        uow.commit()
+    with world.uow() as uow:
+        stored = uow.session.get(AgentAction, action_id)
+        assert (stored.status, stored.error_code) == ("failed", "agent.action_outcome_unknown")
+    assert delete_refused() == "agent.action_unresolved"
+    assert asyncio.run(service.load_session(session["id"]))["id"] == session["id"]
+
+    # Once reconciled (recorded as executed), the conversation can be deleted.
+    with world.uow() as uow:
+        stored = uow.session.get(AgentAction, action_id)
+        stored.status, stored.error_code = "executed", None
+        uow.commit()
+    asyncio.run(service.delete_session(session["id"]))
+    with world.uow() as uow:
+        assert uow.session.query(AgentSession).count() == 0

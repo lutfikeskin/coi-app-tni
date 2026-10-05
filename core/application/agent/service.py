@@ -35,6 +35,7 @@ from core.application.agent.prompt import build_instructions, instructions_hash
 from core.application.agent.registry import FeatureRegistry
 from core.application.agent.settings import AgentSettings
 from core.application.agent.store import Admission, AgentStore, TurnCommand
+from core.application.audit_telemetry_support import record_audit
 from core.application.authorization import Capability, capabilities_for_role, require_capability
 from core.application.context import RequestContext
 from core.application.errors import ApplicationError, ConflictError, ForbiddenError
@@ -280,6 +281,7 @@ class AgentService:
                 AgentStore(session, self.context, self.settings).settle_action(
                     action_id, ok=True, outcome=result.outcome, error_code=None
                 )
+                self._audit_remote(session, spec.action_type, action_id, "success")
 
             try:
                 self._in_uow(settle)
@@ -301,6 +303,13 @@ class AgentService:
         except _OutcomeUnknownError as exc:
             # Left executing: the stranded-action sweep records an unknown outcome.
             log_failure(logger, "agent remote action outcome not recorded", exc)
+            with suppress(Exception):
+                await asyncio.to_thread(
+                    self._in_uow,
+                    lambda session: self._audit_remote(
+                        session, spec.action_type, action_id, "unknown"
+                    ),
+                )
             status, code = "failed", "agent.action_outcome_unknown"
             text = (
                 "The request reached the other system, but saving the result failed. "
@@ -365,6 +374,27 @@ class AgentService:
             result = operation(uow.session)
             uow.commit()
             return result
+
+    def _audit_remote(self, session: Session, action_type: str, action_id: str, outcome: str):
+        """Audit a confirmed change in another system, e.g. ``agent.crm.timeline_comment``.
+
+        ``unknown`` means the other system was called but the result could not
+        be saved here. No content (comment text, ids in the other system) is
+        recorded; the action row holds that for reconciliation.
+        """
+
+        record_audit(
+            session,
+            f"agent.{action_type}",
+            category="agent",
+            outcome=outcome,
+            actor=self.context.actor,
+            correlation_id=self.context.correlation_id,
+            object_type="agent_action",
+            object_id=action_id,
+            metadata={"source": "assistant"},
+            commit=False,
+        )
 
     async def _settle_failed(self, action_id: str, code: str) -> None:
         with suppress(Exception):
