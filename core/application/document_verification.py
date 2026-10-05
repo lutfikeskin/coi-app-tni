@@ -37,11 +37,8 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 MIN_TEXT_SIMILARITY = 0.5
 _CANDIDATE_BATCH = 500
 _KEY_LOOKUP_CHUNK = 500
-# Work bounds for an uploaded file. Issued documents are a page or two, and one
-# policy has far fewer documents than the candidate cap, so neither bound can
-# hide a real match; they stop a crafted file from costing unbounded work.
+# Issued documents are a page or two; a longer upload cannot be one of ours.
 MAX_VERIFY_PAGES = 10
-MAX_TEXT_CANDIDATES = 5_000
 # The checked file is kept briefly so the browser's own PDF viewer can show it,
 # like the Create COI preview; expired copies are deleted by artifact cleanup.
 PREVIEW_JOB_TYPE = "document.verify_preview"
@@ -260,9 +257,9 @@ class DocumentVerificationService:
         ).first()
 
     def _candidate_texts(self, condition) -> Iterator[tuple[int, str]]:
-        # Stream id and text only (newest first). The cap is far above the
-        # documents of the few policies a real copy names, so an older
-        # document stays matchable however many were generated since.
+        # Stream id and text only (newest first), never truncating: an older
+        # document must stay matchable however many were generated since. The
+        # condition names only recorded policy numbers found in the copy.
         rows = self.session.execute(
             select(DocumentFingerprintRecord.id, DocumentFingerprintRecord.content_text)
             .where(
@@ -273,7 +270,6 @@ class DocumentVerificationService:
             .order_by(
                 DocumentFingerprintRecord.created_at.desc(), DocumentFingerprintRecord.id.desc()
             )
-            .limit(MAX_TEXT_CANDIDATES)
             .execution_options(yield_per=_CANDIDATE_BATCH)
         )
         for fingerprint_id, content_text in rows:
