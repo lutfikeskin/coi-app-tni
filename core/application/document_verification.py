@@ -36,6 +36,7 @@ MatchedBy = Literal["hash", "document_id", "policy_number", ""]
 # A candidate must share most of its text to count as the source.
 MIN_TEXT_SIMILARITY = 0.5
 _CANDIDATE_BATCH = 500
+_KEY_LOOKUP_CHUNK = 500
 # Work bounds for an uploaded file. Issued documents are a page or two, and one
 # policy has far fewer documents than the candidate cap, so neither bound can
 # hide a real match; they stop a crafted file from costing unbounded work.
@@ -284,18 +285,25 @@ class DocumentVerificationService:
         if not keys:
             return None
         # Every run of words is a possible key; only those that are a recorded
-        # policy number go into the query, so a crafted file cannot inflate it.
-        known = set(
-            self.session.scalars(
-                select(DocumentFingerprintRecord.policy_number_key)
-                .where(
-                    DocumentFingerprintRecord.tenant_id == self.tenant_id,
-                    DocumentFingerprintRecord.policy_number_key.is_not(None),
+        # policy number go into the candidate query. Looking them up in chunks
+        # of the document's own keys bounds the work by the document (its text
+        # is capped), not by how many policies the tenant has ever had.
+        ordered = sorted(keys)
+        known: set[str] = set()
+        for start in range(0, len(ordered), _KEY_LOOKUP_CHUNK):
+            known.update(
+                self.session.scalars(
+                    select(DocumentFingerprintRecord.policy_number_key)
+                    .where(
+                        DocumentFingerprintRecord.tenant_id == self.tenant_id,
+                        DocumentFingerprintRecord.policy_number_key.in_(
+                            ordered[start : start + _KEY_LOOKUP_CHUNK]
+                        ),
+                    )
+                    .distinct()
                 )
-                .distinct()
             )
-        )
-        matched = sorted(keys & known)
+        matched = sorted(known)
         return DocumentFingerprintRecord.policy_number_key.in_(matched) if matched else None
 
     def _issued(self, row: DocumentFingerprintRecord) -> IssuedDocument:

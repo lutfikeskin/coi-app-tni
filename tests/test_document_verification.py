@@ -487,6 +487,18 @@ def test_letter_only_policy_numbers_still_match_and_only_known_keys_are_queried(
         assert service._policy_number_condition(crafted) is None
         condition = service._policy_number_condition(crafted + "\nPolicy TEST-MEMO")
         assert list(condition.right.value) == ["TESTMEMO"]
+        # Lookups are chunked by the document's keys, not the tenant's history.
+        statements: list[str] = []
+        from sqlalchemy import event
+
+        bind = uow.session.get_bind()
+        listener = lambda *args: statements.append(args[2])
+        event.listen(bind, "before_cursor_execute", listener)
+        try:
+            service._policy_number_condition("Policy TEST-MEMO")
+        finally:
+            event.remove(bind, "before_cursor_execute", listener)
+        assert len(statements) == 1 and " IN " in statements[0]
 
 
 def test_verify_page_parses_off_the_event_loop_and_reports_long_pdfs(monkeypatch, tmp_path):
