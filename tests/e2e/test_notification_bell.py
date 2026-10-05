@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from playwright.sync_api import expect
 from support.assertions import attach_console_collector
@@ -65,7 +67,11 @@ def test_bell_opens_the_notification_popover(admin_page, base_url):
     bell.click()
     expect(panel).to_be_visible()
     expect(panel.get_by_text("Policy E2E-NTF canceled")).to_be_visible()
-    expect(panel.locator(".notification-group-label").first).to_have_text("Today")
+    # The seed's notification is from session start; a run that crosses
+    # midnight Eastern sees it under Yesterday.
+    expect(panel.locator(".notification-group-label").first).to_have_text(
+        re.compile(r"^(Today|Yesterday)$")
+    )
     bell_box = bell.bounding_box()
     panel_box = panel.bounding_box()
     assert panel_box["y"] >= bell_box["y"] + bell_box["height"]
