@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 from alembic.config import Config
@@ -145,5 +146,103 @@ def test_partial_unique_index_blocks_two_running_runs_per_session(
         with pytest.raises(Exception, match="uq_agent_runs_active"):
             with engine.begin() as connection:
                 connection.execute(insert, {"id": "r2", "turn": 2})
+    finally:
+        engine.dispose()
+
+
+def _admin_context_and_session(engine):
+    session = get_session(engine)
+    user = AppUser(email="admin@example.com", role="admin", status="approved")
+    session.add(user)
+    session.commit()
+    context = context_for(user.id)
+    session.close()
+    with UnitOfWork(engine) as uow:
+        created = AgentStore(uow.session, context, SETTINGS).create(model="fake-model", codec="c")
+        uow.commit()
+    return context, created["id"]
+
+
+def test_admission_behind_a_held_budget_lock_answers_busy(postgres_database_factory, monkeypatch):
+    """L8: a waiting admission gives up after the lock timeout instead of queueing."""
+
+    url = postgres_database_factory()
+    _alembic(monkeypatch, url, "head")
+    engine = create_engine(url)
+    try:
+        context, session_id = _admin_context_and_session(engine)
+        command = TurnCommand(message="hi", expected_version=1, idempotency_key="h" * 20)
+        blocker = engine.connect()
+        held = blocker.begin()
+        blocker.execute(text("UPDATE agent_budgets SET version = version + 1 WHERE tenant_id = 1"))
+        try:
+            started = time.monotonic()
+            with UnitOfWork(engine) as uow, pytest.raises(ConflictError) as caught:
+                AgentStore(uow.session, context, SETTINGS).admit(
+                    session_id, command, codec="c", manifest={}
+                )
+            waited = time.monotonic() - started
+        finally:
+            held.rollback()
+            blocker.close()
+        assert caught.value.error_code == "agent.busy"
+        assert 1.5 <= waited < 10
+        # Once the lock is free the same request is admitted.
+        with UnitOfWork(engine) as uow:
+            admission = AgentStore(uow.session, context, SETTINGS).admit(
+                session_id, command, codec="c", manifest={}
+            )
+            uow.commit()
+        assert admission.status == "running" and not admission.duplicate
+    finally:
+        engine.dispose()
+
+
+def test_finalize_then_the_per_user_limit_on_postgres(postgres_database_factory, monkeypatch):
+    """M8, M9 and L8 paths on PostgreSQL: lock order, uncapped charge, per-user sum."""
+
+    from dataclasses import replace
+
+    from core.agent_models import AgentBudget, AgentRun
+    from core.application.agent.contracts import AgentUsage
+
+    url = postgres_database_factory()
+    _alembic(monkeypatch, url, "head")
+    engine = create_engine(url)
+    settings = replace(SETTINGS, user_daily_tokens=SETTINGS.reservation_tokens)
+    try:
+        context, session_id = _admin_context_and_session(engine)
+        with UnitOfWork(engine) as uow:
+            admission = AgentStore(uow.session, context, settings).admit(
+                session_id,
+                TurnCommand(message="hi", expected_version=1, idempotency_key="f" * 20),
+                codec="c",
+                manifest={},
+            )
+            uow.commit()
+        spent = SETTINGS.reservation_tokens + 1_000  # more than was reserved
+        with UnitOfWork(engine) as uow:
+            AgentStore(uow.session, context, settings).finalize(
+                admission.run_id,
+                admission.fence,
+                status="completed",
+                error_code=None,
+                usage=AgentUsage(input_tokens=spent, output_tokens=0, requests=8),
+                text="done",
+            )
+            uow.commit()
+        with UnitOfWork(engine) as uow:
+            assert uow.session.get(AgentRun, admission.run_id).charged_tokens == spent
+            assert uow.session.query(AgentBudget).filter_by(tenant_id=1).one().charged_tokens == (
+                spent
+            )
+        with UnitOfWork(engine) as uow, pytest.raises(ConflictError) as caught:
+            AgentStore(uow.session, context, settings).admit(
+                session_id,
+                TurnCommand(message="again", expected_version=2, idempotency_key="g" * 20),
+                codec="c",
+                manifest={},
+            )
+        assert caught.value.error_code == "agent.user_daily_limit"
     finally:
         engine.dispose()

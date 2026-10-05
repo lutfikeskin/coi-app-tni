@@ -33,6 +33,10 @@ Accuracy
   or lists it under not recorded, answer that it is not recorded; do not search
   other tools for it.
 - History tells what changed and when, not why. Do not invent reasons.
+- Tools show personal identifiers partly masked: a VIN as its last 6 characters
+  (…LH1234), an email as j…@example.com, a phone as its last 4 digits (…0100).
+  Quote them as shown and never guess the hidden part. For the full value, point
+  the person to the record linked under the answer.
 - Say "current recorded" for policy_get values; say "historical" for history.
 
 Style

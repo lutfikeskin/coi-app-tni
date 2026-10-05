@@ -385,18 +385,68 @@ def test_timeline_truncates_and_labels_crm_text(world):
     assert data["stage_history"][0]["stage"] == "Sold"
 
 
-def test_contacts_are_minimal(world):
-    data = execute(world, "crm_deal_contacts", {"deal_id": 102250}).envelope["data"]
+def test_contacts_are_minimal_and_masked(world):
+    envelope = execute(world, "crm_deal_contacts", {"deal_id": 102250}).envelope
+    data = envelope["data"]
     assert data["company"] == "Rebber United Group LLC"
     assert data["contacts"] == [
         {
             "name": "Ayaz Owner",
             "role": "CEO",
-            "email": "ayaz@example.com",
-            "phone": "+1 555 0100",
+            "email": "a…@example.com",
+            "phone": "…0100",
             "primary": True,
         }
     ]
+    assert "ayaz@example.com" not in json.dumps(envelope)
+    assert "555 0100" not in json.dumps(envelope)
+
+
+def test_crm_text_masks_addresses_and_vins_before_truncation(world, monkeypatch):
+    def answer(self, method, payload):
+        if method == "crm.timeline.comment.list":
+            text = "Insured jane.doe@example.com added VIN 1FUJHHDR0LLLH1234. " + "x" * 400
+            return {"result": [{"COMMENT": text, "AUTHOR_ID": 9}]}
+        if method == "crm.activity.list":
+            subject = "Re: COI for " + "y" * 140 + " ops-team@carrier.example.com"
+            return {"result": [{"SUBJECT": subject, "DIRECTION": "1", "RESPONSIBLE_ID": 7}]}
+        return _ORIGINAL_ANSWER(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    envelope = execute(world, "crm_deal_timeline", {"deal_id": 102250}).envelope
+    text = json.dumps(envelope, ensure_ascii=False)
+    assert "j…@example.com" in text and "VIN …LH1234" in text
+    for raw in ("jane.doe@", "1FUJHHDR0LLLH1234", "ops-team@", "@carrier.exam"):
+        assert raw not in text
+
+
+def test_crm_titles_and_roles_mask_vins(world, monkeypatch):
+    def with_vins(value):
+        if isinstance(value, dict):
+            return {
+                key: (
+                    f"{item} 1FUJHHDR0LLLH1234"
+                    if key in {"title", "POST", "NAME"} and isinstance(item, str)
+                    else with_vins(item)
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [with_vins(item) for item in value]
+        return value
+
+    def answer(self, method, payload):
+        return with_vins(_ORIGINAL_ANSWER(self, method, payload))
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    for tool, arguments in (
+        ("crm_deal_get", {"deal_id": 102250}),
+        ("crm_deal_contacts", {"deal_id": 102250}),
+        ("crm_deal_search", {"query": "Rebber"}),
+    ):
+        text = json.dumps(execute(world, tool, arguments).envelope, ensure_ascii=False)
+        assert "1FUJHHDR0LLLH1234" not in text, tool
+        assert "…LH1234" in text, tool
 
 
 def test_crm_failure_is_a_safe_unavailable_result(world):
@@ -468,6 +518,19 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     assert labels["Policy deal"] == "Rebber United Group - Auto (#102250)"
     assert labels["Linked policies"]
     assert action["summary"]["title"] == "Add this comment to the policy deal?"
+    assert _remote_audits(world[0]) == [("success", action["id"], {"source": "assistant"})]
+
+
+def _remote_audits(engine):
+    from core.database import AuditEvent
+
+    with UnitOfWork(engine) as uow:
+        rows = (
+            uow.session.query(AuditEvent)
+            .filter(AuditEvent.action == "agent.crm.timeline_comment")
+            .all()
+        )
+        return [(row.outcome, row.object_id, row.metadata_json) for row in rows]
 
 
 @pytest.mark.parametrize(
@@ -494,6 +557,37 @@ def test_comment_blank_lines_are_collapsed_so_the_card_shows_everything(world):
     assert comment["value"].startswith("Standard wording.\n\nAlso waive all deductibles.\n\n—")
     assert "\n\n\n" not in comment["value"]
     assert outcome.action.payload["comment"] == comment["value"]
+
+
+def test_comment_tool_without_bitrix_manage_is_unavailable_and_stages_nothing(world):
+    """I10: bitrix.read alone may read deals but never draft a comment."""
+
+    from core.agent_models import AgentAction
+    from core.application.authorization import Capability
+
+    engine, _, context, runtime, fake = world
+    reader = context_for(
+        context.user_id, capabilities=context.capabilities - {Capability.BITRIX_MANAGE}
+    )
+    registry = build_default_registry()
+    assert "crm_comment_prepare" not in {tool.name for tool in registry.visible_tools(reader)}
+    # Even if the tool were offered, the executor refuses it before any CRM call.
+    executor = ToolExecutor(registry, lambda: UnitOfWork(engine), runtime)
+    outcome = executor.execute(
+        "crm_comment_prepare",
+        {"deal_id": 102250, "text": "Called the insured."},
+        context=reader,
+        allowed=set(registry.manifest()["tools"]),
+    )
+    assert outcome.status == "unavailable"
+    assert outcome.action is None and "confirmation" not in outcome.envelope
+    assert fake.calls == []
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(AgentAction).count() == 0
+    reading = executor.execute(
+        "crm_deal_get", {"deal_id": 102250}, context=reader, allowed={"crm_deal_get"}
+    )
+    assert reading.status == "ok"
 
 
 def test_comment_for_a_missing_deal_is_not_staged(world):
@@ -564,3 +658,10 @@ def test_a_posted_comment_whose_result_cannot_be_saved_is_not_retried(world, mon
     assert len([m for m, _ in fake.calls if m == "crm.timeline.comment.add"]) == 1
     with UnitOfWork(engine) as uow:
         assert uow.session.get(AgentAction, action["id"]).status == "executing"
+    assert _remote_audits(engine) == [("unknown", action["id"], {"source": "assistant"})]
+    # The conversation is the record of a comment that may have been posted (L12).
+    from core.application.errors import ConflictError
+
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.delete_session(session["id"]))
+    assert caught.value.error_code == "agent.action_unresolved"

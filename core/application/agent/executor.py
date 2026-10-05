@@ -32,8 +32,9 @@ from core.application.agent.contracts import (
     ToolSpec,
 )
 from core.application.agent.logs import log_failure
+from core.application.agent.masking import mask_text
 from core.application.agent.registry import FeatureRegistry
-from core.application.authorization import require_capability
+from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
 from core.application.errors import (
     ApplicationError,
@@ -47,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 STATEMENT_TIMEOUT_MS = 5000
+# Re-checks access in the tool's transaction; returns the current capabilities.
+CheckActive = Callable[[Session], Collection[Capability]]
 
 
 @dataclass(frozen=True)
@@ -111,7 +114,7 @@ class ToolExecutor:
         context: RequestContext,
         allowed: Collection[str],
         agent_session_id: str | None = None,
-        check_active: Callable[[Session], None] | None = None,
+        check_active: CheckActive | None = None,
     ) -> ToolOutcome:
         spec = self._registry.get(name)
         if spec is None or name not in allowed:
@@ -157,7 +160,7 @@ class ToolExecutor:
         args: Any,
         context: RequestContext,
         agent_session_id: str | None,
-        check_active: Callable[[Session], None] | None,
+        check_active: CheckActive | None,
     ) -> ToolResult:
         with self._unit_of_work() as uow:
             session = uow.session
@@ -166,7 +169,14 @@ class ToolExecutor:
                     session.execute(text("SET TRANSACTION READ ONLY"))
                 session.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
             if check_active is not None:
-                check_active(session)
+                # The role may have changed since the reply started: require this
+                # tool's capabilities from what the account holds now.
+                granted = check_active(session)
+                if any(capability not in granted for capability in spec.capabilities):
+                    raise ForbiddenError(
+                        "You no longer have permission for this.",
+                        error_code="auth.missing_capability",
+                    )
             result = spec.handler(
                 ToolCall(
                     session=session,
@@ -204,6 +214,18 @@ class ToolExecutor:
                 "note": "The person confirms with the button shown by the application.",
             }
         envelope = to_json_safe(envelope)
+        # Tools mask the identifier fields they return; this also masks any email
+        # address left in what the model reads (free text, staff addresses, the
+        # confirmation card's recipients). The staged action keeps full values.
+        # CRM data is customer-editable everywhere (titles, names, stages), so
+        # VINs are masked in all of it, policy-number fields aside.
+        envelope["data"] = mask_text(envelope["data"], vins=spec.name.startswith("crm_"))
+        if "confirmation" in envelope:
+            # The model's copy of the card; the card itself shows full values.
+            # VINs too: a COI's standard wording lists them.
+            envelope["confirmation"]["summary"] = mask_text(
+                envelope["confirmation"]["summary"], vins=True
+            )
         size = len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
         if size > spec.result_byte_limit:
             return ToolOutcome(

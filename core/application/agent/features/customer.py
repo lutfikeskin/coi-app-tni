@@ -12,6 +12,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.masking import mask_email, mask_phone
 from core.application.errors import ResourceNotFoundError
 from core.application.policy_query import PolicyQueryService
 from core.database import Customer
@@ -41,7 +42,9 @@ class CustomerSearchInput(ToolInput):
 class CustomerGetInput(ToolInput):
     customer_id: int = Field(gt=0)
     include_contacts: bool = Field(
-        default=False, description="Also return email and phone. Only when the person asks."
+        default=False,
+        description="Also return the email and phone, masked (j…@example.com, …0100). "
+        "Only when the person asks.",
     )
     page: int = Field(default=1, ge=1, le=50, description="Page of the customer's policies.")
     limit: int = Field(default=15, ge=1, le=40)
@@ -123,7 +126,11 @@ def customer_get(call: ToolCall, args: CustomerGetInput) -> ToolResult:
         },
     }
     if args.include_contacts:
-        data["contacts"] = {"email": detail.primary_email, "phone": detail.primary_phone}
+        # Masked; the full values are on the customer page linked under the answer.
+        data["contacts"] = {
+            "email": mask_email(detail.primary_email),
+            "phone": mask_phone(detail.primary_phone),
+        }
     has_more = start + args.limit < len(detail.policies)
 
     return ToolResult(
@@ -152,7 +159,8 @@ FEATURE = FeatureSpec(
         ToolSpec(
             name="customer_get",
             label="Read customer",
-            description="Read one customer's contact, account and a page of their policies.",
+            description="Read one customer's account, a page of their policies and, on "
+            "request, their masked email and phone.",
             input_model=CustomerGetInput,
             handler=customer_get,
         ),
