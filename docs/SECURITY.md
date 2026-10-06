@@ -263,12 +263,15 @@ Never use raw provider responses as an audit or telemetry payload.
 
 ## Containers and dependencies
 
-The production Dockerfile installs the pinned runtime requirements, runs as a
-non-root `app` user, and starts one of the explicit web, worker, or scheduler
-commands. Keep `.env` files, databases, artifacts, backups, PDFs, logs, keys,
-and OAuth material out of build contexts and images. Review dependency lock
-changes and run the repository's security and deterministic test checks before
-deployment.
+The production Dockerfile starts from a digest-pinned Python image, installs the
+pinned runtime requirements, runs as a non-root `app` user, and starts one of
+the explicit web, worker, or scheduler commands. GitLab CI publishes the
+application under an immutable commit tag, records its digest, and blocks the
+self-hosted release on critical Trivy findings. The deploy helper accepts only
+the scanned digest. Keep `.env` files, databases, artifacts, backups, PDFs,
+logs, keys, and OAuth material out of build contexts, images, and CI artifacts.
+Review base-image and dependency-lock changes and run the repository's secret,
+security, and deterministic test checks before deployment.
 
 ## Verification and incidents
 

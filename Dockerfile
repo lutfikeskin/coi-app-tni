@@ -1,4 +1,12 @@
-FROM python:3.12-slim
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f
+FROM ${PYTHON_IMAGE}
+
+ARG BUILD_DATE=""
+ARG VCS_REF=""
+
+LABEL org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="https://gitlab.rhinocodes.com/tai/coi-app-tni"
 
 ENV APP_HOME=/app \
     PYTHONPATH=/app \

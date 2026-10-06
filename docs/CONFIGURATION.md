@@ -181,6 +181,23 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
 | `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |
 
+## Deployment-only settings
+
+These values configure the self-hosted Compose release and are not application
+settings. Keep them in the host's root-owned `.env.production` or in protected
+deployment configuration. The GitLab job supplies `COI_APP_IMAGE` itself.
+
+| Variable | Default | Description |
+|---|---|---|
+| `COI_APP_IMAGE` | required by Compose | Full application image reference ending in `@sha256:<digest>`. Tags such as `latest` or `main` are deliberately rejected by the deployment helper. |
+| `COI_PUBLIC_HOSTNAME` | required by Caddy | Hostname only, without scheme or path. It must match the host in `WEB_PUBLIC_ORIGIN`. |
+| `COI_APP_ENV_FILE` | `../.env.production` | Absolute or Compose-relative path to the runtime environment file. The release helper sets the absolute production path. |
+| `CADDY_IMAGE`, `POSTGRES_IMAGE`, `REDIS_IMAGE`, `MINIO_IMAGE`, `MINIO_MC_IMAGE`, `CLAMAV_IMAGE` | versions in the Compose file | Override with reviewed digest-pinned third-party images. Update these independently from the application release. |
+
+The deploy job also reads `SSH_DNS_NAME` and the SSH key from Vault. Optional
+protected variables `DEPLOY_USER`, `DEPLOY_ROOT`, and `DEPLOY_WAIT_SECONDS`
+default to `root`, `/opt/coi-app-tni`, and `300` respectively.
+
 ## Development only
 
 Not used in production: `APP_PASSWORD`, `WEB_LOCAL_ADMIN_EMAIL`,
@@ -205,6 +222,7 @@ WEB_S3_ENDPOINT_URL=https://minio.internal
 WEB_S3_ACCESS_KEY=***
 WEB_S3_SECRET_KEY=***
 WEB_PUBLIC_ORIGIN=https://coi.example.com
+COI_PUBLIC_HOSTNAME=coi.example.com        # self-hosted Caddy only
 WEB_FORWARDED_ALLOW_IPS=10.0.0.10
 WEB_ASSET_VERSION=2026-09-23
 WEB_EXTRACTION_JOBS_CELERY=true

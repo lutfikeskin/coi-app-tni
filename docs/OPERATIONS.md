@@ -127,13 +127,71 @@ correctly. `core/platform/log_streams.py` implements the split for loguru,
 Celery, and the Uvicorn log config. Command-line scripts (no `SERVICE_ROLE`)
 keep every log line on stderr because several print JSON reports on stdout.
 
+## Release pipeline
+
+The repository's `.gitlab-ci.yml` is intentionally only an entrypoint. The
+versioned organization pipeline lives at
+`devops/pipelines-includes/projects-ci/tai/coi-app-tni/common/gitlab-ci.yml` and
+uses the shared TAI anchors. Do not copy the pipeline into this repository or
+add environment branches.
+
+The pipeline follows the repository's GitHub Flow branch model:
+
+- merge requests into `main` run Gitleaks, Ruff on changed Python files, the
+  provider-free deterministic suite, and a no-push Kaniko image build;
+- protected `main` runs those gates, builds one `linux/amd64` image with Kaniko,
+  tags it with the commit SHA, records `digest.info`, and blocks on critical
+  Trivy findings;
+- `deploy_self_hosted_production` is a protected manual job, serialized through
+  one production resource group. It deploys the exact scanned digest. It is not
+  authorization to cut traffic over from Railway.
+
+The build and deploy jobs authenticate to Vault with the GitLab OIDC token for
+role `${CI_PROJECT_NAMESPACE}-${CI_PROJECT_NAME}`. `prod/common` supplies the
+registry configuration. `RELEASE_VAULT_PATH` defaults to `prod/tai` and must
+supply `SSH_DNS_NAME` plus `INIT_key`; override the path as a protected CI
+variable when infrastructure assigns a different location. The target ECR
+repository is `tai/coi-app-tni`. Keep `main`, the deployment environment, Vault
+policy, and release variables protected.
+
+Railway remains the current production source deployment. `railway.toml` keeps
+the pre-deploy migration and readiness gate. The new self-host job stays manual
+until the migration checklist below is completed. If Railway is later changed
+to consume a prebuilt private image, use a unique release reference and a
+long-lived read-only registry credential; do not store an expiring ECR login
+token as Railway registry configuration.
+
 ## Self-hosting on one server
 
 `deploy/docker-compose.production.yml` runs the whole stack on a single Linux
 host such as a Hetzner VM: Caddy (TLS termination), `web`, `worker`, one
-`scheduler`, a one-shot `migrate` job, PostgreSQL, Redis, MinIO, and clamd. It
-reads every application setting from `.env.production` in the repository root
-(gitignored). Nothing except Caddy publishes a port.
+`scheduler`, a one-shot `migrate` job, PostgreSQL, Redis, MinIO, and clamd.
+Nothing except Caddy publishes a port. The four application roles use the same
+required `COI_APP_IMAGE` digest; production never builds source on the server
+and never deploys `latest`.
+
+Provision the host before enabling the deployment job:
+
+1. Install Docker Engine, the Compose v2 plugin, and SSH access for the deploy
+   identity. Permit only the commands and host access required for this stack.
+2. Create `/opt/coi-app-tni/.env.production`, owned by the deploy identity and
+   mode `0600`. Put runtime secrets there from the approved secret store; never
+   commit or return the file as a CI artifact.
+3. Set `COI_PUBLIC_HOSTNAME` to the host from `WEB_PUBLIC_ORIGIN`. The generic
+   checked-in Caddyfile reads it at runtime, so pipelines do not patch manifests.
+4. Pin the optional third-party image variables from `CONFIGURATION.md` to
+   reviewed digests. Back up PostgreSQL and the object bucket, and rehearse a
+   restore before the first deployment.
+5. Create the ECR repository and the Vault role/path described in the release
+   pipeline section, then verify the protected manual job without changing DNS.
+
+The job runs `scripts/deploy_remote.sh`. It validates that the application image
+uses a SHA-256 digest, copies only the Compose and Caddy manifests, pulls the
+image through an ephemeral SSH Docker context using CI registry credentials,
+and runs Compose on the host. Compose validates its rendered configuration,
+runs the one-shot migration, waits for `/health/ready`, and only then records
+the digest in `.release.current`. The former digest is retained in
+`.release.previous`; image pruning must preserve it.
 
 Points that differ from Railway:
 
@@ -148,14 +206,14 @@ Points that differ from Railway:
   it; the compose file therefore sets `WEB_FORWARDED_ALLOW_IPS=*`. If the
   application port is ever exposed on the host, replace `*` with Caddy's
   address.
-- **Public origin.** Set `WEB_PUBLIC_ORIGIN`, the hostname in
-  `deploy/Caddyfile`, and both Google redirect URIs to the new domain, and
-  register the URIs in Google Cloud before cutover.
+- **Public origin.** Set `WEB_PUBLIC_ORIGIN`, `COI_PUBLIC_HOSTNAME`, and both
+  Google redirect URIs to the new domain, and register the URIs in Google Cloud
+  before cutover.
 - **Asset version.** Set `WEB_ASSET_VERSION` to the release or commit id on
   every deploy; there is no platform variable to fall back on.
-- **Migrations.** `migrate` runs `scripts/migrate.sh` and the application
-  containers wait for it. Rebuild and restart with
-  `docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build`.
+- **Migrations.** `migrate` runs `scripts/migrate.sh` from the exact release
+  image and the application containers wait for it. A failed migration blocks
+  the release. Never run migrations concurrently from another job.
 - **Logs.** Docker keeps stdout and stderr per container (`docker compose logs
   web`); ship them to the company's log store or rotate them with the Docker
   `json-file` driver options.
@@ -165,12 +223,23 @@ Points that differ from Railway:
 - **clamd.** The `clamav/clamav` image downloads its signature database on
   first start, which can take several minutes; `web` and `worker` wait for its
   health check. Keep the container running so signatures stay current.
-- **Secrets.** `.env.production` holds every secret; restrict it to the
-  deploying user (`chmod 600`) and keep it out of images and backups.
+- **Secrets.** `.env.production` holds runtime secrets; restrict it to the
+  deploying user (`chmod 600`) and keep it out of images and CI artifacts.
+  Registry credentials and the SSH key remain in Vault and are not copied to
+  the host.
+
+For an application rollback, inspect `.release.previous`, confirm that its
+image is still present, and start only `web`, `worker`, and `scheduler` with
+that digest and `--no-deps`; do not run the old image's migration command
+against a newer schema. Application migrations must therefore remain backward
+compatible for the rollback window. A schema rollback is a separately approved
+database restore, never an automatic CI action. After a successful application
+rollback, update `.release.current` and run the operational checks.
 
 Moving from Railway: export the PostgreSQL database with `pg_dump` and restore
 it into the new instance, copy the bucket (artifacts are short-lived, so an
-empty bucket is acceptable), set the new environment file, run the stack, run
+empty bucket is acceptable), set the new environment file, run the protected
+manual deploy job, run
 `python scripts/check_operational_dependencies.py` from inside the `web`
 container, sign in with Google, then switch DNS. Keep the Railway services
 until the new host has served real traffic.
