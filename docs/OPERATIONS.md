@@ -129,29 +129,35 @@ keep every log line on stderr because several print JSON reports on stdout.
 
 ## Release pipeline
 
-The repository's `.gitlab-ci.yml` is intentionally only an entrypoint. The
-versioned organization pipeline lives at
-`devops/pipelines-includes/projects-ci/tai/coi-app-tni/common/gitlab-ci.yml` and
-uses the shared TAI anchors. Do not copy the pipeline into this repository or
-add environment branches.
+GitLab's **CI/CD configuration file** setting points to
+`projects-ci/devops/gitlab-ci.yml@devops/pipelines-includes`; the repository's
+`.gitlab-ci.yml` is not used for this deployment. The versioned service pipeline
+lives at `devops/pipelines-includes/projects-ci/devops/coi-app-tni/common/`. The
+`ci_gitlab-ci.yml` include publishes deployment assets from `ci_master`; the
+`gitlab-ci.yml` include builds and deploys application code from `master`. Do not
+copy the pipeline into this repository or add `dev` or `staging` branches.
+The chart must provide `files/Dockerfile`, `files/docker-compose.yml`, and
+`files/docker-compose.caddy.yml`; the application Compose file defines
+`postgres`, `redis`, `minio`, `minio-init`, `clamav`, `migrate`, `web`,
+`worker`, and `scheduler`.
 
 The pipeline follows the repository's GitHub Flow branch model:
 
-- merge requests into `main` run Gitleaks, Ruff on changed Python files, the
-  provider-free deterministic suite, and a no-push Kaniko image build;
-- protected `main` runs those gates, builds one `linux/amd64` image with Kaniko,
+- `ci_master` packages `.gitlab/coi-app-tni` as chart version
+  `1.0.0-${CI_PROJECT_NAMESPACE}-master` and triggers `master`;
+- protected `master` pulls that chart, builds one `linux/amd64` image with Kaniko,
   tags it with the commit SHA, records `digest.info`, and blocks on critical
   Trivy findings;
-- `deploy_self_hosted_production` is a protected manual job, serialized through
+- `deploy_coi_app_tni_production` is a protected manual job, serialized through
   one production resource group. It deploys the exact scanned digest. It is not
   authorization to cut traffic over from Railway.
 
 The build and deploy jobs authenticate to Vault with the GitLab OIDC token for
 role `${CI_PROJECT_NAMESPACE}-${CI_PROJECT_NAME}`. `prod/common` supplies the
-registry configuration. `RELEASE_VAULT_PATH` defaults to `prod/tai` and must
-supply `SSH_DNS_NAME` plus `INIT_key`; override the path as a protected CI
-variable when infrastructure assigns a different location. The target ECR
-repository is `tai/coi-app-tni`. Keep `main`, the deployment environment, Vault
+registry configuration and SSH key; `prod/devops` supplies the chart repository.
+The runtime values, including `SSH_DNS_NAME` and `REMOTE_SERVER`, come from the
+`devops` KV path `coi-app-tni/master`. The target ECR repository is
+`devops/coi-app-tni`. Keep `master`, `ci_master`, the deployment environment, Vault
 policy, and release variables protected.
 
 Railway remains the current production source deployment. `railway.toml` keeps
@@ -185,13 +191,13 @@ Provision the host before enabling the deployment job:
 5. Create the ECR repository and the Vault role/path described in the release
    pipeline section, then verify the protected manual job without changing DNS.
 
-The job runs `scripts/deploy_remote.sh`. It validates that the application image
-uses a SHA-256 digest, copies only the Compose and Caddy manifests, pulls the
-image through an ephemeral SSH Docker context using CI registry credentials,
-and runs Compose on the host. Compose validates its rendered configuration,
-runs the one-shot migration, waits for `/health/ready`, and only then records
-the digest in `.release.current`. The former digest is retained in
-`.release.previous`; image pruning must preserve it.
+The deployment job obtains its Dockerfile and Compose manifests from the
+versioned deployment chart. It validates the rendered application and Caddy
+Compose configurations, pulls the exact SHA-256 application image through an
+SSH Docker context, starts and checks the stateful dependencies, initializes
+the object bucket, and runs the one-shot migration before updating `web`,
+`worker`, and `scheduler`. It waits for the web health check before updating the
+host-scoped Caddy service.
 
 Points that differ from Railway:
 

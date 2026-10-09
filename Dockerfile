@@ -6,7 +6,7 @@ ARG VCS_REF=""
 
 LABEL org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.source="https://gitlab.rhinocodes.com/tai/coi-app-tni"
+      org.opencontainers.image.source="https://gitlab.rhinocodes.com/devops/coi-app-tni"
 
 ENV APP_HOME=/app \
     PYTHONPATH=/app \

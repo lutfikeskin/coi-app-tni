@@ -40,7 +40,7 @@ def test_remote_deploy_rejects_mutable_image_tags_before_network_access():
         cwd=ROOT,
         env={
             **os.environ,
-            "COI_APP_IMAGE": "registry.example/tai/coi-app-tni:latest",
+            "COI_APP_IMAGE": "registry.example/devops/coi-app-tni:latest",
             "DEPLOY_HOST": "production.example.com",
         },
         capture_output=True,
