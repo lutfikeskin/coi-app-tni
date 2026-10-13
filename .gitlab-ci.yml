@@ -1,4 +1,0 @@
-include:
-  - project: "devops/pipelines-includes"
-    file: "/projects-ci/tai/gitlab-ci.yml"
-    ref: master
