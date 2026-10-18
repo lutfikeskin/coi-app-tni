@@ -15,7 +15,7 @@ Provide persistent identity, capability-filtered navigation, Gmail and Gemini st
 
 ## Current behavior
 
-- Operators with the relevant capabilities see Dashboard, Process Policies, Database, and the Create Documents group containing Create COI, Create No Loss Statement, and Create Cancellation.
+- Operators with the relevant capabilities see Dashboard, Process Policies, Database, and the Create Documents group containing Create COI, Create No Loss Statement, and Create Cancellation, then Verify Document and What's new.
 - Admin capabilities add Bitrix Premiums, Telemetry, Evaluation Corpus, Audit Log, and Assistant (`/admin/assistant`). Settings appears when any administrative settings capability is present.
 - When `AGENT_ENABLED=true` and the user has `agent.use` (admins), the shell also includes the assistant chat panel outside `#main-content`; its behavior is documented in [`IN_APP_AGENT.md`](../../IN_APP_AGENT.md).
 - The shell displays the signed-in email/initials, role, Gmail status, Gemini configuration status, daily usage when available, and a logout action. A cache miss or status-service failure does not prevent page rendering.

@@ -55,6 +55,7 @@ from web.routes.process_policies import router as process_policies_router
 from web.routes.settings import router as settings_router
 from web.routes.shell import router as shell_router
 from web.routes.telemetry import router as telemetry_router
+from web.routes.whats_new import router as whats_new_router
 from web.security.rate_limit import RateLimiter, build_rate_limiter
 from web.settings import WebSettings
 from web.shell_cache import ShellStatusCache
@@ -238,6 +239,7 @@ def create_app(
     app.include_router(database_customers_router)
     app.include_router(database_reports_router)
     app.include_router(document_verification_router)
+    app.include_router(whats_new_router)
     app.include_router(evaluation_corpus_router)
     app.include_router(gmail_router)
     app.include_router(process_policies_router)

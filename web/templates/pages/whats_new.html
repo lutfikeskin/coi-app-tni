@@ -1,0 +1,87 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% set topic_labels = {"staff": "For staff", "security": "Security", "platform": "Platform"} %}
+{% block content %}
+<div class="whats-new">
+  {{ ui.page_header("whats-new-heading", "", "What's new", "Changes to the app, newest first.", title_id="whats-new-title") }}
+
+  <nav class="wn-tabs" aria-label="Release note topics">
+    {% for key, label, href, current in whats_new.tabs %}
+    <a href="{{ href }}" {% if current %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if whats_new.milestones %}
+  <section class="wn-timeline" aria-labelledby="wn-timeline-title">
+    <h2 id="wn-timeline-title" class="wn-eyebrow">2026 at a glance</h2>
+    <ol>
+      {% for milestone in whats_new.milestones %}
+      <li><a href="#release-{{ milestone.slug }}"><span class="wn-period">{{ milestone.period }}</span><span>{{ milestone.summary }}</span></a></li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+
+  <div class="wn-layout">
+    <nav class="wn-index" aria-label="Months">
+      <ul>
+        {% for release in whats_new.releases %}
+        <li><a href="#release-{{ release.slug }}">{{ release.label }}</a></li>
+        {% endfor %}
+        {% if whats_new.not_shipped %}<li><a href="#release-not-shipped">Evaluated, not shipped</a></li>{% endif %}
+      </ul>
+    </nav>
+
+    <div class="wn-releases">
+      {% for release in whats_new.releases %}
+      <section class="wn-release" id="release-{{ release.slug }}" aria-labelledby="release-{{ release.slug }}-title">
+        <header class="wn-release-head">
+          <h2 id="release-{{ release.slug }}-title">{{ release.label }}{% if loop.first %} <span class="wn-badge">Latest</span>{% endif %}</h2>
+          <p>{{ release.summary }}</p>
+        </header>
+        {% for section in release.sections %}
+        <article class="wn-card">
+          <div class="wn-card-head">
+            {% if section.heading != topic_labels[section.topic] %}<span class="wn-topic wn-topic-{{ section.topic }}">{{ topic_labels[section.topic] }}</span>{% endif %}
+            <h3>{{ section.heading }}</h3>
+          </div>
+          <ul class="wn-entries">
+            {% for entry in section.entries %}
+            <li>
+              {% if entry.title %}<strong>{{ entry.title }}</strong>{% endif %}
+              {% if entry.text %}{{ entry.text }}{% endif %}
+              {% if entry.details %}
+              <ul>
+                {% for detail in entry.details %}<li>{{ detail }}</li>{% endfor %}
+              </ul>
+              {% endif %}
+              {% if entry.prs %}<span class="wn-prs">{% for pr in entry.prs %}#{{ pr }}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        </article>
+        {% endfor %}
+      </section>
+      {% else %}
+      <div class="database-empty"><h2>Nothing under this topic yet</h2></div>
+      {% endfor %}
+
+      {% if whats_new.not_shipped %}
+      <section class="wn-release" id="release-not-shipped" aria-labelledby="release-not-shipped-title">
+        <header class="wn-release-head">
+          <h2 id="release-not-shipped-title">Evaluated, not shipped</h2>
+          <p>Work we tried and decided against, so it isn't repeated without new evidence.</p>
+        </header>
+        <article class="wn-card wn-card-muted">
+          <ul class="wn-entries">
+            {% for entry in whats_new.not_shipped %}
+            <li><strong>{{ entry.title }}</strong> {{ entry.text }}{% if entry.prs %}<span class="wn-prs">{% for pr in entry.prs %}#{{ pr }}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </article>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

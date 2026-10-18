@@ -62,6 +62,7 @@ NAV_ITEMS = (
     NavItem(
         "Verify Document", "/documents/verify", Capability.DOCUMENT_VERIFY, icon="check-circle"
     ),
+    NavItem("What's new", "/whats-new", Capability.POLICY_READ, icon="sparkle"),
     NavItem(
         "Bitrix",
         "/admin/bitrix-premiums",
@@ -98,6 +99,7 @@ PAGE_TITLES = {
     "/admin/evaluation-corpus": "Evaluation Corpus",
     "/admin/audit-log": "Audit Log",
     "/documents/verify": "Verify Document",
+    "/whats-new": "What's new",
     "/admin/settings": "Settings",
     "/admin/assistant": "Assistant",
 }
