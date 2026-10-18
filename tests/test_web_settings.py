@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
 from core.database import ApiUsage, AppUser, init_db
+from core.extraction_contract import get_extraction_config
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.security.rate_limit import MemoryRateLimiter
@@ -16,6 +17,7 @@ def _settings(*, gemini_api_key: str = "") -> WebSettings:
         public_origin="http://testserver",
         allowed_hosts=("testserver",),
         gemini_api_key=gemini_api_key,
+        extraction_config=get_extraction_config({"EXTRACTION_PROVIDER": "gemini"}),
     )
 
 

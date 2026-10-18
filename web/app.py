@@ -91,6 +91,7 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
         RuntimeSettings.from_env(),
         gemini_api_key=settings.gemini_api_key,
         openai_api_key=settings.openai_api_key,
+        extraction_config=settings.extraction_config,
     )
     runtime = AppRuntime(
         settings=runtime_settings,

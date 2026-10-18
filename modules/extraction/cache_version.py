@@ -37,6 +37,9 @@ POLICY_TYPE_ENUM: tuple[str, ...] = tuple(
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "extraction_response.py",
+    Path(__file__).resolve().parent / "openai_transport.py",
+    Path(__file__).resolve().parent / "gemini_transport.py",
+    Path(__file__).resolve().parent / "gemini_prompt_cache.py",
     Path(__file__).resolve().parent / "pipeline.py",
     Path(__file__).resolve().parent / "strategy.py",
     Path(__file__).resolve().parent / "document_routing.py",

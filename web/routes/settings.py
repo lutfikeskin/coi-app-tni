@@ -10,7 +10,6 @@ from sqlalchemy.orm.exc import NoResultFound
 from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.extraction_contract import EXTRACTION_MODEL, ROUTING_MODEL
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability, require_recent_http_capability
 
@@ -23,6 +22,17 @@ SETTINGS_SECTIONS = ("users", "extraction", "usage", "retention")
 
 def _load_settings(request: Request, context: RequestContext, section: str = "users") -> dict:
     runtime = request.app.state.runtime
+    extraction_config = runtime.settings.extraction_config
+    extraction_provider = extraction_config.provider
+    extraction_provider_label = {
+        "openai": "OpenAI",
+        "gemini": "Gemini",
+    }.get(extraction_provider, extraction_provider.title())
+    extraction_api_key = (
+        runtime.settings.openai_api_key
+        if extraction_provider == "openai"
+        else runtime.settings.gemini_api_key
+    )
     with runtime.unit_of_work() as uow:
         admin = runtime.admin(uow.session, context=context)
         overview = admin.user_approval_overview(context.user_email or "")
@@ -62,9 +72,14 @@ def _load_settings(request: Request, context: RequestContext, section: str = "us
         "overview": users,
         "daily_cost": usage[0],
         "daily_calls": usage[1],
-        "gemini_configured": bool(runtime.settings.gemini_api_key),
-        "extraction_model": EXTRACTION_MODEL,
-        "routing_model": ROUTING_MODEL,
+        "extraction_provider": extraction_provider,
+        "extraction_provider_label": extraction_provider_label,
+        "extraction_configured": bool(extraction_api_key),
+        "extraction_credential_env": extraction_config.api_key_env_var,
+        "extraction_model": extraction_config.extraction_model,
+        "routing_model": extraction_config.routing_model,
+        "extraction_reasoning_effort": extraction_config.thinking_level,
+        "extraction_pdf_detail": extraction_config.pdf_detail,
         "event_retention_days": runtime.settings.event_retention_days,
         "audit_retention_days": runtime.settings.audit_retention_days,
     }

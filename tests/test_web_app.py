@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, init_db
+from core.extraction_contract import get_extraction_config
 from core.platform.unit_of_work import UnitOfWork
 from web.app import _build_runtime, create_app
 from web.security.rate_limit import MemoryRateLimiter
@@ -312,6 +313,7 @@ def test_build_runtime_bridges_web_gemini_key_into_extraction_executor(monkeypat
         allowed_hosts=("127.0.0.1", "localhost", "testserver"),
         extraction_jobs_inline_enabled=True,
         gemini_api_key="sentinel-web-gemini-key",
+        extraction_config=get_extraction_config({"EXTRACTION_PROVIDER": "gemini"}),
     )
 
     runtime = _build_runtime(settings)
@@ -332,6 +334,7 @@ def test_build_runtime_default_branch_uses_web_gemini_key(monkeypatch, tmp_path)
         public_origin="http://127.0.0.1:8080",
         allowed_hosts=("127.0.0.1", "localhost", "testserver"),
         gemini_api_key="sentinel-web-gemini-key",
+        extraction_config=get_extraction_config({"EXTRACTION_PROVIDER": "gemini"}),
     )
 
     runtime = _build_runtime(settings)

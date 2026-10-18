@@ -164,16 +164,20 @@ def classify_policy(
     *,
     uploaded_file: OpaqueDocumentReference | None,
     correlation_id: str | None = None,
+    model: str = ROUTING_MODEL,
+    thinking_level: str = THINKING_LEVEL,
 ) -> dict:
     """Lightweight LLM classification pass over the uploaded document."""
     request = StructuredGenerationRequest(
-        model=ROUTING_MODEL,
+        model=model,
         prompt=CLASSIFY_POLICY_PROMPT,
         response_schema=CLASSIFICATION_SCHEMA,
         document=uploaded_file,
-        thinking_level=THINKING_LEVEL,
+        thinking_level=thinking_level,
         request_type="classification",
         correlation_id=correlation_id,
+        # These builders contain taxonomy/rules only, never extracted document facts.
+        metadata={"static_prompt_cache": True},
     )
     response = transport.generate_structured(request)
     return parse_json_response(response.text)

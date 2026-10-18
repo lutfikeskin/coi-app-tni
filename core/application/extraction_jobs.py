@@ -79,6 +79,7 @@ from core.audit import AuditActor, AuditService
 from core.customer_resolver import CustomerResolver
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
 from core.document_taxonomy import DOCUMENT_TYPES
+from core.extraction_contract import ExtractionModelConfig, get_extraction_config
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.config import DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
@@ -2102,7 +2103,7 @@ class ExtractionJobService:
 
 
 class ExtractionJobExecutor:
-    """Claim and execute extraction.process_pdf jobs; never call Gemini from HTTP."""
+    """Claim and execute extraction.process_pdf jobs; never call a provider from HTTP."""
 
     def __init__(
         self,
@@ -2111,6 +2112,7 @@ class ExtractionJobExecutor:
         *,
         malware_scanner: MalwareScanner | None = None,
         api_key: str | None = None,
+        model_config: ExtractionModelConfig | None = None,
         worker_id: str = "inline-extraction-worker",
         now: Callable[[], datetime] = datetime.utcnow,
         max_pages: int = DEFAULT_MAX_PDF_PAGES,
@@ -2122,8 +2124,11 @@ class ExtractionJobExecutor:
         self.malware_scanner = malware_scanner or build_malware_scanner(
             environment=os.environ.get("APP_ENV") or "development"
         )
+        self.model_config = model_config or get_extraction_config()
         self.api_key = (
-            api_key if api_key is not None else os.environ.get("GEMINI_API_KEY") or ""
+            api_key
+            if api_key is not None
+            else os.environ.get(self.model_config.api_key_env_var) or ""
         ).strip()
         self.worker_id = worker_id
         self._now = now
@@ -2392,6 +2397,7 @@ class ExtractionJobExecutor:
         return ExtractionService(session).process_pdf(
             content,
             self.api_key,
+            model_config=self.model_config,
             force_refresh=force_refresh,
             user_policy_type=user_policy_type,
             user_document_type=user_document_type,

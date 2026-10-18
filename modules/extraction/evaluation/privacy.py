@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
 from typing import Any
 
 from .contract import (
-    M07_DIAGNOSTIC_PROTOCOL_VERSION,
-    M07_PROTOCOL_ID,
-    M07_PROTOCOL_VERSION,
-    M07_REPEAT_COUNT,
     _FROZEN_QUALITY_PATHS,
     _TRACKED_COHORT_KEYS,
     _TRACKED_METRIC_KEYS,
     _TRACKED_READINESS_KEYS,
+    M07_DIAGNOSTIC_PROTOCOL_VERSION,
+    M07_PROTOCOL_ID,
+    M07_PROTOCOL_VERSION,
+    M07_REPEAT_COUNT,
 )
+
 
 def _public_readiness(readiness: dict[str, Any]) -> dict[str, Any]:
     missing_ids = readiness.get("missing_or_invalid_fixture_ids") or []
@@ -22,23 +22,18 @@ def _public_readiness(readiness: dict[str, Any]) -> dict[str, Any]:
         "schema_version": readiness.get("schema_version"),
         "sanitized_count": readiness.get("sanitized_count"),
         "available_sanitized_count": readiness.get("available_sanitized_count"),
-        "required_release_fixture_count": readiness.get(
-            "required_release_fixture_count"
-        ),
+        "required_release_fixture_count": readiness.get("required_release_fixture_count"),
         "missing_or_invalid_fixture_count": len(missing_ids),
         "private_holdout_count": readiness.get("private_holdout_count"),
-        "required_private_holdout_count": readiness.get(
-            "required_private_holdout_count"
-        ),
+        "required_private_holdout_count": readiness.get("required_private_holdout_count"),
         "sanitized_ready": readiness.get("sanitized_ready"),
         "private_holdout_ready": readiness.get("private_holdout_ready"),
         "release_ready": readiness.get("release_ready"),
     }
 
+
 def _public_live_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
-    public = {
-        key: value for key, value in metrics.items() if key != "cases"
-    }
+    public = {key: value for key, value in metrics.items() if key != "cases"}
     public["failures"] = [
         {
             "carrier": failure.get("carrier"),
@@ -63,24 +58,21 @@ def _tracked_baseline_payload(report: dict[str, Any]) -> dict[str, Any]:
         "tier": report.get("tier"),
         "contract": {
             "version": contract.get("version"),
+            "provider": contract.get("provider"),
             "routing_model": contract.get("routing_model"),
             "extraction_model": contract.get("extraction_model"),
             "thinking_level": contract.get("thinking_level"),
+            "pdf_detail": contract.get("pdf_detail"),
+            "gemini_cache_mode": contract.get("gemini_cache_mode"),
             "config_fingerprint": contract.get("config_fingerprint"),
             "cache_version": contract.get("cache_version"),
         },
         "metrics_contract": report.get("metrics_contract"),
-        "cohort": {
-            key: cohort.get(key) for key in _TRACKED_COHORT_KEYS if key in cohort
-        },
+        "cohort": {key: cohort.get(key) for key in _TRACKED_COHORT_KEYS if key in cohort},
         "readiness": {
-            key: readiness.get(key)
-            for key in _TRACKED_READINESS_KEYS
-            if key in readiness
+            key: readiness.get(key) for key in _TRACKED_READINESS_KEYS if key in readiness
         },
-        "metrics": {
-            key: metrics.get(key) for key in _TRACKED_METRIC_KEYS if key in metrics
-        },
+        "metrics": {key: metrics.get(key) for key in _TRACKED_METRIC_KEYS if key in metrics},
     }
 
 
@@ -159,14 +151,10 @@ def _public_m07_gate(gate: dict[str, Any]) -> dict[str, Any]:
                 "role": role,
                 "complete_case_set": sample.get("complete_case_set") is True,
                 "metrics": _safe_repeat_metrics(sample.get("metrics") or {}),
-                "estimated_cost": round(
-                    _safe_number(sample.get("estimated_cost")), 6
-                ),
+                "estimated_cost": round(_safe_number(sample.get("estimated_cost")), 6),
                 "p95_duration_ms": p95 if role == "measured" else None,
                 "diagnostic_stage_aggregates": (
-                    _safe_m07_stage_aggregates(
-                        sample.get("diagnostic_stage_aggregates")
-                    )
+                    _safe_m07_stage_aggregates(sample.get("diagnostic_stage_aggregates"))
                     if sample.get("complete_case_set") is True
                     else {}
                 ),
@@ -211,16 +199,9 @@ def _public_m07_gate(gate: dict[str, Any]) -> dict[str, Any]:
             ),
         },
         "baseline": {
-            "semantic_contract_changed": baseline.get(
-                "semantic_contract_changed"
-            )
-            is True,
-            "cache_identity_changed": baseline.get("cache_identity_changed")
-            is True,
-            "inherited_critical_parity": baseline.get(
-                "inherited_critical_parity"
-            )
-            is True,
+            "semantic_contract_changed": baseline.get("semantic_contract_changed") is True,
+            "cache_identity_changed": baseline.get("cache_identity_changed") is True,
+            "inherited_critical_parity": baseline.get("inherited_critical_parity") is True,
         },
         "samples": samples,
         "latency": latency,
@@ -242,11 +223,7 @@ def _public_m07_gate(gate: dict[str, Any]) -> dict[str, Any]:
             "reasons": public_reasons(decision.get("reasons")),
         },
         "provider_cost": {
-            "authorized_cap_usd": round(
-                _safe_number(provider_cost.get("authorized_cap_usd")), 6
-            ),
-            "aggregate_spent_usd": round(
-                _safe_number(provider_cost.get("aggregate_spent_usd")), 6
-            ),
+            "authorized_cap_usd": round(_safe_number(provider_cost.get("authorized_cap_usd")), 6),
+            "aggregate_spent_usd": round(_safe_number(provider_cost.get("aggregate_spent_usd")), 6),
         },
     }

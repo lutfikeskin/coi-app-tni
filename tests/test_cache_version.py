@@ -5,18 +5,18 @@ from modules.extraction.cache_version import CACHE_VERSION, _assembly_content_ha
 
 
 def test_m8_keeps_semantic_fingerprint_but_rotates_assembly_cache_identity():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "30111fe92c4d7d42"
     assert CACHE_VERSION != "v_auto_c1c03eb8"
 
 
 def test_m9_validation_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "30111fe92c4d7d42"
     assert _assembly_content_hash() != "aa7caad9"
     assert CACHE_VERSION != "v_auto_37e3ecc0"
 
 
 def test_m12_strategy_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "30111fe92c4d7d42"
     assert _assembly_content_hash() != "96487427"
     assert CACHE_VERSION != "v_auto_f54b2ea2"
 

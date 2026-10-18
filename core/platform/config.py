@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from core.audit import DEFAULT_AUDIT_RETENTION_DAYS
+from core.extraction_contract import ExtractionModelConfig, get_extraction_config
 from core.telemetry import DEFAULT_EVENT_RETENTION_DAYS
 
 
@@ -61,6 +62,7 @@ class RuntimeSettings:
 
     gemini_api_key: str = ""
     openai_api_key: str = ""
+    extraction_config: ExtractionModelConfig = field(default_factory=get_extraction_config)
     gemini_request_timeout_seconds: int = DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS
     extraction_max_outstanding_jobs_per_user: int = DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
     gmail_token_encryption_key: str = ""
@@ -78,6 +80,7 @@ class RuntimeSettings:
         return cls(
             gemini_api_key=(source.get("GEMINI_API_KEY") or "").strip(),
             openai_api_key=(source.get("OPENAI_API_KEY") or "").strip(),
+            extraction_config=get_extraction_config(source),
             gemini_request_timeout_seconds=gemini_request_timeout_seconds(source),
             extraction_max_outstanding_jobs_per_user=_bounded_int(
                 source.get("EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER"),

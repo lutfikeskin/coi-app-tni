@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from accuracy_harness import fixture_inventory  # pyright: ignore[reportMissingImports]
+
+from core.extraction_contract import ExtractionModelConfig, get_extraction_config
 
 from .contract import ROOT
 from .report import (
@@ -62,13 +65,29 @@ def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
     return cases
 
 
-def _estimate_cost(usage: dict) -> float:
+def _pricing_for_config(model_config: ExtractionModelConfig) -> dict[str, float]:
+    """Return pricing for the selected model without crossing provider rates."""
+    from core.application.usage_service import UsageService
+
+    return UsageService.pricing_for(model_config.extraction_model)
+
+
+def _estimate_cost(
+    usage: dict,
+    model_config: ExtractionModelConfig | None = None,
+) -> float:
+    model_config = model_config or get_extraction_config()
+    pricing = _pricing_for_config(model_config)
     prompt_tokens = int(usage.get("prompt_tokens") or 0)
     cached_tokens = int(usage.get("cached_content_tokens") or 0)
     fresh = max(0, prompt_tokens - cached_tokens)
     cached = min(prompt_tokens, cached_tokens)
     output = int(usage.get("output_tokens") or 0)
-    return fresh * 0.25 / 1_000_000 + cached * 0.025 / 1_000_000 + output * 1.50 / 1_000_000
+    return (
+        fresh * pricing["input"]
+        + cached * pricing.get("cached_input", pricing["input"])
+        + output * pricing["output"]
+    )
 
 
 DEFAULT_MAX_CASE_COST_USD = 0.05
@@ -149,13 +168,14 @@ def _durable_run_steps(run_id: int) -> Any:
 
 
 def _run_live_cases(
-    api_key: str,
+    api_key: str | None,
     max_cases: int,
     tier: str = "sanitized",
     *,
     force_refresh: bool = True,
     max_provider_cost_usd: float | None = None,
     steps_lookup: Callable[[int], Any] | None = None,
+    model_config: ExtractionModelConfig | None = None,
 ) -> dict:
     from accuracy_config import (  # pyright: ignore[reportMissingImports]
         CARRIER_FIELD_WEIGHTS,
@@ -164,6 +184,28 @@ def _run_live_cases(
     from core.extraction_canonical import canonicalize_extraction_payload
     from core.extraction_compare import compare_extraction_details
     from modules.extraction import process_pdf
+
+    model_config = model_config or get_extraction_config()
+    api_key = (api_key or os.getenv(model_config.api_key_env_var) or "").strip()
+    if not api_key:
+        raise ValueError(f"{model_config.api_key_env_var} is required for evaluation")
+
+    def invoke_process_pdf(pdf_bytes: bytes):
+        kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "force_refresh": force_refresh,
+            "model_config": model_config,
+        }
+        try:
+            parameters = inspect.signature(process_pdf).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        accepts_kwargs = any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+        )
+        if parameters and not accepts_kwargs and "model_config" not in parameters:
+            kwargs.pop("model_config")
+        return process_pdf(pdf_bytes, **kwargs)
 
     available_cases = _live_cases(tier)
     cases = available_cases[:max_cases]
@@ -189,11 +231,7 @@ def _run_live_cases(
             # provider; a case that cannot fit the remaining budget never starts.
             cost_cap_reached = True
             break
-        result, usage, error = process_pdf(
-            pdf_path.read_bytes(),
-            api_key=api_key,
-            force_refresh=force_refresh,
-        )
+        result, usage, error = invoke_process_pdf(pdf_path.read_bytes())
         usage = _durable_run_usage(result, usage or {})
         if steps_lookup is not None:
             run_id = result.get("_extraction_run_id") if isinstance(result, dict) else None
@@ -207,7 +245,9 @@ def _run_live_cases(
         token_totals["total"] += int(usage.get("total_tokens") or 0)
         durations.append(int(usage.get("duration_ms") or 0))
         costs.append(
-            float(usage["cost"]) if usage.get("cost") is not None else _estimate_cost(usage)
+            float(usage["cost"])
+            if usage.get("cost") is not None
+            else _estimate_cost(usage, model_config)
         )
         if usage.get("config_fingerprint"):
             run_contracts.add(

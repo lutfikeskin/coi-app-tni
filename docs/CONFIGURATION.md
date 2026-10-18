@@ -41,13 +41,25 @@ Unless a row says otherwise, give all three roles the same environment.
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
 | `GOOGLE_OAUTH_REDIRECT_URI` | web | `https://<public origin>/auth/callback`. Must be registered in Google Cloud. |
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
-| `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
-| `OPENAI_API_KEY` | web | **Secret.** OpenAI API key for the assistant when `AGENT_PROVIDER=openai`. Not used by extraction. |
+| `EXTRACTION_PROVIDER` | web, worker | `openai` by default. Set `gemini` when reproducing the Gemini baseline. The same value must be present on every process that can execute extraction. |
+| `EXTRACTION_MODEL` | web, worker | `gpt-6-luna` by default. Structured extraction model selected by the provider adapter. |
+| `EXTRACTION_ROUTING_MODEL` | web, worker | `gpt-6-luna` by default. Classifier/routing model selected by the provider adapter. |
+| `EXTRACTION_REASONING_EFFORT` | web, worker | `none` by default for Luna; `minimal` by default for Gemini. Accepted values depend on the selected provider. |
+| `EXTRACTION_PDF_DETAIL` | web, worker | `auto` by default; `high` or `low` are also accepted. Controls PDF input detail for providers that support it. |
+| `EXTRACTION_GEMINI_CACHE_MODE` | web, worker | `off` by default: legacy Files API with automatic vendor caching. `implicit` opts into inline PDFs up to 10 MiB with the original document-first order; the evaluation found faster responses but did not establish zero quality regression. `prefix` and `explicit` are local evaluation experiments with a source-confirmed output regression and are rejected by production startup. This option does not affect OpenAI. |
+| `OPENAI_API_KEY` | web, worker | **Secret.** OpenAI key required when `EXTRACTION_PROVIDER=openai`; it is also used by the assistant when `AGENT_PROVIDER=openai`. Workers need it because extraction runs there. |
+| `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini key required when `EXTRACTION_PROVIDER=gemini`; it is also used by the assistant when `AGENT_PROVIDER=gemini`. Workers need it because extraction runs there. |
 | `TELEMETRY_HASH_SALT` | all | **Secret.** Random value of at least 32 characters used as the HMAC-SHA256 key for the pseudonymous policy-number, VIN, name, and address hashes in telemetry and audit metadata. Production startup fails when it is missing or shorter than 32 characters. Use the same value on every role so hashes correlate. |
 | `MALWARE_SCANNER_URL` | web, worker | `tcp://host:3310` of a clamd service. Every uploaded PDF is streamed to it (INSTREAM) before it leaves quarantine; `FOUND` rejects the upload and an unreachable or ambiguous scanner fails closed. Required in production unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` (see [Upload malware scanning](#upload-malware-scanning)). |
 
 `APP_PASSWORD` must be **empty** in production; local password login is
 rejected there.
+
+Production web and worker startup validates the API key selected by
+`EXTRACTION_PROVIDER` before opening service clients. OpenAI is selected by
+default and requires `OPENAI_API_KEY`; set `EXTRACTION_PROVIDER=gemini` on
+every extraction-capable process when using the Gemini baseline, with
+`GEMINI_API_KEY` configured there.
 
 ## Object storage
 
@@ -138,8 +150,8 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_RECONCILE_INTERVAL_SECONDS` | `120` | Scheduler: how often stale jobs are reclaimed. |
 | `WEB_JOB_CLEANUP_INTERVAL_SECONDS` | `300` | Scheduler: how often expired artifacts are deleted. |
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
-| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
-| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by web and worker. |
+| `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily extraction spend limit (USD, estimated from recorded usage for the selected provider). Extraction stops for the day (US Eastern) once reached. |
+| `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Provider request deadline (the variable name is retained for compatibility; it applies to the selected extraction adapter). Keep it below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by web and worker. |
 | `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
 | `PDF_SANDBOX_TIMEOUT_SECONDS` | `60` | Deadline (5 to 300) for reading one uploaded PDF (structure check, page text and sizes) in its own child process; also the child's CPU-time limit. A PDF that runs past it fails its job with `unsafe_pdf`. Keep it well below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by the worker, and by web in inline development mode. |
 | `PDF_SANDBOX_MAX_MEMORY_MB` | `1024` | Address-space limit (256 to 16384 MiB) for that child process. Enforced on Linux only (macOS ignores it, Windows has no such limit); the deadline applies everywhere. |
@@ -228,13 +240,18 @@ WEB_ASSET_VERSION=2026-09-23
 WEB_EXTRACTION_JOBS_CELERY=true
 WEB_REPORT_JOBS_CELERY=true
 WEB_REPORT_JOBS_DISPATCH=celery   # worker role
+EXTRACTION_PROVIDER=openai
+EXTRACTION_MODEL=gpt-6-luna
+EXTRACTION_ROUTING_MODEL=gpt-6-luna
+EXTRACTION_REASONING_EFFORT=none
+EXTRACTION_PDF_DETAIL=auto
 GOOGLE_OAUTH_CLIENT_ID=***.apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=***
 GOOGLE_OAUTH_REDIRECT_URI=https://coi.example.com/auth/callback
 GMAIL_OAUTH_REDIRECT_URI=https://coi.example.com/gmail/callback
 GMAIL_TOKEN_ENCRYPTION_KEY=***
 ADMIN_EMAILS=admin@example.com
-GEMINI_API_KEY=***
+OPENAI_API_KEY=***
 TELEMETRY_HASH_SALT=***                 # 32+ random characters
 MALWARE_SCANNER_URL=tcp://clamd.internal:3310
 ```

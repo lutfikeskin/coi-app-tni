@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'self'; base-uri 'none'; form-action 'self'"
+    />
+    <title>Extraction comparison</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to comparison</a>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div>
+            <p class="brand-kicker">Private evaluation</p>
+            <h1>Extraction comparison</h1>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div class="dataset-status" id="datasetStatus" role="status">Loading comparison.json…</div>
+          <button class="button button-quiet" id="exportReview" type="button">Export review</button>
+        </div>
+      </header>
+
+      <main id="main-content" class="main-content">
+        <section class="summary-strip" aria-label="Run summary">
+          <div class="summary-intro">
+            <p class="section-kicker">Human review workspace</p>
+            <h2>Read the document beside both extractions.</h2>
+            <p class="summary-copy">Use the source PDF as the authority. Metrics describe the run; they do not choose a winner.</p>
+          </div>
+          <div class="summary-stats" id="summaryStats"></div>
+        </section>
+
+        <div class="workspace">
+          <aside class="case-rail" aria-label="Evaluation cases">
+            <div class="rail-heading">
+              <div>
+                <p class="section-kicker">Corpus</p>
+                <h2 id="caseCountHeading">Cases</h2>
+              </div>
+              <span class="count-badge" id="visibleCaseCount">0</span>
+            </div>
+            <label class="search-field" for="caseSearch">
+              <span class="sr-only">Search cases</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.2 4.2"></path></svg>
+              <input id="caseSearch" type="search" placeholder="Search case or type" autocomplete="off" />
+            </label>
+            <div class="rail-filters">
+              <label class="select-field" for="typeFilter">
+                <span class="sr-only">Filter document type</span>
+                <select id="typeFilter"><option value="all">All document types</option></select>
+              </label>
+              <label class="select-field" for="statusFilter">
+                <span class="sr-only">Filter status</span>
+                <select id="statusFilter">
+                  <option value="all">All statuses</option>
+                  <option value="complete">Both complete</option>
+                  <option value="review">Needs review</option>
+                  <option value="error">Has error</option>
+                  <option value="pending">Pending</option>
+                </select>
+              </label>
+            </div>
+            <div class="case-list" id="caseList" role="listbox" aria-label="Cases"></div>
+            <div class="rail-footer">
+              <span class="legend-dot legend-dot-success"></span><span>Completed</span>
+              <span class="legend-dot legend-dot-review"></span><span>Review</span>
+              <span class="legend-dot legend-dot-pending"></span><span>Pending</span>
+            </div>
+          </aside>
+
+          <section class="document-pane" aria-label="Source document">
+            <div class="pane-header">
+              <div>
+                <p class="section-kicker">Source document</p>
+                <h2 id="documentTitle">Select a case</h2>
+                <p class="muted-line" id="documentMeta">The selected PDF will appear here.</p>
+              </div>
+              <a class="button button-quiet button-small" id="openPdf" href="#" target="_blank" rel="noopener">Open PDF</a>
+            </div>
+            <div class="document-toolbar" id="documentToolbar" hidden>
+              <button class="icon-button" id="previousPage" type="button" aria-label="Previous page">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"></path></svg>
+              </button>
+              <span class="page-indicator" id="pageIndicator">Page 1 of 1</span>
+              <button class="icon-button" id="nextPage" type="button" aria-label="Next page">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"></path></svg>
+              </button>
+              <span class="toolbar-rule"></span>
+              <span class="document-kind" id="documentKind">—</span>
+            </div>
+            <div class="document-stage" id="documentStage">
+              <div class="empty-state">
+                <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3.5h8l4 4V20.5H6z"></path><path d="M14 3.5v4h4M8.5 12h7M8.5 15h7M8.5 18h4"></path></svg></div>
+                <h3>Choose a policy document</h3>
+                <p>Each page, extraction, and run metric will stay visible together for a grounded review.</p>
+              </div>
+            </div>
+            <div class="reference-context" id="referenceContext" hidden></div>
+            <section class="review-notes" aria-label="Personal review notes">
+              <div class="notes-heading">
+                <label for="reviewNotes">Personal notes</label>
+                <span id="notesSaved">Stored locally</span>
+              </div>
+              <textarea id="reviewNotes" rows="3" placeholder="Record what you want to verify…"></textarea>
+            </section>
+          </section>
+
+          <section class="evidence-pane" aria-label="Model outputs">
+            <div class="pane-header evidence-header">
+              <div>
+                <p class="section-kicker">Model evidence</p>
+                <h2>Side-by-side results</h2>
+              </div>
+              <label class="toggle-control" for="diffToggle">
+                <input id="diffToggle" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"><span></span></span>
+                <span>Only differences</span>
+              </label>
+            </div>
+            <div class="model-grid" id="modelGrid">
+              <div class="empty-state compact-empty"><h3>Waiting for a case</h3><p>Select a document to inspect both model outputs.</p></div>
+            </div>
+            <section class="differences-section" id="differencesSection" hidden>
+              <div class="differences-heading"><h3>Field differences</h3><span id="differenceCount">0</span></div>
+              <div class="difference-table-wrap"><table class="difference-table"><thead><tr><th scope="col">Path</th><th scope="col">Gemini</th><th scope="col">Luna</th></tr></thead><tbody id="differenceBody"></tbody></table></div>
+            </section>
+          </section>
+        </div>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>

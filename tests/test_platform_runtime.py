@@ -4,10 +4,12 @@ import pytest
 from cryptography.fernet import Fernet
 
 from core.application.admin_service import AdminService
+from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.bitrix_sync import BitrixSyncService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
 from core.application.database_reports import DatabaseReportService
+from core.application.extraction_jobs import ExtractionJobExecutor
 from core.application.identity_service import IdentityService
 from core.application.policy_review import PolicyReviewService
 from core.application.policy_revisions import PolicyRevisionService
@@ -18,6 +20,7 @@ from core.application.usage_service import UsageService
 from core.audit import AuditService
 from core.coi_draft_operations import COIDraftOperationService
 from core.database import Base, Policy, create_engine
+from core.extraction_contract import get_extraction_config
 from core.extraction_service import ExtractionService
 from core.gmail_credentials import GmailCredentialService
 from core.platform import AppRuntime, RuntimeSettings
@@ -49,6 +52,29 @@ def test_runtime_settings_parse_env_values():
     assert settings.audit_retention_days == 14
     assert settings.event_retention_days == 7
     assert settings.coi_holders_path.as_posix() == ".migration_work/runtime/holders.json"
+
+
+def test_extraction_defaults_to_openai_luna_and_selects_openai_key(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-runtime-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-runtime-key")
+
+    settings = RuntimeSettings.from_env({"OPENAI_API_KEY": "openai-runtime-key"})
+    assert settings.extraction_config.provider == "openai"
+    assert settings.extraction_config.extraction_model == "gpt-6-luna"
+    assert settings.extraction_config.routing_model == "gpt-6-luna"
+    assert settings.extraction_config.thinking_level == "none"
+
+    executor = ExtractionJobExecutor(None, InMemoryArtifactStore())
+    assert executor.api_key == "openai-runtime-key"
+
+
+def test_extraction_gemini_config_selects_gemini_key(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-runtime-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-runtime-key")
+
+    config = get_extraction_config({"EXTRACTION_PROVIDER": "gemini"})
+    executor = ExtractionJobExecutor(None, InMemoryArtifactStore(), model_config=config)
+    assert executor.api_key == "gemini-runtime-key"
 
 
 def test_runtime_settings_falls_back_to_app_event_retention_days():

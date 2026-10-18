@@ -7,12 +7,14 @@ module.  Extraction orchestration receives only the neutral contracts from
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from google import genai
@@ -30,6 +32,12 @@ from core.logger import logger
 from core.platform.config import gemini_request_timeout_seconds
 from core.telemetry import TelemetryService, error_summary, log_event, new_correlation_id
 
+from .gemini_prompt_cache import (
+    CACHE_TTL_SECONDS,
+    PromptCacheCallbacks,
+    get_or_create,
+    invalidate,
+)
 from .provider import (
     DocumentReference,
     OpaqueDocumentReference,
@@ -43,6 +51,16 @@ SYSTEM_INSTRUCTION = "You are an expert insurance underwriter and data extractio
 
 _DELETE_MAX_RETRIES = 2
 _DELETE_RETRY_BACKOFF_SECONDS = 0.5
+_INLINE_PDF_MAX_BYTES = 10 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class _StoredDocument:
+    """Adapter-owned document value with no SDK object crossing the boundary."""
+
+    kind: str
+    value: Any
+    cache_mode: str
 
 
 class GeminiTransportError(Exception):
@@ -66,9 +84,14 @@ class GeminiTransport:
         api_key: str | None = None,
         session_factory: Callable[[], Any] | None = None,
         request_timeout_seconds: int | None = None,
+        cache_mode: str = "off",
     ):
         if usage_service is None:
             raise TypeError("usage_service is required")
+        if cache_mode not in {"off", "implicit", "prefix", "explicit"}:
+            raise ValueError("cache_mode must be off, implicit, prefix or explicit")
+        self.cache_mode = cache_mode
+        self._owns_client = client is None
         if client is None:
             if api_key is None:
                 raise TypeError("api_key is required when client is not injected")
@@ -85,9 +108,12 @@ class GeminiTransport:
             )
 
         self._client = client
+        self._cache_identity = hashlib.sha256(
+            (api_key or f"injected:{id(client)}").encode("utf-8")
+        ).hexdigest()
         self.usage_service = usage_service
         self._session_factory = session_factory or self._default_session_factory()
-        self._documents: dict[str, Any] = {}
+        self._documents: dict[str, _StoredDocument] = {}
         self._last_call_retries = 0
         self._retries_by_correlation: dict[str, int] = {}
 
@@ -190,6 +216,14 @@ class GeminiTransport:
 
     def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference:
         """Upload bytes and return an opaque adapter-owned document reference."""
+        if self.cache_mode != "off" and len(file_bytes) <= _INLINE_PDF_MAX_BYTES:
+            inline_part = types.Part.from_bytes(data=bytes(file_bytes), mime_type="application/pdf")
+            reference = OpaqueDocumentReference(self._new_reference("document"))
+            self._documents[reference.token] = _StoredDocument(
+                kind="inline", value=inline_part, cache_mode=self.cache_mode
+            )
+            return reference
+
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             tmp.write(file_bytes)
             tmp_path = tmp.name
@@ -199,7 +233,9 @@ class GeminiTransport:
             os.remove(tmp_path)
 
         reference = OpaqueDocumentReference(self._new_reference("document"))
-        self._documents[reference.token] = uploaded_file
+        self._documents[reference.token] = _StoredDocument(
+            kind="remote", value=uploaded_file, cache_mode=self.cache_mode
+        )
         return reference
 
     def delete_document(self, document: DocumentReference) -> None:
@@ -209,13 +245,16 @@ class GeminiTransport:
         failed cleanup keeps the file id available for a later sweep. Retryable
         provider errors get two more attempts with a short backoff.
         """
-        sdk_file = self._documents.get(document.token)
-        if sdk_file is None:
+        stored = self._documents.get(document.token)
+        if stored is None:
+            return
+        if stored.kind == "inline":
+            self._documents.pop(document.token, None)
             return
         attempt = 0
         while True:
             try:
-                self._client.files.delete(name=sdk_file.name)
+                self._client.files.delete(name=stored.value.name)
                 break
             except Exception as exc:
                 if attempt >= _DELETE_MAX_RETRIES or not self._is_retryable_error(exc):
@@ -230,11 +269,19 @@ class GeminiTransport:
         This is the SDK resource name (``files/...``), never document content;
         the pipeline logs it when cleanup fails so the file can be swept.
         """
-        sdk_file = self._documents.get(document.token)
-        if sdk_file is None:
+        stored = self._documents.get(document.token)
+        if stored is None or stored.kind == "inline":
             return None
-        name = getattr(sdk_file, "name", None)
+        name = getattr(stored.value, "name", None)
         return str(name)[:120] if name else None
+
+    def close(self) -> None:
+        """Release adapter-owned handles and an adapter-created SDK client."""
+        self._documents.clear()
+        if self._owns_client:
+            close = getattr(self._client, "close", None)
+            if callable(close):
+                close()
 
     @staticmethod
     def _error_summary(exc: Exception) -> str:
@@ -269,8 +316,82 @@ class GeminiTransport:
             return [GeminiTransport._thaw(item) for item in value]
         return value
 
+    def _prompt_cache_name(self, request: StructuredGenerationRequest) -> str | None:
+        if self.cache_mode != "explicit":
+            return None
+        try:
+            storage_rate = UsageService.gemini_cache_storage_rate(request.model)
+        except ValueError:
+            # Unknown tariffs cannot produce unmetered storage charges.
+            return None
+        started = time.perf_counter()
+
+        def before_create(tokens: int) -> int | None:
+            cost = tokens * (
+                UsageService.pricing_for(request.model)["input"]
+                + storage_rate * CACHE_TTL_SECONDS / 3600
+            )
+            with self._database_session_scope() as session:
+                reservation = self._usage_service_for(session).reserve_usage(
+                    model_name=request.model,
+                    request_type="gemini_cache_create_and_storage",
+                    correlation_id=request.correlation_id,
+                    daily_limit=DEFAULT_DAILY_BUDGET,
+                    reserved_cost=cost,
+                )
+                return None if reservation is None else int(reservation.id)
+
+        def created(reservation_id: int, tokens: int, ttl: float) -> None:
+            try:
+                with self._database_session_scope() as session:
+                    self._usage_service_for(session).settle_gemini_cache_usage(
+                        reservation_id,
+                        model_name=request.model,
+                        input_tokens=tokens,
+                        ttl_seconds=ttl,
+                        correlation_id=request.correlation_id,
+                        latency_ms=int((time.perf_counter() - started) * 1000),
+                    )
+            except Exception as exc:
+                # The provider cache already exists; preserve the reservation
+                # and surface only sanitized accounting telemetry.
+                try:
+                    log_event(
+                        "gemini_cache_accounting_failed",
+                        level="error",
+                        correlation_id=request.correlation_id,
+                        status="accounting_failed",
+                        metadata={
+                            "model": request.model,
+                            "error_class": type(exc).__name__,
+                        },
+                    )
+                except Exception as telemetry_error:
+                    logger.warning(
+                        "Gemini cache accounting telemetry failed: %s",
+                        type(telemetry_error).__name__,
+                    )
+                raise
+
+        def failed(reservation_id: int) -> None:
+            self._release_usage(reservation_id)
+            log_event(
+                "gemini_cache_unavailable",
+                correlation_id=request.correlation_id,
+                status="fallback",
+                metadata={"model": request.model},
+            )
+
+        return get_or_create(
+            self._client,
+            self._cache_identity,
+            request,
+            SYSTEM_INSTRUCTION,
+            PromptCacheCallbacks(before_create=before_create, created=created, failed=failed),
+        )
+
     def _sdk_request_parts(
-        self, request: StructuredGenerationRequest
+        self, request: StructuredGenerationRequest, *, allow_explicit: bool = True
     ) -> tuple[list[Any], types.GenerateContentConfig]:
         config = types.GenerateContentConfig(
             response_mime_type=request.response_mime_type,
@@ -285,20 +406,39 @@ class GeminiTransport:
         # removing that cache does not change what the model is told.
         config.system_instruction = SYSTEM_INSTRUCTION
 
+        cache_name = self._prompt_cache_name(request) if allow_explicit else None
+        if cache_name:
+            config.cached_content = cache_name
+            # The service forbids resending the cached system instruction.
+            config.system_instruction = None
+            return (
+                [self._documents[request.document.token].value]
+                if request.document is not None
+                else ["Apply the cached instructions."],
+                config,
+            )
+
         contents: list[Any] = []
         if request.document is not None:
-            contents.append(self._documents[request.document.token])
-        contents.append(request.prompt)
+            stored = self._documents[request.document.token]
+            if stored.cache_mode in {"prefix", "explicit"}:
+                contents.extend([request.prompt, stored.value])
+            else:
+                contents.extend([stored.value, request.prompt])
+        else:
+            contents.append(request.prompt)
         return contents, config
 
     @staticmethod
     def _neutral_usage(usage_metadata: Any) -> TokenUsage | None:
         if not usage_metadata:
             return None
+        candidates_tokens = getattr(usage_metadata, "candidates_token_count", 0) or 0
+        thoughts_tokens = getattr(usage_metadata, "thoughts_token_count", 0) or 0
         return TokenUsage(
             input_tokens=getattr(usage_metadata, "prompt_token_count", 0) or 0,
             cached_input_tokens=getattr(usage_metadata, "cached_content_token_count", 0) or 0,
-            output_tokens=getattr(usage_metadata, "candidates_token_count", 0) or 0,
+            output_tokens=candidates_tokens + thoughts_tokens,
             total_tokens=getattr(usage_metadata, "total_token_count", 0) or 0,
         )
 
@@ -362,6 +502,13 @@ class GeminiTransport:
                 break
             except Exception as e:
                 last_error = e
+                if config.cached_content and getattr(e, "code", None) in {400, 404}:
+                    # Expiry or an unavailable cache must not break extraction.
+                    # Retry once with the exact original instructions/document.
+                    invalidate(request, self._cache_identity, SYSTEM_INSTRUCTION)
+                    contents, config = self._sdk_request_parts(request, allow_explicit=False)
+                    attempt += 1
+                    continue
                 if attempt >= max_retries or not self._is_retryable_error(e):
                     break
                 sleep_s = 1.5**attempt
@@ -455,9 +602,17 @@ class GeminiTransport:
                 latency_ms=elapsed_ms,
             )
         else:
-            # No usage metadata means no cost can be attributed; the baseline
-            # recorded nothing for such calls, so the reservation is released.
-            self._release_usage(reservation_id)
+            self._settle_usage(
+                reservation_id,
+                model_name=request.model,
+                input_tokens=0,
+                output_tokens=0,
+                request_type=request.request_type,
+                status="usage_unavailable",
+                correlation_id=correlation_id,
+                latency_ms=elapsed_ms,
+                error_message="Provider omitted usage metadata; cost remains a reservation estimate",
+            )
         self._last_call_retries = attempt
 
         provider_request_id = getattr(response, "response_id", None)

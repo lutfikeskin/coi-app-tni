@@ -14,6 +14,7 @@ from pypdf import PdfWriter
 from core.application.evaluation_corpus import CORPUS_UPLOAD_MAX_FILES
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, Artifact, ExtractionRun, Job, Policy, init_db
+from core.extraction_contract import get_extraction_config
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.routes.process_policies import EXTRACTION_UPLOAD_MAX_FILES
@@ -27,6 +28,9 @@ def _settings(**overrides) -> WebSettings:
         "public_origin": "http://testserver",
         "allowed_hosts": ("testserver",),
         "gemini_api_key": "test-key",
+        # These legacy test doubles implement the Gemini transport contract.
+        # Keep the production default (OpenAI/Luna) unchanged elsewhere.
+        "extraction_config": get_extraction_config({"EXTRACTION_PROVIDER": "gemini"}),
     }
     values.update(overrides)
     return WebSettings(**values)

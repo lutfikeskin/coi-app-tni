@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 from sqlalchemy.engine import make_url
 
+from core.extraction_contract import get_extraction_config
+
 # Hosts on these suffixes are reached over the platform's private network,
 # where the transport is already isolated; everything else must use TLS.
 PRIVATE_NETWORK_SUFFIXES = (".railway.internal", ".internal")
@@ -127,6 +129,20 @@ def validate_production_environment(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
     _validate_assistant(source, configured_role)
+    if configured_role in {"web", "worker"}:
+        extraction_config = get_extraction_config(source)
+        if extraction_config.provider == "gemini" and extraction_config.gemini_cache_mode in {
+            "prefix",
+            "explicit",
+        }:
+            raise ValueError(
+                "Experimental Gemini prefix/explicit cache modes are not approved for production; use implicit or off."
+            )
+        if not (source.get(extraction_config.api_key_env_var) or "").strip():
+            raise ValueError(
+                f"{extraction_config.api_key_env_var} is required when "
+                f"EXTRACTION_PROVIDER={extraction_config.provider}."
+            )
     if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
         # The schedule is in US Eastern time now; a UTC hour must not move silently.
         raise ValueError(

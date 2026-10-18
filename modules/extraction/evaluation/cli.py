@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import math
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from accuracy_harness import manifest_readiness  # pyright: ignore[reportMissingImports]
+
+from core.extraction_contract import get_extraction_config
 
 from .contract import (
     COHORT_AUTHORITY,
@@ -33,19 +36,21 @@ from .report import (
     _persist_report,
 )
 
+
 def _default_max_cases(tier: str) -> int:
     return len(_live_cases(tier))
 
 
 def main() -> int:
+    model_config = get_extraction_config()
     tier = os.getenv("ACCURACY_TIER", "sanitized")
     private_root = os.getenv("EXTRACTION_PRIVATE_ACCURACY_ROOT")
     output_dir = Path(os.getenv("ACCURACY_OUTPUT_DIR", "artifacts"))
     report = {
         "schema_version": REPORT_SCHEMA_VERSION,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "tier": tier,
-        "contract": _contract_identity(),
+        "contract": _contract_identity(model_config),
         "metrics_contract": METRICS_CONTRACT,
         "cohort": {
             "authority": COHORT_AUTHORITY,
@@ -67,20 +72,18 @@ def main() -> int:
         baseline = None
         if baseline_path:
             try:
-                baseline = json.loads(
-                    baseline_path.read_text(encoding="utf-8")
-                )
+                baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 baseline = None
 
         reasons: list[str] = []
-        api_key = os.getenv("GEMINI_API_KEY")
+        api_key = os.getenv(model_config.api_key_env_var)
         if not allow_live:
             reasons.append("live_authorization_required")
         if not _env_flag("ACCURACY_M07_REPEAT_AUTHORIZED"):
             reasons.append("repeat_authorization_required")
         if not api_key:
-            reasons.append("gemini_api_key_required")
+            reasons.append(f"{model_config.provider}_api_key_required")
         if tier != "sanitized":
             reasons.append("sanitized_tier_required")
         try:
@@ -96,9 +99,7 @@ def main() -> int:
         if repeat_count != M07_REPEAT_COUNT:
             reasons.append("repeat_count_must_be_three")
         try:
-            authorized_cap = float(
-                os.getenv("ACCURACY_MAX_PROVIDER_COST_USD", "")
-            )
+            authorized_cap = float(os.getenv("ACCURACY_MAX_PROVIDER_COST_USD", ""))
         except (TypeError, ValueError):
             authorized_cap = 0.0
         if not math.isfinite(authorized_cap) or authorized_cap <= 0:
@@ -110,9 +111,10 @@ def main() -> int:
             baseline_cohort = baseline.get("cohort") or {}
             if baseline.get("tier") != "sanitized":
                 reasons.append("baseline_tier_mismatch")
-            if baseline_cohort.get("manifest_fingerprint") != report["cohort"][
-                "manifest_fingerprint"
-            ]:
+            if (
+                baseline_cohort.get("manifest_fingerprint")
+                != report["cohort"]["manifest_fingerprint"]
+            ):
                 reasons.append("cohort_fingerprint_mismatch")
             baseline_metrics = baseline.get("metrics") or {}
             if (
@@ -120,14 +122,10 @@ def main() -> int:
                 or baseline_metrics.get("case_count") != available_count
             ):
                 reasons.append("baseline_cohort_incomplete")
-            if _semantic_contract_changed(
-                baseline.get("contract") or {}, report["contract"]
-            ):
+            if _semantic_contract_changed(baseline.get("contract") or {}, report["contract"]):
                 reasons.append("semantic_contract_changed")
             baseline_p95 = baseline_metrics.get("p95_duration_ms")
-            if not isinstance(baseline_p95, (int, float)) or isinstance(
-                baseline_p95, bool
-            ):
+            if not isinstance(baseline_p95, (int, float)) or isinstance(baseline_p95, bool):
                 reasons.append("latency_baseline_unavailable")
 
         def blocked_gate() -> dict[str, Any]:
@@ -140,9 +138,7 @@ def main() -> int:
                     "protocol_version": M07_DIAGNOSTIC_PROTOCOL_VERSION,
                 },
                 "cohort": {
-                    "manifest_fingerprint": report["cohort"][
-                        "manifest_fingerprint"
-                    ],
+                    "manifest_fingerprint": report["cohort"]["manifest_fingerprint"],
                     "case_count": available_count,
                 },
                 "baseline": {
@@ -192,6 +188,7 @@ def main() -> int:
             max_cases=max_cases,
             authorized_cap_usd=authorized_cap,
             tier=tier,
+            runner=partial(_run_live_cases, model_config=model_config),
             steps_lookup=_durable_run_steps,
         )
         report["m07_live_gate"] = gate
@@ -207,21 +204,16 @@ def main() -> int:
     if tier == "release" and not report["readiness"]["release_ready"]:
         report["blocked_reason"] = "sanitized_release_corpus_incomplete"
     elif allow_live:
-        api_key = os.getenv("GEMINI_API_KEY")
+        api_key = os.getenv(model_config.api_key_env_var)
         if not api_key:
             raise SystemExit(
-                "GEMINI_API_KEY is required when ACCURACY_ALLOW_LIVE is enabled"
+                f"{model_config.api_key_env_var} is required when ACCURACY_ALLOW_LIVE is enabled"
             )
         try:
-            max_provider_cost_usd = float(
-                os.getenv("ACCURACY_MAX_PROVIDER_COST_USD", "")
-            )
+            max_provider_cost_usd = float(os.getenv("ACCURACY_MAX_PROVIDER_COST_USD", ""))
         except (TypeError, ValueError):
             max_provider_cost_usd = 0.0
-        if (
-            not math.isfinite(max_provider_cost_usd)
-            or max_provider_cost_usd <= 0
-        ):
+        if not math.isfinite(max_provider_cost_usd) or max_provider_cost_usd <= 0:
             raise SystemExit(
                 "ACCURACY_MAX_PROVIDER_COST_USD must be a positive finite "
                 "number when ACCURACY_ALLOW_LIVE is enabled"
@@ -238,6 +230,7 @@ def main() -> int:
                 max_cases,
                 tier=tier,
                 max_provider_cost_usd=max_provider_cost_usd,
+                model_config=model_config,
             )
         )
 
@@ -249,9 +242,7 @@ def main() -> int:
             "and private holdout corpora before provider calls."
         )
         return 2
-    if tier == "release" and not report.get("metrics", {}).get(
-        "complete_case_set", True
-    ):
+    if tier == "release" and not report.get("metrics", {}).get("complete_case_set", True):
         print("Release evaluation is incomplete: run every available release fixture.")
         return 2
     return 1 if report.get("metrics", {}).get("critical_error_count") else 0

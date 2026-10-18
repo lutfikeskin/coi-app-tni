@@ -31,6 +31,7 @@ from modules.extraction.evaluation import (
     _render_markdown,
     _report_identity,
     _run_m07_gate,
+    _safe_m07_stage_aggregates,
     _safe_repeat_metrics,
     _summarize_cases,
     _summarize_checks,
@@ -504,17 +505,41 @@ def test_markdown_labels_correction_burden_as_golden_reference_proxy():
 
 
 def test_contract_identity_includes_cache_version_with_extraction_contract():
-    from core.extraction_contract import EXTRACTION_CONTRACT_VERSION
+    from core.extraction_contract import EXTRACTION_CONTRACT_VERSION, get_extraction_config
 
     identity = _contract_identity()
 
     assert identity["version"] == EXTRACTION_CONTRACT_VERSION
+    assert identity["provider"] == "openai"
     assert identity["routing_model"]
     assert identity["extraction_model"]
-    assert identity["thinking_level"] == "minimal"
+    assert identity["thinking_level"] == get_extraction_config().thinking_level
+    assert identity["pdf_detail"] == "auto"
     assert identity["config_fingerprint"]
     assert identity["cache_version"].startswith("v_auto_")
     assert "sha256" not in identity["cache_version"]
+
+
+def test_contract_identity_resolves_runtime_provider_configuration(monkeypatch):
+    for name in (
+        "EXTRACTION_PROVIDER",
+        "EXTRACTION_MODEL",
+        "EXTRACTION_ROUTING_MODEL",
+        "EXTRACTION_REASONING_EFFORT",
+        "EXTRACTION_PDF_DETAIL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    default_identity = _contract_identity()
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
+
+    identity = _contract_identity()
+
+    assert identity["provider"] == "gemini"
+    assert identity["routing_model"] == "gemini-3.1-flash-lite"
+    assert identity["extraction_model"] == "gemini-3.1-flash-lite"
+    assert identity["thinking_level"] == "minimal"
+    assert identity["pdf_detail"] == "auto"
+    assert identity["config_fingerprint"] != default_identity["config_fingerprint"]
 
 
 def test_sanitized_live_cases_use_available_manifest_fixtures_only(monkeypatch):
@@ -546,6 +571,7 @@ def test_metrics_contract_does_not_claim_observed_reviewer_corrections():
 def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", raising=False)
@@ -561,7 +587,10 @@ def test_readiness_report_records_frozen_evaluation_contract(tmp_path, monkeypat
     assert "metrics" not in report
     assert report["contract"]["cache_version"].startswith("v_auto_")
     assert report["contract"]["config_fingerprint"]
+    assert report["contract"]["provider"] == "gemini"
+    assert report["contract"]["extraction_model"] == "gemini-3.1-flash-lite"
     assert report["contract"]["thinking_level"] == "minimal"
+    assert report["contract"]["pdf_detail"] == "auto"
     assert report["metrics_contract"] == METRICS_CONTRACT
     assert report["cohort"]["authority"] == COHORT_AUTHORITY
     assert report["cohort"]["path"] == "tests/accuracy_manifest.json"
@@ -1055,6 +1084,7 @@ def test_m07_gate_blocks_invalid_protocol_configuration_before_provider_call(
     monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
     monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
     monkeypatch.setenv("ACCURACY_M07_REPEAT_AUTHORIZED", "true")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     monkeypatch.setenv("ACCURACY_TIER", tier)
     monkeypatch.setenv("ACCURACY_MAX_CASES", max_cases)
@@ -1090,6 +1120,7 @@ def _configure_authorized_m07_main(monkeypatch, tmp_path):
     monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
     monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
     monkeypatch.setenv("ACCURACY_M07_REPEAT_AUTHORIZED", "true")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
     monkeypatch.setenv("ACCURACY_MAX_CASES", "5")
@@ -1123,7 +1154,7 @@ def _configure_authorized_m07_main(monkeypatch, tmp_path):
     monkeypatch.setattr(
         evaluation_script,
         "_contract_identity",
-        lambda: dict(baseline["contract"]),
+        lambda _model_config: dict(baseline["contract"]),
     )
     monkeypatch.setattr(
         evaluation_script,
@@ -1191,6 +1222,7 @@ def test_ordinary_non_gate_live_invalid_cost_cap_blocks_before_runner(
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
     monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     if cost_cap is None:
         monkeypatch.delenv("ACCURACY_MAX_PROVIDER_COST_USD", raising=False)
@@ -1213,6 +1245,7 @@ def test_ordinary_non_gate_live_forwards_valid_cost_cap(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
     monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
     monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.25")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     monkeypatch.setattr(
         evaluation_script,
@@ -1242,6 +1275,9 @@ def test_ordinary_non_gate_live_forwards_valid_cost_cap(tmp_path, monkeypatch):
     )
 
     assert evaluation_script.main() == 0
+    model_config = captured.pop("model_config")
+    assert model_config.provider == "gemini"
+    assert model_config.extraction_model == "gemini-3.1-flash-lite"
     assert captured == {
         "api_key": "environment-only-key",
         "max_cases": 1,
@@ -1257,6 +1293,7 @@ def test_ordinary_non_gate_live_persists_incomplete_cost_cap_result(tmp_path, mo
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
     monkeypatch.setenv("ACCURACY_MAX_CASES", "2")
     monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.00")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     monkeypatch.setattr(
         evaluation_script,
@@ -1292,6 +1329,7 @@ def test_ordinary_non_gate_live_critical_error_exit_remains_nonzero(tmp_path, mo
     monkeypatch.setenv("ACCURACY_TIER", "sanitized")
     monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
     monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.00")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
     monkeypatch.setattr(
         evaluation_script,
@@ -1324,6 +1362,7 @@ def test_m07_gate_blocks_without_authorization_or_provider_call(tmp_path, monkey
     monkeypatch.setenv("ACCURACY_MAX_CASES", "5")
     monkeypatch.setenv("ACCURACY_M07_REPEAT_COUNT", "3")
     monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.00")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
     monkeypatch.delenv("ACCURACY_M07_REPEAT_AUTHORIZED", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -1718,7 +1757,7 @@ def test_m07_stage_aggregates_filter_invalid_durable_steps():
         "postprocess",
         "assembly",
         "local_cache_save",
-        "gemini_file_cleanup",
+        "provider_file_cleanup",
     }
     assert aggregates["cache_lookup"] == {
         "completed_step_count": 1,
@@ -1749,6 +1788,34 @@ def test_m07_stage_aggregates_filter_invalid_durable_steps():
         "completed_step_count": 2,
         "total_duration_ms": 40,
         "maximum_duration_ms": 30,
+    }
+
+
+def test_safe_m07_stage_aggregates_canonicalizes_historical_gemini_names():
+    historical = {
+        "gemini_context": {
+            "completed_step_count": 1,
+            "total_duration_ms": 25,
+            "maximum_duration_ms": 25,
+        },
+        "gemini_file_cleanup": {
+            "completed_step_count": 1,
+            "total_duration_ms": 6,
+            "maximum_duration_ms": 6,
+        },
+    }
+
+    assert _safe_m07_stage_aggregates(historical) == {
+        "provider_context": {
+            "completed_step_count": 1,
+            "total_duration_ms": 25,
+            "maximum_duration_ms": 25,
+        },
+        "provider_file_cleanup": {
+            "completed_step_count": 1,
+            "total_duration_ms": 6,
+            "maximum_duration_ms": 6,
+        },
     }
 
 
@@ -1826,7 +1893,7 @@ def test_public_m07_gate_serializes_only_complete_safe_stage_aggregates():
             "total_duration_ms": 300,
             "maximum_duration_ms": 300,
         },
-        "gemini_context": {
+        "provider_context": {
             "completed_step_count": 1,
             "total_duration_ms": 25,
             "maximum_duration_ms": 25,
@@ -2083,7 +2150,7 @@ def test_authorized_m07_main_blocks_semantic_contract_change_before_live_flag(
     monkeypatch.setattr(
         evaluation_script,
         "_contract_identity",
-        lambda: mutated_contract,
+        lambda _model_config: mutated_contract,
     )
     monkeypatch.setattr(
         evaluation_script,
@@ -2144,7 +2211,7 @@ def test_m07_diagnostic_mode_passes_when_safe_aggregates_present():
             "total_duration_ms": 300,
             "maximum_duration_ms": 300,
         },
-        "gemini_context": {
+        "provider_context": {
             "completed_step_count": 1,
             "total_duration_ms": 25,
             "maximum_duration_ms": 25,
@@ -2256,6 +2323,7 @@ def test_m07_gate_quality_parity_covers_all_nine_samples(regressed_role):
 def test_m07_gate_authorization_and_cost_cap_remain_provider_free(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
     monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
     monkeypatch.delenv("ACCURACY_ALLOW_LIVE", raising=False)
     monkeypatch.delenv("ACCURACY_M07_REPEAT_AUTHORIZED", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
@@ -2295,3 +2363,95 @@ def test_m07_gate_authorization_and_cost_cap_remain_provider_free(tmp_path, monk
         assert expected in reasons
     assert report["m07_live_gate"]["samples"] == []
     assert report["live_execution"] is False
+
+
+def test_ordinary_live_uses_configured_openai_key_and_luna_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-evaluation-key")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.25")
+    monkeypatch.setattr(
+        evaluation_script, "_public_readiness", lambda _value: {"release_ready": True}
+    )
+    monkeypatch.setattr(evaluation_script, "_live_cases", lambda _tier: [{"tier": "sanitized"}])
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: report.get("artifacts", {}),
+    )
+    captured = {}
+
+    def runner(api_key, max_cases, **kwargs):
+        captured.update(api_key=api_key, max_cases=max_cases, **kwargs)
+        return _gate_metrics(critical_error_count=0)
+
+    monkeypatch.setattr(evaluation_script, "_run_live_cases", runner)
+
+    assert evaluation_script.main() == 0
+    assert captured["api_key"] == "openai-evaluation-key"
+    assert captured["max_cases"] == 1
+    assert captured["model_config"].provider == "openai"
+    assert captured["model_config"].extraction_model == "gpt-6-luna"
+
+
+def test_ordinary_live_preserves_explicit_gemini_provider_selection(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("EXTRACTION_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-evaluation-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_CASES", "1")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.25")
+    monkeypatch.setattr(
+        evaluation_script, "_public_readiness", lambda _value: {"release_ready": True}
+    )
+    monkeypatch.setattr(evaluation_script, "_live_cases", lambda _tier: [{"tier": "sanitized"}])
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: report.get("artifacts", {}),
+    )
+    captured = {}
+
+    def runner(api_key, max_cases, **kwargs):
+        captured.update(api_key=api_key, max_cases=max_cases, **kwargs)
+        return _gate_metrics(critical_error_count=0)
+
+    monkeypatch.setattr(evaluation_script, "_run_live_cases", runner)
+
+    assert evaluation_script.main() == 0
+    assert captured["api_key"] == "gemini-evaluation-key"
+    assert captured["model_config"].provider == "gemini"
+    assert captured["model_config"].extraction_model == "gemini-3.1-flash-lite"
+
+
+def test_fallback_cost_estimate_uses_selected_provider_pricing():
+    from core.application.usage_service import UsageService
+    from core.extraction_contract import ExtractionModelConfig, get_extraction_config
+
+    usage = {"prompt_tokens": 100, "cached_content_tokens": 20, "output_tokens": 10}
+    luna = get_extraction_config({"EXTRACTION_PROVIDER": "openai"})
+    gemini = get_extraction_config({"EXTRACTION_PROVIDER": "gemini"})
+
+    luna_rates = UsageService.PRICING["gpt-6-luna"]
+    gemini_rates = UsageService.PRICING["gemini-3.1-flash-lite"]
+    assert evaluation_live._estimate_cost(usage, luna) == pytest.approx(
+        80 * luna_rates["input"] + 20 * luna_rates["cached_input"] + 10 * luna_rates["output"]
+    )
+    assert evaluation_live._estimate_cost(usage, gemini) == pytest.approx(
+        80 * gemini_rates["input"] + 20 * gemini_rates["cached_input"] + 10 * gemini_rates["output"]
+    )
+    openai_custom = ExtractionModelConfig(
+        provider="openai",
+        extraction_model="gpt-6-custom",
+        routing_model="gpt-6-custom",
+    )
+    with pytest.raises(ValueError, match="pricing"):
+        evaluation_live._estimate_cost(usage, openai_custom)

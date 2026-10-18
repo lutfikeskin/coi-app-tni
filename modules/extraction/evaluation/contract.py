@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
-    EXTRACTION_MODEL,
-    ROUTING_MODEL,
-    THINKING_LEVEL,
-    extraction_contract_fingerprint,
+    ExtractionModelConfig,
+    get_extraction_config,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,15 +24,19 @@ M07_REPEAT_COUNT = 3
 M07_DIAGNOSTIC_PROTOCOL_VERSION = 1
 M07_DIAGNOSTIC_STAGES: tuple[str, ...] = (
     "cache_lookup",
-    "gemini_context",
+    "provider_context",
     "routing",
     "invocation",
     "response_parse",
     "postprocess",
-    "gemini_file_cleanup",
+    "provider_file_cleanup",
     "assembly",
     "local_cache_save",
 )
+M07_DIAGNOSTIC_STAGE_ALIASES: dict[str, str] = {
+    "gemini_context": "provider_context",
+    "gemini_file_cleanup": "provider_file_cleanup",
+}
 _TRACKED_COHORT_KEYS = ("authority", "tier", "manifest_fingerprint")
 _TRACKED_READINESS_KEYS = (
     "schema_version",
@@ -110,8 +111,7 @@ _FROZEN_METRIC_PATHS = (
     "correction_burden.mismatches_per_document",
 )
 _FROZEN_QUALITY_PATHS = tuple(
-    path for path in _FROZEN_METRIC_PATHS
-    if path not in {"estimated_cost", "p95_duration_ms"}
+    path for path in _FROZEN_METRIC_PATHS if path not in {"estimated_cost", "p95_duration_ms"}
 )
 _HIGHER_IS_BETTER_PATHS = {
     "passed",
@@ -126,26 +126,34 @@ _HIGHER_IS_BETTER_PATHS = {
 }
 _SEMANTIC_CONTRACT_KEYS = (
     "version",
+    "provider",
     "routing_model",
     "extraction_model",
     "thinking_level",
+    "pdf_detail",
+    "gemini_cache_mode",
     "config_fingerprint",
 )
+
 
 def _safe_fingerprint(*values: Any) -> str:
     payload = "|".join("" if value is None else str(value) for value in values)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def _contract_identity() -> dict[str, Any]:
+def _contract_identity(model_config: ExtractionModelConfig | None = None) -> dict[str, Any]:
     from modules.extraction.cache_version import CACHE_VERSION
 
+    config = model_config or get_extraction_config()
     return {
         "version": EXTRACTION_CONTRACT_VERSION,
-        "routing_model": ROUTING_MODEL,
-        "extraction_model": EXTRACTION_MODEL,
-        "thinking_level": THINKING_LEVEL,
-        "config_fingerprint": extraction_contract_fingerprint(),
+        "provider": config.provider,
+        "routing_model": config.routing_model,
+        "extraction_model": config.extraction_model,
+        "thinking_level": config.thinking_level,
+        "pdf_detail": config.pdf_detail,
+        "gemini_cache_mode": config.gemini_cache_mode if config.provider == "gemini" else None,
+        "config_fingerprint": config.fingerprint(),
         "cache_version": CACHE_VERSION,
     }
 
@@ -165,8 +173,7 @@ def _semantic_contract_changed(
     baseline_contract = baseline_contract or {}
     current_contract = current_contract or {}
     return any(
-        baseline_contract.get(key) != current_contract.get(key)
-        for key in _SEMANTIC_CONTRACT_KEYS
+        baseline_contract.get(key) != current_contract.get(key) for key in _SEMANTIC_CONTRACT_KEYS
     )
 
 
@@ -176,9 +183,7 @@ def _cache_identity_changed(
 ) -> bool:
     baseline_contract = baseline_contract or {}
     current_contract = current_contract or {}
-    return baseline_contract.get("cache_version") != current_contract.get(
-        "cache_version"
-    )
+    return baseline_contract.get("cache_version") != current_contract.get("cache_version")
 
 
 def _manifest_fingerprint() -> str:

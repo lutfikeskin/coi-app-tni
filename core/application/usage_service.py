@@ -27,6 +27,12 @@ class UsageLogEntry:
 
 class UsageService:
     PRICING: ClassVar[dict[str, dict[str, float]]] = {
+        # OpenAI Standard short-context rates, verified 2026-10-07.
+        "gpt-6-luna": {
+            "input": 0.10 / 1_000_000,
+            "output": 0.50 / 1_000_000,
+            "cached_input": 0.01 / 1_000_000,
+        },
         "gemini-3.5-flash-lite": {
             "input": 0.30 / 1_000_000,
             "output": 2.50 / 1_000_000,
@@ -64,6 +70,15 @@ class UsageService:
         },
     }
 
+    @classmethod
+    def pricing_for(cls, model_name: str) -> dict[str, float]:
+        pricing = cls.PRICING.get(model_name)
+        if pricing is not None:
+            return pricing
+        if model_name.startswith("gpt-"):
+            raise ValueError("No extraction pricing configured for the selected OpenAI model")
+        return cls.PRICING["default"]
+
     def __init__(self, session: Session):
         self.session = session
 
@@ -75,9 +90,9 @@ class UsageService:
         cached_input_tokens: int,
         status: str,
     ) -> float:
-        if status != "success":
+        if status not in {"success", "incomplete", "refused"}:
             return 0.0
-        pricing = self.PRICING.get(model_name, self.PRICING["default"])
+        pricing = self.pricing_for(model_name)
         fresh_input = max(0, input_tokens - cached_input_tokens)
         cached_input = min(input_tokens, cached_input_tokens)
         return (
@@ -169,9 +184,12 @@ class UsageService:
         usage.total_tokens = (
             total_tokens if total_tokens is not None else input_tokens + output_tokens
         )
-        usage.cost = self._cost_for(
-            model_name, input_tokens, output_tokens, cached_input_tokens, status
-        )
+        # A successful call without token metrics remains visible and retains
+        # its conservative reservation rather than appearing free.
+        if status != "usage_unavailable" or usage.status != RESERVED_STATUS:
+            usage.cost = self._cost_for(
+                model_name, input_tokens, output_tokens, cached_input_tokens, status
+            )
         usage.status = status
         usage.request_type = request_type
         usage.correlation_id = correlation_id
@@ -179,6 +197,52 @@ class UsageService:
         usage.latency_ms = latency_ms
         self.session.commit()
         return usage
+
+    def settle_gemini_cache_usage(
+        self,
+        reservation_id: int,
+        *,
+        model_name: str,
+        input_tokens: int,
+        ttl_seconds: float,
+        correlation_id: str | None = None,
+        latency_ms: int | None = None,
+    ):
+        """Budget standard-input creation plus full TTL storage as an upper bound.
+
+        Only explicitly priced models can create caches. Storage is booked up
+        front so it cannot disappear from the daily budget or evaluation cost.
+        Early eviction may make the provider invoice slightly lower.
+        """
+        storage_rate = self.gemini_cache_storage_rate(model_name)
+        if input_tokens < 0 or not 0 < ttl_seconds <= 60:
+            raise ValueError("Invalid Gemini cache usage")
+        usage = self.session.get(ApiUsage, reservation_id)
+        if usage is None:
+            usage = ApiUsage(timestamp=datetime.utcnow())
+            self.session.add(usage)
+        usage.model_name = model_name
+        usage.input_tokens = input_tokens
+        usage.cached_input_tokens = 0
+        usage.output_tokens = 0
+        usage.total_tokens = input_tokens
+        usage.request_type = "gemini_cache_create_and_storage"
+        usage.correlation_id = correlation_id
+        usage.status = "success"
+        usage.latency_ms = latency_ms
+        usage.error_message = None
+        usage.cost = input_tokens * (
+            self.pricing_for(model_name)["input"] + storage_rate * ttl_seconds / 3600
+        )
+        self.session.commit()
+        return usage
+
+    @staticmethod
+    def gemini_cache_storage_rate(model_name: str) -> float:
+        # USD per token-hour, Gemini API Standard, verified 2026-10-07.
+        if model_name != "gemini-3.1-flash-lite":
+            raise ValueError("No explicit cache storage pricing configured for this model")
+        return 1.0 / 1_000_000
 
     def expire_stale_reservations(
         self, *, max_age: timedelta = timedelta(hours=1), now: datetime | None = None

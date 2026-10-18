@@ -231,11 +231,18 @@ class AppRuntime:
         return ReportJobExecutor(self.engine, self._artifact_store)
 
     def extraction_job_executor(self) -> ExtractionJobExecutor:
+        model_config = self.settings.extraction_config
+        api_key = (
+            self.settings.openai_api_key
+            if model_config.provider == "openai"
+            else self.settings.gemini_api_key
+        )
         return ExtractionJobExecutor(
             self.engine,
             self._artifact_store,
             malware_scanner=self._malware_scanner,
-            api_key=self.settings.gemini_api_key,
+            api_key=api_key,
+            model_config=model_config,
         )
 
     def routed_job_executor(self) -> RoutedJobExecutor:

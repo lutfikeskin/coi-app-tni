@@ -37,6 +37,7 @@ from core.database import (
     PolicyTransaction,
     init_db,
 )
+from core.extraction_contract import get_extraction_config
 from core.platform.unit_of_work import UnitOfWork
 from web.app import create_app
 from web.presenters.process_policies import process_policies_workflow_step
@@ -61,6 +62,9 @@ def _settings(**overrides) -> WebSettings:
         # The runtime takes the provider key from WebSettings, not the process
         # environment, so inline-executor tests must supply it here.
         "gemini_api_key": "test-key",
+        # These legacy test doubles implement the Gemini transport contract.
+        # Keep the production default (OpenAI/Luna) unchanged elsewhere.
+        "extraction_config": get_extraction_config({"EXTRACTION_PROVIDER": "gemini"}),
     }
     values.update(overrides)
     return WebSettings(**values)

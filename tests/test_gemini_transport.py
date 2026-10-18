@@ -113,7 +113,7 @@ def test_transport_request_timeout_is_configurable(monkeypatch):
 def test_upload_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
     usage = FakeUsageService()
     client = FakeClient()
-    transport = GeminiTransport(client=client, usage_service=usage)
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="off")
 
     document = transport.upload_document(b"pdf")
     assert isinstance(document, OpaqueDocumentReference)
@@ -127,10 +127,83 @@ def test_upload_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
     assert document.token not in transport._documents
 
 
-def test_generate_translates_uploaded_document_and_returns_neutral_usage():
+@pytest.mark.parametrize("cache_mode", ["prefix", "explicit"])
+def test_implicit_cache_modes_use_inline_pdf_and_prompt_prefix(cache_mode):
+    usage = FakeUsageService()
+    client = FakeClient()
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode=cache_mode)
+
+    document = transport.upload_document(b"pdf-bytes")
+    contents, _config = transport._sdk_request_parts(
+        _request(document=document, prompt="stable extraction prompt")
+    )
+
+    assert contents[0] == "stable extraction prompt"
+    assert contents[1].inline_data.data == b"pdf-bytes"
+    assert contents[1].inline_data.mime_type == "application/pdf"
+    client.files.upload.assert_not_called()
+    assert transport.provider_file_name(document) is None
+
+    transport.delete_document(document)
+    client.files.delete.assert_not_called()
+    assert document.token not in transport._documents
+
+
+def test_default_cache_mode_preserves_legacy_file_transport():
     usage = FakeUsageService()
     client = FakeClient()
     transport = GeminiTransport(client=client, usage_service=usage)
+
+    document = transport.upload_document(b"pdf")
+
+    assert transport.cache_mode == "off"
+    assert transport._documents[document.token].kind == "remote"
+    client.files.upload.assert_called_once()
+
+
+def test_implicit_cache_mode_falls_back_to_file_api_for_large_pdf():
+    usage = FakeUsageService()
+    client = FakeClient()
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="implicit")
+
+    with patch("modules.extraction.gemini_transport._INLINE_PDF_MAX_BYTES", 3):
+        document = transport.upload_document(b"pdf-too-large")
+
+    uploaded_path = client.files.upload.call_args.kwargs["file"]
+    assert not __import__("os").path.exists(uploaded_path)
+    contents, _config = transport._sdk_request_parts(
+        _request(document=document, prompt="stable extraction prompt")
+    )
+    assert contents == [client.uploaded, "stable extraction prompt"]
+    assert transport.provider_file_name(document) == "files/uploaded"
+
+
+def test_cache_mode_rejects_unknown_values():
+    with pytest.raises(ValueError, match="cache_mode"):
+        GeminiTransport(client=FakeClient(), usage_service=FakeUsageService(), cache_mode="bad")
+
+
+def test_close_clears_documents_and_only_closes_owned_client():
+    usage = FakeUsageService()
+    injected = MagicMock()
+    transport = GeminiTransport(client=injected, usage_service=usage, cache_mode="implicit")
+    document = transport.upload_document(b"pdf")
+    transport.close()
+    assert transport._documents == {}
+    injected.close.assert_not_called()
+    assert transport.provider_file_name(document) is None
+
+    owned = MagicMock()
+    with patch("modules.extraction.gemini_transport.genai.Client", return_value=owned):
+        owned_transport = GeminiTransport(api_key="test-key", usage_service=usage)
+    owned_transport.close()
+    owned.close.assert_called_once_with()
+
+
+def test_generate_translates_uploaded_document_and_returns_neutral_usage():
+    usage = FakeUsageService()
+    client = FakeClient()
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="off")
     document = transport.upload_document(b"pdf")
 
     result = transport.generate_structured(
@@ -194,7 +267,7 @@ def test_generate_retries_retryable_failures_with_baseline_backoff():
     assert [call.args[0] for call in sleep.call_args_list] == [1.0, 1.5]
     assert transport.retries_for("corr-retry") == 2
     assert transport.last_call_retries() == 2
-    assert usage.logged == []
+    assert usage.logged[0]["status"] == "usage_unavailable"
 
 
 def test_generate_records_non_retryable_failure_and_rethrows_same_error():
@@ -267,7 +340,7 @@ def test_retry_metadata_records_error_class_not_text():
 def test_delete_document_keeps_reference_until_provider_confirms():
     usage = FakeUsageService()
     client = FakeClient()
-    transport = GeminiTransport(client=client, usage_service=usage)
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="off")
     document = transport.upload_document(b"pdf")
 
     client.files.delete.side_effect = RuntimeError("permission denied")
@@ -289,7 +362,7 @@ def test_delete_document_keeps_reference_until_provider_confirms():
 def test_delete_document_gives_up_after_two_retries():
     usage = FakeUsageService()
     client = FakeClient()
-    transport = GeminiTransport(client=client, usage_service=usage)
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="off")
     document = transport.upload_document(b"pdf")
     client.files.delete.side_effect = RuntimeError("503 unavailable")
 
@@ -324,9 +397,28 @@ def test_generate_preserves_success_without_provider_usage_metadata():
 
     assert result.usage is None
     assert result.text == "{}"
-    assert usage.logged == []
-    # The budget reserved for the call is handed back when nothing is billable.
-    assert usage.released == [1]
+    assert usage.logged[0]["status"] == "usage_unavailable"
+    # A billable response with missing metrics keeps its conservative estimate.
+    assert usage.released == []
+
+
+def test_neutral_usage_counts_gemini_thought_tokens_as_output():
+    usage = GeminiTransport._neutral_usage(
+        SimpleNamespace(
+            prompt_token_count=11,
+            cached_content_token_count=7,
+            candidates_token_count=5,
+            thoughts_token_count=3,
+            total_token_count=26,
+        )
+    )
+
+    assert usage == TokenUsage(
+        input_tokens=11,
+        cached_input_tokens=7,
+        output_tokens=8,
+        total_tokens=26,
+    )
 
 
 def test_provider_invocation_has_no_open_accounting_transaction(mock_db_session):
@@ -503,7 +595,7 @@ def test_failed_call_settles_the_reservation_as_a_zero_cost_failure(mock_db_sess
     assert mock_db_session.query(ApiUsage).filter_by(status="reserved").count() == 0
 
 
-def test_success_without_usage_metadata_releases_the_reservation(mock_db_session):
+def test_success_without_usage_metadata_retains_a_visible_cost_estimate(mock_db_session):
     _client, transport = _seeded_transport(
         mock_db_session,
         provider_call=lambda **_kwargs: SimpleNamespace(text="{}", usage_metadata=None),
@@ -511,7 +603,9 @@ def test_success_without_usage_metadata_releases_the_reservation(mock_db_session
 
     transport.generate_structured(_request(correlation_id="corr-release"))
 
-    assert mock_db_session.query(ApiUsage).count() == 0
+    row = mock_db_session.query(ApiUsage).one()
+    assert row.status == "usage_unavailable"
+    assert row.cost == GEMINI_RESERVED_COST_PER_CALL
 
 
 def test_failure_before_the_provider_call_releases_the_reservation(mock_db_session):
@@ -566,3 +660,102 @@ def test_overlapping_calls_cannot_both_pass_the_budget_check(mock_db_session):
         .count()
         == 1
     )
+
+
+def test_explicit_cache_references_static_instructions_without_resending_them():
+    from modules.extraction.gemini_transport import SYSTEM_INSTRUCTION
+
+    client = FakeClient()
+    transport = GeminiTransport(
+        client=client, usage_service=FakeUsageService(), cache_mode="explicit"
+    )
+    document = transport.upload_document(b"%PDF-test")
+    request = _request(
+        document=document, prompt="static extraction rules", metadata={"static_prompt_cache": True}
+    )
+    with patch.object(transport, "_prompt_cache_name", return_value="cachedContents/static"):
+        contents, config = transport._sdk_request_parts(request)
+    assert len(contents) == 1
+    assert contents[0].inline_data.mime_type == "application/pdf"
+    assert config.cached_content == "cachedContents/static"
+    assert config.system_instruction is None
+    fallback_contents, fallback_config = transport._sdk_request_parts(request, allow_explicit=False)
+    assert fallback_contents[0] == request.prompt
+    assert fallback_config.system_instruction == SYSTEM_INSTRUCTION
+    assert fallback_config.cached_content is None
+
+
+def test_explicit_cache_accounting_failure_logs_sanitized_signal_without_release():
+    client = FakeClient()
+    client.models.count_tokens.return_value = SimpleNamespace(total_tokens=1500)
+    client.caches.create.return_value = SimpleNamespace(name="cachedContents/static")
+    usage = FakeUsageService()
+    accounting_error = RuntimeError("database details with private value")
+    usage.settle_gemini_cache_usage = MagicMock(side_effect=accounting_error)
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="explicit")
+
+    with (
+        patch("modules.extraction.gemini_transport.log_event") as log_event,
+        pytest.raises(RuntimeError) as raised,
+    ):
+        transport._prompt_cache_name(
+            _request(
+                model="gemini-3.1-flash-lite",
+                request_type="universal_one_shot",
+                metadata={"static_prompt_cache": True},
+                correlation_id="corr-cache",
+            )
+        )
+
+    assert raised.value is accounting_error
+    assert usage.released == []
+    log_event.assert_called_once_with(
+        "gemini_cache_accounting_failed",
+        level="error",
+        correlation_id="corr-cache",
+        status="accounting_failed",
+        metadata={"model": "gemini-3.1-flash-lite", "error_class": "RuntimeError"},
+    )
+    assert "private value" not in str(log_event.call_args)
+
+
+def test_expired_explicit_cache_falls_back_once_with_original_prompt():
+    from modules.extraction.gemini_transport import SYSTEM_INSTRUCTION
+
+    class MissingCache(Exception):
+        code = 404
+
+    client = FakeClient()
+    response = client.models.generate_content.return_value
+    client.models.generate_content.side_effect = [MissingCache(), response]
+    usage = FakeUsageService()
+    transport = GeminiTransport(client=client, usage_service=usage, cache_mode="explicit")
+    document = transport.upload_document(b"%PDF-test")
+    with (
+        patch.object(transport, "_prompt_cache_name", return_value="cachedContents/static"),
+        patch("modules.extraction.gemini_transport.invalidate") as invalidate,
+    ):
+        result = transport.generate_structured(_request(document=document, prompt="rules"))
+    assert result.text == response.text
+    assert client.models.generate_content.call_count == 2
+    first, second = client.models.generate_content.call_args_list
+    assert first.kwargs["config"].cached_content
+    assert second.kwargs["config"].cached_content is None
+    assert second.kwargs["config"].system_instruction == SYSTEM_INSTRUCTION
+    assert second.kwargs["contents"][0] == "rules"
+    invalidate.assert_called_once()
+    assert transport.last_call_retries() == 1
+    assert usage.logged[-1]["status"] == "success"
+
+
+def test_opt_in_implicit_optimization_preserves_original_document_first_order():
+    client = FakeClient()
+    transport = GeminiTransport(
+        client=client, usage_service=FakeUsageService(), cache_mode="implicit"
+    )
+    document = transport.upload_document(b"pdf-bytes")
+    contents, config = transport._sdk_request_parts(_request(document=document, prompt="rules"))
+    assert contents[0].inline_data.data == b"pdf-bytes"
+    assert contents[1] == "rules"
+    assert config.cached_content is None
+    client.files.upload.assert_not_called()

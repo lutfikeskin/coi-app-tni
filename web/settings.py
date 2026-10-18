@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from core.extraction_contract import ExtractionModelConfig, get_extraction_config
 from core.gmail_service import GmailOAuthConfig
 from core.platform.config import parse_csv
 from core.platform.production import application_environment
@@ -62,6 +63,7 @@ class WebSettings:
     gmail_token_encryption_key: str = ""
     gemini_api_key: str = ""
     openai_api_key: str = ""
+    extraction_config: ExtractionModelConfig = field(default_factory=get_extraction_config)
     asset_version: str = "dev"
 
     def __post_init__(self) -> None:
@@ -229,6 +231,7 @@ class WebSettings:
             gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
             gemini_api_key=gemini_api_key,
             openai_api_key=openai_api_key,
+            extraction_config=get_extraction_config(source),
             asset_version=asset_version,
         )
 

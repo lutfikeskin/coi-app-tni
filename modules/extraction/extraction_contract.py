@@ -9,7 +9,9 @@ from core.extraction_contract import (
     EXTRACTION_MODEL,
     ROUTING_MODEL,
     THINKING_LEVEL,
+    ExtractionModelConfig,
     extraction_contract_fingerprint,
+    get_extraction_config,
     static_carrier_hints_digest,
 )
 
@@ -18,6 +20,8 @@ __all__ = [
     "EXTRACTION_MODEL",
     "ROUTING_MODEL",
     "THINKING_LEVEL",
+    "ExtractionModelConfig",
     "extraction_contract_fingerprint",
+    "get_extraction_config",
     "static_carrier_hints_digest",
 ]

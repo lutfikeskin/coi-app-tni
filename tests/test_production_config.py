@@ -18,6 +18,7 @@ def production_env():
         "WEB_FORWARDED_ALLOW_IPS": "127.0.0.1",
         "TELEMETRY_HASH_SALT": "unit-test-salt-0123456789abcdef0123456789",
         "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
+        "OPENAI_API_KEY": "openai-test-key",
     }
 
 
@@ -75,6 +76,26 @@ def test_scheduler_refuses_the_retired_utc_bitrix_hour(production_env):
 def test_role_mismatch_is_rejected(production_env):
     with pytest.raises(ValueError, match="entry point"):
         validate_production_environment(production_env, role="worker")
+
+
+def test_production_extraction_key_matches_selected_provider(production_env):
+    production_env["SERVICE_ROLE"] = "worker"
+    production_env.pop("OPENAI_API_KEY")
+    production_env["GEMINI_API_KEY"] = "gemini-test-key"
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        validate_production_environment(production_env, role="worker")
+
+    production_env["EXTRACTION_PROVIDER"] = "gemini"
+    validate_production_environment(production_env, role="worker")
+    production_env.pop("GEMINI_API_KEY")
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        validate_production_environment(production_env, role="worker")
+
+
+def test_scheduler_does_not_require_extraction_provider_key(production_env):
+    production_env["SERVICE_ROLE"] = "scheduler"
+    production_env.pop("OPENAI_API_KEY")
+    validate_production_environment(production_env, role="scheduler")
 
 
 def test_s3_default_credential_chain_is_allowed_but_partial_pair_is_not(production_env):
@@ -286,6 +307,7 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
     production_env["GEMINI_API_KEY"] = "configured"
     validate_production_environment(production_env)
     # OpenAI needs its own key; the Gemini key does not count.
+    production_env.pop("OPENAI_API_KEY")
     production_env.update({"AGENT_PROVIDER": "openai", "AGENT_MODEL": "gpt-6-luna"})
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
         validate_production_environment(production_env)
@@ -326,3 +348,16 @@ def test_non_finite_or_non_positive_scanner_timeouts_are_refused(production_env,
     production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = value
     with pytest.raises(ValueError, match="MALWARE_SCANNER_TIMEOUT_SECONDS"):
         validate_production_environment(production_env)
+
+
+@pytest.mark.parametrize("mode", ["prefix", "explicit"])
+@pytest.mark.parametrize("role", ["web", "worker"])
+def test_experimental_gemini_cache_modes_are_blocked_in_production(production_env, mode, role):
+    production_env.update(
+        EXTRACTION_PROVIDER="gemini",
+        GEMINI_API_KEY="test-key",
+        EXTRACTION_GEMINI_CACHE_MODE=mode,
+        SERVICE_ROLE=role,
+    )
+    with pytest.raises(ValueError, match="Experimental Gemini"):
+        validate_production_environment(production_env, role=role)

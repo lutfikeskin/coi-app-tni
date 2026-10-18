@@ -163,3 +163,23 @@ def test_web_routes_pass_the_request_context_to_the_admin_service():
             if "context=" not in match.group("args"):
                 offenders.append(f"{path.relative_to(ROOT)}: {match.group(0)}")
     assert offenders == []
+
+
+def test_extraction_openai_sdk_is_confined_to_the_adapter():
+    adapter = ROOT / "modules" / "extraction" / "openai_transport.py"
+    offenders = []
+    for path in _python_files(ROOT / "modules" / "extraction"):
+        if path == adapter:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Import)
+                and any(
+                    alias.name == "openai" or alias.name.startswith("openai.")
+                    for alias in node.names
+                )
+                or isinstance(node, ast.ImportFrom)
+                and (node.module == "openai" or (node.module or "").startswith("openai."))
+            ):
+                offenders.append(str(path.relative_to(ROOT)))
+    assert offenders == []

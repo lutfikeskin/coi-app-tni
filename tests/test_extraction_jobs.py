@@ -60,6 +60,7 @@ from core.database import (
     PolicyRevision,
     init_db,
 )
+from core.extraction_contract import get_extraction_config
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.unit_of_work import UnitOfWork
@@ -2042,6 +2043,7 @@ def test_retry_failed_job_replays_same_idempotency_key(tmp_path):
 
 def test_executor_missing_api_key_fails_terminally_without_provider_records(tmp_path, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key-must-not-be-selected")
 
     def _must_not_be_called(self, *args, **kwargs):
         raise AssertionError("ExtractionService.process_pdf must not be called")
@@ -2056,7 +2058,7 @@ def test_executor_missing_api_key_fails_terminally_without_provider_records(tmp_
         engine,
         store,
         malware_scanner=AllowAllMalwareScanner(),
-        api_key="",
+        model_config=get_extraction_config({"EXTRACTION_PROVIDER": "gemini"}),
     )
     assert executor.execute(job_uuid) is False
 

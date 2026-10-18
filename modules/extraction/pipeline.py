@@ -45,7 +45,7 @@ from .document_routing import (
     routing_needs_llm_classifier,
 )
 from .extraction_assembly import assemble_extraction_result
-from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerprint
+from .extraction_contract import ExtractionModelConfig, get_extraction_config
 from .extraction_evidence import build_field_evidence
 from .extraction_hints import build_carrier_context
 from .extraction_invoke import invoke_extraction
@@ -94,12 +94,14 @@ class ExtractionPipeline:
         *,
         provider: ExtractionProvider,
         usage_service: UsageService | None = None,
+        model_config: ExtractionModelConfig | None = None,
     ):
         self.session = session
         self.usage_service = usage_service or UsageService(self.session)
         self.run_service = ExtractionRunService(self.session)
         self.kb = CarrierKnowledgeBase()
         self._provider = provider
+        self.model_config = model_config or get_extraction_config()
 
     def run(
         self,
@@ -134,7 +136,7 @@ class ExtractionPipeline:
             validate_pdf_page_count(page_count)
         except UnsupportedMediaError as exc:
             return None, {"source": "error", "cost": 0}, str(exc)
-        cache_scope = extraction_result_cache_scope(user_policy_type, user_document_type)
+        cache_scope = f"{extraction_result_cache_scope(user_policy_type, user_document_type)}_{self.model_config.fingerprint()}"
         ctx = ExtractionContext(
             file_bytes=file_bytes,
             file_hash=processor.get_hash(),
@@ -143,6 +145,9 @@ class ExtractionPipeline:
             correlation_id=correlation_id or new_correlation_id("extract"),
         )
         ctx.usage_metadata["correlation_id"] = ctx.correlation_id
+        ctx.usage_metadata["provider"] = self.model_config.provider
+        ctx.usage_metadata["model"] = self.model_config.extraction_model
+        ctx.usage_metadata["config_fingerprint"] = self.model_config.fingerprint()
         ctx.usage_metadata["extraction_mode"] = "manual" if user_policy_type else "auto"
 
         try:
@@ -151,6 +156,7 @@ class ExtractionPipeline:
                 document_sha256=ctx.file_hash,
                 requested_policy_type=user_policy_type,
                 actor_user_id=actor_user_id,
+                model_config=self.model_config,
             )
             ctx.extraction_run_id = run.id
             self._record_run_step(ctx, "validated", "success")
@@ -203,12 +209,13 @@ class ExtractionPipeline:
             cached_profile = self._profile_for_result(cached_result, ctx)
             if isinstance(cached_result, dict):
                 self._apply_cached_classification(cached_result, ctx)
-                self._mark_cached_verification(cached_result, cached_profile)
-            self._apply_deterministic_validation(
-                cached_result,
-                ctx,
-                cached_profile,
-            )
+                if not self._is_non_extractable_result(cached_result):
+                    self._mark_cached_verification(cached_result, cached_profile)
+                    self._apply_deterministic_validation(
+                        cached_result,
+                        ctx,
+                        cached_profile,
+                    )
             outcome = cache_hit_outcome(self.session, cached_result, ctx, page_count, started_at)
             self._finish_run(
                 ctx,
@@ -229,7 +236,7 @@ class ExtractionPipeline:
             uploaded_file = self._upload_document(file_bytes, status_callback)
             self._record_run_step(
                 ctx,
-                "gemini_context",
+                "provider_context",
                 "uploaded",
                 duration_ms=_elapsed_ms(context_started),
             )
@@ -253,6 +260,8 @@ class ExtractionPipeline:
                     self._provider,
                     uploaded_file=uploaded_file,
                     correlation_id=ctx.correlation_id,
+                    model=self.model_config.routing_model,
+                    thinking_level=self.model_config.thinking_level,
                 ),
             )
             ctx.classification = decision.classification
@@ -274,6 +283,8 @@ class ExtractionPipeline:
                     processor,
                     started_at,
                 )
+                if isinstance(outcome.data, dict):
+                    self._save_cached_result(cache_system, ctx, outcome.data, cache_scope)
                 self._finish_run(
                     ctx,
                     "non_extractable",
@@ -319,12 +330,14 @@ class ExtractionPipeline:
                 unreliable_fields=carrier_ctx.unreliable_fields,
                 correlation_id=ctx.correlation_id,
                 profile=profile,
+                model=self.model_config.extraction_model,
+                thinking_level=self.model_config.thinking_level,
             )
             self._record_run_step(
                 ctx,
                 "invocation",
                 "success",
-                metadata={"model": EXTRACTION_MODEL},
+                metadata={"model": self.model_config.extraction_model},
                 duration_ms=_elapsed_ms(invocation_started),
             )
             self._record_llm_usage(ctx, response)
@@ -421,26 +434,7 @@ class ExtractionPipeline:
                 uploaded_file=uploaded_file,
             )
 
-            save_started = time.perf_counter()
-            try:
-                cache_system.save(ctx.file_hash, final_result, cache_scope)
-                self._record_run_step(
-                    ctx,
-                    "local_cache_save",
-                    "success",
-                    duration_ms=_elapsed_ms(save_started),
-                )
-            except SoftTimeLimitExceeded:
-                raise
-            except Exception as e:
-                logger.error(f"Failed to save cache: {error_summary(e)}")
-                self._record_run_step(
-                    ctx,
-                    "local_cache_save",
-                    "failed",
-                    metadata={"error_class": type(e).__name__},
-                    duration_ms=_elapsed_ms(save_started),
-                )
+            self._save_cached_result(cache_system, ctx, final_result, cache_scope)
 
             if uploaded_file is not None:
                 document_to_cleanup = uploaded_file
@@ -494,10 +488,43 @@ class ExtractionPipeline:
             self._warn_orphaned_provider_document(ctx, uploaded_file)
         self._record_run_step(
             ctx,
-            "gemini_file_cleanup",
+            "provider_file_cleanup",
             cleanup_status,
             duration_ms=_elapsed_ms(cleanup_started),
         )
+
+    @staticmethod
+    def _is_non_extractable_result(result: dict | None) -> bool:
+        return isinstance(result, dict) and result.get("extractable") is False
+
+    def _save_cached_result(
+        self,
+        cache_system: ExtractionCache,
+        ctx: ExtractionContext,
+        result: dict,
+        cache_scope: str,
+    ) -> None:
+        """Best-effort cache save shared by normal and blocked outcomes."""
+        save_started = time.perf_counter()
+        try:
+            cache_system.save(ctx.file_hash, result, cache_scope)
+            self._record_run_step(
+                ctx,
+                "local_cache_save",
+                "success",
+                duration_ms=_elapsed_ms(save_started),
+            )
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            logger.error(f"Failed to save cache: {error_summary(exc)}")
+            self._record_run_step(
+                ctx,
+                "local_cache_save",
+                "failed",
+                metadata={"error_class": type(exc).__name__},
+                duration_ms=_elapsed_ms(save_started),
+            )
 
     def _warn_orphaned_provider_document(self, ctx: ExtractionContext, uploaded_file) -> None:
         """Record the provider file id of a document whose cleanup failed.
@@ -511,7 +538,7 @@ class ExtractionPipeline:
         try:
             persist_event(
                 self.session,
-                "gemini_file_cleanup_failed",
+                "provider_file_cleanup_failed",
                 category="extraction",
                 level="warning",
                 correlation_id=ctx.correlation_id,
@@ -522,7 +549,7 @@ class ExtractionPipeline:
             raise
         except Exception:
             logger.warning(
-                "gemini_file_cleanup_failed correlation_id={} provider_file_name={}",
+                "provider_file_cleanup_failed correlation_id={} provider_file_name={}",
                 ctx.correlation_id,
                 metadata["provider_file_name"],
             )
@@ -648,7 +675,7 @@ class ExtractionPipeline:
         )
         if not total_tokens:
             total_tokens = input_tokens + output_tokens
-        model = str(getattr(response, "model", None) or EXTRACTION_MODEL)
+        model = str(getattr(response, "model", None) or self.model_config.extraction_model)
         pricing = self.usage_service.PRICING.get(model, self.usage_service.PRICING["default"])
         fresh_input = max(0, input_tokens - cached_input_tokens)
         cost = (
@@ -722,7 +749,8 @@ class ExtractionPipeline:
                 targets,
                 document=uploaded_file,
                 correlation_id=ctx.correlation_id,
-                model=EXTRACTION_MODEL,
+                model=self.model_config.extraction_model,
+                thinking_level=self.model_config.thinking_level,
             )
             if request is None:
                 raise ValueError("targeted verification request unavailable")
@@ -908,7 +936,7 @@ class ExtractionPipeline:
                     "extraction_goal": extraction_goal,
                     "routing_source": routing_source,
                     "quality_flags": quality_flags,
-                    "config_fingerprint": extraction_contract_fingerprint(),
+                    "config_fingerprint": self.model_config.fingerprint(),
                 },
             )
         except SoftTimeLimitExceeded:

@@ -14,6 +14,7 @@ from typing import Any
 from .contract import (
     _FROZEN_QUALITY_PATHS,
     M07_DIAGNOSTIC_PROTOCOL_VERSION,
+    M07_DIAGNOSTIC_STAGE_ALIASES,
     M07_DIAGNOSTIC_STAGES,
     M07_PROTOCOL_ID,
     M07_PROTOCOL_VERSION,
@@ -38,7 +39,7 @@ def _m07_stage_aggregates(steps: Any) -> dict[str, dict[str, int]]:
     for entry in steps:
         if not isinstance(entry, dict):
             continue
-        stage = entry.get("name")
+        stage = M07_DIAGNOSTIC_STAGE_ALIASES.get(entry.get("name"), entry.get("name"))
         if stage not in M07_DIAGNOSTIC_STAGES or stage in counted:
             continue
         duration = entry.get("duration_ms")
@@ -76,8 +77,11 @@ def _safe_m07_stage_aggregates(value: Any) -> dict[str, dict[str, int]]:
     safe: dict[str, dict[str, int]] = {}
     if not isinstance(value, dict):
         return safe
-    for stage in M07_DIAGNOSTIC_STAGES:
-        entry = value.get(stage)
+    counted: set[str] = set()
+    for raw_stage, entry in value.items():
+        stage = M07_DIAGNOSTIC_STAGE_ALIASES.get(raw_stage, raw_stage)
+        if stage not in M07_DIAGNOSTIC_STAGES or stage in counted:
+            continue
         if not isinstance(entry, dict):
             continue
         fields: list[int] = []
@@ -92,6 +96,7 @@ def _safe_m07_stage_aggregates(value: Any) -> dict[str, dict[str, int]]:
                 break
             fields.append(item)
         if len(fields) == 3:
+            counted.add(stage)
             safe[stage] = {
                 "completed_step_count": fields[0],
                 "total_duration_ms": fields[1],

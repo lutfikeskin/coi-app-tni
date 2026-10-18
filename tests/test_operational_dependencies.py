@@ -18,6 +18,7 @@ def _env(*, app_env: str = "production") -> dict[str, str]:
         "WEB_S3_SECRET_KEY": "secret",
         "TELEMETRY_HASH_SALT": "unit-test-salt-0123456789abcdef0123456789",
         "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
+        "OPENAI_API_KEY": "openai-test-key",
     }
 
 

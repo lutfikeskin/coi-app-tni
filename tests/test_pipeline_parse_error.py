@@ -91,6 +91,7 @@ class TestPipelineParseError:
         assert error_msg == "Extraction Parse Error"
         assert usage is not None
         assert usage.get("duration_ms") is not None
+        mock_cache.save.assert_not_called()
 
 
 class FakeClock:
@@ -110,7 +111,7 @@ SUCCESS_CLOCK_TICKS = [
     0.010,
     0.020,  # cache_lookup: 10ms
     0.045,
-    0.070,  # gemini_context: 25ms
+    0.070,  # provider_context: 25ms
     0.110,
     0.150,  # routing: 40ms
     0.450,
@@ -124,7 +125,7 @@ SUCCESS_CLOCK_TICKS = [
     0.795,
     0.798,  # local_cache_save: 3ms
     0.803,
-    0.807,  # gemini_file_cleanup: 4ms (after cache save)
+    0.807,  # provider_file_cleanup: 4ms (after cache save)
 ]
 
 
@@ -245,7 +246,7 @@ class TestPipelineDiagnosticStages:
         assert "duration_ms" not in steps["validated"]
         expected_durations = {
             "cache_lookup": 10,
-            "gemini_context": 25,
+            "provider_context": 25,
             "routing": 40,
             "invocation": 300,
             "response_parse": 5,
@@ -260,7 +261,7 @@ class TestPipelineDiagnosticStages:
             assert step["duration_ms"] >= 0
         assert steps["completed"]["status"] == "success"
         step_names = [step["name"] for step in saved.steps_json]
-        assert step_names.index("gemini_file_cleanup") < step_names.index("completed")
+        assert step_names.index("provider_file_cleanup") < step_names.index("completed")
 
         transport.upload_document.assert_called_once_with(b"%PDF-mock-bytes")
         transport.get_reusable_cache.assert_not_called()
@@ -279,13 +280,13 @@ class TestPipelineDiagnosticStages:
         assert error is None
         saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
         steps = _steps_by_name(saved.steps_json)
-        assert steps["gemini_context"] == {
-            "name": "gemini_context",
+        assert steps["provider_context"] == {
+            "name": "provider_context",
             "status": "uploaded",
             "duration_ms": 25,
         }
         transport.upload_document.assert_called_once()
-        cleanup = steps["gemini_file_cleanup"]
+        cleanup = steps["provider_file_cleanup"]
         assert set(cleanup) == {"name", "status", "duration_ms"}
         assert cleanup["status"] == "success"
         assert isinstance(cleanup["duration_ms"], int)
@@ -302,7 +303,7 @@ class TestPipelineDiagnosticStages:
         assert error is None
         saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
         steps = _steps_by_name(saved.steps_json)
-        cleanup = steps["gemini_file_cleanup"]
+        cleanup = steps["provider_file_cleanup"]
         assert set(cleanup) == {"name", "status", "duration_ms"}
         assert cleanup["status"] == "failed"
         transport.delete_document.assert_called_once()
@@ -314,7 +315,7 @@ class TestPipelineDiagnosticStages:
 
         warned = (
             mock_db_session.query(AppEvent)
-            .filter(AppEvent.event_name == "gemini_file_cleanup_failed")
+            .filter(AppEvent.event_name == "provider_file_cleanup_failed")
             .all()
         )
         assert len(warned) == 1

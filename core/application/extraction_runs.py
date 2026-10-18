@@ -17,6 +17,7 @@ from core.extraction_contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
+    ExtractionModelConfig,
     extraction_contract_fingerprint,
 )
 from core.telemetry import new_correlation_id
@@ -163,6 +164,7 @@ class ExtractionRunService:
         document_sha256: str,
         requested_policy_type: str | None,
         actor_user_id: int | None = None,
+        model_config: ExtractionModelConfig | None = None,
     ) -> ExtractionRun:
         """Create a durable operational record before any provider call.
 
@@ -178,9 +180,9 @@ class ExtractionRunService:
             actor_user_id=int(actor_user_id) if actor_user_id is not None else None,
             status="started",
             contract_version=EXTRACTION_CONTRACT_VERSION,
-            routing_model=ROUTING_MODEL,
-            extraction_model=EXTRACTION_MODEL,
-            config_fingerprint=extraction_contract_fingerprint(),
+            routing_model=model_config.routing_model if model_config else ROUTING_MODEL,
+            extraction_model=model_config.extraction_model if model_config else EXTRACTION_MODEL,
+            config_fingerprint=extraction_contract_fingerprint(model_config),
             steps_json=[],
         )
         self.session.add(run)

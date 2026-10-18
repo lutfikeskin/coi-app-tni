@@ -33,6 +33,20 @@ def _decision():
     )
 
 
+def _non_extractable_decision():
+    return RoutingDecision(
+        classification={
+            "document_type": "quote",
+            "policy_type": "commercial_auto",
+            "confidence": "high",
+        },
+        scoped_policy_type="commercial_auto",
+        extraction_goal=None,
+        extractable=False,
+        skip_reason="text_hints",
+    )
+
+
 def _transport():
     transport = MagicMock()
     transport.upload_document.return_value = OpaqueDocumentReference("document-ref")
@@ -230,3 +244,80 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
     assert saved.quality_flags_json["validation"] == data["validation"]["summary"]
     assert saved.resolved_policy_type == "commercial_auto"
     assert saved.document_type == "declarations_page"
+
+
+def test_non_extractable_result_is_cached_and_reused_without_validation_or_provider(
+    mock_db_session,
+):
+    cache = MagicMock()
+    cache.get.return_value = None
+    processor = _processor()
+    transport = _transport()
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    profile = MagicMock()
+
+    patches = [
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch(
+            "modules.extraction.pipeline.resolve_routing",
+            return_value=_non_extractable_decision(),
+        ),
+        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
+        patch("modules.extraction.pipeline.get_product_profile", return_value=profile),
+    ]
+    for context in patches:
+        context.__enter__()
+    try:
+        first_data, _first_usage, first_error = pipeline.run(b"%PDF-non-extractable")
+        cached_payload = dict(cache.save.call_args.args[1])
+        cache.get.return_value = cached_payload
+        second_data, second_usage, second_error = pipeline.run(b"%PDF-non-extractable")
+    finally:
+        for context in reversed(patches):
+            context.__exit__(None, None, None)
+
+    assert first_error is None
+    assert second_error is None
+    assert first_data["extractable"] is False
+    assert second_data["extractable"] is False
+    assert second_data["document_type"] == first_data["document_type"] == "quote"
+    assert second_data["message"] == first_data["message"]
+    assert second_usage["source"] == "cache"
+    assert transport.upload_document.call_count == 1
+    assert transport.delete_document.call_count == 1
+    transport.generate_structured.assert_not_called()
+    profile.validate_result.assert_not_called()
+    assert cache.save.call_count == 1
+
+
+def test_force_refresh_bypasses_non_extractable_result_cache(mock_db_session):
+    cache = MagicMock()
+    cache.get.return_value = {
+        "document_type": "quote",
+        "extractable": False,
+        "message": "cached quote",
+        "classification": _non_extractable_decision().classification,
+    }
+    processor = _processor()
+    transport = _transport()
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch(
+            "modules.extraction.pipeline.resolve_routing",
+            return_value=_non_extractable_decision(),
+        ) as resolve_routing,
+        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
+    ):
+        data, usage, error = pipeline.run(b"%PDF-non-extractable", force_refresh=True)
+
+    assert error is None
+    assert usage.get("source") != "cache"
+    assert data["extractable"] is False
+    assert resolve_routing.call_count == 1
+    assert transport.upload_document.call_count == 1
+    transport.generate_structured.assert_not_called()
+    assert cache.save.call_count == 1

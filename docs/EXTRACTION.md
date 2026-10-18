@@ -1,6 +1,6 @@
 # Document extraction
 
-This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. Prompt and response-schema details remain in `modules/extraction/`; this document records the behavior that callers and operators can rely on.
+This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary. OpenAI GPT-6 Luna is the default provider/model selection; Gemini remains available for compatibility and baseline comparisons. Prompt and response-schema details remain in `modules/extraction/`; this document records the behavior that callers and operators can rely on.
 
 ## Pipeline
 
@@ -10,7 +10,7 @@ The production entry point is `modules.extraction.process_pdf`, also exposed thr
 PDF preflight
 → local cache lookup
 → document upload to the provider
-→ deterministic text hints or Gemini classification
+→ deterministic text hints or provider classification
 → document taxonomy and product routing
 → one structured extraction call
 → JSON parsing and post-processing
@@ -44,19 +44,27 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ## Provider boundary and contract identity
 
-`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Provider SDK objects remain inside their adapters (`modules/extraction/openai_transport.py` and `modules/extraction/gemini_transport.py`). The selected adapter owns uploaded-file references or document input, applies the configured reasoning/PDF-detail options where supported, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and retries retryable provider failures up to two times. Provider selection is carried by `ExtractionModelConfig`; orchestration and product modules do not inspect SDK types.
 
-The current contract identity is defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
+The current contract identity and runtime model selection are defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
 
 | Field | Current value |
 | --- | --- |
-| Routing model | `gemini-3.1-flash-lite` |
-| Extraction model | `gemini-3.1-flash-lite` |
-| Thinking level | `minimal` |
-| Contract version | `2026.09.30.1` |
-| Fingerprint | Derived from the values above and the carrier-hints digest |
+| Provider | `openai` by default; `gemini` for compatibility/baseline runs |
+| Routing model | `gpt-6-luna` by default; provider-specific model when Gemini is selected |
+| Extraction model | `gpt-6-luna` by default; provider-specific model when Gemini is selected |
+| Reasoning effort | `none` by default for Luna; `minimal` is the Gemini default |
+| PDF detail | `auto` by default; `high` or `low` are available for providers that support them |
+| Contract version | Defined by the checked-in contract module |
+| Fingerprint | Derived from provider, models, reasoning/PDF options, contract version, and carrier-hints digest; it scopes local result-cache entries |
 
 Each durable `ExtractionRun` is created before a provider call when persistence is available. It records contract/model identity, route, goal, status, bounded step metadata, token/cost/latency totals, and optional saved entity links. It does not store raw PDFs, raw model responses, or sensitive policy values in run metadata. Provider usage is accounted in `api_usage` and grouped by correlation ID.
+
+Production web and worker startup fails when the API key selected by
+`EXTRACTION_PROVIDER` is missing. The default OpenAI selection therefore
+requires `OPENAI_API_KEY`; Gemini compatibility runs require
+`EXTRACTION_PROVIDER=gemini` and `GEMINI_API_KEY` on every extraction-capable
+process.
 
 ## Validation and review authority
 
@@ -74,7 +82,7 @@ The evaluation entry point is:
 .\.venv\Scripts\python.exe scripts\run_extraction_evaluation.py
 ```
 
-Without `ACCURACY_ALLOW_LIVE=1`, the command performs provider-free fixture inventory and readiness checks. Provider-backed runs require `GEMINI_API_KEY`, an explicit positive `ACCURACY_MAX_PROVIDER_COST_USD`, and a selected tier. `ACCURACY_TIER` is `sanitized`, `private`, or `release`; `ACCURACY_MAX_CASES` bounds the run. Release readiness requires the manifest's required sanitized fixtures and the configured private holdout corpus. The private corpus path is supplied by `EXTRACTION_PRIVATE_ACCURACY_ROOT` and stays outside the repository.
+Without `ACCURACY_ALLOW_LIVE=1`, the command performs provider-free fixture inventory and readiness checks. Provider-backed runs require the API key selected by `EXTRACTION_PROVIDER` (`OPENAI_API_KEY` by default, or `GEMINI_API_KEY` for the Gemini baseline), an explicit positive `ACCURACY_MAX_PROVIDER_COST_USD`, and a selected tier. `ACCURACY_TIER` is `sanitized`, `private`, or `release`; `ACCURACY_MAX_CASES` bounds the run. Release readiness requires the manifest's required sanitized fixtures and the configured private holdout corpus. The private corpus path is supplied by `EXTRACTION_PRIVATE_ACCURACY_ROOT` and stays outside the repository.
 
 The committed manifest is [`tests/accuracy_manifest.json`](../tests/accuracy_manifest.json), and the tracked reference is [`tests/accuracy_baseline.json`](../tests/accuracy_baseline.json). Reports are written under the ignored `artifacts/` directory. Reports contain aggregate metrics, contract identity, and bounded diagnostics; they must not contain document text, expected or extracted values, or customer identifiers. A finite fixture corpus describes measured behavior for that cohort and does not establish universal accuracy.
 
@@ -86,7 +94,7 @@ Do not run live provider evaluation against customer PDFs without explicit autho
 
 ## Privacy and operational boundaries
 
-The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
+The current pipeline sends the uploaded PDF to the selected provider through its adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
 
 ## Evidence
 
@@ -95,7 +103,18 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 | Pipeline composition and lifecycle | [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
 | Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`core/document_taxonomy.py`](../core/document_taxonomy.py) |
 | Product profiles | [`modules/extraction/product_profiles.py`](../modules/extraction/product_profiles.py), [`modules/extraction/products/commercial_auto/`](../modules/extraction/products/commercial_auto/) |
-| Provider boundary and Gemini adapter | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
+| Provider boundary and adapters | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/openai_transport.py`](../modules/extraction/openai_transport.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
 | Contract identity and cache version | [`core/extraction_contract.py`](../core/extraction_contract.py), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
 | Validation and review disposition | [`modules/extraction/validation/`](../modules/extraction/validation/), [`modules/extraction/products/commercial_auto/validators.py`](../modules/extraction/products/commercial_auto/validators.py) |
 | Evaluation harness | [`modules/extraction/evaluation/`](../modules/extraction/evaluation/), [`tests/accuracy_harness.py`](../tests/accuracy_harness.py) |
+
+
+### Gemini transport and caching
+
+The default Gemini `off` mode preserves the legacy Files API transport and original document-first ordering. It does not disable Google's automatic caching or the application result cache. The opt-in `implicit` mode sends PDFs of at most 10 MiB inline and removes upload/delete round trips; larger PDFs retain the Files API and cleanup retries. The 25-PDF evaluation found faster inline responses, but source-fact differences prevent a zero-regression rollout recommendation. The adapter closes SDK clients it owns and meters both generated and thinking output tokens. A successful response missing usage metadata remains visible as `usage_unavailable`, with the reservation retained as an estimate.
+
+The application result cache also stores valid non-extractable classifications, returning the same blocked result without another provider call. Provider and parse failures remain uncached. Force refresh bypasses cached blocked results just as it does extracted policies.
+
+Gemini automatic caching remains provider-managed and cannot be guaranteed by the application. Re-uploading an identical PDF normally uses the existing 24-hour application result cache and makes no provider calls; `force_refresh=True` bypasses it. Provider, model, reasoning, document selection, source cache version, and Gemini cache mode isolate these results.
+
+A shared static-instruction prefix cache was evaluated, including token counting, a 60-second TTL, bounded process-local bookkeeping, budget reservations, and conservative creation/storage estimates. Moving instructions before the PDF caused a source-confirmed combined UM/UIM regression. The `prefix` and `explicit` experiments are therefore blocked by production startup; the default retains the legacy transport and original order. Targeted verification prompts and customer PDFs never enter the shared static-instruction cache. See [Gemini cache evaluation](GEMINI_CACHE_OPTIMIZATION.md) for measurements and limits.

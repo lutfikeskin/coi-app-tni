@@ -577,6 +577,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
 
 
 def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
+    from core.extraction_contract import get_extraction_config
     from modules.extraction.extraction_types import ExtractionContext
     from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
@@ -598,6 +599,7 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
 
     profile = CountingProfile()
     pipeline = object.__new__(ExtractionPipeline)
+    pipeline.model_config = get_extraction_config()
     transport = MagicMock()
     transport.last_call_retries.return_value = 0
     transport.retries_for.return_value = 0
@@ -631,6 +633,7 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
 
 
 def test_request_build_failure_keeps_initial_result_and_revalidates():
+    from core.extraction_contract import get_extraction_config
     from modules.extraction.extraction_types import ExtractionContext
     from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
@@ -655,6 +658,7 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
     provider.retries_for.return_value = 0
     provider.last_call_retries.return_value = 0
     pipeline = object.__new__(ExtractionPipeline)
+    pipeline.model_config = get_extraction_config()
     pipeline._provider = provider
     pipeline.run_service = MagicMock()
     pipeline.usage_service = MagicMock()

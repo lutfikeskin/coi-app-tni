@@ -179,6 +179,16 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
                 context.user_id
             )
             cache.put_unread(context.user_id, unread_count)
+    extraction_config = request.app.state.runtime.settings.extraction_config
+    extraction_provider_label = {
+        "openai": "OpenAI",
+        "gemini": "Gemini",
+    }.get(extraction_config.provider, extraction_config.provider.title())
+    extraction_api_key = (
+        request.app.state.runtime.settings.openai_api_key
+        if extraction_config.provider == "openai"
+        else request.app.state.runtime.settings.gemini_api_key
+    )
     email = context.user_email or ""
     local = email.split("@", 1)[0]
     parts = [part for part in local.replace(".", " ").replace("_", " ").split() if part]
@@ -205,9 +215,8 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "role_label": "Admin" if context.is_admin else "Operator",
         "csrf_token": request.state.web_session.csrf_token,
         "gmail": gmail,
-        "gemini_status": (
-            "Configured" if request.app.state.runtime.settings.gemini_api_key else "Not configured"
-        ),
+        "extraction_provider_label": extraction_provider_label,
+        "extraction_status": "Configured" if extraction_api_key else "Not configured",
         "usage_visible": usage_visible,
         "usage_status": usage_status,
         "daily_cost": daily_cost,

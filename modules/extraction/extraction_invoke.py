@@ -72,6 +72,8 @@ def invoke_extraction(
     unreliable_fields: list[str] | None = None,
     correlation_id: str | None = None,
     profile=None,
+    model: str = EXTRACTION_MODEL,
+    thinking_level: str = THINKING_LEVEL,
 ):
     """Run the one-shot extraction LLM call for the given taxonomy goal."""
     dispatch_key = extraction_goal if extraction_goal in _EXTRACTION_DISPATCH else "full_policy"
@@ -96,12 +98,14 @@ def invoke_extraction(
         schema = schema_fn(scoped_policy_type)
 
     request = StructuredGenerationRequest(
-        model=EXTRACTION_MODEL,
+        model=model,
         prompt=prompt,
         response_schema=schema,
         document=uploaded_file,
-        thinking_level=THINKING_LEVEL,
+        thinking_level=thinking_level,
         request_type=request_type,
         correlation_id=correlation_id,
+        # These builders contain taxonomy/rules only, never extracted document facts.
+        metadata={"static_prompt_cache": True},
     )
     return transport.generate_structured(request)

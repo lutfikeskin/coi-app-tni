@@ -1,5 +1,6 @@
 """Shared extraction entry point for UI and integration callers."""
 
+from core.extraction_contract import ExtractionModelConfig
 from modules.extraction.entry import process_pdf
 
 
@@ -18,6 +19,7 @@ class ExtractionService:
         correlation_id: str | None = None,
         actor_user_id: int | None = None,
         pdf_document=None,
+        model_config: ExtractionModelConfig | None = None,
     ):
         return process_pdf(
             file_bytes,
@@ -30,4 +32,5 @@ class ExtractionService:
             session=self.session,
             actor_user_id=actor_user_id,
             pdf_document=pdf_document,
+            model_config=model_config,
         )
