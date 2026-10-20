@@ -194,6 +194,31 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 | `AGENT_USER_DAILY_TOKENS` | half of `AGENT_DAILY_TOKENS` | Tokens one user may use per US Eastern day (charged, plus the reservation of a running reply), so no single account can use up the deployment budget. Must be between one reply's reservation (`AGENT_MAX_REQUESTS` × (`AGENT_INPUT_TOKENS` + `AGENT_OUTPUT_TOKENS`), 208,384 by default) and `AGENT_DAILY_TOKENS`; the default is never below one reservation. |
 | `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |
 
+## Inbox triage
+
+Off by default. Shadow mode only: reads one shared mailbox and records COI
+requests for review; it sends nothing and writes nothing to Bitrix. Details
+and setup: [`INBOX_TRIAGE.md`](INBOX_TRIAGE.md).
+
+Web and worker both need `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`
+and `GMAIL_TOKEN_ENCRYPTION_KEY` (the worker refreshes the mailbox grant), and
+the worker needs `GEMINI_API_KEY`. Values outside the bounds fail startup.
+
+| Variable | Default | Description |
+|---|---|---|
+| `INBOX_TRIAGE_ENABLED` | `false` | `true` turns checks on. Requires `INBOX_TRIAGE_MAILBOX`. |
+| `INBOX_TRIAGE_MAILBOX` | empty | The shared mailbox to read, e.g. `sales@truckersnational.com`. Connect signs in as this account. |
+| `INBOX_TRIAGE_OAUTH_REDIRECT_URI` | empty | `https://<public origin>/admin/inbox-triage/callback`. Must be registered in Google Cloud. Without it the page cannot connect the mailbox. |
+| `JEV_API_KEY` | empty | **Secret.** TypeSafe API key for the Jev classifier (worker). Empty: Gemini classifies instead. |
+| `JEV_BASE_URL`, `JEV_MODEL` | `https://api.typesafe.ai/v1`, `jev-latest` | Jev endpoint (https only) and model. |
+| `INBOX_TRIAGE_EXTRACT_MODEL` | `gemini-3.1-flash-lite` | Gemini model that reads the request details. |
+| `INBOX_TRIAGE_ACCEPT_THRESHOLD`, `INBOX_TRIAGE_REVIEW_THRESHOLD` | 0.8, 0.4 | Jev score at or above which an email is a COI request, or a "maybe". Review must not exceed accept. |
+| `INBOX_TRIAGE_POLL_MINUTES` | 5 | Scheduler: minutes between checks (1 to 60). |
+| `INBOX_TRIAGE_LOOKBACK_DAYS`, `INBOX_TRIAGE_MAX_PER_RUN` | 2, 50 | How far back each check lists inbox mail (1 to 14 days), and at most how many messages (1 to 200). |
+| `INBOX_TRIAGE_MAX_ATTEMPTS` | 3 | Tries per email before a failure is final (1 to 10). |
+| `INBOX_TRIAGE_RETENTION_DAYS` | 90 | Days a checked email's row is kept (7 to 3650). |
+| `INBOX_TRIAGE_REQUEST_SECONDS` | 30 | Timeout for each Jev or Gemini call (5 to 120). |
+
 ## Development only
 
 Not used in production: `APP_PASSWORD`, `WEB_LOCAL_ADMIN_EMAIL`,

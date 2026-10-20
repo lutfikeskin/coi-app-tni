@@ -80,6 +80,9 @@ NAV_ITEMS = (
     ),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
     NavItem("Assistant", "/admin/assistant", Capability.AGENT_SKILLS_MANAGE, "admin", "activity"),
+    NavItem(
+        "Inbox Triage", "/admin/inbox-triage", Capability.INBOX_TRIAGE_MANAGE, "admin", "inbox"
+    ),
 )
 
 
@@ -100,6 +103,7 @@ PAGE_TITLES = {
     "/documents/verify": "Verify Document",
     "/admin/settings": "Settings",
     "/admin/assistant": "Assistant",
+    "/admin/inbox-triage": "Inbox Triage",
 }
 
 

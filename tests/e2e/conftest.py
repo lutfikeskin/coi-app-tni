@@ -91,6 +91,8 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
         COI_HOLDERS_PATH=str(holders_path),
         WEB_LOCAL_ADMIN_EMAIL="local-admin@localhost",
         WEB_MUTATION_RATE_LIMIT="1000",
+        # Inbox triage stays off; the mailbox name scopes its review page.
+        INBOX_TRIAGE_MAILBOX="sales@example.com",
     )
     if e2e_database_url:
         env["DATABASE_URL"] = e2e_database_url

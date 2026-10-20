@@ -21,11 +21,15 @@ GOOGLE_IDENTITY_SCOPES = (
     "https://www.googleapis.com/auth/userinfo.profile",
 )
 GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
+# Inbox triage reads the shared mailbox; it never sends, labels or deletes.
+GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 GOOGLE_LOGIN_SCOPES = GOOGLE_IDENTITY_SCOPES
 GMAIL_CONNECT_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_COMPOSE_SCOPE)
 GOOGLE_ID_TOKEN_CLOCK_SKEW_SECONDS = 60
 GMAIL_OAUTH_PURPOSE = "gmail_compose"
 GOOGLE_LOGIN_PURPOSE = "google_login"
+INBOX_TRIAGE_OAUTH_PURPOSE = "inbox_triage_read"
+INBOX_TRIAGE_CONNECT_SCOPES = (*GOOGLE_IDENTITY_SCOPES, GMAIL_READONLY_SCOPE)
 
 GMAIL_DRAFT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 GMAIL_HTTP_TIMEOUT_SEC = 60
@@ -177,6 +181,7 @@ def build_authorization_url(
     state: str | None = None,
     scopes: tuple[str, ...] | list[str] | None = None,
     force_consent: bool = False,
+    login_hint: str | None = None,
 ) -> tuple[str, str, str | None]:
     from google_auth_oauthlib.flow import Flow
 
@@ -192,6 +197,8 @@ def build_authorization_url(
     }
     if force_consent:
         authorization_kwargs["prompt"] = "consent"
+    if login_hint:
+        authorization_kwargs["login_hint"] = login_hint
     authorization_url, generated_state = flow.authorization_url(**authorization_kwargs)
     return authorization_url, generated_state, getattr(flow, "code_verifier", None)
 

@@ -17,7 +17,7 @@ Current user-facing contracts for the FastAPI, Jinja, and HTMX presentation of t
 | Anonymous | Sign-in and access-status surfaces only |
 | Pending or denied user | Access-status surfaces only |
 | Operator | Dashboard, Process Policies, Database, document creation, and permitted policy actions |
-| Admin | Operator access plus Bitrix Premiums, Telemetry, Evaluation Corpus, Audit Log, Settings, and the assistant when enabled |
+| Admin | Operator access plus Bitrix Premiums, Telemetry, Evaluation Corpus, Audit Log, Settings, Inbox Triage, and the assistant when enabled |
 
 Every route enforces its capability on the server. Hidden navigation is not an authorization boundary.
 
@@ -42,7 +42,7 @@ Every route enforces its capability on the server. Hidden navigation is not an a
 | PC-14 | [Notifications](pages/14-notifications.md) | `/notifications*` |
 | PC-15 | [Bitrix Cancellations](pages/15-bitrix-cancellations.md) | `/admin/bitrix-cancellations*` |
 
-The in-app assistant panel (`/agent/*`) and its admin page (`/admin/assistant*`) are documented in [`IN_APP_AGENT.md`](../IN_APP_AGENT.md) rather than a page contract; both are admin-only and off unless `AGENT_ENABLED=true`.
+The in-app assistant panel (`/agent/*`) and its admin page (`/admin/assistant*`) are documented in [`IN_APP_AGENT.md`](../IN_APP_AGENT.md) rather than a page contract; both are admin-only and off unless `AGENT_ENABLED=true`. The admin-only Inbox Triage page (`/admin/inbox-triage*`) is documented in [`INBOX_TRIAGE.md`](../INBOX_TRIAGE.md).
 
 ## Shared-flow contracts
 

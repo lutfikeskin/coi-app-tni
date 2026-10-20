@@ -48,6 +48,7 @@ from web.routes.document_verification import router as document_verification_rou
 from web.routes.evaluation_corpus import router as evaluation_corpus_router
 from web.routes.gmail import router as gmail_router
 from web.routes.health import router as health_router
+from web.routes.inbox_triage import router as inbox_triage_router
 from web.routes.no_loss import router as no_loss_router
 from web.routes.notifications import router as notifications_router
 from web.routes.policy_cancellations import router as policy_cancellations_router
@@ -231,6 +232,7 @@ def create_app(
     app.include_router(bitrix_cancellations_router)
     app.include_router(cancellation_router)
     app.include_router(coi_router)
+    app.include_router(inbox_triage_router)
     app.include_router(no_loss_router)
     app.include_router(notifications_router)
     app.include_router(policy_cancellations_router)

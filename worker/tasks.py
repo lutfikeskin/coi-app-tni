@@ -92,6 +92,7 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             payload["coi_draft_purge_errors"] = 1
         payload.update(_purge_assistant_data(runtime))
         payload.update(_purge_letter_previews(runtime))
+        payload.update(_purge_inbox_triage(runtime))
         try:
             from modules.extraction.extraction_local_cache import ExtractionCache
 
@@ -168,6 +169,25 @@ def sync_bitrix_full(self) -> dict[str, object]:
     return payload
 
 
+@celery_app.task(name="inbox.triage_poll", bind=True, max_retries=0)
+def inbox_triage_poll(self) -> dict[str, object]:
+    """Shadow-mode inbox triage: check new sales@ emails for COI requests.
+
+    Reads the mailbox and records what it finds for the review page; writes
+    nothing to Bitrix and sends nothing.
+    """
+
+    from core.platform.runtime import AppRuntime
+
+    runtime = AppRuntime()
+    try:
+        payload = runtime.inbox_triage().poll_once().as_log_payload()
+        logger.info("inbox.triage_poll %s", payload)
+        return payload
+    finally:
+        runtime.engine.dispose()
+
+
 def _bitrix_sync_payload(result) -> dict[str, object]:
     """Counts only: messages can name policies and are never logged."""
 
@@ -201,6 +221,17 @@ def _purge_letter_previews(runtime) -> dict[str, int]:
         logger.exception("jobs.cleanup_artifacts letter preview purge failed")
         return {"letter_previews_deleted": 0, "letter_preview_purge_errors": 1}
     return {"letter_previews_deleted": deleted, "letter_preview_purge_errors": errors}
+
+
+def _purge_inbox_triage(runtime) -> dict[str, int]:
+    """Inbox triage rows expire after INBOX_TRIAGE_RETENTION_DAYS, even when the feature is off."""
+
+    try:
+        deleted = runtime.inbox_triage().purge_expired()
+    except Exception:
+        logger.exception("jobs.cleanup_artifacts inbox triage purge failed")
+        return {"inbox_triage_deleted": 0, "inbox_triage_purge_errors": 1}
+    return {"inbox_triage_deleted": deleted, "inbox_triage_purge_errors": 0}
 
 
 def _purge_assistant_data(runtime) -> dict[str, int]:

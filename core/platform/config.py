@@ -64,6 +64,9 @@ class RuntimeSettings:
     gemini_request_timeout_seconds: int = DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS
     extraction_max_outstanding_jobs_per_user: int = DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
     gmail_token_encryption_key: str = ""
+    # Workers refresh the shared-mailbox grant (inbox triage) without the web app.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
     bitrix_webhook_url: str = ""
     bitrix_sync_interval_hours: int = 6
     admin_emails: tuple[str, ...] = field(default_factory=tuple)
@@ -86,6 +89,8 @@ class RuntimeSettings:
                 maximum=10_000,
             ),
             gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
+            google_oauth_client_id=(source.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip(),
+            google_oauth_client_secret=(source.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip(),
             bitrix_webhook_url=(source.get("BITRIX_WEBHOOK_URL") or "").strip(),
             bitrix_sync_interval_hours=_bounded_int(
                 source.get("BITRIX_SYNC_INTERVAL_HOURS"),

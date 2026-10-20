@@ -29,6 +29,13 @@ from core.application.extraction_jobs import (
 from core.application.extraction_quality import ExtractionQualityService
 from core.application.extraction_runs import ExtractionRunService
 from core.application.identity_service import IdentityService
+from core.application.inbox_triage import (
+    InboxTriageReviewService,
+    InboxTriageService,
+    InboxTriageSettings,
+    MailboxConnectionService,
+    MailboxCredentialStore,
+)
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher, JobDispatcher
 from core.application.job_maintenance import JobMaintenanceService
 from core.application.job_operations import JobOperationsService
@@ -90,6 +97,9 @@ class AppRuntime:
             environment=os.environ.get("APP_ENV") or "development"
         )
         self.agent_settings = AgentSettings.from_env()
+        self.inbox_triage_settings = InboxTriageSettings.from_env()
+        # Tests replace these to run the pipeline without Gmail, Jev or Gemini.
+        self.inbox_triage_providers = None
         self.agent_runtime_factory = None
         # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
         self.gmail_oauth_config = None
@@ -512,3 +522,102 @@ class AppRuntime:
             settings_source=self.current_agent_settings,
             skills=skill_catalog_text,
         )
+
+    def inbox_mailbox_store(self, session) -> MailboxCredentialStore | None:
+        """The shared-mailbox grant store, or None until Google OAuth is configured."""
+
+        settings = self.settings
+        if not (
+            settings.gmail_token_encryption_key
+            and settings.google_oauth_client_id
+            and settings.google_oauth_client_secret
+        ):
+            return None
+        return MailboxCredentialStore(
+            session,
+            encryption_key=settings.gmail_token_encryption_key,
+            client_id=settings.google_oauth_client_id,
+            client_secret=settings.google_oauth_client_secret,
+        )
+
+    def inbox_oauth_config(self):
+        """OAuth client for connecting the shared mailbox, or None until it is configured."""
+
+        from core.gmail_service import GmailOAuthConfig
+
+        settings = self.settings
+        redirect_uri = self.inbox_triage_settings.oauth_redirect_uri
+        if not (
+            settings.gmail_token_encryption_key
+            and settings.google_oauth_client_id
+            and settings.google_oauth_client_secret
+            and redirect_uri
+        ):
+            return None
+        return GmailOAuthConfig(
+            client_id=settings.google_oauth_client_id,
+            client_secret=settings.google_oauth_client_secret,
+            redirect_uri=redirect_uri,
+        )
+
+    def inbox_mailbox_connection(self, session) -> MailboxConnectionService:
+        return MailboxConnectionService(
+            session, encryption_key=self.settings.gmail_token_encryption_key
+        )
+
+    def inbox_triage_review(self, session, context: RequestContext) -> InboxTriageReviewService:
+        return InboxTriageReviewService(
+            session, context, mailbox=self.inbox_triage_settings.mailbox
+        )
+
+    def inbox_triage(self) -> InboxTriageService:
+        """Shadow-mode pipeline: Gmail (read-only) → Jev gate → Gemini details → policy match."""
+
+        settings = self.inbox_triage_settings
+        store_ready = bool(
+            self.settings.gmail_token_encryption_key
+            and self.settings.google_oauth_client_id
+            and self.settings.google_oauth_client_secret
+        )
+        if self.inbox_triage_providers is not None:
+            reader_factory, gate, extractor = self.inbox_triage_providers
+        else:
+            reader_factory, gate, extractor = self._inbox_triage_providers(settings)
+        return InboxTriageService(
+            unit_of_work=self.unit_of_work,
+            settings=settings,
+            credential_store=self.inbox_mailbox_store if store_ready else None,
+            reader_factory=reader_factory,
+            gate=gate,
+            extractor=extractor,
+        )
+
+    def _inbox_triage_providers(self, settings: InboxTriageSettings):
+        from core.gmail_service import build_gmail_service
+        from integrations.inbox_triage import GeminiDetailExtractor, GmailMailboxReader, JevGate
+
+        def reader_factory(credentials):
+            return GmailMailboxReader(build_gmail_service(credentials))
+
+        if not settings.enabled:
+            return reader_factory, None, None
+        gate = (
+            JevGate(
+                api_key=settings.jev_api_key,
+                base_url=settings.jev_base_url,
+                model=settings.jev_model,
+                timeout_seconds=settings.request_seconds,
+            )
+            if settings.jev_api_key
+            else None
+        )
+        extractor = (
+            GeminiDetailExtractor(
+                api_key=self.settings.gemini_api_key,
+                model=settings.extract_model,
+                timeout_seconds=settings.request_seconds,
+            )
+            if self.settings.gemini_api_key
+            else None
+        )
+        return reader_factory, gate, extractor

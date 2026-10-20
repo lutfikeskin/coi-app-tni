@@ -20,11 +20,12 @@ These documents explain intent, decisions, and operating context. Current runtim
 | Local services, workers, storage, deployment, cutover, recovery | [`OPERATIONS.md`](OPERATIONS.md) |
 | Environment variables and Google OAuth setup for hosting | [`CONFIGURATION.md`](CONFIGURATION.md) |
 | Current pages and workflow behavior | [`page-contracts/README.md`](page-contracts/README.md) |
+| Inbox triage (shadow-mode COI request detection) | [`INBOX_TRIAGE.md`](INBOX_TRIAGE.md) |
 | In-app assistant: behavior, limits, activation | [`IN_APP_AGENT.md`](IN_APP_AGENT.md) (checklist in [`agent/TODO.md`](agent/TODO.md)) |
 
 ## Ownership rules
 
-The domain authorities are [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior. `OPERATIONS.md` owns executable deployment and recovery procedure, and [`CONFIGURATION.md`](CONFIGURATION.md) owns the environment variable reference. [`IN_APP_AGENT.md`](IN_APP_AGENT.md) owns the assistant; the `agent/` folder holds its checklist and security audit.
+The domain authorities are [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior. `OPERATIONS.md` owns executable deployment and recovery procedure, and [`CONFIGURATION.md`](CONFIGURATION.md) owns the environment variable reference. [`INBOX_TRIAGE.md`](INBOX_TRIAGE.md) owns inbox triage. [`IN_APP_AGENT.md`](IN_APP_AGENT.md) owns the assistant; the `agent/` folder holds its checklist and security audit.
 
 Roadmaps, implementation plans, and task prompts are local-only planning material and are not included in fresh clones.
 

@@ -1,0 +1,89 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+<div class="admin-page inbox-triage-page">
+  {% call ui.admin_header("Inbox Triage", "Shadow mode: COI requests spotted in the shared mailbox. Nothing is sent and nothing is written to Bitrix.", title_id="inbox-triage-heading") %}
+    <span class="admin-state{% if settings.enabled %} is-on{% endif %}">{{ 'On' if settings.enabled else 'Off' }}</span>
+    {% if settings.enabled and mailbox.state == 'connected' %}
+    <form method="post" action="/admin/inbox-triage/check" hx-boost="false">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="admin-button is-primary" type="submit">Check now</button>
+    </form>
+    {% endif %}
+  {% endcall %}
+
+  {% for notice in notices %}
+  <div class="form-notice notice-{{ notice.kind }} admin-page-notice" role="{{ 'alert' if notice.kind == 'error' else 'status' }}"><p>{{ notice.message }}</p></div>
+  {% endfor %}
+
+  <div class="triage-overview">
+    <section class="admin-block" aria-labelledby="triage-mailbox-heading">
+      <div class="admin-block-head"><h2 id="triage-mailbox-heading">Mailbox</h2></div>
+      <div class="admin-card">
+        <dl class="admin-kv">
+          <div><dt>Mailbox</dt><dd>{{ settings.mailbox or 'Not set (INBOX_TRIAGE_MAILBOX)' }}</dd></div>
+          <div><dt>Access</dt><dd><span class="triage-mailbox-state is-{{ mailbox.state }}">{{ mailbox.label }}</span></dd></div>
+          {% if mailbox.last_polled %}<div><dt>Last check</dt><dd>{{ mailbox.last_polled }}{% if mailbox.last_poll_status %} · <code>{{ mailbox.last_poll_status }}</code>{% endif %}</dd></div>{% endif %}
+          <div><dt>Classifier</dt><dd>{{ 'Jev (' ~ settings.jev_model ~ ')' if settings.gate_name == 'jev' else 'Gemini (no JEV_API_KEY)' }}</dd></div>
+          <div><dt>Details</dt><dd>Gemini ({{ settings.extract_model }})</dd></div>
+          <div><dt>Bands</dt><dd>COI at {{ (settings.accept_threshold * 100) | round | int }}%, maybe at {{ (settings.review_threshold * 100) | round | int }}%</dd></div>
+        </dl>
+        <div class="triage-mailbox-actions">
+          {% if not connect_ready %}
+          <p class="admin-note">To connect, set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GMAIL_TOKEN_ENCRYPTION_KEY and INBOX_TRIAGE_OAUTH_REDIRECT_URI.</p>
+          {% elif mailbox.state == 'connected' %}
+          <form method="post" action="/admin/inbox-triage/disconnect" hx-boost="false"
+            data-confirm="Disconnect {{ settings.mailbox }}? Checks stop and Google access is revoked.">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="confirm" value="disconnect">
+            <button class="admin-button is-danger" type="submit">Disconnect</button>
+          </form>
+          {% else %}
+          <form method="post" action="/admin/inbox-triage/connect" hx-boost="false">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="admin-button is-primary" type="submit">Connect {{ settings.mailbox }}</button>
+          </form>
+          <p class="admin-note">Sign in to Google as {{ settings.mailbox }} itself. Access is read-only.</p>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <section class="admin-block" aria-labelledby="triage-metrics-heading">
+      <div class="admin-block-head"><h2 id="triage-metrics-heading">Last {{ metrics.days }} days</h2><span class="admin-block-note">From your Yes and No answers</span></div>
+      <div class="admin-card">
+        <dl class="admin-stats">
+          <div><dt>Checked</dt><dd>{{ metrics.checked }}</dd><dd class="admin-stat-note">{{ metrics.failed }} failed</dd></div>
+          <div><dt>Flagged</dt><dd>{{ metrics.flagged }}</dd><dd class="admin-stat-note">{{ metrics.coi }} COI · {{ metrics.review }} maybe · {{ metrics.per_day }}/day</dd></div>
+          <div><dt>Right when it said COI</dt><dd>{{ metrics.precision }}</dd><dd class="admin-stat-note">{{ metrics.reviewed }} reviewed</dd></div>
+          <div><dt>COI requests caught</dt><dd>{{ metrics.recall }}</dd><dd class="admin-stat-note">Review the All tab too</dd></div>
+          <div><dt>Details right</dt><dd>{{ metrics.details_ok }}</dd><dd class="admin-stat-note">{{ metrics.details_checked }} checked</dd></div>
+        </dl>
+      </div>
+    </section>
+  </div>
+
+  <nav class="admin-tabs admin-page-tabs" aria-label="Emails">
+    <a href="/admin/inbox-triage"{% if view == 'requests' %} aria-current="page"{% endif %}>COI requests</a>
+    <a href="/admin/inbox-triage?view=unreviewed"{% if view == 'unreviewed' %} aria-current="page"{% endif %}>Not reviewed</a>
+    <a href="/admin/inbox-triage?view=all"{% if view == 'all' %} aria-current="page"{% endif %}>All</a>
+    <a href="/admin/inbox-triage?view=failed"{% if view == 'failed' %} aria-current="page"{% endif %}>Failed</a>
+  </nav>
+
+  <div class="triage-list">
+    {% for row in rows %}
+      {% include "fragments/inbox_triage_row.html" %}
+    {% else %}
+    <p class="admin-card admin-card-empty">No emails here yet.</p>
+    {% endfor %}
+  </div>
+
+  {% if prev_href or next_href %}
+  <nav class="triage-pages" aria-label="Pages">
+    {% if prev_href %}<a class="admin-button" href="{{ prev_href }}">Newer</a>{% endif %}
+    <span>Page {{ page }}</span>
+    {% if next_href %}<a class="admin-button" href="{{ next_href }}">Older</a>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+{% endblock %}
