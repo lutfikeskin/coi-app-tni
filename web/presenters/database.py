@@ -2029,6 +2029,8 @@ _REPORT_JOB_KINDS = {
     "database.customer_directory": "Customer directory",
     "database.full_policy_database": "Full policy database",
     "database.search_results_all": "Search results",
+    "database.additional_interests": "Additional Interests",
+    "database.certificate_issuances": "Certificates issued",
 }
 _JOB_STATUS_TONES = {
     "queued": "info",

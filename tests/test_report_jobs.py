@@ -251,6 +251,50 @@ def test_retry_failed_creates_new_job(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    ("create", "arguments"),
+    [
+        ("create_expiring_policies_job", {"days": 60, "carrier": "Carrier"}),
+        ("create_additional_interests_job", {"name": "Acme", "interest_type": "Lienholder"}),
+        (
+            "create_certificate_issuances_job",
+            {"date_from": "2026-09-01", "date_to": "2026-09-30"},
+        ),
+    ],
+)
+def test_retry_keeps_the_report_options(tmp_path, create, arguments):
+    engine = init_db(str(tmp_path / "report-retry-options.db"))
+    user_id = _seed(engine)
+    actor = AuditActor(user_id=user_id, email="operator@example.com", role="user")
+    store = InMemoryArtifactStore(fail_operations=("put",))
+    with UnitOfWork(engine) as uow:
+        created = getattr(ReportJobService(uow.session, actor=actor), create)(
+            report_format="csv", idempotency_key="retry-options-1", **arguments
+        )
+        uow.commit()
+    job_uuid = str(created.snapshot.job_id)
+    assert (
+        InlineOutboxDrainer(engine, ReportJobExecutor(engine, store)).drain_job(job_uuid) is False
+    )
+    with UnitOfWork(engine) as uow:
+        retried = ReportJobService(uow.session, actor=actor).retry_failed_job(job_uuid)
+        uow.commit()
+    with UnitOfWork(engine) as uow:
+        source, again = (
+            uow.session.query(Job).filter_by(job_uuid=str(job_id)).one()
+            for job_id in (created.snapshot.job_id, retried.snapshot.job_id)
+        )
+        assert again.job_type == source.job_type
+        assert again.request_json == source.request_json
+
+
+def test_every_report_job_type_has_a_recent_exports_label():
+    from core.application.report_jobs import SUPPORTED_REPORT_JOB_TYPES
+    from web.presenters.database import _REPORT_JOB_KINDS
+
+    assert set(_REPORT_JOB_KINDS) == SUPPORTED_REPORT_JOB_TYPES
+
+
 def test_retry_ambiguous_is_rejected(tmp_path):
     engine = init_db(str(tmp_path / "report-retry-ambiguous.db"))
     user_id = _seed(engine)
