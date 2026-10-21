@@ -103,6 +103,8 @@ from core.history_model import PolicyHistory
 from core.history_service import HistoryService
 
 _POLICY_NUMBER_SEPARATORS = ("-", " ", ".", "/", "_")
+# Relationship types that make the related (older) policy a prior term of the policy.
+SUCCESSOR_RELATIONSHIPS = ("renewal", "rewrite", "canceled_replaced")
 
 
 class PolicyQueryService:
@@ -579,8 +581,13 @@ class PolicyQueryService:
 
     @classmethod
     def database_policy_search_clause(cls, search_term: str):
-        """The Database search over one policy row, for queries that select Policy."""
+        """The Database search over one policy row, for queries that select Policy.
+
+        ``policy_search_matches`` names the fields this matched on a loaded row;
+        keep the two in step.
+        """
         pattern = cls._literal_policy_search_pattern(search_term)
+        code = search_term.strip().upper()
         return or_(
             *cls._core_policy_term_clauses(pattern),
             Policy.business_name.ilike(pattern, escape="\\"),
@@ -591,13 +598,85 @@ class PolicyQueryService:
             Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
             Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
             Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
+            Policy.drivers.any(Driver.full_name.ilike(pattern, escape="\\")),
+            Policy.insured_address.ilike(pattern, escape="\\"),
+            Policy.insured_city.ilike(pattern, escape="\\"),
+            Policy.insured_zip.ilike(pattern, escape="\\"),
+            # A state matches whole ("TX"), so a short search is not every state.
+            func.upper(func.trim(Policy.insured_state_code)) == code,
+            func.upper(func.trim(Policy.state)) == code,
             *cls._compact_policy_number_clauses(search_term),
             *cls._contact_point_clauses(search_term),
         )
 
+    @classmethod
+    def policy_search_matches(
+        cls, policy: Policy, search_term: str, contact_customer_ids: frozenset[int] = frozenset()
+    ) -> tuple[str, ...]:
+        """The fields of a loaded policy that ``database_policy_search_clause`` matched.
+
+        Case is folded in Python, which can differ from the database's ILIKE on
+        rare non-ASCII text. ``contact_customer_ids`` comes from
+        ``contact_point_customer_ids``.
+        """
+        needle = search_term.strip().casefold()
+        if not needle:
+            return ()
+
+        def found(value) -> bool:
+            return needle in str(value or "").casefold()
+
+        customer = policy.customer
+        compact = cls._compact_policy_number(search_term)
+        code = search_term.strip().upper()
+        checks = (
+            (
+                "policy_number",
+                found(policy.policy_number)
+                or (
+                    len(compact) >= 3
+                    and compact in cls._compact_policy_number(policy.policy_number or "")
+                ),
+            ),
+            ("insured_name", found(policy.insured_name)),
+            ("business_name", found(policy.business_name)),
+            ("carrier_name", found(policy.carrier_name)),
+            ("underwriter_name", found(policy.underwriter_name)),
+            ("vin", any(found(vehicle.vin) for vehicle in policy.vehicles)),
+            ("driver_name", any(found(driver.full_name) for driver in policy.drivers)),
+            (
+                "additional_interest",
+                any(
+                    found(item.name) or found(item.interest_type)
+                    for item in policy.additional_interests
+                ),
+            ),
+            ("customer_name", customer is not None and found(customer.full_name)),
+            ("customer_email", customer is not None and found(customer.primary_email)),
+            (
+                "customer_contact_point",
+                policy.customer_id is not None and policy.customer_id in contact_customer_ids,
+            ),
+            ("contact_email", found(policy.bitrix_contact_email)),
+            ("sales_manager", found(policy.bitrix_sales_manager_name)),
+            ("responsible_agent", found(policy.bitrix_responsible_agent_name)),
+            ("insured_address", found(policy.insured_address)),
+            ("insured_city", found(policy.insured_city)),
+            ("insured_state", str(policy.insured_state_code or "").strip().upper() == code),
+            ("insured_zip", found(policy.insured_zip)),
+            ("policy_state", str(policy.state or "").strip().upper() == code),
+        )
+        return tuple(name for name, matched in checks if matched)
+
+    def contact_point_customer_ids(self, search_term: str) -> frozenset[int]:
+        """Customers with an active phone or email contact point equal to the search."""
+        customer_ids = self._contact_point_customer_ids_select(search_term)
+        if customer_ids is None:
+            return frozenset()
+        return frozenset(int(row[0]) for row in self.session.execute(customer_ids))
+
     @staticmethod
-    def _contact_point_clauses(search_term: str) -> tuple:
-        """Match servicing customers by an exact phone or email contact point."""
+    def _contact_point_customer_ids_select(search_term: str):
         wanted = [
             (kind, value)
             for kind, value in (
@@ -607,8 +686,8 @@ class PolicyQueryService:
             if value
         ]
         if not wanted:
-            return ()
-        customer_ids = (
+            return None
+        return (
             select(Customer.id)
             .join(PartyContactPoint, PartyContactPoint.party_id == Customer.party_id)
             .where(
@@ -624,6 +703,13 @@ class PolicyQueryService:
                 ),
             )
         )
+
+    @classmethod
+    def _contact_point_clauses(cls, search_term: str) -> tuple:
+        """Match servicing customers by an exact phone or email contact point."""
+        customer_ids = cls._contact_point_customer_ids_select(search_term)
+        if customer_ids is None:
+            return ()
         return (Policy.customer_id.in_(customer_ids),)
 
     @classmethod
@@ -957,9 +1043,14 @@ class PolicyQueryService:
         q = self._order_policy_list(q, query.sort, search_term)
         q = q.options(selectinload(Policy.customer))
         if search_term:
-            q = q.options(selectinload(Policy.additional_interests))
+            q = q.options(
+                selectinload(Policy.additional_interests),
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+            )
         policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
         needle = search_term.casefold()
+        contact_ids = self.contact_point_customer_ids(search_term) if search_term else frozenset()
         return PageResult(
             items=tuple(
                 PolicySummary(
@@ -990,6 +1081,7 @@ class PolicyQueryService:
                     responsible_agent=str(policy.bitrix_responsible_agent_name or ""),
                     bitrix_deal_id=str(policy.bitrix_deal_id or ""),
                     customer_id=int(policy.customer_id) if policy.customer_id else None,
+                    matched_on=self.policy_search_matches(policy, search_term, contact_ids),
                 )
                 for policy in policies
             ),
@@ -1951,17 +2043,18 @@ class PolicyQueryService:
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         q = self.session.query(Customer)
         if term and str(term).strip():
-            t = f"%{str(term).strip()}%"
+            # "%" and "_" in a name are literal characters, not wildcards.
+            t = self._literal_policy_search_pattern(term)
             q = q.filter(
                 or_(
-                    Customer.full_name.ilike(t),
-                    Customer.entities.any(CustomerEntity.entity_name.ilike(t)),
-                    Customer.account.has(Account.display_name.ilike(t)),
+                    Customer.full_name.ilike(t, escape="\\"),
+                    Customer.entities.any(CustomerEntity.entity_name.ilike(t, escape="\\")),
+                    Customer.account.has(Account.display_name.ilike(t, escape="\\")),
                     Customer.party.has(
                         or_(
-                            Party.legal_name.ilike(t),
-                            Party.display_name.ilike(t),
-                            Party.aliases.any(PartyAlias.alias_text.ilike(t)),
+                            Party.legal_name.ilike(t, escape="\\"),
+                            Party.display_name.ilike(t, escape="\\"),
+                            Party.aliases.any(PartyAlias.alias_text.ilike(t, escape="\\")),
                         )
                     ),
                 )
@@ -2016,6 +2109,21 @@ class PolicyQueryService:
     def count_customers(self, term: str | None = None, *, orphan_filter: str = "active") -> int:
         return self._customer_query(term, orphan_filter=orphan_filter).count()
 
+    def count_unlinked_policies_by_insured(self, term: str) -> int:
+        """Policies with no servicing customer whose insured or business name contains ``term``."""
+        pattern = self._literal_policy_search_pattern(term)
+        return (
+            self.session.query(Policy)
+            .filter(
+                Policy.customer_id.is_(None),
+                or_(
+                    Policy.insured_name.ilike(pattern, escape="\\"),
+                    Policy.business_name.ilike(pattern, escape="\\"),
+                ),
+            )
+            .count()
+        )
+
     def get_all_policies(self):
         return self.search_policies(None, limit=10000, offset=0)
 
@@ -2056,6 +2164,62 @@ class PolicyQueryService:
             )
             .all()
         )
+
+    @staticmethod
+    def _has_successor_clause():
+        """A later policy is recorded as this policy's renewal, rewrite or replacement."""
+        return or_(
+            Policy.replaced_by_policy_id.isnot(None),
+            Policy.related_policy_relationships.any(
+                PolicyRelationship.relationship_type.in_(SUCCESSOR_RELATIONSHIPS)
+            ),
+        )
+
+    def renewal_links(self, policy_ids) -> dict[int, tuple[int | None, int | None]]:
+        """``{policy_id: (prior_policy_id, successor_policy_id)}`` as recorded.
+
+        A renewal is stored on the new policy only (new -> old), and a rewrite or
+        replacement also sets ``replaced_by_policy_id`` on the old one. The
+        newest relationship wins when there are several.
+        """
+        ids = {int(policy_id) for policy_id in policy_ids}
+        if not ids:
+            return {}
+        prior: dict[int, int] = {}
+        successor: dict[int, int] = {}
+        replaced = (
+            self.session.query(Policy.id, Policy.replaced_by_policy_id)
+            .filter(
+                or_(Policy.id.in_(ids), Policy.replaced_by_policy_id.in_(ids)),
+                Policy.replaced_by_policy_id.isnot(None),
+            )
+            .order_by(Policy.id.desc())
+        )
+        for old_id, new_id in replaced:
+            if old_id in ids:
+                successor[int(old_id)] = int(new_id)
+            if new_id in ids:
+                prior.setdefault(int(new_id), int(old_id))
+        relations = (
+            self.session.query(PolicyRelationship.policy_id, PolicyRelationship.related_policy_id)
+            .filter(
+                PolicyRelationship.relationship_type.in_(SUCCESSOR_RELATIONSHIPS),
+                or_(
+                    PolicyRelationship.policy_id.in_(ids),
+                    PolicyRelationship.related_policy_id.in_(ids),
+                ),
+                PolicyRelationship.policy_id.isnot(None),
+                PolicyRelationship.related_policy_id.isnot(None),
+            )
+            .order_by(PolicyRelationship.id.asc())
+        )
+        for new_id, old_id in relations:
+            # Ascending ids: a later relationship overwrites an earlier one.
+            if new_id in ids:
+                prior[int(new_id)] = int(old_id)
+            if old_id in ids:
+                successor[int(old_id)] = int(new_id)
+        return {policy_id: (prior.get(policy_id), successor.get(policy_id)) for policy_id in ids}
 
     def _expiring_policies_query(self, days: int):
         today = business_time.today()

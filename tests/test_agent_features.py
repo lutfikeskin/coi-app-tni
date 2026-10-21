@@ -343,4 +343,4 @@ def test_contact_details_are_returned_only_when_requested(world):
     ).envelope["data"]
     assert set(asked["contacts"]) == {"email", "phone"}
     summary = execute(world, "policy_get", {"policy_id": ids["auto"]}).envelope["data"]
-    assert "contact_email" not in json.dumps(summary)
+    assert "contacts" not in summary and "emails" not in json.dumps(summary)

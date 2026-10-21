@@ -87,6 +87,10 @@ class OverviewInput(ToolInput):
 
 class ExpiringInput(ToolInput):
     days: int = Field(default=30, ge=1, le=365, description="Window from today, inclusive.")
+    exclude_renewed: bool = Field(
+        default=False,
+        description="Leave out policies whose renewal is already recorded in the application.",
+    )
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=20, ge=1, le=40)
 
@@ -325,6 +329,9 @@ def business_overview(call: ToolCall, args: OverviewInput) -> ToolResult:
 def policies_expiring(call: ToolCall, args: ExpiringInput) -> ToolResult:
     queries = PolicyQueryService(call.session)
     base = queries._expiring_policies_query(args.days)
+    renewed_total = base.filter(queries._has_successor_clause()).count()
+    if args.exclude_renewed:
+        base = base.filter(~queries._has_successor_clause())
     total = base.count()
     rows = (
         base.order_by(Policy.expiration_date.asc(), Policy.id.asc())
@@ -332,20 +339,36 @@ def policies_expiring(call: ToolCall, args: ExpiringInput) -> ToolResult:
         .limit(args.limit)
         .all()
     )
+    links = queries.renewal_links(policy.id for policy in rows)
     today = business_time.today()
     items = []
     for policy in rows:
+        prior_id, successor_id = links[policy.id]
         item = policy_row(policy)
         item["days_until_expiration"] = (policy.expiration_date - today).days
         item["responsible_agent"] = policy.bitrix_responsible_agent_name
         item["customer_name"] = policy.customer.full_name if policy.customer else None
+        item["renewal_recorded"] = successor_id is not None
+        item["renewed_by_policy_id"] = successor_id
+        item["prior_policy_id"] = prior_id
         items.append(item)
     return ToolResult(
-        data={"window_days": args.days, "as_of": today, "total": total, "policies": items},
+        data={
+            "window_days": args.days,
+            "as_of": today,
+            "total": total,
+            "renewal_recorded_total": renewed_total,
+            "policies": items,
+        },
         evidence=[Evidence("policy", policy.id) for policy in rows],
         has_more=args.page * args.limit < total,
         page=args.page,
-        limitations=["Active policies whose expiration date is from today through the window."],
+        limitations=[
+            "Active policies whose expiration date is from today through the window.",
+            "renewal_recorded is true only when the renewal was linked in this application; "
+            "a renewal may still be in progress in Bitrix or with the carrier. Compare a "
+            "renewal with policy_compare on renewed_by_policy_id.",
+        ],
     )
 
 
@@ -367,6 +390,7 @@ def policy_list(call: ToolCall, args: PolicyListInput) -> ToolResult:
             "customer": item.servicing_name,
             "premium_as_recorded": item.premium,
             "responsible_agent": item.responsible_agent or None,
+            **({"matched_on": list(item.matched_on)} if args.query else {}),
         }
         for item in result.items
     ]
@@ -450,7 +474,7 @@ FEATURE = FeatureSpec(
             name="policies_expiring",
             label="Listed expiring policies",
             description="Active policies expiring from today through the next N days "
-            "(up to 365), soonest first.",
+            "(up to 365), soonest first, each with any recorded renewal.",
             input_model=ExpiringInput,
             handler=policies_expiring,
             result_byte_limit=24_576,
