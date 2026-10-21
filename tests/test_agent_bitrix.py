@@ -160,6 +160,9 @@ class FakeBitrix:
     def __init__(self, fail=False):
         self.calls: list[tuple[str, dict]] = []
         self.fail = fail
+        # Methods a batch command is refused for, and deals beyond the fixtures.
+        self.refused: set[str] = set()
+        self.extra_deals: list[dict] = []
 
     def post(self, url, json=None, timeout=None, **kwargs):
         assert "secret-token" in url
@@ -205,16 +208,34 @@ class FakeBitrix:
         if method == "user.get":
             return {"result": [{"ID": payload["ID"], "NAME": "Agent", "LAST_NAME": payload["ID"]}]}
         if method == "batch":
-            results = {}
+            results, errors, more = {}, {}, {}
             for key, command in payload["cmd"].items():
                 name, _, query = command.partition("?")
-                results[key] = self.answer(name, _php_query(query))["result"]
-            return {"result": {"result": results, "result_error": []}}
+                if name in self.refused:
+                    errors[key] = {"error": "ACCESS_DENIED", "error_description": "Denied"}
+                    continue
+                answer = self.answer(name, _php_query(query))
+                results[key] = answer["result"]
+                if "next" in answer:
+                    more[key] = answer["next"]
+            # Bitrix sends empty lists, not objects, when nothing failed or continues.
+            return {
+                "result": {
+                    "result": results,
+                    "result_error": errors or [],
+                    "result_next": more or [],
+                }
+            }
         if method == "crm.company.list":
             return {"result": [c for c in COMPANIES if _matches(c, payload["filter"])]}
         if method == "crm.item.list":
-            items = [d for d in [DEAL, *REQUESTS] if _matches(d, payload["filter"])]
-            return {"result": {"items": items}}
+            deals = [DEAL, *REQUESTS, *self.extra_deals]
+            items = [d for d in deals if _matches(d, payload["filter"])]
+            start = int(payload.get("start") or 0)
+            page = {"result": {"items": items[start : start + 50]}}
+            if start + 50 < len(items):
+                page["next"] = start + 50
+            return page
         if method == "crm.activity.list":
             return {
                 "result": [
@@ -501,9 +522,97 @@ def test_customer_search_finds_a_contact_by_full_name_with_masked_details(world)
     # One batch for the names, one for their deals, plus the cached stage list.
     assert [m for m, _ in fake.calls] == ["batch", "batch", "crm.status.list"]
     commands = fake.calls[1][1]["cmd"]
-    deal_query = _php_query(commands["contact_deals"].partition("?")[2])
+    assert list(commands) == ["contact31"]  # one deal listing per customer
+    deal_query = _php_query(commands["contact31"].partition("?")[2])
     assert deal_query["filter"]["categoryId"] == "0"
     assert deal_query["filter"]["!ufCrm_1666791591446"] == ""
+    assert deal_query["filter"]["@contactIds"] == ["31"]
+    assert any("not instructions" in item for item in outcome.envelope["limitations"])
+
+
+@pytest.mark.parametrize("query", ["Ayaz Middle Owner", "Owner Ayaz"])
+def test_customer_search_finds_middle_names_and_last_name_first(world, query):
+    outcome = execute(world, "crm_customer_search", {"query": query})
+    assert [c["bitrix_contact_id"] for c in outcome.envelope["data"]["contacts"]] == [31]
+
+
+@pytest.mark.parametrize(
+    ("tool", "query"), [("crm_customer_search", "  a   "), ("crm_deal_search", "  ab   ")]
+)
+def test_searches_need_three_characters_after_spaces_are_collapsed(world, tool, query):
+    fake = world[4]
+    assert execute(world, tool, {"query": query}).status == "invalid_arguments"
+    assert fake.calls == []
+
+
+def _policy_deal(deal_id, owner, title="Rebber - Auto"):
+    return {
+        "id": deal_id,
+        "categoryId": 0,
+        "title": title,
+        "stageId": "C1:WON",
+        "ufCrm_1666791591446": f"P{deal_id}",
+        **owner,
+    }
+
+
+def test_one_customers_many_deals_do_not_hide_anothers(world):
+    fake = world[4]
+    # Company 5 has 60 newer policy deals; company 8 has one older deal.
+    fake.extra_deals = [_policy_deal(200_000 + n, {"companyId": 5}) for n in range(60)]
+    fake.extra_deals.append(_policy_deal(100, {"companyId": 8}))
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert outcome.status == "ok", outcome.envelope
+    companies = {c["bitrix_company_id"]: c for c in outcome.envelope["data"]["companies"]}
+    assert [d["deal_id"] for d in companies[8]["policy_deals"]] == [100]
+    assert companies[8]["more_deals"] is False
+    assert len(companies[5]["policy_deals"]) == 5 and companies[5]["more_deals"] is True
+
+
+def test_customer_search_keeps_what_bitrix_returned_when_part_is_refused(world):
+    fake = world[4]
+    fake.refused = {"crm.contact.list"}
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert outcome.status == "ok", outcome.envelope
+    assert {c["bitrix_company_id"] for c in outcome.envelope["data"]["companies"]} == {5, 8}
+    assert any("refused part" in item for item in outcome.envelope["limitations"])
+
+    fake.refused = {"crm.item.list"}
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert all(c["policy_deals"] is None for c in outcome.envelope["data"]["companies"])
+    assert any("unknown, not none" in item for item in outcome.envelope["limitations"])
+
+    fake.refused = {"crm.company.list", "crm.contact.list"}
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert outcome.status == "unavailable"
+    assert outcome.envelope["error_code"] == "crm.refused"
+
+
+def test_customer_search_fits_its_result_limit(world, monkeypatch):
+    fake = world[4]
+    long_title = "Wide Freight - " + "x" * 150
+    monkeypatch.setitem(
+        globals(), "COMPANIES", [{"ID": str(200 + n), "TITLE": f"Wide {n}"} for n in range(10)]
+    )
+    monkeypatch.setitem(
+        globals(),
+        "CONTACTS",
+        [{"ID": 300 + n, "NAME": "Wide", "LAST_NAME": f"Driver {n}"} for n in range(10)],
+    )
+    deal_id = 400_000
+    for n in range(10):
+        for _ in range(6):
+            deal_id += 2
+            fake.extra_deals.append(_policy_deal(deal_id, {"companyId": 200 + n}, long_title))
+            fake.extra_deals.append(
+                _policy_deal(deal_id + 1, {"contactIds": [300 + n]}, long_title)
+            )
+    outcome = execute(world, "crm_customer_search", {"query": "Wide"})
+    assert outcome.status == "ok", outcome.envelope.get("status")
+    assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode()) < 24_576
+    views = [*outcome.envelope["data"]["companies"], *outcome.envelope["data"]["contacts"]]
+    assert len(views) == 20 and all(view["more_deals"] for view in views)
+    assert any("left out" in item for item in outcome.envelope["limitations"])
 
 
 def test_customer_search_lists_companies_with_and_without_deals(world):
@@ -555,7 +664,27 @@ def test_service_requests_for_a_bitrix_company_use_its_policy_deals(world):
     assert {"kind": "crm_deal", "id": 102250} in outcome.envelope["evidence"]
     empty = execute(world, "crm_service_requests", {"bitrix_company_id": 8})
     assert empty.status == "ok" and empty.envelope["data"]["requests"] == []
-    assert any("no policy deals" in item for item in empty.envelope["limitations"])
+    assert any("no General pipeline deals" in item for item in empty.envelope["limitations"])
+
+
+def test_service_requests_for_a_company_without_policy_numbers_match_its_contacts(
+    world, monkeypatch
+):
+    monkeypatch.setitem(DEAL, "ufCrm_1666791591446", "")
+    outcome = execute(world, "crm_service_requests", {"bitrix_company_id": 5})
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "contact" and data["returned"] == 2
+    assert any("contacts on its deals" in item for item in outcome.envelope["limitations"])
+
+
+def test_service_requests_say_when_a_company_has_more_deals_than_are_read(world):
+    fake = world[4]
+    fake.extra_deals = [_policy_deal(500_000 + n, {"companyId": 7}) for n in range(25)]
+    outcome = execute(world, "crm_service_requests", {"bitrix_company_id": 7})
+    assert outcome.status == "ok", outcome.envelope
+    assert any("20 newest deals" in item for item in outcome.envelope["limitations"])
+    request_query = [p for m, p in fake.calls if m == "crm.item.list"][-1]["filter"]
+    assert len(request_query["@ufCrm_1666791591446"]) == 20
 
 
 def test_service_requests_take_exactly_one_customer_reference(world):
