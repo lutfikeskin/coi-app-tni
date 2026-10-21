@@ -463,7 +463,14 @@ def test_tool_results_never_carry_full_vins_emails_or_phones(world):
         "phone": "…0199",
     }
     policy = outcomes["policy"].envelope["data"]
-    assert policy["contacts"] == {"contact_email": "o…@rebber.example.com"}
+    # Bitrix deal contact first (the address COI drafts use), then the customer's own.
+    assert policy["contacts"] == {
+        "emails": [
+            {"value": "o…@rebber.example.com", "source": "bitrix_deal_contact"},
+            {"value": "j…@example.com", "source": "servicing_customer"},
+        ],
+        "phones": [{"value": "…0199", "source": "servicing_customer"}],
+    }
     assert policy["vehicles"]["items"][0]["vin"] == "…LH1234"
     assert {item.get("vehicle_vin") for item in policy["coverages"]["items"]} == {None, "…LH1234"}
     changes = {
