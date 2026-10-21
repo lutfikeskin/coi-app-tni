@@ -25,7 +25,17 @@ _BOUNDS: dict[str, tuple[str, int, int]] = {
 _ENABLED_VALUES = {"true": True, "1": True, "false": False, "0": False, "": False}
 
 # Model provider -> the environment variable holding its API key.
-PROVIDER_KEYS = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}
+PROVIDER_KEYS = {
+    "gemini": "GEMINI_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+}
+# Claude counts the same request as about twice OpenAI's tokens (the evaluation
+# set measured 14.4k against 7.2k input tokens per request), so its per-request
+# and daily defaults are scaled by this factor. Set variables win. Replayed
+# history is measured in bytes and keeps its size (see ``history_bytes``).
+TOKEN_SCALE = {"anthropic": 2}
+_SCALED_DEFAULTS = frozenset({"input_tokens", "daily_tokens"})
 
 
 @dataclass(frozen=True)
@@ -65,9 +75,11 @@ class AgentSettings:
             "model": (source.get("AGENT_MODEL") or "").strip(),
         }
         defaults = cls()
+        scale = TOKEN_SCALE.get(provider, 1)
         for name, (env_name, minimum, maximum) in _BOUNDS.items():
             text = (source.get(env_name) or "").strip()
-            value = int(text) if text else getattr(defaults, name)
+            default = getattr(defaults, name) * (scale if name in _SCALED_DEFAULTS else 1)
+            value = int(text) if text else default
             if not minimum <= value <= maximum:
                 raise ValueError(f"{env_name} must be between {minimum} and {maximum}")
             values[name] = value
@@ -103,6 +115,16 @@ class AgentSettings:
         """The environment variable that must hold this provider's API key."""
 
         return PROVIDER_KEYS[self.provider]
+
+    @property
+    def history_bytes(self) -> int:
+        """Bytes of prior turns replayed: two per token of the per-request limit.
+
+        Counted at the token density the limit was set for, so a provider whose
+        limit is scaled up for a denser tokenizer replays no more history.
+        """
+
+        return self.input_tokens * 2 // TOKEN_SCALE.get(self.provider, 1)
 
     @property
     def reservation_tokens(self) -> int:

@@ -452,6 +452,8 @@ class AppRuntime:
 
         if settings.provider == "openai":
             return self.settings.openai_api_key
+        if settings.provider == "anthropic":
+            return self.settings.anthropic_api_key
         return self.settings.gemini_api_key
 
     def agent_registry(self):

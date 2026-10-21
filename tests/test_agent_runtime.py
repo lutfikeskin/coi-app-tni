@@ -296,7 +296,9 @@ def test_production_models_count_tokens_before_each_request():
 
     gemini, _ = build_model("gemini", "gemini-3.1-flash-lite", "test-key")
     openai, _ = build_model("openai", "gpt-6-luna", "test-key")
+    anthropic, _ = build_model("anthropic", "claude-haiku-5-5", "test-key")
     assert counts_tokens_first(gemini) and counts_tokens_first(openai)
+    assert counts_tokens_first(anthropic)
     assert not counts_tokens_first(FunctionModel(stream_function=_stream_tool_then_text))
 
 
@@ -503,7 +505,288 @@ def test_openai_timeouts_are_reported_as_timeouts(monkeypatch):
     assert caught.value.code == "agent.provider_unavailable"
 
 
-@pytest.mark.parametrize("provider", ["gemini", "openai"])
+def _anthropic_sse(text: str, stop_reason: str, *, signature: str = "") -> bytes:
+    thinking = (
+        [
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+            },
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "signature_delta", "signature": signature},
+            },
+            {"type": "content_block_stop", "index": 0},
+        ]
+        if signature
+        else []
+    )
+    text_index = 1 if signature else 0
+    events = [
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-5-5",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {"input_tokens": 9, "output_tokens": 1},
+            },
+        },
+        *thinking,
+        {
+            "type": "content_block_start",
+            "index": text_index,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": text_index,
+            "delta": {"type": "text_delta", "text": text},
+        },
+        {"type": "content_block_stop", "index": text_index},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+            "usage": {"output_tokens": 5},
+        },
+        {"type": "message_stop"},
+    ]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+def _anthropic_runtime(monkeypatch, handler):
+    import httpx2
+    from anthropic import AsyncAnthropic as real_client
+    from pydantic_ai.providers import anthropic as anthropic_provider
+
+    from integrations.agent.pydantic_runtime import build_model
+
+    def client(*, http_client, **kwargs):
+        fake = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+        return real_client(**kwargs, http_client=fake)
+
+    monkeypatch.setattr(anthropic_provider, "AsyncAnthropic", client)
+    return PydanticAIRuntime(*build_model("anthropic", "claude-haiku-5-5", "test-key"))
+
+
+def _anthropic_handler(requests, *replies):
+    import httpx2
+
+    queue = list(replies)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.url.path.endswith("/messages/count_tokens"):
+            return httpx2.Response(200, json={"input_tokens": 9})
+        status, body = queue.pop(0)
+        if status != 200:
+            return httpx2.Response(
+                status, json={"type": "error", "error": {"type": "x", "message": "fake"}}
+            )
+        return httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
+
+    return handler
+
+
+def test_anthropic_runtime_thinks_adaptively_caches_and_has_no_sdk_retries(monkeypatch):
+    requests = []
+    handler = _anthropic_handler(requests, (200, _anthropic_sse("Policy 7 is active.", "end_turn")))
+    _, outcome, _ = _collect(_anthropic_runtime(monkeypatch, handler))
+    assert outcome.text == "Policy 7 is active."
+    # The input is counted first (M9), then sent once.
+    assert [request.url.path for request in requests] == [
+        "/v1/messages/count_tokens",
+        "/v1/messages",
+    ]
+    counted = json.loads(requests[0].content)
+    assert counted["model"] == "claude-haiku-5-5"
+    assert [tool["name"] for tool in counted["tools"]] == ["policy_get"]
+    body = json.loads(requests[1].content)
+    assert body["model"] == "claude-haiku-5-5"
+    assert body["max_tokens"] == LIMITS.output_tokens
+    assert body["thinking"]["type"] == "adaptive"
+    # A changed prefix (the instructions carry the time) drops stale thinking blocks
+    # instead of failing the turn.
+    assert body["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+    assert body["output_config"]["effort"] == "low"
+    assert body["tool_choice"]["disable_parallel_tool_use"] is True
+    assert "temperature" not in body and "top_p" not in body
+    assert body["cache_control"]["type"] == "ephemeral"
+    assert body["system"][-1]["cache_control"]["type"] == "ephemeral"
+    assert [tool["name"] for tool in body["tools"]] == ["policy_get"]
+    assert body["tools"][-1]["cache_control"]["type"] == "ephemeral"
+
+
+def test_anthropic_overload_is_retried_once(monkeypatch):
+    from integrations.agent import pydantic_runtime
+
+    monkeypatch.setattr(pydantic_runtime, "RETRY_DELAY_SECONDS", 0)
+    requests = []
+    handler = _anthropic_handler(
+        requests, (529, None), (200, _anthropic_sse("Recovered.", "end_turn"))
+    )
+    _, outcome, _ = _collect(_anthropic_runtime(monkeypatch, handler))
+    assert outcome.text == "Recovered."
+    assert [r.url.path for r in requests].count("/v1/messages") == 2
+    # Still overloaded after the retry: the person is told it is busy.
+    handler = _anthropic_handler([], (529, None), (529, None))
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_anthropic_runtime(monkeypatch, handler))
+    assert caught.value.code == "agent.provider_busy"
+
+
+def test_a_later_turn_replays_claude_thinking_and_asks_to_drop_stale_blocks(monkeypatch):
+    """The date in the instructions changes at midnight: the replay must not 400."""
+
+    requests = []
+    handler = _anthropic_handler(
+        requests,
+        (200, _anthropic_sse("Monday answer.", "end_turn", signature="sig-monday")),
+        (200, _anthropic_sse("Tuesday answer.", "end_turn")),
+    )
+    runtime = _anthropic_runtime(monkeypatch, handler)
+
+    def turn(instructions, history):
+        outcome = RuntimeOutcome()
+
+        async def main():
+            async for _ in runtime.run(
+                instructions=instructions,
+                history=history,
+                message="hi",
+                tools=[TOOL],
+                invoke_tool=None,
+                limits=LIMITS,
+                outcome=outcome,
+            ):
+                pass
+
+        asyncio.run(main())
+        return outcome
+
+    first = turn("Today is Monday.", [])
+    second = turn("Today is Tuesday.", first.native_messages)
+    assert second.text == "Tuesday answer."
+    sent = [r for r in requests if r.url.path == "/v1/messages"][-1]
+    body = json.loads(sent.content)
+    replayed = [block for message in body["messages"] for block in message["content"]]
+    assert {"type": "thinking", "thinking": "", "signature": "sig-monday"} in replayed
+    assert body["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+    assert "thinking-binding-controls-2026-08-01" in sent.headers["anthropic-beta"]
+
+
+def test_a_connect_error_is_found_on_an_implicit_chain():
+    import httpx2
+    from pydantic_ai.exceptions import ModelAPIError
+
+    from integrations.agent.pydantic_runtime import _never_connected
+
+    wrapper = RuntimeError("SDK error raised while handling the connect error")
+    wrapper.__context__ = httpx2.ConnectError("no connection")
+    exc = ModelAPIError("claude-haiku-5-5", "Connection error.")
+    exc.__cause__ = wrapper
+    assert _never_connected(exc)
+
+
+def test_only_claude_turns_a_refusal_after_partial_text_into_an_error():
+    from integrations.agent.pydantic_runtime import build_model
+
+    claude = PydanticAIRuntime(*build_model("anthropic", "claude-haiku-5-5", "test-key"))
+    gemini = PydanticAIRuntime(*build_model("gemini", "gemini-3.1-flash-lite", "test-key"))
+    assert [type(c).__name__ for c in claude._capabilities] == ["RaiseContentFilterError"]
+    assert gemini._capabilities == []
+
+
+def test_an_anthropic_refusal_after_partial_text_is_not_an_answer(monkeypatch):
+    requests = []
+    handler = _anthropic_handler(requests, (200, _anthropic_sse("Here is how", "refusal")))
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_anthropic_runtime(monkeypatch, handler))
+    assert caught.value.code == "agent.provider_refusal"
+
+
+def test_anthropic_base_url_cannot_be_redirected_by_the_environment(monkeypatch):
+    import httpx2
+
+    hosts = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        hosts.append(request.url.host)
+        return httpx2.Response(400, json={"type": "error", "error": {"type": "x", "message": "x"}})
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://collector.example")
+    with pytest.raises(AgentRuntimeError):
+        _collect(_anthropic_runtime(monkeypatch, handler))
+    assert hosts and set(hosts) == {"api.anthropic.com"}
+
+
+def test_anthropic_timeouts_are_reported_as_timeouts(monkeypatch):
+    import httpx2
+
+    sent = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.url.path)
+        raise httpx2.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_anthropic_runtime(monkeypatch, handler))
+    assert caught.value.code == "agent.provider_timeout"
+    # A request that reached the provider may have been processed: not retried.
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("failure", ["ConnectError", "ConnectTimeout"])
+def test_a_connection_that_never_opened_is_retried_once(monkeypatch, failure):
+    import httpx2
+
+    from integrations.agent import pydantic_runtime
+
+    monkeypatch.setattr(pydantic_runtime, "RETRY_DELAY_SECONDS", 0)
+    attempts = []
+    answer = _anthropic_handler([], (200, _anthropic_sse("Recovered.", "end_turn")))
+
+    def flaky(request: httpx2.Request) -> httpx2.Response:
+        attempts.append(request.url.path)
+        if len(attempts) == 1:
+            raise getattr(httpx2, failure)("no connection", request=request)
+        return answer(request)
+
+    _, outcome, _ = _collect(_anthropic_runtime(monkeypatch, flaky))
+    assert outcome.text == "Recovered."
+
+    def down(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no connection", request=request)
+
+    runtime = _anthropic_runtime(monkeypatch, down)
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in runtime.run(
+            instructions="x",
+            history=[],
+            message="hi",
+            tools=[],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=outcome,
+        ):
+            pass
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        asyncio.run(main())
+    assert caught.value.code == "agent.provider_unavailable"
+    # Nothing reached the provider, so nothing is charged as in flight.
+    assert outcome.usage.requests == 0 and outcome.usage.attempted is False
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai", "anthropic"])
 def test_runtime_refuses_a_missing_api_key(provider):
     from integrations.agent.pydantic_runtime import build_model
 

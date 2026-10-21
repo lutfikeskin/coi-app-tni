@@ -291,6 +291,11 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
         validate_production_environment(production_env)
     production_env["OPENAI_API_KEY"] = "configured"
     validate_production_environment(production_env)
+    production_env.update({"AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "claude-haiku-5-5"})
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        validate_production_environment(production_env)
+    production_env["ANTHROPIC_API_KEY"] = "configured"
+    validate_production_environment(production_env)
     production_env["AGENT_PROVIDER"] = "mistral"
     with pytest.raises(ValueError, match="AGENT_PROVIDER"):
         validate_production_environment(production_env)

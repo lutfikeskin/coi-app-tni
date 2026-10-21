@@ -6,8 +6,11 @@ annotated-doc==0.0.5
     # via fastapi
 annotated-types==0.8.0
     # via pydantic
+anthropic==1.17.0
+    # via pydantic-ai-slim
 anyio==4.15.1
     # via
+    #   anthropic
     #   google-genai
     #   httpx
     #   httpx2
@@ -68,6 +71,8 @@ distlib==0.4.3
     # via virtualenv
 distro==1.9.0
     # via google-genai
+docstring-parser==0.18.0
+    # via anthropic
 et-xmlfile==2.0.0
     # via openpyxl
 fastapi==0.141.1
@@ -127,6 +132,7 @@ httpx==0.28.1
     #   google-genai
 httpx2==2.13.1
     # via
+    #   anthropic
     #   genai-prices
     #   openai
     #   pydantic-ai-slim
@@ -145,7 +151,9 @@ iniconfig==2.3.0
 jinja2==3.1.6
     # via -r requirements.txt
 jiter==0.17.0
-    # via openai
+    # via
+    #   anthropic
+    #   openai
 jmespath==1.1.0
     # via
     #   boto3
@@ -170,12 +178,13 @@ numpy==2.5.3
     # via pandas
 oauthlib==3.3.1
     # via requests-oauthlib
-openai==3.22.1
+openai==3.26.0
     # via pydantic-ai-slim
 openpyxl==3.1.5
     # via -r requirements.txt
 opentelemetry-api==1.44.0
     # via
+    #   anthropic
     #   google-api-core
     #   pydantic-ai-slim
 packaging==26.3
@@ -213,17 +222,18 @@ pycparser==3.0 ; implementation_name != 'PyPy' and platform_python_implementatio
     # via cffi
 pydantic==2.13.5
     # via
+    #   anthropic
     #   fastapi
     #   genai-prices
     #   google-genai
     #   openai
     #   pydantic-ai-slim
     #   pydantic-graph
-pydantic-ai-slim==2.52.0
+pydantic-ai-slim==2.55.0
     # via -r requirements.txt
 pydantic-core==2.46.5
     # via pydantic
-pydantic-graph==2.52.0
+pydantic-graph==2.55.0
     # via pydantic-ai-slim
 pyee==13.0.1
     # via playwright
@@ -287,6 +297,7 @@ six==1.17.0
     # via python-dateutil
 sniffio==1.3.1
     # via
+    #   anthropic
     #   google-genai
     #   openai
 sqlalchemy==2.0.52
@@ -308,6 +319,7 @@ truststore==0.10.4 ; sys_platform != 'emscripten'
 typing-extensions==4.16.0
     # via
     #   alembic
+    #   anthropic
     #   anyio
     #   fastapi
     #   google-genai

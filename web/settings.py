@@ -62,6 +62,7 @@ class WebSettings:
     gmail_token_encryption_key: str = ""
     gemini_api_key: str = ""
     openai_api_key: str = ""
+    anthropic_api_key: str = ""
     asset_version: str = "dev"
 
     def __post_init__(self) -> None:
@@ -129,6 +130,7 @@ class WebSettings:
             raise ValueError("APP_PASSWORD local login is not allowed in production.")
         gemini_api_key = (source.get("GEMINI_API_KEY") or "").strip()
         openai_api_key = (source.get("OPENAI_API_KEY") or "").strip()
+        anthropic_api_key = (source.get("ANTHROPIC_API_KEY") or "").strip()
 
         explicit_version = (source.get("WEB_ASSET_VERSION") or "").strip()
         if explicit_version:
@@ -229,6 +231,7 @@ class WebSettings:
             gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
             gemini_api_key=gemini_api_key,
             openai_api_key=openai_api_key,
+            anthropic_api_key=anthropic_api_key,
             asset_version=asset_version,
         )
 

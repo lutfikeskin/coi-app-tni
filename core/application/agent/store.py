@@ -334,7 +334,7 @@ class AgentStore:
             .limit(self.settings.history_turns)
             .all()
         )
-        budget = self.settings.input_tokens * 2  # conservative bytes-per-token bound
+        budget = self.settings.history_bytes
         batches: list[list[dict[str, Any]]] = []
         used = 0
         for run in runs:

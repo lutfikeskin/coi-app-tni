@@ -454,6 +454,20 @@ def test_the_assistant_turned_off_is_said_plainly(world, monkeypatch):
     assert world["fake"].texts()[-1] == texts.TURNED_OFF
 
 
+def test_a_declined_request_is_said_plainly(world):
+    from pydantic_ai.exceptions import ContentFilterError
+
+    def refuse():
+        raise ContentFilterError("Content filter triggered.")
+
+    link(world)
+    world["model"].before = refuse
+    cycle(world, event())
+    assert world["fake"].texts()[-1] == texts.RUN_FAILURES["agent.provider_refusal"]
+    status, code, _, _ = inbox_rows(world)[-1]
+    assert (status, code) == ("answered", "agent.provider_refusal")
+
+
 def test_only_one_process_polls_and_offsets_move_with_the_inbox(world):
     cycle(world, event())
     other = BitrixBot(world["runtime"], world["settings"], world["fake"], owner="second-process")
