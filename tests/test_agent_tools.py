@@ -256,6 +256,37 @@ def test_oversized_results_are_replaced(world):
     assert outcome.status == "result_too_large"
 
 
+def test_only_a_tool_that_takes_a_page_is_offered_the_next_one(world):
+    engine, _, context, _, _ = world
+
+    class Paged(ToolInput):
+        page: int = 1
+
+    class Capped(ToolInput):
+        pass
+
+    def more(call, args):
+        return ToolResult(data=[], has_more=True, page=getattr(args, "page", 1))
+
+    registry = FeatureRegistry(
+        [
+            FeatureSpec(
+                "more",
+                (
+                    ToolSpec("paged_read", "x", Paged, more),
+                    ToolSpec("capped_read", "x", Capped, more),
+                ),
+            )
+        ]
+    )
+    executor = ToolExecutor(registry, unit_of_work_factory(engine))
+    allowed = {"paged_read", "capped_read"}
+    paged = run(executor, context, "paged_read", {"page": 2}, allowed=allowed).envelope
+    assert paged["has_more"] is True and paged["next_page"] == 3
+    capped = run(executor, context, "capped_read", {}, allowed=allowed).envelope
+    assert capped["has_more"] is True and capped["next_page"] is None
+
+
 def test_registry_rejects_unsafe_definitions():
     class Loose(ToolInput):
         model_config = ConfigDict(extra="allow")

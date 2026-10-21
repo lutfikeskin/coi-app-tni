@@ -64,6 +64,8 @@ only when its tests pass.
 - [x] General and Customer Service pipelines kept apart; customer service requests per policy or customer (`crm_service_requests`).
 - [x] Agency-wide service request counts by stage and subject, without request text (`crm_service_request_summary`).
 - [x] General pipeline deal counts and paged lists by stage, status, person ("me" included), carrier, dates and inactivity (`crm_deal_counts`, `crm_deal_list`); leads labelled and searchable with `kind`.
+- [x] A customer's latest activity across their deals, service requests, contacts and company (`crm_customer_activity`); open and overdue follow-ups (`crm_open_activities`, and an open-activities section on the deal timeline).
+- [x] One `stage_status` on every deal view; `crm_deal_get` compares the linked policies' synced copies with the live deal; deal search through the sync's deal index, with linked policies; customer search by phone or email; service requests by policy number without a deal link, paged with a total; timeline cursors per section; people Bitrix did not name kept as ids.
 - [ ] Tasks (`task` scope), stage/field updates, notifications, outbound events.
 
 ## 6. Skills and workflows
