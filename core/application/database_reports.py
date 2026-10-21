@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from core import business_time
+from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
 from core.application.dto.reports import (
     AdditionalInterestsReportEstimate,
     AdditionalInterestsReportRequest,
+    CertificateIssuancesReportRequest,
     CustomerDirectoryReportEstimate,
     CustomerDirectoryReportRequest,
     CustomerDirectoryReportRow,
@@ -35,10 +37,12 @@ from core.application.policy_query import PolicyQueryService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.constants import DATABASE_REPORT_PAGE_SIZE
-from core.database import AdditionalInterest, Customer, Policy
+from core.database import AdditionalInterest, Customer, DocumentIssuance, Policy
 from utils.exporter import (
     create_additional_interests_csv,
     create_additional_interests_excel,
+    create_certificate_issuances_csv,
+    create_certificate_issuances_excel,
     create_customer_directory_csv,
     create_customer_directory_excel,
     create_excel_report,
@@ -282,15 +286,28 @@ class DatabaseReportService:
             policy_count=dashboard.total_policies,
         )
 
+    def _expiring_policies(self, days: int, carrier: str | None = None) -> list[Policy]:
+        policies = self.query.get_expiring_policies(days=days)
+        needle = (carrier or "").strip().casefold()
+        if not needle:
+            return policies
+        return [policy for policy in policies if needle in (policy.carrier_name or "").casefold()]
+
+    def count_expiring_policies(self, days: int, carrier: str | None = None) -> int:
+        if not (carrier or "").strip():
+            return self.query.count_expiring_policies(days)
+        return len(self._expiring_policies(days, carrier))
+
     def prepare_expiring_policies_report(
         self,
         *,
         days: int,
+        carrier: str | None = None,
     ) -> PreparedExpiringPoliciesReport:
-        request = ExpiringPoliciesReportRequest(days=days)
+        request = ExpiringPoliciesReportRequest(days=days, carrier=carrier or "")
         today = business_time.today()
         rows = []
-        for policy in self.query.get_expiring_policies(days=request.days):
+        for policy in self._expiring_policies(request.days, request.carrier):
             row = _expiring_policy_row(policy, today=today)
             rows.append(
                 ExpiringPolicyReportRow(
@@ -521,6 +538,61 @@ class DatabaseReportService:
             report_format=request.report_format,
             scope=bundle.scope,
             policy_count=bundle.additional_interest_count,
+        )
+
+    def _certificate_issuance_query(self, request: CertificateIssuancesReportRequest):
+        # issued_at is naive UTC; the request's days are Eastern calendar days.
+        return (
+            self.session.query(DocumentIssuance, Policy.policy_number, Policy.insured_name)
+            .outerjoin(Policy, Policy.id == DocumentIssuance.policy_id)
+            .filter(
+                DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
+                DocumentIssuance.issued_at >= business_time.start_of_day_utc(request.start),
+                DocumentIssuance.issued_at
+                < business_time.start_of_day_utc(request.end + timedelta(days=1)),
+            )
+        )
+
+    def count_certificate_issuances(self, request: CertificateIssuancesReportRequest) -> int:
+        return self._certificate_issuance_query(request).count()
+
+    def build_certificate_issuances_file(
+        self,
+        request: CertificateIssuancesReportRequest,
+    ) -> DatabaseReportFile:
+        rows = [
+            {
+                "issued_at": business_time.format_datetime(
+                    issuance.issued_at, "%Y-%m-%d %H:%M", label=False
+                ),
+                "policy_number": policy_number or "",
+                "insured_name": insured_name or "",
+                "holder_name": issuance.holder_name,
+                "holder_address": issuance.holder_address or "",
+                "interest_type": issuance.interest_type or "",
+                "delivery_channel": issuance.delivery_channel,
+                "issued_by": issuance.actor_email or "",
+            }
+            for issuance, policy_number, insured_name in self._certificate_issuance_query(request)
+            .order_by(DocumentIssuance.issued_at.asc(), DocumentIssuance.id.asc())
+            .all()
+        ]
+        stem = f"certificates_issued_{request.date_from}_{request.date_to}"
+        if request.report_format == "csv":
+            content = create_certificate_issuances_csv(rows)
+            filename = f"{stem}.csv"
+            media_type = "text/csv; charset=utf-8"
+        else:
+            content = create_certificate_issuances_excel(rows)
+            filename = f"{stem}.xlsx"
+            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        return DatabaseReportFile(
+            content=content,
+            filename=filename,
+            media_type=media_type,
+            report_format=request.report_format,
+            scope="certificate_issuances",
+            policy_count=len(rows),
         )
 
     def build_selected_policies_file(

@@ -199,6 +199,7 @@ class VehicleSummary:
     gvw: int | None = None
     chassis: str | None = None
     body: str | None = None
+    id: int | None = None
 
 
 @dataclass(frozen=True)

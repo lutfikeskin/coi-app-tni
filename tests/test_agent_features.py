@@ -251,8 +251,8 @@ def test_letter_is_generated_after_confirmation_with_a_download_link(world):
     _, ids, _, _ = world
     result, action = run_and_confirm(
         world,
-        "letter_prepare",
-        {"kind": "cancellation", "policy_id": ids["auto"], "cancellation_date": "2026-10-01"},
+        "letter_cancellation_prepare",
+        {"policy_id": ids["auto"], "cancellation_date": "2026-10-01"},
     )
     labels = {field["label"]: field["value"] for field in action["summary"]["fields"]}
     assert labels["Cancellation date"] == "2026-10-01"
@@ -269,9 +269,7 @@ def test_letter_is_refused_when_the_policy_changed(world):
 
     runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
         FunctionModel(
-            stream_function=one_tool_stream(
-                "letter_prepare", {"kind": "no_loss", "policy_id": ids["auto"]}
-            )
+            stream_function=one_tool_stream("letter_no_loss_prepare", {"policy_id": ids["auto"]})
         )
     )
     service = runtime.agent_service(context, web_session_id=None)
@@ -344,3 +342,218 @@ def test_contact_details_are_returned_only_when_requested(world):
     assert set(asked["contacts"]) == {"email", "phone"}
     summary = execute(world, "policy_get", {"policy_id": ids["auto"]}).envelope["data"]
     assert "contacts" not in summary and "emails" not in json.dumps(summary)
+
+
+def _context_without(world, *missing):
+    from core.application.authorization import capabilities_for_role
+
+    _, _, context, _ = world
+    return context_for(context.user_id, capabilities=capabilities_for_role("admin") - set(missing))
+
+
+def test_each_letter_is_visible_only_with_its_own_capability(world):
+    from core.application.authorization import Capability
+
+    engine, ids, _, runtime = world
+    limited = _context_without(world, Capability.NO_LOSS_COMPOSE)
+    visible = {tool.name for tool in build_default_registry().visible_tools(limited)}
+    assert "letter_cancellation_prepare" in visible
+    assert "letter_no_loss_prepare" not in visible
+    executor = ToolExecutor(build_default_registry(), lambda: UnitOfWork(engine), runtime)
+    refused = executor.execute(
+        "letter_no_loss_prepare", {"policy_id": ids["auto"]}, context=limited, allowed=ALL
+    )
+    # Reported as not permitted, not as a missing record.
+    assert refused.status == "unavailable"
+
+
+def test_a_letter_handler_refuses_a_caller_without_the_capability(world):
+    from core.application.agent.contracts import ToolCall
+    from core.application.agent.features import documents
+    from core.application.authorization import Capability
+
+    engine, ids, _, runtime = world
+    limited = _context_without(world, Capability.CANCELLATION_COMPOSE)
+    with UnitOfWork(engine) as uow:
+        call = ToolCall(session=uow.session, context=limited, runtime=runtime)
+        with pytest.raises(ForbiddenError):
+            documents.cancellation_prepare(
+                call, documents.CancellationLetterInput(policy_id=ids["auto"])
+            )
+
+
+def test_confirming_a_letter_needs_that_letters_capability_from_the_current_role(
+    world, monkeypatch
+):
+    from core.application.agent import service as service_module
+    from core.application.authorization import Capability
+
+    _, ids, _, _ = world
+    granted = service_module.capabilities_for_role
+
+    def lose_no_loss():
+        monkeypatch.setattr(
+            service_module,
+            "capabilities_for_role",
+            lambda role: granted(role) - {Capability.NO_LOSS_COMPOSE},
+        )
+
+    with pytest.raises(ForbiddenError):
+        run_and_confirm(
+            world,
+            "letter_no_loss_prepare",
+            {"policy_id": ids["auto"]},
+            before_confirm=lose_no_loss,
+        )
+
+
+def test_expiring_report_takes_a_carrier_and_rounds_the_window(world):
+    engine = world[0]
+    result, action = run_and_confirm(
+        world,
+        "report_prepare",
+        {"kind": "expiring_policies", "days": 45, "carrier": "progress"},
+    )
+    fields = {field["label"]: field["value"] for field in action["summary"]["fields"]}
+    assert fields["Window"] == "next 60 days"
+    assert fields["Carrier contains"] == "progress"
+    assert fields["Rows now"] == "about 1"
+    assert action["summary"]["note"].startswith("Asked for 45 days")
+    assert result["action_status"] == "executed"
+    session = get_session(engine)
+    try:
+        job = session.query(Job).one()
+        assert job.request_json == {"days": 60, "report_format": "xlsx", "carrier": "progress"}
+    finally:
+        session.close()
+
+
+def test_a_window_beyond_120_days_is_capped_and_says_what_is_left_out(world):
+    outcome = execute(world, "report_prepare", {"kind": "expiring_policies", "days": 150})
+    assert outcome.envelope["data"]["window_days"] == 120
+    assert "after 120 days are not in it" in outcome.envelope["data"]["window_note"]
+    assert execute(world, "report_prepare", {"kind": "expiring_policies", "days": 181}).status == (
+        "invalid_arguments"
+    )
+    other = execute(world, "report_prepare", {"kind": "expiring_policies", "carrier": "nobody"})
+    assert other.envelope["data"]["estimated_rows"] == 0
+
+
+def _render(world, job):
+    """The report file, running the job here unless the post-commit dispatch already did."""
+
+    from core.application.report_jobs import ReportJobExecutor
+    from core.database import Artifact
+
+    engine, _, _, runtime = world
+    store = runtime.artifact_store()
+    with UnitOfWork(engine) as uow:
+        status = uow.session.query(Job).filter_by(job_uuid=job.job_uuid).one().status
+    if status != "succeeded":
+        assert ReportJobExecutor(engine, store).execute(job.job_uuid) is True
+    with UnitOfWork(engine) as uow:
+        current = uow.session.query(Job).filter_by(job_uuid=job.job_uuid).one()
+        assert current.status == "succeeded"
+        artifact = uow.session.query(Artifact).filter_by(job_id=current.id).one()
+        return artifact.filename, store.get(artifact.storage_key).decode("utf-8-sig")
+
+
+def test_additional_interests_report_is_queued_and_renders(world):
+    engine = world[0]
+    result, action = run_and_confirm(
+        world,
+        "report_prepare",
+        {"kind": "additional_interests", "report_format": "csv", "interest_name": "hh express"},
+    )
+    fields = {field["label"]: field["value"] for field in action["summary"]["fields"]}
+    assert fields["Report"] == "Additional interests" and fields["Rows now"] == "about 1"
+    assert result["action_status"] == "executed"
+    session = get_session(engine)
+    try:
+        job = session.query(Job).one()
+        assert job.job_type == "database.additional_interests"
+        assert job.request_json == {
+            "name": "hh express",
+            "interest_type": "",
+            "report_format": "csv",
+        }
+    finally:
+        session.close()
+    filename, content = _render(world, job)
+    assert filename == "additional_interests.csv"
+    assert "HH Express Inc" in content and "9300217157" in content
+
+
+def test_certificate_issuance_report_covers_a_date_range(world):
+    from datetime import datetime, timedelta
+
+    from core.database import DocumentIssuance
+
+    engine, ids, _, _ = world
+    with UnitOfWork(engine) as uow:
+        for days_ago, holder in ((3, "HH EXPRESS INC"), (40, "OLD HOLDER LLC")):
+            uow.session.add(
+                DocumentIssuance(
+                    tenant_id=1,
+                    policy_id=ids["auto"],
+                    holder_name=holder,
+                    holder_name_key=holder.lower(),
+                    delivery_channel="single_pdf",
+                    issued_at=datetime.utcnow() - timedelta(days=days_ago),
+                )
+            )
+        uow.commit()
+    result, action = run_and_confirm(
+        world, "report_prepare", {"kind": "certificate_issuances", "report_format": "csv"}
+    )
+    fields = {field["label"]: field["value"] for field in action["summary"]["fields"]}
+    today = business_time.today()
+    assert fields["Issued"] == f"{today - timedelta(days=30)} to {today}"
+    assert fields["Rows now"] == "about 1"
+    assert result["action_status"] == "executed"
+    session = get_session(engine)
+    try:
+        job = session.query(Job).one()
+        assert job.job_type == "database.certificate_issuances"
+    finally:
+        session.close()
+    filename, content = _render(world, job)
+    assert filename.startswith("certificates_issued_") and filename.endswith(".csv")
+    assert "HH EXPRESS INC" in content and "OLD HOLDER LLC" not in content
+    assert "9300217157" in content and "Rebber United Group LLC" in content
+    too_long = execute(
+        world,
+        "report_prepare",
+        {"kind": "certificate_issuances", "date_from": "2024-01-01", "date_to": "2026-01-01"},
+    )
+    assert too_long.status == "invalid_arguments"
+
+
+def test_search_results_report_says_what_it_matches():
+    from core.application.agent.features.reports import ReportPrepareInput
+
+    description = ReportPrepareInput.model_json_schema()["properties"]["search_term"]
+    text = str(description)
+    assert "policy number" in text and "VIN" in text and "carrier" in text
+
+
+def test_skills_that_name_a_tool_the_caller_cannot_use_are_left_out(world):
+    from core.application.authorization import Capability
+
+    engine, _, context, _ = world
+    with UnitOfWork(engine) as uow:
+        SkillService(uow.session, context).create(
+            key="crm-follow-up",
+            kind="workflow",
+            title="CRM follow-up",
+            description="Use when a deal needs a follow-up comment.",
+            body="1. Read the deal with crm_deal_get.\n2. Draft a comment for the person.",
+        )
+        uow.commit()
+    limited = _context_without(world, Capability.BITRIX_READ)
+    with UnitOfWork(engine) as uow:
+        assert "crm-follow-up" in skill_catalog_text(uow.session, context)
+        catalog = skill_catalog_text(uow.session, limited)
+    assert "crm-follow-up" not in catalog
+    # Words that look like tool names but are not registered tools do not hide a skill.
+    assert "insurance-glossary" in catalog and "renewal-check" in catalog

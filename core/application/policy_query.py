@@ -1201,6 +1201,7 @@ class PolicyQueryService:
                     gvw=vehicle.gvw,
                     chassis=str(vehicle.chassis) if vehicle.chassis else None,
                     body=str(vehicle.body) if vehicle.body else None,
+                    id=int(vehicle.id) if vehicle.id is not None else None,
                 )
                 for vehicle in policy.vehicles
             ),
