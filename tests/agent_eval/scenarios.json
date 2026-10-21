@@ -145,6 +145,19 @@
       ]
     },
     {
+      "id": "count-active-by-carrier",
+      "family": "business",
+      "message": "How many active Progressive policies do we have?",
+      "require_tools_any": [
+        "policy_counts",
+        "policy_list"
+      ],
+      "must_include": [
+        "1"
+      ],
+      "judge": "Says one active Progressive policy (9300217157); does not count the expired DF-0001."
+    },
+    {
       "id": "expired-list",
       "family": "business",
       "message": "Show expired policies",

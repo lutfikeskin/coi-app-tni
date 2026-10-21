@@ -78,10 +78,16 @@ def run_and_confirm(world, name, args, before_confirm=None):
 def test_business_overview_matches_dashboard_queries(world):
     outcome = execute(world, "business_overview", {})
     data = outcome.envelope["data"]
-    assert data["policies"]["total"] == 3
-    assert data["policies"]["expiring_within_30_days"] == 1
-    assert data["top_carriers"][0] == {"carrier": "Progressive", "policies": 2}
-    assert data["premium_total_estimate"] == 18430.0
+    assert data["policies"]["total_all_statuses"] == 3
+    assert data["policies"]["active"] == 2
+    assert data["policies"]["active_expiring_within_30_days"] == 1
+    # The expired Progressive policy is left out of the active breakdowns.
+    assert data["active_top_carriers"] == [
+        {"carrier": "Northland", "policies": 1},
+        {"carrier": "Progressive", "policies": 1},
+    ]
+    # Premium text without a stored amount is not summed.
+    assert data["active_premium"] == {"usd_sum": 0.0, "policies_with_usd_amount": 0}
     assert outcome.envelope["limitations"]
 
 
@@ -335,7 +341,7 @@ def test_contact_details_are_returned_only_when_requested(world):
     ).envelope["data"]
     assert set(asked["contacts"]) == {"email", "phone"}
     summary = execute(world, "policy_get", {"policy_id": ids["auto"]}).envelope["data"]
-    assert "contact_email" not in json.dumps(summary)
+    assert "contacts" not in summary and "emails" not in json.dumps(summary)
 
 
 def _context_without(world, *missing):
