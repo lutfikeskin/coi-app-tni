@@ -13,7 +13,6 @@ on:
       - "requirements.lock"
       - "deploy/**"
       - "scripts/*.sh"
-      - "railway.toml"
       - ".github/workflows/image-smoke.yml"
   workflow_dispatch:
 
