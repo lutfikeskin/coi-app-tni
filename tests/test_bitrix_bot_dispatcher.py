@@ -357,9 +357,23 @@ def test_link_codes_are_never_used_in_a_group(world):
         code, _ = create_link_code(uow.session, context_for(world["admin"]))
         uow.commit()
     cycle(world, event(f"{BOT_MENTION} /link {code}", private=False))
-    assert world["fake"].texts()[-1] == texts.GROUP_NO_LINK
+    assert world["fake"].texts()[-1] == texts.GROUP_CODE_CANCELLED
+    # Anyone in the group saw the code, so it no longer links anyone.
     cycle(world, event(f"/link {code}"))
-    assert world["fake"].texts()[-1] == texts.LINKED
+    assert world["fake"].texts()[-1].startswith("That code isn't valid")
+    cycle(world, event(f"{BOT_MENTION} /link ABCD-2345", private=False))
+    assert world["fake"].texts()[-1] == texts.GROUP_NO_LINK
+
+
+def test_a_code_pasted_anywhere_in_a_group_message_is_cancelled(world):
+    with UnitOfWork(world["engine"]) as uow:
+        code, _ = create_link_code(uow.session, context_for(world["admin"]))
+        uow.commit()
+    pasted = code.replace("-", " ").lower()
+    cycle(world, event(f"{BOT_MENTION} is this right? {pasted} thanks", private=False))
+    assert world["fake"].texts()[-1] == texts.GROUP_CODE_CANCELLED
+    cycle(world, event(f"/link {code}"))
+    assert world["fake"].texts()[-1].startswith("That code isn't valid")
 
 
 def test_mentions_are_removed_from_the_question():
@@ -499,7 +513,7 @@ def _coi_ready(world):
 
 def test_a_coi_is_confirmed_with_a_button_and_arrives_as_a_pdf(world):
     from core.application.bitrix_bot.links import add_chat_member
-    from core.database import Job
+    from core.database import DocumentIssuance, Job
 
     with UnitOfWork(world["engine"]) as uow:
         add_chat_member(
@@ -537,6 +551,8 @@ def test_a_coi_is_confirmed_with_a_button_and_arrives_as_a_pdf(world):
     assert message == "Here is your COI."
     with UnitOfWork(world["engine"]) as uow:
         assert uow.session.query(Job).count() == 1
+        channels = {row.delivery_channel for row in uow.session.query(DocumentIssuance)}
+        assert channels == {"bitrix_upload"}
     # A second press does not generate again.
     cycle(world, event(pressed, author="77"))
     assert world["fake"].texts()[-1] == texts.ALREADY_PRESSED

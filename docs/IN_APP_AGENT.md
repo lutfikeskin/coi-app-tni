@@ -77,6 +77,18 @@ CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one 
 - Deal links go through `/agent/crm/deals/{id}`, which redirects to the configured portal.
 - Not yet: Bitrix Tasks (needs the `task` scope), stage or field updates (trigger Bitrix automation), notifications (`im` scope), and outbound events.
 
+## Bitrix chat bot
+
+The TNI Assistant bot answers in Bitrix24 chat with the same assistant, tools and limits. It runs as the `bitrix-bot` process (settings in [`CONFIGURATION.md`](CONFIGURATION.md#bitrix-chat-bot)) and uses Chatbots 2.0 in fetch mode, so it needs only outbound HTTPS.
+
+- Who can use it: Bitrix staff accounts only. A TNI Ops user links their Bitrix account with a one-time code from the Bitrix chat page (8 characters, valid 10 minutes, used once, sent to the bot one-on-one). An admin can also add a Bitrix-only person by Bitrix user ID (role `chat`); they get answers but no links into TNI Ops.
+- Group chats: the bot answers only when tagged, and quotes the question. A link code that appears in a group message is cancelled at once, because anyone there could use it.
+- Confirmation: COI and new-holder cards have a button that posts "Generate COI #1234" as whoever presses it. Only the person who asked can confirm. The certificate PDF is uploaded to the chat and recorded with the `bitrix_upload` delivery channel. Other actions are confirmed in TNI Ops through the link on the card.
+- Commands: `/help`, `/new` (fresh conversation), `/link CODE`.
+- Delivery: events go into `bitrix_bot_inbox` in the same transaction that moves the poll offset, and each reply runs with the idempotency key `bitrix-event-<event id>`. A crash neither loses a message nor answers it twice.
+- Answers are also kept in Bitrix chat history, under Bitrix's own retention, outside `AGENT_CONTENT_DAYS`. The Bitrix user who created the bot's webhook is shown as the bot's creator.
+- Profile picture: `python scripts/register_bitrix_bot.py --avatar FILE` (PNG, JPEG or GIF).
+
 ## Architecture
 
 ```text

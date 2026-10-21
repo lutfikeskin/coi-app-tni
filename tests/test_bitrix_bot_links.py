@@ -13,6 +13,7 @@ from core.application.bitrix_bot.links import (
     active_link,
     add_chat_member,
     chat_members,
+    codes_in,
     create_link_code,
     link_by_code,
     link_status,
@@ -60,6 +61,13 @@ def test_codes_are_readable_and_normalized():
     assert normalize_code("ABCD-234") is None
     assert normalize_code("ABCD-23O5") is None  # O is not in the alphabet
     assert not set("01ILOU") & set(CODE_ALPHABET)
+
+
+def test_codes_are_found_however_they_are_written():
+    assert codes_in("/link abcd-2345") == {"ABCD2345"}
+    assert codes_in("is it ABCD 2345 or WXYZ9876?") == {"ABCD2345", "WXYZ9876"}
+    assert codes_in("Generate COI #4821") <= {"GENERATE"}
+    assert codes_in("ABCD-23456 and XABCD-2345") == set()
 
 
 def test_a_code_links_once_and_is_stored_only_as_a_hash(engine):

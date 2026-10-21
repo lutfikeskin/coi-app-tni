@@ -53,6 +53,17 @@ def main() -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    from core.platform.log_streams import route_stream_handlers
+    from core.platform.production import validate_production_environment
+
+    # INFO to stdout, warnings and errors to stderr, as for the other roles.
+    route_stream_handlers(logging.getLogger())
+
+    try:
+        validate_production_environment(role="bitrix-bot")
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return EXIT_ENVIRONMENT
     settings = _settings_or_exit()
     if settings is None:
         return EXIT_ENVIRONMENT

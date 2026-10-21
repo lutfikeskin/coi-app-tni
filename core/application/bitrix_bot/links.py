@@ -13,6 +13,7 @@ one TNI Ops user at a time.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -37,6 +38,11 @@ CODE_LENGTH = 8
 CODE_TTL = timedelta(minutes=10)
 
 LinkOutcome = Literal["linked", "invalid", "taken", "not_allowed"]
+# Anything shaped like a code, written as "ABCD-2345", "ABCD 2345" or "ABCD2345".
+# A lookahead, so "link ABCD-2345" yields both "link ABCD" and "ABCD-2345".
+_CODE_SHAPE = re.compile(
+    r"(?<![0-9A-Z])(?=([0-9A-Z]{4}[- ]?[0-9A-Z]{4})(?![0-9A-Z]))", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +59,36 @@ def normalize_code(value: str) -> str | None:
     if len(cleaned) != CODE_LENGTH or any(ch not in CODE_ALPHABET for ch in cleaned):
         return None
     return cleaned
+
+
+def codes_in(text: str) -> frozenset[str]:
+    """Every possible link code written anywhere in ``text``, normalized."""
+
+    found = (normalize_code(match.group(1)) for match in _CODE_SHAPE.finditer(text))
+    return frozenset(code for code in found if code)
+
+
+def cancel_codes(
+    session: Session, *, tenant_id: int, codes: frozenset[str], now: datetime | None = None
+) -> int:
+    """Cancel pending codes that other people have seen. Returns how many were cancelled."""
+
+    if not codes:
+        return 0
+    rows = (
+        session.query(BitrixBotLink)
+        .filter(
+            BitrixBotLink.tenant_id == tenant_id,
+            BitrixBotLink.code_hash.in_([_hash(code) for code in codes]),
+        )
+        .with_for_update()
+        .all()
+    )
+    for row in rows:
+        row.code_hash = row.code_expires_at = None
+        row.updated_at = now or datetime.utcnow()
+    session.flush()
+    return len(rows)
 
 
 def format_code(code: str) -> str:

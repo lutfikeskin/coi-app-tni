@@ -2,7 +2,7 @@
 
 This runbook covers the FastAPI, Jinja, and HTMX application in this
 repository. The checked-in Railway configuration uses separate `web`,
-`worker`, and `scheduler` processes. PostgreSQL stores application and job
+`worker`, and `scheduler` processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
@@ -72,7 +72,7 @@ Run the side-effect-free validator before starting each production process:
 
 With `APP_ENV=production`, validation requires:
 
-- `SERVICE_ROLE` set to exactly `web`, `worker`, or `scheduler`;
+- `SERVICE_ROLE` set to exactly `web`, `worker`, `scheduler`, or `bitrix-bot`;
 - an explicit PostgreSQL `DATABASE_URL` with `sslmode=require`, `verify-ca`,
   or `verify-full`;
 - an explicit `REDIS_URL` using `rediss://`;
@@ -80,7 +80,9 @@ With `APP_ENV=production`, validation requires:
 - `TELEMETRY_HASH_SALT` of at least 32 characters;
 - `MALWARE_SCANNER_URL` (`tcp://host:3310`, clamd) or the explicit
   `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1`; and
-- `WEB_FORWARDED_ALLOW_IPS` for the web role.
+- `WEB_FORWARDED_ALLOW_IPS` for the web role; and
+- for `bitrix-bot`, the `BITRIX_BOT_*` settings and an HTTPS `WEB_PUBLIC_ORIGIN`,
+  plus `AGENT_ENABLED=true` and the provider key while `BITRIX_BOT_ENABLED=true`.
 
 Hosts whose name ends in `.internal` (Railway's private names end in
 `.railway.internal`) are private-network transports and may use plaintext
@@ -104,7 +106,7 @@ Redis, and object-storage credentials.
 ## Process commands
 
 `scripts/migrate.sh` validates settings and runs `python -m alembic upgrade head`
-for the `web` role; it skips migrations for `worker` and `scheduler`. Run it
+for the `web` role; it skips migrations for the other roles. Run it
 once per release before the new `web` image serves traffic. On Railway,
 `railway.toml` runs it as the pre-deploy command and uses `/health/ready` as
 the health check.
@@ -115,17 +117,32 @@ the health check.
 web       uvicorn web.app:app --host 0.0.0.0 --proxy-headers --log-config deploy/uvicorn-logging.json
 worker    celery -A worker.celery_app worker
 scheduler celery -A worker.celery_app beat
+bitrix-bot python -m worker.bitrix_bot
 ```
 
 The web command defaults to two Uvicorn workers and uses
 `WEB_FORWARDED_ALLOW_IPS` for trusted proxy forwarding. Run exactly one
-scheduler process so periodic maintenance tasks are not duplicated.
+scheduler process so periodic maintenance tasks are not duplicated, and at
+most one `bitrix-bot`: it polls a single Bitrix event queue.
 
-All three roles write INFO and DEBUG logs to stdout and WARNING and above to
+All roles write INFO and DEBUG logs to stdout and WARNING and above to
 stderr, so hosts that label stderr as errors (Railway does) show severity
 correctly. `core/platform/log_streams.py` implements the split for loguru,
 Celery, and the Uvicorn log config. Command-line scripts (no `SERVICE_ROLE`)
 keep every log line on stderr because several print JSON reports on stdout.
+
+### Bitrix chat bot on Railway
+
+1. Register the bot once and note its id (`scripts/register_bitrix_bot.py --apply`).
+2. Stop any other copy of the bot, for example one run locally with
+   `scripts/run_bitrix_bot.py`; two copies would read the same queue.
+3. Add a service from this repository with the config file
+   `railway.background.toml`, one replica, and `SERVICE_ROLE=bitrix-bot`.
+4. Give it the `web` service's variables (Railway variable references keep them
+   in step) and the `BITRIX_BOT_*` variables from `CONFIGURATION.md`. Add
+   `BITRIX_BOT_ID` to `web` too.
+5. The bot's tables come from the normal migration that the `web` deploy runs;
+   deploy `web` first. The bot needs no public port.
 
 ## Self-hosting on one server
 

@@ -37,7 +37,7 @@ from core.application.agent.store import AgentStore, TurnCommand
 from core.application.authorization import Capability, UserRole, capabilities_for_role
 from core.application.bitrix_bot import inbox
 from core.application.bitrix_bot.formatting import ReplyLink, inert, to_bitrix
-from core.application.bitrix_bot.links import active_link, link_by_code
+from core.application.bitrix_bot.links import active_link, cancel_codes, codes_in, link_by_code
 from core.application.bitrix_bot.settings import BitrixBotSettings
 from core.application.context import RequestContext
 from core.application.errors import (
@@ -91,6 +91,10 @@ _PRESS = re.compile(r"^(.{1,40}?)\s+#(\d{4})$")
 GROUP_WELCOME = "Hi! Tag me to ask about policies, customers, certificates or Bitrix deals."
 GROUP_NOT_LISTED = "An admin has to add you before I can answer."
 GROUP_NO_LINK = "Never post a link code in a group. Send it to me in a one-on-one chat."
+GROUP_CODE_CANCELLED = (
+    "I cancelled that link code because others can see it here. "
+    "Get a new one in TNI Ops and send it to me in a one-on-one chat."
+)
 _MENTION = re.compile(r"\[USER=(\d+)\](.*?)\[/USER\]", re.IGNORECASE | re.DOTALL)
 MISSED = "I was offline and missed this message. Please send it again."
 WELCOME_LINKED = (
@@ -313,6 +317,17 @@ class Dispatcher:
             return Outcome("answered", "bitrix_bot.stale")
         text = strip_mentions(item.text, self.settings.bot_id) if group else item.text.strip()
         name, rest = parse_command(text) or (None, None)
+        seen = codes_in(text) if group else frozenset()
+        if seen:
+            # A code others have read could link their Bitrix account to its owner.
+            cancelled = await self._db(
+                lambda session: cancel_codes(
+                    session, tenant_id=item.tenant_id, codes=seen, now=self.clock()
+                )
+            )
+            if cancelled:
+                await self.send(item.dialog_id, GROUP_CODE_CANCELLED, reply_to=self._reply_to(item))
+                return Outcome("answered", "bitrix_bot.group_link")
         pressed = pressed_button(text)
         if pressed:
             action_type, number = pressed
@@ -758,6 +773,7 @@ class Dispatcher:
                 artifact_uuid=artifact_uuid,
                 byte_count=len(content),
                 content=content,
+                channel="bitrix_upload",
             )
             return content, filename
 
