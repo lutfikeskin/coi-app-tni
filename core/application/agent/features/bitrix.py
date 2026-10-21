@@ -123,12 +123,17 @@ SERVICE_SELECT = [
     SERVICE_RESULT_FIELD,
     SERVICE_REFERENCE_FIELD,
 ]
-# Bitrix filters for General pipeline deals with and without a New policy #.
+# Bitrix filters for General pipeline deals by kind. Whether Bitrix's filter for an empty
+# New policy # also finds fields never set is unverified, so leads are not filtered in
+# Bitrix: lists read every deal and leave out policy deals (_is_kind), and counts subtract
+# policy deals from every deal.
 KIND_FILTERS: dict[str, dict[str, str]] = {
     "policy": {f"!{NEW_POLICY_NUMBER_FIELD}": ""},
-    "lead": {f"={NEW_POLICY_NUMBER_FIELD}": ""},
+    "lead": {},
     "any": {},
 }
+# How deep a lead list reads General deals to find its page.
+LEAD_SCAN_LIMIT = 500
 # Bitrix stage semantics: "process" stages are still open.
 REQUEST_STATUS = {
     "process": "open",
@@ -776,13 +781,13 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
                 ("policy_number", by_number_with_note),
             ]
         phases.append(("title", by_title))
+        # A lead search reads a page of title matches, since policy deals are left out here.
+        scan = 50 if args.kind == "lead" else SEARCH_LIMIT + 1
         matched_by, capped = None, False
         for name, match in phases:
             filter_ = {"categoryId": GENERAL_CATEGORY_ID, **match}
             items = list(
-                client.iter_deal_items(
-                    select=DEAL_SELECT, filter_=filter_, max_records=SEARCH_LIMIT + 1
-                )
+                client.iter_deal_items(select=DEAL_SELECT, filter_=filter_, max_records=scan)
             )
             for item in items:
                 # The contains search also hits notes ("123456 renewed as 789012"), and the
@@ -791,9 +796,12 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
                 checked = match is by_index or match is by_number_with_note
                 if checked and not _reads_as(item, compact, queries):
                     continue
+                if match is by_title and not _is_kind(item, args.kind):
+                    continue
                 found.setdefault(int(item["id"]), item)
             if found:
-                matched_by, capped = name, len(items) > SEARCH_LIMIT
+                matched_by = name
+                capped = len(found) > SEARCH_LIMIT or len(items) >= scan
                 break
         stages, statuses = (_stages(client), _stage_statuses(client)) if found else ({}, {})
         items = [
@@ -2083,24 +2091,32 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
         filter_, applied, scope = _deal_filter(
             client, args, people, ranges, with_carriers=group == "carrier"
         )
-        commands = {"total": _deal_listing(filter_, ["id"])}
-        if args.kind == "lead":
-            # Checks Bitrix's empty-field filter against every deal minus policy deals.
-            every = {
-                key: value for key, value in filter_.items() if key not in KIND_FILTERS["lead"]
-            }
-            commands["every"] = _deal_listing(every, ["id"])
-            commands["policies"] = _deal_listing({**every, **KIND_FILTERS["policy"]}, ["id"])
         buckets = {
             f"g{n}": bucket
             for n, bucket in enumerate(_buckets(group, scope, people, known, months))
         }
-        commands |= {
-            key: _deal_listing({**filter_, **extra}, ["id"]) for key, (_, extra) in buckets.items()
+        counted = {"total": filter_} | {
+            key: {**filter_, **extra} for key, (_, extra) in buckets.items()
         }
-        left_out = len(commands) > COUNT_COMMAND_LIMIT
-        commands = dict(list(commands.items())[:COUNT_COMMAND_LIMIT])
+        # A lead count is every deal minus the policy deals: two commands per figure.
+        per_figure = 2 if args.kind == "lead" else 1
+        left_out = len(counted) * per_figure > COUNT_COMMAND_LIMIT
+        counted = dict(list(counted.items())[: COUNT_COMMAND_LIMIT // per_figure])
+        commands = {key: _deal_listing(filter_of, ["id"]) for key, filter_of in counted.items()}
+        if args.kind == "lead":
+            commands |= {
+                f"{key}_policies": _deal_listing({**filter_of, **KIND_FILTERS["policy"]}, ["id"])
+                for key, filter_of in counted.items()
+            }
         found = _batch_all(client, commands)
+
+        def count(key: str) -> int | None:
+            every = _count(found, key)
+            if args.kind != "lead" or every is None:
+                return every
+            policies = _count(found, f"{key}_policies")
+            return None if policies is None else every - policies
+
         if found["failed"] >= set(commands):
             raise ProviderUnavailableError(
                 "Bitrix refused the deal counts.", error_code="crm.refused"
@@ -2111,32 +2127,22 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
             "customer service requests are counted with crm_service_request_summary.",
             *_deal_limitations(args),
         ]
-        total = _count(found, "total")
-        short = False
+        total = count("total")
         if args.kind == "lead":
-            every, policies = _count(found, "every"), _count(found, "policies")
-            short = every is not None and policies is not None and total != every - policies
-            if short:
-                limitations.append(
-                    f"Bitrix's filter for an empty New policy # found {total} leads, but all "
-                    f"deals minus policy deals is {every - policies}. total uses the second; "
-                    "group counts may be low."
-                )
-                total = every - policies
+            limitations.append(
+                "Each lead count is all General deals minus the policy deals (deals with a New "
+                "policy #) that match."
+            )
         data: dict[str, Any] = {"filters": applied, "total": total}
         counts = [total]
         if group:
             keep_zero = group in ("stage", "created_month", "closed_month")
-            sent = [
-                (labels, _count(found, key))
-                for key, (labels, _) in buckets.items()
-                if key in commands
-            ]
+            sent = [(labels, count(key)) for key, (labels, _) in buckets.items() if key in counted]
             rows = [{**labels, "count": count} for labels, count in sent if keep_zero or count != 0]
             if not keep_zero:
                 rows.sort(key=lambda row: (row["count"] is None, -(row["count"] or 0)))
             counts += [count for _, count in sent]
-            if total is not None and not (left_out or short) and None not in counts:
+            if total is not None and not left_out and None not in counts:
                 # Deals no group covers: other people, carriers not listed, other stages.
                 rest = total - sum(counts[1:])
                 if rest > 0:
@@ -2194,20 +2200,74 @@ def _deal_page(
     return items, None, len(rows) > limit or data.get("next") is not None
 
 
+def _lead_page(
+    client: BitrixClient, filter_: dict[str, Any], order: dict[str, str], page: int, limit: int
+) -> tuple[list[dict], int | None, bool, bool]:
+    """A page of leads, the lead total, whether more follow, and whether the read was cut.
+
+    Deals matching ``filter_`` are read in order and policy deals left out, at most
+    LEAD_SCAN_LIMIT deep; the total is every matching deal minus the policy deals.
+    """
+
+    totals = _batch(
+        client,
+        {
+            "every": _deal_listing(filter_, ["id"]),
+            "policies": _deal_listing({**filter_, **KIND_FILTERS["policy"]}, ["id"]),
+        },
+    )
+    every, policies = _count(totals, "every"), _count(totals, "policies")
+    total = every - policies if every is not None and policies is not None else None
+    skip, leads, read = (page - 1) * limit, [], 0
+    for item in client.iter_deal_items(
+        select=DEAL_SELECT, filter_=filter_, order=order, max_records=LEAD_SCAN_LIMIT
+    ):
+        read += 1
+        if _id(item.get("id")) is None or not _is_kind(item, "lead"):
+            continue
+        if skip:
+            skip -= 1
+            continue
+        leads.append(item)
+        if len(leads) > limit:
+            break
+    more = len(leads) > limit
+    return leads[:limit], total, more, not more and read >= LEAD_SCAN_LIMIT
+
+
 def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
     people = _resolve_people(call, args)
     ranges = _date_ranges(args)
 
     def work(client: BitrixClient) -> ToolResult:
         filter_, applied, _ = _deal_filter(client, args, people, ranges)
-        items, total, has_more = _deal_page(
-            client, filter_, DEAL_SELECT, DEAL_ORDER[args.sort], args.page, args.limit
-        )
+        cut = False
+        if args.kind == "lead":
+            items, total, has_more, cut = _lead_page(
+                client, filter_, DEAL_ORDER[args.sort], args.page, args.limit
+            )
+        else:
+            items, total, has_more = _deal_page(
+                client, filter_, DEAL_SELECT, DEAL_ORDER[args.sort], args.page, args.limit
+            )
         names = _people(
             client, [item.get(field) for item in items for field in PERSON_FIELDS.values()]
         )
         stages, statuses, carriers = _stages(client), _stage_statuses(client), _carriers(client)
         deals = [_deal_view(item, stages, statuses, carriers, names) for item in items]
+        limitations = [
+            _UNTRUSTED,
+            f"Live CRM list. {KIND_SCOPE[args.kind]} total counts every matching deal; "
+            "for counts by stage, person, carrier or month use crm_deal_counts.",
+            *_deal_limitations(args),
+            *_people_notes(deals),
+        ]
+        if cut:
+            limitations.append(
+                f"Leads are found by reading matching deals in order and leaving out policy "
+                f"deals, at most {LEAD_SCAN_LIMIT} deep; that depth was reached, so later leads "
+                "are not listed. Narrow the filters to reach them."
+            )
         return ToolResult(
             data={
                 "filters": applied,
@@ -2219,13 +2279,7 @@ def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
             evidence=[Evidence("crm_deal", deal["deal_id"]) for deal in deals],
             has_more=has_more,
             page=args.page,
-            limitations=[
-                _UNTRUSTED,
-                f"Live CRM list. {KIND_SCOPE[args.kind]} total counts every matching deal; "
-                "for counts by stage, person, carrier or month use crm_deal_counts.",
-                *_deal_limitations(args),
-                *_people_notes(deals),
-            ],
+            limitations=limitations,
         )
 
     return _remote(call, work)

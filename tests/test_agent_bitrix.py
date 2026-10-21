@@ -1469,24 +1469,26 @@ def test_deal_counts_per_month_cover_the_last_twelve_months_by_default(book):
     assert too_long.envelope["error_code"] == "crm.range_too_long" and fake.calls == []
 
 
-def test_lead_counts_are_checked_against_all_deals_minus_policy_deals(book, monkeypatch):
-    fake = book[4]
-    outcome = execute(book, "crm_deal_counts", {"kind": "lead"})
-    assert outcome.envelope["data"]["total"] == 6
-    queries = _batch_queries(fake)
-    assert queries["total"]["filter"]["=" + NUMBER] == ""
-    assert "=" + NUMBER not in queries["every"]["filter"]
-    assert queries["policies"]["filter"]["!" + NUMBER] == ""
-    assert not any("empty New policy #" in item for item in outcome.envelope["limitations"])
+def _sends_no_empty_number_filter(fake):
+    filters = [q.get("filter", {}) for q in _batch_queries(fake).values()]
+    filters += [p["filter"] for m, p in fake.calls if m == "crm.item.list"]
+    return not any("=" + NUMBER in f for f in filters)
 
-    # A Bitrix whose empty-field filter skips fields that were never set.
+
+def test_lead_counts_are_all_deals_minus_policy_deals(book, monkeypatch):
+    fake = book[4]
+    # Bitrix's empty-field filter is never used, so it cannot miss fields never set.
     monkeypatch.setitem(globals(), "EMPTY_MATCHES_UNSET", False)
     outcome = execute(book, "crm_deal_counts", {"kind": "lead"})
     assert outcome.envelope["data"]["total"] == 6
-    assert any("found 0 leads" in item for item in outcome.envelope["limitations"])
-    # The group counts used the short filter, so no remainder is made up from them.
+    queries = _batch_queries(fake)
+    assert NUMBER not in str(queries["total"]["filter"])
+    assert queries["total_policies"]["filter"]["!" + NUMBER] == ""
+    assert any("minus the policy deals" in item for item in outcome.envelope["limitations"])
     grouped = execute(book, "crm_deal_counts", {"kind": "lead", "group_by": "stage"})
-    assert all(row["stage"] is not None for row in grouped.envelope["data"]["groups"])
+    rows = {row["stage"]: row["count"] for row in grouped.envelope["data"]["groups"]}
+    assert rows["New lead"] == 4 and rows["Quoting"] == 2 and rows["Sold"] == 0
+    assert _sends_no_empty_number_filter(fake)
 
 
 def test_deal_counts_keep_what_bitrix_returned_when_part_is_refused(book):
@@ -1523,6 +1525,30 @@ def test_deal_list_pages_with_the_total_and_people(book):
 
     first = execute(book, "crm_deal_list", {"stage": "new lead", "limit": 2}).envelope
     assert first["has_more"] is True and first["next_page"] == 2
+
+
+def test_lead_lists_leave_out_policy_deals_after_reading(book, monkeypatch):
+    fake = book[4]
+    monkeypatch.setitem(globals(), "EMPTY_MATCHES_UNSET", False)
+    first = execute(book, "crm_deal_list", {"kind": "lead", "limit": 4}).envelope
+    data = first["data"]
+    assert data["total"] == 6 and data["returned"] == 4
+    assert all(d["pipeline"] == "lead" for d in data["deals"])
+    assert first["has_more"] is True and first["next_page"] == 2
+    every = execute(book, "crm_deal_list", {"kind": "lead"}).envelope["data"]["deals"]
+    second = execute(book, "crm_deal_list", {"kind": "lead", "limit": 4, "page": 2}).envelope
+    assert second["data"]["deals"] == every[4:]
+    assert second["has_more"] is False
+    assert _sends_no_empty_number_filter(fake)
+
+
+def test_lead_lists_say_when_they_read_as_deep_as_they_may(book, monkeypatch):
+    from core.application.agent.features import bitrix
+
+    monkeypatch.setattr(bitrix, "LEAD_SCAN_LIMIT", 5)
+    envelope = execute(book, "crm_deal_list", {"kind": "lead", "limit": 4, "page": 2}).envelope
+    assert envelope["has_more"] is False
+    assert any("later leads are not listed" in x for x in envelope["limitations"])
 
 
 def test_deal_list_sends_every_filter_to_bitrix(book):
@@ -1587,7 +1613,7 @@ def test_deal_search_finds_leads_by_title_when_asked(book):
     assert [d["deal_id"] for d in data["deals"]] == [80_000, 80_001, 80_002, 80_003]
     assert all(d["pipeline"] == "lead" for d in data["deals"])
     queries = [p["filter"] for m, p in fake.calls if m == "crm.item.list"]
-    assert len(queries) == 1 and queries[0]["=" + NUMBER] == ""
+    assert len(queries) == 1 and NUMBER not in str(queries[0])
     every = execute(book, "crm_deal_search", {"query": "Deal 800", "kind": "any"}).envelope
     assert {d["pipeline"] for d in every["data"]["deals"]} == {"lead", "policy"}
     policies = execute(book, "crm_deal_search", {"query": "Deal 800"}).envelope
