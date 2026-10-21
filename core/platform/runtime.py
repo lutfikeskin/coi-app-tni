@@ -448,13 +448,13 @@ class AppRuntime:
         return self.agent_settings
 
     def agent_api_key(self, settings: AgentSettings) -> str:
-        """The API key for the assistant's configured provider."""
+        """The API key for the assistant's configured provider.
 
-        if settings.provider == "openai":
-            return self.settings.openai_api_key
-        if settings.provider == "anthropic":
-            return self.settings.anthropic_api_key
-        return self.settings.gemini_api_key
+        Each provider's key is the runtime setting named after its variable
+        (``ANTHROPIC_API_KEY`` -> ``anthropic_api_key``).
+        """
+
+        return getattr(self.settings, settings.api_key_env.lower())
 
     def agent_registry(self):
         if self._agent_registry is None:

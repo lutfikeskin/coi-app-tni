@@ -306,6 +306,34 @@ def test_linked_people_are_known_by_their_bitrix_id(engine):
         assert uow.session.get(AppUser, chat).bitrix_user_id is None
 
 
+def test_a_bitrix_id_follows_its_link_and_is_never_taken_from_another_user(engine):
+    person = add_user(engine, email="person@example.com")
+    synced = add_user(engine, email="synced@example.com")
+    later = add_user(engine, email="later@example.com")
+    with UnitOfWork(engine) as uow:
+        uow.session.get(AppUser, synced).bitrix_user_id = "77"
+        uow.commit()
+
+    def bitrix_ids():
+        with UnitOfWork(engine) as uow:
+            return [uow.session.get(AppUser, uid).bitrix_user_id for uid in (person, synced, later)]
+
+    # The Bitrix sync gave 77 to someone else; a link to 77 leaves it with them.
+    assert _link(engine, "77", _code_for(engine, person)[0]) == "linked"
+    assert bitrix_ids() == [None, "77", None]
+    # Moving the link to another Bitrix account moves the recorded id too.
+    assert _link(engine, "1295", _code_for(engine, person)[0]) == "linked"
+    assert _link(engine, "1300", _code_for(engine, person)[0]) == "linked"
+    assert bitrix_ids() == ["1300", "77", None]
+    # The account left behind is free for whoever links it next.
+    assert _link(engine, "1295", _code_for(engine, later)[0]) == "linked"
+    assert bitrix_ids() == ["1300", "77", "1295"]
+    with UnitOfWork(engine) as uow:
+        assert unlink(uow.session, context_for(person), now=NOW) is True
+        uow.commit()
+    assert bitrix_ids() == [None, "77", "1295"]
+
+
 def test_only_admins_manage_bitrix_only_people(engine):
     operator = add_user(engine, email="op@example.com", role="operator")
     with UnitOfWork(engine) as uow, pytest.raises(ForbiddenError):

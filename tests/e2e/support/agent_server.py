@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 import uvicorn
+from pydantic_ai.exceptions import ContentFilterError
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from integrations.agent.pydantic_runtime import PydanticAIRuntime
@@ -41,6 +42,11 @@ async def scripted(messages, info):
     """Deterministic behaviour keyed on the latest user text."""
 
     prompt, returned = _prompt(messages), _returned(messages)
+    if "decline" in prompt:
+        # Text, then a refusal (Claude's stop_reason "refusal" after streamed text).
+        yield "Here is the start of an answer"
+        await asyncio.sleep(1.0)
+        raise ContentFilterError("Content filter triggered.")
     if "twice" in prompt:
         # The same certificate prepared twice: the second card replaces the first.
         if not returned:

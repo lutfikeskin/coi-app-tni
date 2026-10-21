@@ -14,6 +14,7 @@ from datetime import datetime
 
 from sqlalchemy import func
 
+from core.application.authorization import UserRole
 from core.application.dto.common import PageResult
 from core.application.policy_cancellations import (
     CANCELED,
@@ -83,6 +84,8 @@ class NotificationService:
                 .filter(
                     AppUser.bitrix_user_id == str(policy.bitrix_sales_manager_id),
                     AppUser.status == "approved",
+                    # Bitrix-only people cannot sign in to read notifications.
+                    AppUser.role != UserRole.CHAT.value,
                 )
                 .one_or_none()
             )

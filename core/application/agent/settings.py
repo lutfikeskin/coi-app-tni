@@ -88,23 +88,25 @@ class AgentSettings:
         settings = cls(**values)  # type: ignore[arg-type]
         if settings.metadata_days < settings.content_days:
             raise ValueError("AGENT_METADATA_DAYS must be at least AGENT_CONTENT_DAYS")
+        # The terms are spelled out: with anthropic an unset AGENT_INPUT_TOKENS
+        # is doubled, which raises the reservation that set budgets must cover.
+        reservation = (
+            "one turn's reservation, AGENT_MAX_REQUESTS x (AGENT_INPUT_TOKENS + "
+            f"AGENT_OUTPUT_TOKENS) = {settings.max_requests} x ({settings.input_tokens} + "
+            f"{settings.output_tokens}) = {settings.reservation_tokens}"
+        )
         if settings.daily_tokens < settings.reservation_tokens:
             # Admission reserves the worst case of one turn; a smaller budget
             # would refuse every message.
-            raise ValueError(
-                "AGENT_DAILY_TOKENS must be at least one turn's reservation, "
-                f"AGENT_MAX_REQUESTS x (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS) = "
-                f"{settings.reservation_tokens}"
-            )
+            raise ValueError(f"AGENT_DAILY_TOKENS must be at least {reservation}")
         if user_daily and not (
             settings.reservation_tokens <= settings.user_daily_tokens <= settings.daily_tokens
         ):
             # Below one reservation a user could never send a message; above the
             # deployment budget the per-user limit would never apply.
             raise ValueError(
-                "AGENT_USER_DAILY_TOKENS must be between one turn's reservation "
-                f"({settings.reservation_tokens}) and AGENT_DAILY_TOKENS "
-                f"({settings.daily_tokens})"
+                f"AGENT_USER_DAILY_TOKENS must be between {reservation}, and "
+                f"AGENT_DAILY_TOKENS ({settings.daily_tokens})"
             )
         if settings.enabled and not settings.model:
             raise ValueError("AGENT_ENABLED=true requires AGENT_MODEL")

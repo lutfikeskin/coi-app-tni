@@ -622,7 +622,8 @@
             break;
           case 'run.failed':
             finished = true;
-            if (!answer.textContent) answer.remove();
+            // Text streamed before a refusal is not an answer; it is not saved either.
+            if (!answer.textContent || data.code === 'agent.provider_refusal') answer.remove();
             turn.appendChild(el('div', 'agent-error-line', friendly(data.code)));
             break;
           default:

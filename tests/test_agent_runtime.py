@@ -827,5 +827,9 @@ def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch)
         assert built == ["model-a", "model-b"]
         assert runtime._model.model_name == "gpt-6-luna"
         assert runtime._model_settings["openai_store"] is False
+        app.settings = replace(app.settings, anthropic_api_key="claude-key")
+        claude = AgentSettings(provider="anthropic", model="claude-haiku-5-5")
+        assert app.agent_api_key(claude) == "claude-key"
+        assert app.agent_api_key(AgentSettings(provider="openai")) == "test-key"
     finally:
         engine.dispose()
