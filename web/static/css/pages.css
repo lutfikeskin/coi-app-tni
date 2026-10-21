@@ -1541,6 +1541,45 @@
   background: var(--surface);
 }
 
+/* Bitrix chat: link the TNI Assistant bot to your account. */
+.bitrix-chat-card {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+  margin: 16px 0;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-quiet);
+}
+.bitrix-chat-card h2 { margin: 0; font-size: 1.05rem; }
+.bitrix-chat-card p, .bitrix-chat-card ul, .bitrix-chat-card ol { margin: 0; }
+.bitrix-chat-card li + li { margin-top: 4px; }
+.bitrix-chat-code {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+}
+.bitrix-chat-code-text code { font: 600 1.35rem var(--font-mono); letter-spacing: 0.04em; }
+.bitrix-chat-hint { color: var(--ink-muted); font-size: 12px; }
+.bitrix-chat-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.bitrix-chat-notice { font-weight: 600; }
+.bitrix-chat-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bitrix-chat-add input { width: 12ch; }
+.bitrix-chat-members { list-style: none; padding: 0; display: grid; gap: 6px; }
+.bitrix-chat-members li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
 /* Bitrix area: compact sync status in the Database-style header. */
 
 /* Bitrix policy numbers to fix: a collapsible card above the premium preview. */

@@ -38,6 +38,7 @@ from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.bitrix import router as bitrix_router
 from web.routes.bitrix_cancellations import router as bitrix_cancellations_router
+from web.routes.bitrix_chat import router as bitrix_chat_router
 from web.routes.bitrix_contacts import router as bitrix_contacts_router
 from web.routes.cancellation import router as cancellation_router
 from web.routes.coi import router as coi_router
@@ -227,6 +228,7 @@ def create_app(
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(bitrix_router)
+    app.include_router(bitrix_chat_router)
     app.include_router(bitrix_contacts_router)
     app.include_router(bitrix_cancellations_router)
     app.include_router(cancellation_router)

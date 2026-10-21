@@ -196,6 +196,9 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
     return {
         "nav_items": visible,
         "agent_visible": agent_visible,
+        "bitrix_chat_visible": (
+            agent_visible and request.app.state.runtime.bitrix_bot_settings.linking_available
+        ),
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),

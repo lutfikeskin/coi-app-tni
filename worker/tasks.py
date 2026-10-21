@@ -91,6 +91,7 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             logger.exception("jobs.cleanup_artifacts COI draft purge failed")
             payload["coi_draft_purge_errors"] = 1
         payload.update(_purge_assistant_data(runtime))
+        payload.update(_purge_bitrix_inbox(runtime))
         payload.update(_purge_letter_previews(runtime))
         try:
             from modules.extraction.extraction_local_cache import ExtractionCache
@@ -201,6 +202,21 @@ def _purge_letter_previews(runtime) -> dict[str, int]:
         logger.exception("jobs.cleanup_artifacts letter preview purge failed")
         return {"letter_previews_deleted": 0, "letter_preview_purge_errors": 1}
     return {"letter_previews_deleted": deleted, "letter_preview_purge_errors": errors}
+
+
+def _purge_bitrix_inbox(runtime) -> dict[str, int]:
+    """Bitrix bot retention runs even when the bot is off: received text still expires."""
+
+    from core.application.bitrix_bot.inbox import purge
+
+    try:
+        with runtime.unit_of_work() as uow:
+            counts = purge(uow.session)
+            uow.commit()
+    except Exception:
+        logger.exception("jobs.cleanup_artifacts Bitrix inbox retention failed")
+        return {"bitrix_inbox_purge_errors": 1}
+    return counts | {"bitrix_inbox_purge_errors": 0}
 
 
 def _purge_assistant_data(runtime) -> dict[str, int]:
