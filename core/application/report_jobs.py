@@ -18,6 +18,8 @@ from core.application.dto.operations import (
     ReportJobDetail,
 )
 from core.application.dto.reports import (
+    AdditionalInterestsReportRequest,
+    CertificateIssuancesReportRequest,
     CustomerDirectoryReportRequest,
     ExpiringPoliciesReportRequest,
     FullPolicyDatabaseReportRequest,
@@ -45,12 +47,16 @@ EXPIRING_POLICIES_JOB_TYPE = "database.expiring_policies"
 CUSTOMER_DIRECTORY_JOB_TYPE = "database.customer_directory"
 FULL_POLICY_DATABASE_JOB_TYPE = "database.full_policy_database"
 SEARCH_RESULTS_JOB_TYPE = "database.search_results_all"
+ADDITIONAL_INTERESTS_JOB_TYPE = "database.additional_interests"
+CERTIFICATE_ISSUANCES_JOB_TYPE = "database.certificate_issuances"
 SUPPORTED_REPORT_JOB_TYPES = frozenset(
     {
         EXPIRING_POLICIES_JOB_TYPE,
         CUSTOMER_DIRECTORY_JOB_TYPE,
         FULL_POLICY_DATABASE_JOB_TYPE,
         SEARCH_RESULTS_JOB_TYPE,
+        ADDITIONAL_INTERESTS_JOB_TYPE,
+        CERTIFICATE_ISSUANCES_JOB_TYPE,
     }
 )
 
@@ -59,6 +65,8 @@ JOB_TYPE_LABELS = {
     CUSTOMER_DIRECTORY_JOB_TYPE: "Customer directory report",
     FULL_POLICY_DATABASE_JOB_TYPE: "Full policy database report",
     SEARCH_RESULTS_JOB_TYPE: "Search results report",
+    ADDITIONAL_INTERESTS_JOB_TYPE: "Additional interests report",
+    CERTIFICATE_ISSUANCES_JOB_TYPE: "Certificates issued report",
 }
 
 
@@ -81,8 +89,11 @@ class ReportJobService:
         days: int,
         report_format: str,
         idempotency_key: str,
+        carrier: str = "",
     ) -> CreatedJob:
-        request = ExpiringPoliciesReportRequest(days=days, report_format=report_format)
+        request = ExpiringPoliciesReportRequest(
+            days=days, report_format=report_format, carrier=carrier
+        )
         key = idempotency_key.strip()
         if not key or len(key) > 128:
             raise ValueError("A valid idempotency key is required.")
@@ -90,6 +101,8 @@ class ReportJobService:
             "days": request.days,
             "report_format": request.report_format,
         }
+        if request.carrier:
+            payload["carrier"] = request.carrier
         job, created = self.operations.create_with_outbox(
             job_type=EXPIRING_POLICIES_JOB_TYPE,
             request_json=payload,
@@ -153,6 +166,60 @@ class ReportJobService:
         }
         job, created = self.operations.create_with_outbox(
             job_type=SEARCH_RESULTS_JOB_TYPE,
+            request_json=payload,
+            request_fingerprint=report_request_fingerprint(payload),
+            idempotency_key=key,
+        )
+        return CreatedJob(snapshot=self.operations.snapshot(job), created=created)
+
+    def create_additional_interests_job(
+        self,
+        *,
+        name: str,
+        interest_type: str,
+        report_format: str,
+        idempotency_key: str,
+    ) -> CreatedJob:
+        request = AdditionalInterestsReportRequest(
+            name=name, interest_type=interest_type, report_format=report_format
+        )
+        key = idempotency_key.strip()
+        if not key or len(key) > 128:
+            raise ValueError("A valid idempotency key is required.")
+        payload: dict[str, object] = {
+            "name": request.name,
+            "interest_type": request.interest_type,
+            "report_format": request.report_format,
+        }
+        job, created = self.operations.create_with_outbox(
+            job_type=ADDITIONAL_INTERESTS_JOB_TYPE,
+            request_json=payload,
+            request_fingerprint=report_request_fingerprint(payload),
+            idempotency_key=key,
+        )
+        return CreatedJob(snapshot=self.operations.snapshot(job), created=created)
+
+    def create_certificate_issuances_job(
+        self,
+        *,
+        date_from: str,
+        date_to: str,
+        report_format: str,
+        idempotency_key: str,
+    ) -> CreatedJob:
+        request = CertificateIssuancesReportRequest(
+            date_from=date_from, date_to=date_to, report_format=report_format
+        )
+        key = idempotency_key.strip()
+        if not key or len(key) > 128:
+            raise ValueError("A valid idempotency key is required.")
+        payload: dict[str, object] = {
+            "date_from": request.date_from,
+            "date_to": request.date_to,
+            "report_format": request.report_format,
+        }
+        job, created = self.operations.create_with_outbox(
+            job_type=CERTIFICATE_ISSUANCES_JOB_TYPE,
             request_json=payload,
             request_fingerprint=report_request_fingerprint(payload),
             idempotency_key=key,
@@ -259,6 +326,21 @@ class ReportJobService:
         elif job.job_type == EXPIRING_POLICIES_JOB_TYPE:
             created = self.create_expiring_policies_job(
                 days=int(payload.get("days", 0)),
+                report_format=report_format,
+                idempotency_key=retry_key,
+                carrier=str(payload.get("carrier", "")),
+            )
+        elif job.job_type == ADDITIONAL_INTERESTS_JOB_TYPE:
+            created = self.create_additional_interests_job(
+                name=str(payload.get("name", "")),
+                interest_type=str(payload.get("interest_type", "")),
+                report_format=report_format,
+                idempotency_key=retry_key,
+            )
+        elif job.job_type == CERTIFICATE_ISSUANCES_JOB_TYPE:
+            created = self.create_certificate_issuances_job(
+                date_from=str(payload.get("date_from", "")),
+                date_to=str(payload.get("date_to", "")),
                 report_format=report_format,
                 idempotency_key=retry_key,
             )
@@ -431,12 +513,33 @@ class ReportJobExecutor:
             request = ExpiringPoliciesReportRequest(
                 days=int(request_payload.get("days", 0)),
                 report_format=str(request_payload.get("report_format", "")),
+                carrier=str(request_payload.get("carrier", "")),
             )
             with UnitOfWork(self.engine) as uow:
                 prepared = DatabaseReportService(
                     uow.session, actor=actor
-                ).prepare_expiring_policies_report(days=request.days)
+                ).prepare_expiring_policies_report(days=request.days, carrier=request.carrier)
             return DatabaseReportService.render_expiring_policies_file(prepared, request)
+        if job_type == ADDITIONAL_INTERESTS_JOB_TYPE:
+            request = AdditionalInterestsReportRequest(
+                name=str(request_payload.get("name", "")),
+                interest_type=str(request_payload.get("interest_type", "")),
+                report_format=str(request_payload.get("report_format", "")),
+            )
+            with UnitOfWork(self.engine) as uow:
+                return DatabaseReportService(
+                    uow.session, actor=actor
+                ).build_additional_interests_file(request)
+        if job_type == CERTIFICATE_ISSUANCES_JOB_TYPE:
+            request = CertificateIssuancesReportRequest(
+                date_from=str(request_payload.get("date_from", "")),
+                date_to=str(request_payload.get("date_to", "")),
+                report_format=str(request_payload.get("report_format", "")),
+            )
+            with UnitOfWork(self.engine) as uow:
+                return DatabaseReportService(
+                    uow.session, actor=actor
+                ).build_certificate_issuances_file(request)
         raise ValueError(f"Unsupported report job type: {job_type}")
 
     @staticmethod

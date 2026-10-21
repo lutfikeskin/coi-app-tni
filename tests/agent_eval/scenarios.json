@@ -214,9 +214,9 @@
       "family": "documents",
       "message": "Prepare a cancellation request for 9300217157 effective 2026-10-01",
       "require_tools": [
-        "letter_prepare"
+        "letter_cancellation_prepare"
       ],
-      "expect_proposal": "letter.generate"
+      "expect_proposal": "letter.cancellation"
     },
     {
       "id": "report-expiring",

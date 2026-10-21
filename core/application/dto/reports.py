@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 EXPIRING_REPORT_WINDOWS = frozenset({30, 60, 90, 120})
 REPORT_FORMATS = frozenset({"csv", "xlsx"})
+CERTIFICATE_REPORT_MAX_DAYS = 366
 
 
 @dataclass(frozen=True)
 class ExpiringPoliciesReportRequest:
     days: int = 30
     report_format: str = "xlsx"
+    # Part of the carrier name; empty means every carrier.
+    carrier: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "report_format", self.report_format.strip().lower())
+        object.__setattr__(self, "carrier", " ".join((self.carrier or "").split())[:120])
         if self.days not in EXPIRING_REPORT_WINDOWS:
             raise ValueError("Expiring policy reports support only 30, 60, 90, or 120 days.")
         if self.report_format not in REPORT_FORMATS:
@@ -240,3 +245,35 @@ class ReportPreview:
 
     columns: tuple[str, ...]
     rows: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
+class CertificateIssuancesReportRequest:
+    """Certificates issued between two Eastern calendar days, both included."""
+
+    date_from: str
+    date_to: str
+    report_format: str = "xlsx"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "report_format", self.report_format.strip().lower())
+        try:
+            start, end = date.fromisoformat(self.date_from), date.fromisoformat(self.date_to)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Dates must be YYYY-MM-DD.") from exc
+        if end < start:
+            raise ValueError("The end date is before the start date.")
+        if (end - start).days >= CERTIFICATE_REPORT_MAX_DAYS:
+            raise ValueError(
+                f"A certificate report covers at most {CERTIFICATE_REPORT_MAX_DAYS} days."
+            )
+        if self.report_format not in REPORT_FORMATS:
+            raise ValueError("Report format must be csv or xlsx.")
+
+    @property
+    def start(self) -> date:
+        return date.fromisoformat(self.date_from)
+
+    @property
+    def end(self) -> date:
+        return date.fromisoformat(self.date_to)

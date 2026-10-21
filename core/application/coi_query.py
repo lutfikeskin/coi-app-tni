@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from sqlalchemy.exc import IntegrityError
@@ -32,7 +33,7 @@ from core.application.dto.coi import (
     CoiVehicleOption,
 )
 from core.application.dto.policies import DriverSummary, PolicySearchQuery
-from core.application.errors import ApplicationValidationError, FieldError
+from core.application.errors import ApplicationValidationError, ConflictError, FieldError
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import CoiHolder
@@ -47,6 +48,52 @@ from utils.naic_utils import resolve_naic_number
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 DEFAULT_COI_TYPE = "Additional Insured"
+_HOLDER_ADDRESS_FIELDS = ("address", "city", "state", "zip")
+_PUNCTUATION = re.compile(r"[^\w\s]")
+# Company-form words that do not tell two holders apart.
+_COMPANY_FORMS = frozenset(
+    {
+        "co",
+        "company",
+        "corp",
+        "corporation",
+        "inc",
+        "incorporated",
+        "limited",
+        "llc",
+        "llp",
+        "lp",
+        "ltd",
+        "pc",
+        "pllc",
+        "the",
+    }
+)
+
+
+def holder_search_words(value: str | None) -> list[str]:
+    """Lower-case words with punctuation removed: "H&H Express, Inc." -> hh, express, inc."""
+
+    return _PUNCTUATION.sub("", (value or "").casefold()).split()
+
+
+def holder_core_name(name: str | None) -> str:
+    """A holder name without punctuation or company-form words."""
+
+    words = holder_search_words(name)
+    return " ".join([word for word in words if word not in _COMPANY_FORMS] or words)
+
+
+def holder_names_similar(first: str | None, second: str | None) -> bool:
+    """True when two names may be the same company (same core, or one inside the other)."""
+
+    a, b = holder_core_name(first), holder_core_name(second)
+    if not a or not b:
+        return False
+    if a.replace(" ", "") == b.replace(" ", ""):
+        return True
+    small, large = sorted((set(a.split()), set(b.split())), key=len)
+    return small <= large
 
 
 def normalize_holder_names(*raw_names: str | None) -> tuple[str, ...]:
@@ -540,6 +587,7 @@ class CoiQueryService:
         limit: int = 10,
         companies: dict[str, dict[str, str]] | None = None,
         policy_id: int | None = None,
+        match_email: bool = True,
     ) -> CoiHolderSearchRead:
         records = companies if companies is not None else self._load_companies(policy_id=policy_id)
         selected = self._resolve_holder_names(
@@ -553,6 +601,7 @@ class CoiQueryService:
             selected_names=selected,
             limit=result_limit,
             companies=records,
+            match_email=match_email,
         )
         return CoiHolderSearchRead(
             query=cleaned_query,
@@ -571,29 +620,26 @@ class CoiQueryService:
         selected_names: tuple[str, ...] | list[str] | None = None,
         limit: int = 10,
         companies: dict[str, dict[str, str]] | None = None,
+        match_email: bool = True,
     ) -> tuple[tuple[CoiHolderOption, ...], int]:
+        """Holders where every query word appears in the name, street, city, state or
+        ZIP (and email unless ``match_email`` is off), ignoring case and punctuation."""
+
         selected = normalize_holder_names(
             *(selected_names or ()),
             selected_name,
         )
         selected_keys = {name.casefold() for name in selected}
         records = companies if companies is not None else self._load_companies()
-        needle = (query or "").strip().casefold()
+        words = holder_search_words(query)
         matches: list[tuple[str, dict[str, str]]] = []
         for name in sorted(records.keys(), key=lambda value: value.casefold()):
             record = records[name]
-            searchable = " ".join(
-                str(value or "")
-                for value in (
-                    name,
-                    record.get("address"),
-                    record.get("city"),
-                    record.get("state"),
-                    record.get("zip"),
-                    record.get("email"),
-                )
-            ).casefold()
-            if needle and needle not in searchable:
+            fields = [name, *(record.get(field) for field in _HOLDER_ADDRESS_FIELDS)]
+            if match_email:
+                fields.append(record.get("email"))
+            searchable = " ".join(holder_search_words(" ".join(str(v or "") for v in fields)))
+            if words and not all(word in searchable for word in words):
                 continue
             matches.append((name, record))
 
@@ -709,5 +755,92 @@ class CoiQueryService:
             name=saved["name"],
             address_summary=summary or "No address on file",
             email=str(saved.get("email") or "").strip(),
+            selected=True,
+        )
+
+    def update_holder(
+        self,
+        *,
+        name: str,
+        address: str,
+        city: str,
+        state: str,
+        zip_code: str,
+        expected: dict[str, str] | None = None,
+        policy_id: int | None = None,
+    ) -> CoiHolderOption:
+        """Replace a library holder's street, city, state and ZIP; name and email stay.
+
+        ``expected`` is the address the change was prepared against; a holder
+        changed since is refused. A holder that exists only in the holders
+        file gets a database row, which takes precedence over the file.
+        """
+
+        tenant_id = (
+            self.tenant_id
+            if policy_id is None
+            else self.portfolio.query.get_policy_tenant_id(policy_id)
+        )
+        companies = load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
+        current = self._holder_record(name, companies=companies)
+        if current is None:
+            raise ApplicationValidationError(
+                "That holder is not in the library.",
+                field_errors=(FieldError("name", "Choose a holder from the library."),),
+            )
+        if expected is not None and any(
+            str(current.get(field) or "") != str(expected.get(field) or "")
+            for field in _HOLDER_ADDRESS_FIELDS
+        ):
+            raise ConflictError(
+                "The holder changed after this was prepared. Prepare it again.",
+                error_code="coi.holder_changed",
+            )
+        canonical = str(current.get("name") or name).strip()
+        updated = {
+            "address": address.strip(),
+            "city": city.strip(),
+            "state": state.strip(),
+            "zip": zip_code.strip(),
+        }
+        changed = sorted(
+            field
+            for field in _HOLDER_ADDRESS_FIELDS
+            if str(current.get(field) or "") != updated[field]
+        )
+        row = (
+            self.session.query(CoiHolder)
+            .filter_by(tenant_id=tenant_id, name_key=canonical.casefold())
+            .one_or_none()
+        )
+        if row is None:
+            row = CoiHolder(
+                tenant_id=tenant_id,
+                name_key=canonical.casefold(),
+                name=canonical,
+                email=str(current.get("email") or ""),
+            )
+            self.session.add(row)
+        for field, value in updated.items():
+            setattr(row, field, value)
+        self.session.flush()
+        record_audit(
+            self.session,
+            "coi.holder_updated",
+            category="coi",
+            outcome="success",
+            actor=self.actor,
+            object_type="holder",
+            object_id=canonical,
+            metadata={"fields": changed},
+            commit=False,
+        )
+        summary = build_full_address(
+            updated["address"], updated["city"], updated["state"], updated["zip"]
+        ).replace("\n", ", ")
+        return CoiHolderOption(
+            name=canonical,
+            address_summary=summary or "No address on file",
+            email=str(row.email or "").strip(),
             selected=True,
         )
