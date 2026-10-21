@@ -156,6 +156,228 @@ def test_verification_request_requires_the_uploaded_document():
         build_targeted_verification_request((target,))
 
 
+def test_builder_declares_malformed_vin_and_guard_strips_it_before_the_adapter():
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    malformed = "1HGCM82633AO04352"
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", malformed),
+        VerificationTarget("target-1", "INVALID_NAIC", "policy.naic_number", "bad-naic"),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ((KIND_VIN, malformed),)
+
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(
+        text='{"document_value": "VIN-01H"}'
+    )
+    result = ip.ProtectedProvider(inner, vault).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    assert malformed not in sent.prompt
+    assert "VIN-01H" in sent.prompt
+    assert "bad-naic" in sent.prompt
+    assert sent.identifier_values == ()
+    assert result.text == f'{{"document_value": "{malformed}"}}'
+
+
+def test_builder_declared_value_masks_json_escaped_spellings():
+    import json
+
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    tricky = 'AB"C\\DÉ123'
+    row = {"coverage_code": "COLL", "vehicle_vin": tricky, "limits": {"deductible": 500}}
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", tricky),
+        VerificationTarget(
+            "target-1",
+            "COVERAGE_SOURCE_CHECK",
+            "coverages.COLL",
+            {
+                "allowed_codes": ["COLL"],
+                "rows": [row],
+                "source_pages": [1],
+                "vehicle_vins": [tricky],
+            },
+        ),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ((KIND_VIN, tricky),)
+    encoded = json.dumps(tricky, ensure_ascii=True)[1:-1]
+    doubled = json.dumps(encoded, ensure_ascii=True)[1:-1]
+    assert doubled in request.prompt
+
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(
+        text='{"document_value": "VIN-01H"}'
+    )
+    result = ip.ProtectedProvider(inner, vault).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    for spelling in (tricky, encoded, doubled):
+        assert spelling not in sent.prompt
+    assert "VIN-01H" in sent.prompt
+    assert sent.identifier_values == ()
+    assert result.text == json.dumps({"document_value": tricky})
+
+
+def test_declared_prefix_value_does_not_block_a_later_declared_value():
+    import json
+
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    short = "1HGCM82633A00435"
+    full = "1HGCM82633A004352"
+    row = {"coverage_code": "COLL", "vehicle_vin": full, "limits": {"deductible": 500}}
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", short),
+        VerificationTarget(
+            "target-1",
+            "COVERAGE_SOURCE_CHECK",
+            "coverages.COLL",
+            {
+                "allowed_codes": ["COLL"],
+                "rows": [row],
+                "source_pages": [1],
+                "vehicle_vins": [full],
+            },
+        ),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ((KIND_VIN, short), (KIND_VIN, full))
+
+    vault = ip.IdentifierVault()
+    inner = MagicMock()
+
+    def respond(_request):
+        return StructuredGenerationResult(
+            text='{"a":"%s","b":"%s"}'
+            % (
+                vault.lookup_token(short, KIND_VIN),
+                vault.lookup_token(full, KIND_VIN),
+            )
+        )
+
+    inner.generate_structured.side_effect = respond
+    result = ip.ProtectedProvider(inner, vault).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    assert short not in sent.prompt
+    assert full not in sent.prompt
+    assert vault.lookup_token(short, KIND_VIN) != vault.lookup_token(full, KIND_VIN)
+    assert result.text == json.dumps({"a": short, "b": full}, separators=(",", ":"))
+
+
+def test_builder_skips_null_bool_and_non_scalar_target_values():
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", None),
+        VerificationTarget("target-1", "INVALID_VIN", "vehicles[1].vin", True),
+        VerificationTarget("target-2", "INVALID_VIN", "vehicles[2].vin", {"vin": "x"}),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ()
+
+
+@pytest.mark.parametrize("placeholder", ["TBD", "UNK", "123", "Vehicle", "bad-vin"])
+def test_placeholder_vins_are_not_declared_and_the_guard_sends_the_pass(placeholder):
+    from modules.extraction import identifier_protection as ip
+
+    targets = (
+        VerificationTarget("target-0", "INVALID_VIN", "vehicles[0].vin", placeholder),
+        VerificationTarget("target-1", "INVALID_NAIC", "policy.naic_number", "bad-naic"),
+    )
+    request = build_targeted_verification_request(
+        targets, document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == ()
+
+    inner = MagicMock()
+    inner.generate_structured.return_value = StructuredGenerationResult(text="[]")
+    ip.ProtectedProvider(inner, ip.IdentifierVault()).generate_structured(request)
+    sent = inner.generate_structured.call_args.args[0]
+    # Nothing was tokenized, so ordinary words such as "vehicle" survive.
+    assert sent.prompt == request.prompt
+
+
+def test_placeholder_vin_does_not_cancel_the_verification_pass():
+    from modules.extraction import identifier_protection as ip
+    from modules.extraction.extraction_types import ExtractionContext
+    from modules.extraction.pipeline import ExtractionPipeline
+
+    inner = MagicMock()
+    inner.last_call_retries.return_value = 0
+    inner.retries_for.return_value = 0
+    inner.generate_structured.return_value = StructuredGenerationResult(text="[]")
+    pipeline = object.__new__(ExtractionPipeline)
+    pipeline._provider = inner
+    pipeline.run_service = MagicMock()
+    pipeline.usage_service = MagicMock()
+    context = ExtractionContext(
+        file_bytes=b"", file_hash="placeholder-vin", correlation_id="corr-placeholder-vin"
+    )
+    payload = _payload()
+    payload["vehicles"][0]["vin"] = "TBD"
+    initial = COMMERCIAL_AUTO_PROFILE.validate_result(payload, context, None)
+    assert [
+        (target.code, target.current_value)
+        for target in eligible_verification_targets(payload, initial)
+    ] == [("INVALID_VIN", "TBD"), ("INVALID_NAIC", "bad-naic")]
+
+    pipeline._run_targeted_verification(
+        payload,
+        context,
+        COMMERCIAL_AUTO_PROFILE,
+        initial,
+        page_count=2,
+        uploaded_file=OpaqueDocumentReference("document-ref"),
+        transport=ip.ProtectedProvider(inner, ip.IdentifierVault()),
+    )
+
+    inner.generate_structured.assert_called_once()
+    assert payload["verification"]["status"] != "provider_failed"
+
+
+def test_builder_declares_coverage_vehicle_vins_including_nested_rows():
+    from modules.extraction.identifier_detection import KIND_VIN
+
+    target = VerificationTarget(
+        "target-0",
+        "COVERAGE_SOURCE_CHECK",
+        "coverages.COLL",
+        {
+            "allowed_codes": ["COLL"],
+            "rows": [
+                {
+                    "coverage_code": "COLL",
+                    "vehicle_vin": "1HGCM82633A004352",
+                    "limits": {"deductible": 500},
+                },
+                {"coverage_code": "COLL", "vehicle_vin": None, "limits": {"deductible": 1000}},
+            ],
+            "source_pages": [1],
+            "vehicle_vins": ["1HGCM82633A004352", "3AKJHHDR5MSMN1234", "1HGCM82633A004352"],
+        },
+    )
+    request = build_targeted_verification_request(
+        (target,), document=OpaqueDocumentReference("opaque-document")
+    )
+    assert request.identifier_values == (
+        (KIND_VIN, "1HGCM82633A004352"),
+        (KIND_VIN, "3AKJHHDR5MSMN1234"),
+    )
+
+
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
     from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
@@ -306,7 +528,9 @@ def _run_profiled_pipeline(
     return data, usage, error, transport
 
 
-def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
+def test_pipeline_makes_one_batched_call_and_validates_once_after_it(
+    mock_db_session, passthrough_identifier_protection
+):
     from modules.extraction.pipeline import ExtractionPipeline
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
@@ -343,7 +567,15 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
     assert usage["total_tokens"] == 14
     assert data["vehicles"][0]["vin"] == VALID_VIN
     assert data["policy"]["naic_number"] == "12345"
-    assert data["validation"]["summary"]["total_count"] == 0
+    # The passthrough vault holds no tokens, so the verifier's echoed
+    # document_value (a valid VIN) is flagged as an unprotected value.
+    assert data["validation"]["summary"]["total_count"] == 1
+    assert (
+        data["validation"]["summary"]["reason_code_counts"].get(
+            "PROTECTION_UNPROTECTED_VALUE_RETURNED"
+        )
+        == 1
+    )
     assert data["verification"]["used_in_current_run"] is True
     assert data["verification"]["call_count"] == 1
     assert data["verification"]["corrected_count"] == 2
@@ -363,12 +595,16 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
     assert (
         len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
     )
-    assert saved.quality_flags_json["system_review_disposition"] == "PASS"
-    assert saved.quality_flags_json["system_reason_codes"] == []
+    assert saved.quality_flags_json["system_review_disposition"] == "REVIEW"
+    assert saved.quality_flags_json["system_reason_codes"] == [
+        "PROTECTION_UNPROTECTED_VALUE_RETURNED"
+    ]
     assert saved.quality_flags_json["verification"]["corrected_count"] == 2
 
 
-def test_ineligible_findings_skip_verifier_and_validate_once(mock_db_session):
+def test_ineligible_findings_skip_verifier_and_validate_once(
+    mock_db_session, passthrough_identifier_protection
+):
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
     payload["policy"]["policy_number"] = "POL-1"
@@ -389,7 +625,9 @@ def test_ineligible_findings_skip_verifier_and_validate_once(mock_db_session):
     assert data["verification"]["status"] == "not_eligible"
 
 
-def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_session):
+def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(
+    mock_db_session, passthrough_identifier_protection
+):
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
     payload["policy"]["policy_number"] = "POL-1"
@@ -434,7 +672,7 @@ def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_s
 
 
 def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     from core.application.usage_service import UsageService
     from core.database import ExtractionRun
@@ -507,7 +745,7 @@ def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
 
 
 def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
-    mock_db_session,
+    mock_db_session, passthrough_identifier_protection
 ):
     from core.database import ExtractionRun
     from modules.extraction.pipeline import ExtractionPipeline

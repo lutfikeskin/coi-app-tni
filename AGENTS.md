@@ -114,10 +114,6 @@ pytest tests/test_accuracy.py -v                                      # live acc
   `python scripts/promote_evaluation_fixture.py --bundle <abs-path> --reviewer <id> --confirm-deidentified`
   (dry-run first, add `--apply` to write).
 
-### Identifier protection
-
-Identifier redaction before Gemini exists only on the unmerged `feat/identifier-protection-before-gemini` branch; `main` uploads PDFs unredacted (see `docs/IDENTIFIER_PROTECTION.md`).
-
 ### Operational checks
 
 ```bash
@@ -155,6 +151,7 @@ We keep the runtime small and focused: We are very selective about what goes int
 
 ```text
 preflight
+→ protect identifiers
 → route
 → product module
 → AI provider
@@ -162,6 +159,34 @@ preflight
 → optional verifier
 → canonicalize
 ```
+
+### Identifier protection
+
+Nine identifier kinds — POL, VIN, DL, SSN, EIN, DOB, PHONE, EMAIL and
+fallback ID — are replaced with tokens (`POL-01H`, `VIN-02Q`, `DL-03X`,
+`SSN-04E`, `EIN-06U`, `DOB-07B`, `PHONE-08J`, `EMAIL-09R`, `ID-05M`) in the
+PDF and in every prompt before anything reaches the provider; responses are
+restored from a per-run in-memory vault. See `docs/IDENTIFIER_PROTECTION.md`.
+
+- Modules: `identifier_detection` (pure text detection),
+  `identifier_vault` (tokens/restore), `identifier_ocr` (optional RapidOCR),
+  `identifier_redaction` (PDF plan/redact/withhold/verify),
+  `identifier_protection` (orchestration + `ProtectedProvider`).
+- Protection runs before upload, classification, extraction and the verifier.
+  Every provider call goes through `ProtectedProvider`.
+- It fails closed: unreadable PDFs, document-level leaks, or mostly-withheld
+  documents block the run (`PROTECTION_*` reason codes). A page that cannot
+  be protected or verified is withheld individually rather than blocking.
+- A page whose text layer cannot be trusted (unmapped glyph runs, Type3
+  fonts, outlined vector text) is OCR'd in the first pass, or withheld as
+  `untrusted_text` when OCR is unavailable.
+- Scanned pages use local CPU OCR (`rapidocr-onnxruntime`) only to locate
+  identifiers; OCR-located values are restored but flagged for review.
+- Detection is deterministic (labels, patterns, sweep of known values,
+  recall-favoring heuristics). Do not add provider calls to detection.
+- The `identifier_*` modules are in the extraction cache-version hash list;
+  changes invalidate cached results.
+- `IDENTIFIER_PROTECTION=enforce` is required in production.
 
 ### Product routing
 
@@ -360,6 +385,9 @@ PostgreSQL + Alembic are authoritative.
 ## Security / Data Handling
 
 - Preserve tenant isolation.
+- Do not send unprotected policy numbers, VINs, driver license numbers or SSNs
+  to the AI provider; route document bytes and prompts through identifier
+  protection. Never log vault contents or token-to-value mappings.
 - Do not log raw policy documents.
 - Do not log policy numbers, VINs, names, addresses, or raw provider responses unless an approved secure diagnostic path explicitly requires it.
 - Keep secrets out of source control and logs.

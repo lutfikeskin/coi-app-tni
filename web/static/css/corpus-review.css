@@ -1,0 +1,44 @@
+.collection-review { max-width: 1600px; margin: 0 auto; }
+.collection-heading { margin: 24px 0; }
+.collection-heading h1 { font-size: 26px; margin: 8px 0; overflow-wrap: anywhere; }
+.collection-heading p, .collection-panel > p { line-height: 1.6; max-width: 100ch; }
+.collection-nav, .collection-statuses { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
+.collection-nav { margin: 16px 0; }
+.collection-statuses span { background: var(--surface-muted, #f0f3f6); border: 1px solid var(--border, #dce2e8); border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+.collection-list { display: grid; gap: 12px; }
+.collection-card { display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1px solid var(--border, #dce2e8); background: var(--surface, #fff); padding: 20px; border-radius: 12px; color: inherit; text-decoration: none; }
+.collection-card:hover { border-color: #3c7d9c; }
+.collection-card > div { min-width: 0; }
+.collection-card h2 { font-size: 17px; margin: 5px 0; overflow-wrap: anywhere; }
+.collection-card small { color: var(--text-muted, #576572); overflow-wrap: anywhere; }
+.collection-card .collection-statuses { flex: 0 0 300px; gap: 8px; }
+.collection-panel { background: var(--surface, #fff); border: 1px solid var(--border, #dce2e8); padding: 24px; border-radius: 12px; margin: 24px 0; min-width: 0; scroll-margin-top: 24px; }
+.collection-panel h2 { font-size: 21px; margin: 0 0 12px; }
+.collection-comparison { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; margin: 24px 0; align-items: start; }
+.collection-comparison figure { margin: 0; min-width: 0; border: 1px solid #dce2e8; background: #f3f5f7; }
+.collection-comparison figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 12px; font-weight: 600; font-size: 13px; }
+.collection-comparison img { display: block; width: 100%; height: auto; }
+.collection-review-form { display: grid; gap: 14px; }
+.collection-review-form h3 { margin: 8px 0 0; }
+.collection-review input:not([type=checkbox]):not([type=hidden]), .collection-review select, .collection-review textarea { border: 1px solid #cbd5df; padding: 9px 10px; border-radius: 6px; background: #fff; color: #1c2935; min-width: 0; max-width: 100%; font: inherit; }
+.collection-review textarea { width: 100%; box-sizing: border-box; }
+.page-controls input { width: 80px; }
+.collection-review select { max-width: 320px; }
+.collection-review fieldset { border: 1px solid #dce2e8; padding: 16px; border-radius: 8px; min-width: 0; }
+.collection-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
+.collection-fields label { display: grid; gap: 8px; }
+.collection-check { display: flex; align-items: baseline; gap: 8px; line-height: 1.6; }
+.collection-check input { flex: 0 0 auto; }
+.collection-review button { justify-self: start; cursor: pointer; }
+.occurrence-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); gap: 12px; align-items: center; border-bottom: 1px solid #e6ebf0; padding: 12px 0; }
+.occurrence-row small { display: block; color: #576572; font-size: 11px; margin-top: 4px; overflow-wrap: anywhere; }
+.collection-json { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 500px; background: #f3f5f7; padding: 18px; font-size: 12px; }
+.collection-review details { margin: 16px 0; }
+.collection-review summary { cursor: pointer; }
+@media (max-width: 800px) {
+  .collection-card { flex-direction: column; align-items: stretch; }
+  .collection-card .collection-statuses { flex: auto; }
+  .collection-panel { padding: 16px; }
+  .collection-comparison, .collection-fields, .occurrence-row { grid-template-columns: minmax(0,1fr); }
+  .collection-heading h1 { font-size: 22px; }
+}

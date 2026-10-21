@@ -17,6 +17,7 @@ from core.coverage_normalization import (
 from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
 from core.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
 from core.policy_limits import derive_policy_limit_display
+from modules.extraction.identifier_detection import KIND_VIN, compact
 from modules.extraction.provider import (
     DocumentReference,
     StructuredGenerationRequest,
@@ -269,6 +270,34 @@ def build_targeted_verification_request(
         raise ValueError("targeted verification requires between one and twelve targets")
     if document is None:
         raise ValueError("targeted verification requires the uploaded document")
+    identifier_values: list[tuple[str, str]] = []
+    declared: set[tuple[str, str]] = set()
+
+    def _declare(kind: str, value: Any) -> None:
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            return
+        text = str(value)
+        # A VIN, even a misread one, has at least four letters or digits and
+        # at least one digit.  Placeholders such as "TBD", "UNK" or "Vehicle"
+        # carry no identifier, and declaring them would make the protection
+        # guard refuse the whole pass or rewrite ordinary prompt words.
+        chars = compact(text)
+        if len(chars) < 4 or not any(char.isdigit() for char in chars):
+            return
+        pair = (kind, text)
+        if pair not in declared:
+            declared.add(pair)
+            identifier_values.append(pair)
+
+    for target in target_list:
+        if target.code == "INVALID_VIN":
+            _declare(KIND_VIN, target.current_value)
+        elif target.code == "COVERAGE_SOURCE_CHECK" and isinstance(target.current_value, Mapping):
+            for vin in target.current_value.get("vehicle_vins") or ():
+                _declare(KIND_VIN, vin)
+            for row in target.current_value.get("rows") or ():
+                if isinstance(row, Mapping):
+                    _declare(KIND_VIN, row.get("vehicle_vin"))
     prompt_targets = [
         {
             "target_id": target.target_id,
@@ -338,6 +367,7 @@ def build_targeted_verification_request(
             "target_count": len(target_list),
             "target_ids": tuple(target.target_id for target in target_list),
         },
+        identifier_values=tuple(identifier_values),
     )
 
 

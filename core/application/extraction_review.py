@@ -608,8 +608,22 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset(
         # M9 validation is safe metadata; findings are presented through the
         # bounded M10 disposition codes rather than as generic payload fields.
         "validation",
+        # Identifier-protection summary is rendered as plain-language notes.
+        "identifier_protection",
     }
 )
+
+
+def _protection_notes(data: Mapping[str, Any]) -> tuple[str, ...]:
+    summary = data.get("identifier_protection")
+    if not isinstance(summary, Mapping):
+        return ()
+    notes = summary.get("notes")
+    if not isinstance(notes, list):
+        return ()
+    return tuple(
+        str(note).strip()[:400] for note in notes if isinstance(note, str) and note.strip()
+    )
 
 
 def _unknown_fields(data: Mapping[str, Any]) -> tuple[ExtractionReviewField, ...]:
@@ -1310,6 +1324,7 @@ def build_extraction_review_read(
         interests=interests,
         evidence_fields=_evidence_fields(cleaned),
         repair_notes=_repair_notes(cleaned),
+        protection_notes=_protection_notes(cleaned),
         duplicate=_duplicate_summary(preview),
         coverage_truncated=coverage_truncated,
         vehicle_truncated=vehicle_truncated,

@@ -12,6 +12,10 @@ from modules.extraction.provider import (
     TokenUsage,
 )
 
+# Pipeline tests drive placeholder bytes; real protection is covered by
+# tests/test_identifier_protection.py.
+pytestmark = pytest.mark.usefixtures("passthrough_identifier_protection")
+
 
 @pytest.fixture
 def pipeline(mock_db_session):

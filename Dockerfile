@@ -7,6 +7,12 @@ ENV APP_HOME=/app \
 
 WORKDIR $APP_HOME
 
+# Shared libraries required by opencv-python (a RapidOCR dependency used for
+# identifier protection on scanned pages). No GUI is used at runtime.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN addgroup --system app \
     && adduser --system --ingroup app app \
     && mkdir -p /app/logs \

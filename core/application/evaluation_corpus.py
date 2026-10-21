@@ -320,11 +320,13 @@ def build_expected_payload(
     *,
     extracted: Mapping[str, Any],
     edited: Mapping[str, Any] | None = None,
+    reviewed: bool = False,
 ) -> dict[str, Any]:
     source = edited if edited is not None else extracted
     payload = dict(source)
     payload.pop("_meta", None)
     payload["_meta"] = build_golden_meta(intake, extracted)
+    payload["_meta"]["extraction_review_status"] = "human_verified" if reviewed else "pending"
     return payload
 
 
@@ -422,6 +424,7 @@ def write_corpus_case(
     env: Mapping[str, str] | None = None,
     replace: bool = False,
     exact_slug: str | None = None,
+    reviewed: bool = False,
 ) -> CorpusDestination:
     if exact_slug is None and not replace:
         # The same PDF already sits in the corpus without a golden (a document
@@ -446,12 +449,21 @@ def write_corpus_case(
             field_errors=(FieldError("source_filename", "Refusing to overwrite existing files."),),
         )
     extracted_payload = build_extracted_payload(extracted)
-    expected_payload = build_expected_payload(intake, extracted=extracted, edited=edited)
+    if not reviewed and destination.golden_path.exists():
+        raise ApplicationValidationError("Unreviewed intake cannot replace an existing golden.")
+    expected_payload = build_expected_payload(
+        intake, extracted=extracted, edited=edited, reviewed=reviewed
+    )
     stub = build_manifest_stub(intake, destination)
     contents = (
         (destination.pdf_path, bytes(pdf_bytes)),
         (destination.extracted_path, _validated_json_bytes(extracted_payload)),
-        (destination.golden_path, _validated_json_bytes(expected_payload)),
+        (
+            destination.golden_path
+            if reviewed
+            else destination.directory / f"{destination.slug}.draft.json",
+            _validated_json_bytes(expected_payload),
+        ),
         (destination.manifest_stub_path, _validated_json_bytes(stub)),
     )
     destination.directory.mkdir(parents=True, exist_ok=True)
@@ -465,6 +477,72 @@ def write_corpus_case(
         for temporary, _target in staged:
             temporary.unlink(missing_ok=True)
     return destination
+
+
+def iter_private_fixtures(root: Path, *, heldout_only: bool = False):
+    """One discovery boundary for live evaluation and provider-free readiness.
+
+    Preserve legacy PDF/golden pairs. Newly authored answers require explicit
+    review; development collections never count toward the held-out gate.
+    """
+    if not root.is_dir():
+        return
+    for golden_path in sorted(root.rglob("*.json")):
+        if "_collections" in golden_path.relative_to(root).parts:
+            continue
+        if golden_path.name == "ontology_golden.json" or golden_path.name.endswith(
+            (
+                ".draft.json",
+                ".extracted.json",
+                ".pii.json",
+                ".case.json",
+                ".manifest-stub.json",
+                ".protected.json",
+                ".metadata.json",
+            )
+        ):
+            continue
+        pdf_path = golden_path.with_suffix(".pdf")
+        if not pdf_path.is_file() or not all(
+            path.resolve().is_relative_to(root.resolve()) for path in (pdf_path, golden_path)
+        ):
+            continue
+        try:
+            golden = json.loads(golden_path.read_text(encoding="utf-8"))
+            if not isinstance(golden, dict) or golden.get("artifact_type"):
+                continue
+            meta = golden.get("_meta") or {}
+            if not isinstance(meta, dict):
+                continue
+            status = meta.get("extraction_review_status")
+            if status is not None and status != "human_verified":
+                continue
+            case_path = golden_path.with_suffix(".case.json")
+            if case_path.exists():
+                if not case_path.resolve().is_relative_to(root.resolve()):
+                    continue
+                case = json.loads(case_path.read_text(encoding="utf-8"))
+                # Existing reviewed/legacy goldens remain available when intake
+                # discovers a duplicate; collection metadata cannot approve them.
+                if not case.get("existing_golden_preserved") and (
+                    case.get("extraction_review_status") != "human_verified"
+                    or status != "human_verified"
+                ):
+                    continue
+                if (
+                    heldout_only
+                    and case.get("usage_role") == "development_regression"
+                    and not case.get("existing_golden_preserved")
+                ):
+                    continue
+            if heldout_only and meta.get("usage_role") == "development_regression":
+                continue
+            with pdf_path.open("rb") as handle:
+                if handle.read(5) != b"%PDF-":
+                    continue
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            continue
+        yield pdf_path, golden_path
 
 
 _CARRIER_COMPARE_CONFIGS: dict[str, dict[str, Any]] = {

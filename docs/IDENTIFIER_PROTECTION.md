@@ -1,23 +1,209 @@
 # Identifier protection
 
-Identifier protection is not part of the current `main` extraction pipeline.
+Runbook for the pre-upload identifier protection layer. No identifier values
+ever appear in logs, findings, or this document — all examples are synthetic.
 
-The current production composition is:
+## What is protected
 
-```text
-PDF validation → routing → Gemini upload/context → structured extraction
-→ deterministic validation → review/save
+Nine kinds are replaced with stable per-run tokens before anything reaches an
+AI provider:
+
+| Kind | Token shape | Examples of what is detected |
+| --- | --- | --- |
+| `POL` | `POL-01H` | labelled policy numbers, carrier-shaped policy patterns |
+| `VIN` | `VIN-02Q` | 17-char VINs (check digit validated for high confidence) |
+| `DL` | `DL-03X` | labelled driver license numbers, driver-table columns |
+| `SSN` | `SSN-04E` | `NNN-NN-NNNN` and labelled 9-digit values |
+| `EIN` | `EIN-06U` | `NN-NNNNNNN` and FEIN/EIN/Tax ID labelled values |
+| `DOB` | `DOB-07B` | dates after DOB labels and under DOB columns |
+| `PHONE` | `PHONE-08J` | formatted phone numbers and labelled 10-digit values |
+| `EMAIL` | `EMAIL-09R` | email addresses |
+| `ID` | `ID-05M` | low-confidence fallbacks (bare 9-digit numbers, OCR heuristics) |
+
+Each token is its kind, a per-kind counter and a check letter derived from the
+counter; the shapes above are the first real token for that counter. The
+notice sent to the model uses example tokens with deliberately wrong check
+letters, so an example the model copies restores to nothing
+(`PROTECTION_TOKEN_UNRESOLVED`) rather than to a real value.
+
+Tokens are stable within one run (same value → same token) and restore to the
+original value on the way back from the provider. Identity is per kind: the
+same digits as a policy number and as an SSN get separate tokens. Email
+domains match case-insensitively, but the part before `@` is case-sensitive,
+so `A.B@example.test` and `a.b@example.test` get separate tokens; both are
+protected and each restores to its own spelling. Names, addresses and other
+PII are **not** protected — that is a deliberate scope decision.
+
+## Pipeline position and flow
+
+`preflight → protect identifiers → route → … → AI provider → validate`
+
+Inside protection, per document:
+
+1. **Open & flatten** — encrypted/unreadable files block; unreachable PDF
+   objects are removed before scrubbing, forms are baked, and page rotation
+   is flattened into displayed coordinates.
+2. **Plan** — per page: native text rows, text-capable image regions,
+   risk flags (unmapped glyph runs ≥3, Type3 fonts, outlined vector text).
+3. **OCR (first pass)** — scanned pages, text-capable images, and untrusted
+   text-layer pages are rendered on the calling thread and recognised on a
+   worker pool (`rapidocr-onnxruntime`, one engine per worker). Repeated
+   images (logos) are recognised once and reused by content digest.
+   Type3 pages are rasterized in the working copy before OCR so oversized
+   glyph boxes cannot erase neighboring coverage facts. Other native text
+   remains available alongside OCR. Upside-down and vertical OCR fragments
+   use their whole fragment bounds when character direction is uncertain.
+4. **Detect** — deterministic labels, patterns, a sweep of already-known
+   values, and recall-favoring heuristics. No provider calls.
+5. **Redact** — values are replaced with their token in the PDF itself;
+   images are pixel-redacted; pages without a usable text layer are withheld.
+   Overlapping native/OCR observations of the same occurrence share one
+   token placement. A geometrically matching truncated OCR email uses the
+   full native value, preserving exact restoration without merging records
+   at other locations.
+6. **Scrub** — metadata, links, attachments, form fields, marked-content
+   strings (`/ActualText`, `/Alt`, `/E`) and catalog side channels.
+7. **Verify** — protected text layer + masked first-pass rows + document
+   xref scan + a re-OCR of every OCR-sourced redaction clip.
+8. **Withhold / block** — a leaking page is withheld with a notice;
+   document-level leaks and the majority rule block the whole document.
+
+## Configuration
+
+| Variable | Values | Default |
+| --- | --- | --- |
+| `IDENTIFIER_PROTECTION` | `enforce` / `off` | `enforce` (required in production) |
+| `IDENTIFIER_PROTECTION_SCANNED` | `ocr` / `withhold` | `ocr` |
+| `IDENTIFIER_PROTECTION_OCR_WORKERS` | integer | `min(4, cpu count)` |
+
+## Fail policy and reason codes
+
+Blocking (`ProtectionResult.status == "blocked"`, document is never sent):
+
+| Reason | Meaning | Reviewer action |
+| --- | --- | --- |
+| `PROTECTION_UNREADABLE` | PDF cannot be opened or is encrypted | re-export or remove the password |
+| `PROTECTION_NO_TEXT_LAYER` | every page is raster and OCR is unavailable | upload a digitally generated copy |
+| `PROTECTION_MOSTLY_WITHHELD` | more than half the pages had to be withheld | review withheld pages manually |
+| `PROTECTION_VERIFY_FAILED` | a residual identifier survived redaction | enter data manually; report the document |
+| `PROTECTION_FAILED` | unexpected failure; protection failed closed | retry with a different export |
+
+Withholding is per page: a page that cannot be protected or verified is
+blanked with a notice (`no_text_layer`, `untrusted_text`, `ocr_unreadable`,
+`unverified`) and
+the rest of the document proceeds.
+An empty OCR result on a scanned page is not proof that the page is safe.
+
+Validation/review finding codes (never block, surface in review):
+
+| Code | Meaning | Reviewer action |
+| --- | --- | --- |
+| `PROTECTION_PAGES_WITHHELD` | pages were withheld before AI processing | check those pages manually |
+| `PROTECTION_OCR_USED` | identifiers were located via OCR | verify token fields against the document |
+| `PROTECTION_IMAGES_WITHHELD` | embedded images on text pages were blanked because OCR was not used | check those images against the source document |
+| `PROTECTION_TOKEN_UNRESOLVED` | the AI response cited an unknown token | affected fields were left empty; verify |
+| `PROTECTION_UNPROTECTED_VALUE_RETURNED` | the response contained an unprotected identifier shape | verify identifiers against the document |
+
+## Performance characteristics
+
+- Native text pages: ~20–50 ms/page end to end.
+- Scanned pages: ~2 s/page first-pass OCR, parallelised across
+  `IDENTIFIER_PROTECTION_OCR_WORKERS` workers (rendering stays on the
+  calling thread; only recognition is pooled).
+- Repeated images (per-page logos) are recognised once per run and reused
+  via content digest — a logo on every page costs one OCR call.
+- Post-redaction verification re-OCRs only redaction clips, not whole pages.
+- `get_cdrawings` risk scan: ~4 ms/page.
+
+## Known limitations
+
+- Names, addresses and other non-identifier PII are not protected by design.
+- OCR recall is not complete. On a scanned page, detection runs over the
+  text OCR reads, but a value OCR does not read at all (faint, stamped,
+  handwritten) reaches the provider. Clip verification re-reads only
+  redacted spots, and a second pass of the same engine would miss the same
+  text. Where that risk is unacceptable, set
+  `IDENTIFIER_PROTECTION_SCANNED=withhold`: scanned pages are blanked and
+  mostly scanned documents are blocked.
+- On native text pages, policy numbers, license numbers and dates of birth
+  are protected when labeled, when they match a known shape (SSN, EIN, VIN,
+  phone, email), or when they repeat a value found anywhere in the document.
+  The recall-favoring pass for other identifier-like tokens runs only on
+  driver schedules and OCR text. An unlabeled value of another shape that
+  appears nowhere else in the document is not protected. The pass is not run
+  on every native page because it would also tokenize form, class and
+  reference numbers the extraction reads; widen it only with evaluation
+  evidence.
+- OCR misreads are restored as read, except VIN confusables (I/O/Q → 1/0/0)
+  which are repaired only when the VIN check digit validates.
+- Blank-image redaction (withhold mode) trusts MuPDF pixel redaction and is
+  not re-checked; OCR-sourced redactions are always clip-verified.
+- Letter-spaced values merge only for runs of ≥ 4 characters.
+- OCR clip verification covers the padded redaction rect, not the whole
+  fragment; residual text outside a clip would not be re-checked.
+
+## Local verification
+
+```bash
+.venv/bin/python -m pytest tests/test_identifier_protection.py -v
+.venv/bin/python -m pytest tests/test_identifier_collection_regressions.py -v
 ```
 
-The repository does not currently contain an enabled identifier-redaction adapter, `IDENTIFIER_PROTECTION` settings, protection step metadata, or protection test suite. `modules/extraction/gemini_transport.py` uploads the validated PDF to Gemini. The application does not log raw policy documents or provider responses, but policy identifiers in the uploaded document are currently provider-visible.
+Protection-only check on a real PDF (prints counts only, never values):
 
-This file is retained as a status and boundary note so it is not mistaken for an enabled privacy control. Do not use protection-specific commands, environment variables, reason codes, or UI expectations from older planning material with the current checkout. Do not send customer documents to another OCR or AI service as a workaround or test path without explicit authorization.
+```bash
+.venv/bin/python - /absolute/document.pdf <<'PY'
+import sys
+from modules.extraction import identifier_protection as ip
+result = ip.protect_document(open(sys.argv[1], "rb").read())
+print(result.status, result.reason_code, result.vault.kind_counts())
+PY
+```
 
-If identifier protection is reintroduced, it must be implemented at the provider boundary and verified before any upload. The implementation must keep the mapping in memory for the run, fail closed on an unresolved leak or token, preserve the original document for authorized local review, and add provider-free tests for native, scanned, mixed, and malformed PDFs. The design must also define how OCR, cache contents, run metadata, review evidence, and audit logs avoid retaining identifier values.
+## Private development collections
 
-Current extraction and privacy authorities:
+Use the existing `EXTRACTION_PRIVATE_ACCURACY_ROOT` outside the repository.
+Batch intake rejects temporary destinations and never falls back to one.
+`--env-file` reads only that setting; it does not load provider credentials.
 
-- [`docs/EXTRACTION.md`](EXTRACTION.md) describes the active pipeline and its provider boundary.
-- [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) performs the current upload and model calls.
-- [`modules/extraction/pdf_ops.py`](../modules/extraction/pdf_ops.py) provides PDF processing and does not redact identifiers.
-- [`core/logger.py`](../core/logger.py), [`core/telemetry.py`](../core/telemetry.py), and [`docs/SECURITY.md`](SECURITY.md) define logging and telemetry boundaries.
+```bash
+.venv/bin/python scripts/import_evaluation_collection.py /absolute/batch \
+  --collection batch_name --env-file /absolute/local.env
+.venv/bin/python scripts/run_identifier_evaluation.py --collection batch_name \
+  --env-file /absolute/local.env --prepare
+.venv/bin/python scripts/run_identifier_evaluation.py --collection batch_name \
+  --env-file /absolute/local.env --run-label baseline
+.venv/bin/python scripts/run_identifier_evaluation.py --collection batch_name \
+  --env-file /absolute/local.env --readiness
+```
+
+Re-import with the same command: SHA-256 matches reuse original bytes and
+existing sidecars. All inputs, including duplicate copies and unsupported
+files, are recorded in the private collection manifest. A new run label is
+required for each protection check so earlier evidence is preserved.
+Protected PDFs and source previews live under `_collections/<name>/`, away
+from originals. Case metadata, PII labels and extraction drafts use separate
+`.case.json`, `.pii.json` and `.draft.json` files.
+
+PII suggestions are not a complete oracle. Record independently checked
+occurrences, page/category coverage and reviewer status in the PII sidecar.
+Never infer an empty page/category from an empty annotation list. The local
+runner reports vault matches, exact restoration, source-location token
+checks, text residuals, withholding and timing separately. Pixel removal
+still requires rendered source-location inspection; repeated OCR is not
+independent proof. The runner never persists the vault.
+
+`write_corpus_case()` defaults to a pending draft. Only explicit reviewed
+authoring writes a golden. Shared private fixture discovery excludes drafts,
+PII sidecars, metadata, collection reports and protected derivatives. New
+collection cases require human-verified golden and case metadata before
+scoring, and development cases do not satisfy the held-out gate. Existing
+legacy goldens and held-out membership are preserved; preservation does not
+establish a new human review. Any overlap with development material must be
+disclosed when interpreting an evaluation.
+
+The collection source group conservatively keeps the whole batch together
+until related exports, renewals and templates have been reviewed. Intake
+does not authorize provider evaluation or training. See
+[the collection handoff](PRIVATE_COLLECTION_HANDOFF.md) for measured results
+and remaining review work.

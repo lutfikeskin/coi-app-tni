@@ -7,7 +7,7 @@
     <span class="status-badge">{{ job.status_label }}</span>
   </div>
   {% if request.query_params.get('saved') == '1' %}
-  <p class="form-notice notice-success" role="status">Saved PDF, extracted JSON, expected JSON, and a manifest stub. The accuracy manifest was not changed.</p>
+  <p class="form-notice notice-success" role="status">{% if linked_case %}Review saved to the registered case. Draft: {{ linked_case.draft.review_status|replace('_', ' ') }}. The original PDF is unchanged.{% else %}Saved PDF, extracted JSON, expected JSON, and a manifest stub. The accuracy manifest was not changed.{% endif %}</p>
   {% elif request.query_params.get('previous_saved') == '1' %}
   <p class="form-notice notice-success" role="status">Saved the previous document to the corpus. This is the next one waiting for review.</p>
   {% endif %}
@@ -55,6 +55,7 @@
         hx-swap="outerHTML"
       >
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% if linked_case %}<input type="hidden" name="collection_version" value="{{ linked_case.version }}">{% endif %}
 
         {% if review.can_save %}
         {% macro review_editable_field(field) -%}
@@ -98,6 +99,14 @@
         {% if review.driver_editor %}{{ review_driver_editor(review.driver_editor) }}{% endif %}
         {% if review.interest_editor %}{{ review_interest_editor(review.interest_editor) }}{% endif %}
         <section class="review-action-bar" aria-label="Corpus save">
+          {% if linked_case %}
+          <label class="update-confirmation"><input type="checkbox" name="reference_checked" value="1">I checked all expected fields and vehicle / driver / coverage relationships against the original.</label>
+          {% if linked_case.golden is not none %}<label class="update-confirmation"><input type="checkbox" name="replace" value="1">Replace the existing reviewed reference with my approved answer</label>{% endif %}
+          <div class="review-action-buttons">
+            <button type="submit" class="secondary-button">Save draft</button>
+            <button type="submit" class="primary-button" name="approve_reference" value="1">Approve reference answer</button>
+          </div>
+          {% else %}
           <label class="update-confirmation" for="corpus-replace">
             <input id="corpus-replace" type="checkbox" name="replace" value="1">
             Replace existing files with this slug
@@ -105,6 +114,7 @@
           <div class="review-action-buttons">
             <button type="submit" class="primary-button">Save to evaluation corpus</button>
           </div>
+          {% endif %}
         </section>
         {% else %}
         <section class="review-data-section">

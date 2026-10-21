@@ -151,7 +151,7 @@ Follow [`OPERATIONS.md`](OPERATIONS.md) for required environment variables and o
 .\.venv\Scripts\python.exe -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env
 ```
 
-For a local extraction that actually calls Gemini, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env`. Live provider runs require explicit authorization. The current pipeline does not redact identifiers before uploading documents; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
+For a local extraction that actually calls Gemini, set `WEB_EXTRACTION_JOBS_INLINE=true` and `GEMINI_API_KEY` in `.env`. Live provider runs require explicit authorization. Identifier protection replaces regulated identifiers with tokens before the upload and restores them locally; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md).
 
 Exercise the route or workflow changed and verify both full-page and HTMX behavior when the route supports both response modes. Mutations must be checked for authorization, CSRF, validation errors, conflicts/idempotency, and actor/resource ownership.
 

@@ -158,6 +158,7 @@ def present_telemetry(
         ("API success", extraction["completed_success"], "ok"),
         ("Cache hit", extraction["completed_cache"], "info"),
         ("Non-extractable", extraction["completed_non_extractable"], "warn"),
+        ("Protection blocked", extraction["completed_protection_blocked"], "warn"),
         ("Failed", extraction["failed"], "bad"),
     )
     coi_counts = (

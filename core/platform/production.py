@@ -126,6 +126,12 @@ def validate_production_environment(
         raise ValueError(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
+    protection = (source.get("IDENTIFIER_PROTECTION") or "enforce").strip().lower()
+    if protection != "enforce":
+        raise ValueError(
+            "IDENTIFIER_PROTECTION must be 'enforce' in production; documents may not "
+            "reach the AI provider unprotected."
+        )
     _validate_assistant(source, configured_role)
     if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
         # The schedule is in US Eastern time now; a UTC hour must not move silently.

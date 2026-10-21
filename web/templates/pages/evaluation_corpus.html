@@ -6,6 +6,15 @@
 {% if request.query_params.get('all_saved') == '1' %}
 <p class="form-notice notice-success" role="status">Saved. Every extracted document in the queue is now saved to the corpus.</p>
 {% endif %}
+
+{% if collections %}
+<section class="review-data-section" aria-labelledby="registered-collections-heading">
+  <h2 id="registered-collections-heading">Registered private collections</h2>
+  <p>Review the originals already in the corpus without uploading them again.</p>
+  {% for collection in collections %}<p><a class="primary-button" href="/admin/evaluation-corpus/collections/{{ collection.name }}">Review {{ collection.name }} · {{ collection.cases }} documents / {{ collection.inputs }} inputs</a></p>{% endfor %}
+</section>
+{% endif %}
+
 {% if request.query_params.get('uploaded') %}
 <p class="form-notice" role="status">
   {{ request.query_params.get('uploaded') }} PDF(s) queued for corpus extraction.

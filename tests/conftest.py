@@ -7,6 +7,8 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.dirname(__file__))
 
+from unittest.mock import patch
+
 from sqlalchemy import func
 from sqlalchemy.engine import make_url
 
@@ -14,6 +16,11 @@ from core.database import AppEvent, AuditEvent, Base, create_engine, get_session
 from core.db_config import engine_kwargs, is_postgres_url
 from core.postgres_schema import verify_postgres_schema
 from modules.extraction.extraction_types import ExtractionContext
+from modules.extraction.identifier_protection import (
+    STATUS_PROTECTED,
+    IdentifierVault,
+    ProtectionResult,
+)
 
 DISPOSABLE_DATABASE_PREFIX = "coi_pytest_"
 DISPOSABLE_DATABASE_SUFFIX = "_test"
@@ -211,6 +218,29 @@ def postgres_database_factory():
                     f"DROP DATABASE IF EXISTS {quote(database_name)} WITH (FORCE)"
                 )
         admin_engine.dispose()
+
+
+def passthrough_protection(file_bytes: bytes, **_kwargs) -> ProtectionResult:
+    """Protection stand-in for pipeline tests that use non-PDF placeholder bytes."""
+    return ProtectionResult(
+        status=STATUS_PROTECTED,
+        protected_bytes=file_bytes,
+        vault=IdentifierVault(),
+        page_count=1,
+    )
+
+
+@pytest.fixture
+def passthrough_identifier_protection():
+    """Bypass PDF redaction so pipeline tests can drive fake document bytes.
+
+    Real protection is exercised by tests/test_identifier_protection.py.
+    """
+    with patch(
+        "modules.extraction.pipeline.protect_document",
+        side_effect=passthrough_protection,
+    ) as patched:
+        yield patched
 
 
 @pytest.fixture

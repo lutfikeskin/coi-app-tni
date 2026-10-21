@@ -394,6 +394,36 @@ class ExtractionJobService:
             corpus_intake=intake,
         )
 
+    def link_corpus_collection(self, job_uuid: str, *, collection: str, case_id: str) -> None:
+        from core.application.evaluation_collection_review import load_case
+
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        case = load_case(collection, case_id)
+        request = dict(job.request_json or {})
+        if request.get("document_sha256") != case["metadata"]["document_sha256"]:
+            raise ApplicationValidationError("The job does not match this registered original.")
+        corpus = dict(request.get("corpus") or {})
+        corpus.update(collection=collection, case_id=case_id)
+        request["corpus"] = corpus
+        job.request_json = request
+        self.session.flush()
+
+    @staticmethod
+    def _saved_corpus_draft(job: Job, prediction: dict) -> dict:
+        from core.application.evaluation_collection_review import load_case
+
+        corpus = (job.request_json or {}).get("corpus") or {}
+        if corpus.get("collection") and corpus.get("case_id"):
+            case = load_case(corpus["collection"], corpus["case_id"])
+            draft = case["draft"]
+            if draft.get("origin") == "human_review" and draft.get("source_job_uuid") == str(
+                job.job_uuid
+            ):
+                return copy.deepcopy(draft["payload"])
+        return copy.deepcopy(prediction)
+
     @staticmethod
     def _job_purpose(job: Job) -> str:
         return str((job.request_json or {}).get("purpose") or "").strip()
@@ -458,7 +488,7 @@ class ExtractionJobService:
             return None
         extracted = dict(loaded[0])
         edited = self._apply_corpus_edits(
-            extracted,
+            self._saved_corpus_draft(job, extracted),
             policy_overrides=policy_overrides,
             collection_overrides=collection_overrides,
         )
@@ -503,6 +533,14 @@ class ExtractionJobService:
             if has_source_document
             else None
         )
+        corpus = (job.request_json or {}).get("corpus") or {}
+        if corpus.get("collection") and corpus.get("case_id"):
+            # Registered originals outlive the job artifact's retention period.
+            has_source_document = True
+            document_href = (
+                f"/admin/evaluation-corpus/collections/{corpus['collection']}/"
+                f"{corpus['case_id']}/document/original"
+            )
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
         extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
@@ -537,6 +575,7 @@ class ExtractionJobService:
                 document_href=document_href,
             )
         original = dict(payload)
+        payload = self._saved_corpus_draft(job, payload)
         try:
             edited = self._apply_corpus_edits(
                 payload,
@@ -578,6 +617,8 @@ class ExtractionJobService:
         replace: bool = False,
         repo_root=None,
         env: Mapping[str, str] | None = None,
+        collection_version: str = "",
+        approve_reference: bool = False,
     ):
         """Write PDF + extracted JSON + golden JSON + stub. Never creates a Policy."""
         job = self._visible_corpus_job(job_uuid)
@@ -588,7 +629,10 @@ class ExtractionJobService:
                 "Corpus files can only be saved after extraction succeeds.",
             )
         summary = dict(job.result_summary_json or {})
-        if summary.get("corpus_saved") and not replace:
+        request = dict(job.request_json or {})
+        corpus = dict(request.get("corpus") or {})
+        linked = bool(corpus.get("collection") and corpus.get("case_id"))
+        if summary.get("corpus_saved") and not replace and not linked:
             raise ApplicationValidationError(
                 "This document is already saved to the corpus. Enable replace to overwrite.",
                 field_errors=(FieldError("replace", "Already saved."),),
@@ -603,6 +647,34 @@ class ExtractionJobService:
                 "This job has no durable review snapshot.",
             )
         extracted, edited = payloads
+        if collection_overrides is not None and collection_overrides.has_errors:
+            raise ApplicationValidationError("Correct the collection editor errors before saving.")
+        intake = intake_from_corpus_metadata(
+            corpus,
+            source_filename=str(request.get("display_filename") or "document.pdf"),
+        )
+        if linked:
+            from core.application.evaluation_collection_review import save_extraction_review
+
+            destination = save_extraction_review(
+                corpus["collection"],
+                corpus["case_id"],
+                expected_version=collection_version,
+                job_uuid=job_uuid,
+                document_sha256=request["document_sha256"],
+                intake=intake,
+                extracted=sanitize_extraction_payload(extracted),
+                expected=sanitize_extraction_payload(edited),
+                approve=approve_reference,
+                replace_reviewed=replace,
+                reviewer=str(self.actor.user_id) if self.actor else "system",
+            )
+            summary["corpus_draft_saved"] = True
+            if approve_reference:
+                summary["corpus_saved"] = True
+            job.result_summary_json = summary
+            self.session.flush()
+            return destination
         document = self.get_source_document(job_uuid)
         if document is None:
             raise ApplicationValidationError(
@@ -632,6 +704,7 @@ class ExtractionJobService:
             env=env,
             replace=bool(summary.get("corpus_saved")),
             exact_slug=saved_slug,
+            reviewed=True,  # Explicit operator save from the corpus review form.
         )
         summary["corpus_saved"] = True
         summary["corpus_slug"] = destination.slug

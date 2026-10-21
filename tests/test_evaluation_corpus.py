@@ -159,6 +159,7 @@ def test_collision_uses_suffix_and_does_not_overwrite(tmp_path):
         pdf_bytes=b"%PDF-second",
         extracted={"policy": {"insured_name": "Original"}},
         edited={"policy": {"insured_name": "Corrected"}},
+        reviewed=True,
         repo_root=tmp_path,
     )
 
@@ -175,6 +176,47 @@ def test_collision_uses_suffix_and_does_not_overwrite(tmp_path):
     assert stub["golden_path"].endswith("acme_dec_page_2.json")
 
 
+def test_default_write_stays_pending_in_draft_without_golden(tmp_path):
+    destination = write_corpus_case(
+        _intake(),
+        pdf_bytes=b"%PDF-pending",
+        extracted={"policy": {"insured_name": "Pending"}},
+        repo_root=tmp_path,
+    )
+
+    draft_path = destination.directory / f"{destination.slug}.draft.json"
+    assert draft_path.is_file()
+    assert not destination.golden_path.exists()
+    draft = json.loads(draft_path.read_text(encoding="utf-8"))
+    assert draft["_meta"]["extraction_review_status"] == "pending"
+
+
+def test_unreviewed_replace_cannot_overwrite_reviewed_golden(tmp_path):
+    reviewed = write_corpus_case(
+        _intake(),
+        pdf_bytes=b"%PDF-reviewed",
+        extracted={"policy": {"insured_name": "Reviewed"}},
+        edited={"policy": {"insured_name": "Reviewed Golden"}},
+        reviewed=True,
+        repo_root=tmp_path,
+    )
+    original_bytes = reviewed.pdf_path.read_bytes()
+    golden_bytes = reviewed.golden_path.read_bytes()
+
+    with pytest.raises(ApplicationValidationError, match="Unreviewed intake"):
+        write_corpus_case(
+            _intake(),
+            pdf_bytes=b"%PDF-unreviewed-attempt",
+            extracted={"policy": {"insured_name": "Attempt"}},
+            repo_root=tmp_path,
+            replace=True,
+            exact_slug=reviewed.slug,
+        )
+
+    assert reviewed.pdf_path.read_bytes() == original_bytes
+    assert reviewed.golden_path.read_bytes() == golden_bytes
+
+
 def test_a_pdf_already_in_the_corpus_without_a_golden_keeps_its_name(tmp_path):
     intake = _intake()
     directory = tmp_path / SANITIZED_DATA_DIR / "progressive" / "declarations_page"
@@ -187,6 +229,7 @@ def test_a_pdf_already_in_the_corpus_without_a_golden_keeps_its_name(tmp_path):
         pdf_bytes=b"%PDF-imported",
         extracted={"policy": {"insured_name": "Original"}},
         edited={"policy": {"insured_name": "Corrected"}},
+        reviewed=True,
         repo_root=tmp_path,
     )
 

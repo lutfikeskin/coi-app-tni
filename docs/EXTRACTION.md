@@ -9,7 +9,8 @@ The production entry point is `modules.extraction.process_pdf`, also exposed thr
 ```text
 PDF preflight
 → local cache lookup
-→ document upload to the provider
+→ identifier protection (tokenized copy; a blocked document stops here)
+→ upload of the protected copy to the provider
 → deterministic text hints or Gemini classification
 → document taxonomy and product routing
 → one structured extraction call
@@ -23,7 +24,7 @@ PDF preflight
 
 PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata. The PDF is parsed once, in a child process with a deadline and CPU/memory limits (`core/platform/pdf_sandbox.py`, `PDF_SANDBOX_TIMEOUT_SECONDS`, `PDF_SANDBOX_MAX_MEMORY_MB`); the pipeline reads page count, sizes and text from that result, and a PDF that overruns the limits fails as `unsafe_pdf`.
 
-The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation, verification, ontology, and the Commercial Auto product module. Re-upload with `force_refresh=True` bypasses the local result cache.
+The local result cache is keyed by document hash, policy/document selection, identifier-protection settings (mode, scanned-page policy, OCR availability), and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation, verification, ontology, and the Commercial Auto product module. Re-upload with `force_refresh=True` bypasses the local result cache.
 
 ## Routing and supported goals
 
@@ -44,7 +45,7 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ## Provider boundary and contract identity
 
-`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times. The pipeline sends every provider call through `ProtectedProvider`, which tokenizes prompts and restores tokens in responses.
 
 The current contract identity is defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
 
@@ -86,7 +87,7 @@ Do not run live provider evaluation against customer PDFs without explicit autho
 
 ## Privacy and operational boundaries
 
-The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
+After local validation, identifier protection replaces policy numbers, VINs, driver license numbers, SSNs, tax IDs, dates of birth, phone numbers and email addresses with tokens in the PDF and every prompt. Only the protected copy reaches Gemini, and responses are restored from an in-memory vault; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md). Names and addresses are not protected. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
 
 ## Evidence
 
