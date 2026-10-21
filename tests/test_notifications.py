@@ -62,6 +62,22 @@ def test_recipients_are_admins_and_the_mapped_sales_manager_minus_the_actor(mock
     )
 
 
+def test_a_bitrix_only_sales_manager_gets_no_notifications(mock_db_session):
+    users = _users(mock_db_session)
+    users["manager"].bitrix_user_id = None
+    chat = AppUser(
+        email="bitrix-342@bitrix.invalid", role="chat", status="approved", bitrix_user_id="342"
+    )
+    mock_db_session.add(chat)
+    mock_db_session.flush()
+
+    recipients = NotificationService(mock_db_session).policy_recipients(
+        _policy(mock_db_session), exclude_user_id=None
+    )
+
+    assert recipients == sorted([users["admin"].id, users["admin2"].id])
+
+
 def test_cancellation_notifies_once_and_never_the_actor(mock_db_session):
     users = _users(mock_db_session)
     policy = _policy(mock_db_session)

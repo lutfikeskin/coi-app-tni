@@ -125,6 +125,9 @@ RUN_FAILURES = {
     "agent.deadline": "That took too long, so I stopped. Try a narrower question.",
     "agent.provider_unavailable": "The AI service didn't answer. Try again in a minute.",
     "agent.provider_timeout": "The AI service didn't answer. Try again in a minute.",
+    "agent.provider_busy": "The AI service is busy. Try again in a minute.",
+    "agent.provider_refusal": "The AI service declined to answer that. Try rephrasing the question.",
+    "agent.model_no_answer": "I couldn't work that out. Try rephrasing the question.",
     "agent.budget_exceeded": "That needs more than I can read in one answer. Try a narrower question.",
     "agent.invalid_tool_calls": "I couldn't work that out. Try rephrasing the question.",
     "agent.empty_answer": "I couldn't work that out. Try rephrasing the question.",
@@ -159,7 +162,7 @@ class LinkedUser:
 
     @property
     def web_access(self) -> bool:
-        """Signs in to TNI Ops, so links into the app work for them."""
+        """Signs in to TNI Ops, so can confirm actions there."""
 
         return self.role in {UserRole.OPERATOR.value, UserRole.ADMIN.value, "user"}
 
@@ -520,22 +523,15 @@ class Dispatcher:
                 continue
         return False
 
-    def _conversation_url(self, linked: LinkedUser, session_id: str) -> str | None:
-        if not linked.web_access:
-            return None
-        return f"{self.settings.public_origin}/#assistant={session_id}"
+    def _reply_links(self, sources: list[dict[str, Any]]) -> list[ReplyLink]:
+        """Links to the Bitrix CRM records an answer used; TNI Ops records get none."""
 
-    def _reply_links(self, sources: list[dict[str, Any]], linked: LinkedUser) -> list[ReplyLink]:
         portal = bitrix_portal_url(self.runtime.settings)
         links = []
         for source in sources:
-            href = str(source.get("href") or "")
-            if source.get("kind") in CRM_KINDS and portal:
-                url = deal_url(portal, str(source.get("id")))
-            elif href.startswith("/") and linked.web_access:
-                url = f"{self.settings.public_origin}{href}"
-            else:
+            if source.get("kind") not in CRM_KINDS or not portal:
                 continue
+            url = deal_url(portal, str(source.get("id")))
             if url:
                 links.append(ReplyLink(label=str(source.get("label") or "Open"), url=url))
         return links
@@ -637,8 +633,8 @@ class Dispatcher:
         messages = to_bitrix(
             str(final.get("text") or ""),
             prepared=prepared,
-            conversation_url=self._conversation_url(linked, session_id),
-            sources=self._reply_links(list(final.get("sources") or []), linked),
+            can_confirm=linked.web_access,
+            sources=self._reply_links(list(final.get("sources") or [])),
         )
         await self._send_all(item.dialog_id, messages, reply_to=self._reply_to(item))
         for action in buttons:
@@ -822,8 +818,7 @@ class Dispatcher:
             return Outcome("answered", code, run_id)
         messages = to_bitrix(
             reply["text"],
-            conversation_url=self._conversation_url(linked, session_id),
-            sources=self._reply_links(reply["sources"], linked),
+            sources=self._reply_links(reply["sources"]),
         )
         await self._send_all(item.dialog_id, messages, reply_to=self._reply_to(item))
         return Outcome("answered", None, run_id)

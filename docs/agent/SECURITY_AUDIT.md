@@ -220,6 +220,8 @@ it follows from the code but was not executed.
   - `generativelanguage.googleapis.com`
   - `api.openai.com` with `AGENT_PROVIDER=openai` (added after the audit; the base URL is
     fixed, so `OPENAI_BASE_URL` cannot redirect it)
+  - `api.anthropic.com` with `AGENT_PROVIDER=anthropic` (added after the audit; the base
+    URL is fixed, so `ANTHROPIC_BASE_URL` cannot redirect it)
   - the configured Bitrix portal
   - `gmail.googleapis.com`
   - `genai-prices` can refresh prices from GitHub, but nothing calls that.

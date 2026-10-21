@@ -44,17 +44,16 @@ def test_markdown_subset_becomes_bbcode():
 
 
 def test_footer_points_to_tni_ops_and_lists_server_links():
+    deal = "https://tni.bitrix24.com/crm/deal/details/7/"
     messages = to_bitrix(
         "Done.",
         prepared=["Create report"],
-        conversation_url="https://ops.example.com/#assistant=abc",
-        sources=[ReplyLink("Policy [1]", "https://ops.example.com/database/policies/1")],
+        can_confirm=True,
+        sources=[ReplyLink("Deal [7]", deal)],
     )
     assert messages == [
-        "Done.\n\n"
-        "To finish, [url=https://ops.example.com/#assistant=abc]confirm it in TNI Ops[/url] "
-        "within 10 minutes.\n\n"
-        "• [url=https://ops.example.com/database/policies/1]Policy (1)[/url]"
+        "Done.\n\nTo finish, confirm it in TNI Ops within 10 minutes.\n\n"
+        f"• [url={deal}]Deal (7)[/url]"
     ]
     assert to_bitrix("Done.", prepared=["Create report"]) == [
         "Done.\n\nThis can only be confirmed in TNI Ops."

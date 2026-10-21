@@ -212,14 +212,15 @@ def test_unlinked_people_are_told_how_to_link_and_the_model_is_not_called(world)
     assert inbox_rows(world) == [("answered", "bitrix_bot.not_linked", None, None)]
 
 
-def test_a_linked_admin_gets_a_short_answer_with_sources(world):
+def test_a_linked_admin_gets_a_short_answer_without_links_into_the_app(world):
     link(world)
     cycle(world, event("Which policy expires soonest?"))
     reply = world["fake"].texts()[-1]
     assert reply.startswith("Found [b]9300217157[/b].")
     assert "Checked" not in reply
     assert BITRIX_CONTEXT in world["model"].instructions
-    assert f"[url={ORIGIN}/database/policies/" in reply
+    # Everyone in a group sees the answer, Bitrix-only people too: no TNI Ops links.
+    assert ORIGIN not in reply and "[url=" not in reply
     assert world["fake"].thinking_calls >= 1
     with UnitOfWork(world["engine"]) as uow:
         conversation = uow.session.query(AgentSession).one()
@@ -435,16 +436,15 @@ def test_wrong_codes_lock_after_five_tries(world):
     assert world["fake"].texts()[-1] == texts.TOO_MANY_LINK_ATTEMPTS
 
 
-def test_prepared_actions_point_to_the_conversation(world):
+def test_prepared_actions_point_to_tni_ops_without_a_link(world):
     link(world)
     world["model"].tool = "report_prepare"
     world["model"].args = {"kind": "expiring_policies", "days": 60}
     world["model"].answer = "I prepared the report."
     cycle(world, event("Report of policies expiring in 60 days"))
     reply = world["fake"].texts()[-1]
-    with UnitOfWork(world["engine"]) as uow:
-        conversation_id = uow.session.query(AgentSession.id).scalar()
-    assert f"[url={ORIGIN}/#assistant={conversation_id}]confirm it in TNI Ops[/url]" in reply
+    assert reply.endswith("To finish, confirm it in TNI Ops within 10 minutes.")
+    assert ORIGIN not in reply
 
 
 def test_the_assistant_turned_off_is_said_plainly(world, monkeypatch):
@@ -452,6 +452,20 @@ def test_the_assistant_turned_off_is_said_plainly(world, monkeypatch):
     monkeypatch.setenv("AGENT_ENABLED", "false")
     cycle(world, event())
     assert world["fake"].texts()[-1] == texts.TURNED_OFF
+
+
+def test_a_declined_request_is_said_plainly(world):
+    from pydantic_ai.exceptions import ContentFilterError
+
+    def refuse():
+        raise ContentFilterError("Content filter triggered.")
+
+    link(world)
+    world["model"].before = refuse
+    cycle(world, event())
+    assert world["fake"].texts()[-1] == texts.RUN_FAILURES["agent.provider_refusal"]
+    status, code, _, _ = inbox_rows(world)[-1]
+    assert (status, code) == ("answered", "agent.provider_refusal")
 
 
 def test_only_one_process_polls_and_offsets_move_with_the_inbox(world):

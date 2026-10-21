@@ -8,11 +8,14 @@ execution, web access, MCP servers or other framework built-ins.
 from __future__ import annotations
 
 import asyncio
+import copy
+import importlib
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pydantic_ai
 from pydantic_ai import Agent, RunContext, Tool
+from pydantic_ai.capabilities import RaiseContentFilterError
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
@@ -48,8 +51,9 @@ CODEC = "pydantic_ai.messages.v1"
 # The service owns its output; no first-run promotional banner on stdout.
 pydantic_ai.BANNER_ENABLED = False
 # The service owns retries (SDK retries are off): one retry for transient errors.
+# 529 is Anthropic's "overloaded".
 PROVIDER_ATTEMPTS = 2
-RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504, 529})
 RETRY_DELAY_SECONDS = 1.5
 
 
@@ -76,10 +80,15 @@ def counts_tokens_first(model: Model) -> bool:
 
 
 # pydantic-ai functions that run before a request is sent (the token count is
-# made inside _prepare_request). If the library renames them, a failure there
-# is treated as in flight and charged: the safe side.
+# made inside _apply_before_model_request since 2.55). If the library renames
+# them, a failure there is treated as in flight and charged: the safe side.
 _BEFORE_SENDING = frozenset(
-    {"_prepare_request", "_prepare_resume_request", "check_before_tool_call"}
+    {
+        "_prepare_request",
+        "_prepare_resume_request",
+        "_apply_before_model_request",
+        "check_before_tool_call",
+    }
 )
 
 
@@ -92,27 +101,52 @@ def _refused_before_sending(exc: BaseException) -> bool:
     return False
 
 
-def _timed_out(exc: BaseException) -> bool:
-    """Whether a ``ModelAPIError`` was a request timeout.
-
-    Pydantic AI maps the OpenAI SDK's ``APITimeoutError`` to a plain
-    ``ModelAPIError``; the original error stays on the cause chain.
-    """
+def _errors(module: str, *names: str) -> tuple[type[BaseException], ...]:
+    """Exception classes from an SDK, or none when its extra is not installed."""
 
     try:
-        from openai import APITimeoutError
-    except ImportError:  # pragma: no cover - the openai extra is always installed
-        timeouts: tuple[type[BaseException], ...] = (TimeoutError,)
-    else:
-        timeouts = (TimeoutError, APITimeoutError)
-    cause = exc.__cause__
+        loaded = importlib.import_module(module)
+    except ImportError:  # pragma: no cover - every extra is installed here
+        return ()
+    return tuple(getattr(loaded, name) for name in names)
+
+
+def _caused_by(exc: BaseException, types: tuple[type[BaseException], ...]) -> bool:
+    """Whether one of ``types`` is on ``exc``'s cause chain (explicit or implicit)."""
+
+    cause = exc.__cause__ or exc.__context__
     for _ in range(5):
         if cause is None:
             return False
-        if isinstance(cause, timeouts):
+        if isinstance(cause, types):
             return True
-        cause = cause.__cause__
+        cause = cause.__cause__ or cause.__context__
     return False
+
+
+def _never_connected(exc: BaseException) -> bool:
+    """Whether a ``ModelAPIError`` failed before a connection was made (nothing was sent)."""
+
+    refused = (
+        *_errors("httpx", "ConnectError", "ConnectTimeout"),
+        *_errors("httpx2", "ConnectError", "ConnectTimeout"),
+    )
+    return _caused_by(exc, refused)
+
+
+def _timed_out(exc: BaseException) -> bool:
+    """Whether a ``ModelAPIError`` was a request timeout.
+
+    Pydantic AI maps the OpenAI and Anthropic SDKs' ``APITimeoutError`` to a
+    plain ``ModelAPIError``; the original error stays on the cause chain.
+    """
+
+    timeouts = (
+        TimeoutError,
+        *_errors("openai", "APITimeoutError"),
+        *_errors("anthropic", "APITimeoutError"),
+    )
+    return _caused_by(exc, timeouts)
 
 
 def _tool_status(part: Any) -> str:
@@ -136,6 +170,10 @@ class PydanticAIRuntime:
         # One extra count call per model request, so an oversized request is
         # refused before it is sent. Models without counting (test fakes) skip it.
         self._count_tokens_first = counts_tokens_first(model)
+        # Claude's stop_reason "refusal" can follow streamed text: the turn ends
+        # rather than showing the partial text as an answer. Other providers keep
+        # pydantic-ai's default (an empty filtered response is an error).
+        self._capabilities = [RaiseContentFilterError()] if model.system == "anthropic" else []
 
     def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
         built = []
@@ -173,11 +211,13 @@ class PydanticAIRuntime:
             tools=self._tools(tools, invoke_tool),
             output_type=str,
             retries=1,
+            capabilities=self._capabilities,
         )
         usage = RunUsage()
         settings = ModelSettings(
             **{
-                **self._model_settings,
+                # A copy per turn: nested provider settings are never shared.
+                **copy.deepcopy(self._model_settings),
                 "max_tokens": limits.output_tokens,
                 "timeout": float(limits.request_seconds),
                 "parallel_tool_calls": False,
@@ -223,6 +263,15 @@ class PydanticAIRuntime:
                         # waiting, in case the run is stopped before the retry.
                         in_flight = not _refused_before_sending(exc)
                         await asyncio.sleep(RETRY_DELAY_SECONDS)
+                    except ModelAPIError as exc:
+                        # A connection that was never made sent nothing: not in
+                        # flight, and retried once like a transient HTTP error.
+                        if not _never_connected(exc):
+                            raise
+                        in_flight = False
+                        if started or attempt + 1 >= PROVIDER_ATTEMPTS:
+                            raise
+                        await asyncio.sleep(RETRY_DELAY_SECONDS)
             except BaseException as exc:
                 # Anything raised before a request is sent (the token count
                 # failing or over its limit, the request or tool-call limit)
@@ -242,7 +291,8 @@ class PydanticAIRuntime:
             # For example an empty or thinking-only final response after retries.
             raise AgentRuntimeError("agent.model_no_answer") from exc
         except ModelHTTPError as exc:
-            code = "agent.provider_busy" if exc.status_code == 429 else "agent.provider_unavailable"
+            busy = exc.status_code in (429, 529)
+            code = "agent.provider_busy" if busy else "agent.provider_unavailable"
             raise AgentRuntimeError(code) from exc
         except ModelAPIError as exc:
             code = "agent.provider_timeout" if _timed_out(exc) else "agent.provider_unavailable"
@@ -329,6 +379,46 @@ def build_openai_model(model_name: str, api_key: str) -> Model:
     return OpenAIResponsesModel(model_name, provider=provider)
 
 
+# Claude (Haiku 5.5 and later) thinks adaptively; effort sets how much. Thinking
+# counts toward max_tokens, and low effort keeps it inside the per-request output
+# budget. Earlier turns' thinking blocks are bound to the prompt that produced
+# them; the date in the instructions changes at midnight and the oldest turns
+# leave the replayed history, so a later turn asks Claude to drop blocks whose
+# prefix changed instead of rejecting the request.
+# Caching: tools and instructions get their own breakpoints, and the automatic
+# breakpoint follows the growing tool loop, so each step of a turn reads the
+# previous step's prefix from cache.
+ANTHROPIC_SETTINGS = {
+    "anthropic_thinking": {
+        "type": "adaptive",
+        "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+    },
+    "anthropic_effort": "low",
+    "anthropic_cache_tool_definitions": True,
+    "anthropic_cache_instructions": True,
+    "anthropic_cache": True,
+}
+# Explicit, so an ANTHROPIC_BASE_URL in the environment cannot send customer
+# data (and the API key) to another host.
+ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+
+
+def build_anthropic_model(model_name: str, api_key: str) -> Model:
+    """One Anthropic client, with SDK retries off: the service owns retries.
+
+    Like the other models, build it once per process and share it across turns.
+    """
+
+    from pydantic_ai.models.anthropic import AnthropicModel
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+
+    if not api_key:
+        raise AgentRuntimeError("agent.provider_unconfigured")
+    provider = AnthropicProvider(api_key=api_key, base_url=ANTHROPIC_BASE_URL)
+    provider.client.max_retries = 0
+    return AnthropicModel(model_name, provider=provider)
+
+
 def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, ModelSettings]:
     """The shared model for ``AGENT_PROVIDER`` and the settings every turn sends it."""
 
@@ -336,4 +426,6 @@ def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, Mo
         return build_gemini_model(model_name, api_key), ModelSettings()
     if provider == "openai":
         return build_openai_model(model_name, api_key), ModelSettings(**OPENAI_SETTINGS)
+    if provider == "anthropic":
+        return build_anthropic_model(model_name, api_key), ModelSettings(**ANTHROPIC_SETTINGS)
     raise AgentRuntimeError("agent.provider_unconfigured")

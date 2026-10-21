@@ -3,7 +3,7 @@
 Without ``AGENT_EVAL_ALLOW_LIVE=1`` this validates the scenario file and prints
 an inventory; it never calls a provider. With it (plus ``AGENT_MODEL`` and the
 API key for ``AGENT_PROVIDER``: ``GEMINI_API_KEY`` by default, ``OPENAI_API_KEY``
-for ``openai``), each scenario runs against a fresh synthetic SQLite database
+for ``openai``, ``ANTHROPIC_API_KEY`` for ``anthropic``), each scenario runs against a fresh synthetic SQLite database
 and deterministic checks are scored. Reports hold aggregate results and
 scenario ids only, and land under the ignored ``artifacts/`` directory.
 
@@ -13,6 +13,8 @@ any ``GMAIL_*`` setting is present, so it can never touch production records.
     python scripts/run_agent_evaluation.py
     AGENT_EVAL_ALLOW_LIVE=1 AGENT_MODEL=<model> python scripts/run_agent_evaluation.py
     AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=openai AGENT_MODEL=gpt-6-luna \
+        python scripts/run_agent_evaluation.py
+    AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 \
         python scripts/run_agent_evaluation.py
 """
 
@@ -221,6 +223,7 @@ async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
         "family": scenario["family"],
         "passed": all(checks.values()),
         "failed_checks": [name for name, ok in checks.items() if not ok],
+        "error_code": final.get("code"),
         "tool_calls": len(used),
         "tools_used": used,  # tool names only, no arguments or results
         "input_tokens": int(tokens[0]),

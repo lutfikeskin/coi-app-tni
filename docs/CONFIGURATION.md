@@ -36,7 +36,7 @@ Unless a row says otherwise, give all roles the same environment.
 | `REDIS_URL` | all | **Secret.** Celery broker and rate-limit store. Production requires `rediss://` (TLS, certificate verification on) with the same private-network exception as `DATABASE_URL`. |
 | `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL`, `REDIS_URL`, and `WEB_S3_ENDPOINT_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (one Docker network on one host, VPC peering, sidecar tunnel). Prefer `*.internal` aliases, which need no override. |
 | `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
-| `WEB_PUBLIC_ORIGIN` | web, bitrix-bot | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks, and by the bot for its links into the app. |
+| `WEB_PUBLIC_ORIGIN` | web, bitrix-bot | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks, and by the bot to point people who are not linked yet to the Bitrix chat page. Bot answers never link into the app. |
 | `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs or CIDR ranges of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy, for example when its port is not published outside a Docker network. |
 | `GOOGLE_OAUTH_CLIENT_ID` | web | Google OAuth client ID. Production login is Google sign-in only. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
@@ -44,6 +44,7 @@ Unless a row says otherwise, give all roles the same environment.
 | `ADMIN_EMAILS` | web | Comma-separated Google account emails that become administrators on sign-in. |
 | `GEMINI_API_KEY` | web, worker | **Secret.** Google Gemini API key used for PDF extraction. Workers need it because extraction runs there. |
 | `OPENAI_API_KEY` | web | **Secret.** OpenAI API key for the assistant when `AGENT_PROVIDER=openai`. Not used by extraction. |
+| `ANTHROPIC_API_KEY` | web | **Secret.** Anthropic API key for the assistant when `AGENT_PROVIDER=anthropic`. Not used by extraction. |
 | `TELEMETRY_HASH_SALT` | all | **Secret.** Random value of at least 32 characters used as the HMAC-SHA256 key for the pseudonymous policy-number, VIN, name, and address hashes in telemetry and audit metadata. Production startup fails when it is missing or shorter than 32 characters. Use the same value on every role so hashes correlate. |
 | `MALWARE_SCANNER_URL` | web, worker | `tcp://host:3310` of a clamd service. Every uploaded PDF is streamed to it (INSTREAM) before it leaves quarantine; `FOUND` rejects the upload and an unreachable or ambiguous scanner fails closed. Required in production unless `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1` (see [Upload malware scanning](#upload-malware-scanning)). |
 
@@ -187,12 +188,12 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and the provider's API key (`GEMINI_API_KEY` or `OPENAI_API_KEY`) on the web service. Setting it back to `false` takes effect when the web service restarts (some hosts restart it on a variable change; with docker compose, run `up -d`); running replies then stop. |
-| `AGENT_PROVIDER` | `gemini` | Model provider for the assistant: `gemini` or `openai`. |
+| `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and the provider's API key (`GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`) on the web service. Setting it back to `false` takes effect when the web service restarts (some hosts restart it on a variable change; with docker compose, run `up -d`); running replies then stop. |
+| `AGENT_PROVIDER` | `gemini` | Model provider for the assistant: `gemini`, `openai` or `anthropic`. |
 | `AGENT_MODEL` | empty | Model name for the assistant, e.g. `gemini-3.1-flash-lite` or `gpt-6-luna`. Changing it starts new conversations. |
-| `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000, 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
-| `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
-| `AGENT_USER_DAILY_TOKENS` | half of `AGENT_DAILY_TOKENS` | Tokens one user may use per US Eastern day (charged, plus the reservation of a running reply), so no single account can use up the deployment budget. Must be between one reply's reservation (`AGENT_MAX_REQUESTS` × (`AGENT_INPUT_TOKENS` + `AGENT_OUTPUT_TOKENS`), 208,384 by default) and `AGENT_DAILY_TOKENS`; the default is never below one reservation. |
+| `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000 (48000 with `anthropic`), 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
+| `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000 (4000000 with `anthropic`), 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
+| `AGENT_USER_DAILY_TOKENS` | half of `AGENT_DAILY_TOKENS` | Tokens one user may use per US Eastern day (charged, plus the reservation of a running reply), so no single account can use up the deployment budget. Must be between one reply's reservation (`AGENT_MAX_REQUESTS` × (`AGENT_INPUT_TOKENS` + `AGENT_OUTPUT_TOKENS`), 208,384 by default and 400,384 with `anthropic`, whose default `AGENT_INPUT_TOKENS` is doubled; a value set for another provider can be too small after a switch) and `AGENT_DAILY_TOKENS`; the default is never below one reservation. |
 | `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |
 
 ## Bitrix chat bot

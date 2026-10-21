@@ -157,6 +157,20 @@ def test_coi_card_enables_after_the_reply_and_generates_once(agent_page, agent_s
     expect(agent_page.locator(".agent-source", has_text="Download COI")).to_be_visible()
 
 
+def test_text_streamed_before_a_refusal_does_not_stay_as_an_answer(agent_page, agent_server):
+    agent_page.goto(f"{agent_server['base_url']}/dashboard")
+    if agent_page.locator("#agent-panel").is_hidden():
+        agent_page.click("#agent-launcher")
+    agent_page.click("#agent-new")
+    _ask(agent_page, "Decline this one")
+    partial = agent_page.locator(".agent-message.is-assistant", has_text="start of an answer")
+    expect(partial).to_be_visible()
+    expect(agent_page.locator(".agent-error-line").last).to_have_text(
+        "The AI service declined to answer this request."
+    )
+    expect(partial).to_have_count(0)
+
+
 def test_a_card_replaced_in_the_same_reply_is_marked_at_once(agent_page, agent_server):
     agent_page.goto(f"{agent_server['base_url']}/dashboard")
     if agent_page.locator("#agent-panel").is_hidden():
