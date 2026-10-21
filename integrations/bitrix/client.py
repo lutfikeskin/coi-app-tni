@@ -91,6 +91,23 @@ def deal_url(portal_url: str, deal_id: str | None) -> str:
     return f"{portal_url}/crm/deal/details/{deal}/"
 
 
+def stage_status(name: str, semantics: str) -> str:
+    """A deal stage as open, won, lost or canceled.
+
+    Canceled is an "apology" stage named canceled (``canceled_stage_ids``); other
+    failure and apology stages are lost, even when named sold ("Not Sold"). Won is
+    a stage Bitrix calls a success or one named sold (``sold_stage_ids``, which the
+    premium sync reads, goes by the name alone).
+    """
+    if semantics == "apology" and CANCELED_STAGE_NAME_RE.search(name):
+        return "canceled"
+    if semantics in ("failure", "apology"):
+        return "lost"
+    if SOLD_STAGE_NAME_RE.search(name) or semantics == "success":
+        return "won"
+    return "open"
+
+
 def _unique_ids(values: Iterable[Any]) -> list[str]:
     seen: dict[str, None] = {}
     for value in values:
@@ -317,6 +334,29 @@ class BitrixClient:
             if str(row.get("ENTITY_ID") or "").startswith("DEAL_STAGE")
             and row.get("STATUS_ID") is not None
         }
+
+    def deal_stages(self) -> list[dict[str, Any]]:
+        """Every deal stage from one request: id, name, Bitrix meaning and pipeline id.
+
+        Bitrix lists the General pipeline's stages as ``DEAL_STAGE`` and another
+        pipeline's as ``DEAL_STAGE_<category id>``.
+        """
+        stages = []
+        for row in self.call("crm.status.list").get("result") or []:
+            entity = str(row.get("ENTITY_ID") or "")
+            if not entity.startswith("DEAL_STAGE") or row.get("STATUS_ID") is None:
+                continue
+            suffix = entity.removeprefix("DEAL_STAGE").removeprefix("_")
+            category = int(suffix) if suffix.isdigit() else None
+            stages.append(
+                {
+                    "id": str(row.get("STATUS_ID")),
+                    "name": str(row.get("NAME") or "").strip(),
+                    "semantics": str((row.get("EXTRA") or {}).get("SEMANTICS") or "process"),
+                    "category_id": GENERAL_CATEGORY_ID if not suffix else category,
+                }
+            )
+        return stages
 
     def sold_stage_ids(self) -> list[str]:
         return [
