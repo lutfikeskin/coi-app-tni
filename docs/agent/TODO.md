@@ -63,6 +63,7 @@ only when its tests pass.
 - [x] Confirmed timeline comment (signed with the confirming user).
 - [x] General and Customer Service pipelines kept apart; customer service requests per policy or customer (`crm_service_requests`).
 - [x] Agency-wide service request counts by stage and subject, without request text (`crm_service_request_summary`).
+- [x] General pipeline deal counts and paged lists by stage, status, person ("me" included), carrier, dates and inactivity (`crm_deal_counts`, `crm_deal_list`); leads labelled and searchable with `kind`.
 - [ ] Tasks (`task` scope), stage/field updates, notifications, outbound events.
 
 ## 6. Skills and workflows

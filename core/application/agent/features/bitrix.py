@@ -4,12 +4,15 @@ Every CRM call runs after the database phase has closed (``RemoteStep``). CRM
 text such as comments and email subjects is customer-controllable, so it is
 returned truncated and labelled as data.
 
-Deals live in two pipelines. The General pipeline holds one deal per policy;
-the Customer Service pipeline holds one deal per customer request (subject,
-description, source, result), carrying the policy's New policy # and the same
-contact. The server labels every deal with its pipeline; the model never
-infers it. Deal search covers policy deals only, and service requests are read
-through ``crm_service_requests``; agency-wide counts come from
+Deals live in two pipelines. The General pipeline holds one deal per policy,
+and leads: deals without a New policy # yet. The Customer Service pipeline
+holds one deal per customer request (subject, description, source, result),
+carrying the policy's New policy # and the same contact. The server labels
+every deal policy, lead or service_request; the model never infers it. Deal
+and customer search list policy deals unless asked for leads; General pipeline
+deals are counted and listed by stage, person, carrier and dates with
+``crm_deal_counts`` and ``crm_deal_list``. Service requests are read through
+``crm_service_requests``; agency-wide counts come from
 ``crm_service_request_summary``, which leaves out request text. Customers that
 exist only in Bitrix are found by company or contact name with
 ``crm_customer_search``; their service requests are read by Bitrix company or
@@ -25,12 +28,13 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 from urllib.parse import urlencode
 
 from pydantic import Field, field_validator, model_validator
 
+from core import business_time
 from core.application.agent.actions import (
     ActionRequest,
     ActionResult,
@@ -56,7 +60,7 @@ from core.application.errors import (
     ResourceNotFoundError,
 )
 from core.application.policy_query import PolicyQueryService
-from core.database import Customer, Policy
+from core.database import AppUser, Customer, Policy
 from integrations.bitrix.client import (
     DEAL_ENTITY_TYPE_ID,
     GENERAL_CATEGORY_ID,
@@ -75,6 +79,7 @@ from integrations.bitrix.client import (
     BitrixApiError,
     BitrixClient,
     parse_bitrix_money,
+    stage_status,
 )
 from integrations.bitrix.policy_numbers import read_policy_number
 
@@ -116,7 +121,12 @@ SERVICE_SELECT = [
     SERVICE_RESULT_FIELD,
     SERVICE_REFERENCE_FIELD,
 ]
-PIPELINES = {GENERAL_CATEGORY_ID: "policy", SERVICE_CATEGORY_ID: "service_request"}
+# Bitrix filters for General pipeline deals with and without a New policy #.
+KIND_FILTERS: dict[str, dict[str, str]] = {
+    "policy": {f"!{NEW_POLICY_NUMBER_FIELD}": ""},
+    "lead": {f"={NEW_POLICY_NUMBER_FIELD}": ""},
+    "any": {},
+}
 # Bitrix stage semantics: "process" stages are still open.
 REQUEST_STATUS = {
     "process": "open",
@@ -125,6 +135,9 @@ REQUEST_STATUS = {
     "apology": "cancelled",
 }
 MAX_CUSTOMER_DEALS = 20
+BATCH_COMMAND_LIMIT = 50
+# Two batch requests at most for one set of counts.
+COUNT_COMMAND_LIMIT = 2 * BATCH_COMMAND_LIMIT
 CUSTOMER_SEARCH_LIMIT = 10
 DEALS_PER_CUSTOMER = 5
 # Bytes of customers that fit the search's 24 KB result with its evidence; deals
@@ -183,10 +196,24 @@ def _search_text(value: str) -> str:
     return text
 
 
+Kind = Literal["policy", "lead", "any"]
+KIND_DESCRIPTION = (
+    "policy: General pipeline deals with a New policy #. lead: General pipeline deals "
+    "without one. any: both."
+)
+KIND_SCOPE = {
+    "policy": "Policy deals only (General pipeline, with a New policy #); leads are left "
+    "out unless kind is lead or any.",
+    "lead": "Leads only (General pipeline deals without a New policy #).",
+    "any": "Policy deals and leads (General pipeline).",
+}
+
+
 class DealSearchInput(ToolInput):
     query: str = Field(
         min_length=3, max_length=120, description="Policy number or part of the deal title."
     )
+    kind: Kind = Field(default="policy", description=KIND_DESCRIPTION)
 
     @field_validator("query")
     @classmethod
@@ -261,12 +288,31 @@ def clear_option_cache() -> None:
         _options_cache.clear()
 
 
+def _stage_table(client: BitrixClient) -> list[dict[str, Any]]:
+    """Every deal stage with its name, meaning and pipeline, from one cached request."""
+
+    return _cached(client, "deal_stages", client.deal_stages)
+
+
 def _stages(client: BitrixClient) -> dict[str, str]:
-    return _cached(client, "stages", client.stage_options)
+    return {stage["id"]: stage["name"] for stage in _stage_table(client) if stage["name"]}
 
 
 def _stage_semantics(client: BitrixClient) -> dict[str, str]:
-    return _cached(client, "stage_semantics", client.deal_stage_semantics)
+    return {stage["id"]: stage["semantics"] for stage in _stage_table(client)}
+
+
+def _stage_statuses(client: BitrixClient) -> dict[str, str]:
+    """Stage id to open, won, lost or canceled (``stage_status``)."""
+
+    return {
+        stage["id"]: stage_status(stage["name"], stage["semantics"])
+        for stage in _stage_table(client)
+    }
+
+
+def _general_stages(client: BitrixClient) -> list[dict[str, Any]]:
+    return [s for s in _stage_table(client) if s["category_id"] == GENERAL_CATEGORY_ID]
 
 
 ENUM_FIELDS = (NEW_INSURANCE_COMPANY_FIELD, SERVICE_SUBJECT_FIELD, SERVICE_SOURCE_FIELD)
@@ -293,12 +339,27 @@ def _carriers(client: BitrixClient) -> dict[str, str]:
     return _enums(client)[NEW_INSURANCE_COMPANY_FIELD]
 
 
-def _pipeline(item: dict) -> str:
+def _category(item: dict) -> int | None:
     try:
-        category = int(item.get("categoryId") or 0)
+        return int(item.get("categoryId") or 0)
     except (TypeError, ValueError):
-        return "other"
-    return PIPELINES.get(category, "other")
+        return None
+
+
+def _pipeline(item: dict) -> str:
+    """policy or lead (General pipeline, with or without a New policy #), service_request."""
+
+    category = _category(item)
+    if category == GENERAL_CATEGORY_ID:
+        return "policy" if str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip() else "lead"
+    return "service_request" if category == SERVICE_CATEGORY_ID else "other"
+
+
+def _is_kind(item: dict, kind: str) -> bool:
+    """A General pipeline deal of ``kind``: policy, lead or any."""
+
+    pipeline = _pipeline(item)
+    return pipeline == kind or (kind == "any" and pipeline in ("policy", "lead"))
 
 
 def _option(options: dict[str, str], value: Any) -> str | None:
@@ -372,6 +433,34 @@ def _batch(client: BitrixClient, commands: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _batch_all(client: BitrixClient, commands: dict[str, str]) -> dict[str, Any]:
+    """``commands`` in ``batch`` requests of 50, merged into one ``_batch`` result."""
+
+    found: dict[str, Any] = {"result": {}, "next": {}, "total": {}, "failed": set()}
+    names = list(commands)
+    for start in range(0, len(names), BATCH_COMMAND_LIMIT):
+        chunk = names[start : start + BATCH_COMMAND_LIMIT]
+        part = _batch(client, {key: commands[key] for key in chunk})
+        for key in ("result", "next", "total"):
+            found[key].update(part[key])
+        found["failed"] |= part["failed"]
+    return found
+
+
+def _deal_listing(filter_: dict[str, Any], select: list[str]) -> str:
+    """One ``batch`` command listing deals, newest first; its ``total`` counts them all."""
+
+    return _batch_command(
+        "crm.item.list",
+        {
+            "entityTypeId": DEAL_ENTITY_TYPE_ID,
+            "select": select,
+            "filter": filter_,
+            "order": {"id": "DESC"},
+        },
+    )
+
+
 def _people(client: BitrixClient, ids: list[Any]) -> dict[str, str]:
     """Display names for Bitrix user ids in one ``batch`` request."""
 
@@ -410,7 +499,11 @@ def _contact_view(row: dict) -> dict[str, Any]:
 
 
 def _deal_view(
-    item: dict, stages: dict[str, str], carriers: dict[str, str], names: dict[str, str]
+    item: dict,
+    stages: dict[str, str],
+    statuses: dict[str, str],
+    carriers: dict[str, str],
+    names: dict[str, str],
 ) -> dict[str, Any]:
     premium = parse_bitrix_money(item.get(PREMIUM_PRICE_FIELD))
     carrier = item.get(NEW_INSURANCE_COMPANY_FIELD)
@@ -419,6 +512,7 @@ def _deal_view(
         "pipeline": _pipeline(item),
         "title": _free_text(item.get("title"), 160),
         "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
+        "stage_status": statuses.get(str(item.get("stageId")), "open"),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
         "premium": premium.display if premium else None,
         "expiration_date": item.get(NEW_EXPIRATION_DATE_FIELD),
@@ -430,11 +524,13 @@ def _deal_view(
     }
 
 
-def _deal_brief(item: dict, stages: dict[str, str]) -> dict[str, Any]:
+def _deal_brief(item: dict, stages: dict[str, str], statuses: dict[str, str]) -> dict[str, Any]:
     return {
         "deal_id": int(item["id"]),
+        "pipeline": _pipeline(item),
         "title": _free_text(item.get("title"), 160),
         "stage": stages.get(str(item.get("stageId")), str(item.get("stageId") or "")),
+        "stage_status": statuses.get(str(item.get("stageId")), "open"),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
     }
 
@@ -453,12 +549,7 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
         if not item:
             raise ResourceNotFoundError("That deal was not found in Bitrix.")
         names = _people(client, [item.get(SALES_MANAGER_FIELD), item.get(RESPONSIBLE_AGENT_FIELD)])
-        view = _deal_view(
-            item,
-            _stages(client),
-            _carriers(client),
-            names,
-        )
+        view = _deal_view(item, _stages(client), _stage_statuses(client), _carriers(client), names)
         view["linked_policy_ids"] = linked
         limitations = ["Live CRM data; it can differ from the policy record until synced."]
         if view["pipeline"] == "service_request":
@@ -491,13 +582,16 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
     def work(client: BitrixClient) -> ToolResult:
         found: dict[int, dict] = {}
         # Service requests carry the same policy number; they are read with
-        # crm_service_requests, so search covers policy deals only.
-        # A title match only counts on deals that carry a policy number: that drops
-        # the pipeline's leads (most General deals) but keeps sold and canceled policies.
-        by_title = {"%title": query, f"!{NEW_POLICY_NUMBER_FIELD}": ""}
+        # crm_service_requests, so search covers the General pipeline only.
+        # By default a title match only counts on deals that carry a policy number:
+        # that drops the pipeline's leads (most General deals) but keeps sold and
+        # canceled policies.
+        by_title = {"%title": query, **KIND_FILTERS[args.kind]}
         # Exact number, then a number with a note typed after it, then the title.
+        # Leads have no number, so a lead search is a title search.
         by_number_with_note = {f"%{NEW_POLICY_NUMBER_FIELD}": query}
-        for match in ({f"={NEW_POLICY_NUMBER_FIELD}": query}, by_number_with_note, by_title):
+        by_number = [{f"={NEW_POLICY_NUMBER_FIELD}": query}, by_number_with_note]
+        for match in [*(by_number if args.kind != "lead" else []), by_title]:
             filter_ = {"categoryId": GENERAL_CATEGORY_ID, **match}
             for item in client.iter_deal_items(select=DEAL_SELECT, filter_=filter_, max_records=10):
                 # The contains search also hits notes ("123456 renewed as 789012");
@@ -507,21 +601,21 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
                 found.setdefault(int(item["id"]), item)
             if found:
                 break
-        stages = _stages(client) if found else {}
+        stages, statuses = (_stages(client), _stage_statuses(client)) if found else ({}, {})
         items = [
             {
-                **_deal_brief(item, stages),
+                **_deal_brief(item, stages, statuses),
                 "exact_policy_number_match": _reads_as(item, compact, queries),
             }
             for item in list(found.values())[:10]
         ]
         return ToolResult(
-            data={"returned": len(items), "deals": items},
+            data={"kind": args.kind, "returned": len(items), "deals": items},
             evidence=[Evidence("crm_deal", item["deal_id"]) for item in items],
             limitations=[
-                "Policy deals (General pipeline) only; customer requests are in "
-                "crm_service_requests.",
-                "At most 10 deals are returned; refine the query when many match.",
+                KIND_SCOPE[args.kind] + " Customer requests are in crm_service_requests.",
+                "Not a count: at most 10 deals are returned. Count or list deals with "
+                "crm_deal_counts or crm_deal_list; refine the query when many match.",
             ],
         )
 
@@ -534,6 +628,7 @@ class CustomerSearchInput(ToolInput):
         max_length=120,
         description="Company name, or a contact's first, last or full name (or part of it).",
     )
+    kind: Kind = Field(default="policy", description="Which deals to list. " + KIND_DESCRIPTION)
 
     @field_validator("query")
     @classmethod
@@ -563,10 +658,10 @@ def _fit(views: list[dict[str, Any]], budget: int) -> bool:
     total = _json_size(views)
     dropped = False
     while total > budget:
-        fullest = max(views, key=lambda view: len(view["policy_deals"] or []), default=None)
-        if fullest is None or not fullest["policy_deals"]:
+        fullest = max(views, key=lambda view: len(view["deals"] or []), default=None)
+        if fullest is None or not fullest["deals"]:
             break
-        total -= _json_size(fullest["policy_deals"].pop()) + 1  # the brief and its comma
+        total -= _json_size(fullest["deals"].pop()) + 1  # the brief and its comma
         fullest["more_deals"] = dropped = True
     return dropped
 
@@ -581,17 +676,9 @@ def crm_customer_search(call: ToolCall, args: CustomerSearchInput) -> RemoteStep
         )
 
     def deal_listing(owner: dict[str, Any]) -> str:
-        # Policy deals as in crm_deal_search: General pipeline, carrying a policy number.
-        policy_deals = {"categoryId": GENERAL_CATEGORY_ID, f"!{NEW_POLICY_NUMBER_FIELD}": ""}
-        return _batch_command(
-            "crm.item.list",
-            {
-                "entityTypeId": DEAL_ENTITY_TYPE_ID,
-                "select": BRIEF_SELECT,
-                "filter": {**policy_deals, **owner},
-                "order": {"id": "DESC"},
-            },
-        )
+        # General pipeline deals of the kind asked for, as in crm_deal_search.
+        deals = {"categoryId": GENERAL_CATEGORY_ID, **KIND_FILTERS[args.kind]}
+        return _deal_listing({**deals, **owner}, BRIEF_SELECT)
 
     def work(client: BitrixClient) -> ToolResult:
         commands = {
@@ -639,17 +726,18 @@ def crm_customer_search(call: ToolCall, args: CustomerSearchInput) -> RemoteStep
             pages[key] = [
                 item
                 for item in items or []
-                if _id(item.get("id")) is not None and _pipeline(item) == "policy"
+                if _id(item.get("id")) is not None and _is_kind(item, args.kind)
             ]
-        stages = _stages(client) if any(pages.values()) else {}
+        listed_any = any(pages.values())
+        stages, statuses = (_stages(client), _stage_statuses(client)) if listed_any else ({}, {})
 
         def deals_of(key: str) -> dict[str, Any]:
             if key not in pages:
-                return {"policy_deals": None, "more_deals": False}
-            items = pages[key]
+                return {"deals": None, "more_deals": False}
+            items = pages[key][:DEALS_PER_CUSTOMER]
             return {
-                "policy_deals": [_deal_brief(item, stages) for item in items[:DEALS_PER_CUSTOMER]],
-                "more_deals": len(items) > DEALS_PER_CUSTOMER or key in listed["next"],
+                "deals": [_deal_brief(item, stages, statuses) for item in items],
+                "more_deals": len(pages[key]) > DEALS_PER_CUSTOMER or key in listed["next"],
             }
 
         company_views = [
@@ -673,12 +761,12 @@ def crm_customer_search(call: ToolCall, args: CustomerSearchInput) -> RemoteStep
         shown = [
             brief["deal_id"]
             for view in (*company_views, *contact_views)
-            for brief in view["policy_deals"] or []
+            for brief in view["deals"] or []
         ]
         limitations = [
             _UNTRUSTED,
-            "Live CRM search by name. Deals listed are policy deals (General pipeline) with "
-            "a policy number; leads and service requests are left out.",
+            f"Live CRM search by name. Deals listed: {KIND_SCOPE[args.kind]} Service requests "
+            "are left out.",
             f"At most {CUSTOMER_SEARCH_LIMIT} companies and {CUSTOMER_SEARCH_LIMIT} contacts, "
             f"with up to {DEALS_PER_CUSTOMER} deals each, newest first; more_deals means the "
             "customer has more. Refine the name when many match.",
@@ -687,15 +775,15 @@ def crm_customer_search(call: ToolCall, args: CustomerSearchInput) -> RemoteStep
             limitations.append(
                 "Bitrix refused part of the name search, so some matching customers may be missing."
             )
-        if any(view["policy_deals"] is None for view in (*company_views, *contact_views)):
+        if any(view["deals"] is None for view in (*company_views, *contact_views)):
             limitations.append(
-                "policy_deals is null where Bitrix did not return that customer's deals: "
+                "deals is null where Bitrix did not return that customer's deals: "
                 "unknown, not none."
             )
         if trimmed:
             limitations.append("Older deals were left out to keep the answer short.")
         return ToolResult(
-            data={"companies": company_views, "contacts": contact_views},
+            data={"kind": args.kind, "companies": company_views, "contacts": contact_views},
             evidence=[Evidence("crm_deal", deal_id) for deal_id in dict.fromkeys(shown)],
             has_more=more_customers,
             limitations=limitations,
@@ -956,7 +1044,7 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             )
             if not deals:
                 raise ResourceNotFoundError("That deal was not found in Bitrix.")
-        wrong = [int(d["id"]) for d in deals if _pipeline(d) != "policy"]
+        wrong = [int(d["id"]) for d in deals if _category(d) != GENERAL_CATEGORY_ID]
         if wrong:
             raise ApplicationValidationError(
                 f"Deal #{wrong[0]} is not a policy deal. Pass the policy, the customer, or the "
@@ -1049,9 +1137,6 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
 
 
 SUMMARY_NEWEST_LIMIT = 10
-BATCH_COMMAND_LIMIT = 50
-# Two batch requests at most, however many stages and subjects Bitrix lists.
-SUMMARY_COMMAND_LIMIT = 2 * BATCH_COMMAND_LIMIT
 SUMMARY_SELECT = [
     "id",
     "categoryId",
@@ -1109,16 +1194,7 @@ def _request_brief(item: dict, stages: dict[str, str], subjects: dict[str, str])
 
 
 def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput) -> RemoteStep:
-    def listing(filter_: dict[str, Any], select: list[str]) -> str:
-        return _batch_command(
-            "crm.item.list",
-            {
-                "entityTypeId": DEAL_ENTITY_TYPE_ID,
-                "select": select,
-                "filter": filter_,
-                "order": {"id": "DESC"},
-            },
-        )
+    listing = _deal_listing
 
     def work(client: BitrixClient) -> ToolResult:
         semantics = _stage_semantics(client)
@@ -1149,16 +1225,9 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
             key: listing({**matching, SERVICE_SUBJECT_FIELD: option}, ["id"])
             for key, option in subject_keys.items()
         }
-        left_out = len(commands) > SUMMARY_COMMAND_LIMIT
-        commands = dict(list(commands.items())[:SUMMARY_COMMAND_LIMIT])
-        found: dict[str, Any] = {"result": {}, "next": {}, "total": {}, "failed": set()}
-        names = list(commands)
-        for start in range(0, len(names), BATCH_COMMAND_LIMIT):
-            chunk = names[start : start + BATCH_COMMAND_LIMIT]
-            part = _batch(client, {key: commands[key] for key in chunk})
-            for key in ("result", "next", "total"):
-                found[key].update(part[key])
-            found["failed"] |= part["failed"]
+        left_out = len(commands) > COUNT_COMMAND_LIMIT
+        commands = dict(list(commands.items())[:COUNT_COMMAND_LIMIT])
+        found = _batch_all(client, commands)
         if found["failed"] >= set(commands):
             raise ProviderUnavailableError(
                 "Bitrix refused the service request counts.", error_code="crm.refused"
@@ -1223,6 +1292,512 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
             },
             evidence=[Evidence("crm_service_request", r["request_id"]) for r in newest],
             limitations=limitations,
+        )
+
+    return _remote(call, work)
+
+
+# -- General pipeline counts and lists ----------------------------------------
+
+DEAL_LIST_LIMIT = 25
+MONTH_GROUP_LIMIT = 24
+DEFAULT_MONTHS = 12
+PEOPLE_GROUP_LIMIT = 60
+PERSON_FIELDS = {"sales_manager": SALES_MANAGER_FIELD, "responsible_agent": RESPONSIBLE_AGENT_FIELD}
+PERSON_DESCRIPTION = '"me" (the person asking), part of a name, or a Bitrix user id.'
+DATE_FIELDS = {"created": "createdTime", "closed": "closedate"}
+
+
+class DealFilterInput(ToolInput):
+    kind: Kind = Field(default="any", description=KIND_DESCRIPTION)
+    stage: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=60,
+        description="Part of a General pipeline stage name, such as Quoting.",
+    )
+    status: Literal["open", "won", "lost", "canceled", "any"] = Field(
+        default="any",
+        description="The stage's status: open (in progress), won (sold), lost or canceled.",
+    )
+    sales_manager: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Sales manager: " + PERSON_DESCRIPTION,
+    )
+    responsible_agent: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Responsible agent: " + PERSON_DESCRIPTION,
+    )
+    carrier: str | None = Field(
+        default=None, min_length=2, max_length=80, description="Part of the carrier name."
+    )
+    created_from: str | None = Field(default=None, description="YYYY-MM-DD: created on or after.")
+    created_to: str | None = Field(default=None, description="YYYY-MM-DD: created on or before.")
+    closed_from: str | None = Field(
+        default=None, description="YYYY-MM-DD: closed on or after (Bitrix's close date)."
+    )
+    closed_to: str | None = Field(
+        default=None, description="YYYY-MM-DD: closed on or before (Bitrix's close date)."
+    )
+    inactive_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=3650,
+        description="Only deals not changed in Bitrix for at least this many days.",
+    )
+
+    @field_validator("created_from", "created_to", "closed_from", "closed_to")
+    @classmethod
+    def _date(cls, value: str | None) -> str | None:
+        return None if value is None else date.fromisoformat(value).isoformat()
+
+    @model_validator(mode="after")
+    def _ranges(self):
+        for start, end in (
+            (self.created_from, self.created_to),
+            (self.closed_from, self.closed_to),
+        ):
+            if start and end and start > end:
+                raise ValueError("A date range must start on or before its end.")
+        return self
+
+
+GroupBy = Literal[
+    "stage", "sales_manager", "responsible_agent", "carrier", "created_month", "closed_month"
+]
+
+
+class DealCountsInput(DealFilterInput):
+    group_by: GroupBy | None = Field(
+        default=None,
+        description="Count per stage, person, carrier, or month created or closed. Months "
+        f"cover at most {MONTH_GROUP_LIMIT}; without dates, the last {DEFAULT_MONTHS}.",
+    )
+
+
+DealSort = Literal["newest", "recently_updated", "least_recently_updated"]
+DEAL_ORDER = {
+    "newest": {"id": "DESC"},
+    "recently_updated": {"updatedTime": "DESC"},
+    "least_recently_updated": {"updatedTime": "ASC"},
+}
+
+
+class DealListInput(DealFilterInput):
+    sort: DealSort = Field(
+        default="newest", description="least_recently_updated lists the longest idle first."
+    )
+    page: int = Field(default=1, ge=1, le=50)
+    limit: int = Field(default=10, ge=1, le=DEAL_LIST_LIMIT)
+
+
+def _known_people(call: ToolCall) -> dict[str, str]:
+    """Database phase: Bitrix users the application knows, by Bitrix user id.
+
+    Staff matched to Bitrix by email, and the sales managers the Bitrix sync copied.
+    """
+
+    staff = call.session.query(AppUser.bitrix_user_id, AppUser.name).filter(
+        AppUser.bitrix_user_id.is_not(None)
+    )
+    managers = (
+        call.session.query(Policy.bitrix_sales_manager_id, Policy.bitrix_sales_manager_name)
+        .filter(Policy.bitrix_sales_manager_id.is_not(None))
+        .distinct()
+    )
+    names: dict[str, str] = {}
+    for uid, name in [*staff, *managers]:
+        if _id(uid) is None:
+            continue
+        clean = " ".join(str(name or "").split())
+        if clean and not names.get(str(uid)):
+            names[str(uid)] = clean
+        names.setdefault(str(uid), clean)
+    return names
+
+
+def _person(call: ToolCall, value: str, known: dict[str, str]) -> tuple[str, str | None]:
+    """Database phase: the Bitrix user id and name for "me", an id, or part of a name."""
+
+    text = " ".join(value.split())
+    if text.casefold() == "me":
+        user = call.session.get(AppUser, call.context.user_id)
+        uid = str(user.bitrix_user_id or "") if user is not None else ""
+        if _id(uid) is None:
+            raise ApplicationValidationError(
+                "Your account is not matched to a Bitrix user yet (the Bitrix sync matches "
+                "staff by email). Name the person instead.",
+                error_code="crm.no_bitrix_user",
+            )
+        return uid, known.get(uid) or (user.name or None)
+    if text.isdigit():
+        return text, known.get(text) or None
+    words = text.casefold().split()
+    matches = {
+        uid: name
+        for uid, name in known.items()
+        if name and all(word in name.casefold() for word in words)
+    }
+    exact = [uid for uid, name in matches.items() if name.casefold() == text.casefold()]
+    if len(exact) == 1:
+        return exact[0], matches[exact[0]]
+    if len(matches) == 1:
+        return next(iter(matches.items()))
+    if not matches:
+        raise ApplicationValidationError(
+            "No Bitrix user by that name is known here (staff matched to Bitrix and the "
+            "sales managers the sync copied). Give their Bitrix user id instead.",
+            error_code="crm.unknown_person",
+        )
+    shown = ", ".join(sorted(matches.values())[:8])
+    raise ApplicationValidationError(
+        f"Several Bitrix users match: {shown}. Use the full name.",
+        error_code="crm.ambiguous_person",
+    )
+
+
+def _resolve_people(call: ToolCall, args: DealFilterInput) -> dict[str, tuple[str, str | None]]:
+    wanted = {role: getattr(args, role) for role in PERSON_FIELDS if getattr(args, role)}
+    if not wanted:
+        return {}
+    known = _known_people(call)
+    return {role: _person(call, value, known) for role, value in wanted.items()}
+
+
+def _month_start(day: date, back: int = 0) -> date:
+    first = day.replace(day=1)
+    for _ in range(back):
+        first = (first - timedelta(days=1)).replace(day=1)
+    return first
+
+
+def _date_ranges(
+    args: DealFilterInput, months_of: str | None = None
+) -> dict[str, tuple[str | None, str | None]]:
+    """Inclusive created and closed ranges; the month grouping's range gets defaults."""
+
+    ranges = {
+        "created": (args.created_from, args.created_to),
+        "closed": (args.closed_from, args.closed_to),
+    }
+    if months_of is not None:
+        start, end = ranges[months_of]
+        today = business_time.today()
+        last = date.fromisoformat(end) if end else today
+        if start and not end:
+            last = max(today, date.fromisoformat(start))
+        first = date.fromisoformat(start) if start else _month_start(last, DEFAULT_MONTHS - 1)
+        ranges[months_of] = (first.isoformat(), last.isoformat())
+    return ranges
+
+
+def _months(start: str, end: str) -> list[tuple[str, str, str]]:
+    """Each month from ``start`` to ``end``: label, first day and the day after, clipped."""
+
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    after = last + timedelta(days=1)
+    months, cursor = [], first.replace(day=1)
+    while cursor <= last:
+        following = (cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
+        months.append(
+            (
+                cursor.strftime("%Y-%m"),
+                max(cursor, first).isoformat(),
+                min(following, after).isoformat(),
+            )
+        )
+        cursor = following
+    return months
+
+
+def _day_after(day: str) -> str:
+    return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+
+
+def _status_of(stage: dict[str, Any]) -> str:
+    return stage_status(stage["name"], stage["semantics"])
+
+
+def _chosen_stages(client: BitrixClient, args: DealFilterInput) -> list[dict[str, Any]]:
+    """The General pipeline stages ``stage`` and ``status`` select (all when neither is set)."""
+
+    general = _general_stages(client)
+    if not general:
+        # An empty stage filter would match every deal.
+        raise ProviderUnavailableError(
+            "Bitrix did not list the General pipeline stages.", error_code="crm.unavailable"
+        )
+    chosen = general
+    if args.stage:
+        chosen = [s for s in chosen if args.stage.casefold() in s["name"].casefold()]
+        if not chosen:
+            names = ", ".join(s["name"] for s in general if s["name"])
+            raise ApplicationValidationError(
+                _text(f"No General pipeline stage name contains that text. Stages: {names}.", 600),
+                error_code="crm.unknown_stage",
+            )
+    if args.status != "any":
+        chosen = [s for s in chosen if _status_of(s) == args.status]
+        if not chosen:
+            raise ApplicationValidationError(
+                "No General pipeline stage has that name and status together.",
+                error_code="crm.unknown_stage",
+            )
+    return chosen
+
+
+def _deal_filter(
+    client: BitrixClient,
+    args: DealFilterInput,
+    people: dict[str, tuple[str, str | None]],
+    ranges: dict[str, tuple[str | None, str | None]],
+    *,
+    with_carriers: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The Bitrix filter for ``args``, the filters as applied, and the stages and carriers.
+
+    The carrier list costs a request; it is read for a carrier filter or ``with_carriers``.
+    """
+
+    filter_: dict[str, Any] = {"categoryId": GENERAL_CATEGORY_ID, **KIND_FILTERS[args.kind]}
+    applied: dict[str, Any] = {"kind": args.kind}
+    stages = _chosen_stages(client, args)
+    if args.stage or args.status != "any":
+        filter_["@stageId"] = [stage["id"] for stage in stages]
+        applied["stages"] = [stage["name"] or stage["id"] for stage in stages]
+    for role, (uid, name) in people.items():
+        filter_[PERSON_FIELDS[role]] = uid
+        applied[role] = {"bitrix_user_id": int(uid), "name": name}
+    carriers = _carriers(client) if args.carrier or with_carriers else {}
+    if args.carrier:
+        carriers = {
+            option: label
+            for option, label in carriers.items()
+            if args.carrier.casefold() in label.casefold()
+        }
+        if not carriers:
+            raise ApplicationValidationError(
+                "No Bitrix carrier option contains that text.", error_code="crm.unknown_carrier"
+            )
+        filter_[f"@{NEW_INSURANCE_COMPANY_FIELD}"] = list(carriers)
+        applied["carriers"] = list(carriers.values())
+    for name, (start, end) in ranges.items():
+        field = DATE_FIELDS[name]
+        if name == "closed" and (start or end):
+            filter_["closed"] = "Y"
+        if start:
+            filter_[f">={field}"] = start
+            applied[f"{name}_from"] = start
+        if end:
+            filter_[f"<{field}"] = _day_after(end)
+            applied[f"{name}_to"] = end
+    if args.inactive_days:
+        since = (business_time.today() - timedelta(days=args.inactive_days)).isoformat()
+        filter_["<updatedTime"] = since
+        applied["not_changed_since"] = since
+    return filter_, applied, {"stages": stages, "carriers": carriers}
+
+
+def _deal_limitations(args: DealFilterInput) -> list[str]:
+    limitations = []
+    if args.closed_from or args.closed_to:
+        limitations.append("Closed dates are Bitrix's close date on closed deals.")
+    if args.inactive_days:
+        limitations.append(
+            "Inactive means the deal itself was not changed in Bitrix since then; an "
+            "activity or comment does not always change it."
+        )
+    return limitations
+
+
+def _buckets(
+    group: str | None,
+    scope: dict[str, Any],
+    people: dict[str, tuple[str, str | None]],
+    known: dict[str, str],
+    months: list[tuple[str, str, str]],
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each group's labels and the filter it adds to the deal filter."""
+
+    if group == "stage":
+        return [
+            (
+                {"stage": stage["name"] or stage["id"], "stage_status": _status_of(stage)},
+                {"stageId": stage["id"]},
+            )
+            for stage in scope["stages"]
+        ]
+    if group == "carrier":
+        return [
+            ({"carrier": label}, {NEW_INSURANCE_COMPANY_FIELD: option})
+            for option, label in scope["carriers"].items()
+        ]
+    if group in PERSON_FIELDS:
+        chosen = people.get(group)
+        candidates = {chosen[0]: chosen[1] or ""} if chosen else known
+        ordered = sorted(candidates.items(), key=lambda pair: (pair[1], pair[0]))
+        return [
+            ({group: name or None, "bitrix_user_id": int(uid)}, {PERSON_FIELDS[group]: uid})
+            for uid, name in ordered[:PEOPLE_GROUP_LIMIT]
+        ]
+    if group in ("created_month", "closed_month"):
+        field = DATE_FIELDS[group.removesuffix("_month")]
+        return [
+            ({"month": label}, {f">={field}": first, f"<{field}": after})
+            for label, first, after in months
+        ]
+    return []
+
+
+def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
+    people = _resolve_people(call, args)
+    group = args.group_by
+    months_of = group.removesuffix("_month") if group and group.endswith("_month") else None
+    ranges = _date_ranges(args, months_of)
+    months = _months(*ranges[months_of]) if months_of else []
+    if len(months) > MONTH_GROUP_LIMIT:
+        raise ApplicationValidationError(
+            f"Counts by month cover at most {MONTH_GROUP_LIMIT} months; narrow the dates.",
+            error_code="crm.range_too_long",
+        )
+    known = _known_people(call) if group in PERSON_FIELDS else {}
+
+    def work(client: BitrixClient) -> ToolResult:
+        filter_, applied, scope = _deal_filter(
+            client, args, people, ranges, with_carriers=group == "carrier"
+        )
+        commands = {"total": _deal_listing(filter_, ["id"])}
+        if args.kind == "lead":
+            # Checks Bitrix's empty-field filter against every deal minus policy deals.
+            every = {
+                key: value for key, value in filter_.items() if key not in KIND_FILTERS["lead"]
+            }
+            commands["every"] = _deal_listing(every, ["id"])
+            commands["policies"] = _deal_listing({**every, **KIND_FILTERS["policy"]}, ["id"])
+        buckets = {
+            f"g{n}": bucket
+            for n, bucket in enumerate(_buckets(group, scope, people, known, months))
+        }
+        commands |= {
+            key: _deal_listing({**filter_, **extra}, ["id"]) for key, (_, extra) in buckets.items()
+        }
+        left_out = len(commands) > COUNT_COMMAND_LIMIT
+        commands = dict(list(commands.items())[:COUNT_COMMAND_LIMIT])
+        found = _batch_all(client, commands)
+        if found["failed"] >= set(commands):
+            raise ProviderUnavailableError(
+                "Bitrix refused the deal counts.", error_code="crm.refused"
+            )
+
+        limitations = [
+            "Live counts of General pipeline deals (policy deals and leads) in Bitrix; "
+            "customer service requests are counted with crm_service_request_summary.",
+            *_deal_limitations(args),
+        ]
+        total = _count(found, "total")
+        short = False
+        if args.kind == "lead":
+            every, policies = _count(found, "every"), _count(found, "policies")
+            short = every is not None and policies is not None and total != every - policies
+            if short:
+                limitations.append(
+                    f"Bitrix's filter for an empty New policy # found {total} leads, but all "
+                    f"deals minus policy deals is {every - policies}. total uses the second; "
+                    "group counts may be low."
+                )
+                total = every - policies
+        data: dict[str, Any] = {"filters": applied, "total": total}
+        counts = [total]
+        if group:
+            keep_zero = group in ("stage", "created_month", "closed_month")
+            sent = [
+                (labels, _count(found, key))
+                for key, (labels, _) in buckets.items()
+                if key in commands
+            ]
+            rows = [{**labels, "count": count} for labels, count in sent if keep_zero or count != 0]
+            if not keep_zero:
+                rows.sort(key=lambda row: (row["count"] is None, -(row["count"] or 0)))
+            counts += [count for _, count in sent]
+            if total is not None and not (left_out or short) and None not in counts:
+                # Deals no group covers: other people, carriers not listed, other stages.
+                rest = total - sum(counts[1:])
+                if rest > 0:
+                    rows.append({"month" if months_of else group: None, "count": rest})
+            data |= {"group_by": group, "groups": rows}
+            if group in PERSON_FIELDS:
+                limitations.append(
+                    "People are grouped among the Bitrix users this application knows (staff "
+                    f"matched to Bitrix and synced sales managers); {group} null counts "
+                    "deals of anyone else or of nobody."
+                )
+            elif group == "carrier":
+                limitations.append(
+                    "Carriers without deals are left out; carrier null counts deals with no "
+                    "carrier or one no longer listed."
+                )
+            if left_out:
+                limitations.append(
+                    "There are more groups than one count covers; some are left out."
+                )
+        if None in counts:
+            limitations.append("A null count is one Bitrix refused: unknown, not zero.")
+        return ToolResult(data=data, limitations=limitations)
+
+    return _remote(call, work)
+
+
+def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
+    people = _resolve_people(call, args)
+    ranges = _date_ranges(args)
+
+    def work(client: BitrixClient) -> ToolResult:
+        filter_, applied, _ = _deal_filter(client, args, people, ranges)
+        start = (args.page - 1) * args.limit
+        data = client.call(
+            "crm.item.list",
+            {
+                "entityTypeId": DEAL_ENTITY_TYPE_ID,
+                "select": DEAL_SELECT,
+                "filter": filter_,
+                "order": DEAL_ORDER[args.sort],
+                "start": start,
+            },
+        )
+        page = data.get("result") or {}
+        rows = [item for item in page.get("items") or [] if _id(item.get("id")) is not None]
+        items = rows[: args.limit]
+        total = int(data["total"]) if str(data.get("total")).isdigit() else None
+        names = _people(
+            client, [item.get(field) for item in items for field in PERSON_FIELDS.values()]
+        )
+        stages, statuses, carriers = _stages(client), _stage_statuses(client), _carriers(client)
+        deals = [_deal_view(item, stages, statuses, carriers, names) for item in items]
+        if total is not None:
+            has_more = start + len(deals) < total
+        else:
+            has_more = len(rows) > args.limit or data.get("next") is not None
+        return ToolResult(
+            data={
+                "filters": applied,
+                "total": total,
+                "page": args.page,
+                "returned": len(deals),
+                "deals": deals,
+            },
+            evidence=[Evidence("crm_deal", deal["deal_id"]) for deal in deals],
+            has_more=has_more,
+            page=args.page,
+            limitations=[
+                _UNTRUSTED,
+                f"Live CRM list. {KIND_SCOPE[args.kind]} total counts every matching deal; "
+                "for counts by stage, person, carrier or month use crm_deal_counts.",
+                *_deal_limitations(args),
+            ],
         )
 
     return _remote(call, work)
@@ -1353,6 +1928,9 @@ def crm_comment_prepare(call: ToolCall, args: CommentInput) -> RemoteStep:
             )
             target = {"label": "Service request", "value": f"{subject or title} (#{deal_id})"}
             heading = "Add this comment to the customer service request?"
+        elif _pipeline(item) == "lead":
+            target = {"label": "Lead", "value": f"{title} (#{deal_id})"}
+            heading = "Add this comment to the lead?"
         else:
             target = {"label": "Policy deal", "value": f"{title} (#{deal_id})"}
             heading = "Add this comment to the policy deal?"
@@ -1411,9 +1989,15 @@ def post_comment(call: ToolCall, request: ActionRequest) -> ActionResult:
 
 
 INSTRUCTIONS = """\
-Bitrix CRM (live) has two pipelines: policy deals (General, one per policy) and service
-requests (Customer Service, one per customer request). crm_deal_search finds policy
-deals; crm_service_requests is the source for one customer's request history, and
+Bitrix CRM (live) has two pipelines. General holds policy deals (one per policy, with a
+New policy #) and leads (no policy number yet); Customer Service holds service requests
+(one per customer request). Every deal is labelled policy, lead or service_request.
+crm_deal_search finds one deal by policy number or title and is never a count: for "how
+many" or "which" deals by stage, sales manager, responsible agent, carrier, created or
+closed dates, or inactivity, use crm_deal_counts (totals, grouped) and crm_deal_list
+(paged, with a total). "me" in those tools is the person asking. crm_deal_search and
+crm_customer_search list policy deals only unless kind is lead or any.
+crm_service_requests is the source for one customer's request history, and
 crm_service_request_summary answers agency-wide questions (how many requests are open,
 by stage or subject) without a customer. For a customer or company name, search the
 application's database first, then use
@@ -1439,18 +2023,40 @@ FEATURE = FeatureSpec(
         ToolSpec(
             name="crm_deal_search",
             label="Searched Bitrix deals",
-            description="Find policy deals (General pipeline) by policy number or title "
-            "(up to 10).",
+            description="Find General pipeline deals by policy number or title (up to 10; "
+            "policy deals unless kind says lead or any). Not for counting: use "
+            "crm_deal_counts or crm_deal_list.",
             input_model=DealSearchInput,
             handler=crm_deal_search,
             capabilities=READ,
         ),
         ToolSpec(
+            name="crm_deal_counts",
+            label="Counted Bitrix deals",
+            description="Live count of General pipeline deals (policy deals, leads or both), "
+            "filtered by stage, status, sales manager, responsible agent, carrier, created or "
+            "closed dates and inactivity, optionally per stage, person, carrier or month.",
+            input_model=DealCountsInput,
+            handler=crm_deal_counts,
+            capabilities=READ,
+            result_byte_limit=24_576,
+        ),
+        ToolSpec(
+            name="crm_deal_list",
+            label="Listed Bitrix deals",
+            description="List General pipeline deals with the same filters as "
+            "crm_deal_counts, a page at a time, with the total that match.",
+            input_model=DealListInput,
+            handler=crm_deal_list,
+            capabilities=READ,
+            result_byte_limit=24_576,
+        ),
+        ToolSpec(
             name="crm_customer_search",
             label="Searched Bitrix customers",
             description="Find Bitrix companies and contacts by name (up to 10 each) with "
-            "their policy deals, for customers not found in the application. Their service "
-            "requests come from crm_service_requests.",
+            "their policy deals (or leads, with kind), for customers not found in the "
+            "application. Their service requests come from crm_service_requests.",
             input_model=CustomerSearchInput,
             handler=crm_customer_search,
             capabilities=READ,
