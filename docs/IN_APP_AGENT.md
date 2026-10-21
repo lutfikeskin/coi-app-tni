@@ -13,7 +13,7 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 |---|---|---|
 | Policies | `policy_search`, `policy_get`, `policy_history`, `policy_compare` (renewal diff) | Read |
 | Customers | `customer_search`, `customer_get` | Read |
-| Book of business | `business_overview`, `policies_expiring`, `policy_list` | Read |
+| Book of business | `business_overview`, `policy_counts`, `policies_expiring`, `policy_list` | Read |
 | Certificates | `coi_holder_search`, `coi_issuance_history`, `coi_holder_add`, `coi_prepare`, `coi_email_draft_prepare` | Read, prepare (new holder, COI, Gmail draft) |
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
@@ -28,6 +28,15 @@ Around the chat:
 - Feedback: each finished reply has thumbs up/down and an optional comment (500 characters), stored on the run. Copy puts the answer text on the clipboard.
 
 The assistant reuses the page services: search and lists use the Database page queries, COI generation uses `CoiCompositionService`, letters use `LetterDocumentService`, and reports use the existing report jobs. Answers and pages agree because they share code.
+
+## Policies and the book of business
+
+- `policy_list` and `policy_counts` take the same filters, applied on top of the Database page search (`PolicyQueryService._filtered_policy_query`): free text (`query`), status, carrier, policy type, state, responsible agent, sales manager, customer, and inclusive date ranges on the effective date, the expiration date, the day the record was added (`created_*`, US Eastern) and the effective date of a cancellation (`canceled_*`). Text filters match part of the value, ignoring case. `policy_type` matches the recorded type (`POLICY_TYPES`; `unknown` also matches none recorded). Free text never matches the type, so "cargo" in `query` finds insureds named "… Cargo LLC" rather than cargo policies. `state` is the insured address state, or the policy's recorded state when the address has none.
+- `policy_counts` returns a total and a USD premium sum, optionally per status, carrier, policy type, state, responsible agent, sales manager, effective month or expiration month (at most 50 groups listed, `groups_total` counts all). The premium sum adds the stored USD amount (`premium_amount`, read as the Database page's premium sort reads it); policies without one (older records, other currencies) are left out, and `policies_with_usd_premium` says how many had one. Names are grouped as recorded, so spelling variants are separate groups.
+- Cancellation dates come from `policy_cancellation_events` (the cancellation workflow and the Bitrix cancellation import): a policy matches when it is canceled and its latest canceled or reinstated event is a cancellation in the range. A policy whose status says canceled without such an event (older imports) has no date, and no other status change is dated. The tool results say so.
+- `policy_list` also sorts by effective date, created date and premium, and its rows carry `customer_id`. A masked VIN in `query` searches by its visible characters, as in `policy_search`.
+- `policies_expiring` covers up to 365 days.
+- `business_overview`: `total_all_statuses` and the status counts cover every policy; every `active_*` figure (expiring counts, the customer assignment queue, policy types, carriers, distinct VINs and vehicles without one, USD premium, expirations by month) covers active policies only. Its premium therefore differs from the Dashboard's total, which adds the premium text of every policy.
 
 ## Bitrix CRM
 
@@ -127,7 +136,7 @@ All routes are same-origin and require `agent.use` and CSRF on writes.
 
 - Unit and integration tests: `tests/test_agent_*.py`, `tests/test_web_agent.py` (fake model, no provider).
 - Browser: `tests/e2e/test_agent_panel.py` starts the real app with a scripted fake model (`tests/e2e/support/agent_server.py`) and checks streaming, boosted navigation, reload, and that a COI card enables only after the reply ends.
-- Live evaluation: `scripts/run_agent_evaluation.py` (28 scenarios, two multi-turn). Reports include the manifest (codec, registry versions, instruction hash, limits) and token totals.
+- Live evaluation: `scripts/run_agent_evaluation.py` (29 scenarios, two multi-turn). Reports include the manifest (codec, registry versions, instruction hash, limits) and token totals.
 
 ## Not included (postponed on purpose)
 

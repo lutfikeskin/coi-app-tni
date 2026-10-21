@@ -23,6 +23,19 @@ from core.database import Policy
 
 Section = Literal["summary", "coverages", "vehicles", "drivers", "additional_interests", "contacts"]
 
+# What the free-text policy search matches (PolicyQueryService.database_policy_search_clause).
+SEARCH_FIELDS = (
+    "policy number (dashes and spaces ignored), insured and business name, carrier, "
+    "underwriter, VIN, additional interest name or type, servicing customer name and "
+    "email, Bitrix contact email, sales manager, responsible agent, and an exact phone "
+    "number or email of the servicing customer. It does not match policy type"
+)
+
+
+def clean_search_text(value: str) -> str:
+    """Collapse spaces. A masked VIN ("…LH1234") searches by its visible characters."""
+    return " ".join(value.replace(MASK, " ").split())
+
 
 class PolicySearchInput(ToolInput):
     query: str = Field(
@@ -36,8 +49,7 @@ class PolicySearchInput(ToolInput):
     @field_validator("query")
     @classmethod
     def _strip(cls, value: str) -> str:
-        # A masked VIN ("…LH1234") searches by its visible characters.
-        cleaned = " ".join(value.replace(MASK, " ").split())
+        cleaned = clean_search_text(value)
         if not cleaned:
             raise ValueError("query must not be blank")
         return cleaned
@@ -411,9 +423,10 @@ FEATURE = FeatureSpec(
         ToolSpec(
             name="policy_search",
             label="Searched policies",
-            description="Find policies by number, insured or business name, VIN, carrier, "
-            "customer, email or agent. Returns candidates with total_matches. Search with "
-            "the full VIN or email the person typed, or a VIN's last characters.",
+            description=f"Find policies. Matches {SEARCH_FIELDS}; to filter or count by "
+            "type, carrier, state, agent or dates use policy_list or policy_counts. Returns "
+            "candidates with total_matches. Search with the full VIN, email or phone the "
+            "person typed, or a VIN's last characters.",
             input_model=PolicySearchInput,
             handler=policy_search,
         ),

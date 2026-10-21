@@ -78,10 +78,16 @@ def run_and_confirm(world, name, args, before_confirm=None):
 def test_business_overview_matches_dashboard_queries(world):
     outcome = execute(world, "business_overview", {})
     data = outcome.envelope["data"]
-    assert data["policies"]["total"] == 3
-    assert data["policies"]["expiring_within_30_days"] == 1
-    assert data["top_carriers"][0] == {"carrier": "Progressive", "policies": 2}
-    assert data["premium_total_estimate"] == 18430.0
+    assert data["policies"]["total_all_statuses"] == 3
+    assert data["policies"]["active"] == 2
+    assert data["policies"]["active_expiring_within_30_days"] == 1
+    # The expired Progressive policy is left out of the active breakdowns.
+    assert data["active_top_carriers"] == [
+        {"carrier": "Northland", "policies": 1},
+        {"carrier": "Progressive", "policies": 1},
+    ]
+    # Premium text without a stored amount is not summed.
+    assert data["active_premium"] == {"usd_sum": 0.0, "policies_with_usd_amount": 0}
     assert outcome.envelope["limitations"]
 
 
