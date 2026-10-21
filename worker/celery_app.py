@@ -79,6 +79,7 @@ def _beat_schedule() -> dict[str, dict[str, object]]:
     cleanup_seconds = _positive_int("WEB_JOB_CLEANUP_INTERVAL_SECONDS", 300)
     bitrix_changed_minutes = _positive_int("BITRIX_CHANGED_SYNC_MINUTES", 60)
     bitrix_full_hour = _hour("BITRIX_FULL_SYNC_HOUR", 3)
+    inbox_minutes = min(_positive_int("INBOX_TRIAGE_POLL_MINUTES", 5), 60)
     return {
         "reconcile-durable-jobs": {
             "task": "jobs.reconcile",
@@ -97,6 +98,11 @@ def _beat_schedule() -> dict[str, dict[str, object]]:
             "task": "bitrix.sync_full",
             # Eastern time: the app's timezone below.
             "schedule": crontab(minute=15, hour=bitrix_full_hour),
+        },
+        # Does nothing unless INBOX_TRIAGE_ENABLED=true and the mailbox is connected.
+        "inbox-triage-poll": {
+            "task": "inbox.triage_poll",
+            "schedule": float(inbox_minutes * 60),
         },
     }
 

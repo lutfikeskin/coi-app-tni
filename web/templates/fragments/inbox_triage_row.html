@@ -1,0 +1,74 @@
+{% macro verdict_form(row, field, value, label, pressed, view, page) -%}
+<form method="post" action="/admin/inbox-triage/messages/{{ row.id }}/review" hx-boost="false"
+  hx-post="/admin/inbox-triage/messages/{{ row.id }}/review" hx-target="closest [data-triage-row]" hx-swap="outerHTML"
+  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" data-error-message="The answer was not saved. Try again.">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+  <input type="hidden" name="field" value="{{ field }}">
+  <input type="hidden" name="value" value="{{ 'clear' if pressed else value }}">
+  <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="page" value="{{ page }}">
+  <button class="admin-button triage-verdict" type="submit" aria-pressed="{{ 'true' if pressed else 'false' }}">{{ label }}</button>
+</form>
+{%- endmacro %}
+<article class="admin-card triage-item is-{{ row.decision or row.status }}" id="triage-row-{{ row.id }}" data-triage-row>
+  <header class="triage-item-head">
+    <div class="triage-item-title">
+      <a href="{{ row.gmail_url }}" target="_blank" rel="noopener noreferrer">{{ row.subject }}</a>
+      <span class="triage-item-meta">{{ row.received }} · {{ row.sender }}</span>
+    </div>
+    <div class="triage-item-badges">
+      {% if row.status == 'done' %}
+      <span class="triage-badge is-{{ row.decision }}">{{ row.decision_label }}{% if row.probability %} · {{ row.probability }}{% endif %}</span>
+      {% if row.urgency %}<span class="triage-badge is-urgent">{{ row.urgency }}</span>{% endif %}
+      {% if row.endorsement %}<span class="triage-badge is-endorsement">Endorsement</span>{% endif %}
+      {% if row.classifier %}<span class="triage-item-meta">{{ row.classifier }}</span>{% endif %}
+      {% elif row.status == 'failed' %}
+      <span class="triage-badge is-failed">Failed · <code>{{ row.error_code or 'unknown' }}</code></span>
+      {% else %}
+      <span class="triage-badge">Checking</span>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if row.status == 'done' and row.decision != 'not_coi' %}
+  <div class="triage-item-body">
+    <section aria-label="What they asked for">
+      <h3>Request</h3>
+      {% if row.request_facts %}
+      <dl class="triage-facts">{% for label, value in row.request_facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+      {% else %}<p class="admin-card-empty">No details found in the email.</p>{% endif %}
+    </section>
+    <section aria-label="Policy check">
+      <h3>Policy</h3>
+      <p class="triage-match is-{{ row.match_status }}">
+        {{ row.match_label }}{% if row.match_status == 'ambiguous' %} ({{ row.candidate_count }}){% endif %}
+        {% if row.policy_id %} · <a href="/database/policies/{{ row.policy_id }}">{{ row.policy_number or 'Open policy' }}</a>{% endif %}
+      </p>
+      {% if row.policy_facts %}
+      <dl class="triage-facts">{% for label, value in row.policy_facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+      {% endif %}
+      {% if row.flags %}
+      <ul class="triage-flags">{% for flag in row.flags %}<li>{{ flag }}</li>{% endfor %}</ul>
+      {% endif %}
+    </section>
+  </div>
+  {% endif %}
+
+  {% if row.can_review %}
+  <footer class="triage-review">
+    <div class="triage-review-question">
+      <span>COI request?</span>
+      {{ verdict_form(row, 'is_coi', 'yes', 'Yes', row.review_is_coi == true, view, page) }}
+      {{ verdict_form(row, 'is_coi', 'no', 'No', row.review_is_coi == false, view, page) }}
+    </div>
+    {% if row.review_is_coi == true %}
+    <div class="triage-review-question">
+      <span>Details right?</span>
+      {{ verdict_form(row, 'details_ok', 'yes', 'Yes', row.review_details_ok == true, view, page) }}
+      {{ verdict_form(row, 'details_ok', 'no', 'No', row.review_details_ok == false, view, page) }}
+    </div>
+    {% endif %}
+    {% if row_error %}<p class="form-notice notice-error" role="alert">{{ row_error }}</p>{% endif %}
+  </footer>
+  {% endif %}
+</article>

@@ -2051,5 +2051,8 @@ from core import history_model
 
 PolicyHistory = history_model.PolicyHistory
 
-# Register the assistant tables with the shared metadata. Do not move.
-from core import agent_models  # noqa: F401
+# Register the assistant and inbox triage tables with the shared metadata. Do not move.
+from core import (
+    agent_models,  # noqa: F401
+    inbox_triage_models,  # noqa: F401
+)
