@@ -92,17 +92,19 @@ def deal_url(portal_url: str, deal_id: str | None) -> str:
 
 
 def stage_status(name: str, semantics: str) -> str:
-    """A deal stage as open, won, lost or canceled, by the premium sync's stage rules.
+    """A deal stage as open, won, lost or canceled.
 
-    Canceled is an "apology" stage named canceled (``canceled_stage_ids``); won is
-    a stage named sold (``sold_stage_ids``) or one Bitrix calls a success.
+    Canceled is an "apology" stage named canceled (``canceled_stage_ids``); other
+    failure and apology stages are lost, even when named sold ("Not Sold"). Won is
+    a stage Bitrix calls a success or one named sold (``sold_stage_ids``, which the
+    premium sync reads, goes by the name alone).
     """
     if semantics == "apology" and CANCELED_STAGE_NAME_RE.search(name):
         return "canceled"
-    if SOLD_STAGE_NAME_RE.search(name) or semantics == "success":
-        return "won"
     if semantics in ("failure", "apology"):
         return "lost"
+    if SOLD_STAGE_NAME_RE.search(name) or semantics == "success":
+        return "won"
     return "open"
 
 

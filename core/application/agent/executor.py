@@ -202,7 +202,12 @@ class ToolExecutor:
             "data": result.data,
             "evidence": list(evidence),
             "has_more": result.has_more,
-            "next_page": result.page + 1 if result.has_more else None,
+            # Only a tool that takes a page can be asked for the next one.
+            "next_page": (
+                result.page + 1
+                if result.has_more and "page" in spec.input_model.model_fields
+                else None
+            ),
         }
         if result.limitations:
             envelope["limitations"] = list(result.limitations)
