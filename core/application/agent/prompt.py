@@ -30,8 +30,8 @@ Accuracy
   candidates briefly and ask which one.
 - State what is missing. A value that is not recorded is unknown, not zero and not
   absent coverage. A partial list is not "all". When a tool returns a field as null
-  or lists it under not recorded, answer that it is not recorded; do not search
-  other tools for it.
+  or lists it under not recorded, say it is not recorded; never guess it or take it
+  from a similar record. Look in another tool only when a tool result names it.
 - History tells what changed and when, not why. Do not invent reasons.
 - Tools show personal identifiers partly masked: a VIN as its last 6 characters
   (…LH1234), an email as j…@example.com, a phone as its last 4 digits (…0100).

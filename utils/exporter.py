@@ -78,6 +78,16 @@ CUSTOMER_DIRECTORY_COLUMNS = [
     "replaced_policies",
     "created_at",
 ]
+CERTIFICATE_ISSUANCE_COLUMNS = [
+    "issued_at",
+    "policy_number",
+    "insured_name",
+    "holder_name",
+    "holder_address",
+    "interest_type",
+    "delivery_channel",
+    "issued_by",
+]
 ADDITIONAL_INTEREST_COLUMNS = [
     "policy_number",
     "insured_name",
@@ -265,4 +275,17 @@ def create_additional_interests_excel(rows) -> bytes:
 
 def create_additional_interests_csv(rows) -> bytes:
     df = pd.DataFrame(rows).reindex(columns=ADDITIONAL_INTEREST_COLUMNS)
+    return _dataframe_to_csv_bytes(df)
+
+
+def create_certificate_issuances_excel(rows) -> bytes:
+    df = pd.DataFrame(rows).reindex(columns=CERTIFICATE_ISSUANCE_COLUMNS)
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        _spreadsheet_safe(df).to_excel(writer, sheet_name="Certificates Issued", index=False)
+    return output.getvalue()
+
+
+def create_certificate_issuances_csv(rows) -> bytes:
+    df = pd.DataFrame(rows).reindex(columns=CERTIFICATE_ISSUANCE_COLUMNS)
     return _dataframe_to_csv_bytes(df)

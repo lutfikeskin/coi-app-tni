@@ -34,8 +34,11 @@ from core.application.dto.policies import (
     CoverageSummary,
     CustomerAssignmentContext,
     DriverSummary,
+    PolicyCounts,
     PolicyDeletionImpact,
     PolicyDetail,
+    PolicyFilters,
+    PolicyGroupCount,
     PolicyHistoryEntry,
     PolicySearchQuery,
     PolicySegmentCounts,
@@ -86,6 +89,7 @@ from core.database import (
     PartyAlias,
     PartyContactPoint,
     Policy,
+    PolicyCancellationEvent,
     PolicyEndorsement,
     PolicyMaster,
     PolicyRelationship,
@@ -99,6 +103,8 @@ from core.history_model import PolicyHistory
 from core.history_service import HistoryService
 
 _POLICY_NUMBER_SEPARATORS = ("-", " ", ".", "/", "_")
+# Relationship types that make the related (older) policy a prior term of the policy.
+SUCCESSOR_RELATIONSHIPS = ("renewal", "rewrite", "canceled_replaced")
 
 
 class PolicyQueryService:
@@ -575,8 +581,13 @@ class PolicyQueryService:
 
     @classmethod
     def database_policy_search_clause(cls, search_term: str):
-        """The Database search over one policy row, for queries that select Policy."""
+        """The Database search over one policy row, for queries that select Policy.
+
+        ``policy_search_matches`` names the fields this matched on a loaded row;
+        keep the two in step.
+        """
         pattern = cls._literal_policy_search_pattern(search_term)
+        code = search_term.strip().upper()
         return or_(
             *cls._core_policy_term_clauses(pattern),
             Policy.business_name.ilike(pattern, escape="\\"),
@@ -587,13 +598,85 @@ class PolicyQueryService:
             Policy.bitrix_contact_email.ilike(pattern, escape="\\"),
             Policy.bitrix_sales_manager_name.ilike(pattern, escape="\\"),
             Policy.bitrix_responsible_agent_name.ilike(pattern, escape="\\"),
+            Policy.drivers.any(Driver.full_name.ilike(pattern, escape="\\")),
+            Policy.insured_address.ilike(pattern, escape="\\"),
+            Policy.insured_city.ilike(pattern, escape="\\"),
+            Policy.insured_zip.ilike(pattern, escape="\\"),
+            # A state matches whole ("TX"), so a short search is not every state.
+            func.upper(func.trim(Policy.insured_state_code)) == code,
+            func.upper(func.trim(Policy.state)) == code,
             *cls._compact_policy_number_clauses(search_term),
             *cls._contact_point_clauses(search_term),
         )
 
+    @classmethod
+    def policy_search_matches(
+        cls, policy: Policy, search_term: str, contact_customer_ids: frozenset[int] = frozenset()
+    ) -> tuple[str, ...]:
+        """The fields of a loaded policy that ``database_policy_search_clause`` matched.
+
+        Case is folded in Python, which can differ from the database's ILIKE on
+        rare non-ASCII text. ``contact_customer_ids`` comes from
+        ``contact_point_customer_ids``.
+        """
+        needle = search_term.strip().casefold()
+        if not needle:
+            return ()
+
+        def found(value) -> bool:
+            return needle in str(value or "").casefold()
+
+        customer = policy.customer
+        compact = cls._compact_policy_number(search_term)
+        code = search_term.strip().upper()
+        checks = (
+            (
+                "policy_number",
+                found(policy.policy_number)
+                or (
+                    len(compact) >= 3
+                    and compact in cls._compact_policy_number(policy.policy_number or "")
+                ),
+            ),
+            ("insured_name", found(policy.insured_name)),
+            ("business_name", found(policy.business_name)),
+            ("carrier_name", found(policy.carrier_name)),
+            ("underwriter_name", found(policy.underwriter_name)),
+            ("vin", any(found(vehicle.vin) for vehicle in policy.vehicles)),
+            ("driver_name", any(found(driver.full_name) for driver in policy.drivers)),
+            (
+                "additional_interest",
+                any(
+                    found(item.name) or found(item.interest_type)
+                    for item in policy.additional_interests
+                ),
+            ),
+            ("customer_name", customer is not None and found(customer.full_name)),
+            ("customer_email", customer is not None and found(customer.primary_email)),
+            (
+                "customer_contact_point",
+                policy.customer_id is not None and policy.customer_id in contact_customer_ids,
+            ),
+            ("contact_email", found(policy.bitrix_contact_email)),
+            ("sales_manager", found(policy.bitrix_sales_manager_name)),
+            ("responsible_agent", found(policy.bitrix_responsible_agent_name)),
+            ("insured_address", found(policy.insured_address)),
+            ("insured_city", found(policy.insured_city)),
+            ("insured_state", str(policy.insured_state_code or "").strip().upper() == code),
+            ("insured_zip", found(policy.insured_zip)),
+            ("policy_state", str(policy.state or "").strip().upper() == code),
+        )
+        return tuple(name for name, matched in checks if matched)
+
+    def contact_point_customer_ids(self, search_term: str) -> frozenset[int]:
+        """Customers with an active phone or email contact point equal to the search."""
+        customer_ids = self._contact_point_customer_ids_select(search_term)
+        if customer_ids is None:
+            return frozenset()
+        return frozenset(int(row[0]) for row in self.session.execute(customer_ids))
+
     @staticmethod
-    def _contact_point_clauses(search_term: str) -> tuple:
-        """Match servicing customers by an exact phone or email contact point."""
+    def _contact_point_customer_ids_select(search_term: str):
         wanted = [
             (kind, value)
             for kind, value in (
@@ -603,8 +686,8 @@ class PolicyQueryService:
             if value
         ]
         if not wanted:
-            return ()
-        customer_ids = (
+            return None
+        return (
             select(Customer.id)
             .join(PartyContactPoint, PartyContactPoint.party_id == Customer.party_id)
             .where(
@@ -620,6 +703,13 @@ class PolicyQueryService:
                 ),
             )
         )
+
+    @classmethod
+    def _contact_point_clauses(cls, search_term: str) -> tuple:
+        """Match servicing customers by an exact phone or email contact point."""
+        customer_ids = cls._contact_point_customer_ids_select(search_term)
+        if customer_ids is None:
+            return ()
         return (Policy.customer_id.in_(customer_ids),)
 
     @classmethod
@@ -736,6 +826,12 @@ class PolicyQueryService:
             return q.order_by(
                 Policy.expiration_date.is_(None), ordered(Policy.expiration_date), tie_break
             )
+        if sort_field == "effective":
+            return q.order_by(
+                Policy.effective_date.is_(None), ordered(Policy.effective_date), tie_break
+            )
+        if sort_field == "created":
+            return q.order_by(Policy.created_at.is_(None), ordered(Policy.created_at), tie_break)
         if sort_field == "servicing":
             return q.outerjoin(Policy.customer).order_by(
                 Customer.full_name.is_(None), ordered(Customer.full_name), tie_break
@@ -767,18 +863,194 @@ class PolicyQueryService:
         usable = and_(func.coalesce(Policy.premium_currency, "USD") == "USD", numeric)
         return case((usable, cast(amount, Numeric(14, 2))), else_=None)
 
-    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
-        search_term = str(query.query or "").strip()
-        q = self._database_policy_query(search_term)
+    @staticmethod
+    def _policy_type_expression():
+        """The recorded policy type, lower-cased and trimmed; '' when not recorded."""
+        return func.lower(func.trim(func.coalesce(Policy.policy_type, "")))
+
+    @staticmethod
+    def _policy_state_expression():
+        """The insured address state, else the policy's recorded state, upper-cased; or NULL."""
+        insured = func.upper(func.trim(func.coalesce(Policy.insured_state_code, "")))
+        recorded = func.upper(func.trim(func.coalesce(Policy.state, "")))
+        return case((insured != "", insured), (recorded != "", recorded), else_=None)
+
+    def _month_expression(self, column):
+        """``YYYY-MM`` of a date column, or NULL."""
+        if self.session.get_bind().dialect.name == "postgresql":
+            return func.to_char(column, "YYYY-MM")
+        return func.strftime("%Y-%m", column)
+
+    @staticmethod
+    def _latest_cancellation_column(column, tenant_id: int):
+        """``column`` of the policy's latest canceled or reinstated event."""
+        return (
+            select(column)
+            .where(
+                PolicyCancellationEvent.tenant_id == tenant_id,
+                PolicyCancellationEvent.policy_id == Policy.id,
+                PolicyCancellationEvent.event_type.in_(("canceled", "reinstated")),
+            )
+            .order_by(PolicyCancellationEvent.created_at.desc(), PolicyCancellationEvent.id.desc())
+            .limit(1)
+            .correlate(Policy)
+            .scalar_subquery()
+        )
+
+    def _policy_filter_clauses(self, filters: PolicyFilters) -> list:
+        clauses = []
+        for value, column in (
+            (filters.carrier, Policy.carrier_name),
+            (filters.responsible_agent, Policy.bitrix_responsible_agent_name),
+            (filters.sales_manager, Policy.bitrix_sales_manager_name),
+        ):
+            if value.strip():
+                pattern = self._literal_policy_search_pattern(value)
+                clauses.append(column.ilike(pattern, escape="\\"))
+        policy_type = filters.policy_type.strip().lower()
+        if policy_type == "unknown":
+            clauses.append(self._policy_type_expression().in_(("", "unknown")))
+        elif policy_type:
+            clauses.append(self._policy_type_expression() == policy_type)
+        if filters.state.strip():
+            clauses.append(self._policy_state_expression() == filters.state.strip().upper())
+        if filters.customer_id is not None:
+            clauses.append(Policy.customer_id == filters.customer_id)
+        for column, start, end in (
+            (Policy.effective_date, filters.effective_from, filters.effective_to),
+            (Policy.expiration_date, filters.expiration_from, filters.expiration_to),
+        ):
+            if start is not None:
+                clauses.append(column >= start)
+            if end is not None:
+                clauses.append(column <= end)
+        # created_at is naive UTC; the range is whole US Eastern days.
+        if filters.created_from is not None:
+            clauses.append(
+                Policy.created_at >= business_time.start_of_day_utc(filters.created_from)
+            )
+        if filters.created_to is not None:
+            next_day = filters.created_to + timedelta(days=1)
+            clauses.append(Policy.created_at < business_time.start_of_day_utc(next_day))
+        if filters.canceled_from is not None or filters.canceled_to is not None:
+            tenant_id = int(filters.tenant_id)
+            event_type = self._latest_cancellation_column(
+                PolicyCancellationEvent.event_type, tenant_id
+            )
+            effective = self._latest_cancellation_column(
+                PolicyCancellationEvent.effective_date, tenant_id
+            )
+            clauses += [self._policy_status_expression() == "canceled", event_type == "canceled"]
+            if filters.canceled_from is not None:
+                clauses.append(effective >= filters.canceled_from)
+            if filters.canceled_to is not None:
+                clauses.append(effective <= filters.canceled_to)
+        return clauses
+
+    def _filtered_policy_query(self, query: PolicySearchQuery):
+        """The Database search narrowed by status and column filters."""
+        q = self._database_policy_query(query.query)
         if query.status:
             q = q.filter(self._policy_segment_clause(query.status))
+        clauses = self._policy_filter_clauses(query.filters)
+        return q.filter(*clauses) if clauses else q
+
+    def _policy_group_expression(self, group_by: str):
+        if group_by == "status":
+            return self._policy_status_expression()
+        if group_by == "carrier":
+            return Policy.carrier_name
+        if group_by == "policy_type":
+            kind = self._policy_type_expression()
+            return case((kind == "", None), else_=kind)
+        if group_by == "state":
+            return self._policy_state_expression()
+        if group_by == "responsible_agent":
+            return Policy.bitrix_responsible_agent_name
+        if group_by == "sales_manager":
+            return Policy.bitrix_sales_manager_name
+        if group_by == "effective_month":
+            return self._month_expression(Policy.effective_date)
+        if group_by == "expiration_month":
+            return self._month_expression(Policy.expiration_date)
+        raise ValueError("Unsupported policy grouping.")
+
+    def count_policies_grouped(
+        self, query: PolicySearchQuery, group_by: str | None = None
+    ) -> PolicyCounts:
+        """Count the filtered list, overall and per value of ``group_by``.
+
+        Premium sums add the stored USD amount (see ``_sortable_premium_amount``);
+        ``policies_with_usd_premium`` says how many policies had one. Month
+        groups are in calendar order, the others largest first.
+        """
+        q = self._filtered_policy_query(query)
+        amount = self._sortable_premium_amount()
+        measures = (func.count(Policy.id), func.sum(amount), func.count(amount))
+
+        def money(value) -> float:
+            return round(float(value or 0), 2)
+
+        total, premium, with_premium = q.with_entities(*measures).one()
+        groups: tuple[PolicyGroupCount, ...] = ()
+        if group_by:
+            key = self._policy_group_expression(group_by).label("group_key")
+            rows = q.with_entities(key, *measures).group_by(key).all()
+            items = [
+                PolicyGroupCount(
+                    value=str(value) if value not in (None, "") else None,
+                    policies=int(count),
+                    premium_usd_sum=money(group_premium),
+                    policies_with_usd_premium=int(group_with_premium or 0),
+                )
+                for value, count, group_premium, group_with_premium in rows
+            ]
+            if group_by.endswith("_month"):
+                items.sort(key=lambda item: (item.value is None, item.value or ""))
+            else:
+                items.sort(key=lambda item: (-item.policies, (item.value or "").casefold()))
+            groups = tuple(items)
+        return PolicyCounts(
+            total=int(total or 0),
+            premium_usd_sum=money(premium),
+            policies_with_usd_premium=int(with_premium or 0),
+            groups=groups,
+        )
+
+    def count_active_vehicles(self) -> tuple[int, int]:
+        """Distinct VINs on active policies, and vehicles on them without a VIN."""
+        vin = func.upper(func.trim(func.coalesce(Vehicle.vin, "")))
+        active = (
+            self.session.query(Vehicle)
+            .join(Policy, Policy.id == Vehicle.policy_id)
+            .filter(self._policy_status_expression() == "active")
+        )
+        distinct_vins = active.filter(vin != "").with_entities(func.count(func.distinct(vin)))
+        without_vin = active.filter(vin == "").count()
+        return int(distinct_vins.scalar() or 0), int(without_vin)
+
+    def count_customers_with_active_policies(self) -> int:
+        return (
+            self.session.query(Customer)
+            .filter(Customer.policies.any(self._policy_status_expression() == "active"))
+            .count()
+        )
+
+    def list_policy_summaries(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
+        search_term = str(query.query or "").strip()
+        q = self._filtered_policy_query(query)
         total = q.count()
         q = self._order_policy_list(q, query.sort, search_term)
         q = q.options(selectinload(Policy.customer))
         if search_term:
-            q = q.options(selectinload(Policy.additional_interests))
+            q = q.options(
+                selectinload(Policy.additional_interests),
+                selectinload(Policy.vehicles),
+                selectinload(Policy.drivers),
+            )
         policies = q.offset((query.page - 1) * query.page_size).limit(query.page_size).all()
         needle = search_term.casefold()
+        contact_ids = self.contact_point_customer_ids(search_term) if search_term else frozenset()
         return PageResult(
             items=tuple(
                 PolicySummary(
@@ -808,6 +1080,8 @@ class PolicyQueryService:
                     sales_manager=str(policy.bitrix_sales_manager_name or ""),
                     responsible_agent=str(policy.bitrix_responsible_agent_name or ""),
                     bitrix_deal_id=str(policy.bitrix_deal_id or ""),
+                    customer_id=int(policy.customer_id) if policy.customer_id else None,
+                    matched_on=self.policy_search_matches(policy, search_term, contact_ids),
                 )
                 for policy in policies
             ),
@@ -927,6 +1201,7 @@ class PolicyQueryService:
                     gvw=vehicle.gvw,
                     chassis=str(vehicle.chassis) if vehicle.chassis else None,
                     body=str(vehicle.body) if vehicle.body else None,
+                    id=int(vehicle.id) if vehicle.id is not None else None,
                 )
                 for vehicle in policy.vehicles
             ),
@@ -1769,17 +2044,18 @@ class PolicyQueryService:
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         q = self.session.query(Customer)
         if term and str(term).strip():
-            t = f"%{str(term).strip()}%"
+            # "%" and "_" in a name are literal characters, not wildcards.
+            t = self._literal_policy_search_pattern(term)
             q = q.filter(
                 or_(
-                    Customer.full_name.ilike(t),
-                    Customer.entities.any(CustomerEntity.entity_name.ilike(t)),
-                    Customer.account.has(Account.display_name.ilike(t)),
+                    Customer.full_name.ilike(t, escape="\\"),
+                    Customer.entities.any(CustomerEntity.entity_name.ilike(t, escape="\\")),
+                    Customer.account.has(Account.display_name.ilike(t, escape="\\")),
                     Customer.party.has(
                         or_(
-                            Party.legal_name.ilike(t),
-                            Party.display_name.ilike(t),
-                            Party.aliases.any(PartyAlias.alias_text.ilike(t)),
+                            Party.legal_name.ilike(t, escape="\\"),
+                            Party.display_name.ilike(t, escape="\\"),
+                            Party.aliases.any(PartyAlias.alias_text.ilike(t, escape="\\")),
                         )
                     ),
                 )
@@ -1834,6 +2110,21 @@ class PolicyQueryService:
     def count_customers(self, term: str | None = None, *, orphan_filter: str = "active") -> int:
         return self._customer_query(term, orphan_filter=orphan_filter).count()
 
+    def count_unlinked_policies_by_insured(self, term: str) -> int:
+        """Policies with no servicing customer whose insured or business name contains ``term``."""
+        pattern = self._literal_policy_search_pattern(term)
+        return (
+            self.session.query(Policy)
+            .filter(
+                Policy.customer_id.is_(None),
+                or_(
+                    Policy.insured_name.ilike(pattern, escape="\\"),
+                    Policy.business_name.ilike(pattern, escape="\\"),
+                ),
+            )
+            .count()
+        )
+
     def get_all_policies(self):
         return self.search_policies(None, limit=10000, offset=0)
 
@@ -1874,6 +2165,62 @@ class PolicyQueryService:
             )
             .all()
         )
+
+    @staticmethod
+    def _has_successor_clause():
+        """A later policy is recorded as this policy's renewal, rewrite or replacement."""
+        return or_(
+            Policy.replaced_by_policy_id.isnot(None),
+            Policy.related_policy_relationships.any(
+                PolicyRelationship.relationship_type.in_(SUCCESSOR_RELATIONSHIPS)
+            ),
+        )
+
+    def renewal_links(self, policy_ids) -> dict[int, tuple[int | None, int | None]]:
+        """``{policy_id: (prior_policy_id, successor_policy_id)}`` as recorded.
+
+        A renewal is stored on the new policy only (new -> old), and a rewrite or
+        replacement also sets ``replaced_by_policy_id`` on the old one. The
+        newest relationship wins when there are several.
+        """
+        ids = {int(policy_id) for policy_id in policy_ids}
+        if not ids:
+            return {}
+        prior: dict[int, int] = {}
+        successor: dict[int, int] = {}
+        replaced = (
+            self.session.query(Policy.id, Policy.replaced_by_policy_id)
+            .filter(
+                or_(Policy.id.in_(ids), Policy.replaced_by_policy_id.in_(ids)),
+                Policy.replaced_by_policy_id.isnot(None),
+            )
+            .order_by(Policy.id.desc())
+        )
+        for old_id, new_id in replaced:
+            if old_id in ids:
+                successor[int(old_id)] = int(new_id)
+            if new_id in ids:
+                prior.setdefault(int(new_id), int(old_id))
+        relations = (
+            self.session.query(PolicyRelationship.policy_id, PolicyRelationship.related_policy_id)
+            .filter(
+                PolicyRelationship.relationship_type.in_(SUCCESSOR_RELATIONSHIPS),
+                or_(
+                    PolicyRelationship.policy_id.in_(ids),
+                    PolicyRelationship.related_policy_id.in_(ids),
+                ),
+                PolicyRelationship.policy_id.isnot(None),
+                PolicyRelationship.related_policy_id.isnot(None),
+            )
+            .order_by(PolicyRelationship.id.asc())
+        )
+        for new_id, old_id in relations:
+            # Ascending ids: a later relationship overwrites an earlier one.
+            if new_id in ids:
+                prior[int(new_id)] = int(old_id)
+            if old_id in ids:
+                successor[int(old_id)] = int(new_id)
+        return {policy_id: (prior.get(policy_id), successor.get(policy_id)) for policy_id in ids}
 
     def _expiring_policies_query(self, days: int):
         today = business_time.today()
@@ -1965,7 +2312,8 @@ class PolicyQueryService:
         )
         return dict(ordered)
 
-    def get_expiration_timeline(self, months=6):
+    def get_expiration_timeline(self, months=6, *, active_only: bool = False):
+        """Expirations per month from today; every status unless ``active_only``."""
         today = business_time.today()
         start_month = today.replace(day=1)
 
@@ -1975,15 +2323,14 @@ class PolicyQueryService:
 
         month_starts = [month_at(index) for index in range(months)]
         cutoff = month_at(months)
-        expiring = (
-            self.session.query(Policy.expiration_date)
-            .filter(
-                Policy.expiration_date != None,
-                Policy.expiration_date >= today,
-                Policy.expiration_date < cutoff,
-            )
-            .all()
+        expiring = self.session.query(Policy.expiration_date).filter(
+            Policy.expiration_date != None,
+            Policy.expiration_date >= today,
+            Policy.expiration_date < cutoff,
         )
+        if active_only:
+            expiring = expiring.filter(self._policy_status_expression() == "active")
+        expiring = expiring.all()
         monthly = {f"{calendar.month_abbr[month.month]} {month.year}": 0 for month in month_starts}
         for (exp_date,) in expiring:
             if exp_date:

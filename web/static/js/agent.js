@@ -248,6 +248,18 @@
     container.appendChild(card);
   }
 
+  // A new card cancels earlier pending ones about the same thing; settle them now
+  // rather than when their button is pressed.
+  function markReplaced(ids) {
+    for (const id of ids || []) {
+      const card = log.querySelector(`.agent-action[data-action-id="${CSS.escape(id)}"]`);
+      if (!card || card.classList.contains('is-settled')) continue;
+      card.querySelector('.agent-row')?.remove();
+      card.classList.add('is-settled');
+      card.appendChild(el('p', 'agent-action-status', 'Replaced by a newer proposal.'));
+    }
+  }
+
   function prepareAgainButton() {
     const button = el('button', 'secondary-button', 'Prepare again');
     button.type = 'button';
@@ -593,6 +605,7 @@
             activity.textContent = 'Thinking…';
             break;
           case 'action.proposed':
+            markReplaced(data.action.replaced);
             renderAction(turn, data.action, { waitForRun: true });
             break;
           case 'run.completed':

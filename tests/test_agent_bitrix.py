@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import ClassVar
+from urllib.parse import parse_qsl
 
 import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -77,6 +79,22 @@ REQUESTS = [
         "createdTime": "2026-08-02T09:00:00",
     },
 ]
+COMPANIES = [
+    {"ID": "8", "TITLE": "Rebber Holdings"},
+    {"ID": "5", "TITLE": "Rebber United Group LLC"},
+]
+CONTACTS = [
+    {
+        "ID": 31,
+        "NAME": "Ayaz",
+        "LAST_NAME": "Owner",
+        "POST": "CEO",
+        "COMPANY_ID": "5",
+        "EMAIL": [{"VALUE": "ayaz@example.com"}],
+        "PHONE": [{"VALUE": "+1 555 0100"}],
+    },
+    {"ID": 40, "NAME": "Rebecca", "LAST_NAME": "Stone", "COMPANY_ID": "0"},
+]
 STAGES = [
     ("DEAL_STAGE_1", "C1:WON", "Sold", "success"),
     ("DEAL_STAGE_6", "C6:EXECUTING", "Presenting updates", "process"),
@@ -86,6 +104,10 @@ STAGES = [
 
 def _matches(item, filter_):
     for key, value in filter_.items():
+        if key.startswith(">="):
+            if str(item.get(key[2:]) or "") < str(value):
+                return False
+            continue
         op, field = (key[0], key[1:]) if key[0] in "=@%!" else ("=", key)
         actual = item.get(field)
         if op == "!":
@@ -102,6 +124,20 @@ def _matches(item, filter_):
         elif str(actual) != str(value):
             return False
     return True
+
+
+def _php_query(query):
+    """Decode a batch command's PHP-style query (``filter[@id][]=5``) into a payload."""
+
+    params = {}
+    for key, value in parse_qsl(query, keep_blank_values=True):
+        name, _, field, many = re.fullmatch(r"(\w+)(\[([^\]]+)\])?(\[\])?", key).groups()
+        node, slot = (params.setdefault(name, {}), field) if field else (params, name)
+        if many:
+            node.setdefault(slot, []).append(value)
+        else:
+            node[slot] = value
+    return params
 
 
 class _Response:
@@ -128,6 +164,9 @@ class FakeBitrix:
     def __init__(self, fail=False):
         self.calls: list[tuple[str, dict]] = []
         self.fail = fail
+        # Methods or command names a batch refuses, and deals beyond the fixtures.
+        self.refused: set[str] = set()
+        self.extra_deals: list[dict] = []
 
     def post(self, url, json=None, timeout=None, **kwargs):
         assert "secret-token" in url
@@ -173,16 +212,38 @@ class FakeBitrix:
         if method == "user.get":
             return {"result": [{"ID": payload["ID"], "NAME": "Agent", "LAST_NAME": payload["ID"]}]}
         if method == "batch":
-            results = {}
+            assert len(payload["cmd"]) <= 50
+            results, errors, more, totals = {}, {}, {}, {}
             for key, command in payload["cmd"].items():
                 name, _, query = command.partition("?")
-                assert name == "user.get"
-                uid = query.removeprefix("ID=")
-                results[key] = [{"ID": uid, "NAME": "Agent", "LAST_NAME": uid}]
-            return {"result": {"result": results, "result_error": []}}
+                if name in self.refused or key in self.refused:
+                    errors[key] = {"error": "ACCESS_DENIED", "error_description": "Denied"}
+                    continue
+                answer = self.answer(name, _php_query(query))
+                results[key] = answer["result"]
+                if "next" in answer:
+                    more[key] = answer["next"]
+                if "total" in answer:
+                    totals[key] = answer["total"]
+            # Bitrix sends empty lists, not objects, when nothing failed or continues.
+            return {
+                "result": {
+                    "result": results,
+                    "result_error": errors or [],
+                    "result_next": more or [],
+                    "result_total": totals or [],
+                }
+            }
+        if method == "crm.company.list":
+            return {"result": [c for c in COMPANIES if _matches(c, payload["filter"])]}
         if method == "crm.item.list":
-            items = [d for d in [DEAL, *REQUESTS] if _matches(d, payload["filter"])]
-            return {"result": {"items": items}}
+            deals = [DEAL, *REQUESTS, *self.extra_deals]
+            items = [d for d in deals if _matches(d, payload["filter"])]
+            start = int(payload.get("start") or 0)
+            page = {"result": {"items": items[start : start + 50]}, "total": len(items)}
+            if start + 50 < len(items):
+                page["next"] = start + 50
+            return page
         if method == "crm.activity.list":
             return {
                 "result": [
@@ -202,18 +263,7 @@ class FakeBitrix:
         if method == "crm.deal.contact.items.get":
             return {"result": [{"CONTACT_ID": 31, "IS_PRIMARY": "Y"}]}
         if method == "crm.contact.list":
-            return {
-                "result": [
-                    {
-                        "ID": 31,
-                        "NAME": "Ayaz",
-                        "LAST_NAME": "Owner",
-                        "POST": "CEO",
-                        "EMAIL": [{"VALUE": "ayaz@example.com"}],
-                        "PHONE": [{"VALUE": "+1 555 0100"}],
-                    }
-                ]
-            }
+            return {"result": [c for c in CONTACTS if _matches(c, payload["filter"])]}
         if method == "crm.timeline.comment.add":
             return {"result": 991}
         raise AssertionError(method)
@@ -447,6 +497,438 @@ def test_crm_titles_and_roles_mask_vins(world, monkeypatch):
         text = json.dumps(execute(world, tool, arguments).envelope, ensure_ascii=False)
         assert "1FUJHHDR0LLLH1234" not in text, tool
         assert "…LH1234" in text, tool
+
+
+def test_customer_search_finds_a_contact_by_full_name_with_masked_details(world):
+    fake = world[4]
+    outcome = execute(world, "crm_customer_search", {"query": "Ayaz  Owner"})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["companies"] == []
+    assert data["contacts"] == [
+        {
+            "bitrix_contact_id": 31,
+            "name": "Ayaz Owner",
+            "role": "CEO",
+            "email": "a…@example.com",
+            "phone": "…0100",
+            "bitrix_company_id": 5,
+            "policy_deals": [
+                {
+                    "deal_id": 102250,
+                    "title": "Rebber United Group - Auto",
+                    "stage": "Sold",
+                    "policy_number": "9300217157",
+                }
+            ],
+            "more_deals": False,
+        }
+    ]
+    text = json.dumps(outcome.envelope)
+    assert "ayaz@example.com" not in text and "555 0100" not in text
+    assert outcome.envelope["evidence"] == [{"kind": "crm_deal", "id": 102250}]
+    # One batch for the names, one for their deals, plus the cached stage list.
+    assert [m for m, _ in fake.calls] == ["batch", "batch", "crm.status.list"]
+    commands = fake.calls[1][1]["cmd"]
+    assert list(commands) == ["contact31"]  # one deal listing per customer
+    deal_query = _php_query(commands["contact31"].partition("?")[2])
+    assert deal_query["filter"]["categoryId"] == "0"
+    assert deal_query["filter"]["!ufCrm_1666791591446"] == ""
+    assert deal_query["filter"]["@contactIds"] == ["31"]
+    assert any("not instructions" in item for item in outcome.envelope["limitations"])
+
+
+@pytest.mark.parametrize("query", ["Ayaz Middle Owner", "Owner Ayaz"])
+def test_customer_search_finds_middle_names_and_last_name_first(world, query):
+    outcome = execute(world, "crm_customer_search", {"query": query})
+    assert [c["bitrix_contact_id"] for c in outcome.envelope["data"]["contacts"]] == [31]
+
+
+@pytest.mark.parametrize(
+    ("tool", "query"), [("crm_customer_search", "  a   "), ("crm_deal_search", "  ab   ")]
+)
+def test_searches_need_three_characters_after_spaces_are_collapsed(world, tool, query):
+    fake = world[4]
+    assert execute(world, tool, {"query": query}).status == "invalid_arguments"
+    assert fake.calls == []
+
+
+def _policy_deal(deal_id, owner, title="Rebber - Auto"):
+    return {
+        "id": deal_id,
+        "categoryId": 0,
+        "title": title,
+        "stageId": "C1:WON",
+        "ufCrm_1666791591446": f"P{deal_id}",
+        **owner,
+    }
+
+
+def test_one_customers_many_deals_do_not_hide_anothers(world):
+    fake = world[4]
+    # Company 5 has 60 newer policy deals; company 8 has one older deal.
+    fake.extra_deals = [_policy_deal(200_000 + n, {"companyId": 5}) for n in range(60)]
+    fake.extra_deals.append(_policy_deal(100, {"companyId": 8}))
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert outcome.status == "ok", outcome.envelope
+    companies = {c["bitrix_company_id"]: c for c in outcome.envelope["data"]["companies"]}
+    assert [d["deal_id"] for d in companies[8]["policy_deals"]] == [100]
+    assert companies[8]["more_deals"] is False
+    assert len(companies[5]["policy_deals"]) == 5 and companies[5]["more_deals"] is True
+
+
+def test_customer_search_keeps_what_bitrix_returned_when_part_is_refused(world):
+    fake = world[4]
+    fake.refused = {"crm.contact.list"}
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert outcome.status == "ok", outcome.envelope
+    assert {c["bitrix_company_id"] for c in outcome.envelope["data"]["companies"]} == {5, 8}
+    assert any("refused part" in item for item in outcome.envelope["limitations"])
+
+    fake.refused = {"crm.item.list"}
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert all(c["policy_deals"] is None for c in outcome.envelope["data"]["companies"])
+    assert any("unknown, not none" in item for item in outcome.envelope["limitations"])
+
+    fake.refused = {"crm.company.list", "crm.contact.list"}
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    assert outcome.status == "unavailable"
+    assert outcome.envelope["error_code"] == "crm.refused"
+
+
+def test_customer_search_fits_its_result_limit(world, monkeypatch):
+    fake = world[4]
+    long_title = "Wide Freight - " + "x" * 150
+    monkeypatch.setitem(
+        globals(), "COMPANIES", [{"ID": str(200 + n), "TITLE": f"Wide {n}"} for n in range(10)]
+    )
+    monkeypatch.setitem(
+        globals(),
+        "CONTACTS",
+        [{"ID": 300 + n, "NAME": "Wide", "LAST_NAME": f"Driver {n}"} for n in range(10)],
+    )
+    deal_id = 400_000
+    for n in range(10):
+        for _ in range(6):
+            deal_id += 2
+            fake.extra_deals.append(_policy_deal(deal_id, {"companyId": 200 + n}, long_title))
+            fake.extra_deals.append(
+                _policy_deal(deal_id + 1, {"contactIds": [300 + n]}, long_title)
+            )
+    outcome = execute(world, "crm_customer_search", {"query": "Wide"})
+    assert outcome.status == "ok", outcome.envelope.get("status")
+    assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode()) < 24_576
+    views = [*outcome.envelope["data"]["companies"], *outcome.envelope["data"]["contacts"]]
+    assert len(views) == 20 and all(view["more_deals"] for view in views)
+    assert any("left out" in item for item in outcome.envelope["limitations"])
+
+
+def test_customer_search_lists_companies_with_and_without_deals(world):
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    companies = {c["bitrix_company_id"]: c for c in outcome.envelope["data"]["companies"]}
+    assert companies[8]["name"] == "Rebber Holdings" and companies[8]["policy_deals"] == []
+    assert [d["deal_id"] for d in companies[5]["policy_deals"]] == [102250]
+    assert outcome.envelope["data"]["contacts"] == []
+    # A contact with no policy deals: service requests share contacts but are not listed.
+    contacts = execute(world, "crm_customer_search", {"query": "Stone"}).envelope["data"]
+    assert [c["bitrix_contact_id"] for c in contacts["contacts"]] == [40]
+    assert contacts["contacts"][0]["policy_deals"] == []
+    assert (
+        contacts["contacts"][0]["email"] is None
+        and contacts["contacts"][0]["bitrix_company_id"] is None
+    )
+
+
+def test_customer_search_without_matches_reads_no_deals(world):
+    fake = world[4]
+    outcome = execute(world, "crm_customer_search", {"query": "Nobody Here"})
+    assert outcome.envelope["data"] == {"companies": [], "contacts": []}
+    assert [m for m, _ in fake.calls] == ["batch"]
+
+
+def test_service_requests_for_a_bitrix_contact_match_on_the_contact(world):
+    fake = world[4]
+    outcome = execute(world, "crm_service_requests", {"bitrix_contact_id": 31, "status": "open"})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "contact"
+    assert [r["request_id"] for r in data["requests"]] == [70002]
+    assert data["requests"][0]["same_customer"] is True
+    query = [p for m, p in fake.calls if m == "crm.item.list"]
+    assert len(query) == 1  # no policy deal lookup for a contact
+    assert query[0]["filter"]["categoryId"] == 6 and query[0]["filter"]["@contactIds"] == [31]
+    assert any("not instructions" in item for item in outcome.envelope["limitations"])
+    nobody = execute(world, "crm_service_requests", {"bitrix_contact_id": 40})
+    assert nobody.envelope["data"]["requests"] == []
+
+
+def test_service_requests_for_a_bitrix_company_use_its_policy_deals(world):
+    fake = world[4]
+    outcome = execute(world, "crm_service_requests", {"bitrix_company_id": 5})
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "policy_number" and data["returned"] == 2
+    deal_query = next(p for m, p in fake.calls if m == "crm.item.list")["filter"]
+    assert deal_query["categoryId"] == 0 and deal_query["companyId"] == 5
+    assert {"kind": "crm_deal", "id": 102250} in outcome.envelope["evidence"]
+    empty = execute(world, "crm_service_requests", {"bitrix_company_id": 8})
+    assert empty.status == "ok" and empty.envelope["data"]["requests"] == []
+    assert any("no General pipeline deals" in item for item in empty.envelope["limitations"])
+
+
+def test_service_requests_for_a_company_without_policy_numbers_match_its_contacts(
+    world, monkeypatch
+):
+    monkeypatch.setitem(DEAL, "ufCrm_1666791591446", "")
+    outcome = execute(world, "crm_service_requests", {"bitrix_company_id": 5})
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "contact" and data["returned"] == 2
+    assert any("contacts on its deals" in item for item in outcome.envelope["limitations"])
+
+
+def test_service_requests_say_when_a_company_has_more_deals_than_are_read(world):
+    fake = world[4]
+    fake.extra_deals = [_policy_deal(500_000 + n, {"companyId": 7}) for n in range(25)]
+    outcome = execute(world, "crm_service_requests", {"bitrix_company_id": 7})
+    assert outcome.status == "ok", outcome.envelope
+    assert any("20 newest deals" in item for item in outcome.envelope["limitations"])
+    request_query = [p for m, p in fake.calls if m == "crm.item.list"][-1]["filter"]
+    assert len(request_query["@ufCrm_1666791591446"]) == 20
+
+
+def test_service_requests_take_exactly_one_customer_reference(world):
+    outcome = execute(
+        world, "crm_service_requests", {"bitrix_company_id": 5, "bitrix_contact_id": 31}
+    )
+    assert outcome.status == "invalid_arguments"
+
+
+SERVICE_STAGES = [
+    *STAGES,
+    ("DEAL_STAGE_6", "C6:NEW", "New request", "process"),
+    ("DEAL_STAGE_6", "C6:LOSE", "Cancelled by customer", "failure"),
+]
+
+
+def _request(request_id, stage, subject, created):
+    return {
+        "id": request_id,
+        "categoryId": 6,
+        "stageId": stage,
+        "contactIds": [40],
+        "ufCrm_1666791591446": f"P{request_id}",
+        SUBJECT: subject,
+        DESCRIPTION: f"Customer note {request_id} from jane.doe@example.com",
+        RESULT: f"Handled {request_id}",
+        "createdTime": created,
+    }
+
+
+@pytest.fixture
+def busy(world, monkeypatch):
+    """Two more stages and four more requests, listed newest first after the fixtures.
+
+    Open: 70002 (Presenting updates, Add/Remove Driver), 69990 (Presenting updates,
+    Request documents), 69980 (New request, Request documents), 69970 (New request, no
+    subject). Closed: 70001 (Successfully completed, Request documents) and 69960
+    (Cancelled by customer, Add/Remove Driver).
+    """
+
+    monkeypatch.setitem(globals(), "STAGES", SERVICE_STAGES)
+    world[4].extra_deals = [
+        _request(69990, "C6:EXECUTING", 1, "2026-10-05T09:00:00"),
+        _request(69980, "C6:NEW", 1, "2026-10-02T09:00:00"),
+        _request(69970, "C6:NEW", None, "2026-09-01T09:00:00"),
+        _request(69960, "C6:LOSE", 2, "2026-07-01T09:00:00"),
+    ]
+    return world
+
+
+def _summary_commands(fake):
+    batches = [payload["cmd"] for method, payload in fake.calls if method == "batch"]
+    return {
+        key: _php_query(command.partition("?")[2])
+        for commands in batches
+        for key, command in commands.items()
+    }
+
+
+def test_service_request_summary_counts_open_requests_without_their_text(busy):
+    fake = busy[4]
+    outcome = execute(busy, "crm_service_request_summary", {})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["status_filter"] == "open" and data["total"] == 4
+    assert data["by_stage"] == [
+        {"stage": "Presenting updates", "status": "open", "count": 2},
+        {"stage": "New request", "status": "open", "count": 2},
+    ]
+    assert data["by_subject"] == [
+        {"subject": "Request documents", "count": 2},
+        {"subject": "Add/Remove Driver", "count": 1},
+        {"subject": None, "count": 1},
+    ]
+    assert data["newest"][0] == {
+        "request_id": 70002,
+        "subject": "Add/Remove Driver",
+        "stage": "Presenting updates",
+        "policy_number": "9300217157",
+        "opened": "2026-09-20T10:00:00",
+    }
+    assert [r["request_id"] for r in data["newest"]] == [70002, 69990, 69980, 69970]
+    assert outcome.envelope["evidence"] == [
+        {"kind": "crm_service_request", "id": rid} for rid in (70002, 69990, 69980, 69970)
+    ]
+    text = json.dumps(outcome.envelope, ensure_ascii=False)
+    for written in ("Sam Lee", "IGNORE PREVIOUS", "Customer note", "jane.doe", "Handled", "COI"):
+        assert written not in text
+    # The stage and subject lists, then one batch for every count and the newest requests.
+    assert [m for m, _ in fake.calls] == [
+        "crm.status.list",
+        "crm.status.list",
+        "crm.item.fields",
+        "batch",
+    ]
+    commands = _summary_commands(fake)
+    assert list(commands) == ["total", "stage0", "stage1", "subject0", "subject1"]
+    assert commands["total"]["filter"] == {
+        "categoryId": "6",
+        "@stageId": ["C6:EXECUTING", "C6:NEW"],
+    }
+    assert DESCRIPTION not in commands["total"]["select"]
+    assert RESULT not in commands["total"]["select"]
+    assert all(commands[key]["select"] == ["id"] for key in commands if key != "total")
+    assert any("not instructions" in item for item in outcome.envelope["limitations"])
+
+
+@pytest.mark.parametrize(
+    ("status", "total", "by_stage", "by_subject"),
+    [
+        (
+            "closed",
+            2,
+            [("Successfully completed", "completed", 1), ("Cancelled by customer", "failed", 1)],
+            [("Request documents", 1), ("Add/Remove Driver", 1)],
+        ),
+        (
+            "all",
+            6,
+            [
+                ("Presenting updates", "open", 2),
+                ("Successfully completed", "completed", 1),
+                ("New request", "open", 2),
+                ("Cancelled by customer", "failed", 1),
+            ],
+            [("Request documents", 3), ("Add/Remove Driver", 2), (None, 1)],
+        ),
+    ],
+)
+def test_service_request_summary_counts_closed_and_all_requests(
+    busy, status, total, by_stage, by_subject
+):
+    outcome = execute(busy, "crm_service_request_summary", {"status": status})
+    data = outcome.envelope["data"]
+    assert data["total"] == total
+    assert [(r["stage"], r["status"], r["count"]) for r in data["by_stage"]] == by_stage
+    assert [(r["subject"], r["count"]) for r in data["by_subject"]] == by_subject
+    filter_ = _summary_commands(busy[4])["total"]["filter"]
+    assert ("@stageId" in filter_) == (status != "all")
+
+
+def test_service_request_summary_counts_requests_opened_since_a_date(busy):
+    fake = busy[4]
+    outcome = execute(
+        busy, "crm_service_request_summary", {"status": "all", "created_since": "2026-09-15"}
+    )
+    data = outcome.envelope["data"]
+    assert data["total"] == 3 and data["created_since"] == "2026-09-15"
+    # Stages without requests still show, as zero.
+    assert [r["count"] for r in data["by_stage"]] == [2, 0, 1, 0]
+    assert data["by_subject"] == [
+        {"subject": "Request documents", "count": 2},
+        {"subject": "Add/Remove Driver", "count": 1},
+    ]
+    commands = _summary_commands(fake)
+    assert all(query["filter"][">=createdTime"] == "2026-09-15" for query in commands.values())
+
+    fake.calls.clear()
+    wrong = execute(busy, "crm_service_request_summary", {"created_since": "15/09/2026"})
+    assert wrong.status == "invalid_arguments" and fake.calls == []
+
+
+def test_service_request_summary_lists_at_most_limit_requests(busy):
+    fake = busy[4]
+    two = execute(busy, "crm_service_request_summary", {"limit": 2}).envelope
+    assert [r["request_id"] for r in two["data"]["newest"]] == [70002, 69990]
+    assert two["data"]["total"] == 4 and len(two["evidence"]) == 2
+
+    fake.calls.clear()
+    counts_only = execute(busy, "crm_service_request_summary", {"limit": 0}).envelope
+    assert counts_only["data"]["newest"] == [] and counts_only["evidence"] == []
+    assert counts_only["data"]["total"] == 4
+    assert _summary_commands(fake)["total"]["select"] == ["id"]
+
+    for limit in (-1, 11):
+        outcome = execute(busy, "crm_service_request_summary", {"limit": limit})
+        assert outcome.status == "invalid_arguments"
+
+
+def test_service_request_summary_keeps_counts_bitrix_returned_when_part_is_refused(busy):
+    fake = busy[4]
+    fake.refused = {"subject1"}
+    outcome = execute(busy, "crm_service_request_summary", {})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["total"] == 4 and data["by_stage"][0]["count"] == 2
+    # The refused subject is unknown, so no remainder is worked out from it.
+    assert data["by_subject"] == [
+        {"subject": "Request documents", "count": 2},
+        {"subject": "Add/Remove Driver", "count": None},
+    ]
+    assert any("unknown, not zero" in item for item in outcome.envelope["limitations"])
+
+    fake.refused = {"total"}
+    outcome = execute(busy, "crm_service_request_summary", {})
+    assert outcome.envelope["data"]["total"] is None
+    assert outcome.envelope["data"]["newest"] == []
+    assert outcome.envelope["data"]["by_subject"][-1] == {
+        "subject": "Add/Remove Driver",
+        "count": 1,
+    }
+
+    fake.refused = {"crm.item.list"}
+    outcome = execute(busy, "crm_service_request_summary", {})
+    assert outcome.status == "unavailable"
+    assert outcome.envelope["error_code"] == "crm.refused"
+
+
+def test_service_request_summary_caps_its_batches(busy, monkeypatch):
+    fake = busy[4]
+
+    def answer(self, method, payload):
+        if method == "crm.item.fields":
+            options = [{"ID": n, "VALUE": f"Subject {n}"} for n in range(1, 121)]
+            return {"result": {"fields": {SUBJECT: {"items": options}}}}
+        return _ORIGINAL_ANSWER(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    outcome = execute(busy, "crm_service_request_summary", {})
+    assert outcome.status == "ok", outcome.envelope
+    # 1 total + 2 stages + 120 subjects, cut to 100 commands in two batch requests.
+    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50]
+    data = outcome.envelope["data"]
+    assert data["by_subject"] == [
+        {"subject": "Subject 1", "count": 2},
+        {"subject": "Subject 2", "count": 1},
+    ]
+    assert any("some are left out" in item for item in outcome.envelope["limitations"])
+
+
+def test_service_request_summary_without_service_stages_counts_nothing(world, monkeypatch):
+    fake = world[4]
+    monkeypatch.setitem(globals(), "STAGES", [("DEAL_STAGE_1", "C1:WON", "Sold", "success")])
+    outcome = execute(world, "crm_service_request_summary", {})
+    assert outcome.status == "unavailable"
+    assert "batch" not in [m for m, _ in fake.calls]
 
 
 def test_crm_failure_is_a_safe_unavailable_result(world):

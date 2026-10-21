@@ -303,14 +303,41 @@ class SkillService:
         )
 
 
+_TOOL_NAME = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+
+
+@cache
+def _registered_tools():
+    # Imported here: the feature modules import this one.
+    from core.application.agent.registry import build_default_registry
+
+    return build_default_registry()
+
+
+def _tools_hidden_from(context: RequestContext) -> frozenset[str]:
+    registry = _registered_tools()
+    visible = {tool.name for tool in registry.visible_tools(context)}
+    return frozenset(name for name in registry.manifest()["tools"] if name not in visible)
+
+
+def _names(skill: Skill) -> set[str]:
+    """Words in a skill that look like tool names, e.g. coi_prepare."""
+
+    return set(_TOOL_NAME.findall(f"{skill.description}\n{skill.body}"))
+
+
 def skill_catalog_text(session: Session, context: RequestContext) -> str:
     """Keys, kinds and titles only; descriptions and bodies come back from skill_load.
 
     Skill text is written by people (or drafted by the model from whatever it
-    read), so as little of it as possible becomes a standing instruction.
+    read), so as little of it as possible becomes a standing instruction. A
+    skill that names a tool this caller cannot use is left out.
     """
 
-    skills = SkillService(session, context).list()[:MAX_CATALOG]
+    hidden = _tools_hidden_from(context)
+    skills = [
+        skill for skill in SkillService(session, context).list() if not _names(skill) & hidden
+    ][:MAX_CATALOG]
     if not skills:
         return ""
     lines = [

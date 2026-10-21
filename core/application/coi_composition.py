@@ -713,6 +713,12 @@ class CoiCompositionService:
         data["description"] = text
         return data
 
+    def job_request(self, job_uuid: str) -> dict[str, object] | None:
+        """The stored request of a visible single or bulk COI job (type, vehicles, description)."""
+
+        job = self._visible_coi_job(job_uuid)
+        return dict(job.request_json or {}) if job is not None else None
+
     def job_detail(self, job_uuid: str) -> CoiCompositionJobRead | None:
         job = self._visible_coi_job(job_uuid)
         if job is None:
@@ -846,7 +852,11 @@ class CoiCompositionService:
         artifact_uuid: str,
         byte_count: int,
         content: bytes | None = None,
+        channel: str | None = None,
     ) -> None:
+        """Record a delivered certificate. ``channel`` names where it went (for example
+        ``bitrix_upload``); by default a PDF or ZIP downloaded from the web."""
+
         detail = self.job_detail(job_uuid)
         policy_id = detail.policy_id if detail is not None else None
         if policy_id is None:
@@ -854,15 +864,16 @@ class CoiCompositionService:
             request = dict(request_job.request_json or {}) if request_job else {}
             policy_id = int(request["policy_id"]) if request.get("policy_id") is not None else 0
         correlation_id = detail.correlation_id if detail else None
+        delivery_channel = channel or (
+            "bulk_zip"
+            if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+            else "single_pdf"
+        )
         self.record_generated_interests_for_job(
             job_uuid,
             delivered_sha256=self.delivered_hashes(job_uuid, content) if content else None,
             correlation_id=correlation_id,
-            delivery_channel=(
-                "bulk_zip"
-                if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
-                else "single_pdf"
-            ),
+            delivery_channel=delivery_channel,
         )
         self.delivery.record_coi_audit(
             "coi.downloaded",
@@ -875,6 +886,7 @@ class CoiCompositionService:
                 "artifact_uuid": artifact_uuid,
                 "byte_count": byte_count,
                 "job_type": detail.job_type if detail else None,
+                "delivery_channel": delivery_channel,
             },
         )
 

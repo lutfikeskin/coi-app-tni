@@ -24,6 +24,7 @@ from core.application.errors import (
     ResourceNotFoundError,
 )
 from core.application.report_jobs import (
+    ADDITIONAL_INTERESTS_JOB_TYPE,
     CUSTOMER_DIRECTORY_JOB_TYPE,
     EXPIRING_POLICIES_JOB_TYPE,
     FULL_POLICY_DATABASE_JOB_TYPE,
@@ -462,6 +463,7 @@ _JOB_TYPE_REPORT_KINDS = {
     CUSTOMER_DIRECTORY_JOB_TYPE: "customers",
     FULL_POLICY_DATABASE_JOB_TYPE: "full",
     SEARCH_RESULTS_JOB_TYPE: "search",
+    ADDITIONAL_INTERESTS_JOB_TYPE: "interests",
 }
 
 
