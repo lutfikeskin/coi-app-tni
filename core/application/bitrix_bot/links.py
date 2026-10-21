@@ -219,6 +219,7 @@ def link_by_code(
         forget_conversations(session, row.id)
     row.bitrix_user_id = str(bitrix_user_id)
     row.linked_at = now
+    _record_bitrix_user(session, user, str(bitrix_user_id))
     session.flush()
     actor = AuditActor(user_id=user.id, email=user.email or "", role=user.role or "user")
     _audit(session, "agent.bitrix_linked", actor, user.id, None)
@@ -242,6 +243,20 @@ def unlink(session: Session, context: RequestContext, now: datetime | None = Non
             session, "agent.bitrix_unlinked", context.actor, context.user_id, context.correlation_id
         )
     return was_linked
+
+
+def _record_bitrix_user(session: Session, user: AppUser, bitrix_user_id: str) -> None:
+    """Note the linked Bitrix account on the user, so tools that take "me" can find them.
+
+    The Bitrix sync's email match stays authoritative: a user it already matched, or
+    an id it gave someone else, is left alone.
+    """
+
+    if user.bitrix_user_id:
+        return
+    held = session.query(AppUser.id).filter(AppUser.bitrix_user_id == bitrix_user_id).first()
+    if held is None:
+        user.bitrix_user_id = bitrix_user_id
 
 
 def active_link(session: Session, *, tenant_id: int, bitrix_user_id: str):
@@ -357,6 +372,7 @@ def add_chat_member(
     link.bitrix_user_id = bitrix_id
     link.code_hash = link.code_expires_at = None
     link.linked_at = link.updated_at = now
+    _record_bitrix_user(session, user, bitrix_id)
     session.flush()
     forget_conversations(session, link.id)
     _audit(
@@ -380,6 +396,8 @@ def remove_chat_member(
     if user is None or user.role != UserRole.CHAT.value:
         return False
     user.status = "denied"
+    # Only the bot gave a chat user its Bitrix id (its address never matches the sync).
+    user.bitrix_user_id = None
     user.updated_at = now
     link = (
         session.query(BitrixBotLink)

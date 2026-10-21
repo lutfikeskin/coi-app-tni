@@ -285,6 +285,27 @@ def test_removing_a_person_stops_the_bot_and_adding_again_restores_them(engine):
         assert uow.session.query(AppUser).filter(AppUser.role == "chat").count() == 1
 
 
+def test_linked_people_are_known_by_their_bitrix_id(engine):
+    first = add_user(engine, email="first@example.com")
+    matched = add_user(engine, email="matched@example.com")
+    with UnitOfWork(engine) as uow:
+        # The Bitrix sync already matched this one by email.
+        uow.session.get(AppUser, matched).bitrix_user_id = "77"
+        uow.commit()
+    assert _link(engine, "1295", _code_for(engine, first)[0]) == "linked"
+    assert _link(engine, "88", _code_for(engine, matched)[0]) == "linked"
+    assert _add_member(engine, first, "42") == "added"
+    with UnitOfWork(engine) as uow:
+        assert uow.session.get(AppUser, first).bitrix_user_id == "1295"
+        assert uow.session.get(AppUser, matched).bitrix_user_id == "77"
+        chat = active_link(uow.session, tenant_id=1, bitrix_user_id="42").user_id
+        assert uow.session.get(AppUser, chat).bitrix_user_id == "42"
+        assert remove_chat_member(uow.session, context_for(first), chat, now=NOW)
+        uow.commit()
+    with UnitOfWork(engine) as uow:
+        assert uow.session.get(AppUser, chat).bitrix_user_id is None
+
+
 def test_only_admins_manage_bitrix_only_people(engine):
     operator = add_user(engine, email="op@example.com", role="operator")
     with UnitOfWork(engine) as uow, pytest.raises(ForbiddenError):
