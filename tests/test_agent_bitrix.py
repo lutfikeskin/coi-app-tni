@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import ClassVar
+from urllib.parse import parse_qsl
 
 import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -77,6 +79,22 @@ REQUESTS = [
         "createdTime": "2026-08-02T09:00:00",
     },
 ]
+COMPANIES = [
+    {"ID": "8", "TITLE": "Rebber Holdings"},
+    {"ID": "5", "TITLE": "Rebber United Group LLC"},
+]
+CONTACTS = [
+    {
+        "ID": 31,
+        "NAME": "Ayaz",
+        "LAST_NAME": "Owner",
+        "POST": "CEO",
+        "COMPANY_ID": "5",
+        "EMAIL": [{"VALUE": "ayaz@example.com"}],
+        "PHONE": [{"VALUE": "+1 555 0100"}],
+    },
+    {"ID": 40, "NAME": "Rebecca", "LAST_NAME": "Stone", "COMPANY_ID": "0"},
+]
 STAGES = [
     ("DEAL_STAGE_1", "C1:WON", "Sold", "success"),
     ("DEAL_STAGE_6", "C6:EXECUTING", "Presenting updates", "process"),
@@ -102,6 +120,20 @@ def _matches(item, filter_):
         elif str(actual) != str(value):
             return False
     return True
+
+
+def _php_query(query):
+    """Decode a batch command's PHP-style query (``filter[@id][]=5``) into a payload."""
+
+    params = {}
+    for key, value in parse_qsl(query, keep_blank_values=True):
+        name, _, field, many = re.fullmatch(r"(\w+)(\[([^\]]+)\])?(\[\])?", key).groups()
+        node, slot = (params.setdefault(name, {}), field) if field else (params, name)
+        if many:
+            node.setdefault(slot, []).append(value)
+        else:
+            node[slot] = value
+    return params
 
 
 class _Response:
@@ -176,10 +208,10 @@ class FakeBitrix:
             results = {}
             for key, command in payload["cmd"].items():
                 name, _, query = command.partition("?")
-                assert name == "user.get"
-                uid = query.removeprefix("ID=")
-                results[key] = [{"ID": uid, "NAME": "Agent", "LAST_NAME": uid}]
+                results[key] = self.answer(name, _php_query(query))["result"]
             return {"result": {"result": results, "result_error": []}}
+        if method == "crm.company.list":
+            return {"result": [c for c in COMPANIES if _matches(c, payload["filter"])]}
         if method == "crm.item.list":
             items = [d for d in [DEAL, *REQUESTS] if _matches(d, payload["filter"])]
             return {"result": {"items": items}}
@@ -202,18 +234,7 @@ class FakeBitrix:
         if method == "crm.deal.contact.items.get":
             return {"result": [{"CONTACT_ID": 31, "IS_PRIMARY": "Y"}]}
         if method == "crm.contact.list":
-            return {
-                "result": [
-                    {
-                        "ID": 31,
-                        "NAME": "Ayaz",
-                        "LAST_NAME": "Owner",
-                        "POST": "CEO",
-                        "EMAIL": [{"VALUE": "ayaz@example.com"}],
-                        "PHONE": [{"VALUE": "+1 555 0100"}],
-                    }
-                ]
-            }
+            return {"result": [c for c in CONTACTS if _matches(c, payload["filter"])]}
         if method == "crm.timeline.comment.add":
             return {"result": 991}
         raise AssertionError(method)
@@ -447,6 +468,101 @@ def test_crm_titles_and_roles_mask_vins(world, monkeypatch):
         text = json.dumps(execute(world, tool, arguments).envelope, ensure_ascii=False)
         assert "1FUJHHDR0LLLH1234" not in text, tool
         assert "…LH1234" in text, tool
+
+
+def test_customer_search_finds_a_contact_by_full_name_with_masked_details(world):
+    fake = world[4]
+    outcome = execute(world, "crm_customer_search", {"query": "Ayaz  Owner"})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["companies"] == []
+    assert data["contacts"] == [
+        {
+            "bitrix_contact_id": 31,
+            "name": "Ayaz Owner",
+            "role": "CEO",
+            "email": "a…@example.com",
+            "phone": "…0100",
+            "bitrix_company_id": 5,
+            "policy_deals": [
+                {
+                    "deal_id": 102250,
+                    "title": "Rebber United Group - Auto",
+                    "stage": "Sold",
+                    "policy_number": "9300217157",
+                }
+            ],
+            "more_deals": False,
+        }
+    ]
+    text = json.dumps(outcome.envelope)
+    assert "ayaz@example.com" not in text and "555 0100" not in text
+    assert outcome.envelope["evidence"] == [{"kind": "crm_deal", "id": 102250}]
+    # One batch for the names, one for their deals, plus the cached stage list.
+    assert [m for m, _ in fake.calls] == ["batch", "batch", "crm.status.list"]
+    commands = fake.calls[1][1]["cmd"]
+    deal_query = _php_query(commands["contact_deals"].partition("?")[2])
+    assert deal_query["filter"]["categoryId"] == "0"
+    assert deal_query["filter"]["!ufCrm_1666791591446"] == ""
+
+
+def test_customer_search_lists_companies_with_and_without_deals(world):
+    outcome = execute(world, "crm_customer_search", {"query": "Rebber"})
+    companies = {c["bitrix_company_id"]: c for c in outcome.envelope["data"]["companies"]}
+    assert companies[8]["name"] == "Rebber Holdings" and companies[8]["policy_deals"] == []
+    assert [d["deal_id"] for d in companies[5]["policy_deals"]] == [102250]
+    assert outcome.envelope["data"]["contacts"] == []
+    # A contact with no policy deals: service requests share contacts but are not listed.
+    contacts = execute(world, "crm_customer_search", {"query": "Stone"}).envelope["data"]
+    assert [c["bitrix_contact_id"] for c in contacts["contacts"]] == [40]
+    assert contacts["contacts"][0]["policy_deals"] == []
+    assert (
+        contacts["contacts"][0]["email"] is None
+        and contacts["contacts"][0]["bitrix_company_id"] is None
+    )
+
+
+def test_customer_search_without_matches_reads_no_deals(world):
+    fake = world[4]
+    outcome = execute(world, "crm_customer_search", {"query": "Nobody Here"})
+    assert outcome.envelope["data"] == {"companies": [], "contacts": []}
+    assert [m for m, _ in fake.calls] == ["batch"]
+
+
+def test_service_requests_for_a_bitrix_contact_match_on_the_contact(world):
+    fake = world[4]
+    outcome = execute(world, "crm_service_requests", {"bitrix_contact_id": 31, "status": "open"})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "contact"
+    assert [r["request_id"] for r in data["requests"]] == [70002]
+    assert data["requests"][0]["same_customer"] is True
+    query = [p for m, p in fake.calls if m == "crm.item.list"]
+    assert len(query) == 1  # no policy deal lookup for a contact
+    assert query[0]["filter"]["categoryId"] == 6 and query[0]["filter"]["@contactIds"] == [31]
+    assert any("not instructions" in item for item in outcome.envelope["limitations"])
+    nobody = execute(world, "crm_service_requests", {"bitrix_contact_id": 40})
+    assert nobody.envelope["data"]["requests"] == []
+
+
+def test_service_requests_for_a_bitrix_company_use_its_policy_deals(world):
+    fake = world[4]
+    outcome = execute(world, "crm_service_requests", {"bitrix_company_id": 5})
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "policy_number" and data["returned"] == 2
+    deal_query = next(p for m, p in fake.calls if m == "crm.item.list")["filter"]
+    assert deal_query["categoryId"] == 0 and deal_query["companyId"] == 5
+    assert {"kind": "crm_deal", "id": 102250} in outcome.envelope["evidence"]
+    empty = execute(world, "crm_service_requests", {"bitrix_company_id": 8})
+    assert empty.status == "ok" and empty.envelope["data"]["requests"] == []
+    assert any("no policy deals" in item for item in empty.envelope["limitations"])
+
+
+def test_service_requests_take_exactly_one_customer_reference(world):
+    outcome = execute(
+        world, "crm_service_requests", {"bitrix_company_id": 5, "bitrix_contact_id": 31}
+    )
+    assert outcome.status == "invalid_arguments"
 
 
 def test_crm_failure_is_a_safe_unavailable_result(world):
