@@ -1,8 +1,8 @@
 # Operations
 
 This runbook covers the FastAPI, Jinja, and HTMX application in this
-repository. The checked-in Railway configuration uses separate `web`,
-`worker`, and `scheduler` processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
+repository. Production runs separate `web`, `worker`, and `scheduler`
+processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
@@ -107,9 +107,9 @@ Redis, and object-storage credentials.
 
 `scripts/migrate.sh` validates settings and runs `python -m alembic upgrade head`
 for the `web` role; it skips migrations for the other roles. Run it
-once per release before the new `web` image serves traffic. On Railway,
-`railway.toml` runs it as the pre-deploy command and uses `/health/ready` as
-the health check.
+once per release before the new `web` image serves traffic: on Railway it is
+the `web` service's pre-deploy command (see [Railway service
+settings](#railway-service-settings)).
 
 `scripts/start.sh` (the image's default command) validates settings and starts:
 
@@ -131,13 +131,40 @@ correctly. `core/platform/log_streams.py` implements the split for loguru,
 Celery, and the Uvicorn log config. Command-line scripts (no `SERVICE_ROLE`)
 keep every log line on stderr because several print JSON reports on stdout.
 
+### Railway service settings
+
+The repository keeps no Railway configuration file. Railway stops reading
+`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and never
+reads its newer `.railway/` authoring files during a deploy, so these settings
+live on each service (Settings in the Railway dashboard, or
+`serviceInstanceUpdate` through `railway api`):
+
+| Setting | `web` | `worker` | `scheduler` | `bitrix-bot` |
+|---|---|---|---|---|
+| Source | this repository, branch `main` | same | same | same |
+| Dockerfile path | `Dockerfile` | `Dockerfile` | `Dockerfile` | `Dockerfile` |
+| Start command | none needed (the image runs `scripts/start.sh`) | same | same | same |
+| Pre-deploy command | `sh scripts/migrate.sh` | none | none | none |
+| Health check | `/health/ready`, 300 s timeout | none | none | none |
+| Restart policy | on failure, 5 retries | same | same | same |
+| Replicas | as needed | as needed | exactly 1 | at most 1 |
+| Config file path | none | none | none | none |
+| `SERVICE_ROLE` | `web` | `worker` | `scheduler` | `bitrix-bot` |
+
+Railway builds a root `Dockerfile` on its own (the build log says "Using
+detected Dockerfile!"); the path setting only makes that explicit. The image's
+start script picks the process from `SERVICE_ROLE`. The background roles serve
+no HTTP, so a health check there would fail every deploy. After a deploy,
+the deployment's details show the settings it actually used; check that the
+`web` deployment ran the pre-deploy command and that no config file was read.
+
 ### Bitrix chat bot on Railway
 
 1. Register the bot once and note its id (`scripts/register_bitrix_bot.py --apply`).
 2. Stop any other copy of the bot, for example one run locally with
    `scripts/run_bitrix_bot.py`; two copies would read the same queue.
-3. Add a service from this repository with the config file
-   `railway.background.toml`, one replica, and `SERVICE_ROLE=bitrix-bot`.
+3. Add a service from this repository with the `bitrix-bot` settings above
+   (one replica, `SERVICE_ROLE=bitrix-bot`).
 4. Give it the `web` service's variables (Railway variable references keep them
    in step) and the `BITRIX_BOT_*` variables from `CONFIGURATION.md`. Add
    `BITRIX_BOT_ID` to `web` too.
