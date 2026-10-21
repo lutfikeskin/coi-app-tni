@@ -135,6 +135,8 @@ class PolicySummary:
     responsible_agent: str = ""
     bitrix_deal_id: str = ""
     customer_id: int | None = None
+    # Fields the search text matched (PolicyQueryService.policy_search_matches).
+    matched_on: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
