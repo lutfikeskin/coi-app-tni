@@ -154,6 +154,7 @@ def letter_prepare(call: ToolCall, args: LetterPrepareInput) -> ToolResult:
             },
             payload=proposal,
             fingerprint=fingerprint(proposal),
+            scope_keys=("kind", "policy_id"),
         ),
     )
 

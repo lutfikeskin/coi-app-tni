@@ -722,14 +722,30 @@ class AgentStore:
     ) -> dict[str, Any]:
         run = self.active_run(run_id, fence)
         now = datetime.utcnow()
-        # A newer proposal of the same type supersedes older pending ones.
-        self.db.query(AgentAction).filter_by(
-            tenant_id=self.tenant_id,
-            user_id=self.user_id,
-            session_id=run.session_id,
-            action_type=action.action_type,
-            status="pending",
-        ).update({"status": "cancelled", "payload": None}, synchronize_session=False)
+        # A newer proposal supersedes older pending ones of the same type about the
+        # same thing (``scope_keys``); the caller tells the model which it replaced.
+        pending = (
+            self.db.query(AgentAction)
+            .filter_by(
+                tenant_id=self.tenant_id,
+                user_id=self.user_id,
+                session_id=run.session_id,
+                action_type=action.action_type,
+                status="pending",
+            )
+            .all()
+        )
+        replaced = [
+            older
+            for older in pending
+            if action.scope_keys is None
+            or all(
+                (older.payload or {}).get(key) == action.payload.get(key)
+                for key in action.scope_keys
+            )
+        ]
+        for older in replaced:
+            older.status, older.payload = "cancelled", None
         row = AgentAction(
             tenant_id=self.tenant_id,
             user_id=self.user_id,
@@ -747,7 +763,7 @@ class AgentStore:
         )
         self.db.add(row)
         self.db.flush()
-        return self.action_view(row)
+        return {**self.action_view(row), "replaced": [older.id for older in replaced]}
 
     def _close_tool_calls(self, run_id: str, code: str) -> None:
         self.db.query(AgentToolCall).filter_by(run_id=run_id, status="started").update(

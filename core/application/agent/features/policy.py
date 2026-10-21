@@ -175,8 +175,10 @@ def policy_get(call: ToolCall, args: PolicyGetInput) -> ToolResult:
             }
             for item in detail.coverages
         ),
+        # vehicle_id is what coi_prepare takes to list only some vehicles.
         "vehicles": lambda: tuple(
             {
+                "vehicle_id": item.id,
                 "year": item.year,
                 "make": item.make,
                 "model": item.model,

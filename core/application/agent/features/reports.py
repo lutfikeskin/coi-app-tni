@@ -105,6 +105,7 @@ def report_prepare(call: ToolCall, args: ReportPrepareInput) -> ToolResult:
             },
             payload=payload,
             fingerprint=fingerprint(payload),
+            scope_keys=("kind",),
         ),
         limitations=["No file exists until the person presses Create report."],
     )

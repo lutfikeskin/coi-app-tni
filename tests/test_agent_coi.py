@@ -508,3 +508,249 @@ def test_prepare_masks_vins_in_what_the_model_reads(world):
     model_text = "".join(seen)
     assert "1FUJHHDR0LLLH1234" not in model_text
     assert "…LH1234" in model_text
+
+
+def _executor(world):
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.platform.unit_of_work import UnitOfWork
+
+    return ToolExecutor(build_default_registry(), lambda: UnitOfWork(world.engine), world.runtime)
+
+
+def _run_tool(world, name, arguments):
+    return _executor(world).execute(name, arguments, context=world.context, allowed={name})
+
+
+TRUCK_VIN, TRAILER_VIN = "1FUJHHDR0LLLH1234", "1UYVS2539KU999888"
+
+
+def _second_vehicle(world, policy_key="auto", vin=TRAILER_VIN):
+    from core.database import Vehicle
+
+    db = get_session(world.engine)
+    try:
+        vehicle = Vehicle(policy_id=world.ids[policy_key], year=2019, make="Utility", vin=vin)
+        db.add(vehicle)
+        db.commit()
+        return int(vehicle.id)
+    finally:
+        db.close()
+
+
+def _vehicle_ids(world):
+    outcome = _run_tool(
+        world, "policy_get", {"policy_id": world.ids["auto"], "sections": ["vehicles"]}
+    )
+    assert outcome.status == "ok"
+    items = outcome.envelope["data"]["vehicles"]["items"]
+    return {item["vin"]: item["vehicle_id"] for item in items}
+
+
+def test_policy_get_returns_the_vehicle_ids_coi_prepare_takes(world):
+    trailer_id = _second_vehicle(world)
+    ids = _vehicle_ids(world)
+    assert len(ids) == 2 and trailer_id in ids.values()
+    assert all(isinstance(value, int) for value in ids.values())
+
+
+def _prepare_with(world, arguments):
+    import json as _json
+
+    seen = []
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if returned:
+            seen.extend(part.content for part in returned)
+            yield "Prepared."
+            return
+        yield {0: DeltaToolCall(name="coi_prepare", json_args=_json.dumps(arguments))}
+
+    _holder(world.engine)
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI", "k" * 20, 1))
+    proposed = [e["action"] for e in events if e["type"] == "action.proposed"]
+    return service, session, proposed, seen
+
+
+def test_selected_vehicles_are_the_only_ones_on_an_additional_insured_certificate(world):
+    trailer_id = _second_vehicle(world)
+    truck_id = next(vid for vin, vid in _vehicle_ids(world).items() if vin.endswith("LH1234"))
+    arguments = {
+        "policy_id": world.ids["auto"],
+        "holder_name": "HH EXPRESS INC",
+        "vehicle_ids": [truck_id],
+    }
+    service, session, proposed, seen = _prepare_with(world, arguments)
+    fields = {f["label"]: f["value"] for f in proposed[0]["summary"]["fields"]}
+    assert TRUCK_VIN in fields["Description"] and TRAILER_VIN not in fields["Description"]
+    assert "Freightliner" in fields["Vehicles"] and "Utility" not in fields["Vehicles"]
+    model_vehicles = seen[0]["data"]["vehicles"]
+    assert len(model_vehicles) == 1 and "…LH1234" in model_vehicles[0]
+
+    result = asyncio.run(service.confirm_action(session["id"], proposed[0]["id"], "c" * 20))
+    assert result["action_status"] == "executed"
+    db = get_session(world.engine)
+    try:
+        request = db.query(Job).one().request_json
+        assert request["vehicle_ids"] == [truck_id] and trailer_id not in request["vehicle_ids"]
+        assert f"Vehicle List: 2020 Freightliner Cascadia {TRUCK_VIN}" in request["description"]
+        assert TRAILER_VIN not in request["description"]
+    finally:
+        db.close()
+
+
+def test_without_a_selection_the_card_says_every_vehicle_is_listed(world):
+    _second_vehicle(world)
+    _, _, proposed, seen = _prepare_with(
+        world, {"policy_id": world.ids["auto"], "holder_name": "HH EXPRESS INC"}
+    )
+    fields = {f["label"]: f["value"] for f in proposed[0]["summary"]["fields"]}
+    assert fields["Vehicles"] == "All 2 on the policy (none selected)"
+    assert TRUCK_VIN in fields["Description"] and TRAILER_VIN in fields["Description"]
+    assert seen[0]["data"]["vehicles"] == "All 2 on the policy (none selected)"
+
+
+def test_unknown_vehicle_ids_are_refused_not_dropped(world):
+    arguments = {
+        "policy_id": world.ids["auto"],
+        "holder_name": "HH EXPRESS INC",
+        "vehicle_ids": [987654],
+    }
+    _, _, proposed, seen = _prepare_with(world, arguments)
+    assert proposed == []
+    assert seen[0]["status"] == "rejected" and seen[0]["error_code"] == "coi.unknown_vehicle"
+    assert "987654" in seen[0]["message"]
+
+
+def test_another_policys_vehicle_is_refused(world):
+    foreign_id = _second_vehicle(world, policy_key="other", vin="4V4NC9EH0JN000111")
+    arguments = {
+        "policy_id": world.ids["auto"],
+        "holder_name": "HH EXPRESS INC",
+        "vehicle_ids": [foreign_id],
+    }
+    _, _, proposed, seen = _prepare_with(world, arguments)
+    assert proposed == [] and seen[0]["error_code"] == "coi.unknown_vehicle"
+
+
+def _several_holders_stream(policy_id, holders, seen=None):
+    import json as _json
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if seen is not None:
+            seen[:] = [part.content for part in returned]
+        if len(returned) < len(holders):
+            args = {"policy_id": policy_id, "holder_name": holders[len(returned)]}
+            yield {0: DeltaToolCall(name="coi_prepare", json_args=_json.dumps(args))}
+        else:
+            yield "Prepared one card per holder."
+
+    return stream
+
+
+def test_certificates_for_several_holders_in_one_reply_all_stay_usable(world):
+    names = ("HH EXPRESS INC", "ACME LOGISTICS LLC", "BLUE RIDGE LEASING")
+    for name in names:
+        _holder(world.engine, name=name)
+    service = world.service(_several_holders_stream(world.ids["auto"], names))
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI for A, B and C", "k" * 20, 1))
+    proposed = [e["action"] for e in events if e["type"] == "action.proposed"]
+    assert len(proposed) == 3 and all(card["replaced"] == [] for card in proposed)
+    db = get_session(world.engine)
+    try:
+        assert [a.status for a in db.query(AgentAction).all()] == ["pending"] * 3
+    finally:
+        db.close()
+    for index, card in enumerate(proposed):
+        result = asyncio.run(service.confirm_action(session["id"], card["id"], f"{index}" * 20))
+        assert result["action_status"] == "executed"
+    db = get_session(world.engine)
+    try:
+        holders = sorted(job.request_json["holder_name"] for job in db.query(Job).all())
+        assert holders == sorted(names)
+    finally:
+        db.close()
+
+
+def test_a_new_card_for_the_same_holder_replaces_only_that_card_and_says_so(world):
+    names = ("HH EXPRESS INC", "ACME LOGISTICS LLC", "HH EXPRESS INC")
+    for name in names[:2]:
+        _holder(world.engine, name=name)
+    seen: list = []
+    service = world.service(_several_holders_stream(world.ids["auto"], names, seen))
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "COI for A and B", "k" * 20, 1))
+    first, second, third = [e["action"] for e in events if e["type"] == "action.proposed"]
+    assert (first["replaced"], second["replaced"], third["replaced"]) == ([], [], [first["id"]])
+    assert "replaced_earlier_cards" not in seen[1]["confirmation"]
+    note = seen[2]["confirmation"]["replaced_earlier_cards"]
+    assert note["count"] == 1 and "policy_id, holder_name" in note["note"]
+    db = get_session(world.engine)
+    try:
+        statuses = {a.id: a.status for a in db.query(AgentAction).all()}
+        assert statuses == {
+            first["id"]: "cancelled",
+            second["id"]: "pending",
+            third["id"]: "pending",
+        }
+    finally:
+        db.close()
+
+
+def test_holder_proposals_for_different_names_both_stay_usable(world):
+    import json as _json
+
+    holders = [
+        {"name": "Delta Express LLC", "address": "1 Main St", "city": "Dallas"},
+        {"name": "Omega Leasing Inc", "address": "9 Oak Ave", "city": "Austin"},
+    ]
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if len(returned) < len(holders):
+            args = {**holders[len(returned)], "state": "TX", "zip": "75201"}
+            yield {0: DeltaToolCall(name="coi_holder_add", json_args=_json.dumps(args))}
+        else:
+            yield "Proposed both."
+
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "Add both", "k" * 20, 1))
+    cards = [e["action"] for e in events if e["type"] == "action.proposed"]
+    assert len(cards) == 2
+    for index, card in enumerate(cards):
+        result = asyncio.run(service.confirm_action(session["id"], card["id"], f"{index}" * 20))
+        assert result["action_status"] == "executed"
+
+
+def test_proposals_without_scope_keys_still_replace_every_pending_one_of_their_type(world):
+    from core.agent_models import AgentRun
+    from core.application.agent.contracts import PreparedAction
+    from core.application.agent.store import AgentStore
+    from core.platform.unit_of_work import UnitOfWork
+
+    _, _, _, proposed = _prepare(world)
+    original = proposed[0]["action"]["id"]
+    with UnitOfWork(world.engine) as uow:
+        run = uow.session.query(AgentRun).one()
+        run.status = "running"
+        store = AgentStore(uow.session, world.context, world.runtime.agent_settings)
+        other = PreparedAction(
+            action_type="coi.generate_single",
+            summary={},
+            payload={"policy_id": world.ids["auto"], "holder_name": "SOMEONE ELSE"},
+            fingerprint="f" * 64,
+            scope_keys=("policy_id", "holder_name"),
+        )
+        other_view = store.stage_action(run.id, run.fence, other, None)
+        assert other_view["replaced"] == []
+        unscoped = PreparedAction(
+            action_type="coi.generate_single", summary={}, payload={}, fingerprint="f" * 64
+        )
+        view = store.stage_action(run.id, run.fence, unscoped, None)
+        assert sorted(view["replaced"]) == sorted([original, other_view["id"]])

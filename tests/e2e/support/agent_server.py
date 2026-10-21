@@ -41,6 +41,22 @@ async def scripted(messages, info):
     """Deterministic behaviour keyed on the latest user text."""
 
     prompt, returned = _prompt(messages), _returned(messages)
+    if "twice" in prompt:
+        # The same certificate prepared twice: the second card replaces the first.
+        if not returned:
+            yield {
+                0: DeltaToolCall(
+                    name="policy_search", json_args=json.dumps({"query": "9300217157"})
+                )
+            }
+            return
+        if len(returned) < 3:
+            policy_id = returned[0].content["data"]["policies"][0]["policy_id"]
+            args = {"policy_id": policy_id, "holder_name": "HH EXPRESS INC"}
+            yield {0: DeltaToolCall(name="coi_prepare", json_args=json.dumps(args))}
+            return
+        yield "Prepared it again. Use the newer card."
+        return
     if "coi" in prompt:
         if not returned:
             yield {

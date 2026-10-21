@@ -88,8 +88,8 @@ class COIWorkflowService:
     def build_generation_payload(self, policy, overrides: dict | None = None) -> dict:
         return self.payload_service.build_generation_payload(policy, overrides=overrides)
 
-    def prepare_coi_data(self, policy):
-        return self.payload_service.prepare_coi_data(policy)
+    def prepare_coi_data(self, policy, vehicles=None):
+        return self.payload_service.prepare_coi_data(policy, vehicles=vehicles)
 
     def default_description(
         self,
@@ -98,7 +98,8 @@ class COIWorkflowService:
         selected_vehicle_objs,
         holder_name: str,
     ) -> str:
-        _, desc_lines = self.prepare_coi_data(policy)
+        # A selection limits the Vehicle List to those vehicles; none lists them all.
+        _, desc_lines = self.prepare_coi_data(policy, vehicles=selected_vehicle_objs or None)
         if coi_type == "Lienholder":
             desc_lines = [line for line in desc_lines if not line.startswith("Vehicle List:")]
         desc_lines.append("Radius of Operation: Unlimited")

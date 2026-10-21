@@ -52,6 +52,19 @@ class _OutcomeUnknownError(Exception):
     """A remote action succeeded but its outcome could not be recorded."""
 
 
+def _replaced_note(count: int, scope_keys: tuple[str, ...] | None) -> dict[str, Any]:
+    """What the model is told when a new card cancels earlier pending ones."""
+
+    about = (
+        f"for the same {', '.join(scope_keys)}" if scope_keys else "of the same type in this chat"
+    )
+    return {
+        "count": count,
+        "note": f"This card replaced {count} earlier pending card(s) {about}. Their buttons "
+        "no longer work; tell the person to use this card.",
+    }
+
+
 class AgentService:
     """One instance per HTTP request; never shared across callers."""
 
@@ -512,6 +525,10 @@ class _TurnRunner:
         self.evidence.extend(outcome.evidence)
         if action_view is not None:
             self.side_events.append({"type": "action.proposed", "action": action_view})
+            if action_view["replaced"]:
+                outcome.envelope["confirmation"]["replaced_earlier_cards"] = _replaced_note(
+                    len(action_view["replaced"]), outcome.action.scope_keys
+                )
         return outcome.envelope
 
     async def _events(self) -> AsyncIterator[dict[str, Any]]:
