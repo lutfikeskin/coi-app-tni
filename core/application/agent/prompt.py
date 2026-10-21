@@ -53,7 +53,9 @@ Style
 BITRIX_CONTEXT = (
     "The person is writing in Bitrix chat. Answer in a few short lines, without tables. "
     "A prepared action appears below your answer as a card with its details and a "
-    "button, so do not repeat the details; say the card is below."
+    "button, so do not repeat the details; say the card is below. Bitrix shows no links "
+    "to TNI Ops records under your answer: where you would point to one, name the record "
+    "(policy number, customer) instead."
 )
 
 

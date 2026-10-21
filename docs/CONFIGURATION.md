@@ -36,7 +36,7 @@ Unless a row says otherwise, give all roles the same environment.
 | `REDIS_URL` | all | **Secret.** Celery broker and rate-limit store. Production requires `rediss://` (TLS, certificate verification on) with the same private-network exception as `DATABASE_URL`. |
 | `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL`, `REDIS_URL`, and `WEB_S3_ENDPOINT_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (one Docker network on one host, VPC peering, sidecar tunnel). Prefer `*.internal` aliases, which need no override. |
 | `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
-| `WEB_PUBLIC_ORIGIN` | web, bitrix-bot | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks, and by the bot for its links into the app. |
+| `WEB_PUBLIC_ORIGIN` | web, bitrix-bot | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks, and by the bot to point people who are not linked yet to the Bitrix chat page. Bot answers never link into the app. |
 | `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs or CIDR ranges of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy, for example when its port is not published outside a Docker network. |
 | `GOOGLE_OAUTH_CLIENT_ID` | web | Google OAuth client ID. Production login is Google sign-in only. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |

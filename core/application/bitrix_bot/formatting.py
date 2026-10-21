@@ -6,7 +6,9 @@ square brackets become parentheses, so it can never write a tag (Bitrix
 clicks them, and ``[url=...]`` makes links); web addresses are defanged
 (``hxxps://``); ``>>`` quote markers are dropped. Only then is the Markdown
 subset the assistant writes converted to Bitrix tags, and the only links in a
-reply are the server-built ones added here (sources and the conversation).
+reply are the server-built ones added here: Bitrix CRM records. A reply never
+links into TNI Ops, because everyone in a group chat sees it, including
+Bitrix-only people who cannot sign in there.
 """
 
 from __future__ import annotations
@@ -115,14 +117,12 @@ def _split(text: str, limit: int) -> list[str]:
 def footer(
     *,
     prepared: list[str],
-    conversation_url: str | None,
+    can_confirm: bool,
     sources: list[ReplyLink],
 ) -> str:
     parts: list[str] = []
-    if prepared and conversation_url:
-        parts.append(
-            f"To finish, [url={conversation_url}]confirm it in TNI Ops[/url] within 10 minutes."
-        )
+    if prepared and can_confirm:
+        parts.append("To finish, confirm it in TNI Ops within 10 minutes.")
     elif prepared:
         parts.append("This can only be confirmed in TNI Ops.")
     if sources:
@@ -134,7 +134,7 @@ def to_bitrix(
     text: str,
     *,
     prepared: list[str] | None = None,
-    conversation_url: str | None = None,
+    can_confirm: bool = False,
     sources: list[ReplyLink] | None = None,
     limit: int = MAX_MESSAGE_CHARS,
 ) -> list[str]:
@@ -143,7 +143,7 @@ def to_bitrix(
     body = markdown_to_bbcode(text) or "(No answer text.)"
     tail = footer(
         prepared=list(prepared or []),
-        conversation_url=conversation_url,
+        can_confirm=can_confirm,
         sources=list(sources or []),
     )
     messages = _split(body, limit)
