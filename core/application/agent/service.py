@@ -83,6 +83,7 @@ class AgentService:
         app_runtime: Any = None,
         settings_source: Callable[[], AgentSettings] | None = None,
         skills: Callable[[Session, RequestContext], str] | None = None,
+        access_check: Callable[[Session], None] | None = None,
     ) -> None:
         self.context = require_agent_access(context)
         self.unit_of_work = unit_of_work
@@ -96,6 +97,7 @@ class AgentService:
         self.app_runtime = app_runtime
         self.settings_source = settings_source
         self.skills = skills
+        self.access_check = access_check
 
     # Access ---------------------------------------------------------------
 
@@ -104,7 +106,9 @@ class AgentService:
 
         Returns the capabilities the account's role grants now, so each tool
         and each confirmed action can require its own capabilities against
-        them rather than against the request's snapshot.
+        them rather than against the request's snapshot. A caller outside the
+        browser (the Bitrix chat bot) passes ``access_check`` to re-check its
+        own channel the same way; it raises ``ForbiddenError`` when revoked.
         """
 
         current = self.settings_source() if self.settings_source else self.settings
@@ -129,6 +133,8 @@ class AgentService:
             )
             if web is None:
                 raise ForbiddenError("Your session ended.", error_code="agent.access_revoked")
+        if self.access_check is not None:
+            self.access_check(session)
         return granted
 
     def require_current(self, session: Session, capabilities) -> None:
@@ -541,7 +547,10 @@ class _TurnRunner:
 
         skills = await asyncio.to_thread(service._in_uow, skills_text)
         instructions = build_instructions(
-            service.registry.instructions(tools), page=self.admission.page, skills=skills
+            service.registry.instructions(tools),
+            page=self.admission.page,
+            skills=skills,
+            channel=self.admission.channel,
         )
         runtime = service.runtime_factory(service.settings)
         limits = RuntimeLimits(

@@ -18,6 +18,9 @@ class UserRole(str, Enum):
     DENIED = "denied"
     OPERATOR = "operator"
     ADMIN = "admin"
+    # Bitrix-only people an admin added to the TNI Assistant bot. They have no
+    # TNI Ops sign-in: web sessions accept only operators and admins.
+    CHAT = "chat"
     SYSTEM = "system"
 
     @classmethod
@@ -71,6 +74,15 @@ _OPERATOR_CAPABILITIES = frozenset(
     }
 )
 
+_CHAT_CAPABILITIES = frozenset(
+    {
+        Capability.POLICY_READ,
+        Capability.BITRIX_READ,
+        Capability.AGENT_USE,
+        Capability.COI_COMPOSE,
+    }
+)
+
 _ADMIN_CAPABILITIES = frozenset(Capability)
 
 
@@ -82,6 +94,8 @@ def capabilities_for_role(role: UserRole | str | None) -> frozenset[Capability]:
         return _ADMIN_CAPABILITIES
     if normalized is UserRole.OPERATOR:
         return _OPERATOR_CAPABILITIES
+    if normalized is UserRole.CHAT:
+        return _CHAT_CAPABILITIES
     return frozenset()
 
 

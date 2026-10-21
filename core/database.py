@@ -1964,6 +1964,16 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                 "ON extraction_runs (actor_user_id, started_at)"
             )
         )
+    if "agent_sessions" in table_names:
+        # Bitrix chat conversations are marked; earlier ones are web conversations.
+        agent_session_cols = {c["name"] for c in insp.get_columns("agent_sessions")}
+        if "channel" not in agent_session_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE agent_sessions "
+                    "ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT 'web'"
+                )
+            )
 
 
 def init_db(db_name="insurance_data.db"):
@@ -2052,4 +2062,7 @@ from core import history_model
 PolicyHistory = history_model.PolicyHistory
 
 # Register the assistant tables with the shared metadata. Do not move.
-from core import agent_models  # noqa: F401
+from core import (
+    agent_models,  # noqa: F401
+    bitrix_bot_models,  # noqa: F401
+)

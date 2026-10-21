@@ -140,6 +140,10 @@
               <dt>Gmail</dt>
               <dd>{% include "fragments/gmail_status.html" %}</dd>
             </div>
+            {% if bitrix_chat_visible %}<div>
+              <dt>Bitrix chat</dt>
+              <dd><a href="/bitrix-chat">Link your account</a></dd>
+            </div>{% endif %}
             {% if usage_visible %}<div>
               <dt>Usage</dt>
               <dd>{{ usage_status }}</dd>

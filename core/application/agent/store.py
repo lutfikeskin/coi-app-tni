@@ -105,6 +105,7 @@ class Admission:
     history: list[dict[str, Any]] = field(default_factory=list)
     page: dict[str, Any] | None = None
     notes: tuple[str, ...] = ()
+    channel: str = "web"
 
 
 def hash_key(value: str) -> str:
@@ -150,7 +151,7 @@ class AgentStore:
             "updated_at": row.updated_at,
         }
 
-    def create(self, *, model: str, codec: str) -> dict[str, Any]:
+    def create(self, *, model: str, codec: str, channel: str = "web") -> dict[str, Any]:
         self._budget_lock()
         count = (
             self.db.query(func.count(AgentSession.id))
@@ -169,6 +170,7 @@ class AgentStore:
             status="active",
             model=model,
             codec=codec,
+            channel=channel,
         )
         self.db.add(row)
         self.db.flush()
@@ -580,6 +582,7 @@ class AgentStore:
             history=history,
             page=page,
             notes=notes,
+            channel=row.channel or "web",
         )
 
     def _user_charged_today(self, now: datetime) -> int:
@@ -888,6 +891,31 @@ class AgentStore:
         if run is None:
             raise ResourceNotFoundError("That reply is unavailable.")
         return {"id": run.id, "status": run.status, "error_code": run.error_code}
+
+    def run_reply(self, session_id: str, run_id: str) -> dict[str, Any]:
+        """A finished run's answer and sources, for a channel re-sending a reply it may have lost.
+
+        The text and sources are withheld, as in ``load``, when the run refers
+        to records the user can no longer open or its content has expired.
+        """
+
+        status = self.run_status(session_id, run_id)
+        run = self.db.get(AgentRun, run_id)
+        text, sources = "", []
+        if run.status == "completed" and self._run_permitted(run):
+            message = (
+                self.db.query(AgentMessage)
+                .filter(
+                    AgentMessage.run_id == run.id,
+                    AgentMessage.role == "assistant",
+                    AgentMessage.content.is_not(None),
+                )
+                .order_by(AgentMessage.sequence.desc())
+                .first()
+            )
+            text = message.content if message is not None else ""
+            sources = evidence_kinds.links(self.db, evidence_kinds.normalize(run.evidence or []))
+        return status | {"text": text, "sources": sources}
 
     def set_feedback(
         self, session_id: str, run_id: str, rating: str, comment: str | None

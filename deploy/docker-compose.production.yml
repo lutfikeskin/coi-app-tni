@@ -107,6 +107,17 @@ services:
     deploy:
       replicas: 1
 
+  bitrix-bot:
+    # The Bitrix chat bot. Exactly one instance: it polls the bot's event queue.
+    # Off unless started with `--profile bitrix-bot`, because it needs the
+    # BITRIX_BOT_* settings (docs/CONFIGURATION.md).
+    <<: *app
+    profiles: ["bitrix-bot"]
+    environment:
+      SERVICE_ROLE: bitrix-bot
+    deploy:
+      replicas: 1
+
   postgres:
     # Same major version as the Railway database (18): a dump restores only into
     # the same or a newer major version.

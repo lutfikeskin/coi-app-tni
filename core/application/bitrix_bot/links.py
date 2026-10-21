@@ -1,0 +1,402 @@
+"""Link a Bitrix user to a TNI Ops user with a one-time code.
+
+A signed-in user gets a short code in TNI Ops and sends it to the bot from
+Bitrix, which proves one person controls both accounts. Emails are never
+matched: the email on a Bitrix profile can be changed by its owner or by a
+Bitrix administrator.
+
+Codes are 8 characters from an alphabet without look-alikes, valid for ten
+minutes, stored only as a hash, and used once. A Bitrix user can be linked to
+one TNI Ops user at a time.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Literal
+
+from sqlalchemy.orm import Session
+
+from core.application.audit_telemetry_support import record_audit
+from core.application.authorization import (
+    Capability,
+    UserRole,
+    capabilities_for_role,
+    require_capability,
+)
+from core.application.context import RequestContext
+from core.audit import AuditActor
+from core.bitrix_bot_models import BitrixBotConversation, BitrixBotLink
+from core.database import AppUser
+
+CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
+CODE_LENGTH = 8
+CODE_TTL = timedelta(minutes=10)
+
+LinkOutcome = Literal["linked", "invalid", "taken", "not_allowed"]
+# Anything shaped like a code, written as "ABCD-2345", "ABCD 2345" or "ABCD2345".
+# A lookahead, so "link ABCD-2345" yields both "link ABCD" and "ABCD-2345".
+_CODE_SHAPE = re.compile(
+    r"(?<![0-9A-Z])(?=([0-9A-Z]{4}[- ]?[0-9A-Z]{4})(?![0-9A-Z]))", re.IGNORECASE
+)
+
+
+@dataclass(frozen=True)
+class LinkStatus:
+    linked: bool
+    linked_at: datetime | None
+    code_expires_at: datetime | None
+
+
+def normalize_code(value: str) -> str | None:
+    """``abcd-2345`` and ``ABCD 2345`` both become ``ABCD2345``; anything else is None."""
+
+    cleaned = "".join(character for character in value.upper() if character not in "- ")
+    if len(cleaned) != CODE_LENGTH or any(ch not in CODE_ALPHABET for ch in cleaned):
+        return None
+    return cleaned
+
+
+def codes_in(text: str) -> frozenset[str]:
+    """Every possible link code written anywhere in ``text``, normalized."""
+
+    found = (normalize_code(match.group(1)) for match in _CODE_SHAPE.finditer(text))
+    return frozenset(code for code in found if code)
+
+
+def cancel_codes(
+    session: Session, *, tenant_id: int, codes: frozenset[str], now: datetime | None = None
+) -> int:
+    """Cancel pending codes that other people have seen. Returns how many were cancelled."""
+
+    if not codes:
+        return 0
+    rows = (
+        session.query(BitrixBotLink)
+        .filter(
+            BitrixBotLink.tenant_id == tenant_id,
+            BitrixBotLink.code_hash.in_([_hash(code) for code in codes]),
+        )
+        .with_for_update()
+        .all()
+    )
+    for row in rows:
+        row.code_hash = row.code_expires_at = None
+        row.updated_at = now or datetime.utcnow()
+    session.flush()
+    return len(rows)
+
+
+def format_code(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(f"bitrix-link:{code}".encode()).hexdigest()
+
+
+def _tenant(context: RequestContext) -> int:
+    return int(context.tenant_id or 1)
+
+
+def _own_row(session: Session, context: RequestContext, *, lock: bool = False):
+    query = session.query(BitrixBotLink).filter_by(
+        tenant_id=_tenant(context), user_id=int(context.user_id)
+    )
+    if lock:
+        query = query.with_for_update()
+    return query.one_or_none()
+
+
+def forget_conversations(session: Session, link_id: int) -> None:
+    """Start fresh in every Bitrix chat: the old conversations stay in the assistant."""
+
+    session.query(BitrixBotConversation).filter_by(link_id=link_id).delete(
+        synchronize_session=False
+    )
+
+
+def _audit(session: Session, action: str, actor: AuditActor | None, user_id: int, correlation):
+    record_audit(
+        session,
+        action,
+        category="agent",
+        outcome="success",
+        actor=actor,
+        correlation_id=correlation,
+        object_type="app_user",
+        object_id=user_id,
+        metadata={"source": "bitrix"},
+        commit=False,
+    )
+
+
+def link_status(session: Session, context: RequestContext, now: datetime | None = None):
+    now = now or datetime.utcnow()
+    row = _own_row(session, context)
+    if row is None:
+        return LinkStatus(linked=False, linked_at=None, code_expires_at=None)
+    pending = row.code_expires_at if row.code_expires_at and row.code_expires_at > now else None
+    return LinkStatus(
+        linked=row.bitrix_user_id is not None, linked_at=row.linked_at, code_expires_at=pending
+    )
+
+
+def create_link_code(
+    session: Session, context: RequestContext, now: datetime | None = None
+) -> tuple[str, datetime]:
+    """A new code for the caller, replacing any earlier one. Returns the code and its expiry."""
+
+    require_capability(context, Capability.AGENT_USE)
+    now = now or datetime.utcnow()
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    row = _own_row(session, context, lock=True)
+    if row is None:
+        row = BitrixBotLink(
+            tenant_id=_tenant(context), user_id=int(context.user_id), created_at=now
+        )
+        session.add(row)
+    row.code_hash, row.code_expires_at = _hash(code), now + CODE_TTL
+    row.updated_at = now
+    session.flush()
+    _audit(
+        session, "agent.bitrix_link_code", context.actor, context.user_id, context.correlation_id
+    )
+    return format_code(code), row.code_expires_at
+
+
+def link_by_code(
+    session: Session,
+    *,
+    tenant_id: int,
+    bitrix_user_id: str,
+    code_text: str,
+    now: datetime | None = None,
+) -> LinkOutcome:
+    """Link ``bitrix_user_id`` to whoever created this code. The code is used up either way."""
+
+    now = now or datetime.utcnow()
+    code = normalize_code(code_text)
+    if code is None:
+        return "invalid"
+    row = (
+        session.query(BitrixBotLink)
+        .filter_by(tenant_id=tenant_id, code_hash=_hash(code))
+        .with_for_update()
+        .one_or_none()
+    )
+    if row is None or row.code_expires_at is None or row.code_expires_at <= now:
+        return "invalid"
+    row.code_hash = row.code_expires_at = None
+    row.updated_at = now
+    user = session.get(AppUser, row.user_id)
+    allowed = (
+        user is not None
+        and user.status == "approved"
+        and Capability.AGENT_USE in capabilities_for_role(user.role)
+    )
+    if not allowed:
+        session.flush()
+        return "not_allowed"
+    holder = (
+        session.query(BitrixBotLink.id)
+        .filter(
+            BitrixBotLink.tenant_id == tenant_id,
+            BitrixBotLink.bitrix_user_id == str(bitrix_user_id),
+            BitrixBotLink.id != row.id,
+        )
+        .first()
+    )
+    if holder is not None:
+        session.flush()
+        return "taken"
+    if row.bitrix_user_id != str(bitrix_user_id):
+        # A different Bitrix account starts fresh conversations.
+        forget_conversations(session, row.id)
+    row.bitrix_user_id = str(bitrix_user_id)
+    row.linked_at = now
+    session.flush()
+    actor = AuditActor(user_id=user.id, email=user.email or "", role=user.role or "user")
+    _audit(session, "agent.bitrix_linked", actor, user.id, None)
+    return "linked"
+
+
+def unlink(session: Session, context: RequestContext, now: datetime | None = None) -> bool:
+    """Remove the caller's link and any pending code. True if a Bitrix account was linked."""
+
+    row = _own_row(session, context, lock=True)
+    if row is None:
+        return False
+    was_linked = row.bitrix_user_id is not None
+    row.bitrix_user_id = row.code_hash = row.code_expires_at = None
+    row.linked_at = None
+    forget_conversations(session, row.id)
+    row.updated_at = now or datetime.utcnow()
+    session.flush()
+    if was_linked:
+        _audit(
+            session, "agent.bitrix_unlinked", context.actor, context.user_id, context.correlation_id
+        )
+    return was_linked
+
+
+def active_link(session: Session, *, tenant_id: int, bitrix_user_id: str):
+    """The link for this Bitrix user, or None."""
+
+    return (
+        session.query(BitrixBotLink)
+        .filter_by(tenant_id=tenant_id, bitrix_user_id=str(bitrix_user_id))
+        .one_or_none()
+    )
+
+
+# Bitrix-only people ----------------------------------------------------------
+#
+# An admin adds a Bitrix user by id. That creates an approved TNI Ops user with
+# the ``chat`` role and a reserved address no sign-in can match (".invalid" is
+# reserved, RFC 2606), linked to the Bitrix user without a code. Web sessions
+# refuse the ``chat`` role, so these people reach the assistant only in Bitrix.
+
+CHAT_EMAIL_DOMAIN = "bitrix.invalid"
+MemberOutcome = Literal["added", "exists", "taken", "invalid"]
+
+
+@dataclass(frozen=True)
+class ChatMember:
+    user_id: int
+    bitrix_user_id: str
+    name: str
+    added_at: datetime | None
+
+
+def chat_email(bitrix_user_id: str) -> str:
+    return f"bitrix-{bitrix_user_id}@{CHAT_EMAIL_DOMAIN}"
+
+
+def valid_bitrix_user_id(value: str) -> str | None:
+    cleaned = value.strip()
+    if not cleaned.isdigit() or len(cleaned) > 12 or int(cleaned) <= 0:
+        return None
+    return str(int(cleaned))
+
+
+def chat_members(session: Session, context: RequestContext) -> list[ChatMember]:
+    require_capability(context, Capability.ADMIN_USERS)
+    rows = (
+        session.query(AppUser, BitrixBotLink)
+        .join(BitrixBotLink, BitrixBotLink.user_id == AppUser.id)
+        .filter(
+            BitrixBotLink.tenant_id == _tenant(context),
+            BitrixBotLink.bitrix_user_id.isnot(None),
+            AppUser.role == UserRole.CHAT.value,
+            AppUser.status == "approved",
+        )
+        .order_by(AppUser.name, AppUser.id)
+        .all()
+    )
+    return [
+        ChatMember(
+            user_id=user.id,
+            bitrix_user_id=str(link.bitrix_user_id),
+            name=user.name or f"Bitrix user {link.bitrix_user_id}",
+            added_at=link.linked_at,
+        )
+        for user, link in rows
+    ]
+
+
+def add_chat_member(
+    session: Session,
+    context: RequestContext,
+    *,
+    bitrix_user_id: str,
+    name: str,
+    now: datetime | None = None,
+) -> MemberOutcome:
+    """Let a Bitrix user use the bot without a TNI Ops sign-in."""
+
+    require_capability(context, Capability.ADMIN_USERS)
+    now = now or datetime.utcnow()
+    bitrix_id = valid_bitrix_user_id(bitrix_user_id)
+    if bitrix_id is None:
+        return "invalid"
+    tenant = _tenant(context)
+    holder = active_link(session, tenant_id=tenant, bitrix_user_id=bitrix_id)
+    if holder is not None:
+        owner = session.get(AppUser, holder.user_id)
+        if owner is not None and owner.role == UserRole.CHAT.value and owner.status == "approved":
+            return "exists"
+        # Linked to someone who signs in to TNI Ops: they unlink first.
+        return "taken"
+    email = chat_email(bitrix_id)
+    user = session.query(AppUser).filter(AppUser.email == email).one_or_none()
+    if user is None:
+        user = AppUser(email=email, created_at=now)
+        session.add(user)
+    user.name = name.strip()[:120] or f"Bitrix user {bitrix_id}"
+    user.domain = CHAT_EMAIL_DOMAIN
+    user.role = UserRole.CHAT.value
+    user.status = "approved"
+    user.approved_by = context.actor.email if context.actor else None
+    user.approved_at = now
+    user.updated_at = now
+    session.flush()
+    link = (
+        session.query(BitrixBotLink)
+        .filter_by(tenant_id=tenant, user_id=user.id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if link is None:
+        link = BitrixBotLink(tenant_id=tenant, user_id=user.id, created_at=now)
+        session.add(link)
+    link.bitrix_user_id = bitrix_id
+    link.code_hash = link.code_expires_at = None
+    link.linked_at = link.updated_at = now
+    session.flush()
+    forget_conversations(session, link.id)
+    _audit(
+        session,
+        "agent.bitrix_chat_member_added",
+        context.actor,
+        user.id,
+        context.correlation_id,
+    )
+    return "added"
+
+
+def remove_chat_member(
+    session: Session, context: RequestContext, user_id: int, now: datetime | None = None
+) -> bool:
+    """Stop a Bitrix-only person using the bot; a reply in progress stops too."""
+
+    require_capability(context, Capability.ADMIN_USERS)
+    now = now or datetime.utcnow()
+    user = session.get(AppUser, user_id)
+    if user is None or user.role != UserRole.CHAT.value:
+        return False
+    user.status = "denied"
+    user.updated_at = now
+    link = (
+        session.query(BitrixBotLink)
+        .filter_by(tenant_id=_tenant(context), user_id=user.id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if link is not None:
+        link.bitrix_user_id = link.linked_at = None
+        link.updated_at = now
+        forget_conversations(session, link.id)
+    session.flush()
+    _audit(
+        session,
+        "agent.bitrix_chat_member_removed",
+        context.actor,
+        user.id,
+        context.correlation_id,
+    )
+    return True

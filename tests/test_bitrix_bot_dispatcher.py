@@ -1,0 +1,611 @@
+"""The Bitrix bot process end to end: fake Bitrix, scripted fake model, synthetic SQLite data."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from datetime import datetime, timedelta
+
+import pytest
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+from core.agent_models import AgentAction, AgentRun, AgentSession
+from core.application.agent.prompt import BITRIX_CONTEXT
+from core.application.artifact_storage import InMemoryArtifactStore
+from core.application.bitrix_bot import dispatcher as texts
+from core.application.bitrix_bot.bot import BitrixBot
+from core.application.bitrix_bot.links import create_link_code
+from core.application.bitrix_bot.settings import BitrixBotSettings
+from core.bitrix_bot_models import (
+    BitrixBotConversation,
+    BitrixBotInbox,
+    BitrixBotLink,
+    BitrixBotState,
+)
+from core.platform.runtime import AppRuntime
+from core.platform.unit_of_work import UnitOfWork
+from integrations.agent.pydantic_runtime import PydanticAIRuntime
+from integrations.bitrix.bot_client import BotEvent, EventBatch
+from integrations.bitrix.client import BitrixApiError
+from tests.agent_support import add_user, context_for, make_engine, seed_policies
+
+ORIGIN = "https://ops.example.com"
+PERSON = "1295"
+
+
+class FakeBitrixBot:
+    """Queues event batches; records what the bot sends. Set ``fail_sends`` to refuse sends."""
+
+    def __init__(self):
+        self.batches: list[list[BotEvent]] = []
+        self.sent: list[tuple[str, str]] = []
+        self.replies: list[int | None] = []
+        self.cards: list[tuple[str, str, dict | None, list]] = []
+        self.uploads: list[tuple[str, str, bytes, str]] = []
+        self.left: list[str] = []
+        self.thinking_calls = 0
+        self.fail_sends = 0
+        self.offsets: list[int | None] = []
+        self._next = 100
+
+    def events(self, offset, *, limit=50):
+        self.offsets.append(offset)
+        events = self.batches.pop(0) if self.batches else []
+        self._next += len(events)
+        return EventBatch(events=events, next_offset=self._next if events else None, has_more=False)
+
+    def send(self, dialog_id, text, *, reply_to=None):
+        if self.fail_sends:
+            self.fail_sends -= 1
+            raise BitrixApiError("Bitrix imbot.v2.Chat.Message.send request failed: Timeout")
+        self.sent.append((dialog_id, text))
+        self.replies.append(reply_to)
+        return len(self.sent)
+
+    def send_card(self, dialog_id, text, *, attach=None, keyboard=None):
+        self.cards.append((dialog_id, text, attach, keyboard or []))
+        return len(self.cards)
+
+    def upload_file(self, dialog_id, name, content, *, message=""):
+        self.uploads.append((dialog_id, name, content, message))
+        return len(self.uploads)
+
+    def thinking(self, dialog_id, *, seconds=30):
+        self.thinking_calls += 1
+
+    def leave(self, dialog_id):
+        self.left.append(dialog_id)
+
+    def texts(self):
+        return [text for _, text in self.sent]
+
+
+_ids = iter(range(5000, 10_000))
+
+
+def event(
+    text="Which policy expires soonest?",
+    *,
+    kind="message",
+    author=PERSON,
+    private=True,
+    accepted=True,
+    sent_at=None,
+    event_id=None,
+):
+    number = event_id or next(_ids)
+    return BotEvent(
+        event_id=str(number),
+        kind=kind,
+        dialog_id=author if private else "chat9",
+        author_id=author,
+        message_id=str(number) if kind == "message" else None,
+        text=text if kind != "join" else "",
+        is_system=False,
+        is_private=private,
+        accepted=accepted,
+        sent_at=sent_at or datetime.utcnow(),
+    )
+
+
+class Model:
+    """Searches policies once, then answers. Counts model streams."""
+
+    def __init__(self, tool="policy_search", args=None, answer="Found **9300217157**."):
+        self.calls = 0
+        self.tool = tool
+        self.args = args if args is not None else {"query": "9300217157"}
+        self.answer = answer
+        self.before = None
+        self.instructions = ""
+
+    async def stream(self, messages, info):
+        self.calls += 1
+        self.instructions = next(
+            (message.instructions for message in messages if getattr(message, "instructions", "")),
+            "",
+        )
+        if self.before is not None:
+            self.before()
+        if any(part.part_kind == "tool-return" for message in messages for part in message.parts):
+            yield self.answer
+            return
+        yield {0: DeltaToolCall(name=self.tool, json_args=json.dumps(self.args))}
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake-model")
+    engine = make_engine(tmp_path)
+    seed_policies(engine)
+    admin = add_user(engine)
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    model = Model()
+    runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(stream_function=model.stream)
+    )
+    settings = BitrixBotSettings(
+        enabled=True,
+        webhook_url="https://tni.bitrix24.com/rest/1/x/",
+        bot_token="token",
+        bot_id=676,
+        public_origin=ORIGIN,
+    )
+    fake = FakeBitrixBot()
+    bot = BitrixBot(runtime, settings, fake, owner="test-bot")
+    return {
+        "engine": engine,
+        "admin": admin,
+        "runtime": runtime,
+        "model": model,
+        "fake": fake,
+        "bot": bot,
+        "settings": settings,
+    }
+
+
+async def _drain(bot: BitrixBot):
+    while bot.running:
+        await asyncio.gather(*list(bot.running.values()))
+        await bot.dispatch()
+
+
+def cycle(world, *events):
+    """One poll with ``events``, then answer everything that can be answered."""
+
+    if events:
+        world["fake"].batches.append(list(events))
+
+    async def run():
+        result = await world["bot"].poll_once()
+        await world["bot"].dispatch()
+        await _drain(world["bot"])
+        return result
+
+    return asyncio.run(run())
+
+
+def link(world, bitrix_user=PERSON):
+    with UnitOfWork(world["engine"]) as uow:
+        code, _ = create_link_code(uow.session, context_for(world["admin"]))
+        uow.commit()
+    cycle(world, event(f"/link {code}", author=bitrix_user))
+    assert world["fake"].texts()[-1] == texts.LINKED
+
+
+def inbox_rows(world):
+    with UnitOfWork(world["engine"]) as uow:
+        return [
+            (row.status, row.error_code, row.text, row.run_id)
+            for row in uow.session.query(BitrixBotInbox).order_by(BitrixBotInbox.id)
+        ]
+
+
+def test_unlinked_people_are_told_how_to_link_and_the_model_is_not_called(world):
+    cycle(world, event())
+    reply = world["fake"].texts()[-1]
+    assert "Ask a TNI Ops admin to add you" in reply
+    assert f"[url={ORIGIN}/bitrix-chat]" in reply
+    assert world["model"].calls == 0
+    assert inbox_rows(world) == [("answered", "bitrix_bot.not_linked", None, None)]
+
+
+def test_a_linked_admin_gets_a_short_answer_with_sources(world):
+    link(world)
+    cycle(world, event("Which policy expires soonest?"))
+    reply = world["fake"].texts()[-1]
+    assert reply.startswith("Found [b]9300217157[/b].")
+    assert "Checked" not in reply
+    assert BITRIX_CONTEXT in world["model"].instructions
+    assert f"[url={ORIGIN}/database/policies/" in reply
+    assert world["fake"].thinking_calls >= 1
+    with UnitOfWork(world["engine"]) as uow:
+        conversation = uow.session.query(AgentSession).one()
+        assert conversation.channel == "bitrix"
+        assert conversation.user_id == world["admin"]
+        mapped = uow.session.query(BitrixBotConversation).one()
+        assert (mapped.dialog_id, mapped.agent_session_id) == (PERSON, conversation.id)
+    status, code, text, run_id = inbox_rows(world)[-1]
+    assert (status, code, text) == ("answered", None, None)
+    assert run_id is not None
+
+
+def test_follow_ups_continue_the_conversation_and_new_starts_another(world):
+    link(world)
+    cycle(world, event("first"))
+    cycle(world, event("second"))
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(AgentSession).count() == 1
+        assert uow.session.query(AgentRun).count() == 2
+    cycle(world, event("/new"))
+    assert world["fake"].texts()[-1] == texts.NEW_STARTED
+    cycle(world, event("third"))
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(AgentSession).count() == 2
+    cycle(world, event("/new Which policy expires soonest?"))
+    assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(AgentSession).count() == 3
+
+
+def test_command_words_without_a_slash_are_questions(world):
+    link(world)
+    for question in ("new", "help", "link the COI to this deal", "New policies this week?"):
+        cycle(world, event(question))
+        assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
+    assert world["model"].calls >= 4
+    assert not any(code == "bitrix_bot.link_invalid" for _, code, _, _ in inbox_rows(world))
+
+
+def test_slash_commands(world):
+    cycle(world, event("/help"))
+    assert "Ask a TNI Ops admin to add you" in world["fake"].texts()[-1]
+    link(world)
+    cycle(world, event("/HELP"))
+    assert world["fake"].texts()[-1] == texts.HELP
+    cycle(world, event("/nwe"))
+    assert world["fake"].texts()[-1] == "I don't know /nwe. Commands: /new, /help."
+    cycle(world, event("/link"))
+    assert "Ask a TNI Ops admin to add you" in world["fake"].texts()[-1]
+    assert world["model"].calls == 0
+    cycle(world, event("/database/policies/1 what is this?"))
+    assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
+
+
+def test_unlinked_people_can_link_without_the_slash(world):
+    with UnitOfWork(world["engine"]) as uow:
+        code, _ = create_link_code(uow.session, context_for(world["admin"]))
+        uow.commit()
+    cycle(world, event(f"link {code}"))
+    assert world["fake"].texts()[-1] == texts.LINKED
+
+
+def test_an_idle_conversation_is_not_continued(world):
+    link(world)
+    cycle(world, event("first"))
+    with UnitOfWork(world["engine"]) as uow:
+        row = uow.session.query(BitrixBotConversation).one()
+        row.last_message_at = datetime.utcnow() - timedelta(hours=9)
+        uow.commit()
+    cycle(world, event("later"))
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(AgentSession).count() == 2
+
+
+def test_a_lost_reply_is_resent_without_running_the_model_again(world):
+    link(world)
+    world["fake"].fail_sends = 1
+    cycle(world, event("Which policy expires soonest?"))
+    calls = world["model"].calls
+    assert inbox_rows(world)[-1][0] == "processing"
+    with UnitOfWork(world["engine"]) as uow:
+        row = uow.session.query(BitrixBotInbox).filter_by(status="processing").one()
+        row.lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        uow.commit()
+    cycle(world)
+    assert world["model"].calls == calls
+    assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
+    assert inbox_rows(world)[-1][0] == "answered"
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(AgentRun).count() == 1
+
+
+def test_the_same_event_delivered_twice_is_answered_once(world):
+    link(world)
+    repeated = event("Which policy expires soonest?")
+    world["fake"].batches.append([repeated])
+    world["fake"].batches.append([repeated])
+    cycle(world)
+    cycle(world)
+    answers = [text for text in world["fake"].texts() if text.startswith("Found")]
+    assert len(answers) == 1
+
+
+BOT_MENTION = "[USER=676]TNI Assistant[/USER]"
+
+
+def test_a_group_gets_a_welcome_and_people_not_listed_are_refused(world):
+    cycle(world, event(kind="join", private=False))
+    assert world["fake"].sent[-1] == ("chat9", texts.GROUP_WELCOME)
+    question = event(f"{BOT_MENTION} hello", private=False)
+    cycle(world, question)
+    assert world["fake"].sent[-1] == ("chat9", texts.GROUP_NOT_LISTED)
+    assert world["fake"].replies[-1] == int(question.message_id)
+    assert world["fake"].left == []
+    assert world["model"].calls == 0
+
+
+def test_a_listed_person_tagging_the_bot_in_a_group_gets_an_answer_there(world):
+    link(world)
+    cycle(world, event("private question"))
+    question = event(f"{BOT_MENTION} Which policy expires soonest?", private=False)
+    cycle(world, question)
+    assert world["fake"].sent[-1][0] == "chat9"
+    assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
+    assert world["fake"].replies[-1] == int(question.message_id)
+    with UnitOfWork(world["engine"]) as uow:
+        # The group has its own conversation, apart from the one-on-one chat.
+        dialogs = {row.dialog_id for row in uow.session.query(BitrixBotConversation)}
+        assert dialogs == {PERSON, "chat9"}
+        assert uow.session.query(AgentSession).count() == 2
+
+
+def test_link_codes_are_never_used_in_a_group(world):
+    with UnitOfWork(world["engine"]) as uow:
+        code, _ = create_link_code(uow.session, context_for(world["admin"]))
+        uow.commit()
+    cycle(world, event(f"{BOT_MENTION} /link {code}", private=False))
+    assert world["fake"].texts()[-1] == texts.GROUP_CODE_CANCELLED
+    # Anyone in the group saw the code, so it no longer links anyone.
+    cycle(world, event(f"/link {code}"))
+    assert world["fake"].texts()[-1].startswith("That code isn't valid")
+    cycle(world, event(f"{BOT_MENTION} /link ABCD-2345", private=False))
+    assert world["fake"].texts()[-1] == texts.GROUP_NO_LINK
+
+
+def test_a_code_pasted_anywhere_in_a_group_message_is_cancelled(world):
+    with UnitOfWork(world["engine"]) as uow:
+        code, _ = create_link_code(uow.session, context_for(world["admin"]))
+        uow.commit()
+    pasted = code.replace("-", " ").lower()
+    cycle(world, event(f"{BOT_MENTION} is this right? {pasted} thanks", private=False))
+    assert world["fake"].texts()[-1] == texts.GROUP_CODE_CANCELLED
+    cycle(world, event(f"/link {code}"))
+    assert world["fake"].texts()[-1].startswith("That code isn't valid")
+
+
+def test_mentions_are_removed_from_the_question():
+    assert texts.strip_mentions(f"{BOT_MENTION} hi [USER=5]Ali Veli[/USER]", 676) == "hi Ali Veli"
+
+
+def test_opening_a_chat_gets_a_welcome(world):
+    cycle(world, event(kind="join"))
+    assert "Ask a TNI Ops admin to add you" in world["fake"].texts()[-1]
+    link(world)
+    cycle(world, event(kind="join"))
+    assert world["fake"].texts()[-1] == texts.WELCOME_LINKED
+
+
+def test_non_staff_messages_are_not_stored(world):
+    cycle(world, event(accepted=False))
+    assert world["fake"].sent == []
+    assert inbox_rows(world) == []
+
+
+def test_old_messages_get_a_missed_note(world):
+    link(world)
+    cycle(world, event(sent_at=datetime.utcnow() - timedelta(hours=2)))
+    assert world["fake"].texts()[-1] == texts.MISSED
+    assert world["model"].calls == 0
+
+
+def test_operators_are_refused_even_when_linked(world):
+    link(world)
+    with UnitOfWork(world["engine"]) as uow:
+        from core.database import AppUser
+
+        uow.session.get(AppUser, world["admin"]).role = "operator"
+        uow.commit()
+    cycle(world, event())
+    assert world["fake"].texts()[-1] == texts.NOT_ALLOWED
+    assert world["model"].calls == 0
+
+
+def test_unlinking_during_a_reply_stops_it(world):
+    link(world)
+
+    def unlink_now():
+        with UnitOfWork(world["engine"]) as uow:
+            uow.session.query(BitrixBotLink).update({"bitrix_user_id": None})
+            uow.commit()
+
+    world["model"].before = unlink_now
+    cycle(world, event())
+    assert world["fake"].texts()[-1] == texts.NOT_ALLOWED
+    assert not any(text.startswith("Found") for text in world["fake"].texts())
+
+
+def test_wrong_codes_lock_after_five_tries(world):
+    for _ in range(5):
+        cycle(world, event("/link ZZZZ-ZZZZ"))
+        assert world["fake"].texts()[-1].startswith("That code isn't valid")
+    cycle(world, event("/link ZZZZ-ZZZZ"))
+    assert world["fake"].texts()[-1] == texts.TOO_MANY_LINK_ATTEMPTS
+
+
+def test_prepared_actions_point_to_the_conversation(world):
+    link(world)
+    world["model"].tool = "report_prepare"
+    world["model"].args = {"kind": "expiring_policies", "days": 60}
+    world["model"].answer = "I prepared the report."
+    cycle(world, event("Report of policies expiring in 60 days"))
+    reply = world["fake"].texts()[-1]
+    with UnitOfWork(world["engine"]) as uow:
+        conversation_id = uow.session.query(AgentSession.id).scalar()
+    assert f"[url={ORIGIN}/#assistant={conversation_id}]confirm it in TNI Ops[/url]" in reply
+
+
+def test_the_assistant_turned_off_is_said_plainly(world, monkeypatch):
+    link(world)
+    monkeypatch.setenv("AGENT_ENABLED", "false")
+    cycle(world, event())
+    assert world["fake"].texts()[-1] == texts.TURNED_OFF
+
+
+def test_only_one_process_polls_and_offsets_move_with_the_inbox(world):
+    cycle(world, event())
+    other = BitrixBot(world["runtime"], world["settings"], world["fake"], owner="second-process")
+    assert asyncio.run(other.poll_once()).held is False
+    cycle(world)
+    assert world["fake"].offsets[0] is None
+    assert world["fake"].offsets[-1] == 101
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(BitrixBotState).one().next_offset == "101"
+
+
+def test_bitrix_only_people_get_answers_without_links_into_the_app(world):
+    from core.application.bitrix_bot.links import add_chat_member
+
+    with UnitOfWork(world["engine"]) as uow:
+        add_chat_member(
+            uow.session, context_for(world["admin"]), bitrix_user_id="77", name="Ayse Agent"
+        )
+        uow.commit()
+    cycle(world, event("Which policy expires soonest?", author="77"))
+    reply = world["fake"].texts()[-1]
+    assert reply.startswith("Found [b]9300217157[/b].")
+    assert ORIGIN not in reply
+    with UnitOfWork(world["engine"]) as uow:
+        conversation = uow.session.query(AgentSession).one()
+        assert conversation.user_id != world["admin"]
+
+
+def _coi_ready(world):
+    """A holder in the library, and the model preparing a COI for the Rebber auto policy."""
+
+    from core.database import CoiHolder, Policy
+    from tests.baseline_fixtures import seed_policy_master_term_and_baseline
+
+    with UnitOfWork(world["engine"]) as uow:
+        uow.session.add(
+            CoiHolder(
+                tenant_id=1,
+                name_key="hh express inc",
+                name="HH EXPRESS INC",
+                address="6741 Ringgold Rd, Ste C",
+                city="Chattanooga",
+                state="TN",
+                zip="37412",
+                email="",
+            )
+        )
+        policy = uow.session.query(Policy).filter_by(policy_number="9300217157").one()
+        policy_id = policy.id
+        # Recording a delivered certificate needs the policy's term and latest revision.
+        seed_policy_master_term_and_baseline(uow.session, policy)
+        uow.commit()
+    world["model"].tool = "coi_prepare"
+    world["model"].args = {"policy_id": policy_id, "holder_name": "HH EXPRESS INC"}
+    world["model"].answer = "Prepared the certificate."
+
+
+def test_a_coi_is_confirmed_with_a_button_and_arrives_as_a_pdf(world):
+    from core.application.bitrix_bot.links import add_chat_member
+    from core.database import DocumentIssuance, Job
+
+    with UnitOfWork(world["engine"]) as uow:
+        add_chat_member(
+            uow.session, context_for(world["admin"]), bitrix_user_id="77", name="Ayse Agent"
+        )
+        uow.commit()
+    _coi_ready(world)
+    cycle(world, event("COI for Rebber to HH Express", author="77"))
+    assert world["fake"].texts()[-1].startswith("Prepared the certificate.")
+    assert "I prepared" not in world["fake"].texts()[-1]
+    dialog, text, attach, keyboard = world["fake"].cards[-1]
+    assert dialog == "77" and "Generate this certificate?" in text
+    grid = {row["NAME"]: row["VALUE"] for row in attach["BLOCKS"][0]["GRID"]}
+    assert list(grid) == ["Policy", "Type", "Holder"]
+    assert grid["Policy"].startswith("9300217157") and "Chattanooga" in grid["Holder"]
+    button = keyboard[0]
+    # The portal does not deliver command-button presses, so the button sends its
+    # words and the card number, which the card shows too.
+    assert (button["TEXT"], button["ACTION"]) == ("Generate COI", "SEND")
+    pressed = button["ACTION_VALUE"]
+    assert re.fullmatch(r"Generate COI #\d{4}", pressed)
+    assert pressed.removeprefix("Generate COI ") in text
+    assert "BLOCK" not in button
+
+    # Someone else pressing it, linked or not, gets nothing.
+    link(world)
+    cycle(world, event(pressed))
+    assert world["fake"].texts()[-1] == texts.NOT_YOURS
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(Job).count() == 0
+
+    cycle(world, event(pressed, author="77"))
+    dialog, name, content, message = world["fake"].uploads[-1]
+    assert dialog == "77" and name.endswith(".pdf") and content.startswith(b"%PDF")
+    assert message == "Here is your COI."
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(Job).count() == 1
+        channels = {row.delivery_channel for row in uow.session.query(DocumentIssuance)}
+        assert channels == {"bitrix_upload"}
+    # A second press does not generate again.
+    cycle(world, event(pressed, author="77"))
+    assert world["fake"].texts()[-1] == texts.ALREADY_PRESSED
+    assert len(world["fake"].uploads) == 1
+    assert world["model"].calls == 2  # the confirmations never reached the model
+
+
+def test_each_card_button_confirms_its_own_certificate(world):
+    from core.database import Job
+
+    link(world)
+    _coi_ready(world)
+    cycle(world, event("COI for Rebber to HH Express"))
+    # The scripted model only prepares in a conversation without tool results yet.
+    cycle(world, event("/new And one more for Rebber to HH Express"))
+    first, second = (card[3][0]["ACTION_VALUE"] for card in world["fake"].cards[-2:])
+    assert first != second
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(AgentAction).filter_by(status="pending").count() == 2
+    cycle(world, event(first))
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(Job).count() == 1
+        statuses = [
+            row.status for row in uow.session.query(AgentAction).order_by(AgentAction.created_at)
+        ]
+    assert statuses == ["executed", "pending"]
+
+
+def test_in_a_group_the_button_mentions_the_bot(world):
+    link(world)
+    _coi_ready(world)
+    cycle(world, event(f"{BOT_MENTION} COI for Rebber to HH Express", private=False))
+    dialog, _, _, keyboard = world["fake"].cards[-1]
+    assert dialog == "chat9"
+    pressed = keyboard[0]["ACTION_VALUE"]
+    assert re.fullmatch(re.escape(BOT_MENTION) + r" Generate COI #\d{4}", pressed)
+    cycle(world, event(pressed, private=False))
+    assert world["fake"].uploads[-1][0] == "chat9"
+
+
+def test_a_button_message_without_a_card_says_the_button_expired(world):
+    link(world)
+    cycle(world, event("Generate COI #1234"))
+    assert world["fake"].texts()[-1] == texts.BUTTON_GONE
+    assert world["model"].calls == 0
+    # The button's words without a card number are a question.
+    cycle(world, event("Generate COI"))
+    assert world["model"].calls > 0
+
+
+def test_skipped_events_are_logged_without_text(world, caplog):
+    caplog.set_level("INFO", logger="core.application.bitrix_bot.bot")
+    cycle(world, event("secret words", accepted=False))
+    skipped = [r.getMessage() for r in caplog.records if "skipped" in r.getMessage()]
+    assert skipped == ["bitrix bot skipped message: not an event the bot answers"]
+    assert inbox_rows(world) == []

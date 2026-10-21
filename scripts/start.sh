@@ -27,6 +27,10 @@ case "${SERVICE_ROLE:-web}" in
       --schedule /tmp/celerybeat-schedule \
       --pidfile /tmp/celerybeat.pid
     ;;
+  bitrix-bot)
+    # Exactly one instance: it polls the bot's Bitrix event queue.
+    exec python -m worker.bitrix_bot
+    ;;
   *)
     echo "Unsupported SERVICE_ROLE: ${SERVICE_ROLE}" >&2
     exit 64

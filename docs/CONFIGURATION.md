@@ -11,31 +11,32 @@ source control, images, or logs.
 
 ## Service processes
 
-The application runs as three process roles from the same code and image:
+The application runs as up to four process roles from the same code and image:
 
 | Role | Command | Purpose |
 |---|---|---|
 | `web` | `uvicorn web.app:app --host 0.0.0.0 --port 8080 --workers 2 --proxy-headers --forwarded-allow-ips=<proxy IPs> --log-config deploy/uvicorn-logging.json` | HTTP application |
 | `worker` | `celery -A worker.celery_app worker --loglevel=INFO --concurrency 2` | Background extraction and report jobs |
 | `scheduler` | `celery -A worker.celery_app beat --loglevel=INFO` | Periodic maintenance; run **exactly one** |
+| `bitrix-bot` | `python -m worker.bitrix_bot` | Optional Bitrix chat bot ([below](#bitrix-chat-bot)); run **exactly one** |
 
 Before starting any role, run `python -m core.platform.production` to
 validate configuration (no network calls). Before starting a new `web`
 release, run `python -m alembic upgrade head` once against the database.
 
-Unless a row says otherwise, give all three roles the same environment.
+Unless a row says otherwise, give all roles the same environment.
 
 ## Required in production
 
 | Variable | Roles | Description |
 |---|---|---|
 | `APP_ENV` | all | `production`, `development`, or `test`. `production` enables the strict checks below and disables development-only features. |
-| `SERVICE_ROLE` | all | `web`, `worker`, or `scheduler`. Must match the process being started. |
+| `SERVICE_ROLE` | all | `web`, `worker`, `scheduler`, or `bitrix-bot`. Must match the process being started. |
 | `DATABASE_URL` | all | **Secret.** PostgreSQL SQLAlchemy URL, e.g. `postgresql+psycopg2://user:pass@host:5432/coi_app?sslmode=require`. Production refuses SQLite and requires `sslmode=require`, `verify-ca`, or `verify-full` unless the host ends in `.internal` (a private-network name; Railway's end in `.railway.internal`) or `ALLOW_PLAINTEXT_PRIVATE_NETWORK=1` is set. |
 | `REDIS_URL` | all | **Secret.** Celery broker and rate-limit store. Production requires `rediss://` (TLS, certificate verification on) with the same private-network exception as `DATABASE_URL`. |
 | `ALLOW_PLAINTEXT_PRIVATE_NETWORK` | all | Optional, exactly `1`. Lets `DATABASE_URL`, `REDIS_URL`, and `WEB_S3_ENDPOINT_URL` skip the TLS requirement for hosts outside `*.internal`. Use only when the transport is independently isolated (one Docker network on one host, VPC peering, sidecar tunnel). Prefer `*.internal` aliases, which need no override. |
 | `WEB_S3_BUCKET` | all | Private S3-compatible bucket for uploaded PDFs and generated artifacts (MinIO works). |
-| `WEB_PUBLIC_ORIGIN` | web | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks. |
+| `WEB_PUBLIC_ORIGIN` | web, bitrix-bot | Public HTTPS origin users open, e.g. `https://coi.example.com`. No path. Used for CSRF/origin checks, and by the bot for its links into the app. |
 | `WEB_FORWARDED_ALLOW_IPS` | web | Comma-separated IPs or CIDR ranges of the reverse proxy / load balancer in front of the app. Forwarded headers are trusted only from these. Use `*` only when the app is reachable exclusively through that proxy, for example when its port is not published outside a Docker network. |
 | `GOOGLE_OAUTH_CLIENT_ID` | web | Google OAuth client ID. Production login is Google sign-in only. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | web | **Secret.** Google OAuth client secret. |
@@ -193,6 +194,23 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000, 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
 | `AGENT_USER_DAILY_TOKENS` | half of `AGENT_DAILY_TOKENS` | Tokens one user may use per US Eastern day (charged, plus the reservation of a running reply), so no single account can use up the deployment budget. Must be between one reply's reservation (`AGENT_MAX_REQUESTS` × (`AGENT_INPUT_TOKENS` + `AGENT_OUTPUT_TOKENS`), 208,384 by default) and `AGENT_DAILY_TOKENS`; the default is never below one reservation. |
 | `AGENT_CONTENT_DAYS`, `AGENT_METADATA_DAYS` | 30, 180 | Retention for message text and for run metadata. |
+
+## Bitrix chat bot
+
+Optional. The `bitrix-bot` role answers staff in Bitrix24 chat with the
+in-app assistant (feature details in [`IN_APP_AGENT.md`](IN_APP_AGENT.md)).
+Give it the same environment as `web`, including the `AGENT_*` variables, the
+provider's API key and `BITRIX_WEBHOOK_URL` (the CRM tools use it), plus the
+variables below. Run exactly one instance.
+
+| Variable | Default | Description |
+|---|---|---|
+| `BITRIX_BOT_ENABLED` | `false` | `true` lets the bot process read and answer messages. With `false` it starts and waits without polling, so this is the off switch. When `true`, production startup also requires `AGENT_ENABLED=true` and the provider's API key. |
+| `BITRIX_BOT_WEBHOOK_URL` | empty | **Secret.** The bot's own Bitrix inbound webhook, scope `imbot` only, created without an expiry date. Separate from `BITRIX_WEBHOOK_URL`. Must be HTTPS. Bot role only. |
+| `BITRIX_BOT_TOKEN` | empty | **Secret.** At most 40 characters, chosen when the bot was registered (`scripts/register_bitrix_bot.py`). Bot role only. |
+| `BITRIX_BOT_ID` | empty | The id printed at registration. Also set it on `web`: the Bitrix chat page offers account linking only when it is set. |
+| `BITRIX_BOT_POLL_SECONDS` | `5` | Seconds between polls when the queue is empty (2 to 30). |
+| `BITRIX_BOT_IDLE_HOURS` | `8` | A Bitrix chat starts a new assistant conversation after this many quiet hours (1 to 72). |
 
 ## Development only
 

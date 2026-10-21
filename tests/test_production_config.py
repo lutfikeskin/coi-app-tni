@@ -326,3 +326,45 @@ def test_non_finite_or_non_positive_scanner_timeouts_are_refused(production_env,
     production_env["MALWARE_SCANNER_TIMEOUT_SECONDS"] = value
     with pytest.raises(ValueError, match="MALWARE_SCANNER_TIMEOUT_SECONDS"):
         validate_production_environment(production_env)
+
+
+@pytest.fixture
+def bot_env(production_env):
+    production_env.update(
+        {
+            "SERVICE_ROLE": "bitrix-bot",
+            "BITRIX_BOT_WEBHOOK_URL": "https://tni.bitrix24.com/rest/7/bot-webhook-secret/",
+            "BITRIX_BOT_TOKEN": "bot-token-secret",
+            "BITRIX_BOT_ID": "676",
+            "WEB_PUBLIC_ORIGIN": "https://ops.example.test",
+        }
+    )
+    return production_env
+
+
+def test_the_bot_role_needs_its_bitrix_settings_but_no_assistant_while_off(bot_env):
+    validate_production_environment(bot_env, role="bitrix-bot")
+    for name in ("BITRIX_BOT_WEBHOOK_URL", "BITRIX_BOT_TOKEN", "BITRIX_BOT_ID"):
+        missing = {**bot_env, name: ""}
+        with pytest.raises(ValueError, match="BITRIX_BOT_WEBHOOK_URL") as caught:
+            validate_production_environment(missing, role="bitrix-bot")
+        assert "bot-webhook-secret" not in str(caught.value)
+    plain = {**bot_env, "BITRIX_BOT_WEBHOOK_URL": "http://tni.bitrix24.com/rest/7/secret/"}
+    with pytest.raises(ValueError, match="BITRIX_BOT_WEBHOOK_URL must be an HTTPS") as caught:
+        validate_production_environment(plain, role="bitrix-bot")
+    assert "secret" not in str(caught.value)
+    with pytest.raises(ValueError, match="WEB_PUBLIC_ORIGIN"):
+        validate_production_environment({**bot_env, "WEB_PUBLIC_ORIGIN": ""}, role="bitrix-bot")
+    with pytest.raises(ValueError, match="does not match"):
+        validate_production_environment(bot_env, role="web")
+
+
+def test_a_running_bot_needs_the_assistant_and_its_key(bot_env):
+    bot_env["BITRIX_BOT_ENABLED"] = "true"
+    with pytest.raises(ValueError, match="AGENT_ENABLED=true"):
+        validate_production_environment(bot_env, role="bitrix-bot")
+    bot_env.update({"AGENT_ENABLED": "true", "AGENT_PROVIDER": "openai", "AGENT_MODEL": "m"})
+    with pytest.raises(ValueError, match="OPENAI_API_KEY on the bitrix-bot service"):
+        validate_production_environment(bot_env, role="bitrix-bot")
+    bot_env["OPENAI_API_KEY"] = "configured"
+    validate_production_environment(bot_env, role="bitrix-bot")

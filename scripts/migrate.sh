@@ -10,7 +10,7 @@ case "${SERVICE_ROLE:-web}" in
   web)
     exec python -m alembic upgrade head
     ;;
-  worker|scheduler)
+  worker|scheduler|bitrix-bot)
     echo "Skipping database migrations for SERVICE_ROLE=${SERVICE_ROLE}."
     ;;
   *)

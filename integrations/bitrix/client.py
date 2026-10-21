@@ -108,6 +108,10 @@ class _RetryableBitrixError(BitrixApiError):
     """Throttling or a transient failure; the same call may succeed later."""
 
 
+class _RefusedBitrixError(_RetryableBitrixError):
+    """Bitrix refused the call for its rate limit, so the method did not run."""
+
+
 @dataclass(frozen=True)
 class BitrixMoney:
     amount: Decimal
@@ -175,12 +179,26 @@ class BitrixClient:
         self.last_links_complete = True
         self._user_profiles: dict[str, BitrixUserProfile] = {}
 
-    def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(
+        self,
+        method: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        retry_refused_only: bool = False,
+    ) -> dict[str, Any]:
+        """Call ``method``, retrying transient failures.
+
+        ``retry_refused_only`` is for calls that must not run twice (posting a
+        chat message): they are retried only when Bitrix refused them for its
+        rate limit, never after a timeout or a gateway error, when the first
+        attempt may already have taken effect.
+        """
         for delay in (*self.retry_delays, None):
             try:
                 return self._call_once(method, payload)
             except _RetryableBitrixError as exc:
-                if delay is None:
+                refused = isinstance(exc, _RefusedBitrixError)
+                if delay is None or (retry_refused_only and not refused):
                     raise BitrixApiError(str(exc)) from None
                 self._sleep(delay)
         raise AssertionError("unreachable")
@@ -212,6 +230,9 @@ class BitrixClient:
             if callable(close):
                 close()
         error_code = str(data.get("error") or "") if isinstance(data, dict) else ""
+        if status == 429 or error_code == "QUERY_LIMIT_EXCEEDED":
+            detail = error_code or f"HTTP {status}"
+            raise _RefusedBitrixError(f"Bitrix {method} request failed: {detail}")
         if status in RETRYABLE_HTTP_STATUSES or error_code in RETRYABLE_ERROR_CODES:
             detail = error_code or f"HTTP {status}"
             raise _RetryableBitrixError(f"Bitrix {method} request failed: {detail}")

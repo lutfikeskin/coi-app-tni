@@ -13,6 +13,7 @@ from core.application.admin_service import AdminService
 from core.application.agent.settings import AgentSettings
 from core.application.artifact_storage import ArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
+from core.application.bitrix_bot.settings import BitrixBotSettings
 from core.application.bitrix_sync import BitrixSyncService
 from core.application.coi_composition import CoiCompositionService
 from core.application.coi_delivery import COIDeliveryService
@@ -90,6 +91,8 @@ class AppRuntime:
             environment=os.environ.get("APP_ENV") or "development"
         )
         self.agent_settings = AgentSettings.from_env()
+        # The web service only needs BITRIX_BOT_ID from these, to offer account linking.
+        self.bitrix_bot_settings = BitrixBotSettings.from_env_or_off()
         self.agent_runtime_factory = None
         # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
         self.gmail_oauth_config = None
@@ -490,7 +493,13 @@ class AppRuntime:
         _, model, model_settings = self._agent_model
         return PydanticAIRuntime(model, model_settings)
 
-    def agent_service(self, context: RequestContext, *, web_session_id: int | None):
+    def agent_service(
+        self,
+        context: RequestContext,
+        *,
+        web_session_id: int | None,
+        access_check=None,
+    ):
         from core.application.agent.executor import ToolExecutor
         from core.application.agent.service import AgentService
         from core.application.agent.skills import skill_catalog_text
@@ -511,4 +520,5 @@ class AppRuntime:
             app_runtime=self,
             settings_source=self.current_agent_settings,
             skills=skill_catalog_text,
+            access_check=access_check,
         )

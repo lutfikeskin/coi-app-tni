@@ -14,6 +14,7 @@ PRIVATE_NETWORK_SUFFIXES = (".railway.internal", ".internal")
 PLAINTEXT_OVERRIDE_VAR = "ALLOW_PLAINTEXT_PRIVATE_NETWORK"
 POSTGRES_TLS_MODES = frozenset({"require", "verify-ca", "verify-full"})
 TELEMETRY_HASH_SALT_MIN_LENGTH = 32
+SERVICE_ROLES = frozenset({"web", "worker", "scheduler", "bitrix-bot"})
 
 
 def application_environment(env: Mapping[str, str]) -> str:
@@ -76,8 +77,10 @@ def validate_production_environment(
     if application_environment(source) != "production":
         return
     configured_role = (source.get("SERVICE_ROLE") or "").strip()
-    if configured_role not in {"web", "worker", "scheduler"}:
-        raise ValueError("SERVICE_ROLE must explicitly be web, worker, or scheduler in production.")
+    if configured_role not in SERVICE_ROLES:
+        raise ValueError(
+            "SERVICE_ROLE must explicitly be web, worker, scheduler, or bitrix-bot in production."
+        )
     if role is not None and configured_role != role:
         raise ValueError("SERVICE_ROLE does not match the process entry point.")
     require_postgres_url((source.get("DATABASE_URL") or "").strip(), source)
@@ -127,6 +130,8 @@ def validate_production_environment(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
     _validate_assistant(source, configured_role)
+    if configured_role == "bitrix-bot":
+        _validate_bitrix_bot(source)
     if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
         # The schedule is in US Eastern time now; a UTC hour must not move silently.
         raise ValueError(
@@ -143,6 +148,45 @@ def _validate_assistant(source: Mapping[str, str], configured_role: str) -> None
     key = settings.api_key_env
     if settings.enabled and configured_role == "web" and not (source.get(key) or "").strip():
         raise ValueError(f"AGENT_ENABLED=true requires {key} on the web service.")
+
+
+def _https_url(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        return parsed.scheme == "https" and bool(parsed.hostname)
+    except ValueError:
+        return False
+
+
+def _validate_bitrix_bot(source: Mapping[str, str]) -> None:
+    """A running bot answers with the assistant and links back into the web app."""
+
+    from core.application.agent.settings import AgentSettings
+    from core.application.bitrix_bot.settings import BitrixBotSettings
+
+    bot = BitrixBotSettings.from_env(source)
+    if not bot.configured:
+        raise ValueError(
+            "The bitrix-bot service requires BITRIX_BOT_WEBHOOK_URL, BITRIX_BOT_TOKEN and "
+            "BITRIX_BOT_ID."
+        )
+    if not _https_url(bot.webhook_url):
+        raise ValueError("BITRIX_BOT_WEBHOOK_URL must be an HTTPS URL.")
+    if not _https_url(bot.public_origin):
+        raise ValueError(
+            "WEB_PUBLIC_ORIGIN must be the HTTPS address of the web service; the bot's links "
+            "point there."
+        )
+    if not bot.enabled:
+        # BITRIX_BOT_ENABLED=false is the off switch: the process waits without polling.
+        return
+    assistant = AgentSettings.from_env(source)
+    if not assistant.enabled:
+        raise ValueError("BITRIX_BOT_ENABLED=true requires AGENT_ENABLED=true.")
+    if not (source.get(assistant.api_key_env) or "").strip():
+        raise ValueError(
+            f"BITRIX_BOT_ENABLED=true requires {assistant.api_key_env} on the bitrix-bot service."
+        )
 
 
 def main() -> int:
