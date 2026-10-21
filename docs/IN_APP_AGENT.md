@@ -14,13 +14,13 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Policies | `policy_search`, `policy_get`, `policy_history`, `policy_compare` (renewal diff) | Read |
 | Customers | `customer_search`, `customer_get` | Read |
 | Book of business | `business_overview`, `policies_expiring`, `policy_list` | Read |
-| Certificates | `coi_holder_search`, `coi_issuance_history`, `coi_holder_add`, `coi_prepare`, `coi_email_draft_prepare` | Read, prepare (new holder, COI, Gmail draft) |
+| Certificates | `coi_holder_search`, `coi_issuance_history`, `coi_job_list`, `coi_holder_add`, `coi_holder_update`, `coi_prepare`, `coi_email_draft_prepare` | Read, prepare (new holder, holder address, COI, Gmail draft) |
 | Letters | `letter_prepare` (cancellation request, Statement of No Loss) | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
 | Bitrix CRM | `crm_deal_get`, `crm_deal_search`, `crm_customer_search`, `crm_service_requests`, `crm_deal_timeline`, `crm_deal_contacts` (live), `crm_premium_status` (last sync), `crm_comment_prepare` | Read, prepare (timeline comment) |
 
-"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Generate COI, Create Gmail draft, Create PDF, Create report, Save skill, Add comment). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool. A saved skill starts disabled; an admin enables it on `/admin/assistant`.
+"Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Update holder, Generate COI, Create Gmail draft, Create PDF, Create report, Save skill, Add comment). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool. A saved skill starts disabled; an admin enables it on `/admin/assistant`.
 
 A new card replaces earlier pending cards only when it is about the same thing: a COI for the same policy and holder, a holder with the same name, a Gmail draft for the same certificate, a letter of the same kind for the same policy, or a report of the same kind. Other cards stay usable, so "COI for holders A, B and C" gives three working cards. The model is told how many cards its new card replaced, and the panel marks those cards replaced at once. Action types that declare no scope (`PreparedAction.scope_keys`) still replace every pending card of their type.
 
@@ -30,6 +30,15 @@ Around the chat:
 - Feedback: each finished reply has thumbs up/down and an optional comment (500 characters), stored on the run. Copy puts the answer text on the clipboard.
 
 The assistant reuses the page services: search and lists use the Database page queries, COI generation uses `CoiCompositionService`, letters use `LetterDocumentService`, and reports use the existing report jobs. Answers and pages agree because they share code.
+
+## Certificates
+
+- Holder search: every word of the query must appear in the holder's name, street, city, state or ZIP; case and punctuation are ignored, so "H&H Express TN" finds "HH EXPRESS INC" in Tennessee. The Create COI page search works the same way and also matches the holder email; the assistant's search does not, because library emails become Gmail recipients. With no match, the model is told to search again with fewer or different words before treating a holder as new.
+- New holders: an exact name match is refused and points to `coi_holder_update`. Names that may be the same company (the same words once punctuation and company forms such as Inc, LLC and Corp are removed, or one name's words inside the other's) come back as `needs_changes` with up to 5 similar holders and their addresses. The model proposes again with `not_a_duplicate` only after the person says it is a different company, and the card lists the similar holders.
+- Holder address changes: `coi_holder_update` proposes a new street, city, state and ZIP for a library holder. The card shows the current and the new address; the name and email stay. Confirming refuses if the holder changed since (`coi.holder_changed`) and is audited as `coi.holder_updated` with the changed field names. A holder that exists only in the holders file gets a database row, which takes precedence over the file. Certificate cards prepared before the change must be prepared again.
+- Reissue: `coi_job_list` lists the certificates the person generated (newest 200 checked), filtered by policy, holder words and start date, with each `job_uuid` and whether its PDF can still be downloaded. `coi_prepare` with `from_job_uuid` copies that certificate's type, vehicles and wording unless the call gives them. Wording that equals the earlier certificate's standard text is regenerated, so it stays current and names the new holder; custom wording is copied and highlighted as custom. A job for another policy is refused (`coi.job_other_policy`).
+- Issuance history: `coi_issuance_history` filters by policy, holder words, document kind (certificate, no_loss, cancellation), delivery channel (`single_pdf`, `bulk_zip`, `gmail_draft`, `bulk_gmail_draft`, `bitrix_upload`) and a 1–365 day window, and pages. Without a policy or holder it covers the last 30 days. Rows carry the policy number and insured name. `CoiCompositionService.record_download` takes an optional `channel` (default: `single_pdf` or `bulk_zip`), so the Bitrix bot can record `bitrix_upload`.
+- Gmail drafts: `coi_email_draft_prepare` refuses when the person's Gmail is not connected (`gmail.not_connected`), checked from records without a Google call; confirming checks the credentials again. Its tool description, not the feature instructions, tells the model to offer a draft after generation, so the advice disappears when the tool is hidden.
 
 ## Bitrix CRM
 

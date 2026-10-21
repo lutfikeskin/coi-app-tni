@@ -320,6 +320,12 @@ def test_card_marks_the_standard_wording_when_no_description_is_given(world):
     assert "Radius of Operation: Unlimited" in fields["Description"]["value"]
 
 
+def _gmail_connected(monkeypatch):
+    from core.application.agent.features import coi as coi_feature
+
+    monkeypatch.setattr(coi_feature, "_gmail_connection_error", lambda call: "")
+
+
 def test_gmail_draft_uses_record_recipients_and_needs_confirmation(world, monkeypatch):
     import json as _json
 
@@ -343,6 +349,7 @@ def test_gmail_draft_uses_record_recipients_and_needs_confirmation(world, monkey
             )
         }
 
+    _gmail_connected(monkeypatch)
     drafter = world.service(draft)
     view = asyncio.run(drafter.load_session(session["id"]))
     events = asyncio.run(
@@ -405,6 +412,7 @@ def test_gmail_draft_recipients_are_masked_for_the_model_but_not_for_the_draft(w
         args = _json.dumps({"job_uuid": job_uuid})
         yield {0: DeltaToolCall(name="coi_email_draft_prepare", json_args=args)}
 
+    _gmail_connected(monkeypatch)
     drafter = world.service(draft)
     view = asyncio.run(drafter.load_session(session["id"]))
     events = asyncio.run(_turn(drafter, session["id"], "Draft it", "d" * 20, view["version"]))
@@ -476,10 +484,13 @@ def test_issuance_history_lists_certificates_by_policy_and_holder(world):
     assert outcome.status == "ok"
     assert outcome.envelope["data"]["issuances"][0]["holder"] == "HH EXPRESS INC"
     assert outcome.envelope["data"]["issuances"][0]["issued_by"] == "a…@example.com"
-    missing = executor.execute(
+    assert outcome.envelope["data"]["issuances"][0]["policy_number"] == "9300217157"
+    assert outcome.envelope["data"]["window_days"] is None
+    recent = executor.execute(
         "coi_issuance_history", {}, context=world.context, allowed={"coi_issuance_history"}
     )
-    assert missing.status == "invalid_arguments"
+    assert recent.status == "ok" and recent.envelope["data"]["window_days"] == 30
+    assert recent.envelope["data"]["total"] == 1
 
 
 def test_prepare_masks_vins_in_what_the_model_reads(world):
@@ -754,3 +765,427 @@ def test_proposals_without_scope_keys_still_replace_every_pending_one_of_their_t
         )
         view = store.stage_action(run.id, run.fence, unscoped, None)
         assert sorted(view["replaced"]) == sorted([original, other_view["id"]])
+
+
+def _one_call(world, name, arguments, key="k" * 20):
+    """One turn in a new conversation that makes a single tool call."""
+
+    import json as _json
+
+    seen = []
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if returned:
+            seen.extend(part.content for part in returned)
+            yield "Done."
+            return
+        yield {0: DeltaToolCall(name=name, json_args=_json.dumps(arguments))}
+
+    service = world.service(stream)
+    session = asyncio.run(service.create_session())
+    events = asyncio.run(_turn(service, session["id"], "Go", key, 1))
+    cards = [e["action"] for e in events if e["type"] == "action.proposed"]
+    return service, session, cards, seen
+
+
+def _issuance(world, days_ago, **fields):
+    from datetime import datetime, timedelta
+
+    from core.database import DocumentIssuance
+    from core.platform.unit_of_work import UnitOfWork
+
+    record = {
+        "tenant_id": 1,
+        "policy_id": world.ids["auto"],
+        "holder_name": "HH EXPRESS INC",
+        "holder_name_key": "hh express inc",
+        "delivery_channel": "single_pdf",
+        "document_kind": "certificate_of_insurance",
+        "issued_at": datetime.utcnow() - timedelta(days=days_ago),
+        **fields,
+    }
+    with UnitOfWork(world.engine) as uow:
+        uow.session.add(DocumentIssuance(**record))
+        uow.commit()
+
+
+def test_issuance_history_filters_by_kind_channel_window_and_pages(world):
+    _issuance(world, 0)
+    _issuance(world, 10, delivery_channel="gmail_draft")
+    _issuance(
+        world,
+        5,
+        document_kind="no_loss_statement",
+        holder_name="Rebber United Group LLC",
+        holder_name_key="rebber united group llc",
+    )
+    _issuance(world, 60, delivery_channel="bitrix_upload")
+    _issuance(world, 2, holder_name="H&H Express, Inc.", holder_name_key="h&h express, inc.")
+
+    def history(**arguments):
+        outcome = _run_tool(world, "coi_issuance_history", arguments)
+        assert outcome.status == "ok"
+        return outcome.envelope
+
+    recent = history()
+    assert recent["data"]["window_days"] == 30 and recent["data"]["total"] == 4
+    assert {item["policy_number"] for item in recent["data"]["issuances"]} == {"9300217157"}
+    assert {item["insured_name"] for item in recent["data"]["issuances"]} == {
+        "Rebber United Group LLC"
+    }
+    no_loss = history(document_kind="no_loss")["data"]["issuances"]
+    assert [item["document"] for item in no_loss] == ["no_loss"]
+    assert [i["channel"] for i in history(channel="gmail_draft")["data"]["issuances"]] == [
+        "gmail_draft"
+    ]
+    assert history(channel="bitrix_upload")["data"]["total"] == 0
+    assert history(channel="bitrix_upload", days=90)["data"]["total"] == 1
+    # With a holder and no days, the whole history is searched, word by word.
+    assert history(holder="H&H Inc.")["data"]["total"] == 1
+    assert history(holder="express")["data"]["total"] == 4
+
+    first = history(limit=3)
+    assert first["data"]["returned"] == 3 and first["has_more"] and first["next_page"] == 2
+    second = history(limit=3, page=2)
+    assert second["data"]["returned"] == 1 and not second["has_more"]
+    assert _run_tool(world, "coi_issuance_history", {"channel": "fax"}).status == (
+        "invalid_arguments"
+    )
+
+
+def test_record_download_takes_a_delivery_channel(world, monkeypatch):
+    from core.application.coi_composition import CoiCompositionService
+    from core.platform.unit_of_work import UnitOfWork
+
+    service, session, _, proposed = _prepare(world)
+    generated = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
+    )
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+    channels = []
+
+    def record(self, job_uuid, **kwargs):
+        channels.append(kwargs["delivery_channel"])
+        return []
+
+    monkeypatch.setattr(CoiCompositionService, "record_generated_interests_for_job", record)
+    for channel in (None, "bitrix_upload"):
+        with UnitOfWork(world.engine) as uow:
+            composition = world.runtime.coi_composition(uow.session, actor=world.context.actor)
+            composition.record_download(
+                job_uuid=job_uuid, artifact_uuid="a" * 36, byte_count=10, channel=channel
+            )
+            uow.commit()
+    assert channels == ["single_pdf", "bitrix_upload"]
+
+
+def test_holder_name_similarity():
+    from core.application.coi_query import holder_names_similar, holder_search_words
+
+    assert holder_search_words("H&H Express, Inc.") == ["hh", "express", "inc"]
+    assert holder_names_similar("HH EXPRESS INC", "H&H Express, L.L.C.")
+    assert holder_names_similar("HH Express", "HH Express Logistics Inc")
+    assert holder_names_similar("The Acme Co", "ACME")
+    assert not holder_names_similar("Smith Trucking LLC", "Smith Transport LLC")
+    assert not holder_names_similar("Inc", "")
+
+
+def test_holder_search_matches_every_word_across_name_and_address(world):
+    _holder(world.engine)
+    _holder(
+        world.engine,
+        name="H&H Express Logistics, Inc.",
+        address="1 Main St",
+        city="Dallas",
+        state="TX",
+        zip="75201",
+        email="certs@hh-logistics.example.com",
+    )
+
+    def names(query):
+        outcome = _run_tool(world, "coi_holder_search", {"query": query})
+        assert outcome.status == "ok"
+        return [holder["name"] for holder in outcome.envelope["data"]["holders"]], outcome
+
+    assert names("hh express")[0] == ["H&H Express Logistics, Inc.", "HH EXPRESS INC"]
+    assert names("express chattanooga TN")[0] == ["HH EXPRESS INC"]
+    assert names("H&H logistics 75201")[0] == ["H&H Express Logistics, Inc."]
+    # Library emails are draft recipients: the model cannot search by them.
+    found, outcome = names("certs")
+    assert found == []
+    assert "fewer or different words" in " ".join(outcome.envelope["limitations"])
+    db = get_session(world.engine)
+    try:
+        from core.application.coi_query import CoiQueryService
+
+        web = CoiQueryService(db).search_holders(query="certs hh logistics")
+        assert [option.name for option in web.options] == ["H&H Express Logistics, Inc."]
+    finally:
+        db.close()
+
+
+def test_a_near_duplicate_holder_is_flagged_before_it_is_proposed(world):
+    _holder(world.engine)
+    holder = {
+        "name": "H&H Express, LLC",
+        "address": "1 Main St",
+        "city": "Dallas",
+        "state": "TX",
+        "zip": "75201",
+    }
+    _, _, cards, seen = _one_call(world, "coi_holder_add", holder)
+    assert cards == [] and seen[0]["status"] == "needs_changes"
+    assert seen[0]["data"]["similar_holders"][0]["name"] == "HH EXPRESS INC"
+    assert "Chattanooga" in seen[0]["data"]["similar_holders"][0]["address"]
+
+    _, _, cards, _ = _one_call(world, "coi_holder_add", {**holder, "not_a_duplicate": True})
+    assert "Similar holders already in the library: HH EXPRESS INC" in cards[0]["summary"]["note"]
+
+
+def test_an_existing_holder_name_points_to_the_update_tool(world):
+    _holder(world.engine)
+    holder = {
+        "name": "hh express inc",
+        "address": "1 Main St",
+        "city": "Dallas",
+        "state": "TX",
+        "zip": "75201",
+    }
+    _, _, cards, seen = _one_call(world, "coi_holder_add", holder)
+    assert cards == [] and seen[0]["error_code"] == "coi.holder_exists"
+    assert "coi_holder_update" in seen[0]["message"]
+
+
+NEW_ADDRESS = {"address": "900 Market St", "city": "Knoxville", "state": "tn", "zip": "37902"}
+
+
+def test_holder_address_changes_only_after_confirmation_and_is_audited(world):
+    from core.database import AuditEvent
+
+    _holder(world.engine, email="certs@hhexpress.example.com")
+    service, session, cards, _ = _one_call(
+        world, "coi_holder_update", {"name": "HH Express Inc", **NEW_ADDRESS}
+    )
+    card = cards[0]
+    assert card["type"] == "coi.holder_update"
+    fields = {f["label"]: f for f in card["summary"]["fields"]}
+    assert fields["Name"]["value"] == "HH EXPRESS INC"
+    assert "Chattanooga" in fields["Current address"]["value"]
+    assert "Knoxville, TN 37902" in fields["New address"]["value"]
+    assert fields["New address"]["highlight"] is True
+    db = get_session(world.engine)
+    try:
+        assert db.query(CoiHolder).one().city == "Chattanooga"
+    finally:
+        db.close()
+    result = asyncio.run(service.confirm_action(session["id"], card["id"], "u" * 20))
+    assert result["action_status"] == "executed"
+    db = get_session(world.engine)
+    try:
+        holder = db.query(CoiHolder).one()
+        assert (holder.address, holder.city, holder.state, holder.zip) == (
+            "900 Market St",
+            "Knoxville",
+            "TN",
+            "37902",
+        )
+        assert holder.email == "certs@hhexpress.example.com" and holder.name == "HH EXPRESS INC"
+        audit = db.query(AuditEvent).filter_by(action="coi.holder_updated").one()
+        assert audit.object_id == "HH EXPRESS INC"
+    finally:
+        db.close()
+
+
+def test_holder_update_is_refused_when_the_holder_changed_after_preparing(world):
+    _holder(world.engine)
+    service, session, cards, _ = _one_call(
+        world, "coi_holder_update", {"name": "HH EXPRESS INC", **NEW_ADDRESS}
+    )
+    db = get_session(world.engine)
+    try:
+        db.query(CoiHolder).one().zip = "37411"
+        db.commit()
+    finally:
+        db.close()
+    result = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "u" * 20))
+    assert result["action_status"] == "failed"
+    db = get_session(world.engine)
+    try:
+        assert db.query(CoiHolder).one().city == "Chattanooga"
+        assert db.query(AgentAction).one().error_code == "coi.holder_changed"
+    finally:
+        db.close()
+
+
+def test_holder_update_needs_a_library_holder_and_a_new_address(world):
+    _holder(world.engine)
+    _, _, cards, seen = _one_call(world, "coi_holder_update", {"name": "Nobody LLC", **NEW_ADDRESS})
+    assert cards == [] and seen[0]["error_code"] == "coi.holder_unknown"
+    same = {"address": HOLDER["address"], "city": "Chattanooga", "state": "TN", "zip": "37412"}
+    _, _, cards, seen = _one_call(
+        world, "coi_holder_update", {"name": "HH EXPRESS INC", **same}, key="m" * 20
+    )
+    assert cards == [] and seen[0]["error_code"] == "coi.holder_unchanged"
+
+
+def test_a_file_only_holder_gets_a_database_row_with_the_new_address(tmp_path):
+    import json as _json
+
+    from core.application.coi_query import CoiQueryService
+    from modules.coi.holders import load_coi_holders
+
+    engine = make_engine(tmp_path)
+    holders = tmp_path / "holders.json"
+    holders.write_text(_json.dumps([{**HOLDER, "email": "certs@hh.example.com"}]))
+    db = get_session(engine)
+    try:
+        service = CoiQueryService(db, holders_path=holders)
+        service.update_holder(
+            name="hh express inc",
+            address="900 Market St",
+            city="Knoxville",
+            state="TN",
+            zip_code="37902",
+            expected={key: HOLDER[key] for key in ("address", "city", "state", "zip")},
+        )
+        db.commit()
+        row = db.query(CoiHolder).one()
+        assert (row.name, row.email, row.city) == (
+            "HH EXPRESS INC",
+            "certs@hh.example.com",
+            "Knoxville",
+        )
+        assert load_coi_holders(holders, session=db)["HH EXPRESS INC"]["city"] == "Knoxville"
+    finally:
+        db.close()
+
+
+def _generated_job(world, arguments):
+    service, session, cards, _ = _prepare_with(world, arguments)
+    generated = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "c" * 20))
+    assert generated["action_status"] == "executed"
+    return next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+
+
+def test_job_list_finds_earlier_certificates_and_reissue_copies_type_vehicles_and_wording(world):
+    _second_vehicle(world)
+    truck_id = next(vid for vin, vid in _vehicle_ids(world).items() if vin.endswith("LH1234"))
+    job_uuid = _generated_job(
+        world,
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "HH EXPRESS INC",
+            "coi_type": "Certificate Holder",
+            "vehicle_ids": [truck_id],
+            "description": "Hauling general freight for HH Express only.",
+        },
+    )
+    _holder(world.engine, name="ACME LOGISTICS LLC")
+
+    listed = _run_tool(world, "coi_job_list", {"holder": "hh express", "since": "2020-01-01"})
+    assert listed.status == "ok"
+    jobs = listed.envelope["data"]["jobs"]
+    assert [job["job_uuid"] for job in jobs] == [job_uuid]
+    assert jobs[0]["coi_type"] == "Certificate Holder" and jobs[0]["pdf_available"] is True
+    assert jobs[0]["policy_number"] == "9300217157" and jobs[0]["kind"] == "single"
+    assert _run_tool(world, "coi_job_list", {"holder": "acme"}).envelope["data"]["jobs"] == []
+    assert _run_tool(world, "coi_job_list", {"since": "2999-01-01"}).envelope["data"]["total"] == 0
+
+    _, _, cards, seen = _one_call(
+        world,
+        "coi_prepare",
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "ACME LOGISTICS LLC",
+            "from_job_uuid": job_uuid,
+        },
+        key="r" * 20,
+    )
+    fields = {f["label"]: f for f in cards[0]["summary"]["fields"]}
+    assert fields["Type"]["value"] == "Certificate Holder"
+    assert "Freightliner" in fields["Vehicles"]["value"]
+    assert "Utility" not in fields["Vehicles"]["value"]
+    assert fields["Description"]["value"] == "Hauling general freight for HH Express only."
+    assert fields["Description"]["highlight"] is True
+    assert seen[0]["data"]["copied_from_job"] == {
+        "job_uuid": job_uuid,
+        "coi_type": "Certificate Holder",
+        "wording": "copied custom",
+    }
+
+
+def test_reissue_of_standard_wording_regenerates_it_for_the_new_holder(world):
+    job_uuid = _generated_job(
+        world,
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "HH EXPRESS INC",
+            "coi_type": "Lienholder",
+            "vehicle_ids": [_vehicle_ids(world)[next(iter(_vehicle_ids(world)))]],
+        },
+    )
+    _holder(world.engine, name="ACME LOGISTICS LLC")
+    _, _, cards, seen = _one_call(
+        world,
+        "coi_prepare",
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "ACME LOGISTICS LLC",
+            "from_job_uuid": job_uuid,
+        },
+        key="r" * 20,
+    )
+    fields = {f["label"]: f for f in cards[0]["summary"]["fields"]}
+    assert fields["Wording"]["value"] == "Standard"
+    assert "ACME LOGISTICS LLC is also listed as a Loss Payee" in fields["Description"]["value"]
+    assert seen[0]["data"]["copied_from_job"]["wording"] == "standard"
+
+
+def test_reissue_refuses_a_job_from_another_policy_or_an_unknown_job(world):
+    job_uuid = _generated_job(
+        world, {"policy_id": world.ids["auto"], "holder_name": "HH EXPRESS INC"}
+    )
+    _, _, cards, seen = _one_call(
+        world,
+        "coi_prepare",
+        {
+            "policy_id": world.ids["cargo"],
+            "holder_name": "HH EXPRESS INC",
+            "from_job_uuid": job_uuid,
+        },
+        key="r" * 20,
+    )
+    assert cards == [] and seen[0]["error_code"] == "coi.job_other_policy"
+    _, _, cards, seen = _one_call(
+        world,
+        "coi_prepare",
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "HH EXPRESS INC",
+            "from_job_uuid": "00000000-0000-0000-0000-000000000000",
+        },
+        key="s" * 20,
+    )
+    assert cards == [] and seen[0]["status"] == "not_found"
+
+
+def test_gmail_draft_is_refused_when_gmail_is_not_connected(world):
+    service, session, _, proposed = _prepare(world)
+    generated = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
+    )
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+    _, _, cards, seen = _one_call(
+        world, "coi_email_draft_prepare", {"job_uuid": job_uuid}, key="g" * 20
+    )
+    assert cards == []
+    assert seen[0]["status"] == "rejected" and seen[0]["error_code"] == "gmail.not_connected"
+
+
+def test_gmail_draft_guidance_is_in_the_tool_description_not_the_feature_instructions():
+    from core.application.agent.features import coi as coi_feature
+
+    assert "coi_email_draft_prepare" not in coi_feature.INSTRUCTIONS
+    spec = next(t for t in coi_feature.FEATURE.tools if t.name == "coi_email_draft_prepare")
+    assert spec.description.startswith("After a certificate is generated, offer this")
