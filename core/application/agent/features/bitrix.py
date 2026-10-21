@@ -134,6 +134,9 @@ KIND_FILTERS: dict[str, dict[str, str]] = {
 }
 # How deep a lead list reads General deals to find its page.
 LEAD_SCAN_LIMIT = 500
+LEAD_SCAN_SELECT = ["id", "categoryId", NEW_POLICY_NUMBER_FIELD]
+# Deals per crm.item.list page.
+LIST_PAGE_SIZE = 50
 # Bitrix stage semantics: "process" stages are still open.
 REQUEST_STATUS = {
     "process": "open",
@@ -685,6 +688,7 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
             limitations = [
                 _UNTRUSTED,
                 "This deal is a customer service request, not the policy's deal.",
+                *_people_notes(view),
             ]
         else:
             # A lead has no number, so no policy can carry it.
@@ -750,7 +754,10 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
     compact = queries._compact_policy_number(query)
     # The sync's deal index holds each deal's number read past notes and normalized, so a
     # number typed with other spacing or dashes still finds its deal.
-    number = normalize_policy_number_for_matching(read_policy_number(query).number)
+    read_number = read_policy_number(query).number
+    number = normalize_policy_number_for_matching(read_number)
+    # An indexed deal is checked against the number read from the query, as the index was.
+    indexed_as = queries._compact_policy_number(read_number or "")
     indexed: list[int] = []
     if number and args.kind != "lead":
         rows = (
@@ -793,8 +800,9 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
                 # The contains search also hits notes ("123456 renewed as 789012"), and the
                 # index can be a sync behind: a deal counts only when the number read from
                 # its field is the query.
-                checked = match is by_index or match is by_number_with_note
-                if checked and not _reads_as(item, compact, queries):
+                if match is by_index and not _reads_as(item, indexed_as, queries):
+                    continue
+                if match is by_number_with_note and not _reads_as(item, compact, queries):
                     continue
                 if match is by_title and not _is_kind(item, args.kind):
                     continue
@@ -1135,6 +1143,7 @@ TIMELINE_ACTIVITIES = 10
 TIMELINE_COMMENTS = 5
 TIMELINE_STAGES = 10
 OPEN_FIRST = {"DEADLINE": "ASC", "ID": "ASC"}
+DEADLINE_FLOOR = "1971-01-01T00:00:00"
 
 
 def _moment(value: Any) -> datetime | None:
@@ -1474,11 +1483,24 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             )
 
         basis, items, total, has_more = None, [], 0, False
+        by_number = {f"@{NEW_POLICY_NUMBER_FIELD}": numbers}
         if numbers:
             basis = "policy_number"
-            items, total, has_more = matching({f"@{NEW_POLICY_NUMBER_FIELD}": numbers})
+            items, total, has_more = matching(by_number)
+        none_match = total == 0 if total is not None else not items
+        if basis is not None and none_match and status:
+            # Requests carrying the number in another status still rule out the contacts.
+            carried, _, _ = _deal_page(
+                client,
+                {"categoryId": SERVICE_CATEGORY_ID, **by_number},
+                ["id"],
+                {"id": "DESC"},
+                1,
+                1,
+            )
+            none_match = not carried
         # No request carries the number: the contacts on the deals may still have some.
-        if contacts and (basis is None or (total == 0 if total is not None else not items)):
+        if contacts and (basis is None or none_match):
             basis = "contact"
             items, total, has_more = matching({"@contactIds": contacts})
         stages, enums = (_stages(client), _enums(client)) if items else ({}, {})
@@ -2154,6 +2176,12 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
                     f"matched to Bitrix and synced sales managers); {group} null counts "
                     "deals of anyone else or of nobody."
                 )
+                if group not in people and len(known) > PEOPLE_GROUP_LIMIT:
+                    limitations.append(
+                        f"Only {PEOPLE_GROUP_LIMIT} of the {len(known)} known people, in name "
+                        f"order, are counted by name; the others' deals are in {group} null. "
+                        f"Pass {group} to count one of them."
+                    )
             elif group == "carrier":
                 limitations.append(
                     "Carriers without deals are left out; carrier null counts deals with no "
@@ -2206,33 +2234,63 @@ def _lead_page(
     """A page of leads, the lead total, whether more follow, and whether the read was cut.
 
     Deals matching ``filter_`` are read in order and policy deals left out, at most
-    LEAD_SCAN_LIMIT deep; the total is every matching deal minus the policy deals.
+    LEAD_SCAN_LIMIT deep; the total is every matching deal minus the policy deals. One
+    ``batch`` reads both totals and the whole scan (ids and numbers only, 50 deals per
+    command); one more request reads the page's leads.
     """
 
-    totals = _batch(
+    scan = {
+        f"scan{n}": _batch_command(
+            "crm.item.list",
+            {
+                "entityTypeId": DEAL_ENTITY_TYPE_ID,
+                "select": LEAD_SCAN_SELECT,
+                "filter": filter_,
+                "order": order,
+                "start": start,
+            },
+        )
+        for n, start in enumerate(range(0, LEAD_SCAN_LIMIT, LIST_PAGE_SIZE))
+    }
+    found = _batch(
         client,
         {
             "every": _deal_listing(filter_, ["id"]),
             "policies": _deal_listing({**filter_, **KIND_FILTERS["policy"]}, ["id"]),
+            **scan,
         },
     )
-    every, policies = _count(totals, "every"), _count(totals, "policies")
+    every, policies = _count(found, "every"), _count(found, "policies")
     total = every - policies if every is not None and policies is not None else None
-    skip, leads, read = (page - 1) * limit, [], 0
-    for item in client.iter_deal_items(
-        select=DEAL_SELECT, filter_=filter_, order=order, max_records=LEAD_SCAN_LIMIT
-    ):
-        read += 1
-        if _id(item.get("id")) is None or not _is_kind(item, "lead"):
-            continue
-        if skip:
-            skip -= 1
-            continue
-        leads.append(item)
-        if len(leads) > limit:
+    lead_ids: list[int] = []
+    cut = True
+    for key in scan:
+        result = found["result"].get(key)
+        rows = result.get("items") if isinstance(result, dict) else None
+        if key in found["failed"] or rows is None:
             break
-    more = len(leads) > limit
-    return leads[:limit], total, more, not more and read >= LEAD_SCAN_LIMIT
+        lead_ids += [
+            deal_id
+            for item in rows
+            if (deal_id := _id(item.get("id"))) is not None and _is_kind(item, "lead")
+        ]
+        if key not in found["next"]:
+            cut = False
+            break
+    skip = (page - 1) * limit
+    wanted = lead_ids[skip : skip + limit + 1]
+    more = len(wanted) > limit
+    wanted = wanted[:limit]
+    items: dict[int, dict] = {}
+    if wanted:
+        items = {
+            int(item["id"]): item
+            for item in client.iter_deal_items(
+                select=DEAL_SELECT, filter_={"@id": wanted}, max_records=len(wanted)
+            )
+            if _id(item.get("id")) is not None
+        }
+    return [items[i] for i in wanted if i in items], total, more, cut and not more
 
 
 def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
@@ -2622,6 +2680,9 @@ def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep
         if args.deal_id is not None:
             filter_ |= {"OWNER_TYPE_ID": DEAL_ENTITY_TYPE_ID, "OWNER_ID": args.deal_id}
             applied["deal_id"] = args.deal_id
+        if args.overdue_only or args.due_within_days is not None:
+            # A lower bound keeps activities without a deadline out of a deadline window.
+            filter_[">=DEADLINE"] = DEADLINE_FLOOR
         if args.overdue_only:
             filter_["<DEADLINE"] = applied["due_before"] = now.isoformat(timespec="seconds")
         elif args.due_within_days is not None:

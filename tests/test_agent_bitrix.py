@@ -544,6 +544,15 @@ def test_search_finds_a_deal_by_its_indexed_number_with_its_linked_policies(worl
     assert outcome.envelope["has_more"] is False
 
 
+def test_search_keeps_an_indexed_deal_when_the_query_has_a_note(world, monkeypatch):
+    engine = world[0]
+    monkeypatch.setitem(DEAL, NUMBER, "9300-217157")
+    _index(engine, 102250, "9300217157")
+    data = execute(world, "crm_deal_search", {"query": "9300217157 renewal"}).envelope["data"]
+    assert data["matched_by"] == "policy_number"
+    assert [d["deal_id"] for d in data["deals"]] == [102250]
+
+
 def test_search_skips_an_indexed_deal_whose_number_changed(world, monkeypatch):
     engine, fake = world[0], world[4]
     monkeypatch.setitem(DEAL, NUMBER, "5550001111")
@@ -658,6 +667,19 @@ def test_service_requests_fall_back_to_contacts_when_no_request_has_the_number(w
     assert any("No request carries the policy number" in x for x in outcome.envelope["limitations"])
 
 
+def test_service_requests_keep_the_number_when_its_requests_are_in_another_status(
+    world, monkeypatch
+):
+    ids, fake = world[1], world[4]
+    monkeypatch.setitem(REQUESTS[0], "stageId", "C6:WON")
+    # An open request on the customer's other policy, with the same contact.
+    fake.extra_deals = [{**REQUESTS[0], "id": 70100, "stageId": "C6:EXECUTING", NUMBER: "OT-1"}]
+    outcome = execute(world, "crm_service_requests", {"policy_id": ids["auto"], "status": "open"})
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "policy_number" and data["requests"] == []
+    assert not any("No request carries" in x for x in outcome.envelope["limitations"])
+
+
 def test_service_requests_say_when_a_customer_has_more_policies_than_are_read(world):
     engine, ids = world[0], world[1]
     with UnitOfWork(engine) as uow:
@@ -683,6 +705,15 @@ def test_deal_get_labels_a_service_request(world):
     assert data["subject"] == "Request documents" and data["status"] == "completed"
     policy = execute(world, "crm_deal_get", {"deal_id": 102250}).envelope["data"]
     assert policy["pipeline"] == "policy" and "subject" not in policy
+
+
+def test_deal_get_notes_an_unnamed_person_on_a_service_request(world, monkeypatch):
+    fake = world[4]
+    fake.refused.add("user.get")
+    monkeypatch.setitem(REQUESTS[1], "assignedById", 7)
+    outcome = execute(world, "crm_deal_get", {"deal_id": 70001})
+    assert outcome.envelope["data"]["sales_manager"] == {"bitrix_user_id": 7, "lookup_failed": True}
+    assert any("lookup_failed" in x for x in outcome.envelope["limitations"])
 
 
 def test_comment_card_names_a_service_request_target(world):
@@ -1419,6 +1450,21 @@ def test_deal_counts_per_person_add_the_deals_of_everyone_else(book):
     ]
 
 
+def test_deal_counts_per_person_say_when_known_people_are_left_out(book, monkeypatch):
+    from core.application.agent.features import bitrix
+
+    engine, ids = book[0], book[1]
+    _link_user(engine, "12", "Pat Samson")
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, ids["auto"])
+        policy.bitrix_sales_manager_id, policy.bitrix_sales_manager_name = "7", "Sam Lee"
+        uow.commit()
+    monkeypatch.setattr(bitrix, "PEOPLE_GROUP_LIMIT", 1)
+    outcome = execute(book, "crm_deal_counts", {"group_by": "sales_manager"})
+    assert [g["sales_manager"] for g in outcome.envelope["data"]["groups"]] == ["Pat Samson", None]
+    assert any("Only 1 of the 2 known people" in x for x in outcome.envelope["limitations"])
+
+
 def test_deal_counts_per_carrier_and_a_carrier_filter(book):
     fake = book[4]
     outcome = execute(book, "crm_deal_counts", {"group_by": "carrier", "kind": "policy"})
@@ -1545,10 +1591,22 @@ def test_lead_lists_leave_out_policy_deals_after_reading(book, monkeypatch):
 def test_lead_lists_say_when_they_read_as_deep_as_they_may(book, monkeypatch):
     from core.application.agent.features import bitrix
 
-    monkeypatch.setattr(bitrix, "LEAD_SCAN_LIMIT", 5)
+    fake = book[4]
+    # Policy deals listed first fill the whole scan, so the leads after them are not reached.
+    policies = [_general(90_000 + n, "WON", number=f"Q{n}") for n in range(60)]
+    fake.extra_deals = [*policies, *fake.extra_deals]
+    monkeypatch.setattr(bitrix, "LEAD_SCAN_LIMIT", 50)
     envelope = execute(book, "crm_deal_list", {"kind": "lead", "limit": 4, "page": 2}).envelope
-    assert envelope["has_more"] is False
+    assert envelope["has_more"] is False and envelope["data"]["deals"] == []
     assert any("later leads are not listed" in x for x in envelope["limitations"])
+
+
+def test_a_lead_page_costs_one_batch_and_one_read(book):
+    fake = book[4]
+    execute(book, "crm_deal_list", {"kind": "lead", "limit": 4, "page": 2})
+    listing = [m for m, _ in fake.calls if m in ("batch", "crm.item.list")]
+    # The totals and scan batch, the page's leads, and the people batch.
+    assert listing == ["batch", "crm.item.list", "batch"]
 
 
 def test_deal_list_sends_every_filter_to_bitrix(book):
@@ -1653,6 +1711,7 @@ def test_a_lead_is_labelled_on_read_and_on_the_comment_card(book):
         ("Policy cancelled", "apology", "canceled"),
         ("Duplicate", "apology", "lost"),
         ("Cancelled by customer", "failure", "lost"),
+        ("Not Sold", "failure", "lost"),
     ],
 )
 def test_stage_status_follows_the_premium_sync_rules(name, semantics, status):
@@ -1919,6 +1978,8 @@ def test_my_overdue_follow_ups(follow_ups):
     query = next(p for m, p in fake.calls if m == "crm.activity.list")
     assert query["filter"]["COMPLETED"] == "N" and query["filter"]["RESPONSIBLE_ID"] == "7"
     assert "<DEADLINE" in query["filter"]
+    # Activities without a deadline are kept out of the overdue window.
+    assert query["filter"][">=DEADLINE"] == "1971-01-01T00:00:00"
 
 
 def test_follow_ups_due_soon_are_paged(follow_ups):
