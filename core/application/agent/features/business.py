@@ -21,7 +21,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
-from core.application.agent.features.policy import SEARCH_FIELDS, clean_search_text, policy_row
+from core.application.agent.features.policy import clean_search_text, policy_row
 from core.application.dto.policies import (
     EXPIRING_SEGMENT_DAYS,
     POLICY_COUNT_GROUPS,
@@ -95,7 +95,10 @@ class PolicyFilterInput(ToolInput):
     """Filters shared by policy_list and policy_counts; omitted ones do not filter."""
 
     query: str = Field(
-        default="", max_length=200, description=f"Optional search text. Matches {SEARCH_FIELDS}."
+        default="",
+        max_length=200,
+        description="Optional search text, matched on the fields policy_search lists. "
+        "It never matches policy type: use policy_type.",
     )
     status: PolicyFilter | None = Field(
         default=None,
