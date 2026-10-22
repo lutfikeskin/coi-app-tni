@@ -623,3 +623,44 @@ def test_skipped_events_are_logged_without_text(world, caplog):
     skipped = [r.getMessage() for r in caplog.records if "skipped" in r.getMessage()]
     assert skipped == ["bitrix bot skipped message: not an event the bot answers"]
     assert inbox_rows(world) == []
+
+
+def test_only_the_deals_an_answer_names_get_links(world, monkeypatch):
+    """A search reads many deals; the reply links only those its text mentions."""
+
+    monkeypatch.setattr(texts, "bitrix_portal_url", lambda settings: "https://tni.bitrix24.com")
+    sources = [
+        {"kind": "crm_deal", "id": deal, "label": f"Bitrix deal #{deal}"}
+        for deal in ("38660", "17254", "7800", "4")
+    ]
+    links = world["bot"].dispatcher._reply_links(
+        sources, "Deal #17254 (policy 971318435) is canceled. See also #7800."
+    )
+    assert [link.label for link in links] == ["Bitrix deal #17254", "Bitrix deal #7800"]
+    assert world["bot"].dispatcher._reply_links(sources, "No deal named here.") == []
+
+
+def test_a_deal_comment_gets_a_confirmation_button(world):
+    action = {
+        "id": "5f3a9c10-0000-4000-8000-000000000000",
+        "type": "crm.timeline_comment",
+        "status": "pending",
+        "summary": {
+            "title": "Add this comment to the policy deal?",
+            "confirm_label": "Add comment",
+            "fields": [
+                {"label": "Policy deal", "value": "Synthetic Fleet (#17254)"},
+                {"label": "Linked policies", "value": "9300217157"},
+                {"label": "Comment", "value": "Test", "long": True},
+            ],
+        },
+    }
+    asyncio.run(world["bot"].dispatcher._send_action_card(PERSON, action, group=False))
+    dialog, text, attach, keyboard = world["fake"].cards[-1]
+    assert dialog == PERSON
+    grid = {row["NAME"]: row["VALUE"] for row in attach["BLOCKS"][0]["GRID"]}
+    assert grid == {"Policy deal": "Synthetic Fleet (#17254)", "Comment": "Test"}
+    pressed = keyboard[0]["ACTION_VALUE"]
+    assert (keyboard[0]["TEXT"], keyboard[0]["ACTION"]) == ("Add comment", "SEND")
+    assert texts.pressed_button(pressed) == ("crm.timeline_comment", pressed[-4:])
+    assert pressed[-4:] in text

@@ -69,7 +69,11 @@ ROLLOVER_CODES = frozenset(
 CRM_KINDS = frozenset({"crm_deal", "crm_service_request"})
 # Prepared actions a person may confirm with a button in Bitrix, and the button's
 # words. Others are confirmed in TNI Ops. A generated COI is uploaded as a PDF.
-BITRIX_ACTIONS = {"coi.generate_single": "Generate COI", "coi.holder_add": "Add holder"}
+BITRIX_ACTIONS = {
+    "coi.generate_single": "Generate COI",
+    "coi.holder_add": "Add holder",
+    "crm.timeline_comment": "Add comment",
+}
 PDF_ACTIONS = frozenset({"coi.generate_single"})
 # How far back a button press looks for its card; the action's own expiry still applies.
 PRESS_LOOKBACK = timedelta(days=1)
@@ -77,6 +81,7 @@ PRESS_LOOKBACK = timedelta(days=1)
 CARD_FIELDS = {
     "coi.generate_single": ("Policy", "Holder", "Type"),
     "coi.holder_add": ("Name", "Address"),
+    "crm.timeline_comment": ("Policy deal", "Service request", "Lead", "Comment"),
 }
 # Commands start with a slash so a question that begins with "new", "help" or
 # "link" still reaches the assistant. "/database/..." is not a command word.
@@ -87,6 +92,8 @@ COMMANDS = frozenset({"help", "new", "link"})
 # What a confirmation button sends as the person pressing it: its words and the
 # card number, like "Generate COI #4821".
 _PRESS = re.compile(r"^(.{1,40}?)\s+#(\d{4})$")
+# Whole numbers in an answer, for matching the CRM records it names.
+_NUMBER = re.compile(r"(?<![\w.])\d+(?!\w|\.\d)")
 
 GROUP_WELCOME = "Hi! Tag me to ask about policies, customers, certificates or Bitrix deals."
 GROUP_NOT_LISTED = "An admin has to add you before I can answer."
@@ -523,13 +530,20 @@ class Dispatcher:
                 continue
         return False
 
-    def _reply_links(self, sources: list[dict[str, Any]]) -> list[ReplyLink]:
-        """Links to the Bitrix CRM records an answer used; TNI Ops records get none."""
+    def _reply_links(self, sources: list[dict[str, Any]], text: str) -> list[ReplyLink]:
+        """Links to the Bitrix CRM records the answer names; TNI Ops records get none.
+
+        A search reads many deals, so only those whose id appears in the answer
+        get a link.
+        """
 
         portal = bitrix_portal_url(self.runtime.settings)
+        named = set(_NUMBER.findall(text))
         links = []
         for source in sources:
             if source.get("kind") not in CRM_KINDS or not portal:
+                continue
+            if str(source.get("id")) not in named:
                 continue
             url = deal_url(portal, str(source.get("id")))
             if url:
@@ -634,7 +648,9 @@ class Dispatcher:
             str(final.get("text") or ""),
             prepared=prepared,
             can_confirm=linked.web_access,
-            sources=self._reply_links(list(final.get("sources") or [])),
+            sources=self._reply_links(
+                list(final.get("sources") or []), str(final.get("text") or "")
+            ),
         )
         await self._send_all(item.dialog_id, messages, reply_to=self._reply_to(item))
         for action in buttons:
@@ -818,7 +834,7 @@ class Dispatcher:
             return Outcome("answered", code, run_id)
         messages = to_bitrix(
             reply["text"],
-            sources=self._reply_links(reply["sources"]),
+            sources=self._reply_links(reply["sources"], reply["text"]),
         )
         await self._send_all(item.dialog_id, messages, reply_to=self._reply_to(item))
         return Outcome("answered", None, run_id)
