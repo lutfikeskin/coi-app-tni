@@ -169,6 +169,42 @@ def test_builtin_skills_load_and_appear_in_the_catalog(world):
     assert outcome.envelope["data"]["use_when"].startswith("Turn a pasted certificate")
 
 
+def test_builtin_skills_pass_the_skill_rules_and_name_only_real_tools():
+    """A misspelled tool or argument in a shipped skill fails here, not in a reply."""
+
+    from core.application.agent.registry import build_default_registry
+    from core.application.agent.skills import _TOOL_NAME, MAX_BODY, lint_skill_text
+    from core.application.context import RequestContext
+
+    registry = build_default_registry()
+    known = set(registry.manifest()["tools"])
+    for tool in registry.visible_tools(RequestContext.system()):
+        known |= set(tool.input_model.model_fields)
+    # Fields of tool results that skills point at.
+    known |= {
+        "stage_status",
+        "renewal_recorded",
+        "renewed_by_policy_id",
+        "canonical_revision",
+        "legacy_history",
+        "non_renewed",
+    }
+    skills = builtin_skills()
+    assert {
+        "bitrix-questions",
+        "bitrix-renewal-pipeline",
+        "customer-account-review",
+        "my-follow-ups",
+        "service-request-triage",
+        "deal-comment",
+    } <= set(skills)
+    for skill in skills.values():
+        assert len(skill.body) <= MAX_BODY, skill.key
+        assert lint_skill_text(f"{skill.title} {skill.description} {skill.body}") is None, skill.key
+        named = set(_TOOL_NAME.findall(f"{skill.description} {skill.body}"))
+        assert named <= known, (skill.key, sorted(named - known))
+
+
 def test_assistant_drafted_skill_is_saved_disabled_until_an_admin_enables_it(world):
     engine, _, context, _ = world
     args = {
