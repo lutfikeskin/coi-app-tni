@@ -40,6 +40,9 @@ SERVICE_DESCRIPTION_FIELD = "ufCrm_1760092036"
 SERVICE_SOURCE_FIELD = "ufCrm_1760093470920"
 SERVICE_RESULT_FIELD = "ufCrm_1760093556607"
 SERVICE_REFERENCE_FIELD = "ufCrm_1760619877"
+# A service request's CSR is the deal's standard Responsible field; the "Responsible CSR"
+# custom fields are empty or a copy of it (production portal, 2026-10-22).
+SERVICE_RESPONSIBLE_FIELD = SALES_MANAGER_FIELD
 CONTACT_LOOKUP_CHUNK = 50
 # Deal fields every premium sync listing reads.
 PREMIUM_DEAL_FIELDS = (

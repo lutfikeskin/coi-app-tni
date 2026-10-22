@@ -101,6 +101,7 @@ STAFF = [
     {"ID": "544", "NAME": "Roberta", "LAST_NAME": "Nash", "WORK_POSITION": "CSR"},
     {"ID": "61", "NAME": "Robin", "LAST_NAME": "Hales", "ACTIVE": False},
     {"ID": "88", "NAME": "Robbie", "LAST_NAME": "Cole", "USER_TYPE": "extranet"},
+    {"ID": "646", "NAME": "Dana", "LAST_NAME": "Wells", "WORK_POSITION": "CSR"},
 ]
 # One activity and one comment on the policy deal; tests add more per owner.
 ACTIVITY = {
@@ -758,7 +759,7 @@ def test_deal_get_notes_an_unnamed_person_on_a_service_request(world, monkeypatc
     fake.refused.add("user.get")
     monkeypatch.setitem(REQUESTS[1], "assignedById", 7)
     outcome = execute(world, "crm_deal_get", {"deal_id": 70001})
-    assert outcome.envelope["data"]["sales_manager"] == {"bitrix_user_id": 7, "lookup_failed": True}
+    assert outcome.envelope["data"]["responsible"] == {"bitrix_user_id": 7, "lookup_failed": True}
     assert any("lookup_failed" in x for x in outcome.envelope["limitations"])
 
 
@@ -1336,6 +1337,76 @@ def test_service_request_summary_without_service_stages_counts_nothing(world, mo
     assert "batch" not in [m for m, _ in fake.calls]
 
 
+@pytest.fixture
+def csr(world):
+    """Two requests of CSR 646: 70003 open, on the fixture policy's number; 70004 closed."""
+
+    world[4].extra_deals = [
+        _request(70003, "C6:EXECUTING", 1, "2026-10-06T09:00:00")
+        | {"assignedById": 646, "ufCrm_1666791591446": "9300217157"},
+        _request(70004, "C6:WON", 2, "2026-09-06T09:00:00") | {"assignedById": 646},
+    ]
+    return world
+
+
+def test_service_requests_of_one_csr(csr):
+    ids, fake = csr[1], csr[4]
+    outcome = execute(csr, "crm_service_requests", {"responsible": "Dana Wells", "status": "open"})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "responsible" and data["total"] == 1
+    assert data["responsible"] == {"bitrix_user_id": 646, "name": "Dana Wells"}
+    assert [request["request_id"] for request in data["requests"]] == [70003]
+    # Each listed request names its CSR.
+    assert data["requests"][0]["responsible"] == "Dana Wells"
+    listing = [p["filter"] for m, p in fake.calls if m == "crm.item.list"]
+    assert listing[-1]["assignedById"] == "646" and listing[-1]["categoryId"] == 6
+
+    # With a policy, only that CSR's requests carrying its number.
+    mine = execute(csr, "crm_service_requests", {"policy_id": ids["auto"], "responsible": "dana"})
+    mine = mine.envelope["data"]
+    assert mine["matched_by"] == "policy_number"
+    assert [request["request_id"] for request in mine["requests"]] == [70003]
+
+    # On a service request, the deal's Responsible is shown as the CSR, without the
+    # General pipeline's people.
+    request = execute(csr, "crm_deal_get", {"deal_id": 70003}).envelope["data"]
+    assert request["responsible"] == "Dana Wells"
+    assert not {"sales_manager", "responsible_agent", "back_office"} & set(request)
+
+    nothing = execute(csr, "crm_service_requests", {"status": "open"})
+    assert nothing.status == "invalid_arguments"
+
+
+def test_service_request_summary_for_one_csr_and_per_csr(csr):
+    engine, fake = csr[0], csr[4]
+    one = execute(
+        csr, "crm_service_request_summary", {"status": "all", "responsible": "Dana Wells"}
+    ).envelope["data"]
+    assert one["total"] == 2 and "by_responsible" not in one
+    assert one["responsible"] == {"bitrix_user_id": 646, "name": "Dana Wells"}
+    assert all(q["filter"]["assignedById"] == "646" for q in _batch_queries(fake).values())
+
+    # Per CSR among Bitrix's active staff: Dana Wells is not stored here.
+    fake.calls.clear()
+    outcome = execute(csr, "crm_service_request_summary", {"status": "all", "by_responsible": True})
+    data = outcome.envelope["data"]
+    assert data["total"] == 4
+    assert data["by_responsible"] == [
+        {"responsible": "Dana Wells", "bitrix_user_id": 646, "count": 2},
+        {"responsible": None, "count": 2},
+    ]
+    assert "user.search" not in [method for method, _ in fake.calls]
+    assert any("Bitrix's active staff" in item for item in outcome.envelope["limitations"])
+
+    # Without the staff list, the people known here.
+    _link_user(engine, "646", "Dana Wells")
+    fake.refused.add("user.get")
+    known = execute(csr, "crm_service_request_summary", {"status": "all", "by_responsible": True})
+    assert known.envelope["data"]["by_responsible"][0]["responsible"] == "Dana Wells"
+    assert any("staff list was unavailable" in x for x in known.envelope["limitations"])
+
+
 NUMBER, CARRIER, AGENT = "ufCrm_1666791591446", "ufCrm_1670578847414", "ufCrm_1671636465"
 BACK_OFFICE = "ufCrm_1666878583"
 
@@ -1619,11 +1690,12 @@ def test_deal_counts_per_person_say_when_known_people_are_left_out(book, monkeyp
         policy = uow.session.get(Policy, ids["auto"])
         policy.bitrix_sales_manager_id, policy.bitrix_sales_manager_name = "7", "Sam Lee"
         uow.commit()
-    monkeypatch.setattr(bitrix, "PEOPLE_GROUP_LIMIT", 1)
+    monkeypatch.setattr(bitrix, "PEOPLE_GROUP_LIMIT", 2)
     outcome = execute(book, "crm_deal_counts", {"group_by": "sales_manager"})
+    # Dana Wells, first in name order, has no deals, so her row is left out.
     assert [g["sales_manager"] for g in outcome.envelope["data"]["groups"]] == ["Pat Samson", None]
-    # Bitrix's active staff Roberta Nash and Robin Hale are counted by name too.
-    assert any("Only 1 of the 4 people" in x for x in outcome.envelope["limitations"])
+    # Bitrix's active staff Dana Wells, Roberta Nash and Robin Hale are counted by name too.
+    assert any("Only 2 of the 5 people" in x for x in outcome.envelope["limitations"])
 
 
 def test_deal_counts_per_carrier_and_a_carrier_filter(book):

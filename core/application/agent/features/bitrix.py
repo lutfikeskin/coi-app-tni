@@ -76,6 +76,7 @@ from integrations.bitrix.client import (
     SERVICE_CATEGORY_ID,
     SERVICE_DESCRIPTION_FIELD,
     SERVICE_REFERENCE_FIELD,
+    SERVICE_RESPONSIBLE_FIELD,
     SERVICE_RESULT_FIELD,
     SERVICE_SOURCE_FIELD,
     SERVICE_SUBJECT_FIELD,
@@ -117,6 +118,7 @@ SERVICE_SELECT = [
     "id",
     "categoryId",
     "stageId",
+    SERVICE_RESPONSIBLE_FIELD,
     "contactIds",
     "createdTime",
     "updatedTime",
@@ -688,6 +690,11 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
             service = _service_view(item, _stages(client), _stage_semantics(client), _enums(client))
             view.update({key: service[key] for key in ("subject", "description", "source")})
             view.update({key: service[key] for key in ("result", "status", "reference")})
+            # On a service request the standard Responsible field is the CSR; the
+            # responsible agent and back office are General pipeline fields.
+            view["responsible"] = view.pop("sales_manager")
+            for key in ("responsible_agent", "back_office"):
+                view.pop(key, None)
             limitations = [
                 _UNTRUSTED,
                 "This deal is a customer service request, not the policy's deal.",
@@ -1382,6 +1389,10 @@ def crm_deal_contacts(call: ToolCall, args: DealRef) -> RemoteStep:
     return _remote(call, work)
 
 
+PERSON_DESCRIPTION = '"me" (the person asking), part of a name, or a Bitrix user id.'
+REQUEST_REFS = ("policy_id", "deal_id", "customer_id", "bitrix_company_id", "bitrix_contact_id")
+
+
 class ServiceRequestsInput(ToolInput):
     policy_id: int | None = Field(default=None, gt=0, description="Application policy id.")
     deal_id: int | None = Field(default=None, gt=0, description="Bitrix policy deal id.")
@@ -1398,28 +1409,36 @@ class ServiceRequestsInput(ToolInput):
         gt=0,
         description="Bitrix contact id from crm_customer_search: requests with this contact.",
     )
+    responsible: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Only requests of this CSR (the request's Responsible): "
+        + PERSON_DESCRIPTION
+        + " On its own, all their requests.",
+    )
     status: Literal["open", "closed", "all"] = "all"
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=10, ge=1, le=20)
 
     @model_validator(mode="after")
     def _one(self):
-        refs = (
-            self.policy_id,
-            self.deal_id,
-            self.customer_id,
-            self.bitrix_company_id,
-            self.bitrix_contact_id,
-        )
-        if len([v for v in refs if v is not None]) != 1:
+        given = [name for name in REQUEST_REFS if getattr(self, name) is not None]
+        if len(given) > 1 or not (given or self.responsible):
             raise ValueError(
-                "Give exactly one of policy_id, deal_id, customer_id, bitrix_company_id or "
-                "bitrix_contact_id."
+                "Give one of policy_id, deal_id, customer_id, bitrix_company_id or "
+                "bitrix_contact_id, or responsible on its own."
             )
         return self
 
 
 def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteStep:
+    wanted = (
+        crm_people.person(call, args.responsible, crm_people.known_people(call))
+        if args.responsible
+        else None
+    )
+    alone = all(getattr(args, name) is None for name in REQUEST_REFS)
     if args.deal_id is not None:
         deal_id, policy_ids = _resolve_deal(call, DealRef(deal_id=args.deal_id))
         scope = {"deal_ids": [deal_id], "numbers": [], "policy_ids": policy_ids, "cut": False}
@@ -1429,6 +1448,8 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
     checked = args.policy_id is not None or args.customer_id is not None
 
     def work(client: BitrixClient) -> ToolResult:
+        person = None if wanted is None else crm_people.resolve(client, {"r": wanted})["r"]
+        by_person = {SERVICE_RESPONSIBLE_FIELD: person[0]} if person else {}
         select = ["id", "categoryId", "contactIds", NEW_POLICY_NUMBER_FIELD]
         company_cut = False
         deals: list[dict] = []
@@ -1482,7 +1503,7 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             ]
 
         def matching(match: dict[str, Any]) -> tuple[list[dict], int | None, bool]:
-            filter_ = {"categoryId": SERVICE_CATEGORY_ID, **match, **status}
+            filter_ = {"categoryId": SERVICE_CATEGORY_ID, **match, **status, **by_person}
             return _deal_page(
                 client, filter_, SERVICE_SELECT, {"id": "DESC"}, args.page, args.limit
             )
@@ -1493,8 +1514,9 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             basis = "policy_number"
             items, total, has_more = matching(by_number)
         none_match = total == 0 if total is not None else not items
-        if basis is not None and none_match and status:
-            # Requests carrying the number in another status still rule out the contacts.
+        if basis is not None and none_match and (status or by_person):
+            # Requests carrying the number in another status, or another CSR's, still rule
+            # out the contacts.
             carried, _, _ = _deal_page(
                 client,
                 {"categoryId": SERVICE_CATEGORY_ID, **by_number},
@@ -1508,14 +1530,23 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
         if contacts and (basis is None or none_match):
             basis = "contact"
             items, total, has_more = matching({"@contactIds": contacts})
+        if alone:
+            basis = "responsible"
+            items, total, has_more = matching({})
         stages, enums = (_stages(client), _enums(client)) if items else ({}, {})
+        names = _people(client, [item.get(SERVICE_RESPONSIBLE_FIELD) for item in items])
         requests = []
         for item in items:
             view = _service_view(item, stages, semantics, enums)
+            view["responsible"] = _named(names, item.get(SERVICE_RESPONSIBLE_FIELD))
             if contacts:
                 view["same_customer"] = bool(set(contacts) & set(item.get("contactIds") or []))
             requests.append(view)
-        limitations = [_UNTRUSTED, "Newest first; total counts every matching request."]
+        limitations = [
+            _UNTRUSTED,
+            "Newest first; total counts every matching request.",
+            *_people_notes(requests),
+        ]
         if args.bitrix_contact_id is not None:
             limitations.append("Matched by the Bitrix contact, across all their policies.")
         elif basis is None and args.bitrix_company_id is not None:
@@ -1558,6 +1589,8 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             "returned": len(requests),
             "requests": requests,
         }
+        if person is not None:
+            data["responsible"] = {"bitrix_user_id": int(person[0]), "name": person[1]}
         if checked:
             data["policies_checked"] = len(scope["policy_ids"])
             data["policies_without_deal"] = scope["without_deal"]
@@ -1606,6 +1639,16 @@ class ServiceRequestSummaryInput(ToolInput):
         le=SUMMARY_NEWEST_LIMIT,
         description="How many of the newest matching requests to list.",
     )
+    responsible: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Only requests of this CSR (the request's Responsible): " + PERSON_DESCRIPTION,
+    )
+    by_responsible: bool = Field(
+        default=False,
+        description="Also count per CSR, among the Bitrix users this application knows.",
+    )
 
     @field_validator("created_since")
     @classmethod
@@ -1623,6 +1666,21 @@ def _count(found: dict[str, Any], key: str) -> int | None:
     page = found["result"][key]
     items = page.get("items") if isinstance(page, dict) else None
     return len(items) if isinstance(items, list) and key not in found["next"] else None
+
+
+def _ranked(rows: list[dict], total: int | None, complete: bool, label: str) -> list[dict]:
+    """Groups with requests, most first, then a ``label`` null row for requests none covers."""
+
+    counts = [row["count"] for row in rows]
+    ranked = sorted(
+        (row for row in rows if row["count"] != 0),
+        key=lambda row: (row["count"] is None, -(row["count"] or 0)),
+    )
+    if total is not None and complete and None not in counts:
+        rest = total - sum(counts)
+        if rest > 0:
+            ranked.append({label: None, "count": rest})
+    return ranked
 
 
 def _request_brief(
@@ -1643,8 +1701,18 @@ def _request_brief(
 
 def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput) -> RemoteStep:
     listing = _deal_listing
+    known = crm_people.known_people(call) if args.responsible or args.by_responsible else {}
+    wanted = crm_people.person(call, args.responsible, known) if args.responsible else None
 
     def work(client: BitrixClient) -> ToolResult:
+        person = None if wanted is None else crm_people.resolve(client, {"r": wanted})["r"]
+        staff_read = False
+        if person is not None:
+            people = {person[0]: person[1] or ""}
+        elif args.by_responsible:
+            people, staff_read = crm_people.group_people(client, known)
+        else:
+            people = {}
         semantics = _stage_semantics(client)
         prefix = f"C{SERVICE_CATEGORY_ID}:"
         stage_ids = [
@@ -1662,16 +1730,25 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
         scope: dict[str, Any] = {"categoryId": SERVICE_CATEGORY_ID}
         if args.created_since:
             scope[">=createdTime"] = args.created_since
+        if person is not None:
+            scope[SERVICE_RESPONSIBLE_FIELD] = person[0]
         matching = scope if args.status == "all" else {**scope, "@stageId": stage_ids}
 
         # Each command's ``total`` is a count; only the first also lists requests.
         stage_keys = {f"stage{n}": stage for n, stage in enumerate(stage_ids)}
         subject_keys = {f"subject{n}": option for n, option in enumerate(subjects)}
+        ordered = sorted(people.items(), key=lambda pair: (pair[1], pair[0]))
+        ordered = ordered[:PEOPLE_GROUP_LIMIT] if args.by_responsible else []
+        person_keys = {f"person{n}": uid for n, (uid, _) in enumerate(ordered)}
         commands = {"total": listing(matching, SUMMARY_SELECT if args.limit else ["id"])}
         commands |= {key: listing({**scope, "stageId": s}, ["id"]) for key, s in stage_keys.items()}
         commands |= {
             key: listing({**matching, SERVICE_SUBJECT_FIELD: option}, ["id"])
             for key, option in subject_keys.items()
+        }
+        commands |= {
+            key: listing({**matching, SERVICE_RESPONSIBLE_FIELD: uid}, ["id"])
+            for key, uid in person_keys.items()
         }
         left_out = len(commands) > COUNT_COMMAND_LIMIT
         commands = dict(list(commands.items())[:COUNT_COMMAND_LIMIT])
@@ -1691,23 +1768,31 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
             for key, stage in stage_keys.items()
             if key in commands
         ]
-        counted = [
-            (option, _count(found, key)) for key, option in subject_keys.items() if key in commands
-        ]
-        by_subject = sorted(
-            (
-                {"subject": _option(subjects, option), "count": count}
-                for option, count in counted
-                if count != 0
-            ),
-            key=lambda row: (row["count"] is None, -(row["count"] or 0)),
+        # The null row counts requests whose subject is empty or no longer an option.
+        by_subject = _ranked(
+            [
+                {"subject": _option(subjects, option), "count": _count(found, key)}
+                for key, option in subject_keys.items()
+                if key in commands
+            ],
+            total,
+            all(key in commands for key in subject_keys),
+            "subject",
         )
-        known = [count for _, count in counted]
-        if total is not None and not left_out and None not in known:
-            # Requests whose subject is empty or no longer an option.
-            rest = total - sum(known)
-            if rest > 0:
-                by_subject.append({"subject": None, "count": rest})
+        by_responsible = _ranked(
+            [
+                {
+                    "responsible": people[uid] or None,
+                    "bitrix_user_id": int(uid),
+                    "count": _count(found, key),
+                }
+                for key, uid in person_keys.items()
+                if key in commands
+            ],
+            total,
+            all(key in commands for key in person_keys),
+            "responsible",
+        )
         page = found["result"].get("total")
         items = page.get("items") if isinstance(page, dict) else None
         newest = [
@@ -1723,21 +1808,35 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
             "subject. The newest requests have no description or result: read one customer's "
             "requests with crm_service_requests.",
         ]
-        if total is None or any(row["count"] is None for row in (*by_stage, *by_subject)):
+        counted = (*by_stage, *by_subject, *by_responsible)
+        if total is None or any(row["count"] is None for row in counted):
             limitations.append("A null count is one Bitrix refused: unknown, not zero.")
         if left_out:
             limitations.append(
-                "Bitrix lists more stages and subjects than one summary counts; some are left out."
+                "There are more stages, subjects or people than one summary counts; some are "
+                "left out."
             )
+        data: dict[str, Any] = {
+            "status_filter": args.status,
+            "created_since": args.created_since,
+            "total": total,
+            "by_stage": by_stage,
+            "by_subject": by_subject,
+            "newest": newest,
+        }
+        if person is not None:
+            data["responsible"] = {"bitrix_user_id": int(person[0]), "name": person[1]}
+        if args.by_responsible:
+            data["by_responsible"] = by_responsible
+        if args.by_responsible and person is None:
+            limitations.append(_people_grouped("responsible", "requests", staff_read))
+            if len(people) > PEOPLE_GROUP_LIMIT:
+                limitations.append(
+                    f"Only {PEOPLE_GROUP_LIMIT} of the {len(people)} people, in name order, "
+                    "are counted by name; pass responsible to count one of the others."
+                )
         return ToolResult(
-            data={
-                "status_filter": args.status,
-                "created_since": args.created_since,
-                "total": total,
-                "by_stage": by_stage,
-                "by_subject": by_subject,
-                "newest": newest,
-            },
+            data=data,
             evidence=[Evidence("crm_service_request", r["request_id"]) for r in newest],
             limitations=limitations,
         )
@@ -1756,7 +1855,6 @@ PERSON_FIELDS = {
     "responsible_agent": RESPONSIBLE_AGENT_FIELD,
     "back_office": BACK_OFFICE_FIELD,
 }
-PERSON_DESCRIPTION = '"me" (the person asking), part of a name, or a Bitrix user id.'
 DATE_FIELDS = {"created": "createdTime", "closed": "closedate"}
 
 
@@ -2926,7 +3024,8 @@ crm_deal_list (paged, with a total). "me" in those tools is the person asking. c
 crm_customer_search list policy deals only unless kind is lead or any.
 crm_service_requests is the source for one customer's request history, and
 crm_service_request_summary answers agency-wide questions (how many requests are open,
-by stage or subject) without a customer. For a customer or company name, search the
+by stage, subject or CSR) without a customer. A service request's Responsible is its CSR:
+both take responsible, and crm_service_requests lists one CSR's requests with it alone. For a customer or company name, search the
 application's database first, then use
 crm_customer_search (by name, phone or email) for customers not found there (only in
 Bitrix); read their
@@ -3004,7 +3103,7 @@ FEATURE = FeatureSpec(
             name="crm_service_requests",
             label="Read customer service requests",
             description="Customer service requests for a policy, a policy deal, all of a "
-            "customer's policies, or a Bitrix company or contact: subject, description, "
+            "customer's policies, a Bitrix company or contact, or a CSR: subject, description, "
             "source, result, stage, open or closed; a page at a time, with the total.",
             input_model=ServiceRequestsInput,
             handler=crm_service_requests,
@@ -3015,8 +3114,9 @@ FEATURE = FeatureSpec(
             name="crm_service_request_summary",
             label="Summarized service requests",
             description="Agency-wide count of customer service requests (open, closed or all, "
-            "optionally since a date): total, counts by stage and by subject, and the newest "
-            "few without their text. For one customer's requests use crm_service_requests.",
+            "optionally since a date or for one CSR): total, counts by stage, by subject and "
+            "optionally by CSR, and the newest few without their text. For one customer's "
+            "requests use crm_service_requests.",
             input_model=ServiceRequestSummaryInput,
             handler=crm_service_request_summary,
             capabilities=READ,
