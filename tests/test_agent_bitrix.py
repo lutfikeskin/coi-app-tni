@@ -97,10 +97,10 @@ CONTACTS = [
 ]
 # Bitrix users the application has not stored: staff, one who left, one extranet user.
 STAFF = [
-    {"ID": "172", "NAME": "Jennifer", "LAST_NAME": "Cody", "WORK_POSITION": "Agent"},
-    {"ID": "544", "NAME": "Jennie", "LAST_NAME": "Aman", "WORK_POSITION": "CSR"},
-    {"ID": "61", "NAME": "Jennifer", "LAST_NAME": "Codd", "ACTIVE": False},
-    {"ID": "88", "NAME": "Jenna", "LAST_NAME": "Coe", "USER_TYPE": "extranet"},
+    {"ID": "172", "NAME": "Robin", "LAST_NAME": "Hale", "WORK_POSITION": "Agent"},
+    {"ID": "544", "NAME": "Roberta", "LAST_NAME": "Nash", "WORK_POSITION": "CSR"},
+    {"ID": "61", "NAME": "Robin", "LAST_NAME": "Hales", "ACTIVE": False},
+    {"ID": "88", "NAME": "Robbie", "LAST_NAME": "Cole", "USER_TYPE": "extranet"},
 ]
 # One activity and one comment on the policy deal; tests add more per owner.
 ACTIVITY = {
@@ -1466,21 +1466,17 @@ def test_people_are_found_by_name_among_users_the_application_knows(book):
 def test_a_responsible_agent_the_application_never_stored_is_found_in_bitrix(book):
     fake = book[4]
     fake.extra_deals.append(_general(80_050, "PREPARATION", **{AGENT: 172}))
-    outcome = execute(
-        book, "crm_deal_counts", {"stage": "quot", "responsible_agent": "Jennifer Cody"}
-    )
+    outcome = execute(book, "crm_deal_counts", {"stage": "quot", "responsible_agent": "Robin Hale"})
     assert outcome.status == "ok", outcome.envelope
     data = outcome.envelope["data"]
     assert data["total"] == 1
-    assert data["filters"]["responsible_agent"] == {"bitrix_user_id": 172, "name": "Jennifer Cody"}
+    assert data["filters"]["responsible_agent"] == {"bitrix_user_id": 172, "name": "Robin Hale"}
     assert _batch_queries(fake)["total"]["filter"][AGENT] == "172"
     searches = [payload for method, payload in fake.calls if method == "user.search"]
-    assert searches == [
-        {"FILTER": {"FIND": "Jennifer Cody", "ACTIVE": True, "USER_TYPE": "employee"}}
-    ]
+    assert searches == [{"FILTER": {"FIND": "Robin Hale", "ACTIVE": True, "USER_TYPE": "employee"}}]
 
-    # Part of the name; the Jennifer who left is not searched.
-    listed = execute(book, "crm_deal_list", {"responsible_agent": "jennifer"}).envelope["data"]
+    # Part of the name; the Robin who left is not searched.
+    listed = execute(book, "crm_deal_list", {"responsible_agent": "robin"}).envelope["data"]
     assert listed["filters"]["responsible_agent"]["bitrix_user_id"] == 172
     assert [deal["deal_id"] for deal in listed["deals"]] == [80_050]
 
@@ -1488,36 +1484,36 @@ def test_a_responsible_agent_the_application_never_stored_is_found_in_bitrix(boo
 def test_deals_are_counted_listed_and_grouped_by_back_office(book):
     engine, fake = book[0], book[4]
     fake.extra_deals.append(_general(80_060, "WON", number="P80060", **{BACK_OFFICE: 544}))
-    counted = execute(book, "crm_deal_counts", {"back_office": "Jennie Aman"}).envelope["data"]
+    counted = execute(book, "crm_deal_counts", {"back_office": "Roberta Nash"}).envelope["data"]
     assert counted["total"] == 1
-    assert counted["filters"]["back_office"] == {"bitrix_user_id": 544, "name": "Jennie Aman"}
+    assert counted["filters"]["back_office"] == {"bitrix_user_id": 544, "name": "Roberta Nash"}
     assert _batch_queries(fake)["total"]["filter"][BACK_OFFICE] == "544"
 
-    listed = execute(book, "crm_deal_list", {"back_office": "jennie"}).envelope["data"]
+    listed = execute(book, "crm_deal_list", {"back_office": "roberta"}).envelope["data"]
     assert [deal["deal_id"] for deal in listed["deals"]] == [80_060]
     assert listed["deals"][0]["back_office"] == "Agent 544"
 
-    _link_user(engine, "544", "Jennie Aman")
+    _link_user(engine, "544", "Roberta Nash")
     grouped = execute(book, "crm_deal_counts", {"group_by": "back_office"}).envelope["data"]
     assert grouped["groups"] == [
-        {"back_office": "Jennie Aman", "bitrix_user_id": 544, "count": 1},
+        {"back_office": "Roberta Nash", "bitrix_user_id": 544, "count": 1},
         {"back_office": None, "count": 10},
     ]
 
 
 def test_a_name_several_bitrix_users_share_is_refused_with_their_names(book):
     fake = book[4]
-    outcome = execute(book, "crm_deal_counts", {"responsible_agent": "jenn"})
+    outcome = execute(book, "crm_deal_counts", {"responsible_agent": "rob"})
     assert outcome.envelope["error_code"] == "crm.ambiguous_person"
     message = outcome.envelope["message"]
-    assert "Jennie Aman" in message and "Jennifer Cody" in message
-    assert "Codd" not in message and "Coe" not in message
+    assert "Roberta Nash" in message and "Robin Hale" in message
+    assert "Hales" not in message and "Cole" not in message
     assert [method for method, _ in fake.calls] == ["user.search"]
 
 
 def test_a_name_nobody_has_is_refused_after_searching_bitrix(book):
     fake = book[4]
-    # "Agent" is Jennifer Cody's position, which Bitrix searches too, not her name.
+    # "Agent" is Robin Hale's position, which Bitrix searches too, not their name.
     for name in ("Nobody Here", "Agent"):
         outcome = execute(book, "crm_deal_list", {"responsible_agent": name})
         assert outcome.envelope["error_code"] == "crm.unknown_person"
@@ -2042,10 +2038,10 @@ def follow_ups(world):
 
 
 def test_follow_ups_of_someone_found_in_bitrix(follow_ups):
-    outcome = execute(follow_ups, "crm_open_activities", {"responsible": "Jennifer Cody"})
+    outcome = execute(follow_ups, "crm_open_activities", {"responsible": "Robin Hale"})
     assert outcome.status == "ok", outcome.envelope
     data = outcome.envelope["data"]
-    assert data["filters"]["responsible"] == {"bitrix_user_id": 172, "name": "Jennifer Cody"}
+    assert data["filters"]["responsible"] == {"bitrix_user_id": 172, "name": "Robin Hale"}
     assert data["total"] == 0
 
 
