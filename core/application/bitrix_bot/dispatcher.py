@@ -13,8 +13,10 @@ button. The portal does not deliver presses of command buttons to the bot, so
 the button sends its words and the card number, like "Generate COI #4821", as
 the person pressing it (with a mention of the bot in a group, where the bot only
 receives mentions). The number tells cards apart when several are waiting. Only
-the person who asked can confirm, through ``AgentService.confirm_action``, and
-the PDF is uploaded to the chat.
+the person who asked can confirm, through ``AgentService.confirm_action``. The
+card shows every field of the summary, as TNI Ops does. When the confirmed
+action made a job, its file is sent: a certificate PDF to the chat, a report to
+the presser's private chat once the job has made it.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from core.application.bitrix_bot import inbox
 from core.application.bitrix_bot.formatting import ReplyLink, inert, to_bitrix
 from core.application.bitrix_bot.links import active_link, cancel_codes, codes_in, link_by_code
 from core.application.bitrix_bot.settings import BitrixBotSettings
+from core.application.coi_composition import COI_GENERATE_PDF_JOB_TYPE
 from core.application.context import RequestContext
 from core.application.dto.operations import JobStatus
 from core.application.errors import (
@@ -48,11 +51,12 @@ from core.application.errors import (
     ForbiddenError,
     ResourceNotFoundError,
 )
+from core.application.report_jobs import SUPPORTED_REPORT_JOB_TYPES
 from core.audit import AuditActor
 from core.bitrix_bot_models import BitrixBotConversation, BitrixBotLink
-from core.database import AppUser
+from core.database import AppUser, Job
 from core.platform.bitrix_config import bitrix_portal_url
-from integrations.bitrix.bot_client import BitrixBotClient
+from integrations.bitrix.bot_client import MAX_UPLOAD_BYTES, BitrixBotClient
 from integrations.bitrix.client import BitrixApiError, deal_url
 
 logger = logging.getLogger(__name__)
@@ -70,38 +74,26 @@ ROLLOVER_CODES = frozenset(
 )
 CRM_KINDS = frozenset({"crm_deal", "crm_service_request"})
 # Prepared actions a person may confirm with a button in Bitrix, and the button's
-# words. Others are confirmed in TNI Ops. A generated COI is uploaded as a PDF,
-# a report as its file once the job has made it.
+# words. Others are confirmed in TNI Ops. What a card shows comes from the
+# action's summary, and what is sent after a press from the job it made.
 BITRIX_ACTIONS = {
     "coi.generate_single": "Generate COI",
     "coi.holder_add": "Add holder",
     "crm.timeline_comment": "Add comment",
     "report.generate": "Create report",
 }
-PDF_ACTIONS = frozenset({"coi.generate_single"})
-REPORT_ACTIONS = frozenset({"report.generate"})
+# Offered only when report jobs run outside the bot process (or inline in development).
+REPORT_ACTION = "report.generate"
 # How long a pressed report is waited for before the person is told it is slow.
 REPORT_WAIT_SECONDS = 300
 REPORT_POLL_SECONDS = 3
+# The inbox row's lease is renewed this often while a report is waited for.
+LEASE_RENEW_SECONDS = 60
 # How far back a button press looks for its card; the action's own expiry still applies.
 PRESS_LOOKBACK = timedelta(days=1)
-# What a card shows; the PDF and TNI Ops have the rest.
-CARD_FIELDS = {
-    "coi.generate_single": ("Policy", "Holder", "Type"),
-    "coi.holder_add": ("Name", "Address"),
-    "crm.timeline_comment": ("Policy deal", "Service request", "Lead", "Comment"),
-    "report.generate": (
-        "Report",
-        "Format",
-        "Rows now",
-        "Window",
-        "Carrier contains",
-        "Search",
-        "Name contains",
-        "Interest type",
-        "Issued",
-    ),
-}
+# Card value lengths: a long field, like certificate wording, is read in full before confirming.
+CARD_VALUE_CHARS = 600
+CARD_LONG_VALUE_CHARS = 2000
 # Commands start with a slash so a question that begins with "new", "help" or
 # "link" still reaches the assistant. "/database/..." is not a command word.
 _COMMAND = re.compile(r"^/(\w{1,30})(?:\s+(.*))?$", re.DOTALL)
@@ -143,6 +135,7 @@ REPORT_STARTED = "Creating the report. I'll send the file here when it's ready."
 REPORT_PRIVATE = "The report has customer data, so I'll send it to you in our private chat."
 REPORT_FAILED = "The report could not be created. Try again in a few minutes."
 REPORT_SLOW = "The report is taking longer than usual. It will be under Reports in TNI Ops."
+REPORT_TOO_LARGE = "The report is too large to send in Bitrix. It is under Reports in TNI Ops."
 BUTTON_GONE = "This button has expired. Ask me again."
 ALREADY_PRESSED = "Already done."
 HELP = (
@@ -229,6 +222,36 @@ def card_number(action_id: str) -> str:
     """Four digits from the action id that name its card and its button's message."""
 
     return str(int(action_id.replace("-", "")[:8], 16) % 9000 + 1000)
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def card_grid(summary: dict[str, Any]) -> list[dict[str, str]]:
+    """Every field of an action's summary, then its note, as TNI Ops shows them.
+
+    The card is the only place a chat user sees what they confirm, so no field is
+    left out; empty values are, as Bitrix shows nothing for them.
+    """
+
+    fields = summary.get("fields") if isinstance(summary.get("fields"), list) else []
+    rows = [
+        (field.get("label"), field.get("value"), bool(field.get("long")))
+        for field in fields
+        if isinstance(field, dict)
+    ]
+    if summary.get("note"):
+        rows.append(("Note", summary["note"], True))
+    return [
+        {
+            "NAME": _clip(inert(str(label or "")), 80),
+            "VALUE": _clip(inert(str(value)), CARD_LONG_VALUE_CHARS if long else CARD_VALUE_CHARS),
+            "DISPLAY": "LINE",
+        }
+        for label, value, long in rows
+        if str(value or "").strip()
+    ]
 
 
 def pressed_button(text: str) -> tuple[str, str] | None:
@@ -654,7 +677,7 @@ class Dispatcher:
             kind = event.get("type")
             if kind == "action.proposed":
                 action = event.get("action") or {}
-                if action.get("type") in BITRIX_ACTIONS and action.get("status") == "pending":
+                if self._confirmable(action.get("type")) and action.get("status") == "pending":
                     buttons.append(action)
                 else:
                     prepared.append(self._action_label(action))
@@ -682,24 +705,20 @@ class Dispatcher:
 
     # Confirmation buttons -----------------------------------------------------
 
+    def _confirmable(self, action_type: object) -> bool:
+        """A button confirms this action here; a report only when it runs outside this process."""
+
+        if action_type == REPORT_ACTION:
+            return bool(self.settings.report_jobs)
+        return action_type in BITRIX_ACTIONS
+
     async def _send_action_card(
         self, dialog_id: str, action: dict[str, Any], *, group: bool
     ) -> None:
         """A card from the action's server-side summary, with the button that confirms it."""
 
         summary = action.get("summary") if isinstance(action.get("summary"), dict) else {}
-        fields = summary.get("fields") if isinstance(summary.get("fields"), list) else []
-        shown = CARD_FIELDS.get(str(action.get("type")), ())
-        grid = [
-            {
-                "NAME": inert(str(field.get("label") or ""))[:80],
-                "VALUE": inert(str(field.get("value") or ""))[:600],
-                "DISPLAY": "LINE",
-            }
-            for field in fields
-            # A highlighted field, like wording the model wrote, is always shown.
-            if isinstance(field, dict) and (field.get("label") in shown or field.get("highlight"))
-        ]
+        grid = card_grid(summary)
         title = inert(str(summary.get("title") or "Confirm this?"))
         label = BITRIX_ACTIONS[str(action.get("type"))]
         number = card_number(str(action.get("id") or ""))
@@ -727,6 +746,9 @@ class Dispatcher:
         """Confirm the presser's own prepared action on the card numbered ``number``."""
 
         reply_to = self._reply_to(item)
+        if not self._confirmable(action_type):
+            await self.send(item.dialog_id, BUTTON_GONE, reply_to=reply_to)
+            return Outcome("answered", "bitrix_bot.action_unavailable")
         linked = await self._db(lambda session: self._linked_user(session, item), commit=False)
         since = self.clock() - PRESS_LOOKBACK
 
@@ -751,15 +773,19 @@ class Dispatcher:
                 row = pending[0]
                 return "pending", (row.session_id, row.id, row.action_type)
             if not pending and mine[0].status in {"executing", "executed"}:
-                return "pressed", None
+                row = mine[0]
+                return "pressed", (row.session_id, row.id, row.action_type)
             # Expired or failed, or two of this person's cards share a number.
             return "gone", None
 
         found, target = await self._db(find, commit=False)
+        # A retried press that was cut short (Bitrix refused the file, or the bot
+        # stopped while a report was waited for) sends the file it made.
+        resend = found == "pressed" and item.attempts > 1
         if found == "others":
             await self.send(item.dialog_id, NOT_YOURS, reply_to=reply_to)
             return Outcome("answered", "bitrix_bot.not_owner")
-        if found == "pressed":
+        if found == "pressed" and not resend:
             await self.send(item.dialog_id, ALREADY_PRESSED, reply_to=reply_to)
             return Outcome("answered", "bitrix_bot.already_pressed")
         if found == "gone" or linked is None:
@@ -770,6 +796,17 @@ class Dispatcher:
         if isinstance(started, Outcome):
             return started
         service, actor = started
+
+        def settled(session: Session):
+            row = session.get(AgentAction, action_id)
+            return (row.status, dict(row.outcome or {})) if row is not None else (None, {})
+
+        if resend:
+            status, outcome = await self._db(settled, commit=False)
+            if status == "executed" and await self._deliver(item, actor, outcome):
+                return Outcome("answered")
+            await self.send(item.dialog_id, ALREADY_PRESSED, reply_to=reply_to)
+            return Outcome("answered", "bitrix_bot.already_pressed")
         await self._thinking(item.dialog_id)
         try:
             result = await service.confirm_action(
@@ -781,23 +818,34 @@ class Dispatcher:
         except ApplicationError as exc:
             return await self._refused(item, exc)
 
-        def settled(session: Session):
-            row = session.get(AgentAction, action_id)
-            return (row.status, dict(row.outcome or {})) if row is not None else (None, {})
-
         status, outcome = await self._db(settled, commit=False)
         run_id = result.get("run_id")
         if status != "executed":
             text = str(result.get("text") or "") or SORRY
             await self._send_all(item.dialog_id, to_bitrix(text))
             return Outcome("answered", result.get("error_code") or "agent.action_failed", run_id)
-        if action_type in PDF_ACTIONS and outcome.get("job_uuid"):
-            await self._upload_coi(item, actor, str(outcome["job_uuid"]))
-        elif action_type in REPORT_ACTIONS and outcome.get("job_uuid"):
-            await self._send_report(item, actor, str(outcome["job_uuid"]))
-        else:
+        if not await self._deliver(item, actor, outcome):
             await self._send_all(item.dialog_id, to_bitrix(str(result.get("text") or "Done.")))
         return Outcome("answered", None, run_id)
+
+    async def _deliver(self, item: inbox.InboxItem, actor: AuditActor, outcome: dict) -> bool:
+        """Send the file a confirmed action's job made; False when it made none to send."""
+
+        job_uuid = str(outcome.get("job_uuid") or "")
+        if not job_uuid:
+            return False
+
+        def job_type(session: Session) -> str | None:
+            return session.query(Job.job_type).filter(Job.job_uuid == job_uuid).scalar()
+
+        kind = await self._db(job_type, commit=False)
+        if kind == COI_GENERATE_PDF_JOB_TYPE:
+            await self._upload_coi(item, actor, job_uuid)
+        elif kind in SUPPORTED_REPORT_JOB_TYPES:
+            await self._send_report(item, actor, job_uuid)
+        else:
+            return False
+        return True
 
     async def _upload_coi(self, item: inbox.InboxItem, actor: AuditActor, job_uuid: str) -> None:
         def load(session: Session):
@@ -847,26 +895,34 @@ class Dispatcher:
             return "failed" if status.is_terminal else "running"
 
         deadline = self.monotonic() + REPORT_WAIT_SECONDS
+        renewed = self.monotonic()
         while (found := await self._db(state, commit=False)) == "running":
             if self.monotonic() > deadline:
                 await self.send(target, REPORT_SLOW)
                 return
+            if self.monotonic() - renewed >= LEASE_RENEW_SECONDS:
+                # The wait outlasts the row's lease: keep it from being handed out again.
+                await self._db(lambda session: inbox.renew(session, item.id, now=self.clock()))
+                renewed = self.monotonic()
             await self.sleep(REPORT_POLL_SECONDS)
         if found != "ready":
             await self.send(target, REPORT_FAILED)
             return
 
-        def load(session: Session) -> tuple[bytes, str] | None:
+        def load(session: Session) -> tuple[bytes, str] | str:
             artifact = self.runtime.report_jobs(session, actor=actor).artifact_record(job_uuid)
             if artifact is None or artifact.status != "ready":
-                return None
+                return "failed"
             if artifact.expires_at is not None and artifact.expires_at <= datetime.utcnow():
-                return None
+                return "failed"
+            # Checked before the download is read or recorded: Bitrix would refuse it.
+            if int(artifact.byte_count) > MAX_UPLOAD_BYTES:
+                return "too_large"
             content = self.runtime.artifact_store().get(str(artifact.storage_key))
             if len(content) != int(artifact.byte_count) or hashlib.sha256(
                 content
             ).hexdigest() != str(artifact.sha256):
-                return None
+                return "failed"
             self.runtime.audit(session).record(
                 "database.report_artifact_downloaded",
                 category="database",
@@ -880,8 +936,8 @@ class Dispatcher:
             return content, str(artifact.filename)
 
         loaded = await self._db(load)
-        if loaded is None:
-            await self.send(target, REPORT_FAILED)
+        if isinstance(loaded, str):
+            await self.send(target, REPORT_TOO_LARGE if loaded == "too_large" else REPORT_FAILED)
             return
         content, filename = loaded
         try:

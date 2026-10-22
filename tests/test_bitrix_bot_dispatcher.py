@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -35,7 +36,8 @@ PERSON = "1295"
 
 
 class FakeBitrixBot:
-    """Queues event batches; records what the bot sends. Set ``fail_sends`` to refuse sends."""
+    """Queues event batches; records what the bot sends. Set ``fail_sends`` or
+    ``fail_uploads`` to refuse that many sends or uploads."""
 
     def __init__(self):
         self.batches: list[list[BotEvent]] = []
@@ -46,6 +48,7 @@ class FakeBitrixBot:
         self.left: list[str] = []
         self.thinking_calls = 0
         self.fail_sends = 0
+        self.fail_uploads = 0
         self.offsets: list[int | None] = []
         self._next = 100
 
@@ -68,6 +71,9 @@ class FakeBitrixBot:
         return len(self.cards)
 
     def upload_file(self, dialog_id, name, content, *, message=""):
+        if self.fail_uploads:
+            self.fail_uploads -= 1
+            raise BitrixApiError("Bitrix im.disk.file.commit request failed: Timeout")
         self.uploads.append((dialog_id, name, content, message))
         return len(self.uploads)
 
@@ -457,12 +463,33 @@ def test_actions_without_a_button_are_for_tni_ops_users_only(world):
     assert not world["fake"].cards
 
 
-def test_a_report_is_confirmed_with_a_button_and_arrives_as_a_file(world, monkeypatch):
-    monkeypatch.setenv("WEB_REPORT_JOBS_INLINE", "true")
-    link(world)
+def reports_on(world, mode="inline"):
+    """Report jobs run outside the bot process ("celery") or, in development, inline."""
+
+    world["bot"].dispatcher.settings = replace(world["settings"], report_jobs=mode)
+
+
+def _report_ready(world):
     world["model"].tool = "report_prepare"
     world["model"].args = {"kind": "expiring_policies", "days": 60}
     world["model"].answer = "The report card is below."
+
+
+class HeldJobs:
+    """Stands in for Celery: takes jobs and runs none of them."""
+
+    def __init__(self):
+        self.jobs: list[str] = []
+
+    def dispatch(self, job_uuid):
+        self.jobs.append(job_uuid)
+        return True
+
+
+def test_a_report_is_confirmed_with_a_button_and_arrives_as_a_file(world):
+    link(world)
+    reports_on(world)
+    _report_ready(world)
     cycle(world, event("Report of policies expiring in 60 days"))
     assert "TNI Ops" not in world["fake"].texts()[-1]
     _, text, attach, keyboard = world["fake"].cards[-1]
@@ -478,6 +505,110 @@ def test_a_report_is_confirmed_with_a_button_and_arrives_as_a_file(world, monkey
     assert dialog == PERSON and name.endswith(".xlsx") and content.startswith(b"PK")
     assert message == "Here is your report."
     assert world["model"].calls == 2  # the press never reached the model
+
+
+def test_reports_have_no_button_while_they_would_run_in_the_bot_process(world):
+    from core.database import Job
+
+    link(world)
+    _report_ready(world)
+    cycle(world, event("Report of policies expiring in 60 days"))
+    assert not world["fake"].cards
+    assert "confirm it in TNI Ops" in world["fake"].texts()[-1]
+    # Typing a button's words does not confirm one either.
+    cycle(world, event("Create report #1234"))
+    assert world["fake"].texts()[-1] == texts.BUTTON_GONE
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(Job).count() == 0
+
+
+def test_the_bot_dispatches_reports_the_way_the_web_service_does(world, monkeypatch):
+    from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
+    from worker.bitrix_bot import configure_job_dispatch
+
+    def mode(**env):
+        return BitrixBotSettings.from_env(env).report_jobs
+
+    assert mode(WEB_REPORT_JOBS_CELERY="true") == "celery"
+    assert mode(WEB_REPORT_JOBS_INLINE="true") == "inline"
+    assert mode(WEB_REPORT_JOBS_INLINE="true", APP_ENV="production") == ""
+    assert mode() == ""
+
+    # Recorded so the value configure_job_dispatch sets is undone after the test.
+    monkeypatch.setenv("WEB_REPORT_JOBS_DISPATCH", "")
+    runtime = AppRuntime(engine=world["engine"])
+    configure_job_dispatch(BitrixBotSettings.from_env({}))
+    assert isinstance(runtime.job_dispatcher(), InlineJobDispatcher)  # but no report button
+    configure_job_dispatch(BitrixBotSettings.from_env({"WEB_REPORT_JOBS_CELERY": "true"}))
+    assert isinstance(runtime.job_dispatcher(), CeleryJobDispatcher)
+
+
+def test_a_report_pressed_in_a_group_goes_to_the_private_chat(world):
+    link(world)
+    reports_on(world)
+    _report_ready(world)
+    cycle(world, event(f"{BOT_MENTION} Report of policies expiring in 60 days", private=False))
+    dialog, _, _, keyboard = world["fake"].cards[-1]
+    assert dialog == "chat9"
+    cycle(world, event(keyboard[0]["ACTION_VALUE"], private=False))
+    assert ("chat9", texts.REPORT_PRIVATE) in world["fake"].sent
+    assert (PERSON, texts.REPORT_STARTED) in world["fake"].sent
+    assert [upload[0] for upload in world["fake"].uploads] == [PERSON]
+    assert texts.SORRY not in world["fake"].texts()
+
+
+def test_a_report_too_large_for_bitrix_is_left_in_tni_ops(world, monkeypatch):
+    from core.database import AuditEvent
+
+    monkeypatch.setattr(texts, "MAX_UPLOAD_BYTES", 10)
+    link(world)
+    reports_on(world)
+    _report_ready(world)
+    cycle(world, event("Report of policies expiring in 60 days"))
+    cycle(world, event(world["fake"].cards[-1][3][0]["ACTION_VALUE"]))
+    assert world["fake"].texts()[-1] == texts.REPORT_TOO_LARGE
+    assert not world["fake"].uploads
+    with UnitOfWork(world["engine"]) as uow:
+        downloads = uow.session.query(AuditEvent).filter_by(
+            action="database.report_artifact_downloaded"
+        )
+        assert downloads.count() == 0
+
+
+def test_a_slow_report_keeps_its_inbox_row_until_it_says_so(world):
+    from core.application.bitrix_bot import inbox
+
+    link(world)
+    reports_on(world, "celery")
+    held = HeldJobs()
+    world["runtime"]._job_dispatcher = held
+    _report_ready(world)
+    cycle(world, event("Report of policies expiring in 60 days"))
+    pressed = world["fake"].cards[-1][3][0]["ACTION_VALUE"]
+
+    # A clock that the report wait moves: each poll sleeps, and the bot's
+    # lease recovery runs as it would between polls.
+    dispatcher = world["bot"].dispatcher
+    start, elapsed, statuses = datetime.utcnow(), [0.0], []
+    dispatcher.monotonic = lambda: elapsed[0]
+    dispatcher.clock = lambda: start + timedelta(seconds=elapsed[0])
+
+    async def sleep(seconds):
+        elapsed[0] += seconds
+        with UnitOfWork(world["engine"]) as uow:
+            inbox.recover(uow.session, tenant_id=1, now=dispatcher.clock())
+            row = uow.session.query(BitrixBotInbox).order_by(BitrixBotInbox.id.desc()).first()
+            statuses.append(row.status)
+            uow.commit()
+
+    dispatcher.sleep = sleep
+    cycle(world, event(pressed))
+    assert len(held.jobs) == 1  # sent to the workers, not run here
+    assert elapsed[0] > texts.REPORT_WAIT_SECONDS > inbox.ROW_LEASE_SECONDS
+    assert set(statuses) == {"processing"}
+    assert world["fake"].texts()[-1] == texts.REPORT_SLOW
+    assert not world["fake"].uploads
+    assert inbox_rows(world)[-1][:2] == ("answered", None)
 
 
 def test_the_assistant_turned_off_is_said_plainly(world, monkeypatch):
@@ -574,8 +705,19 @@ def test_a_coi_is_confirmed_with_a_button_and_arrives_as_a_pdf(world):
     dialog, text, attach, keyboard = world["fake"].cards[-1]
     assert dialog == "77" and "Generate this certificate?" in text
     grid = {row["NAME"]: row["VALUE"] for row in attach["BLOCKS"][0]["GRID"]}
-    assert list(grid) == ["Policy", "Type", "Holder"]
+    # Every field TNI Ops shows: a chat user confirms from this card alone.
+    assert list(grid)[:7] == [
+        "Policy",
+        "Carrier",
+        "Type",
+        "Holder",
+        "Vehicles",
+        "Coverages",
+        "Wording",
+    ]
     assert grid["Policy"].startswith("9300217157") and "Chattanooga" in grid["Holder"]
+    assert grid["Vehicles"] == "All 1 on the policy (none selected)"
+    assert grid["Wording"] == "Standard"
     button = keyboard[0]
     # The portal does not deliver command-button presses, so the button sends its
     # words and the card number, which the card shows too.
@@ -605,6 +747,62 @@ def test_a_coi_is_confirmed_with_a_button_and_arrives_as_a_pdf(world):
     assert world["fake"].texts()[-1] == texts.ALREADY_PRESSED
     assert len(world["fake"].uploads) == 1
     assert world["model"].calls == 2  # the confirmations never reached the model
+
+
+def test_a_coi_card_names_the_vehicles_it_is_for(world):
+    from core.database import Vehicle
+
+    link(world)
+    _coi_ready(world)
+    with UnitOfWork(world["engine"]) as uow:
+        truck = uow.session.query(Vehicle).filter_by(vin="1FUJHHDR0LLLH1234").one().id
+    world["model"].args = {**world["model"].args, "vehicle_ids": [truck]}
+    cycle(world, event("COI for Rebber to HH Express, the Cascadia only"))
+    attach = world["fake"].cards[-1][2]
+    grid = {row["NAME"]: row["VALUE"] for row in attach["BLOCKS"][0]["GRID"]}
+    assert grid["Vehicles"].startswith("2020 Freightliner Cascadia (VIN ")
+    assert "1FUJHHDR0LLLH1234" not in grid["Vehicles"]
+
+
+def test_card_values_are_clipped_and_empty_ones_left_out():
+    summary = {
+        "fields": [
+            {"label": "Holder", "value": "x" * 700},
+            {"label": "Description", "value": "y" * 2500, "long": True},
+            {"label": "Coverages", "value": ""},
+        ],
+        "note": "Check the holder's ZIP.",
+    }
+    grid = texts.card_grid(summary)
+    assert [row["NAME"] for row in grid] == ["Holder", "Description", "Note"]
+    assert len(grid[0]["VALUE"]) == texts.CARD_VALUE_CHARS and grid[0]["VALUE"].endswith("…")
+    assert len(grid[1]["VALUE"]) == texts.CARD_LONG_VALUE_CHARS
+    assert grid[2]["VALUE"] == "Check the holder's ZIP."
+
+
+def test_a_press_whose_file_bitrix_refused_sends_it_when_retried(world):
+    from core.database import Job
+
+    link(world)
+    _coi_ready(world)
+    cycle(world, event("COI for Rebber to HH Express"))
+    pressed = world["fake"].cards[-1][3][0]["ACTION_VALUE"]
+    world["fake"].fail_uploads = 1
+    cycle(world, event(pressed))
+    assert not world["fake"].uploads
+    assert inbox_rows(world)[-1][0] == "processing"  # retried once its lease expires
+
+    with UnitOfWork(world["engine"]) as uow:
+        row = uow.session.query(BitrixBotInbox).order_by(BitrixBotInbox.id.desc()).first()
+        row.lease_expires_at = datetime.utcnow() - timedelta(seconds=1)
+        uow.commit()
+    cycle(world)
+    dialog, name, _, _ = world["fake"].uploads[-1]
+    assert dialog == PERSON and name.endswith(".pdf")
+    assert texts.ALREADY_PRESSED not in world["fake"].texts()
+    assert inbox_rows(world)[-1][:2] == ("answered", None)
+    with UnitOfWork(world["engine"]) as uow:
+        assert uow.session.query(Job).count() == 1  # sent again, not generated again
 
 
 def test_each_card_button_confirms_its_own_certificate(world):
@@ -692,7 +890,11 @@ def test_a_deal_comment_gets_a_confirmation_button(world):
     dialog, text, attach, keyboard = world["fake"].cards[-1]
     assert dialog == PERSON
     grid = {row["NAME"]: row["VALUE"] for row in attach["BLOCKS"][0]["GRID"]}
-    assert grid == {"Policy deal": "Synthetic Fleet (#17254)", "Comment": "Test"}
+    assert grid == {
+        "Policy deal": "Synthetic Fleet (#17254)",
+        "Linked policies": "9300217157",
+        "Comment": "Test",
+    }
     pressed = keyboard[0]["ACTION_VALUE"]
     assert (keyboard[0]["TEXT"], keyboard[0]["ACTION"]) == ("Add comment", "SEND")
     assert texts.pressed_button(pressed) == ("crm.timeline_comment", pressed[-4:])

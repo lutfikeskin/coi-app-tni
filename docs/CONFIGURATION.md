@@ -204,6 +204,10 @@ Give it the same environment as `web`, including the `AGENT_*` variables, the
 provider's API key and `BITRIX_WEBHOOK_URL` (the CRM tools use it), plus the
 variables below. Run exactly one instance.
 
+The bot offers a Create report button only when `WEB_REPORT_JOBS_CELERY=true`
+is set on it as on `web`, so a pressed report runs on the worker and never
+inside the bot process. Without it, reports are confirmed in TNI Ops.
+
 | Variable | Default | Description |
 |---|---|---|
 | `BITRIX_BOT_ENABLED` | `false` | `true` lets the bot process read and answer messages. With `false` it starts and waits without polling, so this is the off switch. When `true`, production startup also requires `AGENT_ENABLED=true` and the provider's API key. |

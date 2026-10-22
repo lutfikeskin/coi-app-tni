@@ -259,6 +259,18 @@ def finish(
     session.flush()
 
 
+def renew(session: Session, row_id: int, *, now: datetime) -> None:
+    """Extend a row's lease while its answer is still being worked on, like a slow report."""
+
+    session.query(BitrixBotInbox).filter(
+        BitrixBotInbox.id == row_id, BitrixBotInbox.status == "processing"
+    ).update(
+        {"lease_expires_at": now + timedelta(seconds=ROW_LEASE_SECONDS)},
+        synchronize_session=False,
+    )
+    session.flush()
+
+
 def recover(session: Session, *, tenant_id: int, now: datetime) -> list[InboxItem]:
     """Return expired leases to pending; rows out of attempts fail and are returned."""
 
