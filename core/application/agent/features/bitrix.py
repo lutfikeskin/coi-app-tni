@@ -36,6 +36,7 @@ from urllib.parse import urlencode
 from pydantic import Field, field_validator, model_validator
 
 from core import business_time
+from core.application.agent import crm_people
 from core.application.agent.actions import (
     ActionRequest,
     ActionResult,
@@ -61,8 +62,9 @@ from core.application.errors import (
     ResourceNotFoundError,
 )
 from core.application.policy_query import PolicyQueryService
-from core.database import AppUser, BitrixDealIndex, Customer, Policy
+from core.database import BitrixDealIndex, Customer, Policy
 from integrations.bitrix.client import (
+    BACK_OFFICE_FIELD,
     DEAL_ENTITY_TYPE_ID,
     GENERAL_CATEGORY_ID,
     NEW_EXPIRATION_DATE_FIELD,
@@ -81,6 +83,7 @@ from integrations.bitrix.client import (
     BitrixClient,
     parse_bitrix_money,
     stage_status,
+    user_display_name,
 )
 from integrations.bitrix.policy_numbers import read_policy_number
 from utils.policy_number_utils import normalize_policy_number_for_matching
@@ -104,6 +107,7 @@ DEAL_SELECT = [
     "updatedTime",
     SALES_MANAGER_FIELD,
     RESPONSIBLE_AGENT_FIELD,
+    BACK_OFFICE_FIELD,
     NEW_POLICY_NUMBER_FIELD,
     PREMIUM_PRICE_FIELD,
     NEW_EXPIRATION_DATE_FIELD,
@@ -487,9 +491,7 @@ def _people(client: BitrixClient, ids: list[Any]) -> dict[str, str]:
     names: dict[str, str] = {}
     for rows in results.values():
         for row in rows or []:
-            parts = (str(row.get("NAME") or "").strip(), str(row.get("LAST_NAME") or "").strip())
-            name = " ".join(part for part in parts if part)
-            if name:
+            if name := user_display_name(row):
                 names[str(row.get("ID"))] = name
     return names
 
@@ -558,6 +560,7 @@ def _deal_view(
         "carrier": _option(carriers, item.get(NEW_INSURANCE_COMPANY_FIELD)),
         "sales_manager": _named(names, item.get(SALES_MANAGER_FIELD)),
         "responsible_agent": _named(names, item.get(RESPONSIBLE_AGENT_FIELD)),
+        "back_office": _named(names, item.get(BACK_OFFICE_FIELD)),
         "created": item.get("createdTime"),
         "updated": item.get("updatedTime"),
     }
@@ -678,7 +681,7 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
         item = data.get("item")
         if not item:
             raise ResourceNotFoundError("That deal was not found in Bitrix.")
-        names = _people(client, [item.get(SALES_MANAGER_FIELD), item.get(RESPONSIBLE_AGENT_FIELD)])
+        names = _people(client, [item.get(field) for field in PERSON_FIELDS.values()])
         view = _deal_view(item, _stages(client), _stage_statuses(client), _carriers(client), names)
         view["linked_policy_ids"] = linked
         if view["pipeline"] == "service_request":
@@ -1748,7 +1751,11 @@ DEAL_LIST_LIMIT = 25
 MONTH_GROUP_LIMIT = 24
 DEFAULT_MONTHS = 12
 PEOPLE_GROUP_LIMIT = 60
-PERSON_FIELDS = {"sales_manager": SALES_MANAGER_FIELD, "responsible_agent": RESPONSIBLE_AGENT_FIELD}
+PERSON_FIELDS = {
+    "sales_manager": SALES_MANAGER_FIELD,
+    "responsible_agent": RESPONSIBLE_AGENT_FIELD,
+    "back_office": BACK_OFFICE_FIELD,
+}
 PERSON_DESCRIPTION = '"me" (the person asking), part of a name, or a Bitrix user id.'
 DATE_FIELDS = {"created": "createdTime", "closed": "closedate"}
 
@@ -1776,6 +1783,12 @@ class DealFilterInput(ToolInput):
         min_length=1,
         max_length=80,
         description="Responsible agent: " + PERSON_DESCRIPTION,
+    )
+    back_office: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Responsible back office: " + PERSON_DESCRIPTION,
     )
     carrier: str | None = Field(
         default=None, min_length=2, max_length=80, description="Part of the carrier name."
@@ -1812,7 +1825,13 @@ class DealFilterInput(ToolInput):
 
 
 GroupBy = Literal[
-    "stage", "sales_manager", "responsible_agent", "carrier", "created_month", "closed_month"
+    "stage",
+    "sales_manager",
+    "responsible_agent",
+    "back_office",
+    "carrier",
+    "created_month",
+    "closed_month",
 ]
 
 
@@ -1840,77 +1859,14 @@ class DealListInput(DealFilterInput):
     limit: int = Field(default=10, ge=1, le=DEAL_LIST_LIMIT)
 
 
-def _known_people(call: ToolCall) -> dict[str, str]:
-    """Database phase: Bitrix users the application knows, by Bitrix user id.
-
-    Staff matched to Bitrix by email, and the sales managers the Bitrix sync copied.
-    """
-
-    staff = call.session.query(AppUser.bitrix_user_id, AppUser.name).filter(
-        AppUser.bitrix_user_id.is_not(None)
-    )
-    managers = (
-        call.session.query(Policy.bitrix_sales_manager_id, Policy.bitrix_sales_manager_name)
-        .filter(Policy.bitrix_sales_manager_id.is_not(None))
-        .distinct()
-    )
-    names: dict[str, str] = {}
-    for uid, name in [*staff, *managers]:
-        if _id(uid) is None:
-            continue
-        clean = " ".join(str(name or "").split())
-        if clean and not names.get(str(uid)):
-            names[str(uid)] = clean
-        names.setdefault(str(uid), clean)
-    return names
-
-
-def _person(call: ToolCall, value: str, known: dict[str, str]) -> tuple[str, str | None]:
-    """Database phase: the Bitrix user id and name for "me", an id, or part of a name."""
-
-    text = " ".join(value.split())
-    if text.casefold() == "me":
-        user = call.session.get(AppUser, call.context.user_id)
-        uid = str(user.bitrix_user_id or "") if user is not None else ""
-        if _id(uid) is None:
-            raise ApplicationValidationError(
-                "Your account is not matched to a Bitrix user yet (the Bitrix sync matches "
-                "staff by email). Name the person instead.",
-                error_code="crm.no_bitrix_user",
-            )
-        return uid, known.get(uid) or (user.name or None)
-    if text.isdigit():
-        return text, known.get(text) or None
-    words = text.casefold().split()
-    matches = {
-        uid: name
-        for uid, name in known.items()
-        if name and all(word in name.casefold() for word in words)
-    }
-    exact = [uid for uid, name in matches.items() if name.casefold() == text.casefold()]
-    if len(exact) == 1:
-        return exact[0], matches[exact[0]]
-    if len(matches) == 1:
-        return next(iter(matches.items()))
-    if not matches:
-        raise ApplicationValidationError(
-            "No Bitrix user by that name is known here (staff matched to Bitrix and the "
-            "sales managers the sync copied). Give their Bitrix user id instead.",
-            error_code="crm.unknown_person",
-        )
-    shown = ", ".join(sorted(matches.values())[:8])
-    raise ApplicationValidationError(
-        f"Several Bitrix users match: {shown}. Use the full name.",
-        error_code="crm.ambiguous_person",
-    )
-
-
-def _resolve_people(call: ToolCall, args: DealFilterInput) -> dict[str, tuple[str, str | None]]:
+def _resolve_people(
+    call: ToolCall, args: DealFilterInput
+) -> dict[str, crm_people.Person | crm_people.NameQuery]:
     wanted = {role: getattr(args, role) for role in PERSON_FIELDS if getattr(args, role)}
     if not wanted:
         return {}
-    known = _known_people(call)
-    return {role: _person(call, value, known) for role, value in wanted.items()}
+    known = crm_people.known_people(call)
+    return {role: crm_people.person(call, value, known) for role, value in wanted.items()}
 
 
 def _month_start(day: date, back: int = 0) -> date:
@@ -2047,6 +2003,21 @@ def _deal_filter(
     return filter_, applied, {"stages": stages, "carriers": carriers}
 
 
+def _people_grouped(field: str, records: str, staff_read: bool) -> str:
+    """What a per-person count's ``field`` null row holds, by where the people came from."""
+
+    if staff_read:
+        return (
+            f"People are grouped among Bitrix's active staff and the people this application "
+            f"knows; {field} null counts {records} of former staff not known here or of nobody."
+        )
+    return (
+        "Bitrix's staff list was unavailable, so people are grouped among the Bitrix users "
+        f"this application knows (staff matched to Bitrix and synced sales managers); {field} "
+        f"null counts {records} of anyone else or of nobody."
+    )
+
+
 def _deal_limitations(args: DealFilterInput) -> list[str]:
     limitations = []
     if args.closed_from or args.closed_to:
@@ -2099,7 +2070,7 @@ def _buckets(
 
 
 def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
-    people = _resolve_people(call, args)
+    wanted = _resolve_people(call, args)
     group = args.group_by
     months_of = group.removesuffix("_month") if group and group.endswith("_month") else None
     ranges = _date_ranges(args, months_of)
@@ -2109,15 +2080,21 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
             f"Counts by month cover at most {MONTH_GROUP_LIMIT} months; narrow the dates.",
             error_code="crm.range_too_long",
         )
-    known = _known_people(call) if group in PERSON_FIELDS else {}
+    known = crm_people.known_people(call) if group in PERSON_FIELDS else {}
 
     def work(client: BitrixClient) -> ToolResult:
+        people = crm_people.resolve(client, wanted)
+        staff_read = False
+        if group in PERSON_FIELDS and group not in people:
+            candidates, staff_read = crm_people.group_people(client, known)
+        else:
+            candidates = known
         filter_, applied, scope = _deal_filter(
             client, args, people, ranges, with_carriers=group == "carrier"
         )
         buckets = {
             f"g{n}": bucket
-            for n, bucket in enumerate(_buckets(group, scope, people, known, months))
+            for n, bucket in enumerate(_buckets(group, scope, people, candidates, months))
         }
         counted = {"total": filter_} | {
             key: {**filter_, **extra} for key, (_, extra) in buckets.items()
@@ -2172,15 +2149,11 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
                 if rest > 0:
                     rows.append({"month" if months_of else group: None, "count": rest})
             data |= {"group_by": group, "groups": rows}
-            if group in PERSON_FIELDS:
-                limitations.append(
-                    "People are grouped among the Bitrix users this application knows (staff "
-                    f"matched to Bitrix and synced sales managers); {group} null counts "
-                    "deals of anyone else or of nobody."
-                )
-                if group not in people and len(known) > PEOPLE_GROUP_LIMIT:
+            if group in PERSON_FIELDS and group not in people:
+                limitations.append(_people_grouped(group, "deals", staff_read))
+                if len(candidates) > PEOPLE_GROUP_LIMIT:
                     limitations.append(
-                        f"Only {PEOPLE_GROUP_LIMIT} of the {len(known)} known people, in name "
+                        f"Only {PEOPLE_GROUP_LIMIT} of the {len(candidates)} people, in name "
                         f"order, are counted by name; the others' deals are in {group} null. "
                         f"Pass {group} to count one of them."
                     )
@@ -2296,10 +2269,11 @@ def _lead_page(
 
 
 def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
-    people = _resolve_people(call, args)
+    wanted = _resolve_people(call, args)
     ranges = _date_ranges(args)
 
     def work(client: BitrixClient) -> ToolResult:
+        people = crm_people.resolve(client, wanted)
         filter_, applied, _ = _deal_filter(client, args, people, ranges)
         cut = False
         if args.kind == "lead":
@@ -2668,12 +2642,13 @@ def _owner_view(
 
 
 def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep:
-    person = None
+    wanted = None
     if args.responsible.strip().casefold() != "any":
-        person = _person(call, args.responsible, _known_people(call))
+        wanted = crm_people.person(call, args.responsible, crm_people.known_people(call))
     now = business_time.now()
 
     def work(client: BitrixClient) -> ToolResult:
+        person = None if wanted is None else crm_people.resolve(client, {"r": wanted})["r"]
         filter_: dict[str, Any] = {"COMPLETED": "N"}
         applied: dict[str, Any] = {"responsible": None}
         if person is not None:
@@ -2945,9 +2920,9 @@ New policy #) and leads (no policy number yet); Customer Service holds service r
 (one per customer request). Every deal is labelled policy, lead or service_request and
 has a stage_status: open, won, lost or canceled.
 crm_deal_search finds one deal by policy number or title and is never a count: for "how
-many" or "which" deals by stage, sales manager, responsible agent, carrier, created or
-closed dates, or inactivity, use crm_deal_counts (totals, grouped) and crm_deal_list
-(paged, with a total). "me" in those tools is the person asking. crm_deal_search and
+many" or "which" deals by stage, sales manager, responsible agent, back office, carrier,
+created or closed dates, or inactivity, use crm_deal_counts (totals, grouped) and
+crm_deal_list (paged, with a total). "me" in those tools is the person asking. crm_deal_search and
 crm_customer_search list policy deals only unless kind is lead or any.
 crm_service_requests is the source for one customer's request history, and
 crm_service_request_summary answers agency-wide questions (how many requests are open,
@@ -2996,8 +2971,9 @@ FEATURE = FeatureSpec(
             name="crm_deal_counts",
             label="Counted Bitrix deals",
             description="Live count of General pipeline deals (policy deals, leads or both), "
-            "filtered by stage, status, sales manager, responsible agent, carrier, created or "
-            "closed dates and inactivity, optionally per stage, person, carrier or month.",
+            "filtered by stage, status, sales manager, responsible agent, back office, carrier, "
+            "created or closed dates and inactivity, optionally per stage, person, carrier or "
+            "month.",
             input_model=DealCountsInput,
             handler=crm_deal_counts,
             capabilities=READ,
