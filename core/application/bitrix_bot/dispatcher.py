@@ -20,6 +20,7 @@ the PDF is uploaded to the chat.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -40,6 +41,7 @@ from core.application.bitrix_bot.formatting import ReplyLink, inert, to_bitrix
 from core.application.bitrix_bot.links import active_link, cancel_codes, codes_in, link_by_code
 from core.application.bitrix_bot.settings import BitrixBotSettings
 from core.application.context import RequestContext
+from core.application.dto.operations import JobStatus
 from core.application.errors import (
     ApplicationError,
     ConflictError,
@@ -68,13 +70,19 @@ ROLLOVER_CODES = frozenset(
 )
 CRM_KINDS = frozenset({"crm_deal", "crm_service_request"})
 # Prepared actions a person may confirm with a button in Bitrix, and the button's
-# words. Others are confirmed in TNI Ops. A generated COI is uploaded as a PDF.
+# words. Others are confirmed in TNI Ops. A generated COI is uploaded as a PDF,
+# a report as its file once the job has made it.
 BITRIX_ACTIONS = {
     "coi.generate_single": "Generate COI",
     "coi.holder_add": "Add holder",
     "crm.timeline_comment": "Add comment",
+    "report.generate": "Create report",
 }
 PDF_ACTIONS = frozenset({"coi.generate_single"})
+REPORT_ACTIONS = frozenset({"report.generate"})
+# How long a pressed report is waited for before the person is told it is slow.
+REPORT_WAIT_SECONDS = 300
+REPORT_POLL_SECONDS = 3
 # How far back a button press looks for its card; the action's own expiry still applies.
 PRESS_LOOKBACK = timedelta(days=1)
 # What a card shows; the PDF and TNI Ops have the rest.
@@ -82,6 +90,17 @@ CARD_FIELDS = {
     "coi.generate_single": ("Policy", "Holder", "Type"),
     "coi.holder_add": ("Name", "Address"),
     "crm.timeline_comment": ("Policy deal", "Service request", "Lead", "Comment"),
+    "report.generate": (
+        "Report",
+        "Format",
+        "Rows now",
+        "Window",
+        "Carrier contains",
+        "Search",
+        "Name contains",
+        "Interest type",
+        "Issued",
+    ),
 }
 # Commands start with a slash so a question that begins with "new", "help" or
 # "link" still reaches the assistant. "/database/..." is not a command word.
@@ -120,6 +139,10 @@ LINK_TAKEN = "This Bitrix account is already linked to another TNI Ops user. Unl
 LINK_NOT_ALLOWED = "That TNI Ops account can't use the assistant, so I didn't link it."
 SORRY = "Something went wrong and I couldn't answer that. Try again in a minute."
 NOT_YOURS = "Only the person who asked can press this."
+REPORT_STARTED = "Creating the report. I'll send the file here when it's ready."
+REPORT_PRIVATE = "The report has customer data, so I'll send it to you in our private chat."
+REPORT_FAILED = "The report could not be created. Try again in a few minutes."
+REPORT_SLOW = "The report is taking longer than usual. It will be under Reports in TNI Ops."
 BUTTON_GONE = "This button has expired. Ask me again."
 ALREADY_PRESSED = "Already done."
 HELP = (
@@ -770,6 +793,8 @@ class Dispatcher:
             return Outcome("answered", result.get("error_code") or "agent.action_failed", run_id)
         if action_type in PDF_ACTIONS and outcome.get("job_uuid"):
             await self._upload_coi(item, actor, str(outcome["job_uuid"]))
+        elif action_type in REPORT_ACTIONS and outcome.get("job_uuid"):
+            await self._send_report(item, actor, str(outcome["job_uuid"]))
         else:
             await self._send_all(item.dialog_id, to_bitrix(str(result.get("text") or "Done.")))
         return Outcome("answered", None, run_id)
@@ -800,6 +825,71 @@ class Dispatcher:
             )
         except BitrixApiError as exc:
             raise DeliveryError("Bitrix did not take the certificate.") from exc
+
+    async def _send_report(self, item: inbox.InboxItem, actor: AuditActor, job_uuid: str) -> None:
+        """Wait for the queued report, then upload its file.
+
+        The file has customer data, so in a group it goes to the presser's private chat.
+        """
+
+        target = item.dialog_id if item.is_private else item.bitrix_user_id
+        if not item.is_private:
+            await self.send(item.dialog_id, REPORT_PRIVATE, reply_to=self._reply_to(item))
+        await self.send(target, REPORT_STARTED)
+
+        def state(session: Session) -> str:
+            detail = self.runtime.report_jobs(session, actor=actor).detail(job_uuid)
+            if detail is None:
+                return "failed"
+            status = detail.snapshot.status
+            if status == JobStatus.SUCCEEDED:
+                return "ready"
+            return "failed" if status.is_terminal else "running"
+
+        deadline = self.monotonic() + REPORT_WAIT_SECONDS
+        while (found := await self._db(state, commit=False)) == "running":
+            if self.monotonic() > deadline:
+                await self.send(target, REPORT_SLOW)
+                return
+            await self.sleep(REPORT_POLL_SECONDS)
+        if found != "ready":
+            await self.send(target, REPORT_FAILED)
+            return
+
+        def load(session: Session) -> tuple[bytes, str] | None:
+            artifact = self.runtime.report_jobs(session, actor=actor).artifact_record(job_uuid)
+            if artifact is None or artifact.status != "ready":
+                return None
+            if artifact.expires_at is not None and artifact.expires_at <= datetime.utcnow():
+                return None
+            content = self.runtime.artifact_store().get(str(artifact.storage_key))
+            if len(content) != int(artifact.byte_count) or hashlib.sha256(
+                content
+            ).hexdigest() != str(artifact.sha256):
+                return None
+            self.runtime.audit(session).record(
+                "database.report_artifact_downloaded",
+                category="database",
+                outcome="success",
+                actor=actor,
+                object_type="artifact",
+                object_id=str(artifact.artifact_uuid),
+                metadata={"job_uuid": job_uuid, "byte_count": len(content), "channel": "bitrix"},
+                commit=False,
+            )
+            return content, str(artifact.filename)
+
+        loaded = await self._db(load)
+        if loaded is None:
+            await self.send(target, REPORT_FAILED)
+            return
+        content, filename = loaded
+        try:
+            await asyncio.to_thread(
+                self.client.upload_file, target, filename, content, message="Here is your report."
+            )
+        except BitrixApiError as exc:
+            raise DeliveryError("Bitrix did not take the report.") from exc
 
     async def _refused(self, item: inbox.InboxItem, exc: ApplicationError) -> Outcome:
         code = exc.error_code or "agent.refused"

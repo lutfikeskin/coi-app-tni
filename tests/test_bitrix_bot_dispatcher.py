@@ -436,15 +436,48 @@ def test_wrong_codes_lock_after_five_tries(world):
     assert world["fake"].texts()[-1] == texts.TOO_MANY_LINK_ATTEMPTS
 
 
-def test_prepared_actions_point_to_tni_ops_without_a_link(world):
+def _policy_id(world, number="9300217157"):
+    from core.database import Policy
+
+    with UnitOfWork(world["engine"]) as uow:
+        return uow.session.query(Policy).filter_by(policy_number=number).one().id
+
+
+def test_actions_without_a_button_are_for_tni_ops_users_only(world):
+    link(world)
+    world["model"].tool = "letter_cancellation_prepare"
+    world["model"].args = {"policy_id": _policy_id(world)}
+    world["model"].answer = "I prepared the cancellation request."
+    cycle(world, event("Cancellation request for Rebber"))
+    reply = world["fake"].texts()[-1]
+    assert reply.endswith(
+        "Only TNI Ops users can do this: confirm it in TNI Ops within 10 minutes."
+    )
+    assert ORIGIN not in reply
+    assert not world["fake"].cards
+
+
+def test_a_report_is_confirmed_with_a_button_and_arrives_as_a_file(world, monkeypatch):
+    monkeypatch.setenv("WEB_REPORT_JOBS_INLINE", "true")
     link(world)
     world["model"].tool = "report_prepare"
     world["model"].args = {"kind": "expiring_policies", "days": 60}
-    world["model"].answer = "I prepared the report."
+    world["model"].answer = "The report card is below."
     cycle(world, event("Report of policies expiring in 60 days"))
-    reply = world["fake"].texts()[-1]
-    assert reply.endswith("To finish, confirm it in TNI Ops within 10 minutes.")
-    assert ORIGIN not in reply
+    assert "TNI Ops" not in world["fake"].texts()[-1]
+    _, text, attach, keyboard = world["fake"].cards[-1]
+    grid = {row["NAME"]: row["VALUE"] for row in attach["BLOCKS"][0]["GRID"]}
+    assert grid["Report"] and grid["Format"] == "XLSX"
+    pressed = keyboard[0]["ACTION_VALUE"]
+    assert re.fullmatch(r"Create report #\d{4}", pressed)
+    assert pressed[-4:] in text
+
+    cycle(world, event(pressed))
+    assert texts.REPORT_STARTED in world["fake"].texts()
+    dialog, name, content, message = world["fake"].uploads[-1]
+    assert dialog == PERSON and name.endswith(".xlsx") and content.startswith(b"PK")
+    assert message == "Here is your report."
+    assert world["model"].calls == 2  # the press never reached the model
 
 
 def test_the_assistant_turned_off_is_said_plainly(world, monkeypatch):

@@ -52,10 +52,19 @@ Style
 
 BITRIX_CONTEXT = (
     "The person is writing in Bitrix chat. Answer in a few short lines, without tables. "
-    "A prepared action appears below your answer as a card with its details and a "
-    "button, so do not repeat the details; say the card is below. Bitrix shows no links "
+    "Certificates, new holders, deal comments and reports appear below your answer as a "
+    "card with their details and a button, so do not repeat the details; say the card is "
+    "below. Other prepared actions, such as letters, Gmail drafts and holder changes, "
+    "can only be confirmed in TNI Ops by TNI Ops users: say so, and do not mention a "
+    "button for them. Bitrix shows no links "
     "to TNI Ops records under your answer: where you would point to one, name the record "
-    "(policy number, customer) instead."
+    "(policy number, customer) instead. "
+    "In a group chat you talk with several people, and you only see this person's own "
+    "conversation: others may have asked for, confirmed or received things you can't see. "
+    'Answer thanks, jokes and remarks like "it worked" with one short, friendly line. '
+    "When someone says a document arrived or a task is done, take their word for it: "
+    "don't question it, add caveats about what you can't see, or bring up open cards "
+    "unless they ask."
 )
 
 
