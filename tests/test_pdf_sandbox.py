@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import io
 import json
 import os
@@ -50,6 +51,19 @@ def _fake_child(tmp_path: Path, monkeypatch, body: str) -> Path:
 
 
 def _process_gone(pid: int) -> bool:
+    if sys.platform == "win32":
+        # os.kill(pid, 0) means TerminateProcess on Windows, and a pid that is gone
+        # raises WinError 87, so ask whether the process is still running instead.
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return True
+        try:
+            exit_code = ctypes.c_ulong()
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+            return exit_code.value != 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
