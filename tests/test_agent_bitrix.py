@@ -2080,7 +2080,7 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     posted = [payload for method, payload in fake.calls if method == "crm.timeline.comment.add"]
     assert len(posted) == 1
     assert posted[0]["fields"]["ENTITY_ID"] == 102250
-    assert "— Added from TNI Ops by user" in posted[0]["fields"]["COMMENT"]
+    assert posted[0]["fields"]["COMMENT"].endswith("\n\n— Added via TNI Assistant")
     labels = {field["label"]: field["value"] for field in action["summary"]["fields"]}
     assert labels["Policy deal"] == "Rebber United Group - Auto (#102250)"
     assert labels["Linked policies"]

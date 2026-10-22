@@ -2857,8 +2857,7 @@ def crm_comment_prepare(call: ToolCall, args: CommentInput) -> RemoteStep:
         .order_by(Policy.id)
         if number
     ][:5]
-    signer = call.context.user_email or f"user {call.context.user_id}"
-    comment = f"{args.text.strip()}\n\n— Added from TNI Ops by {signer}"
+    comment = f"{args.text.strip()}\n\n— Added via TNI Assistant"
 
     def work(client: BitrixClient) -> ToolResult:
         # Show the person which deal this lands on; a mistyped id must not stage.
