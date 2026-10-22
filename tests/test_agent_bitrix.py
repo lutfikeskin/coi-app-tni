@@ -415,6 +415,7 @@ def test_deal_for_a_policy_reads_live_crm_fields(world):
     assert data["stage"] == "Sold" and data["premium"] == "$18,430.00"
     assert data["carrier"] == "Progressive"
     assert data["sales_manager"] == "Agent 7" and data["responsible_agent"] == "Agent 9"
+    assert data["back_office"] is None
     assert data["linked_policy_ids"] == [ids["auto"]]
     assert {"kind": "crm_deal", "id": 102250} in outcome.envelope["evidence"]
     assert "secret-token" not in json.dumps(outcome.envelope)
@@ -1319,6 +1320,7 @@ def test_service_request_summary_without_service_stages_counts_nothing(world, mo
 
 
 NUMBER, CARRIER, AGENT = "ufCrm_1666791591446", "ufCrm_1670578847414", "ufCrm_1671636465"
+BACK_OFFICE = "ufCrm_1666878583"
 
 
 def _general(deal_id, stage, *, number=None, manager=7, carrier=None, created=None, **fields):
@@ -1481,6 +1483,26 @@ def test_a_responsible_agent_the_application_never_stored_is_found_in_bitrix(boo
     listed = execute(book, "crm_deal_list", {"responsible_agent": "jennifer"}).envelope["data"]
     assert listed["filters"]["responsible_agent"]["bitrix_user_id"] == 172
     assert [deal["deal_id"] for deal in listed["deals"]] == [80_050]
+
+
+def test_deals_are_counted_listed_and_grouped_by_back_office(book):
+    engine, fake = book[0], book[4]
+    fake.extra_deals.append(_general(80_060, "WON", number="P80060", **{BACK_OFFICE: 544}))
+    counted = execute(book, "crm_deal_counts", {"back_office": "Jennie Aman"}).envelope["data"]
+    assert counted["total"] == 1
+    assert counted["filters"]["back_office"] == {"bitrix_user_id": 544, "name": "Jennie Aman"}
+    assert _batch_queries(fake)["total"]["filter"][BACK_OFFICE] == "544"
+
+    listed = execute(book, "crm_deal_list", {"back_office": "jennie"}).envelope["data"]
+    assert [deal["deal_id"] for deal in listed["deals"]] == [80_060]
+    assert listed["deals"][0]["back_office"] == "Agent 544"
+
+    _link_user(engine, "544", "Jennie Aman")
+    grouped = execute(book, "crm_deal_counts", {"group_by": "back_office"}).envelope["data"]
+    assert grouped["groups"] == [
+        {"back_office": "Jennie Aman", "bitrix_user_id": 544, "count": 1},
+        {"back_office": None, "count": 10},
+    ]
 
 
 def test_a_name_several_bitrix_users_share_is_refused_with_their_names(book):

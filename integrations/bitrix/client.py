@@ -28,6 +28,8 @@ NEW_INSURANCE_COMPANY_FIELD = "ufCrm_1670578847414"
 # Bitrix's standard "Responsible" field, labeled "Sales manager" on the deal card.
 SALES_MANAGER_FIELD = "assignedById"
 RESPONSIBLE_AGENT_FIELD = "ufCrm_1671636465"
+# "Responsible backoffice" on General pipeline deals (production portal, 2026-10-22).
+BACK_OFFICE_FIELD = "ufCrm_1666878583"
 # Deal pipelines ("categories"). General holds one deal per policy; Customer
 # Service holds one deal per customer request, carrying the related policy's
 # New policy # and the same contact as its General deal.

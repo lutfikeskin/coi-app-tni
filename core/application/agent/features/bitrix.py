@@ -63,6 +63,7 @@ from core.application.errors import (
 from core.application.policy_query import PolicyQueryService
 from core.database import AppUser, BitrixDealIndex, Customer, Policy
 from integrations.bitrix.client import (
+    BACK_OFFICE_FIELD,
     DEAL_ENTITY_TYPE_ID,
     GENERAL_CATEGORY_ID,
     NEW_EXPIRATION_DATE_FIELD,
@@ -104,6 +105,7 @@ DEAL_SELECT = [
     "updatedTime",
     SALES_MANAGER_FIELD,
     RESPONSIBLE_AGENT_FIELD,
+    BACK_OFFICE_FIELD,
     NEW_POLICY_NUMBER_FIELD,
     PREMIUM_PRICE_FIELD,
     NEW_EXPIRATION_DATE_FIELD,
@@ -558,6 +560,7 @@ def _deal_view(
         "carrier": _option(carriers, item.get(NEW_INSURANCE_COMPANY_FIELD)),
         "sales_manager": _named(names, item.get(SALES_MANAGER_FIELD)),
         "responsible_agent": _named(names, item.get(RESPONSIBLE_AGENT_FIELD)),
+        "back_office": _named(names, item.get(BACK_OFFICE_FIELD)),
         "created": item.get("createdTime"),
         "updated": item.get("updatedTime"),
     }
@@ -678,7 +681,7 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
         item = data.get("item")
         if not item:
             raise ResourceNotFoundError("That deal was not found in Bitrix.")
-        names = _people(client, [item.get(SALES_MANAGER_FIELD), item.get(RESPONSIBLE_AGENT_FIELD)])
+        names = _people(client, [item.get(field) for field in PERSON_FIELDS.values()])
         view = _deal_view(item, _stages(client), _stage_statuses(client), _carriers(client), names)
         view["linked_policy_ids"] = linked
         if view["pipeline"] == "service_request":
@@ -1748,7 +1751,11 @@ DEAL_LIST_LIMIT = 25
 MONTH_GROUP_LIMIT = 24
 DEFAULT_MONTHS = 12
 PEOPLE_GROUP_LIMIT = 60
-PERSON_FIELDS = {"sales_manager": SALES_MANAGER_FIELD, "responsible_agent": RESPONSIBLE_AGENT_FIELD}
+PERSON_FIELDS = {
+    "sales_manager": SALES_MANAGER_FIELD,
+    "responsible_agent": RESPONSIBLE_AGENT_FIELD,
+    "back_office": BACK_OFFICE_FIELD,
+}
 PERSON_DESCRIPTION = '"me" (the person asking), part of a name, or a Bitrix user id.'
 DATE_FIELDS = {"created": "createdTime", "closed": "closedate"}
 
@@ -1776,6 +1783,12 @@ class DealFilterInput(ToolInput):
         min_length=1,
         max_length=80,
         description="Responsible agent: " + PERSON_DESCRIPTION,
+    )
+    back_office: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Responsible back office: " + PERSON_DESCRIPTION,
     )
     carrier: str | None = Field(
         default=None, min_length=2, max_length=80, description="Part of the carrier name."
@@ -1812,7 +1825,13 @@ class DealFilterInput(ToolInput):
 
 
 GroupBy = Literal[
-    "stage", "sales_manager", "responsible_agent", "carrier", "created_month", "closed_month"
+    "stage",
+    "sales_manager",
+    "responsible_agent",
+    "back_office",
+    "carrier",
+    "created_month",
+    "closed_month",
 ]
 
 
@@ -2972,9 +2991,9 @@ New policy #) and leads (no policy number yet); Customer Service holds service r
 (one per customer request). Every deal is labelled policy, lead or service_request and
 has a stage_status: open, won, lost or canceled.
 crm_deal_search finds one deal by policy number or title and is never a count: for "how
-many" or "which" deals by stage, sales manager, responsible agent, carrier, created or
-closed dates, or inactivity, use crm_deal_counts (totals, grouped) and crm_deal_list
-(paged, with a total). "me" in those tools is the person asking. crm_deal_search and
+many" or "which" deals by stage, sales manager, responsible agent, back office, carrier,
+created or closed dates, or inactivity, use crm_deal_counts (totals, grouped) and
+crm_deal_list (paged, with a total). "me" in those tools is the person asking. crm_deal_search and
 crm_customer_search list policy deals only unless kind is lead or any.
 crm_service_requests is the source for one customer's request history, and
 crm_service_request_summary answers agency-wide questions (how many requests are open,
@@ -3023,8 +3042,9 @@ FEATURE = FeatureSpec(
             name="crm_deal_counts",
             label="Counted Bitrix deals",
             description="Live count of General pipeline deals (policy deals, leads or both), "
-            "filtered by stage, status, sales manager, responsible agent, carrier, created or "
-            "closed dates and inactivity, optionally per stage, person, carrier or month.",
+            "filtered by stage, status, sales manager, responsible agent, back office, carrier, "
+            "created or closed dates and inactivity, optionally per stage, person, carrier or "
+            "month.",
             input_model=DealCountsInput,
             handler=crm_deal_counts,
             capabilities=READ,
