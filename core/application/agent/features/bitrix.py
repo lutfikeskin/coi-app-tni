@@ -118,6 +118,7 @@ SERVICE_SELECT = [
     "id",
     "categoryId",
     "stageId",
+    SERVICE_RESPONSIBLE_FIELD,
     "contactIds",
     "createdTime",
     "updatedTime",
@@ -689,8 +690,11 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
             service = _service_view(item, _stages(client), _stage_semantics(client), _enums(client))
             view.update({key: service[key] for key in ("subject", "description", "source")})
             view.update({key: service[key] for key in ("result", "status", "reference")})
-            # On a service request the standard Responsible field is the CSR.
+            # On a service request the standard Responsible field is the CSR; the
+            # responsible agent and back office are General pipeline fields.
             view["responsible"] = view.pop("sales_manager")
+            for key in ("responsible_agent", "back_office"):
+                view.pop(key, None)
             limitations = [
                 _UNTRUSTED,
                 "This deal is a customer service request, not the policy's deal.",
@@ -1429,7 +1433,11 @@ class ServiceRequestsInput(ToolInput):
 
 
 def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteStep:
-    wanted = _person(call, args.responsible, _known_people(call)) if args.responsible else None
+    wanted = (
+        crm_people.person(call, args.responsible, crm_people.known_people(call))
+        if args.responsible
+        else None
+    )
     alone = all(getattr(args, name) is None for name in REQUEST_REFS)
     if args.deal_id is not None:
         deal_id, policy_ids = _resolve_deal(call, DealRef(deal_id=args.deal_id))
@@ -1440,7 +1448,7 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
     checked = args.policy_id is not None or args.customer_id is not None
 
     def work(client: BitrixClient) -> ToolResult:
-        person = None if wanted is None else _found(client, wanted)
+        person = None if wanted is None else crm_people.resolve(client, {"r": wanted})["r"]
         by_person = {SERVICE_RESPONSIBLE_FIELD: person[0]} if person else {}
         select = ["id", "categoryId", "contactIds", NEW_POLICY_NUMBER_FIELD]
         company_cut = False
@@ -1526,13 +1534,19 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             basis = "responsible"
             items, total, has_more = matching({})
         stages, enums = (_stages(client), _enums(client)) if items else ({}, {})
+        names = _people(client, [item.get(SERVICE_RESPONSIBLE_FIELD) for item in items])
         requests = []
         for item in items:
             view = _service_view(item, stages, semantics, enums)
+            view["responsible"] = _named(names, item.get(SERVICE_RESPONSIBLE_FIELD))
             if contacts:
                 view["same_customer"] = bool(set(contacts) & set(item.get("contactIds") or []))
             requests.append(view)
-        limitations = [_UNTRUSTED, "Newest first; total counts every matching request."]
+        limitations = [
+            _UNTRUSTED,
+            "Newest first; total counts every matching request.",
+            *_people_notes(requests),
+        ]
         if args.bitrix_contact_id is not None:
             limitations.append("Matched by the Bitrix contact, across all their policies.")
         elif basis is None and args.bitrix_company_id is not None:
@@ -1687,11 +1701,18 @@ def _request_brief(
 
 def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput) -> RemoteStep:
     listing = _deal_listing
-    known = _known_people(call) if args.responsible or args.by_responsible else {}
-    wanted = _person(call, args.responsible, known) if args.responsible else None
+    known = crm_people.known_people(call) if args.responsible or args.by_responsible else {}
+    wanted = crm_people.person(call, args.responsible, known) if args.responsible else None
 
     def work(client: BitrixClient) -> ToolResult:
-        person = None if wanted is None else _found(client, wanted)
+        person = None if wanted is None else crm_people.resolve(client, {"r": wanted})["r"]
+        staff_read = False
+        if person is not None:
+            people = {person[0]: person[1] or ""}
+        elif args.by_responsible:
+            people, staff_read = crm_people.group_people(client, known)
+        else:
+            people = {}
         semantics = _stage_semantics(client)
         prefix = f"C{SERVICE_CATEGORY_ID}:"
         stage_ids = [
@@ -1716,7 +1737,6 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
         # Each command's ``total`` is a count; only the first also lists requests.
         stage_keys = {f"stage{n}": stage for n, stage in enumerate(stage_ids)}
         subject_keys = {f"subject{n}": option for n, option in enumerate(subjects)}
-        people = {person[0]: person[1] or ""} if person else known
         ordered = sorted(people.items(), key=lambda pair: (pair[1], pair[0]))
         ordered = ordered[:PEOPLE_GROUP_LIMIT] if args.by_responsible else []
         person_keys = {f"person{n}": uid for n, (uid, _) in enumerate(ordered)}
@@ -1808,15 +1828,12 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
             data["responsible"] = {"bitrix_user_id": int(person[0]), "name": person[1]}
         if args.by_responsible:
             data["by_responsible"] = by_responsible
-            limitations.append(
-                "CSRs are counted among the Bitrix users this application knows (staff matched "
-                "to Bitrix and synced sales managers); responsible null counts requests of "
-                "anyone else or of nobody."
-            )
-            if person is None and len(known) > PEOPLE_GROUP_LIMIT:
+        if args.by_responsible and person is None:
+            limitations.append(_people_grouped("responsible", "requests", staff_read))
+            if len(people) > PEOPLE_GROUP_LIMIT:
                 limitations.append(
-                    f"Only {PEOPLE_GROUP_LIMIT} of the {len(known)} known people, in name "
-                    "order, are counted by name; pass responsible to count one of the others."
+                    f"Only {PEOPLE_GROUP_LIMIT} of the {len(people)} people, in name order, "
+                    "are counted by name; pass responsible to count one of the others."
                 )
         return ToolResult(
             data=data,
