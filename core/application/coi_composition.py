@@ -512,14 +512,15 @@ class CoiCompositionService:
             job.updated_at = self._now()
             job.request_json = {"policy_id": int(policy.id), "policy_version": policy.version}
             self.session.flush()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not store the COI preview: %s", type(exc).__name__)
             if stored is not None:
                 try:
                     self.artifact_store.delete(storage_key)
-                except Exception as exc:
+                except Exception as delete_exc:
                     logger.warning(
                         "Could not delete a partial COI artifact after a failed generation: %s",
-                        type(exc).__name__,
+                        type(delete_exc).__name__,
                     )
             raise ApplicationValidationError("The preview could not be generated.") from None
 
