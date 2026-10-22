@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -217,6 +218,36 @@ def test_review_draft_recovery_preserves_unrelated_htmx_error(admin_page, base_u
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
     expect(admin_page.locator(".global-errors")).to_have_text(unrelated_error)
     assert attempts == 2
+
+
+def test_rejected_security_token_tells_the_user_to_reload(admin_page, base_url):
+    def reject_token(route):
+        route.fulfill(
+            status=403,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "message": "The security token is invalid or expired.",
+                    "error_code": "csrf.invalid",
+                    "correlation_id": "e2e",
+                    "field_errors": [],
+                }
+            ),
+        )
+
+    admin_page.goto(f"{base_url}/policies/process")
+    admin_page.route(re.compile(r".*/csrf-probe$"), reject_token)
+    admin_page.evaluate(
+        """() => {
+          const source = document.createElement('button');
+          document.body.append(source);
+          htmx.ajax('POST', '/csrf-probe', { source, target: 'body', swap: 'none' });
+        }"""
+    )
+    expect(admin_page.locator(".global-errors")).to_have_text(
+        "The security token is invalid or expired. Reload the page and try again.",
+        timeout=10_000,
+    )
 
 
 def test_selected_upload_files_can_be_removed_and_cleared(admin_page, base_url, tmp_path):

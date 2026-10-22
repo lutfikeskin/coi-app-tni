@@ -13,6 +13,19 @@
     return params.toString();
   };
   const clearCoiPreview = () => document.querySelector('[data-coi-preview-content]')?.remove();
+  // A rejected security token only recovers with the token a fresh page load carries.
+  const csrfErrorMessage = (ctx) => {
+    if (ctx.response?.status !== 403) return null;
+    try {
+      const body = JSON.parse(ctx.text);
+      if (String(body?.error_code).startsWith('csrf.') && body.message) {
+        return `${body.message} Reload the page and try again.`;
+      }
+    } catch {
+      // Not JSON; use the generic message.
+    }
+    return null;
+  };
 
   document.body.addEventListener('input', (event) => {
     const form = event.target.form;
@@ -57,7 +70,8 @@
     if (ctx.text && !ctx.response.headers.get('content-type')?.includes('text/html')) {
       ctx.responseRejected = true;
       event.preventDefault();
-      window.TNIAnnounce?.error('The request could not be completed. Your edits remain on this page.');
+      window.TNIAnnounce?.error(csrfErrorMessage(ctx)
+        || 'The request could not be completed. Your edits remain on this page.');
     } else if (status >= 400 && !(ctx.sourceElement?.hasAttribute(`hx-status:${status}`)
         && [409, 422].includes(status))) {
       // Suppress every swap, including out-of-band content and URL changes.
