@@ -871,6 +871,20 @@ def test_only_the_deals_an_answer_names_get_links(world, monkeypatch):
     assert world["bot"].dispatcher._reply_links(sources, "No deal named here.") == []
 
 
+def test_bitrix_answers_are_told_to_write_deal_ids_the_way_links_find_them(world, monkeypatch):
+    """A deal named only by its title gets no link, so the instructions ask for its id."""
+
+    monkeypatch.setattr(texts, "bitrix_portal_url", lambda settings: "https://tni.bitrix24.com")
+    example = re.search(r"like (#(\d+))", BITRIX_CONTEXT)
+    assert example, "the Bitrix instructions show how to write a deal id"
+    written, deal = example.groups()
+    sources = [{"kind": "crm_deal", "id": deal, "label": f"Bitrix deal #{deal}"}]
+    dispatcher = world["bot"].dispatcher
+    links = dispatcher._reply_links(sources, f"The Rebber deal {written} is in Waiting for quote.")
+    assert [link.url for link in links] == [f"https://tni.bitrix24.com/crm/deal/details/{deal}/"]
+    assert dispatcher._reply_links(sources, "The Rebber deal is in Waiting for quote.") == []
+
+
 def test_a_deal_comment_gets_a_confirmation_button(world):
     action = {
         "id": "5f3a9c10-0000-4000-8000-000000000000",
