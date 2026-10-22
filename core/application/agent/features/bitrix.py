@@ -1865,8 +1865,37 @@ def _known_people(call: ToolCall) -> dict[str, str]:
     return names
 
 
-def _person(call: ToolCall, value: str, known: dict[str, str]) -> tuple[str, str | None]:
-    """Database phase: the Bitrix user id and name for "me", an id, or part of a name."""
+Person = tuple[str, str | None]
+
+
+def _match_name(text: str, people: dict[str, str]) -> Person | None:
+    """The person whose name has every word of ``text``; an exact full name wins."""
+
+    words = text.casefold().split()
+    matches = {
+        uid: name
+        for uid, name in people.items()
+        if name and all(word in name.casefold() for word in words)
+    }
+    exact = [uid for uid, name in matches.items() if name.casefold() == text.casefold()]
+    if len(exact) == 1:
+        return exact[0], matches[exact[0]]
+    if len(matches) == 1:
+        return next(iter(matches.items()))
+    if not matches:
+        return None
+    shown = ", ".join(sorted(matches.values())[:8])
+    raise ApplicationValidationError(
+        f"Several Bitrix users match: {shown}. Use the full name.",
+        error_code="crm.ambiguous_person",
+    )
+
+
+def _person(call: ToolCall, value: str, known: dict[str, str]) -> Person | str:
+    """Database phase: the Bitrix user id and name for "me", an id, or part of a name.
+
+    A name nobody known here has comes back as text, for ``_found`` to search in Bitrix.
+    """
 
     text = " ".join(value.split())
     if text.casefold() == "me":
@@ -1881,31 +1910,26 @@ def _person(call: ToolCall, value: str, known: dict[str, str]) -> tuple[str, str
         return uid, known.get(uid) or (user.name or None)
     if text.isdigit():
         return text, known.get(text) or None
-    words = text.casefold().split()
-    matches = {
-        uid: name
-        for uid, name in known.items()
-        if name and all(word in name.casefold() for word in words)
-    }
-    exact = [uid for uid, name in matches.items() if name.casefold() == text.casefold()]
-    if len(exact) == 1:
-        return exact[0], matches[exact[0]]
-    if len(matches) == 1:
-        return next(iter(matches.items()))
-    if not matches:
+    return _match_name(text, known) or text
+
+
+def _found(client: BitrixClient, person: Person | str) -> Person:
+    """Remote phase: a name the application does not know, among Bitrix's active staff."""
+
+    if not isinstance(person, str):
+        return person
+    found = _match_name(person, client.find_users(person))
+    if found is None:
         raise ApplicationValidationError(
-            "No Bitrix user by that name is known here (staff matched to Bitrix and the "
-            "sales managers the sync copied). Give their Bitrix user id instead.",
+            "Nobody by that name is known here or among Bitrix's active staff. Check the "
+            "spelling or give part of the name; someone no longer active needs their Bitrix "
+            "user id.",
             error_code="crm.unknown_person",
         )
-    shown = ", ".join(sorted(matches.values())[:8])
-    raise ApplicationValidationError(
-        f"Several Bitrix users match: {shown}. Use the full name.",
-        error_code="crm.ambiguous_person",
-    )
+    return found
 
 
-def _resolve_people(call: ToolCall, args: DealFilterInput) -> dict[str, tuple[str, str | None]]:
+def _resolve_people(call: ToolCall, args: DealFilterInput) -> dict[str, Person | str]:
     wanted = {role: getattr(args, role) for role in PERSON_FIELDS if getattr(args, role)}
     if not wanted:
         return {}
@@ -2099,7 +2123,7 @@ def _buckets(
 
 
 def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
-    people = _resolve_people(call, args)
+    wanted = _resolve_people(call, args)
     group = args.group_by
     months_of = group.removesuffix("_month") if group and group.endswith("_month") else None
     ranges = _date_ranges(args, months_of)
@@ -2112,6 +2136,7 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
     known = _known_people(call) if group in PERSON_FIELDS else {}
 
     def work(client: BitrixClient) -> ToolResult:
+        people = {role: _found(client, person) for role, person in wanted.items()}
         filter_, applied, scope = _deal_filter(
             client, args, people, ranges, with_carriers=group == "carrier"
         )
@@ -2296,10 +2321,11 @@ def _lead_page(
 
 
 def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
-    people = _resolve_people(call, args)
+    wanted = _resolve_people(call, args)
     ranges = _date_ranges(args)
 
     def work(client: BitrixClient) -> ToolResult:
+        people = {role: _found(client, person) for role, person in wanted.items()}
         filter_, applied, _ = _deal_filter(client, args, people, ranges)
         cut = False
         if args.kind == "lead":
@@ -2668,12 +2694,13 @@ def _owner_view(
 
 
 def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep:
-    person = None
+    wanted = None
     if args.responsible.strip().casefold() != "any":
-        person = _person(call, args.responsible, _known_people(call))
+        wanted = _person(call, args.responsible, _known_people(call))
     now = business_time.now()
 
     def work(client: BitrixClient) -> ToolResult:
+        person = None if wanted is None else _found(client, wanted)
         filter_: dict[str, Any] = {"COMPLETED": "N"}
         applied: dict[str, Any] = {"responsible": None}
         if person is not None:

@@ -108,6 +108,11 @@ def stage_status(name: str, semantics: str) -> str:
     return "open"
 
 
+def _user_name(row: dict[str, Any]) -> str:
+    parts = (str(row.get("NAME") or "").strip(), str(row.get("LAST_NAME") or "").strip())
+    return " ".join(part for part in parts if part)
+
+
 def _unique_ids(values: Iterable[Any]) -> list[str]:
     seen: dict[str, None] = {}
     for value in values:
@@ -579,16 +584,10 @@ class BitrixClient:
             if user_id not in self._user_profiles:
                 data = self.call("user.get", {"ID": user_id})
                 for row in data.get("result") or []:
-                    name = " ".join(
-                        part
-                        for part in (
-                            str(row.get("NAME") or "").strip(),
-                            str(row.get("LAST_NAME") or "").strip(),
-                        )
-                        if part
-                    )
                     email = str(row.get("EMAIL") or "").strip().lower()
-                    self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(name, email)
+                    self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(
+                        _user_name(row), email
+                    )
                 self._user_profiles.setdefault(user_id, BitrixUserProfile("", ""))
             profiles[user_id] = self._user_profiles[user_id]
         return profiles
@@ -600,3 +599,21 @@ class BitrixClient:
     def user_emails(self, user_ids: Iterable[Any]) -> dict[str, str]:
         """Map Bitrix user ID to lowercased email. Needs the user_basic webhook scope."""
         return {uid: p.email for uid, p in self.user_profiles(user_ids).items() if p.email}
+
+    def find_users(self, text: str) -> dict[str, str]:
+        """Map Bitrix user ID to display name for active staff found by ``text``.
+
+        ``user.search`` FIND matches the start of words in a user's name, position
+        or department, so callers still check the names. Reads the first 50
+        matches. Needs the user_basic webhook scope.
+        """
+        data = self.call(
+            "user.search",
+            {"FILTER": {"FIND": text, "ACTIVE": True, "USER_TYPE": "employee"}},
+        )
+        names: dict[str, str] = {}
+        for row in data.get("result") or []:
+            uid, name = str(row.get("ID") or "").strip(), _user_name(row)
+            if uid.isdigit() and uid != "0" and name:
+                names[uid] = name
+        return names
