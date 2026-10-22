@@ -320,7 +320,11 @@ class FakeBitrix:
                 page["next"] = start + 50
             return page
         if method == "crm.timeline.comment.list":
-            rows = [c for c in self.comments if _matches(c, payload.get("filter") or {})]
+            # As the live portal does: only ENTITY_ID and ENTITY_TYPE filter comments;
+            # "<ID", other operators and "start" are ignored, and every match comes back.
+            filter_ = payload.get("filter") or {}
+            owner = {key: filter_[key] for key in ("ENTITY_ID", "ENTITY_TYPE") if key in filter_}
+            rows = [c for c in self.comments if _matches(c, owner)]
             return {"result": sorted(rows, key=lambda c: -int(c["ID"]))}
         if method == "crm.stagehistory.list":
             rows = [r for r in self.stage_history if _matches(r, payload.get("filter") or {})]

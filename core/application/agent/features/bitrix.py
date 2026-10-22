@@ -1235,19 +1235,21 @@ def crm_deal_timeline(call: ToolCall, args: TimelineInput) -> RemoteStep:
         )
         open_rows = (open_page.get("result") or [])[:TIMELINE_ACTIVITIES]
         open_total = open_page.get("total")
-        comment_rows = (
-            client.call(
+        # Bitrix filters comments only by their owner: "<ID" and "start" are ignored
+        # and every comment comes back, newest first. Older ones are cut here.
+        comment_rows = [
+            row
+            for row in client.call(
                 "crm.timeline.comment.list",
                 {
-                    "filter": _older(
-                        {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal"}, args.comments_before
-                    ),
+                    "filter": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal"},
                     "order": {"ID": "DESC"},
                     "select": COMMENT_SELECT,
                 },
             ).get("result")
             or []
-        )
+            if args.comments_before is None or (_id(row.get("ID")) or 0) < args.comments_before
+        ]
         comments = comment_rows[:TIMELINE_COMMENTS]
         history = (
             client.call(
