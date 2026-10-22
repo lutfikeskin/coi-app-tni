@@ -113,9 +113,11 @@ def stage_status(name: str, semantics: str) -> str:
     return "open"
 
 
-def _user_name(row: dict[str, Any]) -> str:
-    parts = (str(row.get("NAME") or "").strip(), str(row.get("LAST_NAME") or "").strip())
-    return " ".join(part for part in parts if part)
+def user_display_name(row: dict[str, Any], *, middle: bool = False) -> str:
+    """A Bitrix user's first and last name, whitespace collapsed; ``middle`` adds SECOND_NAME."""
+
+    keys = ("NAME", "SECOND_NAME", "LAST_NAME") if middle else ("NAME", "LAST_NAME")
+    return " ".join(" ".join(str(row.get(key) or "") for key in keys).split())
 
 
 def _unique_ids(values: Iterable[Any]) -> list[str]:
@@ -591,7 +593,7 @@ class BitrixClient:
                 for row in data.get("result") or []:
                     email = str(row.get("EMAIL") or "").strip().lower()
                     self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(
-                        _user_name(row), email
+                        user_display_name(row), email
                     )
                 self._user_profiles.setdefault(user_id, BitrixUserProfile("", ""))
             profiles[user_id] = self._user_profiles[user_id]
@@ -609,16 +611,44 @@ class BitrixClient:
         """Map Bitrix user ID to display name for active staff found by ``text``.
 
         ``user.search`` FIND matches the start of words in a user's name, position
-        or department, so callers still check the names. Reads the first 50
-        matches. Needs the user_basic webhook scope.
+        or department, so callers still check the names. Names include the middle
+        name, so a search with it still matches. Reads the first 50 matches. Needs
+        the user_basic webhook scope.
         """
         data = self.call(
             "user.search",
             {"FILTER": {"FIND": text, "ACTIVE": True, "USER_TYPE": "employee"}},
         )
+        return _user_rows(data.get("result") or [], middle=True)
+
+    def active_staff(self, *, max_records: int = 200) -> dict[str, str]:
+        """Map Bitrix user ID to display name for active staff, 50 a page, at most ``max_records``.
+
+        Needs the user_basic webhook scope.
+        """
         names: dict[str, str] = {}
-        for row in data.get("result") or []:
-            uid, name = str(row.get("ID") or "").strip(), _user_name(row)
-            if uid.isdigit() and uid != "0" and name:
-                names[uid] = name
-        return names
+        start = 0
+        while len(names) < max_records:
+            data = self.call(
+                "user.get",
+                {"FILTER": {"ACTIVE": True, "USER_TYPE": "employee"}, "start": start},
+            )
+            rows = data.get("result") or []
+            names |= _user_rows(rows)
+            try:
+                next_start = int(data.get("next"))
+            except (TypeError, ValueError):
+                break
+            if not rows or next_start <= start:
+                break
+            start = next_start
+        return dict(list(names.items())[:max_records])
+
+
+def _user_rows(rows: list[dict[str, Any]], *, middle: bool = False) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for row in rows:
+        uid, name = str(row.get("ID") or "").strip(), user_display_name(row, middle=middle)
+        if uid.isdigit() and uid != "0" and name:
+            names[uid] = name
+    return names
