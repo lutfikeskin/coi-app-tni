@@ -52,11 +52,11 @@ def test_footer_points_to_tni_ops_and_lists_server_links():
         sources=[ReplyLink("Deal [7]", deal)],
     )
     assert messages == [
-        "Done.\n\nTo finish, confirm it in TNI Ops within 10 minutes.\n\n"
+        "Done.\n\nOnly TNI Ops users can do this: confirm it in TNI Ops within 10 minutes.\n\n"
         f"• [url={deal}]Deal (7)[/url]"
     ]
     assert to_bitrix("Done.", prepared=["Create report"]) == [
-        "Done.\n\nThis can only be confirmed in TNI Ops."
+        "Done.\n\nOnly TNI Ops users can do this, in TNI Ops."
     ]
 
 

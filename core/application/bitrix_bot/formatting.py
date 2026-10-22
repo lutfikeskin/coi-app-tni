@@ -122,9 +122,9 @@ def footer(
 ) -> str:
     parts: list[str] = []
     if prepared and can_confirm:
-        parts.append("To finish, confirm it in TNI Ops within 10 minutes.")
+        parts.append("Only TNI Ops users can do this: confirm it in TNI Ops within 10 minutes.")
     elif prepared:
-        parts.append("This can only be confirmed in TNI Ops.")
+        parts.append("Only TNI Ops users can do this, in TNI Ops.")
     if sources:
         parts.append("\n".join(f"• [url={link.url}]{inert(link.label)}[/url]" for link in sources))
     return "\n\n".join(parts)
