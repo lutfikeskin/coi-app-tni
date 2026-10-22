@@ -7,7 +7,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 _ENABLED_VALUES = {"true": True, "1": True, "false": False, "0": False, "": False}
+# The web service's spelling of a true WEB_REPORT_JOBS_* flag.
+_FLAG_VALUES = {"1", "true", "yes", "on"}
 DEFAULT_PUBLIC_ORIGIN = "http://127.0.0.1:8080"
+
+
+def report_jobs_mode(source: Mapping[str, str]) -> str:
+    """How report jobs run, by the web service's flags: "celery", "inline" or "" (off).
+
+    Inline is for development only, as on the web service.
+    """
+
+    from core.platform.production import application_environment
+
+    if (source.get("WEB_REPORT_JOBS_CELERY") or "").strip().lower() in _FLAG_VALUES:
+        return "celery"
+    inline = (source.get("WEB_REPORT_JOBS_INLINE") or "").strip().lower() in _FLAG_VALUES
+    if inline and application_environment(source) != "production":
+        return "inline"
+    return ""
 
 
 def _bounded(source: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -38,6 +56,9 @@ class BitrixBotSettings:
     poll_seconds: int = 5
     idle_hours: int = 8
     public_origin: str = DEFAULT_PUBLIC_ORIGIN
+    # "celery", "inline" (development) or "": without one, reports are not offered
+    # with a button, so a pressed report never runs inside the bot process.
+    report_jobs: str = ""
 
     @property
     def configured(self) -> bool:
@@ -65,6 +86,7 @@ class BitrixBotSettings:
             poll_seconds=_bounded(source, "BITRIX_BOT_POLL_SECONDS", 5, 2, 30),
             idle_hours=_bounded(source, "BITRIX_BOT_IDLE_HOURS", 8, 1, 72),
             public_origin=origin or DEFAULT_PUBLIC_ORIGIN,
+            report_jobs=report_jobs_mode(source),
         )
 
     @classmethod

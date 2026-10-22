@@ -37,6 +37,17 @@ def _settings_or_exit():
     return settings
 
 
+def configure_job_dispatch(settings) -> None:
+    """Send pressed reports where the web service sends them: Celery in production.
+
+    The runtime reads ``WEB_REPORT_JOBS_DISPATCH`` when it dispatches a job and
+    otherwise runs it inline, which here would be inside the bot process.
+    """
+
+    if settings.report_jobs:
+        os.environ["WEB_REPORT_JOBS_DISPATCH"] = settings.report_jobs
+
+
 async def serve(bot) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -72,6 +83,7 @@ def main() -> int:
     from core.platform.runtime import AppRuntime
     from integrations.bitrix.bot_client import BitrixBotClient
 
+    configure_job_dispatch(settings)
     runtime = AppRuntime()
     if not runtime.current_agent_settings().enabled:
         print("AGENT_ENABLED is not true; the bot will tell people the assistant is off.")
