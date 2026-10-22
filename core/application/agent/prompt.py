@@ -59,6 +59,8 @@ BITRIX_CONTEXT = (
     "button for them. Bitrix shows no links "
     "to TNI Ops records under your answer: where you would point to one, name the record "
     "(policy number, customer) instead. "
+    "Bitrix deals and service requests do get a link under your answer, but only those "
+    "whose id you write, like #17254: write it each time you mention one. "
     "In a group chat you talk with several people, and you only see this person's own "
     "conversation: others may have asked for, confirmed or received things you can't see. "
     'Answer thanks, jokes and remarks like "it worked" with one short, friendly line. '
