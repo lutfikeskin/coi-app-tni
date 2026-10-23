@@ -11,7 +11,10 @@ means the call did not happen.
    gives the overdue total and one count per person.
 2. For one person ("my overdue tasks", or a CCM by name): crm_open_activities with
    responsible and overdue_only true. Each task has its deadline and the deal it is on.
-3. For what is coming up, use due_within_days 7 instead of overdue_only.
+3. For what is coming up, use due_within_days 7 instead of overdue_only. For a week or
+   other days, use due_from and due_to (US Eastern days; a week runs Monday to Sunday):
+   with overdue_only they give the tasks due then and missed, such as "missed this week";
+   without it, every open task due then.
 4. Answer with the overdue total, then per person, most overdue first. For one person,
    list the tasks with deadline, customer and deal id (#12345).
 5. Tasks in Bitrix's separate Tasks module are not readable here; these are the follow-up

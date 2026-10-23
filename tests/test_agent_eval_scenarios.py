@@ -168,9 +168,30 @@ def test_the_synthetic_bitrix_answers_what_the_scenarios_expect(tmp_path, monkey
     assert data("crm_deal_counts", quoting)["total"] == 3
     assert data("crm_deal_counts", {"back_office": "Roberta Nash"})["total"] == 1
     assert data("crm_deal_counts", {"kind": "lead"})["total"] == 1
-    assert data("crm_service_request_summary", {})["total"] == 3
+    assert data("crm_service_request_summary", {})["total"] == 5
     requests = data("crm_service_requests", {"responsible": "Dana Wells", "status": "open"})
     assert {r["request_id"] for r in requests["requests"]} == {70003, 70004}
+
+    # The questions production users asked and the bot could not answer before.
+    def listed(args):
+        return {
+            (r["request_id"], r["contact"]) for r in data("crm_service_requests", args)["requests"]
+        }
+
+    cancellations = listed({"subject": "cancel", "status": "open"})
+    assert cancellations == {(70005, "Harlan Brooks"), (70006, "Mina Torres")}
+    assert listed({"stage": "call back"}) == {(70006, "Mina Torres")}
+    assert {rid for rid, _ in listed({"unassigned": True, "status": "open"})} == {70002}
+    from datetime import timedelta
+
+    from core import business_time
+
+    today = business_time.today()
+    monday = (today - timedelta(days=today.weekday())).isoformat()
+    missed = data("crm_open_activities", {"overdue_only": True, "due_from": monday})
+    assert [a["on"]["deal_id"] for a in missed["activities"]] == [80001]
+    backlog = data("crm_open_activities", {"overdue_only": True, "responsible": "Robin Hale"})
+    assert {a["on"]["deal_id"] for a in backlog["activities"]} == {80001, 80002}
     deal = data("crm_deal_get", {"deal_id": 102250})
     assert (deal["stage"], deal["sales_manager"], deal["responsible_agent"]) == (
         "Sold",
@@ -191,6 +212,7 @@ def test_bitrix_count_patterns_match_a_count_only_on_its_own():
     assert not re.search(leads, "Lantern Bay Transport #80010 lead")
     assert not re.search(leads, "Opened 2026-10-1 lead")
     total = scenarios["bitrix-requests-open-total"]["must_match"][0]
-    assert re.search(total, "3 service requests are open.")
-    assert not re.search(total, "#70003 is open.")
-    assert not re.search(total, "Opened 10/3/2026.")
+    assert re.search(total, "5 service requests are open.")
+    assert re.search(total, "Five requests are open.")
+    assert not re.search(total, "#70005 is open.")
+    assert not re.search(total, "Opened 10/5/2026.")

@@ -37,9 +37,13 @@ Which tool for which question.
   expiring_soonest.
 - Quoted but not moved to Quoted: quoted_not_moved.
 - Follow-up tasks: crm_open_activities (tasks on deals are to-dos), overdue_only and
-  by_responsible for overdue tasks per person.
-- Service requests: crm_service_requests for one customer or CSR,
-  crm_service_request_summary for totals, with created_since or closed_since.
+  by_responsible for overdue tasks per person. due_from and due_to limit the deadline to
+  some days; with overdue_only, the tasks due then and missed ("missed this week").
+- Service requests: crm_service_requests lists them, for one customer, or across the
+  agency by subject, stage, status, created dates, CSR or unassigned. Part of a subject
+  is enough: cancel finds Cancel Policy, Pending Cancel and the cancelation forms. Each
+  request has its title (usually the customer's name) and contact.
+  crm_service_request_summary counts them, between created or closed dates.
 - What was done for a customer: crm_customer_activity. One deal: crm_deal_timeline.
 
 Answering.
