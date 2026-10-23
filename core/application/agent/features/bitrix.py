@@ -2171,8 +2171,16 @@ def _people_grouped(field: str, records: str, staff_read: bool) -> str:
     )
 
 
+# "AOR sent", "Signed AOR", "Sold AOR".
+AOR_STAGE = re.compile(r"\bAOR\b")
+
+
 def _before_quoted(client: BitrixClient, chosen: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The chosen open stages that come before the Quoted stage in the General pipeline."""
+    """The chosen open stages before Quoted in the General pipeline, AOR stages left out.
+
+    The AOR stages (AOR sent, Signed AOR, Sold AOR) are a separate agent-of-record flow,
+    not a quote waiting to be moved.
+    """
 
     quoted = next((s for s in _general_stages(client) if s["name"].casefold() == "quoted"), None)
     if quoted is None:
@@ -2182,7 +2190,9 @@ def _before_quoted(client: BitrixClient, chosen: list[dict[str, Any]]) -> list[d
     before = [
         s
         for s in chosen
-        if s["semantics"] == "process" and s.get("sort", 0) < quoted.get("sort", 0)
+        if s["semantics"] == "process"
+        and s.get("sort", 0) < quoted.get("sort", 0)
+        and not AOR_STAGE.search(s["name"])
     ]
     if not before:
         raise ApplicationValidationError(
@@ -2203,7 +2213,7 @@ def _deal_limitations(args: DealFilterInput) -> list[str]:
     if args.quoted_not_moved:
         limitations.append(
             "Quoted but not moved: the deal has a quote date (Quoted [data/time]) and is "
-            "still in an open stage before Quoted."
+            "still in an open stage before Quoted; the AOR stages are left out."
         )
     if args.expires_from or args.expires_to:
         limitations.append(

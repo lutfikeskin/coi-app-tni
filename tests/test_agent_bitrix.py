@@ -1805,9 +1805,17 @@ def test_a_renewal_deal_is_found_by_its_current_policy_number(book):
     assert policies["deals"] == []
 
 
-def test_quoted_but_not_moved_deals(book):
+def test_quoted_but_not_moved_deals(book, monkeypatch):
+    from core.application.agent.features.bitrix import clear_option_cache
+
+    # An AOR stage before Quoted is a separate flow, not a quote waiting to be moved.
+    stages = list(STAGES)
+    stages.insert(1, ("DEAL_STAGE", "EXECUTING", "Sold AOR", "process"))
+    monkeypatch.setitem(globals(), "STAGES", stages)
+    clear_option_cache()
     fake = book[4]
     fake.extra_deals += [
+        _general(80_052, "EXECUTING", **{QUOTED_AT: "2026-10-12T10:00:00"}),
         _general(80_050, "PREPARATION", **{QUOTED_AT: "2026-10-10T10:00:00"}),
         _general(80_051, "18", **{QUOTED_AT: "2026-10-11T10:00:00"}),
     ]
