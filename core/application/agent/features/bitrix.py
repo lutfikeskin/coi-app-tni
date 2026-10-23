@@ -4,12 +4,13 @@ Every CRM call runs after the database phase has closed (``RemoteStep``). CRM
 text such as comments and email subjects is customer-controllable, so it is
 returned truncated and labelled as data.
 
-Deals live in two pipelines. The General pipeline holds one deal per policy,
-and leads: deals without a New policy # yet. The Customer Service pipeline
-holds one deal per customer request (subject, description, source, result),
-carrying the policy's New policy # and the same contact. The server labels
-every deal policy, lead or service_request; the model never infers it. Deal
-and customer search list policy deals unless asked for leads; General pipeline
+Deals live in two pipelines. The General pipeline holds one deal per policy (a
+New policy #), renewal deals (the current Policy # and no New policy # yet) and
+leads (neither number). The Customer Service pipeline holds one deal per
+customer request (subject, description, source, result), carrying the policy's
+New policy # and the same contact. The server labels every deal policy,
+renewal, lead or service_request; the model never infers it. Deal and customer
+search list policy deals unless asked for renewals or leads; General pipeline
 deals are counted and listed by stage, person, carrier and dates with
 ``crm_deal_counts`` and ``crm_deal_list``. Service requests are read through
 ``crm_service_requests``; agency-wide counts come from
@@ -648,11 +649,18 @@ def _differences(
 ) -> list[dict[str, Any]]:
     """Where a linked policy's synced copies differ from the live deal."""
 
-    number = _compact(read_policy_number(item.get(NEW_POLICY_NUMBER_FIELD)).number)
+    # A renewal deal has no New policy # yet; the policy it renews is its current Policy #.
+    renewal = view["pipeline"] == "renewal"
+    field = CURRENT_POLICY_NUMBER_FIELD if renewal else NEW_POLICY_NUMBER_FIELD
+    number = _compact(read_policy_number(item.get(field)).number)
     premium = parse_bitrix_money(item.get(PREMIUM_PRICE_FIELD))
     manager, agent = _id(item.get(SALES_MANAGER_FIELD)), _id(item.get(RESPONSIBLE_AGENT_FIELD))
     # A name Bitrix did not return cannot be compared.
     agent_known = agent is None or str(agent) in names
+
+    def crm_value(name: str) -> Any:
+        return view["current_policy_number"] if renewal and name == "policy_number" else view[name]
+
     found = []
     for copy in copies:
         checks = [
@@ -675,8 +683,8 @@ def _differences(
             ),
         ]
         found += [
-            {"policy_id": copy.id, "field": field, "app": app, "crm": view[field]}
-            for field, differs, app in checks
+            {"policy_id": copy.id, "field": name, "app": app, "crm": crm_value(name)}
+            for name, differs, app in checks
             if differs
         ]
     return found
@@ -718,7 +726,13 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
             view["app_policies_with_number"] = [] if view["pipeline"] == "lead" else with_number
             view["differs_from_app"] = _differences(item, view, copies, names)
             limitations = [SYNC_COPIES, *_people_notes(view)]
-            if view["app_policies_with_number"] is None:
+            if view["pipeline"] == "renewal" and view["app_policies_with_number"] is None:
+                limitations.append(
+                    "app_policies_with_number is null: this is a renewal deal, which the sync's "
+                    "deal index does not hold (it has no New policy # yet). Search the "
+                    "application by its current_policy_number with policy_search."
+                )
+            elif view["app_policies_with_number"] is None:
                 limitations.append(
                     "app_policies_with_number is null: the sync's deal index does not hold this "
                     "deal (it holds sold deals with a policy number). Search the application "
@@ -734,7 +748,10 @@ def crm_deal_get(call: ToolCall, args: DealRef) -> RemoteStep:
 
 
 def _reads_as(item: dict, compact: str, queries: PolicyQueryService) -> bool:
-    number = read_policy_number(item.get(NEW_POLICY_NUMBER_FIELD)).number or ""
+    """The deal's number reads as ``compact``: its New policy #, or a renewal's Policy #."""
+
+    field = CURRENT_POLICY_NUMBER_FIELD if _pipeline(item) == "renewal" else NEW_POLICY_NUMBER_FIELD
+    number = read_policy_number(item.get(field)).number or ""
     return bool(compact) and queries._compact_policy_number(number) == compact
 
 
@@ -796,9 +813,9 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
         found: dict[int, dict] = {}
         # Service requests carry the same policy number; they are read with
         # crm_service_requests, so search covers the General pipeline only.
-        # By default a title match only counts on deals that carry a policy number:
-        # that drops the pipeline's leads (most General deals) but keeps sold and
-        # canceled policies.
+        # By default a title match only counts on policy deals (a New policy #): that
+        # drops renewals and leads (most General deals) but keeps sold and canceled
+        # policies.
         by_title = {"%title": query, **KIND_FILTERS[args.kind]}
         # The indexed deals, the exact number, then a number with a note typed after
         # it, then the title. Leads have no number, so a lead search is a title search.
@@ -924,7 +941,15 @@ class CustomerSearchInput(ToolInput):
 
 
 CONTACT_SELECT = ["ID", "NAME", "LAST_NAME", "POST", "EMAIL", "PHONE", "COMPANY_ID"]
-BRIEF_SELECT = ["id", "title", "stageId", "categoryId", NEW_POLICY_NUMBER_FIELD]
+# The current Policy # tells a renewal deal from a lead (_pipeline).
+BRIEF_SELECT = [
+    "id",
+    "title",
+    "stageId",
+    "categoryId",
+    NEW_POLICY_NUMBER_FIELD,
+    CURRENT_POLICY_NUMBER_FIELD,
+]
 
 
 def _id(value: Any) -> int | None:
@@ -1679,6 +1704,8 @@ class ServiceRequestSummaryInput(ToolInput):
     @model_validator(mode="after")
     def _closed(self):
         if self.closed_since:
+            if "status" in self.model_fields_set and self.status != "closed":
+                raise ValueError("closed_since counts closed requests; status must be closed.")
             self.status = "closed"
         return self
 
@@ -2190,7 +2217,7 @@ def _before_quoted(client: BitrixClient, chosen: list[dict[str, Any]]) -> list[d
     before = [
         s
         for s in chosen
-        if s["semantics"] == "process"
+        if _status_of(s) == "open"
         and s.get("sort", 0) < quoted.get("sort", 0)
         and not AOR_STAGE.search(s["name"])
     ]
@@ -2430,6 +2457,7 @@ ACTIVITY_DEAL_SELECT = [
     "contactIds",
     "companyId",
     NEW_POLICY_NUMBER_FIELD,
+    CURRENT_POLICY_NUMBER_FIELD,
 ]
 OWNER_TYPES = {
     DEAL_ENTITY_TYPE_ID: "deal",
@@ -2439,6 +2467,7 @@ OWNER_TYPES = {
 # How each source names its record in an activity's ``sources``.
 SOURCE_KEYS = {
     "policy": "deal_id",
+    "renewal": "deal_id",
     "lead": "deal_id",
     "service_request": "request_id",
     "contact": "bitrix_contact_id",
@@ -2829,10 +2858,11 @@ def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep
             *_people_notes(activities),
         ]
         if args.by_responsible:
+            staff_read = True
             if person is not None:
                 people = {person[0]: person[1] or ""}
             else:
-                people = crm_people.group_people(client, known)[0]
+                people, staff_read = crm_people.group_people(client, known)
             ordered = sorted(people.items(), key=lambda pair: (pair[1], pair[0]))
             ordered = ordered[:PEOPLE_GROUP_LIMIT]
             commands = {
@@ -2852,7 +2882,7 @@ def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep
                 for key, (uid, _) in zip(commands, ordered, strict=True)
             ]
             result["by_responsible"] = _ranked(per_person, total, True, "responsible")
-            limitations.append(_people_grouped("responsible", "activities", True))
+            limitations.append(_people_grouped("responsible", "activities", staff_read))
             if len(people) > PEOPLE_GROUP_LIMIT:
                 limitations.append(
                     f"Only {PEOPLE_GROUP_LIMIT} of the {len(people)} people, in name order, are "
@@ -2996,6 +3026,9 @@ def crm_comment_prepare(call: ToolCall, args: CommentInput) -> RemoteStep:
         elif _pipeline(item) == "lead":
             target = {"label": "Lead", "value": f"{title} (#{deal_id})"}
             heading = "Add this comment to the lead?"
+        elif _pipeline(item) == "renewal":
+            target = {"label": "Renewal deal", "value": f"{title} (#{deal_id})"}
+            heading = "Add this comment to the renewal deal?"
         else:
             target = {"label": "Policy deal", "value": f"{title} (#{deal_id})"}
             heading = "Add this comment to the policy deal?"
@@ -3055,7 +3088,7 @@ def post_comment(call: ToolCall, request: ActionRequest) -> ActionResult:
 
 INSTRUCTIONS = """\
 Bitrix CRM (live) has two pipelines. General holds policy deals (one per policy, with a
-New policy #) and leads (no policy number yet); Customer Service holds service requests
+New policy #), renewal deals and leads; Customer Service holds service requests
 (one per customer request). Every deal is labelled policy (a New policy #, a sold policy),
 renewal (the current Policy # and no New policy # yet: a renewal copy, made about two
 months before the policy expires, or another existing customer's deal), lead (no policy
@@ -3070,7 +3103,7 @@ crm_deal_search finds one deal by policy number or title and is never a count: f
 many" or "which" deals by stage, sales manager, responsible agent, back office, carrier,
 created or closed dates, or inactivity, use crm_deal_counts (totals, grouped) and
 crm_deal_list (paged, with a total). "me" in those tools is the person asking. crm_deal_search and
-crm_customer_search list policy deals only unless kind is lead or any.
+crm_customer_search list policy deals only unless kind is renewal, lead or any.
 crm_service_requests is the source for one customer's request history, and
 crm_service_request_summary answers agency-wide questions (how many requests are open,
 by stage, subject or CSR) without a customer. A service request's Responsible is its CSR:
@@ -3109,7 +3142,8 @@ FEATURE = FeatureSpec(
             name="crm_deal_search",
             label="Searched Bitrix deals",
             description="Find General pipeline deals by policy number or title (up to 10; "
-            "policy deals unless kind says lead or any), with each deal's linked policies. "
+            "policy deals unless kind says renewal, lead or any), with each deal's linked "
+            "policies. "
             "Not for counting: use crm_deal_counts or crm_deal_list.",
             input_model=DealSearchInput,
             handler=crm_deal_search,
@@ -3118,10 +3152,10 @@ FEATURE = FeatureSpec(
         ToolSpec(
             name="crm_deal_counts",
             label="Counted Bitrix deals",
-            description="Live count of General pipeline deals (policy deals, leads or both), "
-            "filtered by stage, status, sales manager, responsible agent, back office, carrier, "
-            "created or closed dates and inactivity, optionally per stage, person, carrier or "
-            "month.",
+            description="Live count of General pipeline deals (policy deals, renewals, leads "
+            "or all), filtered by stage, status, sales manager, responsible agent, back office, "
+            "carrier, created, closed or expiration dates, quoted but not moved, and inactivity, "
+            "optionally per stage, person, carrier or month.",
             input_model=DealCountsInput,
             handler=crm_deal_counts,
             capabilities=READ,

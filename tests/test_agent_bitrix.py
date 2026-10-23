@@ -351,6 +351,10 @@ class FakeBitrix:
         if method == "crm.item.list":
             deals = [DEAL, *REQUESTS, *self.extra_deals]
             items = [d for d in deals if _matches(d, payload["filter"])]
+            # As Bitrix does, only the selected fields come back.
+            select = payload.get("select")
+            if select and "*" not in select:
+                items = [{k: v for k, v in d.items() if k in select} for d in items]
             start = int(payload.get("start") or 0)
             page = {"result": {"items": items[start : start + 50]}, "total": len(items)}
             if start + 50 < len(items):
@@ -1811,11 +1815,14 @@ def test_quoted_but_not_moved_deals(book, monkeypatch):
     # An AOR stage before Quoted is a separate flow, not a quote waiting to be moved.
     stages = list(STAGES)
     stages.insert(1, ("DEAL_STAGE", "EXECUTING", "Sold AOR", "process"))
+    # A stage named sold is won, whatever Bitrix's semantics say.
+    stages.insert(2, ("DEAL_STAGE", "SOLDPEND", "Sold pending", "process"))
     monkeypatch.setitem(globals(), "STAGES", stages)
     clear_option_cache()
     fake = book[4]
     fake.extra_deals += [
         _general(80_052, "EXECUTING", **{QUOTED_AT: "2026-10-12T10:00:00"}),
+        _general(80_053, "SOLDPEND", **{QUOTED_AT: "2026-10-13T10:00:00"}),
         _general(80_050, "PREPARATION", **{QUOTED_AT: "2026-10-10T10:00:00"}),
         _general(80_051, "18", **{QUOTED_AT: "2026-10-11T10:00:00"}),
     ]
@@ -2560,3 +2567,70 @@ def test_service_requests_closed_since_a_date(world):
     # Bitrix's close date is planned on open requests: the closed flag goes with it.
     assert query["closed"] == "Y" and query[">=closedate"] == "2026-08-01"
     assert query["@stageId"] == ["C6:WON"]
+
+
+def _as_renewal(monkeypatch):
+    """The policy deal 102250 as a renewal deal: its number in the current Policy #."""
+
+    monkeypatch.delitem(DEAL, NUMBER)
+    monkeypatch.setitem(DEAL, CURRENT_NUMBER, "9300217157")
+
+
+def test_renewal_deals_keep_their_label_where_deals_are_read_briefly(history, monkeypatch):
+    _as_renewal(monkeypatch)
+    found = execute(history, "crm_customer_search", {"query": "Ayaz Owner", "kind": "renewal"})
+    assert found.status == "ok", found.envelope
+    deals = found.envelope["data"]["contacts"][0]["deals"]
+    assert [(d["deal_id"], d["pipeline"]) for d in deals] == [(102250, "renewal")]
+
+    activity = execute(history, "crm_customer_activity", {"bitrix_company_id": 5})
+    assert activity.status == "ok", activity.envelope
+    sources = [s for e in activity.envelope["data"]["entries"] for s in e["sources"]]
+    assert {"source": "renewal", "deal_id": 102250} in sources
+
+
+def test_a_renewal_deal_matches_its_current_policy_number_exactly(book):
+    fake = book[4]
+    fake.extra_deals.append(_general(80_042, "NEW", **{CURRENT_NUMBER: "9300555123"}))
+    found = execute(book, "crm_deal_search", {"query": "9300555123", "kind": "renewal"})
+    deals = found.envelope["data"]["deals"]
+    assert [(d["deal_id"], d["pipeline"]) for d in deals] == [(80_042, "renewal")]
+    assert deals[0]["exact_policy_number_match"] is True
+
+
+def test_deal_get_reads_a_renewal_deal_by_its_current_policy_number(world, monkeypatch):
+    _as_renewal(monkeypatch)
+    outcome = execute(world, "crm_deal_get", {"deal_id": 102250})
+    data = outcome.envelope["data"]
+    assert data["pipeline"] == "renewal" and data["current_policy_number"] == "9300217157"
+    # The linked policy carries the number being renewed, so it does not differ.
+    assert "policy_number" not in {d["field"] for d in data["differs_from_app"]}
+    assert data["app_policies_with_number"] is None
+    assert any("this is a renewal deal" in x for x in outcome.envelope["limitations"])
+
+
+def test_comment_card_names_a_renewal_deal_target(world, monkeypatch):
+    _as_renewal(monkeypatch)
+    outcome = execute(world, "crm_comment_prepare", {"deal_id": 102250, "text": "Called back."})
+    labels = {f["label"]: f["value"] for f in outcome.action.summary["fields"]}
+    assert "Renewal deal" in labels
+    assert outcome.action.summary["title"] == "Add this comment to the renewal deal?"
+
+
+def test_overdue_counts_per_person_say_when_the_staff_list_was_refused(follow_ups):
+    engine, fake = follow_ups[0], follow_ups[4]
+    _link_user(engine, "7", "Sam Lee")
+    fake.refused.add("user.get")
+    outcome = execute(
+        follow_ups, "crm_open_activities", {"overdue_only": True, "by_responsible": True}
+    )
+    assert outcome.status == "ok", outcome.envelope
+    assert any("staff list was unavailable" in x for x in outcome.envelope["limitations"])
+
+
+def test_closed_since_refuses_another_status(world):
+    outcome = execute(
+        world, "crm_service_request_summary", {"closed_since": "2026-08-01", "status": "open"}
+    )
+    assert outcome.status != "ok"
+    assert world[4].calls == []
