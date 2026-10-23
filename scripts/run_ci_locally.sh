@@ -11,14 +11,17 @@
 # default <main checkout>/.venv-ci; create it with --sync), Playwright's
 # Chromium for that Playwright, a local PostgreSQL server reachable as the
 # current user (PG_ADMIN_URL), and Docker for image-smoke. A job whose tool is
-# missing is reported as SKIPPED, never as passed.
+# missing is reported as SKIPPED, never as passed. On Windows, run it from Git Bash.
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT" || exit 2
 MAIN_CHECKOUT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 CI_VENV="${CI_VENV:-$MAIN_CHECKOUT/.venv-ci}"
-PY="$CI_VENV/bin/python"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) PY="$CI_VENV/Scripts/python.exe" ;;
+  *) PY="$CI_VENV/bin/python" ;;
+esac
 BASE_REF="${BASE_REF:-main}"
 PG_ADMIN_URL="${PG_ADMIN_URL:-postgresql+psycopg2://$(whoami)@localhost/postgres}"
 PG_TEST_DB="coi_ci_local"
@@ -105,7 +108,8 @@ run_image_smoke() {
   docker build -t coi-image-smoke . || return 1
   docker run --rm coi-image-smoke python -c 'import worker.celery_app; import web.app' || return 1
   docker rm -f coi-image-smoke >/dev/null 2>&1
-  docker run -d --name coi-image-smoke -p 127.0.0.1:18080:8080 \
+  # Git Bash would rewrite the container's /tmp path into a Windows one.
+  MSYS_NO_PATHCONV=1 docker run -d --name coi-image-smoke -p 127.0.0.1:18080:8080 \
     -e APP_ENV=development -e SERVICE_ROLE=web \
     -e SQLITE_DB_PATH=/tmp/coi-image-smoke.db \
     -e WEB_UVICORN_WORKERS=1 coi-image-smoke >/dev/null || return 1

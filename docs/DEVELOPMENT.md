@@ -65,7 +65,7 @@ Also run the smallest affected-domain tests while iterating; the full determinis
 
 ## Running the CI jobs locally
 
-`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`).
+`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`). On Windows, run it from Git Bash.
 
 It uses a Python 3.12 venv with `requirements.lock` installed, `.venv-ci` in the main checkout by default (`CI_VENV` to change it); `--sync` creates or updates it and installs Playwright's Chromium. `postgresql` needs a local PostgreSQL reachable as your user (`PG_ADMIN_URL`) and uses a throwaway `coi_ci_local` database; `image-smoke` needs Docker running. A job whose tool is missing is reported as SKIPPED, never as passed.
 
