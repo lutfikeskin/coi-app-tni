@@ -18,10 +18,14 @@ ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT" || exit 2
 MAIN_CHECKOUT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 CI_VENV="${CI_VENV:-$MAIN_CHECKOUT/.venv-ci}"
-case "$(uname -s)" in
-  MINGW* | MSYS* | CYGWIN*) PY="$CI_VENV/Scripts/python.exe" ;;
-  *) PY="$CI_VENV/bin/python" ;;
-esac
+# A POSIX venv keeps bin/python; one made by Windows Python (uv under Git Bash or
+# Cygwin) keeps Scripts/python.exe. Use whichever exists, else the platform's.
+PY="$CI_VENV/bin/python"
+if [ ! -x "$PY" ]; then
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) PY="$CI_VENV/Scripts/python.exe" ;;
+  esac
+fi
 BASE_REF="${BASE_REF:-main}"
 PG_ADMIN_URL="${PG_ADMIN_URL:-postgresql+psycopg2://$(whoami)@localhost/postgres}"
 PG_TEST_DB="coi_ci_local"
