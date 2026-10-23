@@ -29,7 +29,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -165,6 +165,39 @@ BITRIX_DEALS = [
     {"id": 80010, "title": "Lantern Bay Transport", "stageId": "NEW", "number": None},
     {"id": 80020, "title": "Ridge Leasing - Auto", "stageId": "WON", "number": "P80020"},
 ]
+# Existing customers' deals: renewal copies in the Renewal stage, carrying the current
+# Policy # and Expiration date (days from today), and one quoted but never moved to Quoted.
+BITRIX_EXISTING = [
+    {
+        "id": 80030,
+        "title": "Bayside Haulage - Renewal",
+        "stageId": "19",
+        "current": "PA-55100",
+        "expires_in": 20,
+    },
+    {
+        "id": 80031,
+        "title": "Copper Creek Freight - Renewal",
+        "stageId": "19",
+        "current": "PA-55101",
+        "expires_in": 45,
+    },
+    {
+        "id": 80032,
+        "title": "Northgate Carriers - Renewal",
+        "stageId": "19",
+        "current": "PA-55102",
+        "expires_in": 90,
+    },
+    {
+        "id": 80033,
+        "title": "Silver Pine Logistics - Renewal",
+        "stageId": "NEW",
+        "current": "PA-55103",
+        "expires_in": 30,
+        "quoted_days_ago": 2,
+    },
+]
 BITRIX_REQUESTS = [
     {"id": 70003, "number": "9300217157", "created": "2026-10-06T09:00:00"},
     {"id": 70004, "number": "P80020", "created": "2026-10-12T09:00:00"},
@@ -176,9 +209,12 @@ def _bitrix(engine, runtime) -> None:
 
     Robin Hale (172) is the responsible agent on the three Quoting deals, Roberta
     Nash (544) the back office on #80020, Dana Wells (646) the CSR on #70003 and
-    #70004. The person asking is Bitrix user 7, the sales manager on every deal.
+    #70004. The person asking is Bitrix user 7, the sales manager on every deal. Two
+    renewal copies in the Renewal stage expire within 60 days and one later; Silver Pine
+    Logistics was quoted two days ago and is still in New lead.
     """
 
+    from core import business_time
     from core.application.agent.features.bitrix import clear_option_cache
     from core.database import AppUser, Policy, get_session
     from integrations.bitrix.client import BitrixClient
@@ -194,7 +230,40 @@ def _bitrix(engine, runtime) -> None:
         session.commit()
     finally:
         session.close()
-    fake = FakeBitrix()
+
+    class EvalBitrix(FakeBitrix):
+        """The test stand-in, with the portal's Renewal stage after New lead."""
+
+        def answer(self, method, payload):
+            data = super().answer(method, payload)
+            if method == "crm.status.list":
+                renewal = {
+                    "ENTITY_ID": "DEAL_STAGE",
+                    "STATUS_ID": "19",
+                    "NAME": "Renewal",
+                    "SORT": "15",
+                    "EXTRA": {"SEMANTICS": "process"},
+                }
+                data = {"result": [data["result"][0], renewal, *data["result"][1:]]}
+            return data
+
+    fake = EvalBitrix()
+    today = business_time.today()
+    for deal in BITRIX_EXISTING:
+        row = {
+            "id": deal["id"],
+            "categoryId": 0,
+            "title": deal["title"],
+            "stageId": deal["stageId"],
+            "assignedById": 7,
+            "createdTime": (today - timedelta(days=40)).isoformat() + "T10:00:00",
+            "ufCrm_1666787742492": deal["current"],
+            "ufCrm_1666787756956": (today + timedelta(days=deal["expires_in"])).isoformat(),
+        }
+        if "quoted_days_ago" in deal:
+            quoted = today - timedelta(days=deal["quoted_days_ago"])
+            row["ufCrm_1718092556"] = quoted.isoformat() + "T10:00:00"
+        fake.extra_deals.append(row)
     for deal in BITRIX_DEALS:
         row = {
             "id": deal["id"],
