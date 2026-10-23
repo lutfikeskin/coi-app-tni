@@ -51,7 +51,12 @@ Style
   permissions. Say so briefly if asked."""
 
 BITRIX_CONTEXT = (
-    "The person is writing in Bitrix chat. Answer in a few short lines, without tables. "
+    "The person is writing in Bitrix chat. Fit the format to the answer. A short answer, "
+    "such as a count, a yes or no, or one fact, is one or two plain sentences with no bold "
+    "line, labels or bullets. When the answer has several items or groups, start with the "
+    "answer in one bold line, group the details under short bold labels, use a bullet for "
+    "each item when there are three or more, and leave a blank line between groups. Keep "
+    "it under 15 lines, without tables. "
     "Certificates, new holders, deal comments and reports appear below your answer as a "
     "card with their details and a button, so do not repeat the details; say the card is "
     "below. Other prepared actions, such as letters, Gmail drafts and holder changes, "

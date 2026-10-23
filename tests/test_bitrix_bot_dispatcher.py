@@ -871,6 +871,23 @@ def test_only_the_deals_an_answer_names_get_links(world, monkeypatch):
     assert world["bot"].dispatcher._reply_links(sources, "No deal named here.") == []
 
 
+def test_bitrix_answers_are_told_to_answer_first_then_group_the_details():
+    """Plain sentences for a short answer; the Structured style when there is more."""
+
+    for part in (
+        "A short answer",
+        "one or two plain sentences with no bold line, labels or bullets",
+        "When the answer has several items or groups",
+        "start with the answer in one bold line",
+        "short bold labels",
+        "a bullet for each item when there are three or more",
+        "blank line between groups",
+        "under 15 lines, without tables",
+    ):
+        assert part in BITRIX_CONTEXT
+    assert "a few short lines" not in BITRIX_CONTEXT
+
+
 def test_bitrix_answers_are_told_to_write_deal_ids_the_way_links_find_them(world, monkeypatch):
     """A deal named only by its title gets no link, so the instructions ask for its id."""
 
