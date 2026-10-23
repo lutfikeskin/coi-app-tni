@@ -30,6 +30,14 @@ SALES_MANAGER_FIELD = "assignedById"
 RESPONSIBLE_AGENT_FIELD = "ufCrm_1671636465"
 # "Responsible backoffice" on General pipeline deals (production portal, 2026-10-22).
 BACK_OFFICE_FIELD = "ufCrm_1666878583"
+# A deal's current policy: "Policy #" and "Expiration date". A renewal deal, copied
+# about two months before expiration, carries these and no New policy # until a new
+# policy is sold (production portal, 2026-10-22).
+CURRENT_POLICY_NUMBER_FIELD = "ufCrm_1666787742492"
+CURRENT_EXPIRATION_DATE_FIELD = "ufCrm_1666787756956"
+# "Quoted [data/time]", set when a deal is quoted. The "Quoted" checkbox cannot be
+# filtered on: every value matches every deal.
+QUOTED_AT_FIELD = "ufCrm_1718092556"
 # Deal pipelines ("categories"). General holds one deal per policy; Customer
 # Service holds one deal per customer request, carrying the related policy's
 # New policy # and the same contact as its General deal.
@@ -366,6 +374,7 @@ class BitrixClient:
                     "name": str(row.get("NAME") or "").strip(),
                     "semantics": str((row.get("EXTRA") or {}).get("SEMANTICS") or "process"),
                     "category_id": GENERAL_CATEGORY_ID if not suffix else category,
+                    "sort": int(row["SORT"]) if str(row.get("SORT") or "").isdigit() else 0,
                 }
             )
         return stages
