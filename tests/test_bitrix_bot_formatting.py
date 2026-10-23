@@ -79,3 +79,46 @@ def test_a_single_huge_line_is_cut_hard():
 
 def test_empty_answer_still_sends_something():
     assert to_bitrix("") == ["(No answer text.)"]
+
+
+def test_a_structured_answer_keeps_its_bold_line_labels_bullets_and_groups():
+    text = (
+        "**3 deals are waiting on you, #17254 first.**\n\n"
+        "**Waiting on documents**\n"
+        "- #17254 Acme Trucking\n"
+        "- #7800 Blue Line\n"
+        "- #5120 Coast Haulers\n\n"
+        "**Ready to bind**\n"
+        "#6611 Delta Freight"
+    )
+    deal = "https://tni.bitrix24.com/crm/deal/details/17254/"
+    assert to_bitrix(text, sources=[ReplyLink("Bitrix deal #17254", deal)]) == [
+        "[b]3 deals are waiting on you, #17254 first.[/b]\n\n"
+        "[b]Waiting on documents[/b]\n"
+        "• #17254 Acme Trucking\n"
+        "• #7800 Blue Line\n"
+        "• #5120 Coast Haulers\n\n"
+        "[b]Ready to bind[/b]\n"
+        "#6611 Delta Freight\n\n"
+        f"• [url={deal}]Bitrix deal #17254[/url]"
+    ]
+
+
+def test_a_long_structured_answer_keeps_every_item_and_splits_between_groups():
+    groups = [
+        f"**Group {group}**\n"
+        + "\n".join(f"- #{group}{item:02} Deal {group}-{item}" for item in range(12))
+        for group in range(1, 6)
+    ]
+    text = "**60 open deals.**\n\n" + "\n\n".join(groups)
+    messages = to_bitrix(text, limit=500)
+
+    assert len(messages) > 1
+    assert all(len(message) <= 500 for message in messages)
+    joined = "\n".join(messages)
+    for group in range(1, 6):
+        for item in range(12):
+            assert f"• #{group}{item:02} Deal {group}-{item}\n" in joined + "\n"
+    for message in messages:
+        # Each group fits under the limit, so none is cut in the middle.
+        assert message.startswith("[b]")
