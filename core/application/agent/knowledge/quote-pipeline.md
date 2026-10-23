@@ -9,7 +9,7 @@ kind: workflow
 2. Find quotes not moved: crm_deal_counts with quoted_not_moved true and group_by stage.
    These deals have a quote date but are still in a stage before Quoted. Agents sometimes
    quote and forget to move the deal.
-3. List them with crm_deal_list (quoted_not_moved true, least recently updated first);
+3. List them with crm_deal_list, quoted_not_moved true and sort least_recently_updated;
    each has its quoted_at date.
 4. Waiting for customer decision comes after Quoted. Count it too when the person asks
    what is still open after quoting.

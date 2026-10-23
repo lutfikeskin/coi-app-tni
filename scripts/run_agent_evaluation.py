@@ -38,6 +38,8 @@ sys.path.insert(0, str(ROOT))
 SCENARIOS = ROOT / "tests" / "agent_eval" / "scenarios.json"
 # Bitrix questions, answered from a synthetic stand-in for Bitrix (setup "bitrix").
 BITRIX_SCENARIOS = ROOT / "tests" / "agent_eval" / "bitrix_scenarios.json"
+# What a scenario's setup can name: _setup's records, and the synthetic Bitrix.
+KNOWN_SETUPS = {"holder_hh_express", "renewal_link", "bitrix"}
 KNOWN_KEYS = {
     "id",
     "channel",
@@ -98,6 +100,8 @@ def load_scenarios() -> list[dict]:
         }
         if not named <= tools:
             raise ValueError(f"Scenario {scenario['id']} names unknown tools {named - tools}")
+        if not set(scenario.get("setup", [])) <= KNOWN_SETUPS:
+            raise ValueError(f"Scenario {scenario['id']} has an unknown setup")
         if scenario.get("channel", "web") not in {"web", "bitrix"}:
             raise ValueError(f"Scenario {scenario['id']} has an unknown channel")
         for pattern in scenario.get("must_match", []):
