@@ -9,12 +9,13 @@ the Renewal stage and the sales manager is notified. The CSR checks the renewal 
 documents; if the customer wants a new quote, the CSR or the responsible agent quotes it,
 possibly with another carrier.
 
-1. Count the open renewal deals expiring soon: crm_deal_counts with kind renewal, status
-   open, expires_from today and expires_to the end of the window (default 60 days), and
-   group_by stage.
-2. List the ones still in the Renewal stage, oldest expiration first: crm_deal_list with
-   kind renewal, stage Renewal and the same expiration window. Each has its
-   current_policy_number and current_expiration_date.
+1. Count the open existing-customer deals expiring soon: crm_deal_counts with kind
+   existing, status open, expires_from today and expires_to the end of the window (default
+   60 days), and group_by stage. Renewal holds copies nobody has started; later stages are
+   in progress; Not interested for now is not being worked, so leave it out of the answer.
+2. List the ones still in the Renewal stage, soonest expiration first: crm_deal_list with
+   kind existing, stage Renewal, the same expiration window and sort expiring_soonest. Each
+   has its current_policy_number and current_expiration_date; page on while has_more.
 3. Flag:
    - a deal expiring within 30 days that is still in Renewal, Did not answer or Need to
      call back;

@@ -172,20 +172,32 @@ def test_builtin_skills_load_and_appear_in_the_catalog(world):
 def test_builtin_skills_pass_the_skill_rules_and_name_only_real_tools():
     """A misspelled tool or argument in a shipped skill fails here, not in a reply."""
 
+    from typing import get_args
+
     from core.application.agent.registry import build_default_registry
     from core.application.agent.skills import _TOOL_NAME, MAX_BODY, lint_skill_text
     from core.application.context import RequestContext
 
     registry = build_default_registry()
     known = set(registry.manifest()["tools"])
+
+    def values(annotation):
+        # The choices of an argument, such as a sort order, count as named too.
+        for arg in get_args(annotation):
+            yield from [arg] if isinstance(arg, str) else values(arg)
+
     for tool in registry.visible_tools(RequestContext.system()):
         known |= set(tool.input_model.model_fields)
+        for field in tool.input_model.model_fields.values():
+            known |= set(values(field.annotation))
     # Fields of tool results that skills point at.
     known |= {
         "stage_status",
         "current_policy_number",
         "current_expiration_date",
         "quoted_at",
+        "more_deals",
+        "has_more",
         "renewal_recorded",
         "renewed_by_policy_id",
         "canonical_revision",

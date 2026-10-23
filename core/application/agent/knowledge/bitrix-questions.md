@@ -15,9 +15,11 @@ Pipelines and stages.
 
 Deal kinds (kind on the deal tools).
 - policy: a sold policy, with a New policy #.
-- renewal: the current Policy # and no New policy # yet. About two months before a policy
-  expires, its deal is copied into the Renewal stage and the sales manager is notified.
-  current_policy_number and current_expiration_date are the policy being renewed.
+- existing: an existing customer's deal, with the current Policy # and no New policy #
+  yet. About two months before a policy expires, its deal is copied into the Renewal stage
+  and the sales manager is notified; those copies are existing deals, but so are most deals
+  in Not interested for now. For renewals, use the Renewal stage, not the kind alone.
+  current_policy_number and current_expiration_date are the customer's current policy.
 - lead: no policy number at all.
 
 People. Each takes "me", part of a name, or a Bitrix user id.
@@ -27,11 +29,12 @@ People. Each takes "me", part of a name, or a Bitrix user id.
 - responsible on a service request: its CSR.
 
 Which tool for which question.
-- One deal by policy number or title: crm_deal_search (kind any also finds renewal deals
-  by their current Policy #), then crm_deal_get.
+- One deal by policy number or title: crm_deal_search (kind any also finds the
+  renewal copy carrying the same number in its current Policy #), then crm_deal_get.
 - "How many": crm_deal_counts, with group_by for one count per stage, person, carrier or
   month. "Which": crm_deal_list. Never count by listing.
-- Renewals by expiration: kind renewal with expires_from and expires_to.
+- Renewals by expiration: stage Renewal with expires_from and expires_to, sorted
+  expiring_soonest.
 - Quoted but not moved to Quoted: quoted_not_moved.
 - Follow-up tasks: crm_open_activities (tasks on deals are to-dos), overdue_only and
   by_responsible for overdue tasks per person.

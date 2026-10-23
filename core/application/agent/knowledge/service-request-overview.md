@@ -10,7 +10,9 @@ kind: workflow
 2. Closed in the period: crm_service_request_summary with closed_since. Successfully
    completed and Fail are the closed stages.
 3. Still open: crm_service_request_summary with status open and by_responsible true.
-   Flag requests open for more than 7 days, and the responsible null row (no CSR).
+   For the stale ones, call it again with status open and oldest_first true: it lists the
+   requests open longest. Flag those opened more than 7 days ago, and the responsible null
+   row (no CSR).
 4. For one CSR's open requests: crm_service_requests with responsible and status open.
 5. Answer with one line: opened, closed and still open in the period. Then by stage, by
    CSR, and the newest requests with id (#12345), subject and opened date.
