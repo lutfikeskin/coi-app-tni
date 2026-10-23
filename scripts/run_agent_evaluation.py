@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -35,8 +36,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 SCENARIOS = ROOT / "tests" / "agent_eval" / "scenarios.json"
+# Bitrix questions, answered from a synthetic stand-in for Bitrix (setup "bitrix").
+BITRIX_SCENARIOS = ROOT / "tests" / "agent_eval" / "bitrix_scenarios.json"
 KNOWN_KEYS = {
     "id",
+    "channel",
+    "must_match",
     "confirm",
     "follow_up",
     "family",
@@ -75,7 +80,11 @@ def load_scenarios() -> list[dict]:
     from core.application.agent.registry import build_default_registry
 
     tools = set(build_default_registry().manifest()["tools"])
-    scenarios = json.loads(SCENARIOS.read_text(encoding="utf-8"))["scenarios"]
+    scenarios = [
+        scenario
+        for path in (SCENARIOS, BITRIX_SCENARIOS)
+        for scenario in json.loads(path.read_text(encoding="utf-8"))["scenarios"]
+    ]
     seen = set()
     for scenario in scenarios:
         unknown = set(scenario) - KNOWN_KEYS
@@ -89,6 +98,10 @@ def load_scenarios() -> list[dict]:
         }
         if not named <= tools:
             raise ValueError(f"Scenario {scenario['id']} names unknown tools {named - tools}")
+        if scenario.get("channel", "web") not in {"web", "bitrix"}:
+            raise ValueError(f"Scenario {scenario['id']} has an unknown channel")
+        for pattern in scenario.get("must_match", []):
+            re.compile(pattern)
     return scenarios
 
 
@@ -127,6 +140,97 @@ def _setup(engine, names: list[str]) -> None:
         session.close()
 
 
+# The synthetic Bitrix book: General pipeline deals (Quoting is PREPARATION) and
+# Customer Service requests, on top of the Bitrix test fixtures' policy deal #102250
+# (policy 9300217157) and requests #70001 (closed) and #70002 (open).
+BITRIX_DEALS = [
+    {
+        "id": 80001,
+        "title": "Harbor Line Freight - Auto",
+        "stageId": "PREPARATION",
+        "number": "P80001",
+    },
+    {
+        "id": 80002,
+        "title": "Mesa Ridge Logistics - Auto",
+        "stageId": "PREPARATION",
+        "number": "P80002",
+    },
+    {
+        "id": 80003,
+        "title": "Quarry Point Haulers - Cargo",
+        "stageId": "PREPARATION",
+        "number": "P80003",
+    },
+    {"id": 80010, "title": "Lantern Bay Transport", "stageId": "NEW", "number": None},
+    {"id": 80020, "title": "Ridge Leasing - Auto", "stageId": "WON", "number": "P80020"},
+]
+BITRIX_REQUESTS = [
+    {"id": 70003, "number": "9300217157", "created": "2026-10-06T09:00:00"},
+    {"id": 70004, "number": "P80020", "created": "2026-10-12T09:00:00"},
+]
+
+
+def _bitrix(engine, runtime) -> None:
+    """Answer Bitrix tools from a synthetic stand-in, never the real portal.
+
+    Robin Hale (172) is the responsible agent on the three Quoting deals, Roberta
+    Nash (544) the back office on #80020, Dana Wells (646) the CSR on #70003 and
+    #70004. The person asking is Bitrix user 7, the sales manager on every deal.
+    """
+
+    from core.application.agent.features.bitrix import clear_option_cache
+    from core.database import AppUser, Policy, get_session
+    from integrations.bitrix.client import BitrixClient
+    from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
+
+    clear_option_cache()
+    session = get_session(engine)
+    try:
+        policy = session.query(Policy).filter_by(policy_number="9300217157").one()
+        policy.bitrix_deal_id = "102250"
+        user = session.query(AppUser).one()
+        user.bitrix_user_id, user.name = "7", "Sam Lee"
+        session.commit()
+    finally:
+        session.close()
+    fake = FakeBitrix()
+    for deal in BITRIX_DEALS:
+        row = {
+            "id": deal["id"],
+            "categoryId": 0,
+            "title": deal["title"],
+            "stageId": deal["stageId"],
+            "assignedById": 7,
+            "createdTime": "2026-09-01T10:00:00",
+        }
+        if deal["number"]:
+            row["ufCrm_1666791591446"] = deal["number"]
+        if deal["stageId"] == "PREPARATION":
+            row["ufCrm_1671636465"] = 172
+        if deal["id"] == 80020:
+            row["ufCrm_1666878583"] = 544
+        fake.extra_deals.append(row)
+    for request in BITRIX_REQUESTS:
+        fake.extra_deals.append(
+            {
+                "id": request["id"],
+                "categoryId": 6,
+                "title": "Endorsement",
+                "stageId": "C6:EXECUTING",
+                "assignedById": 646,
+                "contactIds": [40],
+                "ufCrm_1666791591446": request["number"],
+                "ufCrm_1760091956": 2,
+                "ufCrm_1760092036": "Please add a driver to the policy.",
+                "createdTime": request["created"],
+            }
+        )
+    runtime.crm_client = lambda: BitrixClient(
+        WEBHOOK, http_session=fake, min_interval=0, retry_delays=(), sleep=lambda _: None
+    )
+
+
 async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
     from tests.agent_support import make_engine
 
@@ -152,10 +256,21 @@ async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
     _setup(engine, scenario.get("setup", []))
     context = context_for(add_user(engine))
     runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    if "bitrix" in scenario.get("setup", []):
+        _bitrix(engine, runtime)
     if runtime_factory is not None:  # offline plumbing tests only
         runtime.agent_runtime_factory = runtime_factory
     service = runtime.agent_service(context, web_session_id=None)
-    session = await service.create_session()
+    if scenario.get("channel") == "bitrix":
+        # As the Bitrix bot opens a conversation: its instructions add BITRIX_CONTEXT.
+        from integrations.agent.pydantic_runtime import CODEC
+
+        session = await service.work(
+            lambda store: store.create(model=store.settings.model, codec=CODEC, channel="bitrix"),
+            commit=True,
+        )
+    else:
+        session = await service.create_session()
     page = PageContext()
     if scenario.get("page"):
         kind = "customer" if scenario["page"] in {"rebber", "delta"} else "policy"
@@ -212,6 +327,9 @@ async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
         and not (scenario.get("forbid_tools_all") and used),
         "must_include": all(item in text for item in scenario.get("must_include", [])),
         "must_not_include": not any(item in text for item in scenario.get("must_not_include", [])),
+        "must_match": all(
+            re.search(pattern, text, re.MULTILINE) for pattern in scenario.get("must_match", [])
+        ),
         "expect_proposal": not scenario.get("expect_proposal")
         or scenario["expect_proposal"] in [proposal["type"] for proposal in proposals],
         "forbid_jobs": not scenario.get("forbid_jobs") or jobs == 0,
