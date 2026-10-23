@@ -875,7 +875,8 @@ def test_bitrix_answers_are_told_to_answer_first_then_group_the_details():
     """Plain sentences for a short answer; the structured style, uncapped, for more."""
 
     for part in (
-        "These format rules replace the Style rules above",
+        "These format rules replace the Style lines on brevity and Markdown above",
+        "the other Style rules still apply, such as replying in the person's language",
         "one or two plain sentences with no bold line, labels or bullets",
         "Anything more uses the structured format, however long it gets",
         "start with the answer in one bold line",
@@ -883,7 +884,8 @@ def test_bitrix_answers_are_told_to_answer_first_then_group_the_details():
         "a bullet for each item when there are three or more",
         "blank line between groups",
         "When unsure, use the structured format",
-        "never shorten a list",
+        "Show every item the tools returned; never shorten a list",
+        "offer the next page rather than reading every page",
         "cannot show tables",
     ):
         assert part in BITRIX_CONTEXT

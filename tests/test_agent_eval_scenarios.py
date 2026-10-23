@@ -134,3 +134,63 @@ def test_a_bitrix_chat_scenario_runs_on_the_synthetic_bitrix(tmp_path, monkeypat
     assert result["tools_used"] == ["crm_deal_list"]
     # Run as a Bitrix chat: the Bitrix instructions are in the prompt.
     assert BITRIX_CONTEXT in seen["instructions"]
+
+
+def test_the_synthetic_bitrix_answers_what_the_scenarios_expect(tmp_path, monkeypatch):
+    """The counts and ids the Bitrix scenarios check come from the synthetic book."""
+
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.platform.runtime import AppRuntime
+    from core.platform.unit_of_work import UnitOfWork
+    from scripts.run_agent_evaluation import _bitrix
+    from tests.agent_support import add_user, context_for, make_engine, seed_policies
+
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    engine = make_engine(tmp_path)
+    seed_policies(engine)
+    context = context_for(add_user(engine))
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+    _bitrix(engine, runtime)
+    registry = build_default_registry()
+    executor = ToolExecutor(registry, lambda: UnitOfWork(engine), runtime)
+
+    def data(name, args):
+        outcome = executor.execute(
+            name, args, context=context, allowed=set(registry.manifest()["tools"])
+        )
+        assert outcome.status == "ok", outcome.envelope
+        return outcome.envelope["data"]
+
+    quoting = {"stage": "Quoting", "responsible_agent": "Robin Hale"}
+    assert data("crm_deal_counts", quoting)["total"] == 3
+    assert data("crm_deal_counts", {"back_office": "Roberta Nash"})["total"] == 1
+    assert data("crm_deal_counts", {"kind": "lead"})["total"] == 1
+    assert data("crm_service_request_summary", {})["total"] == 3
+    requests = data("crm_service_requests", {"responsible": "Dana Wells", "status": "open"})
+    assert {r["request_id"] for r in requests["requests"]} == {70003, 70004}
+    deal = data("crm_deal_get", {"deal_id": 102250})
+    assert (deal["stage"], deal["sales_manager"], deal["responsible_agent"]) == (
+        "Sold",
+        "Agent 7",
+        "Agent 9",
+    )
+
+
+def test_bitrix_count_patterns_match_a_count_only_on_its_own():
+    """A deal id or a date holding the digit does not pass for the count."""
+
+    import re
+
+    scenarios = {s["id"]: s for s in load_scenarios()}
+    leads = scenarios["bitrix-lead-count"]["must_match"][0]
+    assert re.search(leads, "You have 1 lead in Bitrix.")
+    assert re.search(leads, "There is one lead.")
+    assert not re.search(leads, "Lantern Bay Transport #80010 lead")
+    assert not re.search(leads, "Opened 2026-10-1 lead")
+    total = scenarios["bitrix-requests-open-total"]["must_match"][0]
+    assert re.search(total, "3 service requests are open.")
+    assert not re.search(total, "#70003 is open.")
+    assert not re.search(total, "Opened 10/3/2026.")
