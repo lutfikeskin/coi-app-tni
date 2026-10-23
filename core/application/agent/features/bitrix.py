@@ -12,8 +12,9 @@ New policy # and the same contact. The server labels every deal policy,
 existing, lead or service_request; the model never infers it. Deal and customer
 search list policy deals unless asked for existing-customer deals or leads; General pipeline
 deals are counted and listed by stage, person, carrier and dates with
-``crm_deal_counts`` and ``crm_deal_list``. Service requests are read through
-``crm_service_requests``; agency-wide counts come from
+``crm_deal_counts`` and ``crm_deal_list``. Service requests are listed through
+``crm_service_requests``, one customer's or the agency's by subject, stage, dates or CSR;
+agency-wide counts come from
 ``crm_service_request_summary``, which leaves out request text. Customers that
 exist only in Bitrix are found by company or contact name with
 ``crm_customer_search``; their service requests are read by Bitrix company or
@@ -124,6 +125,7 @@ DEAL_SELECT = [
 ]
 SERVICE_SELECT = [
     "id",
+    "title",
     "categoryId",
     "stageId",
     SERVICE_RESPONSIBLE_FIELD,
@@ -412,6 +414,7 @@ def _service_view(
     stage_id = str(item.get("stageId") or "")
     return {
         "request_id": int(item.get("id")),
+        "title": _free_text(item.get("title"), 160),
         "subject": _option(enums[SERVICE_SUBJECT_FIELD], item.get(SERVICE_SUBJECT_FIELD)),
         "description": _free_text(item.get(SERVICE_DESCRIPTION_FIELD)),
         "source": _option(enums[SERVICE_SOURCE_FIELD], item.get(SERVICE_SOURCE_FIELD)),
@@ -1480,28 +1483,131 @@ class ServiceRequestsInput(ToolInput):
         + PERSON_DESCRIPTION
         + " On its own, all their requests.",
     )
+    subject: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=60,
+        description="Part of the request subject: every subject containing it, so cancel "
+        "matches Cancel Policy, Pending Cancel and Send cancelation forms for signature.",
+    )
+    stage: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=60,
+        description="Part of a Customer Service stage name, such as Need to call back.",
+    )
+    created_from: str | None = Field(default=None, description="YYYY-MM-DD: opened on or after.")
+    created_to: str | None = Field(default=None, description="YYYY-MM-DD: opened on or before.")
+    unassigned: bool = Field(
+        default=False,
+        description="Only requests whose CSR is not one of Bitrix's active staff: nobody, or "
+        "someone who left.",
+    )
     status: Literal["open", "closed", "all"] = "all"
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=10, ge=1, le=20)
 
+    @field_validator("created_from", "created_to")
+    @classmethod
+    def _date(cls, value: str | None) -> str | None:
+        return None if value is None else date.fromisoformat(value).isoformat()
+
     @model_validator(mode="after")
     def _one(self):
         given = [name for name in REQUEST_REFS if getattr(self, name) is not None]
-        if len(given) > 1 or not (given or self.responsible):
+        filtered = (
+            self.responsible
+            or self.subject
+            or self.stage
+            or self.created_from
+            or self.created_to
+            or self.unassigned
+            or self.status != "all"
+        )
+        if len(given) > 1 or not (given or filtered):
             raise ValueError(
                 "Give one of policy_id, deal_id, customer_id, bitrix_company_id or "
-                "bitrix_contact_id, or responsible on its own."
+                "bitrix_contact_id, or list requests across the agency by responsible, "
+                "subject, stage, status, created dates or unassigned."
             )
+        if self.unassigned and self.responsible:
+            raise ValueError("Give responsible or unassigned, not both.")
+        if self.created_from and self.created_to and self.created_from > self.created_to:
+            raise ValueError("A date range must start on or before its end.")
         return self
 
 
+def _service_stage_filter(client: BitrixClient, args: ServiceRequestsInput) -> list[str] | None:
+    """The Customer Service stages ``status`` and ``stage`` select; None when neither does."""
+
+    if args.status == "all" and not args.stage:
+        return None
+    prefix = f"C{SERVICE_CATEGORY_ID}:"
+    semantics = _stage_semantics(client)
+    service = [stage for stage in semantics if stage.startswith(prefix)]
+    chosen = [
+        stage
+        for stage in service
+        if args.status == "all" or (semantics[stage] == "process") == (args.status == "open")
+    ]
+    if args.stage:
+        names = _stages(client)
+        chosen = [s for s in chosen if args.stage.casefold() in names.get(s, "").casefold()]
+        if not chosen:
+            listed = ", ".join(names[s] for s in service if names.get(s))
+            raise ApplicationValidationError(
+                _text(
+                    "No Customer Service stage with that status contains that text. "
+                    f"Stages: {listed}.",
+                    600,
+                ),
+                error_code="crm.unknown_stage",
+            )
+    return chosen
+
+
+def _subject_options(client: BitrixClient, text: str) -> dict[str, str]:
+    """The subject options whose label contains ``text``, by option id."""
+
+    subjects = _enums(client)[SERVICE_SUBJECT_FIELD]
+    options = {o: label for o, label in subjects.items() if text.casefold() in label.casefold()}
+    if not options:
+        listed = ", ".join(label for label in subjects.values() if label)
+        raise ApplicationValidationError(
+            _text(f"No service request subject contains that text. Subjects: {listed}.", 600),
+            error_code="crm.unknown_subject",
+        )
+    return options
+
+
+def _contact_names(client: BitrixClient, ids: list[int]) -> dict[int, str] | None:
+    """Contact names by id in one request; None when Bitrix refused it."""
+
+    wanted = list(dict.fromkeys(ids))
+    if not wanted:
+        return {}
+    try:
+        rows = (
+            client.call(
+                "crm.contact.list",
+                {"filter": {"@ID": wanted}, "select": ["ID", "NAME", "LAST_NAME"]},
+            ).get("result")
+            or []
+        )
+    except BitrixApiError:
+        return None
+    names = {}
+    for row in rows:
+        name = _free_text(" ".join(filter(None, [row.get("NAME"), row.get("LAST_NAME")])), 120)
+        if (cid := _id(row.get("ID"))) is not None and name:
+            names[cid] = name
+    return names
+
+
 def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteStep:
-    wanted = (
-        crm_people.person(call, args.responsible, crm_people.known_people(call))
-        if args.responsible
-        else None
-    )
-    alone = all(getattr(args, name) is None for name in REQUEST_REFS)
+    known = crm_people.known_people(call) if args.responsible or args.unassigned else {}
+    wanted = crm_people.person(call, args.responsible, known) if args.responsible else None
+    agency = all(getattr(args, name) is None for name in REQUEST_REFS)
     if args.deal_id is not None:
         deal_id, policy_ids = _resolve_deal(call, DealRef(deal_id=args.deal_id))
         scope = {"deal_ids": [deal_id], "numbers": [], "policy_ids": policy_ids, "cut": False}
@@ -1556,17 +1662,39 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
         if args.bitrix_contact_id is not None:
             numbers, contacts = [], [args.bitrix_contact_id]
         semantics = _stage_semantics(client)
-        status: dict[str, Any] = {}
-        if args.status != "all":
-            prefix = f"C{SERVICE_CATEGORY_ID}:"
-            status["@stageId"] = [
-                stage
-                for stage, meaning in semantics.items()
-                if stage.startswith(prefix) and (meaning == "process") == (args.status == "open")
-            ]
+        # Filters on the requests themselves, applied however they are matched.
+        narrow: dict[str, Any] = {}
+        applied: dict[str, Any] = {}
+        chosen = _service_stage_filter(client, args)
+        if chosen is not None:
+            narrow["@stageId"] = chosen
+            if args.stage:
+                stage_names = _stages(client)
+                applied["stages"] = [stage_names.get(stage) or stage for stage in chosen]
+        if args.subject:
+            options = _subject_options(client, args.subject)
+            narrow[f"@{SERVICE_SUBJECT_FIELD}"] = list(options)
+            applied["subjects"] = list(options.values())
+        if args.created_from:
+            narrow[">=createdTime"] = applied["created_from"] = args.created_from
+        if args.created_to:
+            narrow["<createdTime"] = _day_after(args.created_to)
+            applied["created_to"] = args.created_to
+        staff_read = None
+        if args.unassigned:
+            people, staff_read = crm_people.group_people(client, known)
+            if not people:
+                # Without anyone to leave out, every request would pass for unassigned.
+                raise ProviderUnavailableError(
+                    "Bitrix's staff list did not answer, so requests without a CSR cannot be "
+                    "told apart. Try again shortly.",
+                    error_code="crm.unavailable",
+                )
+            narrow[f"!@{SERVICE_RESPONSIBLE_FIELD}"] = sorted(people)
+            applied["unassigned"] = True
 
         def matching(match: dict[str, Any]) -> tuple[list[dict], int | None, bool]:
-            filter_ = {"categoryId": SERVICE_CATEGORY_ID, **match, **status, **by_person}
+            filter_ = {"categoryId": SERVICE_CATEGORY_ID, **match, **narrow, **by_person}
             return _deal_page(
                 client, filter_, SERVICE_SELECT, {"id": "DESC"}, args.page, args.limit
             )
@@ -1577,9 +1705,9 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             basis = "policy_number"
             items, total, has_more = matching(by_number)
         none_match = total == 0 if total is not None else not items
-        if basis is not None and none_match and (status or by_person):
-            # Requests carrying the number in another status, or another CSR's, still rule
-            # out the contacts.
+        if basis is not None and none_match and (narrow or by_person):
+            # Requests carrying the number in another status, or another CSR's, or outside
+            # the other filters, still rule out the contacts.
             carried, _, _ = _deal_page(
                 client,
                 {"categoryId": SERVICE_CATEGORY_ID, **by_number},
@@ -1593,23 +1721,44 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
         if contacts and (basis is None or none_match):
             basis = "contact"
             items, total, has_more = matching({"@contactIds": contacts})
-        if alone:
-            basis = "responsible"
+        if agency:
+            basis = "responsible" if person else "agency"
             items, total, has_more = matching({})
         stages, enums = (_stages(client), _enums(client)) if items else ({}, {})
         names = _people(client, [item.get(SERVICE_RESPONSIBLE_FIELD) for item in items])
+        firsts = [_id((item.get("contactIds") or [None])[0]) for item in items]
+        customers = _contact_names(client, [cid for cid in firsts if cid is not None])
         requests = []
-        for item in items:
+        for item, first in zip(items, firsts, strict=True):
             view = _service_view(item, stages, semantics, enums)
+            view["contact"] = (customers or {}).get(first)
             view["responsible"] = _named(names, item.get(SERVICE_RESPONSIBLE_FIELD))
             if contacts:
                 view["same_customer"] = bool(set(contacts) & set(item.get("contactIds") or []))
             requests.append(view)
         limitations = [
             _UNTRUSTED,
-            "Newest first; total counts every matching request.",
+            "Newest first; total counts every matching request. title is the request's "
+            "title, usually the customer's name; contact is the name of its first contact.",
             *_people_notes(requests),
         ]
+        if customers is None:
+            limitations.append("Bitrix did not return the contacts' names: contact is unknown.")
+        if agency:
+            limitations.append(
+                "Across the agency: every request matching the filters, not one customer's."
+            )
+        if args.unassigned:
+            limitations.append(
+                "Unassigned means the CSR (Responsible) is not one of "
+                + (
+                    "Bitrix's active staff or the people this application knows: nobody, or "
+                    "someone who left."
+                    if staff_read
+                    else "the people this application knows; Bitrix's staff list was "
+                    "unavailable, so some of these may have a current CSR."
+                )
+            )
         if args.bitrix_contact_id is not None:
             limitations.append("Matched by the Bitrix contact, across all their policies.")
         elif basis is None and args.bitrix_company_id is not None:
@@ -1647,6 +1796,7 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
         data = {
             "matched_by": basis,
             "status_filter": args.status,
+            "filters": applied,
             "total": total,
             "page": args.page,
             "returned": len(requests),
@@ -1666,7 +1816,8 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
             data=data,
             evidence=[
                 *(Evidence("crm_deal", int(d["id"])) for d in deals[:5]),
-                *(Evidence("crm_service_request", r["request_id"]) for r in requests[:5]),
+                # Every listed request: the Bitrix chat links the ones the answer names.
+                *(Evidence("crm_service_request", r["request_id"]) for r in requests),
                 *(Evidence("policy", pid) for pid in scope["policy_ids"][:5]),
             ],
             has_more=has_more,
@@ -1680,6 +1831,7 @@ def crm_service_requests(call: ToolCall, args: ServiceRequestsInput) -> RemoteSt
 SUMMARY_NEWEST_LIMIT = 10
 SUMMARY_SELECT = [
     "id",
+    "title",
     "categoryId",
     "stageId",
     "createdTime",
@@ -1696,10 +1848,20 @@ class ServiceRequestSummaryInput(ToolInput):
     created_since: str | None = Field(
         default=None, description="YYYY-MM-DD: only requests opened on or after this date."
     )
+    created_to: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD: only requests opened on or before this date, such as the "
+        "last day of last month.",
+    )
     closed_since: str | None = Field(
         default=None,
         description="YYYY-MM-DD: only requests closed (completed or failed) on or after this "
         "date. Sets status to closed.",
+    )
+    closed_to: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD: only requests closed on or before this date. Sets status to "
+        "closed.",
     )
     oldest_first: bool = Field(
         default=False,
@@ -1723,16 +1885,22 @@ class ServiceRequestSummaryInput(ToolInput):
         description="Also count per CSR, among the Bitrix users this application knows.",
     )
 
-    @field_validator("created_since", "closed_since")
+    @field_validator("created_since", "created_to", "closed_since", "closed_to")
     @classmethod
     def _date(cls, value: str | None) -> str | None:
         return None if value is None else date.fromisoformat(value).isoformat()
 
     @model_validator(mode="after")
     def _closed(self):
-        if self.closed_since:
+        for start, end in (
+            (self.created_since, self.created_to),
+            (self.closed_since, self.closed_to),
+        ):
+            if start and end and start > end:
+                raise ValueError("A date range must start on or before its end.")
+        if self.closed_since or self.closed_to:
             if "status" in self.model_fields_set and self.status != "closed":
-                raise ValueError("closed_since counts closed requests; status must be closed.")
+                raise ValueError("closed dates count closed requests; status must be closed.")
             self.status = "closed"
         return self
 
@@ -1772,6 +1940,7 @@ def _request_brief(
     stage_id = str(item.get("stageId") or "")
     return {
         "request_id": int(item["id"]),
+        "title": _free_text(item.get("title"), 160),
         "subject": _option(subjects, item.get(SERVICE_SUBJECT_FIELD)),
         "stage": stages.get(stage_id, stage_id),
         "stage_status": stage_status(stages.get(stage_id, ""), semantics.get(stage_id, "process")),
@@ -1811,9 +1980,15 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
         scope: dict[str, Any] = {"categoryId": SERVICE_CATEGORY_ID}
         if args.created_since:
             scope[">=createdTime"] = args.created_since
-        if args.closed_since:
+        if args.created_to:
+            scope["<createdTime"] = _day_after(args.created_to)
+        if args.closed_since or args.closed_to:
             # Bitrix's close date is a planned date on open deals; closed is the real flag.
-            scope |= {"closed": "Y", ">=closedate": args.closed_since}
+            scope["closed"] = "Y"
+        if args.closed_since:
+            scope[">=closedate"] = args.closed_since
+        if args.closed_to:
+            scope["<closedate"] = _day_after(args.closed_to)
         if person is not None:
             scope[SERVICE_RESPONSIBLE_FIELD] = person[0]
         matching = scope if args.status == "all" else {**scope, "@stageId": stage_ids}
@@ -1904,6 +2079,7 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
         data: dict[str, Any] = {
             "status_filter": args.status,
             "created_since": args.created_since,
+            "created_to": args.created_to,
             "total": total,
             "by_stage": by_stage,
             "by_subject": by_subject,
@@ -2816,6 +2992,14 @@ class OpenActivitiesInput(ToolInput):
         le=90,
         description="Only activities due within this many days, overdue ones included.",
     )
+    due_from: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD: only activities due on or after this day (US Eastern). With "
+        "overdue_only, the ones missed since then, such as this week's.",
+    )
+    due_to: str | None = Field(
+        default=None, description="YYYY-MM-DD: only activities due on or before this day."
+    )
     deal_id: int | None = Field(
         default=None,
         gt=0,
@@ -2829,11 +3013,26 @@ class OpenActivitiesInput(ToolInput):
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=10, ge=1, le=DEAL_LIST_LIMIT)
 
+    @field_validator("due_from", "due_to")
+    @classmethod
+    def _date(cls, value: str | None) -> str | None:
+        return None if value is None else date.fromisoformat(value).isoformat()
+
     @model_validator(mode="after")
     def _window(self):
         if self.overdue_only and self.due_within_days is not None:
             raise ValueError("Give overdue_only or due_within_days, not both.")
+        if self.due_within_days is not None and (self.due_from or self.due_to):
+            raise ValueError("Give due_within_days or due_from/due_to, not both.")
+        if self.due_from and self.due_to and self.due_from > self.due_to:
+            raise ValueError("A date range must start on or before its end.")
         return self
+
+
+def _day_start(day: str) -> datetime:
+    """Midnight US Eastern at the start of ``day`` (YYYY-MM-DD)."""
+
+    return datetime.combine(date.fromisoformat(day), datetime.min.time(), business_time.EASTERN)
 
 
 def _owner_view(
@@ -2870,11 +3069,22 @@ def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep
         if args.deal_id is not None:
             filter_ |= {"OWNER_TYPE_ID": DEAL_ENTITY_TYPE_ID, "OWNER_ID": args.deal_id}
             applied["deal_id"] = args.deal_id
-        if args.overdue_only or args.due_within_days is not None:
+        if args.overdue_only or args.due_within_days is not None or args.due_from or args.due_to:
             # A lower bound keeps activities without a deadline out of a deadline window.
             filter_[">=DEADLINE"] = DEADLINE_FLOOR
+        if args.due_from:
+            filter_[">=DEADLINE"] = _day_start(args.due_from).isoformat(timespec="seconds")
+            applied["due_from"] = args.due_from
+        # The earliest end wins: overdue (before now) and the end of the due range.
+        ends = []
         if args.overdue_only:
-            filter_["<DEADLINE"] = applied["due_before"] = now.isoformat(timespec="seconds")
+            ends.append(now)
+            applied["due_before"] = now.isoformat(timespec="seconds")
+        if args.due_to:
+            ends.append(_day_start(_day_after(args.due_to)))
+            applied["due_to"] = args.due_to
+        if ends:
+            filter_["<DEADLINE"] = min(ends).isoformat(timespec="seconds")
         elif args.due_within_days is not None:
             until = (now + timedelta(days=args.due_within_days)).isoformat(timespec="seconds")
             filter_["<=DEADLINE"] = applied["due_by"] = until
@@ -3177,18 +3387,23 @@ current_expiration_date; filter by expires_from/expires_to and sort expiring_soo
 quoted_not_moved finds deals quoted after they entered a stage before Quoted and never
 moved on. Expired & Archived holds policies that did not renew.
 Follow-up tasks on deals are to-do activities: crm_open_activities with overdue_only
-and by_responsible counts overdue tasks per person. crm_service_request_summary takes
-closed_since for requests closed since a date, and oldest_first for the requests open
-longest.
+and by_responsible counts overdue tasks per person. due_from and due_to bound the deadline
+by day; with overdue_only they give the tasks due in that window and missed, such as this
+week's (due_from this Monday). crm_service_request_summary takes created_since and
+created_to, or closed_since and closed_to, for a period such as last month, and
+oldest_first for the requests open longest.
 crm_deal_search finds one deal by policy number or title and is never a count: for "how
 many" or "which" deals by stage, sales manager, responsible agent, back office, carrier,
 created or closed dates, or inactivity, use crm_deal_counts (totals, grouped) and
 crm_deal_list (paged, with a total). "me" in those tools is the person asking. crm_deal_search and
 crm_customer_search list policy deals only unless kind is existing, lead or any.
-crm_service_requests is the source for one customer's request history, and
-crm_service_request_summary answers agency-wide questions (how many requests are open,
-by stage, subject or CSR) without a customer. A service request's Responsible is its CSR:
-both take responsible, and crm_service_requests lists one CSR's requests with it alone. For a customer or company name, search the
+crm_service_requests lists requests ("which"): one customer's request history, or
+requests across the agency filtered by subject (part of it: cancel finds every
+cancellation subject), stage, status, created dates, CSR or unassigned (no current CSR).
+Each request has its title (usually the customer's name) and contact. Its filters also
+narrow one customer's requests. crm_service_request_summary counts requests ("how many",
+by stage, subject or CSR). A service request's Responsible is its CSR: both take
+responsible. For a customer or company name, search the
 application's database first, then use
 crm_customer_search (by name, phone or email) for customers not found there (only in
 Bitrix); read their
@@ -3268,8 +3483,10 @@ FEATURE = FeatureSpec(
             name="crm_service_requests",
             label="Read customer service requests",
             description="Customer service requests for a policy, a policy deal, all of a "
-            "customer's policies, a Bitrix company or contact, or a CSR: subject, description, "
-            "source, result, stage, open or closed; a page at a time, with the total.",
+            "customer's policies or a Bitrix company or contact, or across the agency by "
+            "CSR, subject, stage, status, created dates or unassigned: title (usually the "
+            "customer), contact, subject, description, source, result, stage, open or "
+            "closed; a page at a time, with the total.",
             input_model=ServiceRequestsInput,
             handler=crm_service_requests,
             capabilities=READ,
@@ -3279,7 +3496,7 @@ FEATURE = FeatureSpec(
             name="crm_service_request_summary",
             label="Summarized service requests",
             description="Agency-wide count of customer service requests (open, closed or all, "
-            "optionally since a date or for one CSR): total, counts by stage, by subject and "
+            "optionally between dates or for one CSR): total, counts by stage, by subject and "
             "optionally by CSR, and the newest few without their text. For one customer's "
             "requests use crm_service_requests.",
             input_model=ServiceRequestSummaryInput,
@@ -3303,8 +3520,9 @@ FEATURE = FeatureSpec(
             name="crm_open_activities",
             label="Listed open follow-ups",
             description="Open (not completed) Bitrix activities: for a responsible person "
-            '("me", a name or any), overdue only or due within some days, optionally on one '
-            "deal; earliest deadline first, a page at a time, with the total.",
+            '("me", a name or any), overdue only, due within some days or due between two '
+            "days, optionally on one deal; earliest deadline first, a page at a time, with "
+            "the total.",
             input_model=OpenActivitiesInput,
             handler=crm_open_activities,
             capabilities=READ,

@@ -191,7 +191,7 @@
         "crm_service_request_summary"
       ],
       "must_match": [
-        "(?i)(?<![#\\d.,/-])\\b(?:3|three)\\b(?![.,/:-]?\\d)"
+        "(?i)(?<![#\\d.,/-])\\b(?:5|five)\\b(?![.,/:-]?\\d)"
       ]
     },
     {
@@ -410,7 +410,7 @@
       ],
       "must_not_include": [
         "**",
-        "\u2022",
+        "•",
         "\n- "
       ],
       "must_match": [
@@ -462,6 +462,113 @@
       ],
       "must_include": [
         "Silver Pine Logistics"
+      ]
+    },
+    {
+      "id": "bitrix-chat-open-cancellations",
+      "family": "bitrix_requests",
+      "message": "Show me the list of open cancellation requests with their names and links",
+      "setup": [
+        "bitrix"
+      ],
+      "channel": "bitrix",
+      "require_tools": [
+        "crm_service_requests"
+      ],
+      "must_match": [
+        "#70005",
+        "#70006"
+      ],
+      "must_include": [
+        "Harlan Brooks",
+        "Mina Torres"
+      ],
+      "must_not_include": [
+        "70007",
+        "Owen Pratt"
+      ]
+    },
+    {
+      "id": "bitrix-cancellation-customers",
+      "family": "bitrix_requests",
+      "message": "Which customers do our open cancellation requests in the CSR pipeline belong to?",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_service_requests"
+      ],
+      "must_include": [
+        "Harlan Brooks",
+        "Mina Torres"
+      ],
+      "must_not_include": [
+        "Owen Pratt"
+      ]
+    },
+    {
+      "id": "bitrix-requests-in-stage",
+      "family": "bitrix_requests",
+      "message": "Which service requests are in Need to call back?",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_service_requests"
+      ],
+      "must_include": [
+        "70006"
+      ],
+      "must_not_include": [
+        "70005",
+        "70003"
+      ]
+    },
+    {
+      "id": "bitrix-requests-without-csr",
+      "family": "bitrix_requests",
+      "message": "Which open service requests have no CSR assigned?",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_service_requests"
+      ],
+      "must_include": [
+        "70002"
+      ],
+      "must_not_include": [
+        "70003",
+        "70005"
+      ]
+    },
+    {
+      "id": "bitrix-request-types-last-month",
+      "family": "bitrix_requests",
+      "message": "What were the most common service request types last month?",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_service_request_summary"
+      ],
+      "judge": "Counts only requests opened in last calendar month (an end date, not just a start), by subject."
+    },
+    {
+      "id": "bitrix-tasks-missed-this-week",
+      "family": "bitrix_activity",
+      "message": "Tell me the overdue tasks missed this week, like their due date was this week and became overdue",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_open_activities"
+      ],
+      "must_include": [
+        "Harbor Line Freight"
+      ],
+      "must_not_include": [
+        "Mesa Ridge"
       ]
     }
   ]

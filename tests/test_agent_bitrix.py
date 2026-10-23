@@ -156,6 +156,13 @@ def _matches(item, filter_):
             if not RANGES[op](a, b):
                 return False
             continue
+        if key.startswith("!@"):
+            # NOT IN: a field Bitrix never set is in no list.
+            actual = item.get(key[2:])
+            got = {str(v) for v in actual} if isinstance(actual, list) else {str(actual)}
+            if {str(v) for v in value} & got:
+                return False
+            continue
         op, field = (key[0], key[1:]) if key[0] in "=@%!" else ("=", key)
         actual = item.get(field)
         if actual is None and str(value) == "" and op == "=":
@@ -1186,6 +1193,7 @@ def test_service_request_summary_counts_open_requests_without_their_text(busy):
     ]
     assert data["newest"][0] == {
         "request_id": 70002,
+        "title": "Add driver",
         "subject": "Add/Remove Driver",
         "stage": "Presenting updates",
         "stage_status": "open",
@@ -1385,7 +1393,7 @@ def test_service_requests_of_one_csr(csr):
     assert request["responsible"] == "Dana Wells"
     assert not {"sales_manager", "responsible_agent", "back_office"} & set(request)
 
-    nothing = execute(csr, "crm_service_requests", {"status": "open"})
+    nothing = execute(csr, "crm_service_requests", {})
     assert nothing.status == "invalid_arguments"
 
 
@@ -1416,6 +1424,136 @@ def test_service_request_summary_for_one_csr_and_per_csr(csr):
     known = execute(csr, "crm_service_request_summary", {"status": "all", "by_responsible": True})
     assert known.envelope["data"]["by_responsible"][0]["responsible"] == "Dana Wells"
     assert any("staff list was unavailable" in x for x in known.envelope["limitations"])
+
+
+def _request_queries(fake):
+    return [p["filter"] for m, p in fake.calls if m == "crm.item.list"]
+
+
+def test_open_requests_of_one_subject_across_the_agency(busy):
+    """The production failure: "show me the open cancellation requests with names"."""
+
+    fake = busy[4]
+    outcome = execute(busy, "crm_service_requests", {"subject": "docu", "status": "open"})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "agency" and data["total"] == 2
+    assert data["filters"] == {"subjects": ["Request documents"]}
+    assert [r["request_id"] for r in data["requests"]] == [69990, 69980]
+    # The name to show: the request's contact, read in one more request.
+    assert [r["contact"] for r in data["requests"]] == ["Rebecca Stone", "Rebecca Stone"]
+    query = _request_queries(fake)[-1]
+    assert query["categoryId"] == 6 and query[f"@{SUBJECT}"] == ["1"]
+    assert query["@stageId"] == ["C6:EXECUTING", "C6:NEW"]
+    # Every listed request is evidence, so the Bitrix chat can link each one it names.
+    assert outcome.envelope["evidence"] == [
+        {"kind": "crm_service_request", "id": rid} for rid in (69990, 69980)
+    ]
+    assert any("Across the agency" in x for x in outcome.envelope["limitations"])
+
+    # Part of a word matches every subject containing it.
+    fake.calls.clear()
+    both = execute(busy, "crm_service_requests", {"subject": "re"}).envelope["data"]
+    assert both["filters"]["subjects"] == ["Request documents", "Add/Remove Driver"]
+    assert both["total"] == 5 and _request_queries(fake)[-1][f"@{SUBJECT}"] == ["1", "2"]
+
+    unknown = execute(busy, "crm_service_requests", {"subject": "Cancel"})
+    assert unknown.envelope["error_code"] == "crm.unknown_subject"
+    assert "Add/Remove Driver" in unknown.envelope["message"]
+
+
+def test_requests_in_one_stage_and_opened_between_two_days(busy):
+    fake = busy[4]
+    new = execute(busy, "crm_service_requests", {"stage": "new"}).envelope["data"]
+    assert [r["request_id"] for r in new["requests"]] == [69980, 69970]
+    assert new["filters"] == {"stages": ["New request"]}
+    assert _request_queries(fake)[-1]["@stageId"] == ["C6:NEW"]
+
+    wrong = execute(busy, "crm_service_requests", {"stage": "Successfully", "status": "open"})
+    assert wrong.envelope["error_code"] == "crm.unknown_stage"
+    assert "New request" in wrong.envelope["message"]
+
+    window = {"created_from": "2026-09-15", "created_to": "2026-10-04"}
+    opened = execute(busy, "crm_service_requests", window).envelope["data"]
+    assert [r["request_id"] for r in opened["requests"]] == [70002, 69980]
+    query = _request_queries(fake)[-1]
+    assert (query[">=createdTime"], query["<createdTime"]) == ("2026-09-15", "2026-10-05")
+
+    backwards = {"created_from": "2026-10-04", "created_to": "2026-09-15"}
+    assert execute(busy, "crm_service_requests", backwards).status == "invalid_arguments"
+    assert execute(busy, "crm_service_requests", {"created_from": "4/10"}).status == (
+        "invalid_arguments"
+    )
+
+
+def test_requests_without_a_current_csr(csr):
+    fake = csr[4]
+    outcome = execute(csr, "crm_service_requests", {"unassigned": True})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    # 70003 and 70004 are Dana Wells's; the fixtures' requests have no CSR.
+    assert [r["request_id"] for r in data["requests"]] == [70002, 70001]
+    assert data["filters"] == {"unassigned": True}
+    active = _request_queries(fake)[-1]["!@assignedById"]
+    assert {"172", "544", "646"} <= set(active) and "61" not in active
+    assert any("someone who left" in x for x in outcome.envelope["limitations"])
+
+    # Without Bitrix's staff list, the people known here; with nobody known, no answer.
+    fake.refused.add("user.get")
+    nobody = execute(csr, "crm_service_requests", {"unassigned": True})
+    assert nobody.status == "unavailable"
+    _link_user(csr[0], "646", "Dana Wells")
+    known_only = execute(csr, "crm_service_requests", {"unassigned": True})
+    assert [r["request_id"] for r in known_only.envelope["data"]["requests"]] == [70002, 70001]
+    assert any("staff list was unavailable" in x for x in known_only.envelope["limitations"])
+
+    both = execute(csr, "crm_service_requests", {"unassigned": True, "responsible": "Dana"})
+    assert both.status == "invalid_arguments"
+
+
+def test_request_filters_narrow_one_customers_requests(world):
+    ids, fake = world[1], world[4]
+    outcome = execute(world, "crm_service_requests", {"policy_id": ids["auto"], "subject": "driv"})
+    data = outcome.envelope["data"]
+    assert data["matched_by"] == "policy_number"
+    assert [(r["request_id"], r["title"], r["contact"]) for r in data["requests"]] == [
+        (70002, "Add driver", "Ayaz Owner")
+    ]
+    query = _request_queries(fake)[-1]
+    assert query["@ufCrm_1666791591446"] == ["9300217157"] and query[f"@{SUBJECT}"] == ["2"]
+
+    # Open requests alone list the agency's open requests.
+    open_ones = execute(world, "crm_service_requests", {"status": "open"}).envelope["data"]
+    assert open_ones["matched_by"] == "agency"
+    assert [r["request_id"] for r in open_ones["requests"]] == [70002]
+
+
+def test_requests_keep_their_listing_when_contact_names_are_refused(world):
+    fake = world[4]
+    fake.refused.add("crm.contact.list")
+    outcome = execute(world, "crm_service_requests", {"subject": "Request"})
+    assert outcome.status == "ok", outcome.envelope
+    assert [r["contact"] for r in outcome.envelope["data"]["requests"]] == [None]
+    assert any("contact is unknown" in x for x in outcome.envelope["limitations"])
+
+
+def test_service_request_summary_counts_requests_opened_between_two_days(busy):
+    fake = busy[4]
+    window = {"status": "all", "created_since": "2026-09-15", "created_to": "2026-10-03"}
+    data = execute(busy, "crm_service_request_summary", window).envelope["data"]
+    assert data["total"] == 2 and data["created_to"] == "2026-10-03"
+    commands = _summary_commands(fake)
+    assert all(query["filter"]["<createdTime"] == "2026-10-04" for query in commands.values())
+
+    fake.calls.clear()
+    closed = execute(busy, "crm_service_request_summary", {"closed_to": "2026-10-31"})
+    assert closed.envelope["data"]["status_filter"] == "closed"
+    total = _summary_commands(fake)["total"]["filter"]
+    assert total["closed"] == "Y" and total["<closedate"] == "2026-11-01"
+    clash = execute(
+        busy, "crm_service_request_summary", {"closed_to": "2026-10-31", "status": "open"}
+    )
+    assert clash.status == "invalid_arguments"
 
 
 NUMBER, CARRIER, AGENT = "ufCrm_1666791591446", "ufCrm_1670578847414", "ufCrm_1671636465"
@@ -2349,6 +2487,69 @@ def test_follow_ups_on_one_deal_and_bad_arguments(follow_ups):
     unlinked = execute(follow_ups, "crm_open_activities", {"responsible": "me"})
     assert unlinked.envelope["error_code"] == "crm.no_bitrix_user"
     assert fake.calls == []
+
+
+def _day(**delta):
+    from datetime import timedelta
+
+    from core import business_time
+
+    return (business_time.today() + timedelta(**delta)).isoformat()
+
+
+def test_follow_ups_missed_since_a_day(follow_ups):
+    """The production failure: "the overdue tasks that were due this week"."""
+
+    fake = follow_ups[4]
+    outcome = execute(
+        follow_ups, "crm_open_activities", {"overdue_only": True, "due_from": _day(days=-3)}
+    )
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    # 905 was due five days ago, before the window; 902 is not due yet.
+    assert [a["activity_id"] for a in data["activities"]] == [901, 903]
+    assert data["filters"]["due_from"] == _day(days=-3) and "due_before" in data["filters"]
+    query = next(p for m, p in fake.calls if m == "crm.activity.list")["filter"]
+    # Midnight US Eastern, as Bitrix compares deadlines with their offset.
+    assert query[">=DEADLINE"].startswith(_day(days=-3) + "T00:00:00")
+    assert query[">=DEADLINE"][-6:] in ("-04:00", "-05:00")
+    assert query["<DEADLINE"] == data["filters"]["due_before"]
+
+
+def test_follow_ups_due_between_two_days(follow_ups):
+    fake = follow_ups[4]
+    window = {"due_from": _day(days=-3), "due_to": _day(days=3), "by_responsible": True}
+    data = execute(follow_ups, "crm_open_activities", window).envelope["data"]
+    assert [a["activity_id"] for a in data["activities"]] == [901, 903, 902]
+    assert data["filters"]["due_to"] == _day(days=3)
+    query = next(p for m, p in fake.calls if m == "crm.activity.list")["filter"]
+    # Through the end of the last day: before the next day's midnight.
+    assert query["<DEADLINE"].startswith(_day(days=4) + "T00:00:00")
+    # The per-person counts take the same window.
+    queries = _batch_queries(fake)
+    per_person = [q["filter"] for key, q in queries.items() if key.startswith("person")]
+    assert per_person and all(f["<DEADLINE"] == query["<DEADLINE"] for f in per_person)
+    assert data["by_responsible"][-1] == {"responsible": None, "count": 3}
+
+    # A due range ending in the future still stops at now when only missed tasks are wanted.
+    fake.calls.clear()
+    missed = {"overdue_only": True, "due_to": _day(days=3)}
+    data = execute(follow_ups, "crm_open_activities", missed).envelope["data"]
+    assert [a["activity_id"] for a in data["activities"]] == [905, 901, 903]
+    query = next(p for m, p in fake.calls if m == "crm.activity.list")["filter"]
+    assert query["<DEADLINE"] == data["filters"]["due_before"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"due_within_days": 7, "due_from": "2026-10-19"},
+        {"due_from": "2026-10-25", "due_to": "2026-10-19"},
+        {"due_from": "this week"},
+    ],
+)
+def test_follow_up_due_ranges_refuse_what_cannot_combine(follow_ups, args):
+    assert execute(follow_ups, "crm_open_activities", args).status == "invalid_arguments"
 
 
 def test_crm_failure_is_a_safe_unavailable_result(world):

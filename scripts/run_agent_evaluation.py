@@ -205,6 +205,42 @@ BITRIX_EXISTING = [
 BITRIX_REQUESTS = [
     {"id": 70003, "number": "9300217157", "created": "2026-10-06T09:00:00"},
     {"id": 70004, "number": "P80020", "created": "2026-10-12T09:00:00"},
+    # Cancellations, as the production portal titles requests: by the customer's name.
+    {
+        "id": 70005,
+        "number": "P80001",
+        "created": "2026-10-09T09:00:00",
+        "subject": 3,
+        "csr": 544,
+        "contact": 41,
+        "title": "Harlan Brooks",
+    },
+    {
+        "id": 70006,
+        "number": "P80002",
+        "created": "2026-10-14T09:00:00",
+        "subject": 4,
+        "csr": 544,
+        "contact": 42,
+        "title": "Mina Torres",
+        "stage": "C6:PREPARATION",
+    },
+    {
+        "id": 70007,
+        "number": "P80003",
+        "created": "2026-09-03T09:00:00",
+        "subject": 3,
+        "csr": 544,
+        "contact": 43,
+        "title": "Owen Pratt",
+        "stage": "C6:WON",
+    },
+]
+# The cancellations' contacts, beyond the Bitrix test fixtures' two.
+BITRIX_CONTACTS = [
+    {"ID": 41, "NAME": "Harlan", "LAST_NAME": "Brooks", "COMPANY_ID": "0"},
+    {"ID": 42, "NAME": "Mina", "LAST_NAME": "Torres", "COMPANY_ID": "0"},
+    {"ID": 43, "NAME": "Owen", "LAST_NAME": "Pratt", "COMPANY_ID": "0"},
 ]
 
 
@@ -216,13 +252,19 @@ def _bitrix(engine, runtime) -> None:
     #70004. The person asking is Bitrix user 7, the sales manager on every deal. Two
     renewal copies in the Renewal stage expire within 60 days and one later; Silver Pine
     Logistics was quoted two days ago and is still in New lead.
+
+    Roberta Nash also has three cancellation requests: #70005 (Cancel Policy, open, Harlan
+    Brooks), #70006 (Pending Cancel, open in Need to call back, Mina Torres) and #70007
+    (Cancel Policy, completed, Owen Pratt). #70002, from the fixtures, has no CSR. Robin
+    Hale has two overdue follow-ups: one due earlier this week on Harbor Line Freight
+    (#80001), one from 2023 on Mesa Ridge Logistics (#80002).
     """
 
     from core import business_time
     from core.application.agent.features.bitrix import clear_option_cache
     from core.database import AppUser, Policy, get_session
     from integrations.bitrix.client import BitrixClient
-    from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
+    from tests.test_agent_bitrix import SUBJECT, WEBHOOK, FakeBitrix, _matches
 
     clear_option_cache()
     session = get_session(engine)
@@ -236,7 +278,8 @@ def _bitrix(engine, runtime) -> None:
         session.close()
 
     class EvalBitrix(FakeBitrix):
-        """The test stand-in, with the portal's Renewal stage after New lead."""
+        """The test stand-in, with the portal's Renewal and Need to call back stages,
+        its cancellation subjects and the cancellations' contacts."""
 
         def answer(self, method, payload):
             data = super().answer(method, payload)
@@ -248,11 +291,49 @@ def _bitrix(engine, runtime) -> None:
                     "SORT": "15",
                     "EXTRA": {"SEMANTICS": "process"},
                 }
-                data = {"result": [data["result"][0], renewal, *data["result"][1:]]}
+                call_back = {
+                    "ENTITY_ID": "DEAL_STAGE_6",
+                    "STATUS_ID": "C6:PREPARATION",
+                    "NAME": "Need to call back",
+                    "SORT": "75",
+                    "EXTRA": {"SEMANTICS": "process"},
+                }
+                data = {"result": [data["result"][0], renewal, *data["result"][1:], call_back]}
+            elif method == "crm.item.fields":
+                data["result"]["fields"][SUBJECT]["items"] += [
+                    {"ID": 3, "VALUE": "Cancel Policy"},
+                    {"ID": 4, "VALUE": "Pending Cancel"},
+                ]
+            elif method == "crm.contact.list":
+                extra = [c for c in BITRIX_CONTACTS if _matches(c, payload["filter"])]
+                data = {"result": [*data["result"], *extra]}
             return data
 
     fake = EvalBitrix()
     today = business_time.today()
+    now = business_time.now()
+    # Due earlier this week and missed; any week day, as long as the week has begun.
+    week_start = datetime.combine(today - timedelta(days=today.weekday()), datetime.min.time())
+    this_week = max(
+        week_start.replace(tzinfo=now.tzinfo) + timedelta(minutes=1), now - timedelta(hours=1)
+    )
+    for activity_id, deal_id, deadline in (
+        (9101, 80001, this_week.isoformat(timespec="seconds")),
+        (9102, 80002, "2023-05-02T10:00:00-04:00"),
+    ):
+        fake.activities.append(
+            {
+                "ID": activity_id,
+                "OWNER_TYPE_ID": 2,
+                "OWNER_ID": deal_id,
+                "SUBJECT": "Call the customer about the quote",
+                "CREATED": "2023-05-01T10:00:00-04:00",
+                "DEADLINE": deadline,
+                "COMPLETED": "N",
+                "RESPONSIBLE_ID": 172,
+                "PROVIDER_ID": "CRM_TODO",
+            }
+        )
     for deal in BITRIX_EXISTING:
         row = {
             "id": deal["id"],
@@ -285,17 +366,20 @@ def _bitrix(engine, runtime) -> None:
             row["ufCrm_1666878583"] = 544
         fake.extra_deals.append(row)
     for request in BITRIX_REQUESTS:
+        cancel = request.get("subject") in (3, 4)
         fake.extra_deals.append(
             {
                 "id": request["id"],
                 "categoryId": 6,
-                "title": "Endorsement",
-                "stageId": "C6:EXECUTING",
-                "assignedById": 646,
-                "contactIds": [40],
+                "title": request.get("title", "Endorsement"),
+                "stageId": request.get("stage", "C6:EXECUTING"),
+                "assignedById": request.get("csr", 646),
+                "contactIds": [request.get("contact", 40)],
                 "ufCrm_1666791591446": request["number"],
-                "ufCrm_1760091956": 2,
-                "ufCrm_1760092036": "Please add a driver to the policy.",
+                SUBJECT: request.get("subject", 2),
+                "ufCrm_1760092036": "The customer wants to cancel the policy."
+                if cancel
+                else "Please add a driver to the policy.",
                 "createdTime": request["created"],
             }
         )
