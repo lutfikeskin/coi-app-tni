@@ -65,12 +65,15 @@ from core.application.policy_query import PolicyQueryService
 from core.database import BitrixDealIndex, Customer, Policy
 from integrations.bitrix.client import (
     BACK_OFFICE_FIELD,
+    CURRENT_EXPIRATION_DATE_FIELD,
+    CURRENT_POLICY_NUMBER_FIELD,
     DEAL_ENTITY_TYPE_ID,
     GENERAL_CATEGORY_ID,
     NEW_EXPIRATION_DATE_FIELD,
     NEW_INSURANCE_COMPANY_FIELD,
     NEW_POLICY_NUMBER_FIELD,
     PREMIUM_PRICE_FIELD,
+    QUOTED_AT_FIELD,
     RESPONSIBLE_AGENT_FIELD,
     SALES_MANAGER_FIELD,
     SERVICE_CATEGORY_ID,
@@ -113,6 +116,9 @@ DEAL_SELECT = [
     PREMIUM_PRICE_FIELD,
     NEW_EXPIRATION_DATE_FIELD,
     NEW_INSURANCE_COMPANY_FIELD,
+    CURRENT_POLICY_NUMBER_FIELD,
+    CURRENT_EXPIRATION_DATE_FIELD,
+    QUOTED_AT_FIELD,
 ]
 SERVICE_SELECT = [
     "id",
@@ -129,18 +135,17 @@ SERVICE_SELECT = [
     SERVICE_RESULT_FIELD,
     SERVICE_REFERENCE_FIELD,
 ]
-# Bitrix filters for General pipeline deals by kind. Whether Bitrix's filter for an empty
-# New policy # also finds fields never set is unverified, so leads are not filtered in
-# Bitrix: lists read every deal and leave out policy deals (_is_kind), and counts subtract
-# policy deals from every deal.
+# Bitrix filters for General pipeline deals by kind. A policy deal has a New policy #; a
+# renewal deal has the current Policy # and no New policy # yet; a lead has neither. An
+# empty-value filter matches a field never set: on the production portal (2026-10-22)
+# New policy # set and empty counted 2,564 + 28,740 of 31,304 General deals, and the three
+# kinds 2,564 + 5,542 + 23,199.
 KIND_FILTERS: dict[str, dict[str, str]] = {
     "policy": {f"!{NEW_POLICY_NUMBER_FIELD}": ""},
-    "lead": {},
+    "renewal": {f"!{CURRENT_POLICY_NUMBER_FIELD}": "", NEW_POLICY_NUMBER_FIELD: ""},
+    "lead": {CURRENT_POLICY_NUMBER_FIELD: "", NEW_POLICY_NUMBER_FIELD: ""},
     "any": {},
 }
-# How deep a lead list reads General deals to find its page.
-LEAD_SCAN_LIMIT = 500
-LEAD_SCAN_SELECT = ["id", "categoryId", NEW_POLICY_NUMBER_FIELD]
 # Deals per crm.item.list page.
 LIST_PAGE_SIZE = 50
 # Bitrix stage semantics: "process" stages are still open.
@@ -213,16 +218,18 @@ def _search_text(value: str) -> str:
     return text
 
 
-Kind = Literal["policy", "lead", "any"]
+Kind = Literal["policy", "renewal", "lead", "any"]
 KIND_DESCRIPTION = (
-    "policy: General pipeline deals with a New policy #. lead: General pipeline deals "
-    "without one. any: both."
+    "policy: General pipeline deals with a New policy # (sold policies). renewal: deals "
+    "with the current Policy # and no New policy # yet (renewal copies and other "
+    "existing-customer deals). lead: neither number. any: all three."
 )
 KIND_SCOPE = {
-    "policy": "Policy deals only (General pipeline, with a New policy #); leads are left "
-    "out unless kind is lead or any.",
-    "lead": "Leads only (General pipeline deals without a New policy #).",
-    "any": "Policy deals and leads (General pipeline).",
+    "policy": "Policy deals only (General pipeline, with a New policy #); renewals and "
+    "leads are left out unless kind is renewal, lead or any.",
+    "renewal": "Renewal deals only (the current Policy #, no New policy # yet).",
+    "lead": "Leads only (General pipeline deals with no policy number at all).",
+    "any": "Policy deals, renewals and leads (General pipeline).",
 }
 
 
@@ -364,19 +371,21 @@ def _category(item: dict) -> int | None:
 
 
 def _pipeline(item: dict) -> str:
-    """policy or lead (General pipeline, with or without a New policy #), service_request."""
+    """policy, renewal or lead (General pipeline, by its numbers), or service_request."""
 
     category = _category(item)
     if category == GENERAL_CATEGORY_ID:
-        return "policy" if str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip() else "lead"
+        if str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip():
+            return "policy"
+        return "renewal" if str(item.get(CURRENT_POLICY_NUMBER_FIELD) or "").strip() else "lead"
     return "service_request" if category == SERVICE_CATEGORY_ID else "other"
 
 
 def _is_kind(item: dict, kind: str) -> bool:
-    """A General pipeline deal of ``kind``: policy, lead or any."""
+    """A General pipeline deal of ``kind``: policy, renewal, lead or any."""
 
     pipeline = _pipeline(item)
-    return pipeline == kind or (kind == "any" and pipeline in ("policy", "lead"))
+    return pipeline == kind or (kind == "any" and pipeline in ("policy", "renewal", "lead"))
 
 
 def _option(options: dict[str, str], value: Any) -> str | None:
@@ -557,6 +566,10 @@ def _deal_view(
         "stage_status": statuses.get(str(item.get("stageId")), "open"),
         "policy_number": _text(item.get(NEW_POLICY_NUMBER_FIELD), 60),
         "premium": premium.display if premium else None,
+        # The policy being renewed, on a renewal deal (and kept on a sold one).
+        "current_policy_number": _text(item.get(CURRENT_POLICY_NUMBER_FIELD), 60),
+        "current_expiration_date": item.get(CURRENT_EXPIRATION_DATE_FIELD),
+        "quoted_at": item.get(QUOTED_AT_FIELD),
         "expiration_date": item.get(NEW_EXPIRATION_DATE_FIELD),
         # An option no longer listed shows its raw value, not null.
         "carrier": _option(carriers, item.get(NEW_INSURANCE_COMPANY_FIELD)),
@@ -769,7 +782,7 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
     # An indexed deal is checked against the number read from the query, as the index was.
     indexed_as = queries._compact_policy_number(read_number or "")
     indexed: list[int] = []
-    if number and args.kind != "lead":
+    if number and args.kind in ("policy", "any"):
         rows = (
             call.session.query(BitrixDealIndex.deal_id)
             .filter(BitrixDealIndex.policy_number_normalized == number)
@@ -792,14 +805,17 @@ def crm_deal_search(call: ToolCall, args: DealSearchInput) -> RemoteStep:
         by_index = {"@id": indexed}
         by_number_with_note = {f"%{NEW_POLICY_NUMBER_FIELD}": query}
         phases = [("policy_number", by_index)] if indexed else []
-        if args.kind != "lead":
+        if args.kind in ("policy", "any"):
             phases += [
                 ("policy_number", {f"={NEW_POLICY_NUMBER_FIELD}": query}),
                 ("policy_number", by_number_with_note),
             ]
+        if args.kind in ("renewal", "any"):
+            # A renewal deal carries the policy being renewed in its current Policy #.
+            renewal = {f"={CURRENT_POLICY_NUMBER_FIELD}": query, **KIND_FILTERS["renewal"]}
+            phases.append(("policy_number", renewal))
         phases.append(("title", by_title))
-        # A lead search reads a page of title matches, since policy deals are left out here.
-        scan = 50 if args.kind == "lead" else SEARCH_LIMIT + 1
+        scan = SEARCH_LIMIT + 1
         matched_by, capped = None, False
         for name, match in phases:
             filter_ = {"categoryId": GENERAL_CATEGORY_ID, **match}
@@ -1633,6 +1649,11 @@ class ServiceRequestSummaryInput(ToolInput):
     created_since: str | None = Field(
         default=None, description="YYYY-MM-DD: only requests opened on or after this date."
     )
+    closed_since: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD: only requests closed (completed or failed) on or after this "
+        "date. Sets status to closed.",
+    )
     limit: int = Field(
         default=5,
         ge=0,
@@ -1650,10 +1671,16 @@ class ServiceRequestSummaryInput(ToolInput):
         description="Also count per CSR, among the Bitrix users this application knows.",
     )
 
-    @field_validator("created_since")
+    @field_validator("created_since", "closed_since")
     @classmethod
     def _date(cls, value: str | None) -> str | None:
         return None if value is None else date.fromisoformat(value).isoformat()
+
+    @model_validator(mode="after")
+    def _closed(self):
+        if self.closed_since:
+            self.status = "closed"
+        return self
 
 
 def _count(found: dict[str, Any], key: str) -> int | None:
@@ -1730,6 +1757,9 @@ def crm_service_request_summary(call: ToolCall, args: ServiceRequestSummaryInput
         scope: dict[str, Any] = {"categoryId": SERVICE_CATEGORY_ID}
         if args.created_since:
             scope[">=createdTime"] = args.created_since
+        if args.closed_since:
+            # Bitrix's close date is a planned date on open deals; closed is the real flag.
+            scope |= {"closed": "Y", ">=closedate": args.closed_since}
         if person is not None:
             scope[SERVICE_RESPONSIBLE_FIELD] = person[0]
         matching = scope if args.status == "all" else {**scope, "@stageId": stage_ids}
@@ -1855,7 +1885,11 @@ PERSON_FIELDS = {
     "responsible_agent": RESPONSIBLE_AGENT_FIELD,
     "back_office": BACK_OFFICE_FIELD,
 }
-DATE_FIELDS = {"created": "createdTime", "closed": "closedate"}
+DATE_FIELDS = {
+    "created": "createdTime",
+    "closed": "closedate",
+    "expires": CURRENT_EXPIRATION_DATE_FIELD,
+}
 
 
 class DealFilterInput(ToolInput):
@@ -1899,14 +1933,29 @@ class DealFilterInput(ToolInput):
     closed_to: str | None = Field(
         default=None, description="YYYY-MM-DD: closed on or before (Bitrix's close date)."
     )
+    expires_from: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD: the current policy (Expiration date) expires on or after.",
+    )
+    expires_to: str | None = Field(
+        default=None,
+        description="YYYY-MM-DD: the current policy (Expiration date) expires on or before.",
+    )
     inactive_days: int | None = Field(
         default=None,
         ge=1,
         le=3650,
         description="Only deals not changed in Bitrix for at least this many days.",
     )
+    quoted_not_moved: bool = Field(
+        default=False,
+        description="Only deals with a quote date (Quoted [data/time]) that are still in an "
+        "open stage before Quoted: quoted, but not moved to Quoted.",
+    )
 
-    @field_validator("created_from", "created_to", "closed_from", "closed_to")
+    @field_validator(
+        "created_from", "created_to", "closed_from", "closed_to", "expires_from", "expires_to"
+    )
     @classmethod
     def _date(cls, value: str | None) -> str | None:
         return None if value is None else date.fromisoformat(value).isoformat()
@@ -1916,6 +1965,7 @@ class DealFilterInput(ToolInput):
         for start, end in (
             (self.created_from, self.created_to),
             (self.closed_from, self.closed_to),
+            (self.expires_from, self.expires_to),
         ):
             if start and end and start > end:
                 raise ValueError("A date range must start on or before its end.")
@@ -1982,6 +2032,7 @@ def _date_ranges(
     ranges = {
         "created": (args.created_from, args.created_to),
         "closed": (args.closed_from, args.closed_to),
+        "expires": (args.expires_from, args.expires_to),
     }
     if months_of is not None:
         start, end = ranges[months_of]
@@ -2065,7 +2116,11 @@ def _deal_filter(
     filter_: dict[str, Any] = {"categoryId": GENERAL_CATEGORY_ID, **KIND_FILTERS[args.kind]}
     applied: dict[str, Any] = {"kind": args.kind}
     stages = _chosen_stages(client, args)
-    if args.stage or args.status != "any":
+    if args.quoted_not_moved:
+        stages = _before_quoted(client, stages)
+        filter_[f"!{QUOTED_AT_FIELD}"] = ""
+        applied["quoted_not_moved"] = True
+    if args.stage or args.status != "any" or args.quoted_not_moved:
         filter_["@stageId"] = [stage["id"] for stage in stages]
         applied["stages"] = [stage["name"] or stage["id"] for stage in stages]
     for role, (uid, name) in people.items():
@@ -2116,6 +2171,26 @@ def _people_grouped(field: str, records: str, staff_read: bool) -> str:
     )
 
 
+def _before_quoted(client: BitrixClient, chosen: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The chosen open stages that come before the Quoted stage in the General pipeline."""
+
+    quoted = next((s for s in _general_stages(client) if s["name"].casefold() == "quoted"), None)
+    if quoted is None:
+        raise ApplicationValidationError(
+            "The General pipeline has no stage named Quoted.", error_code="crm.unknown_stage"
+        )
+    before = [
+        s
+        for s in chosen
+        if s["semantics"] == "process" and s.get("sort", 0) < quoted.get("sort", 0)
+    ]
+    if not before:
+        raise ApplicationValidationError(
+            "No chosen stage comes before Quoted.", error_code="crm.unknown_stage"
+        )
+    return before
+
+
 def _deal_limitations(args: DealFilterInput) -> list[str]:
     limitations = []
     if args.closed_from or args.closed_to:
@@ -2124,6 +2199,15 @@ def _deal_limitations(args: DealFilterInput) -> list[str]:
         limitations.append(
             "Inactive means the deal itself was not changed in Bitrix since then; an "
             "activity or comment does not always change it."
+        )
+    if args.quoted_not_moved:
+        limitations.append(
+            "Quoted but not moved: the deal has a quote date (Quoted [data/time]) and is "
+            "still in an open stage before Quoted."
+        )
+    if args.expires_from or args.expires_to:
+        limitations.append(
+            "Expiration is the deal's current policy (Expiration date), as renewal deals carry."
         )
     return limitations
 
@@ -2197,24 +2281,13 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
         counted = {"total": filter_} | {
             key: {**filter_, **extra} for key, (_, extra) in buckets.items()
         }
-        # A lead count is every deal minus the policy deals: two commands per figure.
-        per_figure = 2 if args.kind == "lead" else 1
-        left_out = len(counted) * per_figure > COUNT_COMMAND_LIMIT
-        counted = dict(list(counted.items())[: COUNT_COMMAND_LIMIT // per_figure])
+        left_out = len(counted) > COUNT_COMMAND_LIMIT
+        counted = dict(list(counted.items())[:COUNT_COMMAND_LIMIT])
         commands = {key: _deal_listing(filter_of, ["id"]) for key, filter_of in counted.items()}
-        if args.kind == "lead":
-            commands |= {
-                f"{key}_policies": _deal_listing({**filter_of, **KIND_FILTERS["policy"]}, ["id"])
-                for key, filter_of in counted.items()
-            }
         found = _batch_all(client, commands)
 
         def count(key: str) -> int | None:
-            every = _count(found, key)
-            if args.kind != "lead" or every is None:
-                return every
-            policies = _count(found, f"{key}_policies")
-            return None if policies is None else every - policies
+            return _count(found, key)
 
         if found["failed"] >= set(commands):
             raise ProviderUnavailableError(
@@ -2222,16 +2295,11 @@ def crm_deal_counts(call: ToolCall, args: DealCountsInput) -> RemoteStep:
             )
 
         limitations = [
-            "Live counts of General pipeline deals (policy deals and leads) in Bitrix; "
-            "customer service requests are counted with crm_service_request_summary.",
+            "Live counts of General pipeline deals (policy deals, renewals and leads) in "
+            "Bitrix; customer service requests are counted with crm_service_request_summary.",
             *_deal_limitations(args),
         ]
         total = count("total")
-        if args.kind == "lead":
-            limitations.append(
-                "Each lead count is all General deals minus the policy deals (deals with a New "
-                "policy #) that match."
-            )
         data: dict[str, Any] = {"filters": applied, "total": total}
         counts = [total]
         if group:
@@ -2301,71 +2369,6 @@ def _deal_page(
     return items, None, len(rows) > limit or data.get("next") is not None
 
 
-def _lead_page(
-    client: BitrixClient, filter_: dict[str, Any], order: dict[str, str], page: int, limit: int
-) -> tuple[list[dict], int | None, bool, bool]:
-    """A page of leads, the lead total, whether more follow, and whether the read was cut.
-
-    Deals matching ``filter_`` are read in order and policy deals left out, at most
-    LEAD_SCAN_LIMIT deep; the total is every matching deal minus the policy deals. One
-    ``batch`` reads both totals and the whole scan (ids and numbers only, 50 deals per
-    command); one more request reads the page's leads.
-    """
-
-    scan = {
-        f"scan{n}": _batch_command(
-            "crm.item.list",
-            {
-                "entityTypeId": DEAL_ENTITY_TYPE_ID,
-                "select": LEAD_SCAN_SELECT,
-                "filter": filter_,
-                "order": order,
-                "start": start,
-            },
-        )
-        for n, start in enumerate(range(0, LEAD_SCAN_LIMIT, LIST_PAGE_SIZE))
-    }
-    found = _batch(
-        client,
-        {
-            "every": _deal_listing(filter_, ["id"]),
-            "policies": _deal_listing({**filter_, **KIND_FILTERS["policy"]}, ["id"]),
-            **scan,
-        },
-    )
-    every, policies = _count(found, "every"), _count(found, "policies")
-    total = every - policies if every is not None and policies is not None else None
-    lead_ids: list[int] = []
-    cut = True
-    for key in scan:
-        result = found["result"].get(key)
-        rows = result.get("items") if isinstance(result, dict) else None
-        if key in found["failed"] or rows is None:
-            break
-        lead_ids += [
-            deal_id
-            for item in rows
-            if (deal_id := _id(item.get("id"))) is not None and _is_kind(item, "lead")
-        ]
-        if key not in found["next"]:
-            cut = False
-            break
-    skip = (page - 1) * limit
-    wanted = lead_ids[skip : skip + limit + 1]
-    more = len(wanted) > limit
-    wanted = wanted[:limit]
-    items: dict[int, dict] = {}
-    if wanted:
-        items = {
-            int(item["id"]): item
-            for item in client.iter_deal_items(
-                select=DEAL_SELECT, filter_={"@id": wanted}, max_records=len(wanted)
-            )
-            if _id(item.get("id")) is not None
-        }
-    return [items[i] for i in wanted if i in items], total, more, cut and not more
-
-
 def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
     wanted = _resolve_people(call, args)
     ranges = _date_ranges(args)
@@ -2373,15 +2376,9 @@ def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
     def work(client: BitrixClient) -> ToolResult:
         people = crm_people.resolve(client, wanted)
         filter_, applied, _ = _deal_filter(client, args, people, ranges)
-        cut = False
-        if args.kind == "lead":
-            items, total, has_more, cut = _lead_page(
-                client, filter_, DEAL_ORDER[args.sort], args.page, args.limit
-            )
-        else:
-            items, total, has_more = _deal_page(
-                client, filter_, DEAL_SELECT, DEAL_ORDER[args.sort], args.page, args.limit
-            )
+        items, total, has_more = _deal_page(
+            client, filter_, DEAL_SELECT, DEAL_ORDER[args.sort], args.page, args.limit
+        )
         names = _people(
             client, [item.get(field) for item in items for field in PERSON_FIELDS.values()]
         )
@@ -2394,12 +2391,6 @@ def crm_deal_list(call: ToolCall, args: DealListInput) -> RemoteStep:
             *_deal_limitations(args),
             *_people_notes(deals),
         ]
-        if cut:
-            limitations.append(
-                f"Leads are found by reading matching deals in order and leaving out policy "
-                f"deals, at most {LEAD_SCAN_LIMIT} deep; that depth was reached, so later leads "
-                "are not listed. Narrow the filters to reach them."
-            )
         return ToolResult(
             data={
                 "filters": applied,
@@ -2713,6 +2704,11 @@ class OpenActivitiesInput(ToolInput):
         gt=0,
         description="Only this deal's activities: a policy deal, lead or service request.",
     )
+    by_responsible: bool = Field(
+        default=False,
+        description="Also count the matching activities per person, such as overdue tasks "
+        "per CCM, among Bitrix's active staff and the people this application knows.",
+    )
     page: int = Field(default=1, ge=1, le=50)
     limit: int = Field(default=10, ge=1, le=DEAL_LIST_LIMIT)
 
@@ -2741,8 +2737,10 @@ def _owner_view(
 
 def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep:
     wanted = None
-    if args.responsible.strip().casefold() != "any":
-        wanted = crm_people.person(call, args.responsible, crm_people.known_people(call))
+    everyone = args.responsible.strip().casefold() == "any"
+    known = crm_people.known_people(call) if not everyone or args.by_responsible else {}
+    if not everyone:
+        wanted = crm_people.person(call, args.responsible, known)
     now = business_time.now()
 
     def work(client: BitrixClient) -> ToolResult:
@@ -2806,23 +2804,56 @@ def crm_open_activities(call: ToolCall, args: OpenActivitiesInput) -> RemoteStep
         has_more = (
             start + len(activities) < total if total is not None else data.get("next") is not None
         )
+        result: dict[str, Any] = {
+            "filters": applied,
+            "total": total,
+            "page": args.page,
+            "returned": len(activities),
+            "activities": activities,
+        }
+        limitations = [
+            _UNTRUSTED,
+            "Open means not completed in Bitrix; overdue means its deadline has passed. "
+            "Earliest deadline first; activities without a deadline can come first. "
+            "Follow-up tasks created on deals are Bitrix to-do activities and are included.",
+            *_people_notes(activities),
+        ]
+        if args.by_responsible:
+            if person is not None:
+                people = {person[0]: person[1] or ""}
+            else:
+                people = crm_people.group_people(client, known)[0]
+            ordered = sorted(people.items(), key=lambda pair: (pair[1], pair[0]))
+            ordered = ordered[:PEOPLE_GROUP_LIMIT]
+            commands = {
+                f"person{n}": _batch_command(
+                    "crm.activity.list",
+                    {"filter": {**filter_, "RESPONSIBLE_ID": uid}, "select": ["ID"]},
+                )
+                for n, (uid, _) in enumerate(ordered)
+            }
+            found = _batch_all(client, commands) if commands else None
+            per_person = [
+                {
+                    "responsible": people[uid] or None,
+                    "bitrix_user_id": int(uid),
+                    "count": _count(found, key) if found else None,
+                }
+                for key, (uid, _) in zip(commands, ordered, strict=True)
+            ]
+            result["by_responsible"] = _ranked(per_person, total, True, "responsible")
+            limitations.append(_people_grouped("responsible", "activities", True))
+            if len(people) > PEOPLE_GROUP_LIMIT:
+                limitations.append(
+                    f"Only {PEOPLE_GROUP_LIMIT} of the {len(people)} people, in name order, are "
+                    "counted by name; pass responsible to count one of the others."
+                )
         return ToolResult(
-            data={
-                "filters": applied,
-                "total": total,
-                "page": args.page,
-                "returned": len(activities),
-                "activities": activities,
-            },
+            data=result,
             evidence=evidence,
             has_more=has_more,
             page=args.page,
-            limitations=[
-                _UNTRUSTED,
-                "Open means not completed in Bitrix; overdue means its deadline has passed. "
-                "Earliest deadline first; activities without a deadline can come first.",
-                *_people_notes(activities),
-            ],
+            limitations=limitations,
         )
 
     return _remote(call, work)
@@ -3015,8 +3046,16 @@ def post_comment(call: ToolCall, request: ActionRequest) -> ActionResult:
 INSTRUCTIONS = """\
 Bitrix CRM (live) has two pipelines. General holds policy deals (one per policy, with a
 New policy #) and leads (no policy number yet); Customer Service holds service requests
-(one per customer request). Every deal is labelled policy, lead or service_request and
-has a stage_status: open, won, lost or canceled.
+(one per customer request). Every deal is labelled policy (a New policy #, a sold policy),
+renewal (the current Policy # and no New policy # yet: a renewal copy, made about two
+months before the policy expires, or another existing customer's deal), lead (no policy
+number) or service_request, and has a stage_status: open, won, lost or canceled.
+Renewal deals carry current_policy_number and current_expiration_date; filter them with
+kind renewal and expires_from/expires_to. quoted_not_moved finds deals with a quote date
+still in a stage before Quoted. Expired & Archived holds policies that did not renew.
+Follow-up tasks on deals are to-do activities: crm_open_activities with overdue_only
+and by_responsible counts overdue tasks per person. crm_service_request_summary takes
+closed_since for requests closed since a date.
 crm_deal_search finds one deal by policy number or title and is never a count: for "how
 many" or "which" deals by stage, sales manager, responsible agent, back office, carrier,
 created or closed dates, or inactivity, use crm_deal_counts (totals, grouped) and
