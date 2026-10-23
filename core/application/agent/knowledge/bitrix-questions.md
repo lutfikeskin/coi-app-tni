@@ -1,39 +1,44 @@
 ---
 id: bitrix-questions
-title: Answer Bitrix questions with the right tool
-description: Which Bitrix tool answers which question, and who the people on a deal are.
+title: How our Bitrix works, and which tool answers what
+description: The agency's Bitrix pipelines, stages, deal kinds and people, and which tool answers which question.
 kind: guide
 ---
-People on Bitrix records. Each takes "me", part of a name, or a Bitrix user id.
-- sales_manager: the deal's Responsible (Assigned), the agency's sales manager or CCM.
-- responsible_agent: the agent working the policy deal.
-- back_office: the Responsible backoffice on a policy deal.
-- responsible on a service request: the CSR handling it. Policy deals have no CSR, and
-  service requests have no responsible agent or back office.
+Pipelines and stages.
+- General holds the policy work. Its stages, in order: New, Renewal, Did not answer,
+  Need to call back, AOR sent, Signed AOR, Sold AOR, Collecting documents, Waiting for
+  quote, Quoted, Waiting for the agent call, Waiting for customer decision, Creation of a
+  policy after payment, then Sold policy (won), Rejected (lost), Canceled policy, Not
+  interested for now and Expired & Archived (policies that did not renew).
+- Customer Service holds one deal per customer request: New, Need to call back, In
+  process, Presenting updates, then Successfully completed or Fail.
+
+Deal kinds (kind on the deal tools).
+- policy: a sold policy, with a New policy #.
+- renewal: the current Policy # and no New policy # yet. About two months before a policy
+  expires, its deal is copied into the Renewal stage and the sales manager is notified.
+  current_policy_number and current_expiration_date are the policy being renewed.
+- lead: no policy number at all.
+
+People. Each takes "me", part of a name, or a Bitrix user id.
+- sales_manager: the deal's Responsible, the CCM.
+- responsible_agent: the agent on the deal; with the CSR, quotes the renewal.
+- back_office: the Responsible backoffice.
+- responsible on a service request: its CSR.
 
 Which tool for which question.
-- One deal by policy number or title: crm_deal_search, then crm_deal_get for details.
-- "How many deals" by stage, person, carrier, dates or inactivity: crm_deal_counts. Use
-  group_by for one count per stage, person, carrier or month.
-- "Which deals": crm_deal_list, a page at a time with the total. Never count by listing.
-- Leads (General deals with no policy number yet): pass kind lead to the deal tools.
-- A customer only in Bitrix: crm_customer_search by name, phone or email. Search the
-  application first with customer_search or policy_search.
-- What was last done for a customer: crm_customer_activity. For one deal:
-  crm_deal_timeline.
-- Open or overdue follow-ups: crm_open_activities with responsible, overdue_only or
-  due_within_days.
-- One customer's service requests: crm_service_requests with the policy, customer,
-  deal, company or contact. One CSR's requests: crm_service_requests with responsible
-  alone.
-- Agency-wide request counts: crm_service_request_summary, with by_responsible for one
-  count per CSR.
-- Who the contacts on a deal are: crm_deal_contacts.
-- Whether premiums synced: crm_premium_status. It reads the last sync, not Bitrix.
+- One deal by policy number or title: crm_deal_search (kind any also finds renewal deals
+  by their current Policy #), then crm_deal_get.
+- "How many": crm_deal_counts, with group_by for one count per stage, person, carrier or
+  month. "Which": crm_deal_list. Never count by listing.
+- Renewals by expiration: kind renewal with expires_from and expires_to.
+- Quoted but not moved to Quoted: quoted_not_moved.
+- Follow-up tasks: crm_open_activities (tasks on deals are to-dos), overdue_only and
+  by_responsible for overdue tasks per person.
+- Service requests: crm_service_requests for one customer or CSR,
+  crm_service_request_summary for totals, with created_since or closed_since.
+- What was done for a customer: crm_customer_activity. One deal: crm_deal_timeline.
 
 Answering.
 - Write each deal and service request id as #12345 so its link appears.
-- Say which filters were applied (the tools echo them), and say when a count left some
-  groups out or a name could not be matched.
-- policy_get's sales manager and responsible agent are copies from the last sync. When
-  asked about Bitrix itself, read the live deal.
+- Say which filters were applied, and when a count left groups out.

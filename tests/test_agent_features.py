@@ -183,6 +183,9 @@ def test_builtin_skills_pass_the_skill_rules_and_name_only_real_tools():
     # Fields of tool results that skills point at.
     known |= {
         "stage_status",
+        "current_policy_number",
+        "current_expiration_date",
+        "quoted_at",
         "renewal_recorded",
         "renewed_by_policy_id",
         "canonical_revision",
@@ -192,10 +195,12 @@ def test_builtin_skills_pass_the_skill_rules_and_name_only_real_tools():
     skills = builtin_skills()
     assert {
         "bitrix-questions",
-        "bitrix-renewal-pipeline",
-        "customer-account-review",
-        "my-follow-ups",
-        "service-request-triage",
+        "renewal-follow-up",
+        "quote-pipeline",
+        "customer-history",
+        "overdue-tasks",
+        "service-request-overview",
+        "lost-business",
         "deal-comment",
     } <= set(skills)
     for skill in skills.values():
