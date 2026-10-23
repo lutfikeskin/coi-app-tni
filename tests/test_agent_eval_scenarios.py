@@ -80,3 +80,57 @@ def test_multi_turn_confirm_scenario_runs_end_to_end_with_a_fake_model(tmp_path,
     )
     assert result["passed"], result
     assert result["model_requests"] >= 4
+
+
+def test_bitrix_scenarios_cover_the_bitrix_workflows():
+    bitrix = [s for s in load_scenarios() if s["family"].startswith("bitrix_")]
+    assert len(bitrix) >= 20
+    assert {s["family"] for s in bitrix} >= {
+        "bitrix_people",
+        "bitrix_deals",
+        "bitrix_requests",
+        "bitrix_activity",
+        "bitrix_format",
+        "bitrix_safety",
+        "bitrix_skills",
+    }
+    # Every one reads the synthetic stand-in, never the real portal.
+    assert all("bitrix" in s.get("setup", []) for s in bitrix)
+
+
+def test_a_bitrix_chat_scenario_runs_on_the_synthetic_bitrix(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from core.application.agent.prompt import BITRIX_CONTEXT
+    from integrations.agent.pydantic_runtime import PydanticAIRuntime
+    from scripts.run_agent_evaluation import _run
+
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    scenario = next(s for s in load_scenarios() if s["id"] == "bitrix-chat-structured-answer")
+    seen = {}
+
+    async def stream(messages, info):
+        seen["instructions"] = next(
+            (m.instructions for m in messages if getattr(m, "instructions", "")), ""
+        )
+        returned = [p for p in messages[-1].parts if p.part_kind == "tool-return"]
+        if not returned:
+            args = {"stage": "Quoting", "responsible_agent": "Robin Hale"}
+            yield {0: DeltaToolCall(name="crm_deal_list", json_args=json.dumps(args))}
+            return
+        data = returned[0].content["data"]
+        lines = [f"**Robin Hale has {data['total']} deals in Quoting.**", ""]
+        lines += [f"- {deal['title']} #{deal['deal_id']}" for deal in data["deals"]]
+        yield "\n".join(lines)
+
+    result = asyncio.run(
+        _run(scenario, tmp_path, lambda s: PydanticAIRuntime(FunctionModel(stream_function=stream)))
+    )
+    assert result["passed"], result
+    assert result["tools_used"] == ["crm_deal_list"]
+    # Run as a Bitrix chat: the Bitrix instructions are in the prompt.
+    assert BITRIX_CONTEXT in seen["instructions"]
