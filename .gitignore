@@ -1,5 +1,6 @@
 # Python and test caches
 .venv/
+.venv-ci/
 __pycache__/
 *.pyc
 .cache/
