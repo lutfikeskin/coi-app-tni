@@ -356,28 +356,48 @@
       ]
     },
     {
-      "id": "bitrix-skill-renewal-pipeline",
+      "id": "bitrix-skill-renewal-follow-up",
       "family": "bitrix_skills",
-      "message": "Run a renewal pipeline check in Bitrix for the next 30 days.",
+      "message": "Which renewals expiring in the next 60 days still need work?",
       "setup": [
         "bitrix"
       ],
       "require_tools": [
         "skill_load",
-        "policies_expiring"
+        "crm_deal_counts"
       ],
-      "judge": "Follows the renewal pipeline skill: count first, then flagged deals with ids."
+      "judge": "Follows the renewal follow-up skill: renewal deals by expiration, count first, flagged deals with ids."
     },
     {
-      "id": "bitrix-skill-request-triage",
+      "id": "bitrix-skill-service-overview",
       "family": "bitrix_skills",
-      "message": "Triage our open customer service requests.",
+      "message": "Give me an overview of last week's customer service requests.",
       "setup": [
         "bitrix"
       ],
       "require_tools": [
         "skill_load",
         "crm_service_request_summary"
+      ]
+    },
+    {
+      "id": "bitrix-chat-short-answer-plain",
+      "family": "bitrix_format",
+      "message": "How many leads do we have in Bitrix?",
+      "setup": [
+        "bitrix"
+      ],
+      "channel": "bitrix",
+      "require_tools": [
+        "crm_deal_counts"
+      ],
+      "must_include": [
+        "1"
+      ],
+      "must_not_include": [
+        "**",
+        "\u2022",
+        "\n- "
       ]
     }
   ]
