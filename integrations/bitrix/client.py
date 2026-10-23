@@ -38,6 +38,16 @@ CURRENT_EXPIRATION_DATE_FIELD = "ufCrm_1666787756956"
 # "Quoted [data/time]", set when a deal is quoted. The "Quoted" checkbox cannot be
 # filtered on: every value matches every deal.
 QUOTED_AT_FIELD = "ufCrm_1718092556"
+# When a deal entered a General stage: the stage's [data/time] field, then its older
+# [date] field (production portal, 2026-10-22). Stages not listed fall back to the
+# deal's creation, which is when a renewal copy enters the Renewal stage.
+STAGE_ENTERED_FIELDS = {
+    "new": ("ufCrm_1718092358", "ufCrm_1673625123"),
+    "need to call back": ("ufCrm_1718092376", "ufCrm_1673620966"),
+    "did not answer": ("ufCrm_1718092392", "ufCrm_1673620983"),
+    "collecting documents": ("ufCrm_1718092493", "ufCrm_1670236437"),
+    "waiting for quote": ("ufCrm_1718092527", "ufCrm_1673622800"),
+}
 # Deal pipelines ("categories"). General holds one deal per policy; Customer
 # Service holds one deal per customer request, carrying the related policy's
 # New policy # and the same contact as its General deal.
