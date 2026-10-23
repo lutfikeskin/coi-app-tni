@@ -12,7 +12,7 @@ import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
 from core.agent_models import AgentAction, AgentRun, AgentSession
-from core.application.agent.prompt import BITRIX_CONTEXT
+from core.application.agent.prompt import BITRIX_CONTEXT, build_instructions
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.bitrix_bot import dispatcher as texts
 from core.application.bitrix_bot.bot import BitrixBot
@@ -872,20 +872,30 @@ def test_only_the_deals_an_answer_names_get_links(world, monkeypatch):
 
 
 def test_bitrix_answers_are_told_to_answer_first_then_group_the_details():
-    """Plain sentences for a short answer; the Structured style when there is more."""
+    """Plain sentences for a short answer; the structured style, uncapped, for more."""
 
     for part in (
-        "A short answer",
+        "These format rules replace the Style rules above",
         "one or two plain sentences with no bold line, labels or bullets",
-        "When the answer has several items or groups",
+        "Anything more uses the structured format, however long it gets",
         "start with the answer in one bold line",
         "short bold labels",
         "a bullet for each item when there are three or more",
         "blank line between groups",
-        "under 15 lines, without tables",
+        "When unsure, use the structured format",
+        "never shorten a list",
+        "cannot show tables",
     ):
         assert part in BITRIX_CONTEXT
+    assert "15 lines" not in BITRIX_CONTEXT
     assert "a few short lines" not in BITRIX_CONTEXT
+
+
+def test_bitrix_format_rules_come_after_the_general_style_they_replace():
+    instructions = build_instructions("", page=None, channel="bitrix")
+
+    assert instructions.index("Style\n") < instructions.index(BITRIX_CONTEXT)
+    assert BITRIX_CONTEXT not in build_instructions("", page=None)
 
 
 def test_bitrix_answers_are_told_to_write_deal_ids_the_way_links_find_them(world, monkeypatch):
