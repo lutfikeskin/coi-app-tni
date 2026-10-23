@@ -1545,6 +1545,11 @@ def _service_stage_filter(client: BitrixClient, args: ServiceRequestsInput) -> l
     prefix = f"C{SERVICE_CATEGORY_ID}:"
     semantics = _stage_semantics(client)
     service = [stage for stage in semantics if stage.startswith(prefix)]
+    if not service:
+        # An empty stage filter would list every request, closed ones included.
+        raise ProviderUnavailableError(
+            "Bitrix did not list the Customer Service stages.", error_code="crm.unavailable"
+        )
     chosen = [
         stage
         for stage in service

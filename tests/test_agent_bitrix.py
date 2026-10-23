@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 from typing import ClassVar
 from urllib.parse import parse_qsl
 
@@ -1484,6 +1485,19 @@ def test_requests_in_one_stage_and_opened_between_two_days(busy):
     assert execute(busy, "crm_service_requests", {"created_from": "4/10"}).status == (
         "invalid_arguments"
     )
+
+
+def test_open_requests_refused_when_bitrix_lists_no_service_stages(busy, monkeypatch):
+    """An empty ``@stageId`` matches every request in Bitrix, closed ones included."""
+
+    monkeypatch.setattr(
+        sys.modules[__name__], "STAGES", [s for s in STAGES if not s[1].startswith("C6:")]
+    )
+    fake = busy[4]
+    outcome = execute(busy, "crm_service_requests", {"status": "open"})
+    assert outcome.status == "unavailable", outcome.envelope
+    assert outcome.envelope["error_code"] == "crm.unavailable"
+    assert _request_queries(fake) == []
 
 
 def test_requests_without_a_current_csr(csr):
