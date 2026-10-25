@@ -180,6 +180,10 @@ Size PostgreSQL `max_connections` for
 | `BITRIX_CHANGED_SYNC_MINUTES` | `60` | Scheduler: how often the worker runs a changed-only Bitrix sync (deals changed in Bitrix since the last sync, plus policies saved here since then without a deal). A reviewed or manual policy save also queues one about a minute later. |
 | `BITRIX_FULL_SYNC_HOUR` | `3` | Scheduler: the US Eastern hour (0 to 23; runs at minute 15) of the nightly full Bitrix sync, which also rebuilds the deal index. It replaced `BITRIX_FULL_SYNC_HOUR_UTC`; a production scheduler with that old variable set refuses to start, so the schedule cannot move unnoticed. |
 | `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Recorded on each sync run; no other effect. A run still marked running after 30 minutes is treated as crashed and closed. |
+| `LEAD_FUNNEL_BIGQUERY_PROJECT` | empty | Google Cloud project holding the BigQuery copies of the intake and sales sheets (`lead-funnel-tni`). Empty: the daily summary shows Bitrix only and says the sheets are not connected. Read by `web` and `bitrix-bot`. |
+| `LEAD_FUNNEL_BIGQUERY_DATASET` | `lead_funnel` | Dataset with the views `v_intakes_clean` and `v_sales_clean`. |
+| `LEAD_FUNNEL_BIGQUERY_LOCATION` | `EU` | The dataset's location. |
+| `LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON` | empty | **Secret.** A service account key, the whole JSON text, with BigQuery Data Viewer on the dataset and BigQuery Job User on the project; it needs no Google Drive access, because it reads the native copies, not the sheets. Empty: Google's application default credentials (local development after `gcloud auth application-default login`). |
 | `COI_HOLDERS_PATH` | empty | Optional path to a private certificate-holder library file merged with the `coi_holders` table. Holders normally live in the table only. |
 
 ## In-app assistant

@@ -203,6 +203,8 @@ def test_builtin_skills_pass_the_skill_rules_and_name_only_real_tools():
         "canonical_revision",
         "legacy_history",
         "non_renewed",
+        "by_person",
+        "service_requests",
     }
     skills = builtin_skills()
     assert {

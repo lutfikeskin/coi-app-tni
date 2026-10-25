@@ -96,6 +96,7 @@ def build_default_registry() -> FeatureRegistry:
         business,
         coi,
         customer,
+        daily_summary,
         documents,
         policy,
         reports,
@@ -112,5 +113,6 @@ def build_default_registry() -> FeatureRegistry:
             reports.FEATURE,
             skills.FEATURE,
             bitrix.FEATURE,
+            daily_summary.FEATURE,
         ]
     )

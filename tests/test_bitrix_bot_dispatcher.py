@@ -273,12 +273,69 @@ def test_slash_commands(world):
     cycle(world, event("/HELP"))
     assert world["fake"].texts()[-1] == texts.HELP
     cycle(world, event("/nwe"))
-    assert world["fake"].texts()[-1] == "I don't know /nwe. Commands: /new, /help."
+    assert world["fake"].texts()[-1] == "I don't know /nwe. Commands: /summary, /new, /help."
     cycle(world, event("/link"))
     assert "Ask a TNI Ops admin to add you" in world["fake"].texts()[-1]
     assert world["model"].calls == 0
     cycle(world, event("/database/policies/1 what is this?"))
     assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
+
+
+def test_summary_is_the_tools_card_with_deal_links_and_no_model(world, monkeypatch):
+    from core.application.agent.features.bitrix import clear_option_cache
+    from integrations.bitrix.client import BitrixClient
+    from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
+    from tests.test_daily_summary import stock_portal
+
+    clear_option_cache()
+    portal = FakeBitrix()
+    runtime = world["runtime"]
+    runtime.crm_client = lambda: BitrixClient(
+        WEBHOOK, http_session=portal, min_interval=0, retry_delays=(), sleep=lambda _: None
+    )
+    stock_portal(runtime, portal, monkeypatch)
+    monkeypatch.setattr(texts, "bitrix_portal_url", lambda settings: "https://tni.bitrix24.com")
+    link(world)
+
+    cycle(world, event("/summary 2026-10-23"))
+    sent = world["fake"].texts()[-1]
+    assert sent.startswith("[b]Daily summary: Fri, Oct 23, 2026[/b]")
+    assert "[b]Intakes: 3[/b] (Ayaz 2, Anwar 1)" in sent
+    assert "[url=https://tni.bitrix24.com/crm/deal/details/200001/]#200001[/url]" in sent
+    assert world["model"].calls == 0
+
+    for wrong in ("/summary last week", "/summary 2026-10-01 2026-10-23"):
+        cycle(world, event(wrong))
+        assert world["fake"].texts()[-1] == texts.SUMMARY_USAGE
+    assert world["model"].calls == 0
+
+
+def test_bitrix_only_members_are_told_the_summary_is_for_admins(world):
+    from core.application.bitrix_bot.links import add_chat_member
+
+    with UnitOfWork(world["engine"]) as uow:
+        add_chat_member(
+            uow.session, context_for(world["admin"]), bitrix_user_id="77", name="Ayse Agent"
+        )
+        uow.commit()
+    world["runtime"].crm_client = lambda: pytest.fail("Bitrix was read for a refused summary")
+    cycle(world, event("/summary", author="77"))
+    assert world["fake"].texts()[-1] == texts.SUMMARY_ADMINS_ONLY
+    assert world["model"].calls == 0
+
+
+@pytest.mark.parametrize(
+    ("rest", "expected"),
+    [
+        (None, {}),
+        ("2026-10-23", {"day_from": "2026-10-23", "day_to": "2026-10-23"}),
+        ("2026-10-19 2026-10-23", {"day_from": "2026-10-19", "day_to": "2026-10-23"}),
+        ("2026-10-19 to 2026-10-23", {"day_from": "2026-10-19", "day_to": "2026-10-23"}),
+        ("yesterday", None),
+    ],
+)
+def test_summary_takes_one_or_two_dates(rest, expected):
+    assert texts.summary_args(rest) == expected
 
 
 def test_unlinked_people_can_link_without_the_slash(world):

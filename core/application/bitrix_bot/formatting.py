@@ -130,6 +130,26 @@ def footer(
     return "\n\n".join(parts)
 
 
+_RECORD_ID = re.compile(r"#(\d{1,12})\b")
+
+
+def linked_card(text: str, links: dict[str, str], limit: int = MAX_MESSAGE_CHARS) -> list[str]:
+    """A server-written card with each ``#id`` in ``links`` made a link in place.
+
+    The text is made inert first, so record text inside it (deal titles) can add no
+    tag; only the links built here, from the portal address and a record id, are live.
+    """
+
+    body = markdown_to_bbcode(text) or "(No summary text.)"
+
+    def link(match: re.Match[str]) -> str:
+        url = links.get(match.group(1))
+        return f"[url={url}]{match.group(0)}[/url]" if url else match.group(0)
+
+    # Messages split between lines, and a card line is far shorter than a message.
+    return _split(_RECORD_ID.sub(link, body), limit)
+
+
 def to_bitrix(
     text: str,
     *,

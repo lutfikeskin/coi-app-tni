@@ -484,6 +484,23 @@ class AppRuntime:
             raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
         return BitrixClient(url, timeout=10, retry_delays=(1.0,))
 
+    def funnel_client(self):
+        """BigQuery client for the copies of the agency's intake and sales sheets."""
+
+        from core.application.errors import ResourceNotFoundError
+        from integrations.bigquery import BigQueryClient, load_credentials
+
+        settings = self.settings
+        if not settings.lead_funnel_bigquery_project:
+            raise ResourceNotFoundError(
+                "The sales sheets are not connected.", error_code="funnel.not_configured"
+            )
+        return BigQueryClient(
+            settings.lead_funnel_bigquery_project,
+            location=settings.lead_funnel_bigquery_location,
+            credentials=load_credentials(settings.lead_funnel_bigquery_credentials_json),
+        )
+
     def agent_runtime(self, settings: AgentSettings):
         """A runtime over one shared model client, rebuilt only if provider, model or key change."""
 

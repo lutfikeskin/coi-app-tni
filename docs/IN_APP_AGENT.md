@@ -18,6 +18,7 @@ The assistant is a chat panel for staff. It answers questions from the applicati
 | Letters | `letter_cancellation_prepare`, `letter_no_loss_prepare` | Prepare |
 | Reports | `report_prepare` (expiring, customer directory, full database, search results, additional interests, certificates issued) | Prepare |
 | Skills | `skill_load`, `skill_propose` | Read, prepare |
+| Daily summary | `daily_summary` (sheets, Bitrix and the issuance log) | Read |
 | Bitrix CRM | `crm_deal_get`, `crm_deal_search`, `crm_deal_counts`, `crm_deal_list`, `crm_customer_search`, `crm_service_requests`, `crm_service_request_summary`, `crm_customer_activity`, `crm_open_activities`, `crm_deal_timeline`, `crm_deal_contacts` (live), `crm_premium_status` (last sync), `crm_comment_prepare` | Read, prepare (timeline comment) |
 
 "Prepare" means the tool stages an immutable proposal and the panel shows a card with a button (Add holder, Update holder, Generate COI, Create Gmail draft, Create PDF, Create report, Save skill, Add comment). Cards are enabled once the reply that proposed them has finished. Nothing is generated, queued or saved until the person presses it. The model has no confirm or execute tool. A saved skill starts disabled; an admin enables it on `/admin/assistant`.
@@ -88,6 +89,16 @@ CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one 
 - Deal links go through `/agent/crm/deals/{id}`, which redirects to the configured portal.
 - Not yet: Bitrix Tasks (needs the `task` scope), stage or field updates (trigger Bitrix automation), notifications (`im` scope), and outbound events.
 
+## Daily summary
+
+`daily_summary` (`core/application/agent/features/daily_summary.py`) gathers one day, or up to 7, in one call. It needs `agent.use`, `bitrix.read` and `daily_summary.read`; only admins have the last, because the summary shows agency-wide sales and premium per CCM. It reads:
+
+- Intakes and sales from the teams' sheets, through their BigQuery copies (`v_intakes_clean`, `v_sales_clean` in the dataset `LEAD_FUNNEL_BIGQUERY_DATASET`): totals, per team and CCM, intake sources, new and returning customers, premium, carriers and products. The sheets are filled the same day and copied to BigQuery every hour; the card says when they were last copied. Only grouped counts are queried: no customer names leave BigQuery. Bitrix is not used for these, because it has no reliable intake count and its Sold stage moves during bulk updates.
+- From Bitrix, live: deals quoted (a quote date that day, or moved into Quoted that day per stage history), canceled policies (Cancelled [date], deal in a canceled stage), rejected deals (closed in a failure stage), and service requests opened and closed, with the failed ones. Each list shows up to 25 deals; the counts cover all.
+- Certificates issued, from the issuance log, by US Eastern day.
+
+BigQuery and Bitrix are read at the same time, Bitrix in `batch` requests. A part that fails is shown as not available and the rest still comes back. Days are calendar days: Bitrix's date fields hold the portal's midnight (UTC+3) and `crm.item.list` reads filter times in the webhook user's time zone (US Eastern), so the quote-date filter is shifted into it; stage history takes the portal's offset; service request dates are the webhook user's days, as in `crm_service_request_summary`. The tool returns `card`, the standard message, and the model is told to answer with it as it is.
+
 ## Bitrix chat bot
 
 The TNI Assistant bot answers in Bitrix24 chat with the same assistant, tools and limits. It runs as the `bitrix-bot` process (settings in [`CONFIGURATION.md`](CONFIGURATION.md#bitrix-chat-bot)) and uses Chatbots 2.0 in fetch mode, so it needs only outbound HTTPS.
@@ -96,7 +107,8 @@ The TNI Assistant bot answers in Bitrix24 chat with the same assistant, tools an
 - Links: answers link only to Bitrix CRM records (deals, service requests), never into TNI Ops, because a group chat shows every answer to everyone in it, Bitrix-only people too. The instructions tell the model to name a TNI Ops record instead of pointing to a link.
 - Group chats: the bot answers only when tagged, and quotes the question. A link code that appears in a group message is cancelled at once, because anyone there could use it.
 - Confirmation: COI and new-holder cards have a button that posts "Generate COI #1234" as whoever presses it. Only the person who asked can confirm. The certificate PDF is uploaded to the chat and recorded with the `bitrix_upload` delivery channel. Other actions are confirmed in TNI Ops: the answer says so in plain text, and the person opens the conversation in the assistant panel there.
-- Commands: `/help`, `/new` (fresh conversation), `/link CODE`.
+- Commands: `/help`, `/new` (fresh conversation), `/link CODE`, `/summary [day [day]]` (the daily summary, below).
+- Daily summary: `/summary` runs the `daily_summary` tool as the linked person, through the same executor and permission checks as a chat question, and sends its card with no model call. Each deal and service request id in it is a link. Without dates it covers yesterday, and on a Monday Friday to Sunday; `/summary 2026-10-23` is one day, two dates a range of at most 7 days. A question such as "summarize yesterday" reaches the same tool through the assistant (skill `daily-summary`). It is for admins only: it needs `daily_summary.read`, which the `chat` role (Bitrix-only members) does not have, so they get "The daily summary is for admins." and neither the tool nor its skill is offered to them.
 - Delivery: events go into `bitrix_bot_inbox` in the same transaction that moves the poll offset, and each reply runs with the idempotency key `bitrix-event-<event id>`. A crash neither loses a message nor answers it twice.
 - Answers are also kept in Bitrix chat history, under Bitrix's own retention, outside `AGENT_CONTENT_DAYS`. The Bitrix user who created the bot's webhook is shown as the bot's creator.
 - Profile picture: `python scripts/register_bitrix_bot.py --avatar FILE` (PNG, JPEG or GIF).

@@ -39,7 +39,7 @@ from core.application.agent.logs import log_failure
 from core.application.agent.store import AgentStore, TurnCommand
 from core.application.authorization import Capability, UserRole, capabilities_for_role
 from core.application.bitrix_bot import inbox
-from core.application.bitrix_bot.formatting import ReplyLink, inert, to_bitrix
+from core.application.bitrix_bot.formatting import ReplyLink, inert, linked_card, to_bitrix
 from core.application.bitrix_bot.links import active_link, cancel_codes, codes_in, link_by_code
 from core.application.bitrix_bot.settings import BitrixBotSettings
 from core.application.coi_composition import COI_GENERATE_PDF_JOB_TYPE
@@ -99,7 +99,7 @@ CARD_LONG_VALUE_CHARS = 2000
 _COMMAND = re.compile(r"^/(\w{1,30})(?:\s+(.*))?$", re.DOTALL)
 # Before linking nothing goes to the assistant, so "link CODE" works too.
 _PLAIN_LINK = re.compile(r"^link\s+(\S.*)$", re.IGNORECASE | re.DOTALL)
-COMMANDS = frozenset({"help", "new", "link"})
+COMMANDS = frozenset({"help", "new", "link", "summary"})
 # What a confirmation button sends as the person pressing it: its words and the
 # card number, like "Generate COI #4821".
 _PRESS = re.compile(r"^(.{1,40}?)\s+#(\d{4})$")
@@ -142,7 +142,17 @@ HELP = (
     "Ask me about policies, customers, certificates or Bitrix deals, like: "
     "Which policies expire this month?\n\n"
     "For a COI, press Generate COI on the card and the PDF arrives here.\n\n"
+    "/summary (admins): yesterday's intakes, sales, quotes, cancellations and requests "
+    "(/summary 2026-10-23 for one day, or two dates for up to a week)\n"
     "/new: start a fresh conversation\n/help: show this message"
+)
+SUMMARY_USAGE = (
+    "Use /summary, /summary 2026-10-23, or /summary 2026-10-19 2026-10-23 (up to 7 days)."
+)
+SUMMARY_FAILED = "I couldn't make the summary. Try again in a minute."
+SUMMARY_ADMINS_ONLY = "The daily summary is for admins."
+_SUMMARY_DATES = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})(?:\s+(?:to\s+)?(\d{4}-\d{2}-\d{2}))?$", re.IGNORECASE
 )
 RUN_FAILURES = {
     "agent.deadline": "That took too long, so I stopped. Try a narrower question.",
@@ -215,7 +225,19 @@ def strip_mentions(text: str, bot_id: int | None) -> str:
 
 
 def unknown_command(word: str) -> str:
-    return f"I don't know /{word}. Commands: /new, /help."
+    return f"I don't know /{word}. Commands: /summary, /new, /help."
+
+
+def summary_args(rest: str | None) -> dict[str, str] | None:
+    """The summary tool's days for ``/summary [day [day]]``; None when they don't parse."""
+
+    if not rest:
+        return {}
+    match = _SUMMARY_DATES.match(rest.strip())
+    if match is None:
+        return None
+    first, last = match.groups()
+    return {"day_from": first, "day_to": last or first}
 
 
 def card_number(action_id: str) -> str:
@@ -412,6 +434,8 @@ class Dispatcher:
         if name == "help":
             await self.send(item.dialog_id, HELP)
             return Outcome("answered")
+        if name == "summary":
+            return await self._summary(item, linked, rest)
         if name == "new":
             await self._db(
                 lambda session: self._forget_conversation(session, linked.link_id, item.dialog_id)
@@ -702,6 +726,50 @@ class Dispatcher:
         for action in buttons:
             await self._send_action_card(item.dialog_id, action, group=not item.is_private)
         return Outcome("answered", None, admission.run_id)
+
+    # The daily summary --------------------------------------------------------
+
+    async def _summary(self, item: inbox.InboxItem, linked: LinkedUser, rest: str | None):
+        """The daily summary tool, run as the linked person and formatted here: no model."""
+
+        args = summary_args(rest)
+        if args is None:
+            await self.send(item.dialog_id, SUMMARY_USAGE)
+            return Outcome("answered", "bitrix_bot.summary_usage")
+        started = await self._agent(item, linked)
+        if isinstance(started, Outcome):
+            return started
+        service, _ = started
+        if not service.context.has_capability(Capability.DAILY_SUMMARY_READ):
+            await self.send(item.dialog_id, SUMMARY_ADMINS_ONLY, reply_to=self._reply_to(item))
+            return Outcome("answered", "bitrix_bot.summary_not_allowed")
+        await self._thinking(item.dialog_id)
+        allowed = frozenset(tool.name for tool in service.registry.visible_tools(service.context))
+        outcome = await asyncio.to_thread(
+            service.executor.execute,
+            "daily_summary",
+            args,
+            context=service.context,
+            allowed=allowed,
+            check_active=service.check_active,
+        )
+        reply = self._reply_to(item)
+        if outcome.status == "invalid_arguments":
+            await self.send(item.dialog_id, SUMMARY_USAGE, reply_to=reply)
+            return Outcome("answered", "bitrix_bot.summary_usage")
+        if outcome.status != "ok":
+            message = outcome.envelope.get("message") if outcome.status == "unavailable" else None
+            await self.send(item.dialog_id, message or SUMMARY_FAILED, reply_to=reply)
+            return Outcome("answered", f"bitrix_bot.summary_{outcome.status}")
+        portal = bitrix_portal_url(self.runtime.settings)
+        links = {
+            str(source["id"]): deal_url(portal, str(source["id"]))
+            for source in outcome.envelope.get("evidence") or []
+            if source.get("kind") in CRM_KINDS and portal
+        }
+        card = str((outcome.envelope.get("data") or {}).get("card") or "")
+        await self._send_all(item.dialog_id, linked_card(card, links), reply_to=reply)
+        return Outcome("answered")
 
     # Confirmation buttons -----------------------------------------------------
 

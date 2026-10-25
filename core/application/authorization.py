@@ -57,6 +57,8 @@ class Capability(str, Enum):
     AGENT_USE = "agent.use"
     AGENT_SKILLS_MANAGE = "agent.skills.manage"
     BITRIX_READ = "bitrix.read"
+    # The agency-wide daily summary (sales, premium per CCM): admins only.
+    DAILY_SUMMARY_READ = "daily_summary.read"
     DOCUMENT_VERIFY = "document.verify"
 
 
