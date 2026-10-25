@@ -151,6 +151,7 @@ SUMMARY_USAGE = (
 )
 SUMMARY_FAILED = "I couldn't make the summary. Try again in a minute."
 SUMMARY_ADMINS_ONLY = "The daily summary is for admins."
+SUMMARY_CHARTS_FAILED = "I couldn't send the charts this time; the numbers above are complete."
 _SUMMARY_DATES = re.compile(
     r"^(\d{4}-\d{2}-\d{2})(?:\s+(?:to\s+)?(\d{4}-\d{2}-\d{2}))?$", re.IGNORECASE
 )
@@ -748,7 +749,7 @@ class Dispatcher:
         outcome = await asyncio.to_thread(
             service.executor.execute,
             "daily_summary",
-            args,
+            {**args, "with_trend": True},
             context=service.context,
             allowed=allowed,
             check_active=service.check_active,
@@ -767,9 +768,40 @@ class Dispatcher:
             for source in outcome.envelope.get("evidence") or []
             if source.get("kind") in CRM_KINDS and portal
         }
-        card = str((outcome.envelope.get("data") or {}).get("card") or "")
+        data = outcome.envelope.get("data") or {}
+        card = str(data.get("card") or "")
         await self._send_all(item.dialog_id, linked_card(card, links), reply_to=reply)
+        await self._send_charts(item.dialog_id, data)
         return Outcome("answered")
+
+    async def _send_charts(self, dialog_id: str, data: dict[str, Any]) -> None:
+        """The summary's page of charts after its text: a PNG to look at, the PDF to keep.
+
+        The page holds counts and staff names, no customer's. The text has already
+        been sent, so a page that fails is said in one line instead of failing the reply.
+        """
+
+        if not (data.get("trend") or {}).get("days"):
+            return
+        from core.application.daily_summary_report import render_pdf, render_png
+
+        try:
+            pdf = await asyncio.to_thread(render_pdf, data)
+            png = await asyncio.to_thread(render_png, pdf)
+        except Exception as exc:
+            log_failure(logger, "daily summary charts failed", exc)
+            await self.send(dialog_id, SUMMARY_CHARTS_FAILED)
+            return
+        name = f"daily-summary-{data['day_from']}"
+        if data.get("day_to") != data.get("day_from"):
+            name += f"-to-{data['day_to']}"
+        for filename, content in ((f"{name}.png", png), (f"{name}.pdf", pdf)):
+            try:
+                await asyncio.to_thread(self.client.upload_file, dialog_id, filename, content)
+            except (BitrixApiError, ValueError) as exc:
+                log_failure(logger, "daily summary charts not delivered", exc)
+                await self.send(dialog_id, SUMMARY_CHARTS_FAILED)
+                return
 
     # Confirmation buttons -----------------------------------------------------
 

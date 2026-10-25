@@ -303,11 +303,40 @@ def test_summary_is_the_tools_card_with_deal_links_and_no_model(world, monkeypat
     assert "[b]Intakes: 3[/b] (Ayaz 2, Anwar 1)" in sent
     assert "[url=https://tni.bitrix24.com/crm/deal/details/200001/]#200001[/url]" in sent
     assert world["model"].calls == 0
+    # Then the page of charts: an image to look at, the PDF to keep.
+    uploads = world["fake"].uploads
+    assert [name for _, name, _, _ in uploads] == [
+        "daily-summary-2026-10-23.png",
+        "daily-summary-2026-10-23.pdf",
+    ]
+    assert uploads[0][2][1:4] == b"PNG" and uploads[1][2].startswith(b"%PDF")
 
     for wrong in ("/summary last week", "/summary 2026-10-01 2026-10-23"):
         cycle(world, event(wrong))
         assert world["fake"].texts()[-1] == texts.SUMMARY_USAGE
     assert world["model"].calls == 0
+
+
+def test_charts_bitrix_refused_are_said_in_one_line_after_the_numbers(world, monkeypatch):
+    from core.application.agent.features.bitrix import clear_option_cache
+    from integrations.bitrix.client import BitrixClient
+    from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
+    from tests.test_daily_summary import stock_portal
+
+    clear_option_cache()
+    portal = FakeBitrix()
+    runtime = world["runtime"]
+    runtime.crm_client = lambda: BitrixClient(
+        WEBHOOK, http_session=portal, min_interval=0, retry_delays=(), sleep=lambda _: None
+    )
+    stock_portal(runtime, portal, monkeypatch)
+    link(world)
+    world["fake"].fail_uploads = 1
+    cycle(world, event("/summary 2026-10-23"))
+    *_, card, note = world["fake"].texts()
+    assert card.startswith("[b]Daily summary: Fri, Oct 23, 2026[/b]")
+    assert note == texts.SUMMARY_CHARTS_FAILED
+    assert world["fake"].uploads == []
 
 
 def test_bitrix_only_members_are_told_the_summary_is_for_admins(world):

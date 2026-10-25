@@ -7,16 +7,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pymupdf
 import pytest
 
 from core.application.agent.features import daily_summary as ds
 from core.application.agent.skills import skill_catalog_text
 from core.application.bitrix_bot.formatting import linked_card
+from core.application.daily_summary_report import render_pdf, render_png
 from core.application.errors import ResourceNotFoundError
 from core.database import DocumentIssuance
 from core.platform.unit_of_work import UnitOfWork
 from integrations.bigquery import BigQueryClient, BigQueryError
-from integrations.bitrix.client import CANCELED_DATE_FIELD, QUOTED_AT_FIELD
+from integrations.bitrix.client import QUOTED_AT_FIELD
 from tests import test_agent_bitrix
 from tests.test_agent_bitrix import FakeBitrix, execute
 
@@ -25,6 +27,7 @@ bitrix_world = test_agent_bitrix.world
 
 DAY = "2026-10-23"
 AGENT = "ufCrm_1671636465"
+SUBJECT = "ufCrm_1760091956"
 # Deals on the fake portal for Fri Oct 23, stored the way the production portal stores them.
 DEALS = [
     {
@@ -58,17 +61,48 @@ DEALS = [
         "title": "Canceled Customer",
         "stageId": "LOSE",
         "assignedById": 544,
-        CANCELED_DATE_FIELD: "2026-10-23T03:00:00+03:00",
     },
     {
         "id": 200005,
         "categoryId": 0,
         "title": "Rejected Customer",
         "stageId": "JUNK",
-        "closed": "Y",
-        "closedate": "2026-10-23T03:00:00+03:00",
         "assignedById": 646,
     },
+    {
+        # Moved to Canceled that day, then back: not a cancellation.
+        "id": 200006,
+        "categoryId": 0,
+        "title": "Cancel Undone",
+        "stageId": "NEW",
+        "assignedById": 7,
+    },
+    # Customer Service requests closed that day.
+    {
+        "id": 70011,
+        "categoryId": 6,
+        "title": "Completed Request",
+        "stageId": "C6:WON",
+        SUBJECT: 2,
+        "createdTime": "2026-10-20T09:00:00",
+    },
+    {
+        "id": 70012,
+        "categoryId": 6,
+        "title": "Failed Request",
+        "stageId": "C6:LOSE",
+        SUBJECT: 1,
+        "createdTime": "2026-10-20T09:00:00",
+    },
+]
+# Moves on Fri Oct 23, US Eastern, as stage history records them.
+MOVES = [
+    (50, 200003, "18", "2026-10-23T10:00:00-04:00"),
+    (51, 200004, "LOSE", "2026-10-23T11:00:00-04:00"),
+    (52, 200006, "LOSE", "2026-10-23T12:00:00-04:00"),
+    (53, 200005, "JUNK", "2026-10-23T13:00:00-04:00"),
+    (54, 70011, "C6:WON", "2026-10-23T14:00:00-04:00"),
+    (55, 70012, "C6:LOSE", "2026-10-23T15:00:00-04:00"),
 ]
 
 
@@ -83,6 +117,20 @@ class FakeFunnel:
         if self.fail:
             raise BigQueryError("BigQuery did not answer.")
         self.params.append(params)
+        if "UNION ALL" in sql:
+            # The 7-day window: per day and CCM, intakes then sales.
+            return [
+                {"kind": "intake", "day": date(2026, 10, 22), "ccm": "Keily", "n": 4,
+                 "premium": None},
+                {"kind": "intake", "day": date(2026, 10, 23), "ccm": "Keily", "n": 1,
+                 "premium": None},
+                {"kind": "intake", "day": date(2026, 10, 23), "ccm": "Riley", "n": 2,
+                 "premium": None},
+                {"kind": "sale", "day": date(2026, 10, 22), "ccm": "Jennie", "n": 2,
+                 "premium": Decimal(9000)},
+                {"kind": "sale", "day": date(2026, 10, 23), "ccm": "Jennie", "n": 1,
+                 "premium": Decimal(6841)},
+            ]  # fmt: skip
         if "v_intakes_clean" in sql:
             return [
                 {"team": "Anwar", "ccm": "Keily", "source_group": "Expedite",
@@ -105,13 +153,14 @@ def stock_portal(runtime, fake, monkeypatch) -> FakeFunnel:
     """Oct 23's deals on the fake portal, and the sheets connected to a fake BigQuery."""
 
     fake.extra_deals = [dict(deal) for deal in DEALS]
-    fake.stage_history.append(
-        {
-            "ID": 50,
-            "OWNER_ID": 200003,
-            "STAGE_ID": "18",
-            "CREATED_TIME": "2026-10-23T10:00:00+03:00",
-        }
+    fake.stage_history += [
+        {"ID": n, "OWNER_ID": deal, "STAGE_ID": stage, "CREATED_TIME": moved}
+        for n, deal, stage, moved in MOVES
+    ]
+    monkeypatch.setattr(
+        test_agent_bitrix,
+        "STAGES",
+        [*test_agent_bitrix.STAGES, ("DEAL_STAGE_6", "C6:LOSE", "Fail", "failure")],
     )
     answer = FakeBitrix.answer
 
@@ -162,11 +211,21 @@ def test_a_day_counts_the_sheets_and_bitrix_and_formats_one_card(day):
     assert data["intakes"]["returning"] == 1
     assert data["sales"]["total"] == 1
     assert funnel.params[0] == {"day_from": date(2026, 10, 23), "day_to": date(2026, 10, 23)}
-    # The quote date's day and the deal moved to Quoted without one; not the day before.
-    assert [d["deal_id"] for d in data["quoted"]["deals"]] == [200001, 200003]
+    # Moved to Quoted that day, and a quote date with no move; not the day before.
+    assert [d["deal_id"] for d in data["quoted"]["deals"]] == [200003, 200001]
     assert data["quoted"]["total"] == 2
+    # Still canceled: the cancellation undone the same day does not count.
     assert [d["deal_id"] for d in data["canceled"]["deals"]] == [200004]
     assert [d["deal_id"] for d in data["rejected"]["deals"]] == [200005]
+    requests = data["service_requests"]
+    assert requests["closed"] == 2
+    assert requests["closed_by_result"] == [
+        {"name": "completed", "count": 1},
+        {"name": "failed", "count": 1},
+    ]
+    assert requests["failed"] == [
+        {"request_id": 70012, "title": "Failed Request", "subject": "Request documents"}
+    ]
     assert data["certificates_issued"] == 2
 
     card = data["card"]
@@ -179,12 +238,14 @@ def test_a_day_counts_the_sheets_and_bitrix_and_formats_one_card(day):
     assert "- Canceled Customer #200004 (Roberta Nash)" in card
     assert "**COIs issued: 2**" in card
     assert "Sheets as of Oct 24, 8:42 PM ET." in card
+    assert "- Failed: Failed Request #70012, Request documents" in card
     linked = {e["id"] for e in outcome.envelope["evidence"] if e["kind"] == "crm_deal"}
     assert linked == {200001, 200003, 200004, 200005}
+    assert {"kind": "crm_service_request", "id": 70012} in outcome.envelope["evidence"]
 
 
-def test_the_quote_date_is_read_in_the_webhook_users_time_zone(day):
-    """The portal stores midnight at UTC+3 and filters in the webhook user's zone."""
+def test_bitrix_days_are_us_eastern(day):
+    """Stage history is asked for Eastern midnights; a quote date for its own date."""
 
     world, fake, _ = day
     execute(world, "daily_summary", {"day_from": DAY})
@@ -194,11 +255,27 @@ def test_the_quote_date_is_read_in_the_webhook_users_time_zone(day):
         if method == "batch"
         for command in payload["cmd"].values()
     ]
-    quoted = next(c for c in commands if QUOTED_AT_FIELD in c)
-    assert f"%3E%3D{QUOTED_AT_FIELD}%5D=2026-10-22T17%3A00%3A00" in quoted
-    assert f"%3C{QUOTED_AT_FIELD}%5D=2026-10-23T17%3A00%3A00" in quoted
-    history = next(c for c in commands if c.startswith("crm.stagehistory.list"))
-    assert "2026-10-23T00%3A00%3A00%2B03%3A00" in history
+    history = [c for c in commands if c.startswith("crm.stagehistory.list")]
+    assert history and all("-04%3A00" in c and "%2B03" not in c for c in history)
+    assert any("CREATED_TIME%5D=2026-10-23T00%3A00%3A00-04%3A00" in c for c in history)
+    # The quote date holds the portal's midnight (UTC+3); crm.item.list reads filter
+    # times in the webhook user's zone, so Oct 23 is 5 PM Oct 22 to 5 PM Oct 23 there.
+    listed = [payload for method, payload in fake.calls if method == "crm.item.list"]
+    quoted = next(p["filter"] for p in listed if f">={QUOTED_AT_FIELD}" in p["filter"])
+    assert quoted[f">={QUOTED_AT_FIELD}"] == "2026-10-22T17:00:00"
+    assert quoted[f"<{QUOTED_AT_FIELD}"] == "2026-10-23T17:00:00"
+
+
+@pytest.mark.parametrize(
+    ("moved", "eastern_day"),
+    [
+        ("2026-10-24T02:00:00+03:00", date(2026, 10, 23)),  # 7 PM Eastern on the 23rd
+        ("2026-10-23T05:00:00+03:00", date(2026, 10, 22)),  # 10 PM Eastern on the 22nd
+        ("2026-11-02T03:00:00+00:00", date(2026, 11, 1)),  # after the switch to EST
+    ],
+)
+def test_a_bitrix_time_counts_on_its_eastern_day(moved, eastern_day):
+    assert ds._eastern_day(moved) == eastern_day
 
 
 def test_the_bitrix_parts_stay_when_the_sheets_are_not_connected(day):
@@ -271,6 +348,93 @@ def test_a_summary_covers_at_most_seven_days():
         ds.DailySummaryInput(day_from="2026-10-19", day_to="2026-10-26")
     with pytest.raises(ValueError):
         ds.DailySummaryInput(day_from="2026-10-23", day_to="2026-10-22")
+
+
+def test_the_week_counts_each_day_the_way_the_summary_counts_its_day(day):
+    world, fake, _ = day
+    fake.extra_deals.append(
+        {"id": 70010, "categoryId": 6, "title": "Request", "stageId": "C6:EXECUTING",
+         "createdTime": "2026-10-23T10:00:00"}
+    )  # fmt: skip
+    outcome = execute(world, "daily_summary", {"day_from": DAY, "with_trend": True})
+    data = outcome.envelope["data"]
+    days = {row["day"]: row for row in data["trend"]["days"]}
+
+    assert list(days) == [f"2026-10-{n}" for n in range(17, 24)]
+    assert days[DAY] == {
+        "day": DAY,
+        "intakes": 3,
+        "sales": 1,
+        "premium": "6841",
+        "quoted": 2,
+        "canceled": 1,
+        "requests": 1,
+    }
+    # The quote date's day, and the deal moved to Quoted without one, as in the headline.
+    assert days[DAY]["quoted"] == data["quoted"]["total"]
+    assert days["2026-10-22"]["quoted"] == 1
+    assert days["2026-10-22"]["intakes"] == 4
+    assert days["2026-10-17"] == {
+        "day": "2026-10-17",
+        "intakes": 0,
+        "sales": 0,
+        "premium": "0",
+        "quoted": 0,
+        "canceled": 0,
+        "requests": 0,
+    }
+    assert data["trend"]["quotes_by_agent"] == [
+        {"name": "Robin Hale", "count": 2},
+        {"name": "Dana Wells", "count": 1},
+    ]
+    assert data["trend"]["by_ccm"][0] == {
+        "name": "Jennie",
+        "intakes": 0,
+        "sales": 3,
+        "premium": "15841",
+    }
+
+
+def test_the_week_is_left_out_unless_asked_for(day):
+    world, _, funnel = day
+    data = execute(world, "daily_summary", {"day_from": DAY}).envelope["data"]
+    assert "trend" not in data
+    assert not any("UNION ALL" in str(params) for params in funnel.params)
+
+
+def test_the_chart_page_is_one_page_with_the_numbers_and_an_image(day):
+    world, _, _ = day
+    data = execute(world, "daily_summary", {"day_from": DAY, "with_trend": True}).envelope["data"]
+    # A name Helvetica cannot draw is replaced, not a crash.
+    data["trend"]["quotes_by_agent"][0]["name"] = "Şükrü Ağa"
+    pdf = render_pdf(data)
+    with pymupdf.open(stream=pdf, filetype="pdf") as document:
+        assert document.page_count == 1
+        text = document[0].get_text()
+    for expected in (
+        "Daily summary: Fri, Oct 23, 2026",
+        "Other weekdays avg",
+        "$6,841",
+        "By CCM",
+        "Jennie",
+        "Quotes by agent",
+        "?ükrü A?a",
+        "Requests opened by subject",
+        "Oct 24, 8:42 PM ET",
+    ):
+        assert expected in text, expected
+    assert render_png(pdf).startswith(b"\x89PNG")
+
+
+def test_the_chart_page_says_what_is_missing(day):
+    world, _, _ = day
+    world[3].funnel_client = lambda: FakeFunnel(fail=True)
+    data = execute(world, "daily_summary", {"day_from": DAY, "with_trend": True}).envelope["data"]
+    assert data["trend"]["days"][-1]["intakes"] is None
+    assert data["trend"]["days"][-1]["quoted"] == 2
+    with pymupdf.open(stream=render_pdf(data), filetype="pdf") as document:
+        text = document[0].get_text()
+    assert "Not available" in text and "Quoted" in text
 
 
 def test_bigquery_rows_become_python_values_and_slow_jobs_are_polled():

@@ -7,16 +7,17 @@ rejections and service requests come live from Bitrix; certificates issued from
 the application's issuance log. BigQuery and Bitrix are read at the same time,
 and a part that fails is reported as unavailable instead of failing the rest.
 
-Days are calendar dates. Bitrix's date fields and its stage history are the
-portal's days; the sheets carry the date staff typed; certificates use the US
-Eastern day.
+Every day is a US Eastern day. Bitrix events are placed by stage history's
+timestamps; the sheets carry the date staff typed; certificates use the issuance
+time. A Bitrix quote date holds only a date, so it is used as written, and only
+for a deal never moved into Quoted.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta, timezone
@@ -43,9 +44,11 @@ from core.application.agent.features.bitrix import (
     _batch_command,
     _count,
     _deal_listing,
+    _enums,
     _free_text,
-    _general_stages,
+    _option,
     _people,
+    _stage_table,
     crm_service_request_summary,
 )
 from core.application.agent.logs import log_failure
@@ -54,12 +57,13 @@ from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
 from core.application.errors import ApplicationError
 from integrations.bigquery import BigQueryError
 from integrations.bitrix.client import (
-    CANCELED_DATE_FIELD,
     DEAL_ENTITY_TYPE_ID,
     GENERAL_CATEGORY_ID,
     QUOTED_AT_FIELD,
     RESPONSIBLE_AGENT_FIELD,
     SALES_MANAGER_FIELD,
+    SERVICE_CATEGORY_ID,
+    SERVICE_SUBJECT_FIELD,
     BitrixApiError,
     BitrixClient,
 )
@@ -71,13 +75,19 @@ CAPABILITIES = (*READ, Capability.DAILY_SUMMARY_READ)
 MAX_DAYS = 7
 # The production portal's time zone (UTC+3, no daylight saving): its date fields hold
 # its own midnight, like 2026-10-23T00:00:00+03:00 (checked 2026-10-25).
-PORTAL_OFFSET = "+03:00"
 PORTAL_ZONE = timezone(timedelta(hours=3))
 _ZONES: dict[str, ZoneInfo] = {}
 # Deals listed by name per section; the counts always cover every deal.
 LIST_LIMIT = 25
 # One Bitrix page; a longer list says how many were left out.
 PAGE = 50
+# The charts' window: this many days ending on the last day summarized.
+TREND_DAYS = 7
+# Stage moves and quote dates one summary reads per kind (closed requests, the
+# largest, were about 35 a working day in Oct 2026).
+HISTORY_LIMIT = 1000
+# A closed request's result by its final stage's meaning.
+REQUEST_RESULTS = {"success": "completed", "failure": "failed"}
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]+$")
 SHEET_COPIES = ("intakes_anwar_team_native", "intakes_ayaz_team_native", "sales_native")
 
@@ -93,6 +103,18 @@ SELECT team, ccm, carrier, product_group, is_canceled AS canceled, COUNT(*) AS n
 FROM `{project}.{dataset}.v_sales_clean`
 WHERE sale_date BETWEEN @day_from AND @day_to
 GROUP BY team, ccm, carrier, product_group, canceled
+"""
+TREND_SQL = """
+SELECT 'intake' AS kind, intake_date AS day, ccm, COUNT(*) AS n,
+  CAST(NULL AS NUMERIC) AS premium
+FROM `{project}.{dataset}.v_intakes_clean`
+WHERE intake_date BETWEEN @day_from AND @day_to
+GROUP BY day, ccm
+UNION ALL
+SELECT 'sale', sale_date, ccm, COUNT(*), SUM(premium_price)
+FROM `{project}.{dataset}.v_sales_clean`
+WHERE sale_date BETWEEN @day_from AND @day_to
+GROUP BY sale_date, ccm
 """
 COPIED_SQL = """
 SELECT MIN(last_modified_time) AS copied_ms
@@ -110,6 +132,10 @@ class DailySummaryInput(ToolInput):
         default=None,
         description=f"YYYY-MM-DD: the last day, at most {MAX_DAYS} days in all. Default "
         "day_from, or Sunday when the default starts on Friday.",
+    )
+    with_trend: bool = Field(
+        default=False,
+        description=f"Also each of the {TREND_DAYS} days ending on day_to, for charts.",
     )
 
     @field_validator("day_from", "day_to")
@@ -210,7 +236,42 @@ def _sheets(client: Any, project: str, dataset: str, first: date, last: date) ->
     return {"intakes": intakes, "sales": sales, "sheets_copied_at": copied_at}
 
 
+def _sheets_trend(client: Any, project: str, dataset: str, start: date, last: date):
+    """Intakes, sales and premium per day, and per CCM over the whole window."""
+
+    if not (_IDENTIFIER.match(project) and _IDENTIFIER.match(dataset)):
+        raise BigQueryError("The BigQuery project or dataset name is not valid.")
+    rows = client.query(
+        TREND_SQL.format(project=project, dataset=dataset), {"day_from": start, "day_to": last}
+    )
+    days: dict[date, dict[str, Any]] = {}
+    people: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        day = days.setdefault(row["day"], {"intakes": 0, "sales": 0, "premium": Decimal(0)})
+        person = people.setdefault(
+            row["ccm"] or "Unknown", {"intakes": 0, "sales": 0, "premium": Decimal(0)}
+        )
+        if row["kind"] == "intake":
+            day["intakes"] += row["n"]
+            person["intakes"] += row["n"]
+        else:
+            day["sales"] += row["n"]
+            day["premium"] += row["premium"] or Decimal(0)
+            person["sales"] += row["n"]
+            person["premium"] += row["premium"] or Decimal(0)
+    by_ccm = sorted(
+        ({"name": name, **values} for name, values in people.items()),
+        key=lambda row: (-row["sales"], -row["intakes"], row["name"]),
+    )
+    return {"days": days, "by_ccm": by_ccm}
+
+
 # Bitrix ----------------------------------------------------------------------
+#
+# Every Bitrix event counts on its US Eastern day. Stage history records when each
+# move happened, so quotes, cancellations, rejections and closed requests come from
+# it. Quoted [data/time] holds only a date (the portal's midnight), so a quote date
+# counts only for a deal never moved into Quoted around that day.
 
 
 def _deal(item: dict[str, Any], names: dict[str, str], person_field: str) -> dict[str, Any]:
@@ -246,128 +307,307 @@ def _portal_midnight(day: date, zone: ZoneInfo) -> str:
     return moment.replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-def _crm(client: BitrixClient, first: date, last: date) -> dict[str, Any]:
-    after = (last + timedelta(days=1)).isoformat()
-    start = first.isoformat()
+def _eastern_midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=business_time.EASTERN)
+
+
+def _in_zone(moment: datetime, zone: ZoneInfo) -> str:
+    """``moment`` as a time without offset in ``zone``, the way crm.item.list filters."""
+
+    return moment.astimezone(zone).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def _eastern_day(value: Any) -> date | None:
+    try:
+        return business_time.eastern_date(datetime.fromisoformat(str(value)))
+    except ValueError:
+        return None
+
+
+def _calendar_day(value: Any) -> date | None:
+    """A date-only value's own date, whatever offset Bitrix wrote after it."""
+
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _history_command(stage_ids: list[str], since: datetime, before: datetime, start: int = 0):
+    return _batch_command(
+        "crm.stagehistory.list",
+        {
+            "entityTypeId": DEAL_ENTITY_TYPE_ID,
+            # Stage history honors the offset, so these are Eastern midnights.
+            "filter": {
+                "@STAGE_ID": stage_ids,
+                ">=CREATED_TIME": since.isoformat(),
+                "<CREATED_TIME": before.isoformat(),
+            },
+            "select": ["OWNER_ID", "CREATED_TIME"],
+            "order": {"ID": "ASC"},
+            "start": start,
+        },
+    )
+
+
+def _history(client: BitrixClient, wanted: dict[str, tuple[list[str], datetime, datetime]]):
+    """Every move into each key's stages between its two moments, and whether any was cut."""
+
+    keys = {key: value for key, value in wanted.items() if value[0]}
+    first = _batch_all(client, {key: _history_command(*value) for key, value in keys.items()})
+    if first["failed"]:
+        raise BitrixApiError("Bitrix refused the stage history.")
+    rows = {key: _items(first, key) for key in keys}
+    pages: dict[str, str] = {}
+    cut = False
+    for key, value in keys.items():
+        total = first["total"].get(key) or len(rows[key])
+        cut |= total > HISTORY_LIMIT
+        for start in range(PAGE, min(total, HISTORY_LIMIT), PAGE):
+            pages[f"{key}@{start}"] = _history_command(*value, start=start)
+    if pages:
+        found = _batch_all(client, pages)
+        if found["failed"]:
+            raise BitrixApiError("Bitrix refused the stage history.")
+        for name in pages:
+            rows[name.split("@")[0]] += _items(found, name)
+    return {key: rows.get(key, []) for key in wanted}, cut
+
+
+def _days_by_deal(rows: list[dict[str, Any]]) -> dict[str, set[date]]:
+    found: dict[str, set[date]] = defaultdict(set)
+    for row in rows:
+        day = _eastern_day(row.get("CREATED_TIME"))
+        if str(row.get("OWNER_ID") or "").isdigit() and day is not None:
+            found[str(row["OWNER_ID"])].add(day)
+    return found
+
+
+def _details(client: BitrixClient, deal_ids: set[str]) -> dict[str, dict[str, Any]]:
+    """Title, stage and people of each deal, 50 to a command, in as few batches as needed."""
+
+    ordered = sorted(deal_ids, key=int)
+    select = [
+        "id",
+        "title",
+        "stageId",
+        "categoryId",
+        SALES_MANAGER_FIELD,
+        RESPONSIBLE_AGENT_FIELD,
+        SERVICE_SUBJECT_FIELD,
+    ]
+    commands = {
+        f"d{n}": _deal_listing({"@id": ordered[n : n + PAGE]}, select)
+        for n in range(0, len(ordered), PAGE)
+    }
+    if not commands:
+        return {}
+    found = _batch_all(client, commands)
+    if found["failed"]:
+        raise BitrixApiError("Bitrix refused the deals.")
+    return {str(item["id"]): item for key in commands for item in _items(found, key)}
+
+
+def _bitrix_events(client: BitrixClient, start: date, last: date) -> dict[str, Any]:
+    """Quotes, cancellations, rejections and closed requests from ``start`` to ``last``.
+
+    Each maps a deal id to its Eastern days in the window. A canceled, rejected or
+    closed deal counts only while it is still in that stage: a cancellation undone
+    is not one.
+    """
+
     zone = _webhook_zone(client)
-    general = _general_stages(client)
+    table = _stage_table(client)
+    general = [s for s in table if s["category_id"] == GENERAL_CATEGORY_ID]
     quoted = [s["id"] for s in general if s["name"].strip().lower() == "quoted"]
     canceled = [s["id"] for s in general if s["semantics"] == "apology"]
     rejected = [s["id"] for s in general if s["semantics"] == "failure"]
-    pick = ["id", "title", "stageId", SALES_MANAGER_FIELD, RESPONSIBLE_AGENT_FIELD]
-    general_only = {"categoryId": GENERAL_CATEGORY_ID}
-    commands = {
-        # Quoted [data/time] holds the portal's midnight; filters read the webhook
-        # user's zone, so the portal's day is shifted into it.
-        "quoted": _deal_listing(
-            {
-                **general_only,
-                f">={QUOTED_AT_FIELD}": _portal_midnight(first, zone),
-                f"<{QUOTED_AT_FIELD}": _portal_midnight(last + timedelta(days=1), zone),
-            },
-            pick,
-        ),
-        "canceled": _deal_listing(
-            {
-                **general_only,
-                "@stageId": canceled,
-                f">={CANCELED_DATE_FIELD}": start,
-                f"<{CANCELED_DATE_FIELD}": after,
-            },
-            pick,
-        ),
-        "rejected": _deal_listing(
-            {
-                **general_only,
-                "@stageId": rejected,
-                "closed": "Y",
-                ">=closedate": start,
-                "<closedate": after,
-            },
-            pick,
-        ),
-    }
-    if quoted:
-        commands["moved_to_quoted"] = _batch_command(
-            "crm.stagehistory.list",
-            {
-                "entityTypeId": DEAL_ENTITY_TYPE_ID,
-                # Stage history honors an offset: the portal's own day.
-                "filter": {
-                    "@STAGE_ID": quoted,
-                    ">=CREATED_TIME": f"{start}T00:00:00{PORTAL_OFFSET}",
-                    "<CREATED_TIME": f"{after}T00:00:00{PORTAL_OFFSET}",
-                },
-                "select": ["OWNER_ID"],
-                "order": {"ID": "ASC"},
-            },
-        )
-    if not canceled:
-        commands.pop("canceled")
-    if not rejected:
-        commands.pop("rejected")
-    found = _batch_all(client, commands)
+    done = [
+        s["id"]
+        for s in table
+        if s["category_id"] == SERVICE_CATEGORY_ID and s["semantics"] != "process"
+    ]
+    since, before = _eastern_midnight(start), _eastern_midnight(last + timedelta(days=1))
+    day = timedelta(days=1)
+    moves, cut = _history(
+        client,
+        {
+            # A day either side, to place quote dates of deals moved near the window.
+            "quoted": (quoted, since - day, before + day),
+            "canceled": (canceled, since, before),
+            "rejected": (rejected, since, before),
+            "requests": (done, since, before),
+        },
+    )
 
-    quote_items = _items(found, "quoted")
-    listed = {str(item["id"]) for item in quote_items}
-    # A deal moved to Quoted whose quote date was never set still counts as quoted.
-    moved = {
-        str(row.get("OWNER_ID"))
-        for row in _items(found, "moved_to_quoted")
-        if str(row.get("OWNER_ID") or "").isdigit()
-    }
-    missing = sorted(moved - listed, key=int)[:PAGE]
-    if missing:
-        extra = _batch_all(
-            client,
-            {"moved": _deal_listing({**general_only, "@id": missing}, pick)},
-        )
-        quote_items += _items(extra, "moved")
-    quote_total = _count(found, "quoted")
-    if quote_total is not None:
-        quote_total += len(missing)
+    quote_days = _days_by_deal(moves["quoted"])
+    for item in client.iter_deal_items(
+        select=["id", QUOTED_AT_FIELD],
+        filter_={
+            "categoryId": GENERAL_CATEGORY_ID,
+            f">={QUOTED_AT_FIELD}": _portal_midnight(start, zone),
+            f"<{QUOTED_AT_FIELD}": _portal_midnight(last + day, zone),
+        },
+        max_records=HISTORY_LIMIT,
+    ):
+        deal_id = str(item["id"])
+        dated = _calendar_day(item.get(QUOTED_AT_FIELD))
+        if deal_id not in quote_days and dated is not None:
+            quote_days[deal_id].add(dated)
+    cut |= client.last_list_truncated
 
+    def within(found: dict[str, set[date]]) -> dict[str, set[date]]:
+        kept = {deal: {d for d in days if start <= d <= last} for deal, days in found.items()}
+        return {deal: days for deal, days in kept.items() if days}
+
+    quotes = within(quote_days)
+    staying = {
+        "canceled": (within(_days_by_deal(moves["canceled"])), set(canceled)),
+        "rejected": (within(_days_by_deal(moves["rejected"])), set(rejected)),
+        "requests": (within(_days_by_deal(moves["requests"])), set(done)),
+    }
+    details = _details(client, set(quotes).union(*(found for found, _ in staying.values())))
+    events: dict[str, Any] = {"quoted": quotes}
+    for key, (found, stages) in staying.items():
+        events[key] = {
+            deal: days
+            for deal, days in found.items()
+            if str((details.get(deal) or {}).get("stageId")) in stages
+        }
     people = [
-        item.get(field)
+        (details.get(deal) or {}).get(field)
         for key, field in (
             ("quoted", RESPONSIBLE_AGENT_FIELD),
             ("canceled", SALES_MANAGER_FIELD),
             ("rejected", SALES_MANAGER_FIELD),
         )
-        for item in (quote_items if key == "quoted" else _items(found, key))
+        for deal in events[key]
     ]
-    names = _people(client, people)
-
-    def section(key: str, items: list[dict[str, Any]], person_field: str, total: int | None):
-        deals = [_deal(item, names, person_field) for item in items]
-        by_person = Counter(deal["person"] or "Unassigned" for deal in deals)
-        complete = total is not None and len(deals) >= total
-        return {
-            "total": total,
-            # Per person only when every deal was read.
-            "by_person": _ranked(by_person) if complete else [],
-            "deals": deals[:LIST_LIMIT],
-            "unavailable": key in found["failed"],
-        }
-
     return {
-        "quoted": section("quoted", quote_items, RESPONSIBLE_AGENT_FIELD, quote_total),
-        "canceled": section(
-            "canceled", _items(found, "canceled"), SALES_MANAGER_FIELD, _count(found, "canceled")
-        ),
-        "rejected": section(
-            "rejected", _items(found, "rejected"), SALES_MANAGER_FIELD, _count(found, "rejected")
-        ),
+        **events,
+        "details": details,
+        "names": _people(client, people),
+        "semantics": {s["id"]: s["semantics"] for s in table},
+        "subjects": _enums(client)[SERVICE_SUBJECT_FIELD],
+        "incomplete": cut,
     }
 
 
-def _requests(opened: RemoteStep, closed: RemoteStep) -> dict[str, Any]:
-    made, done = opened.run().data, closed.run().data
-    by_result = Counter()
-    for row in done["by_stage"]:
-        if row["count"]:
-            by_result[row["status"]] += row["count"]
-    failed = [r for r in done["newest"] if r.get("stage_status") == "lost"]
+def _on(found: dict[str, set[date]], first: date, last: date) -> list[str]:
+    """The deals with a day from ``first`` to ``last``, newest first."""
+
+    deals = [deal for deal, days in found.items() if any(first <= d <= last for d in days)]
+    return sorted(deals, key=int, reverse=True)
+
+
+def _crm(events: dict[str, Any], first: date, last: date) -> dict[str, Any]:
+    details, names = events["details"], events["names"]
+
+    def section(key: str, person_field: str) -> dict[str, Any]:
+        named = _on(events[key], first, last)
+        deals = [_deal(details[deal], names, person_field) for deal in named if deal in details]
+        return {
+            "total": len(named),
+            "by_person": _ranked(Counter(d["person"] or "Unassigned" for d in deals)),
+            "deals": deals[:LIST_LIMIT],
+        }
+
+    closed = _on(events["requests"], first, last)
+    results: Counter = Counter()
+    failed = []
+    for request in closed:
+        item = details.get(request) or {}
+        meaning = events["semantics"].get(str(item.get("stageId")), "process")
+        results[REQUEST_RESULTS.get(meaning, "closed")] += 1
+        if meaning == "failure":
+            failed.append(
+                {
+                    "request_id": int(request),
+                    "title": _free_text(item.get("title"), 80) or f"Request {request}",
+                    "subject": _option(events["subjects"], item.get(SERVICE_SUBJECT_FIELD)),
+                }
+            )
+    return {
+        "quoted": section("quoted", RESPONSIBLE_AGENT_FIELD),
+        "canceled": section("canceled", SALES_MANAGER_FIELD),
+        "rejected": section("rejected", SALES_MANAGER_FIELD),
+        "requests_closed": {
+            "closed": len(closed),
+            "closed_by_result": _ranked(results),
+            "failed": failed[:LIST_LIMIT],
+        },
+        "incomplete": events["incomplete"],
+    }
+
+
+def _crm_trend(client: BitrixClient, events: dict[str, Any], start: date, last: date):
+    """Quotes, canceled policies and requests opened per Eastern day, quotes per agent."""
+
+    zone = _webhook_zone(client)
+    window = [start + timedelta(days=n) for n in range((last - start).days + 1)]
+    commands = {
+        f"requests{n}": _deal_listing(
+            {
+                "categoryId": SERVICE_CATEGORY_ID,
+                ">=createdTime": _in_zone(_eastern_midnight(day), zone),
+                "<createdTime": _in_zone(_eastern_midnight(day + timedelta(days=1)), zone),
+            },
+            ["id"],
+        )
+        for n, day in enumerate(window)
+    }
+    found = _batch_all(client, commands)
+    details, names = events["details"], events["names"]
+    per_agent = Counter(
+        names.get(str((details.get(deal) or {}).get(RESPONSIBLE_AGENT_FIELD) or "")) or "Unassigned"
+        for deal in events["quoted"]
+    )
+    return {
+        "days": {
+            day: {
+                "quoted": sum(day in days for days in events["quoted"].values()),
+                "canceled": sum(day in days for days in events["canceled"].values()),
+                "requests": _count(found, f"requests{n}"),
+            }
+            for n, day in enumerate(window)
+        },
+        "quotes_by_agent": _ranked(per_agent),
+        "quotes_incomplete": events["incomplete"],
+    }
+
+
+def _trend(sheets: dict[str, Any], crm: dict[str, Any], start: date, last: date) -> dict[str, Any]:
+    """The two sources' windows merged into one row per day."""
+
+    window = [start + timedelta(days=n) for n in range((last - start).days + 1)]
+    sheet_days = sheets.get("days") or {}
+    crm_days = crm.get("days") or {}
+    rows = []
+    for day in window:
+        row: dict[str, Any] = {"day": day.isoformat()}
+        # A day without rows in the sheets is a day with none.
+        empty = {"intakes": 0, "sales": 0, "premium": Decimal(0)}
+        for key in ("intakes", "sales", "premium"):
+            row[key] = sheet_days.get(day, empty)[key] if "days" in sheets else None
+        for key in ("quoted", "canceled", "requests"):
+            row[key] = (crm_days.get(day) or {}).get(key) if "days" in crm else None
+        rows.append(row)
+    return {
+        "day_from": start.isoformat(),
+        "day_to": last.isoformat(),
+        "days": rows,
+        "by_ccm": sheets.get("by_ccm"),
+        "quotes_by_agent": crm.get("quotes_by_agent"),
+        "quotes_incomplete": crm.get("quotes_incomplete", False),
+        "unavailable": [
+            reason for reason in (sheets.get("unavailable"), crm.get("unavailable")) if reason
+        ],
+    }
+
+
+def _opened(opened: RemoteStep) -> dict[str, Any]:
+    made = opened.run().data
     return {
         "opened": made["total"],
         "opened_by_subject": [
@@ -375,18 +615,6 @@ def _requests(opened: RemoteStep, closed: RemoteStep) -> dict[str, Any]:
             for row in made["by_subject"]
             if row["count"]
         ],
-        "closed": done["total"],
-        "closed_by_result": _ranked(by_result),
-        "failed": [
-            {
-                "request_id": r["request_id"],
-                "title": r["title"] or f"Request {r['request_id']}",
-                "subject": r["subject"],
-            }
-            for r in failed
-        ],
-        # The failed list comes from the newest closed requests only.
-        "failed_listed_from": len(done["newest"]),
     }
 
 
@@ -424,18 +652,11 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
         )
         .count()
     )
+    # Requests opened by subject; the request tool reads dates in the webhook
+    # user's zone, which is US Eastern on the production portal.
     request_days = {"created_since": first.isoformat(), "created_to": last.isoformat()}
     opened = crm_service_request_summary(
         call, ServiceRequestSummaryInput(status="all", limit=0, **request_days)
-    )
-    closed = crm_service_request_summary(
-        call,
-        ServiceRequestSummaryInput(
-            status="closed",
-            closed_since=first.isoformat(),
-            closed_to=last.isoformat(),
-            limit=10,
-        ),
     )
 
     def sheets() -> dict[str, Any]:
@@ -447,15 +668,54 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
             last,
         )
 
+    window = min(first, last - timedelta(days=TREND_DAYS - 1))
+
     def crm() -> dict[str, Any]:
-        return _crm(runtime.crm_client(), first, last)
+        client = runtime.crm_client()
+        events = _bitrix_events(client, window if args.with_trend else first, last)
+        part = _crm(events, first, last)
+        if args.with_trend:
+            part["trend"] = _attempt("crm_trend", lambda: _crm_trend(client, events, window, last))
+        return part
+
+    def sheets_trend() -> dict[str, Any]:
+        return _sheets_trend(
+            runtime.funnel_client(),
+            settings.lead_funnel_bigquery_project,
+            settings.lead_funnel_bigquery_dataset,
+            window,
+            last,
+        )
 
     def run() -> ToolResult:
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="daily-summary") as pool:
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="daily-summary") as pool:
             from_sheets = pool.submit(_attempt, "sheets", sheets)
             from_crm = pool.submit(_attempt, "crm", crm)
-            requests = _attempt("requests", lambda: _requests(opened, closed))
+            sheet_trend = (
+                pool.submit(_attempt, "sheets_trend", sheets_trend) if args.with_trend else None
+            )
+            made = _attempt("requests", lambda: _opened(opened))
             sheet_part, crm_part = from_sheets.result(), from_crm.result()
+            trend = (
+                _trend(
+                    sheet_trend.result(),
+                    crm_part.get("trend") or crm_part,
+                    window,
+                    last,
+                )
+                if sheet_trend is not None
+                else None
+            )
+        # Opened (the request tool) and closed (stage history) stand on their own.
+        closed = crm_part.get("requests_closed") or crm_part
+        requests: dict[str, Any] = {}
+        for part, key in ((made, "opened"), (closed, "closed")):
+            if key in part:
+                requests.update(part)
+            else:
+                requests[f"{key}_unavailable"] = part.get("unavailable")
+        if "opened" not in requests and "closed" not in requests:
+            requests["unavailable"] = requests["opened_unavailable"]
         data: dict[str, Any] = {
             "day_from": first.isoformat(),
             "day_to": last.isoformat(),
@@ -468,6 +728,8 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
             "service_requests": requests,
             "certificates_issued": certificates,
         }
+        if trend is not None:
+            data["trend"] = trend
         data["card"] = format_card(data)
         deals = [
             deal["deal_id"]
@@ -574,17 +836,23 @@ def format_card(data: dict[str, Any]) -> str:
         out.append("")
 
     requests = data["service_requests"]
-    if "opened" not in requests:
-        out += [f"**Service requests:** not available. {requests.get('unavailable')}", ""]
+    if "unavailable" in requests:
+        out += [f"**Service requests:** not available. {requests['unavailable']}", ""]
     else:
         out.append("**Service requests**")
-        subjects = _joined(requests["opened_by_subject"])
-        out.append(f"- Opened: {requests['opened']}" + (f" ({subjects})" if subjects else ""))
-        results = _joined(requests["closed_by_result"])
-        out.append(f"- Closed: {requests['closed']}" + (f" ({results})" if results else ""))
-        for request in requests["failed"]:
-            subject = f", {request['subject']}" if request.get("subject") else ""
-            out.append(f"- Failed: {request['title']} #{request['request_id']}{subject}")
+        if "opened" in requests:
+            subjects = _joined(requests["opened_by_subject"])
+            out.append(f"- Opened: {requests['opened']}" + (f" ({subjects})" if subjects else ""))
+        else:
+            out.append(f"- Opened: not available. {requests.get('opened_unavailable')}")
+        if "closed" in requests:
+            results = _joined(requests["closed_by_result"])
+            out.append(f"- Closed: {requests['closed']}" + (f" ({results})" if results else ""))
+            for request in requests["failed"]:
+                subject = f", {request['subject']}" if request.get("subject") else ""
+                out.append(f"- Failed: {request['title']} #{request['request_id']}{subject}")
+        else:
+            out.append(f"- Closed: not available. {requests.get('closed_unavailable')}")
         out.append("")
 
     out.append(f"**COIs issued: {data['certificates_issued']}**")
