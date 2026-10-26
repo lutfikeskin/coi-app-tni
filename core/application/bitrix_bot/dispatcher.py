@@ -217,6 +217,10 @@ class DeliveryError(RuntimeError):
     """Bitrix did not take a reply; the row is retried after its lease expires."""
 
 
+class SummaryNotMadeError(RuntimeError):
+    """The morning summary tool did not answer; the post is freed for the next check."""
+
+
 @dataclass(frozen=True)
 class Outcome:
     status: str
@@ -933,12 +937,16 @@ class Dispatcher:
         # Sunday on a Monday.
         first, last = default_days(day)
         args = {"day_from": first.isoformat(), "day_to": last.isoformat()}
-        return await self.deliver_summary(service, bitrix_user_id, args)
+        return await self.deliver_summary(service, bitrix_user_id, args, asked=False)
 
-    async def deliver_summary(self, service, dialog_id: str, args: dict[str, str]) -> Outcome:
+    async def deliver_summary(
+        self, service, dialog_id: str, args: dict[str, str], *, asked: bool = True
+    ) -> Outcome:
         """Run the daily summary tool as the person and send its card, then its charts.
 
         No model: the tool's card is the message. Deal and request ids become links.
+        A summary nobody ``asked`` for (the morning post) that could not be made says
+        nothing and raises ``SummaryNotMadeError``, so the next check tries again.
         """
 
         await self._thinking(dialog_id)
@@ -955,6 +963,8 @@ class Dispatcher:
             await self.send(dialog_id, SUMMARY_USAGE)
             return Outcome("answered", "bitrix_bot.summary_usage")
         if outcome.status != "ok":
+            if not asked:
+                raise SummaryNotMadeError(f"The daily summary tool returned {outcome.status}.")
             # Never the tool's own refusal text: a profile taken away a moment ago
             # is not something to tell anyone about.
             await self.send(dialog_id, SUMMARY_FAILED)

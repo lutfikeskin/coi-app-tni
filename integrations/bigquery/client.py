@@ -74,8 +74,10 @@ class BigQueryClient:
         self.timeout = timeout
         self._clock = clock
 
-    def query(self, sql: str, params: dict[str, str | int] | None = None) -> list[dict[str, Any]]:
-        """Run one read-only query with named ``@params``; every row, as dicts."""
+    def query(
+        self, sql: str, params: dict[str, str | int | date | list] | None = None
+    ) -> list[dict[str, Any]]:
+        """Run one read-only query with named ``@params`` (a list is an ARRAY); every row, as dicts."""
 
         deadline = self._clock() + self.timeout
         body: dict[str, Any] = {
@@ -124,7 +126,16 @@ class BigQueryClient:
         return payload
 
 
-def _parameter(name: str, value: str | int) -> dict[str, Any]:
+def _parameter(name: str, value: str | int | date | list) -> dict[str, Any]:
+    if isinstance(value, list | tuple):
+        # An ARRAY, which UNNEST(@name) needs; an empty list is an empty STRING array.
+        items = [_parameter(name, item) for item in value]
+        kind = items[0]["parameterType"] if items else {"type": "STRING"}
+        return {
+            "name": name,
+            "parameterType": {"type": "ARRAY", "arrayType": kind},
+            "parameterValue": {"arrayValues": [item["parameterValue"] for item in items]},
+        }
     kind = "INT64" if isinstance(value, int) else "DATE" if isinstance(value, date) else "STRING"
     text = value.isoformat() if isinstance(value, date) else str(value)
     return {"name": name, "parameterType": {"type": kind}, "parameterValue": {"value": text}}

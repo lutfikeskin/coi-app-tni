@@ -492,6 +492,30 @@ def test_the_morning_post_goes_once_to_the_private_chat_and_retries_a_failure(wo
     assert world["model"].calls == 0
 
 
+def test_a_morning_summary_that_could_not_be_made_is_tried_again_unannounced(world, monkeypatch):
+    from core.application.agent.daily_summary import feature as ds
+
+    _summary_portal(world, monkeypatch)
+    link(world)
+    _set_profile(world, "full")
+    tuesday = datetime(2026, 10, 27, 8, 30)
+    bot = _morning_bot(world, tuesday)
+    card = ds.format_card
+
+    def broken(data):
+        raise RuntimeError("the summary broke")
+
+    # The tool fails (tool_failed), as a database or Bitrix hiccup at the hour would.
+    monkeypatch.setattr(ds, "format_card", broken)
+    before = len(world["fake"].sent)
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 0
+    # Nobody asked for the post, so nobody is told to try again: the next check does.
+    assert texts.SUMMARY_FAILED not in [text for _, text in world["fake"].sent[before:]]
+    monkeypatch.setattr(ds, "format_card", card)
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 1
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 0
+
+
 def test_no_morning_post_goes_out_while_it_is_turned_off(world, monkeypatch):
     from core.application.bitrix_bot.links import set_summary_post
 

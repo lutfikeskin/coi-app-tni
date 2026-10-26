@@ -366,10 +366,10 @@ def _in_zone(moment: datetime, zone: ZoneInfo) -> str:
 
 
 def _eastern_day(value: Any) -> date | None:
-    try:
-        return business_time.eastern_date(datetime.fromisoformat(str(value)))
-    except ValueError:
-        return None
+    """A Bitrix time's Eastern day; one without an offset is the portal's own (``_moment``)."""
+
+    moment = _moment(value)
+    return business_time.eastern_date(moment) if moment is not None else None
 
 
 def _calendar_day(value: Any) -> date | None:

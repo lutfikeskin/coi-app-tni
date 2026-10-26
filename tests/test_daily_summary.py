@@ -596,6 +596,8 @@ def test_bitrix_days_are_us_eastern(day):
         ("2026-10-24T02:00:00+03:00", date(2026, 10, 23)),  # 7 PM Eastern on the 23rd
         ("2026-10-23T05:00:00+03:00", date(2026, 10, 22)),  # 10 PM Eastern on the 22nd
         ("2026-11-02T03:00:00+00:00", date(2026, 11, 1)),  # after the switch to EST
+        # No offset is the portal's own time, as for time to close (_moment).
+        ("2026-10-22T05:00:00", date(2026, 10, 21)),  # 10 PM Eastern on the 21st
     ],
 )
 def test_a_bitrix_time_counts_on_its_eastern_day(moved, eastern_day):
@@ -936,6 +938,28 @@ def test_bigquery_rows_become_python_values_and_slow_jobs_are_polled():
         "parameterValue": {"value": DAY},
     }
     assert sent[1][0] == "GET" and sent[1][1].endswith("/queries/job1")
+
+
+def test_a_list_parameter_reaches_bigquery_as_an_array():
+    # The sheets' copy time reads ``table_id IN UNNEST(@tables)``; BigQuery refuses a
+    # STRING there ("Second argument of IN UNNEST must be an array"), failing the sheets.
+    sent = []
+
+    class Session:
+        def request(self, method, url, **kwargs):
+            sent.append(kwargs)
+            body = {"jobComplete": True, "schema": {"fields": []}, "rows": []}
+            return SimpleNamespace(status_code=200, json=lambda: body)
+
+    client = BigQueryClient("lead-funnel-tni", location="EU", session=Session())
+    client.query(ds.COPIED_SQL, {"tables": list(ds.SHEET_COPIES)})
+    assert sent[0]["json"]["queryParameters"] == [
+        {
+            "name": "tables",
+            "parameterType": {"type": "ARRAY", "arrayType": {"type": "STRING"}},
+            "parameterValue": {"arrayValues": [{"value": name} for name in ds.SHEET_COPIES]},
+        }
+    ]
 
 
 def test_a_bigquery_refusal_is_a_safe_error():

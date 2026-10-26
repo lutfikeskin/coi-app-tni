@@ -209,7 +209,7 @@ class BitrixBot:
         """Send ``day``'s summary to everyone due it, each once. Returns how many were sent.
 
         Each post is claimed before it is sent, so a restart or a second process
-        never sends it twice; one that fails to send is freed for the next check.
+        never sends it twice; one that could not be made or sent is freed for the next check.
         Nothing goes out while an admin has the morning post turned off.
         """
 
