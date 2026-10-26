@@ -47,8 +47,8 @@ BOT_POSITION = "Assistant"
 SMOKE_REPLY = "Connected. TNI Assistant can read and answer your messages."
 # Commands Bitrix lists when someone types "/" in a chat with the bot: (command,
 # title, parameter hint). The list is the same for everyone in those chats.
-# A typed command still arrives as an ordinary message (checked on the portal
-# 2026-10-20), so the bot answers it as before.
+# A typed registered command arrives as a command event, not a message (seen on
+# the portal 2026-10-26), which the bot reads as the command typed.
 COMMANDS = (
     ("summary", "Daily summary in our private chat", "intakes|quotes|requests|renewals day|week"),
     ("new", "Start a fresh conversation", "question"),
