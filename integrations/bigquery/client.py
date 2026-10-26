@@ -21,6 +21,10 @@ SCOPES = ("https://www.googleapis.com/auth/bigquery.readonly",)
 DEFAULT_TIMEOUT_SECONDS = 20.0
 # Rows one summary query may return; the summary's queries are grouped counts.
 MAX_ROWS = 2000
+# The keys taken as JSON text: a service account's, or a person's own Google login
+# (the file ``gcloud auth application-default login`` writes). Never a configuration
+# that makes the library fetch a token from somewhere else (external_account).
+CREDENTIAL_TYPES = ("service_account", "authorized_user")
 
 
 class BigQueryError(Exception):
@@ -28,14 +32,13 @@ class BigQueryError(Exception):
 
 
 def load_credentials(credentials_json: str = ""):
-    """Credentials from a service account key (its JSON text), else Google's defaults.
+    """Credentials from a key's JSON text (``CREDENTIAL_TYPES``), else Google's defaults.
 
     The defaults are a key named by GOOGLE_APPLICATION_CREDENTIALS, or the
     developer's own login after ``gcloud auth application-default login``.
     """
 
     import google.auth
-    from google.oauth2 import service_account
 
     text = (credentials_json or "").strip()
     if text:
@@ -43,7 +46,15 @@ def load_credentials(credentials_json: str = ""):
             info = json.loads(text)
         except json.JSONDecodeError as exc:
             raise BigQueryError("The BigQuery key is not valid JSON.") from exc
-        return service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+        if not isinstance(info, dict) or info.get("type") not in CREDENTIAL_TYPES:
+            raise BigQueryError(
+                "The BigQuery key must be a service account key or a Google login file."
+            )
+        try:
+            credentials, _ = google.auth.load_credentials_from_dict(info, scopes=SCOPES)
+        except google.auth.exceptions.GoogleAuthError as exc:
+            raise BigQueryError("The BigQuery key is missing some of its fields.") from exc
+        return credentials
     try:
         credentials, _ = google.auth.default(scopes=SCOPES)
     except google.auth.exceptions.DefaultCredentialsError as exc:

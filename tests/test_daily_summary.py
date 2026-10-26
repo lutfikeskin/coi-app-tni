@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -17,7 +18,8 @@ from core.application.bitrix_bot.formatting import linked_card
 from core.application.errors import ResourceNotFoundError
 from core.database import DocumentIssuance, Policy, PolicyRelationship
 from core.platform.unit_of_work import UnitOfWork
-from integrations.bigquery import BigQueryClient, BigQueryError
+from integrations.bigquery import BigQueryClient, BigQueryError, load_credentials
+from integrations.bigquery.client import SCOPES
 from integrations.bitrix.client import QUOTED_AT_FIELD
 from tests import test_agent_bitrix
 from tests.test_agent_bitrix import FakeBitrix, execute
@@ -960,6 +962,47 @@ def test_a_list_parameter_reaches_bigquery_as_an_array():
             "parameterValue": {"arrayValues": [{"value": name} for name in ds.SHEET_COPIES]},
         }
     ]
+
+
+def test_a_persons_own_google_login_works_as_the_bigquery_key():
+    # The file ``gcloud auth application-default login`` writes, pasted whole.
+    login = {
+        "type": "authorized_user",
+        "client_id": "fake-client.apps.googleusercontent.com",
+        "client_secret": "fake-secret",
+        "refresh_token": "fake-refresh-token",
+    }
+    credentials = load_credentials(json.dumps(login))
+    assert credentials.refresh_token == "fake-refresh-token"
+    assert tuple(credentials.scopes) == SCOPES
+
+
+def test_a_service_account_key_still_works_and_other_kinds_are_refused():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    pem = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+    key = {
+        "type": "service_account",
+        "client_email": "summary@lead-funnel-tni.iam.gserviceaccount.com",
+        "private_key": pem,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    credentials = load_credentials(json.dumps(key))
+    assert credentials.service_account_email == key["client_email"]
+    assert tuple(credentials.scopes) == SCOPES
+    # Only the two kinds above: no external or impersonated configuration.
+    for refused in ({"type": "external_account"}, {"type": "service_account"}, ["x"]):
+        with pytest.raises(BigQueryError, match=r"^The BigQuery key"):
+            load_credentials(json.dumps(refused))
 
 
 def test_a_bigquery_refusal_is_a_safe_error():
