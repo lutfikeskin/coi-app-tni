@@ -123,7 +123,8 @@ The assistant (with the Bitrix bot and the daily summary) is an optional part of
 - Removed: the rest of the application reaches the assistant only through `core/platform/plugins.py`, by module name, and checks `runtime.agent` (the assistant's settings and services, `None` without it). `tests/test_optional_agent.py` boots the application with every assistant module hidden: pages render without the panel or the Assistant link, `/agent/...` is 404, the database has no assistant tables, and the worker's cleanup runs. To remove it, delete:
   - `core/application/agent/`, `core/application/bitrix_bot/`, `integrations/agent/`, `integrations/bigquery/`, `core/agent_models.py`, `core/bitrix_bot_models.py`, `worker/bitrix_bot.py`
   - `web/routes/agent.py`, `web/routes/assistant_admin.py`, `web/routes/bitrix_chat.py`, the templates `fragments/agent_panel.html`, `pages/assistant_admin.html`, `pages/bitrix_chat.html`, and `web/static/js/agent.js`, `web/static/css/agent.css`
-  - `scripts/run_bitrix_bot.py`, `scripts/register_bitrix_bot.py`, `scripts/run_agent_evaluation.py`, and the assistant's tests
+  - `scripts/run_bitrix_bot.py`, `scripts/register_bitrix_bot.py`, `scripts/run_agent_evaluation.py`
+  - the assistant's tests: `tests/test_agent_*.py`, `tests/test_bitrix_bot_*.py`, `tests/test_daily_summary.py`, `tests/e2e/test_agent_panel.py`, `tests/e2e/support/agent_server.py` (keep `tests/test_optional_agent.py`; `tests/agent_support.py` is a shared helper)
   - the bitrix-bot service in the deployment
   The tables stay until a new migration drops them. Left in the core because they import nothing: the capability names, the `chat` role, the provider key settings, the audit labels, and the `pydantic-ai` and `google-auth` requirements.
 - The daily summary alone: delete `core/application/agent/daily_summary/` and `core/application/agent/knowledge/daily-summary.md`; the registry leaves the tool out and `/summary` becomes an unknown command.

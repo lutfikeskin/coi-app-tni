@@ -74,6 +74,29 @@ WITHOUT_AGENT = textwrap.dedent(
     payload = cleanup_expired_artifacts()
     assert not any(key.startswith(("agent_", "bitrix_inbox")) for key in payload), payload
 
+    from core.platform.production import validate_production_environment
+
+    production = {
+        "APP_ENV": "production",
+        "DATABASE_URL": "postgresql+psycopg2://app:secret@database/app?sslmode=require",
+        "REDIS_URL": "rediss://redis:6379/0",
+        "WEB_S3_BUCKET": "private-artifacts",
+        "WEB_S3_ENDPOINT_URL": "https://storage.example.test",
+        "WEB_FORWARDED_ALLOW_IPS": "127.0.0.1",
+        "TELEMETRY_HASH_SALT": "unit-test-salt-0123456789abcdef0123456789",
+        "MALWARE_SCANNER_URL": "tcp://clamd.internal:3310",
+    }
+    # No assistant, so no AI key is required even with the flag left on.
+    validate_production_environment(
+        {**production, "SERVICE_ROLE": "web", "AGENT_ENABLED": "true"}, role="web"
+    )
+    try:
+        validate_production_environment({**production, "SERVICE_ROLE": "bitrix-bot"}, role="bitrix-bot")
+    except ValueError as exc:
+        assert "needs the in-app assistant" in str(exc), exc
+    else:
+        raise AssertionError("bitrix-bot started without the assistant")
+
     loaded = [m for m in sys.modules if any(m == o or m.startswith(o + ".") for o in AGENT_OWNED)]
     assert not loaded, loaded
     print("ok without the assistant")
@@ -115,7 +138,6 @@ def _clean_environment() -> dict[str, str]:
 
 def test_a_deleted_assistant_module_is_absent_but_a_missing_dependency_is_an_error():
     assert optional_module("core.application.agent.not_installed") is None
-    assert optional_module("core.application.agent.plugin") is not None
     with pytest.raises(ModuleNotFoundError):
         optional_module("a_package_that_is_not_installed")
 
