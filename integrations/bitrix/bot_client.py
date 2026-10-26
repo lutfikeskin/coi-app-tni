@@ -143,9 +143,21 @@ def parse_event(raw: dict[str, Any]) -> BotEvent | None:
     is_private = (
         _text(chat.get("messageType")).upper() == "P" or _text(chat.get("type")) == "private"
     )
+    text = _text(message.get("text"))
     if event_type == "ONIMBOTV2MESSAGEADD":
         kind: EventKind = "message"
         author_id = _text(message.get("authorId")) or _text(user.get("id"))
+    elif event_type == "ONIMBOTV2COMMANDADD":
+        # A command registered for the "/" list arrives only as this event, not as a
+        # message (seen on the portal 2026-10-26). It reads as the command typed; one
+        # message with two commands is two events, each its own command.
+        kind = "message"
+        author_id = _text(message.get("authorId")) or _text(user.get("id"))
+        command = data.get("command") if isinstance(data.get("command"), dict) else {}
+        name = _text(command.get("command"))
+        if name:
+            name = "/" + name.lstrip("/")
+            text = f"{name} {_text(command.get('params'))}".strip()
     elif event_type == "ONIMBOTV2JOINCHAT":
         kind = "join"
         author_id = _text(user.get("id"))
@@ -166,7 +178,7 @@ def parse_event(raw: dict[str, Any]) -> BotEvent | None:
         dialog_id=dialog_id,
         author_id=author_id,
         message_id=_text(message.get("id")) or None,
-        text=_text(message.get("text"))[:MAX_EVENT_TEXT],
+        text=text[:MAX_EVENT_TEXT],
         is_system=_flag(message.get("isSystem")) or author_id in {"", "0"},
         is_private=is_private,
         accepted=not refusals,
@@ -267,7 +279,8 @@ class BitrixBotClient:
         """List ``/command`` when someone types "/" in a chat with the bot; returns its id.
 
         Only in the bot's own chats (not common), for staff (not extranet). A typed
-        command still reaches this fetch-mode bot as an ordinary message.
+        registered command reaches the bot as ``ONIMBOTV2COMMANDADD``, not as a message;
+        ``parse_event`` reads it as the command typed.
         """
 
         fields: dict[str, Any] = {

@@ -184,6 +184,50 @@ def test_join_event():
     assert event.message_id is None
 
 
+def _command_event(command="/summary", params="intakes week", **kwargs):
+    raw = _message_event(text=f"{command} {params}".strip(), **kwargs)
+    raw["type"] = "ONIMBOTV2COMMANDADD"
+    raw["data"]["command"] = {"id": 24, "command": command, "params": params, "context": "textarea"}
+    return raw
+
+
+def test_registered_command_reads_as_the_command_typed():
+    # Once registered, a typed command arrives only as this event (portal, 2026-10-26).
+    event = parse_event(_command_event())
+    assert event.kind == "message"
+    assert event.is_private and event.accepted and not event.is_system
+    assert event.dialog_id == "1295"
+    assert event.author_id == "1295"
+    assert event.message_id == "789"
+    assert event.text == "/summary intakes week"
+    assert event.bitrix_type == "ONIMBOTV2COMMANDADD"
+
+
+def test_command_event_text_is_its_own_command_when_a_message_holds_two():
+    raw = _command_event(command="help", params="")
+    raw["data"]["message"]["text"] = "/new /help"
+    assert parse_event(raw).text == "/help"
+
+
+def test_command_event_in_a_group_replies_to_the_group():
+    event = parse_event(_command_event(message_type="C"))
+    assert event.kind == "message"
+    assert event.dialog_id == "chat5"
+    assert event.text == "/summary intakes week"
+
+
+def test_command_event_without_its_command_falls_back_to_the_message_text():
+    raw = _command_event()
+    del raw["data"]["command"]
+    assert parse_event(raw).text == "/summary intakes week"
+
+
+def test_command_event_from_extranet_is_refused():
+    event = parse_event(_command_event(user={"extranet": True}))
+    assert event.kind == "message"
+    assert event.accepted is False
+
+
 def test_event_without_id_is_skipped():
     assert parse_event({"type": "ONIMBOTV2MESSAGEADD", "data": {}}) is None
 
