@@ -197,7 +197,7 @@ def _remote(call: ToolCall, work: Callable[[BitrixClient], ToolResult]) -> Remot
 
     def run() -> ToolResult:
         try:
-            return work(runtime.crm_client())
+            return work(runtime.agent.crm_client())
         except BitrixApiError as exc:
             raise ProviderUnavailableError(
                 "Bitrix did not answer. Try again shortly.", error_code="crm.unavailable"
@@ -3358,7 +3358,7 @@ def post_comment(call: ToolCall, request: ActionRequest) -> ActionResult:
             "The stored proposal is invalid.", error_code="agent.action_invalid"
         )
     try:
-        result = call.runtime.crm_client().call(
+        result = call.runtime.agent.crm_client().call(
             "crm.timeline.comment.add",
             {
                 "fields": {

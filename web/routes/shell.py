@@ -30,6 +30,8 @@ class NavItem:
     children: tuple[NavItem, ...] = ()
     # Also mark this item current on any path under this prefix (tabbed areas).
     active_prefix: str = ""
+    # Shown only while the in-app assistant is installed (core/platform/plugins.py).
+    needs_agent: bool = False
 
 
 NAV_ITEMS = (
@@ -79,7 +81,14 @@ NAV_ITEMS = (
         "document",
     ),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
-    NavItem("Assistant", "/admin/assistant", Capability.AGENT_SKILLS_MANAGE, "admin", "activity"),
+    NavItem(
+        "Assistant",
+        "/admin/assistant",
+        Capability.AGENT_SKILLS_MANAGE,
+        "admin",
+        "activity",
+        needs_agent=True,
+    ),
 )
 
 
@@ -104,8 +113,11 @@ PAGE_TITLES = {
 
 
 def build_shell_context(request: Request, context: RequestContext) -> dict:
+    agent = request.app.state.runtime.agent
     visible: list[NavItem] = []
     for item in NAV_ITEMS:
+        if item.needs_agent and agent is None:
+            continue
         if item.children:
             child_items = tuple(
                 child for child in item.children if child.capability in context.capabilities
@@ -190,15 +202,14 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         initials = "OP"
 
     agent_visible = (
-        Capability.AGENT_USE in context.capabilities
-        and request.app.state.runtime.agent_settings.enabled
+        agent is not None
+        and Capability.AGENT_USE in context.capabilities
+        and agent.settings.enabled
     )
     return {
         "nav_items": visible,
         "agent_visible": agent_visible,
-        "bitrix_chat_visible": (
-            agent_visible and request.app.state.runtime.bitrix_bot_settings.linking_available
-        ),
+        "bitrix_chat_visible": (agent_visible and agent.bot_settings.linking_available),
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),

@@ -45,7 +45,7 @@ MEMBER_NOTICES = {
 
 
 def _require_bot(request: Request) -> None:
-    if not request.app.state.runtime.bitrix_bot_settings.linking_available:
+    if not request.app.state.runtime.agent.bot_settings.linking_available:
         raise ResourceNotFoundError("Bitrix chat is not set up.")
 
 
@@ -138,7 +138,7 @@ def _bitrix_name(request: Request, bitrix_user_id: str) -> str | None:
     Raises ``BitrixApiError`` or ``ApplicationError`` when Bitrix can't be asked.
     """
 
-    data = request.app.state.runtime.crm_client().call("user.get", {"ID": bitrix_user_id})
+    data = request.app.state.runtime.agent.crm_client().call("user.get", {"ID": bitrix_user_id})
     for row in data.get("result") or []:
         if str(row.get("ID")) != bitrix_user_id or row.get("ACTIVE") is False:
             continue

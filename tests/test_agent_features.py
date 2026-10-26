@@ -54,10 +54,10 @@ def one_tool_stream(name, args, final="Done."):
 
 def run_and_confirm(world, name, args, before_confirm=None):
     _, _, context, runtime = world
-    runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
         FunctionModel(stream_function=one_tool_stream(name, args))
     )
-    service = runtime.agent_service(context, web_session_id=None)
+    service = runtime.agent.service(context, web_session_id=None)
     session = asyncio.run(service.create_session())
     command = TurnCommand(message="go", expected_version=1, idempotency_key="k" * 20)
 
@@ -322,12 +322,12 @@ def test_letter_is_refused_when_the_policy_changed(world):
     engine, ids, context, runtime = world
     from core.database import Policy
 
-    runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
         FunctionModel(
             stream_function=one_tool_stream("letter_no_loss_prepare", {"policy_id": ids["auto"]})
         )
     )
-    service = runtime.agent_service(context, web_session_id=None)
+    service = runtime.agent.service(context, web_session_id=None)
     session = asyncio.run(service.create_session())
     command = TurnCommand(message="go", expected_version=1, idempotency_key="k" * 20)
 

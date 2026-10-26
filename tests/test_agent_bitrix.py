@@ -431,7 +431,7 @@ def world(tmp_path, monkeypatch):
     user_id = add_user(engine)
     runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
     fake = FakeBitrix()
-    runtime.crm_client = lambda: BitrixClient(
+    runtime.agent.crm_client = lambda: BitrixClient(
         WEBHOOK, http_session=fake, min_interval=0, retry_delays=(), sleep=lambda _: None
     )
     return engine, ids, context_for(user_id), runtime, fake
@@ -2569,7 +2569,7 @@ def test_follow_up_due_ranges_refuse_what_cannot_combine(follow_ups, args):
 def test_crm_failure_is_a_safe_unavailable_result(world):
     _, _, _, runtime, _ = world
     failing = FakeBitrix(fail=True)
-    runtime.crm_client = lambda: BitrixClient(
+    runtime.agent.crm_client = lambda: BitrixClient(
         WEBHOOK, http_session=failing, min_interval=0, retry_delays=(), sleep=lambda _: None
     )
     outcome = execute(world, "crm_deal_get", {"deal_id": 102250})
@@ -2612,10 +2612,10 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
         args = {"policy_id": ids["auto"], "text": "Sent updated COI to HH Express."}
         yield {0: DeltaToolCall(name="crm_comment_prepare", json_args=json.dumps(args))}
 
-    runtime.agent_runtime_factory = lambda s: PydanticAIRuntime(
+    runtime.agent.runtime_factory = lambda s: PydanticAIRuntime(
         FunctionModel(stream_function=stream)
     )
-    service = runtime.agent_service(context, web_session_id=None)
+    service = runtime.agent.service(context, web_session_id=None)
     session = asyncio.run(service.create_session())
     command = TurnCommand(message="Note it in Bitrix", expected_version=1, idempotency_key="k" * 20)
 
@@ -2753,10 +2753,10 @@ def test_a_posted_comment_whose_result_cannot_be_saved_is_not_retried(world, mon
         args = {"policy_id": ids["auto"], "text": "Sent updated COI."}
         yield {0: DeltaToolCall(name="crm_comment_prepare", json_args=json.dumps(args))}
 
-    runtime.agent_runtime_factory = lambda s: PydanticAIRuntime(
+    runtime.agent.runtime_factory = lambda s: PydanticAIRuntime(
         FunctionModel(stream_function=stream)
     )
-    service = runtime.agent_service(context, web_session_id=None)
+    service = runtime.agent.service(context, web_session_id=None)
     session = asyncio.run(service.create_session())
     command = TurnCommand(message="Note it", expected_version=1, idempotency_key="k" * 20)
 

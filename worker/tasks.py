@@ -90,8 +90,11 @@ def cleanup_expired_artifacts(self) -> dict[str, int]:
             # Artifact cleanup above already committed; report and retry next interval.
             logger.exception("jobs.cleanup_artifacts COI draft purge failed")
             payload["coi_draft_purge_errors"] = 1
-        payload.update(_purge_assistant_data(runtime))
-        payload.update(_purge_bitrix_inbox(runtime))
+        # The in-app assistant's stored data, when it is installed.
+        if runtime.agent is not None:
+            from core.platform.plugins import agent_plugin
+
+            payload.update(agent_plugin().retention(runtime))
         payload.update(_purge_letter_previews(runtime))
         try:
             from modules.extraction.extraction_local_cache import ExtractionCache
@@ -202,42 +205,3 @@ def _purge_letter_previews(runtime) -> dict[str, int]:
         logger.exception("jobs.cleanup_artifacts letter preview purge failed")
         return {"letter_previews_deleted": 0, "letter_preview_purge_errors": 1}
     return {"letter_previews_deleted": deleted, "letter_preview_purge_errors": errors}
-
-
-def _purge_bitrix_inbox(runtime) -> dict[str, int]:
-    """Bitrix bot retention runs even when the bot is off: received text still expires."""
-
-    from core.application.bitrix_bot.inbox import purge
-
-    try:
-        with runtime.unit_of_work() as uow:
-            counts = purge(uow.session)
-            uow.commit()
-    except Exception:
-        logger.exception("jobs.cleanup_artifacts Bitrix inbox retention failed")
-        return {"bitrix_inbox_purge_errors": 1}
-    return counts | {"bitrix_inbox_purge_errors": 0}
-
-
-def _purge_assistant_data(runtime) -> dict[str, int]:
-    """Assistant retention runs even when the feature is off: stored chats still expire."""
-
-    from core.application.agent.store import purge_agent_data
-
-    try:
-        with runtime.unit_of_work() as uow:
-            counts = purge_agent_data(uow.session, runtime.agent_settings)
-            uow.commit()
-    except Exception:
-        logger.exception("jobs.cleanup_artifacts assistant retention failed")
-        return {"agent_purge_errors": 1}
-    return {
-        "agent_runs_interrupted": counts["runs_interrupted"],
-        "agent_actions_expired": counts["actions_expired"],
-        "agent_messages_erased": counts["messages_erased"],
-        "agent_runs_erased": counts["runs_erased"],
-        "agent_titles_erased": counts["titles_erased"],
-        "agent_runs_deleted": counts["runs_deleted"],
-        "agent_sessions_deleted": counts["sessions_deleted"],
-        "agent_purge_errors": 0,
-    }

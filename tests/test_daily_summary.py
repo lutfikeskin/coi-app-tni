@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -10,10 +9,10 @@ from types import SimpleNamespace
 import pymupdf
 import pytest
 
-from core.application.agent.features import daily_summary as ds
+from core.application.agent.daily_summary import feature as ds
+from core.application.agent.daily_summary.report import render_pdf, render_png
 from core.application.agent.skills import skill_catalog_text
 from core.application.bitrix_bot.formatting import linked_card
-from core.application.daily_summary_report import render_pdf, render_png
 from core.application.errors import ResourceNotFoundError
 from core.database import DocumentIssuance
 from core.platform.unit_of_work import UnitOfWork
@@ -172,8 +171,8 @@ def stock_portal(runtime, fake, monkeypatch) -> FakeFunnel:
     monkeypatch.setattr(FakeBitrix, "answer", with_profile)
     monkeypatch.setattr(ds, "_ZONES", {})
     funnel = FakeFunnel()
-    runtime.funnel_client = lambda: funnel
-    runtime.settings = replace(runtime.settings, lead_funnel_bigquery_project="lead-funnel-tni")
+    monkeypatch.setattr(ds, "funnel_client", lambda settings: funnel)
+    monkeypatch.setenv("LEAD_FUNNEL_BIGQUERY_PROJECT", "lead-funnel-tni")
     return funnel
 
 
@@ -278,16 +277,15 @@ def test_a_bitrix_time_counts_on_its_eastern_day(moved, eastern_day):
     assert ds._eastern_day(moved) == eastern_day
 
 
-def test_the_bitrix_parts_stay_when_the_sheets_are_not_connected(day):
+def test_the_bitrix_parts_stay_when_the_sheets_are_not_connected(day, monkeypatch):
     world, _, _ = day
-    runtime = world[3]
 
-    def missing():
+    def missing(settings):
         raise ResourceNotFoundError(
             "The sales sheets are not connected.", error_code="funnel.not_configured"
         )
 
-    runtime.funnel_client = missing
+    monkeypatch.setattr(ds, "funnel_client", missing)
     outcome = execute(world, "daily_summary", {"day_from": DAY})
     data = outcome.envelope["data"]
     assert outcome.status == "ok"
@@ -426,9 +424,9 @@ def test_the_chart_page_is_one_page_with_the_numbers_and_an_image(day):
     assert render_png(pdf).startswith(b"\x89PNG")
 
 
-def test_the_chart_page_says_what_is_missing(day):
+def test_the_chart_page_says_what_is_missing(day, monkeypatch):
     world, _, _ = day
-    world[3].funnel_client = lambda: FakeFunnel(fail=True)
+    monkeypatch.setattr(ds, "funnel_client", lambda settings: FakeFunnel(fail=True))
     data = execute(world, "daily_summary", {"day_from": DAY, "with_trend": True}).envelope["data"]
     assert data["trend"]["days"][-1]["intakes"] is None
     assert data["trend"]["days"][-1]["quoted"] == 2

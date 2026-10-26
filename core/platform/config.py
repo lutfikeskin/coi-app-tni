@@ -67,11 +67,6 @@ class RuntimeSettings:
     gmail_token_encryption_key: str = ""
     bitrix_webhook_url: str = ""
     bitrix_sync_interval_hours: int = 6
-    # BigQuery copies of the agency's intake and sales sheets; no project means not connected.
-    lead_funnel_bigquery_project: str = ""
-    lead_funnel_bigquery_dataset: str = "lead_funnel"
-    lead_funnel_bigquery_location: str = "EU"
-    lead_funnel_bigquery_credentials_json: str = ""
     admin_emails: tuple[str, ...] = field(default_factory=tuple)
     auto_approved_domains: tuple[str, ...] = field(default_factory=tuple)
     audit_retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS
@@ -100,16 +95,6 @@ class RuntimeSettings:
                 minimum=1,
                 maximum=168,
             ),
-            lead_funnel_bigquery_project=(source.get("LEAD_FUNNEL_BIGQUERY_PROJECT") or "").strip(),
-            lead_funnel_bigquery_dataset=(source.get("LEAD_FUNNEL_BIGQUERY_DATASET") or "").strip()
-            or "lead_funnel",
-            lead_funnel_bigquery_location=(
-                source.get("LEAD_FUNNEL_BIGQUERY_LOCATION") or ""
-            ).strip()
-            or "EU",
-            lead_funnel_bigquery_credentials_json=(
-                source.get("LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON") or ""
-            ).strip(),
             admin_emails=parse_csv(source.get("ADMIN_EMAILS")),
             auto_approved_domains=parse_csv(source.get("AUTO_APPROVED_DOMAINS")),
             audit_retention_days=_positive_int(

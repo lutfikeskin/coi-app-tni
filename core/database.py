@@ -2061,8 +2061,8 @@ from core import history_model
 
 PolicyHistory = history_model.PolicyHistory
 
-# Register the assistant tables with the shared metadata. Do not move.
-from core import (
-    agent_models,  # noqa: F401
-    bitrix_bot_models,  # noqa: F401
-)
+# Register the in-app assistant's tables with the shared metadata, when it is
+# installed (core/platform/plugins.py). Do not move.
+from core.platform.plugins import register_agent_models
+
+register_agent_models()

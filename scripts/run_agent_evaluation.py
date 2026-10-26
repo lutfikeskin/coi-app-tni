@@ -383,7 +383,7 @@ def _bitrix(engine, runtime) -> None:
                 "createdTime": request["created"],
             }
         )
-    runtime.crm_client = lambda: BitrixClient(
+    runtime.agent.crm_client = lambda: BitrixClient(
         WEBHOOK, http_session=fake, min_interval=0, retry_delays=(), sleep=lambda _: None
     )
 
@@ -416,8 +416,8 @@ async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
     if "bitrix" in scenario.get("setup", []):
         _bitrix(engine, runtime)
     if runtime_factory is not None:  # offline plumbing tests only
-        runtime.agent_runtime_factory = runtime_factory
-    service = runtime.agent_service(context, web_session_id=None)
+        runtime.agent.runtime_factory = runtime_factory
+    service = runtime.agent.service(context, web_session_id=None)
     if scenario.get("channel") == "bitrix":
         # As the Bitrix bot opens a conversation: its instructions add BITRIX_CONTEXT.
         from integrations.agent.pydantic_runtime import CODEC
@@ -462,7 +462,7 @@ async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
         await turn(
             scenario["follow_up"], view["version"], f"follow-{scenario['id']}"[:60].ljust(16, "x")
         )
-    labels = {tool.display_label: tool.name for tool in runtime.agent_registry()._tools.values()}
+    labels = {tool.display_label: tool.name for tool in runtime.agent.registry()._tools.values()}
     used = [labels.get(label, label) for label in tools]
     text = final.get("text", "")
     db = get_session(engine)

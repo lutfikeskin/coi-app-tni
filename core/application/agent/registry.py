@@ -96,13 +96,15 @@ def build_default_registry() -> FeatureRegistry:
         business,
         coi,
         customer,
-        daily_summary,
         documents,
         policy,
         reports,
         skills,
     )
+    from core.platform.plugins import optional_module
 
+    # Optional features: a deleted package leaves its tools out.
+    daily_summary = optional_module("core.application.agent.daily_summary")
     return FeatureRegistry(
         [
             policy.FEATURE,
@@ -113,6 +115,6 @@ def build_default_registry() -> FeatureRegistry:
             reports.FEATURE,
             skills.FEATURE,
             bitrix.FEATURE,
-            daily_summary.FEATURE,
+            *([daily_summary.FEATURE] if daily_summary is not None else []),
         ]
     )

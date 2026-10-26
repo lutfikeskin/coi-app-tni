@@ -435,8 +435,12 @@ class Dispatcher:
         if name == "help":
             await self.send(item.dialog_id, HELP)
             return Outcome("answered")
-        if name == "summary":
+        if name == "summary" and self.runtime.agent.registry().get("daily_summary") is not None:
             return await self._summary(item, linked, rest)
+        if name == "summary":
+            # The daily summary is an optional feature; without it /summary is unknown.
+            await self.send(item.dialog_id, unknown_command(name))
+            return Outcome("answered", "bitrix_bot.unknown_command")
         if name == "new":
             await self._db(
                 lambda session: self._forget_conversation(session, linked.link_id, item.dialog_id)
@@ -625,7 +629,7 @@ class Dispatcher:
         summary = action.get("summary") if isinstance(action.get("summary"), dict) else {}
         label = summary.get("confirm_label")
         if not label:
-            spec = self.runtime.agent_actions().get(str(action.get("type") or ""))
+            spec = self.runtime.agent.actions().get(str(action.get("type") or ""))
             label = spec.label if spec is not None else "an action"
         return str(label)
 
@@ -640,14 +644,14 @@ class Dispatcher:
         ):
             await self.send(item.dialog_id, NOT_ALLOWED)
             return Outcome("answered", "agent.access_revoked")
-        if not self.runtime.current_agent_settings().enabled:
+        if not self.runtime.agent.current_settings().enabled:
             await self.send(item.dialog_id, TURNED_OFF)
             return Outcome("answered", "agent.disabled")
         actor = AuditActor(user_id=linked.user_id, email=linked.email, role=role.value)
         context = RequestContext.from_actor(
             actor, role=role, correlation_id=f"bitrix-{item.event_id}"
         )
-        service = self.runtime.agent_service(
+        service = self.runtime.agent.service(
             context,
             web_session_id=None,
             access_check=self._access_check(linked, item.bitrix_user_id),
@@ -783,7 +787,7 @@ class Dispatcher:
 
         if not (data.get("trend") or {}).get("days"):
             return
-        from core.application.daily_summary_report import render_pdf, render_png
+        from core.application.agent.daily_summary.report import render_pdf, render_png
 
         try:
             pdf = await asyncio.to_thread(render_pdf, data)

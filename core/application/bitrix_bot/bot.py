@@ -126,7 +126,7 @@ class BitrixBot:
         for item in failed:
             with suppress(DeliveryError):
                 await self.dispatcher.send(item.dialog_id, SORRY)
-        limit = self.runtime.current_agent_settings().tenant_concurrency - len(self.running)
+        limit = self.runtime.agent.current_settings().tenant_concurrency - len(self.running)
         items = await self._db(
             lambda session: inbox.claim(
                 session,

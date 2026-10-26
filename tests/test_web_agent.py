@@ -64,7 +64,7 @@ def app_env(monkeypatch, tmp_path):
 def _client(stream=_answer):
     client = TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter()))
     client.__enter__()
-    client.app.state.runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+    client.app.state.runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
         FunctionModel(stream_function=stream)
     )
     return client

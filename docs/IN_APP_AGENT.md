@@ -91,7 +91,7 @@ CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one 
 
 ## Daily summary
 
-`daily_summary` (`core/application/agent/features/daily_summary.py`) gathers one day, or up to 7, in one call. It needs `agent.use`, `bitrix.read` and `daily_summary.read`; only admins have the last, because the summary shows agency-wide sales and premium per CCM. It reads:
+`daily_summary` (`core/application/agent/daily_summary/`, an optional package: deleting it removes the tool and `/summary`) gathers one day, or up to 7, in one call. It needs `agent.use`, `bitrix.read` and `daily_summary.read`; only admins have the last, because the summary shows agency-wide sales and premium per CCM. It reads:
 
 - Intakes and sales from the teams' sheets, through their BigQuery copies (`v_intakes_clean`, `v_sales_clean` in the dataset `LEAD_FUNNEL_BIGQUERY_DATASET`): totals, per team and CCM, intake sources, new and returning customers, premium, carriers and products. The sheets are filled the same day and copied to BigQuery every hour; the card says when they were last copied. Only grouped counts are queried: no customer names leave BigQuery. Bitrix is not used for these, because it has no reliable intake count and its Sold stage moves during bulk updates.
 - From Bitrix, live, by when each event happened (stage history): deals moved into Quoted, canceled policies, rejected deals, and service requests closed, with the failed ones; a canceled, rejected or closed deal counts only while it is still in that stage, so a cancellation undone is not one. A deal with a quote date but never moved into Quoted around it counts on its quote date. Requests opened come from `crm_service_request_summary`. Each list shows up to 25 deals; the counts cover all.
@@ -99,7 +99,7 @@ CRM tools call Bitrix live through `AppRuntime.crm_client()` (10 s timeout, one 
 
 BigQuery and Bitrix are read at the same time, Bitrix in `batch` requests. A part that fails is shown as not available and the rest still comes back. Every day is a US Eastern day. Stage history is asked for Eastern midnights with their offset, and each move counts on its Eastern day. The portal itself runs on UTC+3, so its own date fields would put evening work (after 5 PM Eastern) on the next day; they are not used for counting, except the quote date of a deal never moved into Quoted, which holds only a date and is taken as written. `crm.item.list` reads filter times in the webhook user's time zone (US Eastern on production), which the tool reads from `profile`. The tool returns `card`, the standard message, and the model is told to answer with it as it is.
 
-With `with_trend` it also returns `trend`: each of the 7 days ending on the last day summarized (intakes, sales and premium from the sheets; quotes, canceled policies and requests opened from Bitrix, a quote counted as in the headline), intakes and sales per CCM over the week, and quotes per agent over the week. `core/application/daily_summary_report.py` draws that data as one landscape A4 page with PyMuPDF (headline numbers beside the average of the window's other weekdays, a bar chart per measure with the summarized days dark, and bars per CCM, per agent and per request subject) and renders it as a PNG. The page holds counts and staff names, no customer's.
+With `with_trend` it also returns `trend`: each of the 7 days ending on the last day summarized (intakes, sales and premium from the sheets; quotes, canceled policies and requests opened from Bitrix, a quote counted as in the headline), intakes and sales per CCM over the week, and quotes per agent over the week. `core/application/agent/daily_summary/report.py` draws that data as one landscape A4 page with PyMuPDF (headline numbers beside the average of the window's other weekdays, a bar chart per measure with the summarized days dark, and bars per CCM, per agent and per request subject) and renders it as a PNG. The page holds counts and staff names, no customer's.
 
 ## Bitrix chat bot
 
@@ -114,6 +114,20 @@ The TNI Assistant bot answers in Bitrix24 chat with the same assistant, tools an
 - Delivery: events go into `bitrix_bot_inbox` in the same transaction that moves the poll offset, and each reply runs with the idempotency key `bitrix-event-<event id>`. A crash neither loses a message nor answers it twice.
 - Answers are also kept in Bitrix chat history, under Bitrix's own retention, outside `AGENT_CONTENT_DAYS`. The Bitrix user who created the bot's webhook is shown as the bot's creator.
 - Profile picture: `python scripts/register_bitrix_bot.py --avatar FILE` (PNG, JPEG or GIF).
+
+## Optional module: turning off and removing
+
+The assistant (with the Bitrix bot and the daily summary) is an optional part of TNI Ops.
+
+- Off: `AGENT_ENABLED=false` hides the panel and refuses the assistant's routes; `BITRIX_BOT_ENABLED=false` stops the bot. Stored chats still expire.
+- Removed: the rest of the application reaches the assistant only through `core/platform/plugins.py`, by module name, and checks `runtime.agent` (the assistant's settings and services, `None` without it). `tests/test_optional_agent.py` boots the application with every assistant module hidden: pages render without the panel or the Assistant link, `/agent/...` is 404, the database has no assistant tables, and the worker's cleanup runs. To remove it, delete:
+  - `core/application/agent/`, `core/application/bitrix_bot/`, `integrations/agent/`, `integrations/bigquery/`, `core/agent_models.py`, `core/bitrix_bot_models.py`, `worker/bitrix_bot.py`
+  - `web/routes/agent.py`, `web/routes/assistant_admin.py`, `web/routes/bitrix_chat.py`, the templates `fragments/agent_panel.html`, `pages/assistant_admin.html`, `pages/bitrix_chat.html`, and `web/static/js/agent.js`, `web/static/css/agent.css`
+  - `scripts/run_bitrix_bot.py`, `scripts/register_bitrix_bot.py`, `scripts/run_agent_evaluation.py`, and the assistant's tests
+  - the bitrix-bot service in the deployment
+  The tables stay until a new migration drops them. Left in the core because they import nothing: the capability names, the `chat` role, the provider key settings, the audit labels, and the `pydantic-ai` and `google-auth` requirements.
+- The daily summary alone: delete `core/application/agent/daily_summary/` and `core/application/agent/knowledge/daily-summary.md`; the registry leaves the tool out and `/summary` becomes an unknown command.
+- Adding to the assistant: give the core nothing to import. A new hook goes into `core/application/agent/plugin.py` (or `runtime.agent`), and a new top-level assistant module into `AGENT_OWNED`.
 
 ## Architecture
 

@@ -84,14 +84,14 @@ def agent_context(
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.AGENT_USE)),
 ) -> RequestContext:
-    if not request.app.state.runtime.current_agent_settings().enabled:
+    if not request.app.state.runtime.agent.current_settings().enabled:
         raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
     return context
 
 
 def _service(request: Request, context: RequestContext) -> AgentService:
     web_session = request.state.web_session
-    return request.app.state.runtime.agent_service(
+    return request.app.state.runtime.agent.service(
         context, web_session_id=web_session.id if web_session is not None else None
     )
 
@@ -229,7 +229,7 @@ def crm_deal_redirect(
     with the assistant (audit I4).
     """
 
-    if not request.app.state.runtime.current_agent_settings().enabled:
+    if not request.app.state.runtime.agent.current_settings().enabled:
         raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
     url = deal_url(bitrix_portal_url(request.app.state.runtime.settings), str(deal_id))
     if not url:

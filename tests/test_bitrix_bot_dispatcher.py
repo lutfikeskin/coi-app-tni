@@ -149,7 +149,7 @@ def world(tmp_path, monkeypatch):
     admin = add_user(engine)
     runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
     model = Model()
-    runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
         FunctionModel(stream_function=model.stream)
     )
     settings = BitrixBotSettings(
@@ -290,7 +290,7 @@ def test_summary_is_the_tools_card_with_deal_links_and_no_model(world, monkeypat
     clear_option_cache()
     portal = FakeBitrix()
     runtime = world["runtime"]
-    runtime.crm_client = lambda: BitrixClient(
+    runtime.agent.crm_client = lambda: BitrixClient(
         WEBHOOK, http_session=portal, min_interval=0, retry_delays=(), sleep=lambda _: None
     )
     stock_portal(runtime, portal, monkeypatch)
@@ -326,7 +326,7 @@ def test_charts_bitrix_refused_are_said_in_one_line_after_the_numbers(world, mon
     clear_option_cache()
     portal = FakeBitrix()
     runtime = world["runtime"]
-    runtime.crm_client = lambda: BitrixClient(
+    runtime.agent.crm_client = lambda: BitrixClient(
         WEBHOOK, http_session=portal, min_interval=0, retry_delays=(), sleep=lambda _: None
     )
     stock_portal(runtime, portal, monkeypatch)
@@ -347,7 +347,7 @@ def test_bitrix_only_members_are_told_the_summary_is_for_admins(world):
             uow.session, context_for(world["admin"]), bitrix_user_id="77", name="Ayse Agent"
         )
         uow.commit()
-    world["runtime"].crm_client = lambda: pytest.fail("Bitrix was read for a refused summary")
+    world["runtime"].agent.crm_client = lambda: pytest.fail("Bitrix was read for a refused summary")
     cycle(world, event("/summary", author="77"))
     assert world["fake"].texts()[-1] == texts.SUMMARY_ADMINS_ONLY
     assert world["model"].calls == 0

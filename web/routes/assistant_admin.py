@@ -89,7 +89,7 @@ def _skills_view(skills, *, selected: str, skill_filter: str, editing: bool) -> 
 
 def _overview(request: Request, context: RequestContext, *, tab: str = "overview") -> dict:
     runtime = request.app.state.runtime
-    settings = runtime.agent_settings
+    settings = runtime.agent.settings
     # Runs are stored in UTC; the assistant's day (and its budget) is Eastern.
     today = business_time.today()
     start = business_time.start_of_day_utc(today)
@@ -114,13 +114,13 @@ def _overview(request: Request, context: RequestContext, *, tab: str = "overview
     return {
         "insights": insights,
         "assistant": {
-            "enabled": runtime.current_agent_settings().enabled,
+            "enabled": runtime.agent.current_settings().enabled,
             "model": settings.model or "Not set",
             "provider": settings.provider,
             "provider_key": settings.api_key_env,
-            "provider_configured": bool(runtime.agent_api_key(settings)),
+            "provider_configured": bool(runtime.agent.api_key(settings)),
             "limits": settings,
-            "tools": sorted(runtime.agent_registry().manifest()["tools"]),
+            "tools": sorted(runtime.agent.registry().manifest()["tools"]),
         },
         "usage": {
             "runs": sum(by_status.values()),

@@ -10,10 +10,8 @@ from typing import cast
 from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
-from core.application.agent.settings import AgentSettings
 from core.application.artifact_storage import ArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
-from core.application.bitrix_bot.settings import BitrixBotSettings
 from core.application.bitrix_sync import BitrixSyncService
 from core.application.coi_composition import CoiCompositionService
 from core.application.coi_delivery import COIDeliveryService
@@ -53,6 +51,7 @@ from core.gmail_credentials import GmailCredentialService
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from core.platform.plugins import agent_plugin
 from core.platform.production import validate_production_environment
 from core.platform.unit_of_work import UnitOfWork
 from core.telemetry import TelemetryService
@@ -90,15 +89,12 @@ class AppRuntime:
         self._malware_scanner = malware_scanner or build_malware_scanner(
             environment=os.environ.get("APP_ENV") or "development"
         )
-        self.agent_settings = AgentSettings.from_env()
-        # The web service only needs BITRIX_BOT_ID from these, to offer account linking.
-        self.bitrix_bot_settings = BitrixBotSettings.from_env_or_off()
-        self.agent_runtime_factory = None
         # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
         self.gmail_oauth_config = None
-        self._agent_registry = None
-        self._agent_actions = None
-        self._agent_model = None
+        # The in-app assistant's settings and services; None when it is not installed
+        # (core/platform/plugins.py).
+        plugin = agent_plugin()
+        self.agent = plugin.attach(self) if plugin is not None else None
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)
@@ -433,111 +429,3 @@ class AppRuntime:
             else self.settings.bitrix_sync_interval_hours
         )
         return BitrixSyncService(session, actor=actor, interval_hours=hours)
-
-    # In-app assistant ---------------------------------------------------------
-
-    def current_agent_settings(self) -> AgentSettings:
-        """Re-read the flag so ``AGENT_ENABLED=false`` stops work without a deploy."""
-
-        try:
-            current = AgentSettings.from_env()
-        except ValueError:
-            return AgentSettings()
-        if not current.enabled:
-            return current
-        return self.agent_settings
-
-    def agent_api_key(self, settings: AgentSettings) -> str:
-        """The API key for the assistant's configured provider.
-
-        Each provider's key is the runtime setting named after its variable
-        (``ANTHROPIC_API_KEY`` -> ``anthropic_api_key``).
-        """
-
-        return getattr(self.settings, settings.api_key_env.lower())
-
-    def agent_registry(self):
-        if self._agent_registry is None:
-            from core.application.agent.registry import build_default_registry
-
-            self._agent_registry = build_default_registry()
-        return self._agent_registry
-
-    def agent_actions(self):
-        if self._agent_actions is None:
-            from core.application.agent.features import build_default_actions
-
-            self._agent_actions = build_default_actions()
-        return self._agent_actions
-
-    def crm_client(self) -> BitrixClient:
-        """Bitrix client for interactive assistant calls: short timeout, one retry.
-
-        Chat must answer within the reply deadline, so it does not reuse the sync
-        client's long retry schedule.
-        """
-
-        url = resolve_bitrix_webhook_url(self.settings)
-        if not url:
-            from core.application.errors import ResourceNotFoundError
-
-            raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
-        return BitrixClient(url, timeout=10, retry_delays=(1.0,))
-
-    def funnel_client(self):
-        """BigQuery client for the copies of the agency's intake and sales sheets."""
-
-        from core.application.errors import ResourceNotFoundError
-        from integrations.bigquery import BigQueryClient, load_credentials
-
-        settings = self.settings
-        if not settings.lead_funnel_bigquery_project:
-            raise ResourceNotFoundError(
-                "The sales sheets are not connected.", error_code="funnel.not_configured"
-            )
-        return BigQueryClient(
-            settings.lead_funnel_bigquery_project,
-            location=settings.lead_funnel_bigquery_location,
-            credentials=load_credentials(settings.lead_funnel_bigquery_credentials_json),
-        )
-
-    def agent_runtime(self, settings: AgentSettings):
-        """A runtime over one shared model client, rebuilt only if provider, model or key change."""
-
-        from integrations.agent.pydantic_runtime import PydanticAIRuntime, build_model
-
-        key = (settings.provider, settings.model, self.agent_api_key(settings))
-        if self._agent_model is None or self._agent_model[0] != key:
-            self._agent_model = (key, *build_model(*key))
-        _, model, model_settings = self._agent_model
-        return PydanticAIRuntime(model, model_settings)
-
-    def agent_service(
-        self,
-        context: RequestContext,
-        *,
-        web_session_id: int | None,
-        access_check=None,
-    ):
-        from core.application.agent.executor import ToolExecutor
-        from core.application.agent.service import AgentService
-        from core.application.agent.skills import skill_catalog_text
-        from integrations.agent.pydantic_runtime import CODEC
-
-        factory = self.agent_runtime_factory or self.agent_runtime
-        registry = self.agent_registry()
-        return AgentService(
-            unit_of_work=self.unit_of_work,
-            settings=self.agent_settings,
-            registry=registry,
-            executor=ToolExecutor(registry, self.unit_of_work, runtime=self),
-            runtime_factory=factory,
-            codec=CODEC,
-            context=context,
-            web_session_id=web_session_id,
-            actions=self.agent_actions(),
-            app_runtime=self,
-            settings_source=self.current_agent_settings,
-            skills=skill_catalog_text,
-            access_check=access_check,
-        )

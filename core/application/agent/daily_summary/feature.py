@@ -37,6 +37,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.daily_summary.settings import SheetsSettings, funnel_client
 from core.application.agent.features.bitrix import (
     READ,
     ServiceRequestSummaryInput,
@@ -640,7 +641,7 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
 
     first, last = chosen_days(args, business_time.today())
     runtime = call.runtime
-    settings = runtime.settings
+    sheets_settings = SheetsSettings.from_env()
     # Certificates by the US Eastern day, from the append-only issuance log.
     certificates = (
         call.session.query(DocumentIssuance)
@@ -661,9 +662,9 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
 
     def sheets() -> dict[str, Any]:
         return _sheets(
-            runtime.funnel_client(),
-            settings.lead_funnel_bigquery_project,
-            settings.lead_funnel_bigquery_dataset,
+            funnel_client(sheets_settings),
+            sheets_settings.project,
+            sheets_settings.dataset,
             first,
             last,
         )
@@ -671,7 +672,7 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
     window = min(first, last - timedelta(days=TREND_DAYS - 1))
 
     def crm() -> dict[str, Any]:
-        client = runtime.crm_client()
+        client = runtime.agent.crm_client()
         events = _bitrix_events(client, window if args.with_trend else first, last)
         part = _crm(events, first, last)
         if args.with_trend:
@@ -680,9 +681,9 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
 
     def sheets_trend() -> dict[str, Any]:
         return _sheets_trend(
-            runtime.funnel_client(),
-            settings.lead_funnel_bigquery_project,
-            settings.lead_funnel_bigquery_dataset,
+            funnel_client(sheets_settings),
+            sheets_settings.project,
+            sheets_settings.dataset,
             window,
             last,
         )
