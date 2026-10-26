@@ -244,6 +244,55 @@ def test_script_avatar_reads_the_file_and_reports(monkeypatch, capsys, tmp_path)
     assert len(fake.calls) == 1
 
 
+def test_commands_are_listed_registered_and_removed():
+    fake = FakeBitrix(
+        {
+            "imbot.v2.Command.list": [
+                {"result": {"commands": [{"id": 22, "command": "/confirm"}]}}
+            ],
+            "imbot.v2.Command.register": [{"result": {"command": {"id": 23, "command": "/help"}}}],
+        }
+    )
+    client = _client(fake)
+    assert client.commands() == [{"id": 22, "command": "/confirm"}]
+    assert client.register_command("help", title="What I can do") == 23
+    assert client.register_command("new", title="Fresh", params="question") == 23
+    client.unregister_command(22)
+    (_, listed), (_, plain), (_, with_params), (_, removed) = fake.calls
+    assert listed == {"botId": 42, "botToken": TOKEN}
+    assert plain["fields"] == {
+        "command": "help",
+        "title": {"en": "What I can do"},
+        "common": False,
+        "hidden": False,
+        "extranetSupport": False,
+    }
+    assert with_params["fields"]["params"] == {"en": "question"}
+    assert removed == {"botId": 42, "botToken": TOKEN, "commandId": 22}
+
+
+def test_script_lists_commands_and_registers_only_the_missing_ones(monkeypatch, capsys):
+    fake = FakeBitrix(
+        {
+            "imbot.v2.Command.list": [
+                {"result": {"commands": [{"id": 22, "command": "/confirm", "hidden": True}]}},
+                {"result": {"commands": [{"id": 24, "command": "/help", "hidden": False}]}},
+            ],
+            "imbot.v2.Command.register": [{"result": {"command": {"id": 25}}}],
+        }
+    )
+    monkeypatch.setattr(register_bitrix_bot, "build_client", lambda source, need_id: _client(fake))
+    assert register_bitrix_bot.main(["--commands"]) == register_bitrix_bot.EXIT_COMPLETED
+    out = capsys.readouterr().out
+    assert "Registered: /confirm (id 22, hidden)" in out
+    assert "--register-commands would list /summary" in out
+    assert fake.methods() == ["imbot.v2.Command.list"]
+
+    assert register_bitrix_bot.main(["--register-commands"]) == 0
+    registered = [p["fields"]["command"] for m, p in fake.calls if m.endswith("register")]
+    assert registered == ["summary", "new"]
+
+
 def test_events_passes_offset_and_parses_the_batch():
     fake = FakeBitrix(
         {

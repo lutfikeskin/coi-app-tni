@@ -14,6 +14,11 @@ Usage:
     python scripts/register_bitrix_bot.py --smoke      # reads waiting events once, answers one
     python scripts/register_bitrix_bot.py --inspect    # shows how waiting events are labelled
     python scripts/register_bitrix_bot.py --avatar logo.png   # replaces the profile picture
+    python scripts/register_bitrix_bot.py --commands         # lists the chat commands, and what
+                                                             # --register-commands would add
+    python scripts/register_bitrix_bot.py --register-commands  # lists /help, /new and /summary
+                                                             # when people type "/" with the bot
+    python scripts/register_bitrix_bot.py --unregister-command 22  # removes one by id
 
 ``--smoke`` prints counts only. If someone has sent the bot a one-on-one
 message, it answers that person "Connected." and acknowledges the events it
@@ -40,6 +45,15 @@ BOT_CODE = "tni_assistant"
 BOT_NAME = "TNI Assistant"
 BOT_POSITION = "Assistant"
 SMOKE_REPLY = "Connected. TNI Assistant can read and answer your messages."
+# Commands Bitrix lists when someone types "/" in a chat with the bot: (command,
+# title, parameter hint). The list is the same for everyone in those chats.
+# A typed command still arrives as an ordinary message (checked on the portal
+# 2026-10-20), so the bot answers it as before.
+COMMANDS = (
+    ("summary", "Daily summary in our private chat", "intakes|quotes|requests|renewals day|week"),
+    ("new", "Start a fresh conversation", "question"),
+    ("help", "What I can do", ""),
+)
 
 EXIT_COMPLETED = 0
 EXIT_FAILED = 2
@@ -58,6 +72,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mode.add_argument(
         "--avatar", metavar="IMAGE", help="replace the bot's profile picture (PNG, JPEG or GIF)"
+    )
+    mode.add_argument(
+        "--commands",
+        action="store_true",
+        help="list the registered chat commands and what --register-commands would add",
+    )
+    mode.add_argument(
+        "--register-commands",
+        action="store_true",
+        help="list /summary, /new and /help when people type / in a chat with the bot",
+    )
+    mode.add_argument(
+        "--unregister-command", type=int, metavar="ID", help="remove a chat command by its id"
     )
     parser.add_argument("--env-file", help="read the BITRIX_BOT_* variables from this file")
     return parser
@@ -108,6 +135,24 @@ def set_avatar(client: BitrixBotClient, path: Path) -> int:
         print(f"Bitrix refused the request: {exc}", file=sys.stderr)
         return EXIT_FAILED
     print("Profile picture updated.")
+    return EXIT_COMPLETED
+
+
+def commands(client: BitrixBotClient, *, apply: bool) -> int:
+    registered = {str(row.get("command") or "").lstrip("/"): row for row in client.commands()}
+    for name, row in sorted(registered.items()):
+        shown = "hidden" if row.get("hidden") else "listed"
+        print(f"Registered: /{name} (id {row.get('id')}, {shown})")
+    missing = [entry for entry in COMMANDS if entry[0] not in registered]
+    if not apply:
+        for name, title, _ in missing:
+            print(f"--register-commands would list /{name}: {title}")
+        if not missing:
+            print("Every command is registered.")
+        return EXIT_COMPLETED
+    for name, title, params in missing:
+        command_id = client.register_command(name, title=title, params=params)
+        print(f"Listed /{name} (id {command_id}).")
     return EXIT_COMPLETED
 
 
@@ -199,12 +244,30 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         source = load_environment(args.env_file)
-        client = build_client(source, need_id=bool(args.smoke or args.inspect or args.avatar))
+        needs_id = (
+            args.smoke
+            or args.inspect
+            or args.avatar
+            or args.commands
+            or args.register_commands
+            or args.unregister_command is not None
+        )
+        client = build_client(source, need_id=bool(needs_id))
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_ENVIRONMENT
     if args.avatar:
         return set_avatar(client, Path(args.avatar))
+    try:
+        if args.commands or args.register_commands:
+            return commands(client, apply=args.register_commands)
+        if args.unregister_command is not None:
+            client.unregister_command(args.unregister_command)
+            print(f"Removed command id {args.unregister_command}.")
+            return EXIT_COMPLETED
+    except BitrixApiError as exc:
+        print(f"Bitrix refused the request: {exc}", file=sys.stderr)
+        return EXIT_FAILED
     if not (args.apply or args.smoke or args.inspect):
         print(
             f"Dry run. --apply would register code '{BOT_CODE}', name '{BOT_NAME}', "

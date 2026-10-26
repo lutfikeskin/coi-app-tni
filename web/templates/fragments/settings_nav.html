@@ -3,4 +3,5 @@
   {% for key, label in [("users", "Users"), ("extraction", "Extraction"), ("usage", "Usage"), ("retention", "Retention")] %}
   <a href="/admin/settings?section={{ key }}"{% if section == key %} aria-current="page"{% endif %}>{{ label }}{% if key == "users" and overview.pending %}<span class="settings-nav-count">{{ overview.pending | length }}<span class="visually-hidden"> pending</span></span>{% endif %}</a>
   {% endfor %}
+  {% if daily_summary_link %}<a href="/bitrix-chat#bitrix-chat-summary">Daily summary</a>{% endif %}
 </nav>

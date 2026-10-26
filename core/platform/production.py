@@ -129,63 +129,22 @@ def validate_production_environment(
         raise ValueError(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
-    _validate_assistant(source, configured_role)
-    if configured_role == "bitrix-bot":
-        _validate_bitrix_bot(source)
+    # The in-app assistant checks its own settings, when it is installed.
+    from core.platform.plugins import agent_plugin
+
+    plugin = agent_plugin()
+    if plugin is not None:
+        plugin.validate_environment(source, configured_role)
+    elif configured_role == "bitrix-bot":
+        raise ValueError(
+            "SERVICE_ROLE=bitrix-bot needs the in-app assistant, which is not installed."
+        )
     if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
         # The schedule is in US Eastern time now; a UTC hour must not move silently.
         raise ValueError(
             "BITRIX_FULL_SYNC_HOUR_UTC is no longer read. Set BITRIX_FULL_SYNC_HOUR to the "
             "US Eastern hour (0-23) for the nightly Bitrix sync, then remove "
             "BITRIX_FULL_SYNC_HOUR_UTC."
-        )
-
-
-def _validate_assistant(source: Mapping[str, str], configured_role: str) -> None:
-    from core.application.agent.settings import AgentSettings
-
-    settings = AgentSettings.from_env(source)
-    key = settings.api_key_env
-    if settings.enabled and configured_role == "web" and not (source.get(key) or "").strip():
-        raise ValueError(f"AGENT_ENABLED=true requires {key} on the web service.")
-
-
-def _https_url(value: str) -> bool:
-    try:
-        parsed = urlsplit(value)
-        return parsed.scheme == "https" and bool(parsed.hostname)
-    except ValueError:
-        return False
-
-
-def _validate_bitrix_bot(source: Mapping[str, str]) -> None:
-    """A running bot answers with the assistant and links back into the web app."""
-
-    from core.application.agent.settings import AgentSettings
-    from core.application.bitrix_bot.settings import BitrixBotSettings
-
-    bot = BitrixBotSettings.from_env(source)
-    if not bot.configured:
-        raise ValueError(
-            "The bitrix-bot service requires BITRIX_BOT_WEBHOOK_URL, BITRIX_BOT_TOKEN and "
-            "BITRIX_BOT_ID."
-        )
-    if not _https_url(bot.webhook_url):
-        raise ValueError("BITRIX_BOT_WEBHOOK_URL must be an HTTPS URL.")
-    if not _https_url(bot.public_origin):
-        raise ValueError(
-            "WEB_PUBLIC_ORIGIN must be the HTTPS address of the web service; the bot's links "
-            "point there."
-        )
-    if not bot.enabled:
-        # BITRIX_BOT_ENABLED=false is the off switch: the process waits without polling.
-        return
-    assistant = AgentSettings.from_env(source)
-    if not assistant.enabled:
-        raise ValueError("BITRIX_BOT_ENABLED=true requires AGENT_ENABLED=true.")
-    if not (source.get(assistant.api_key_env) or "").strip():
-        raise ValueError(
-            f"BITRIX_BOT_ENABLED=true requires {assistant.api_key_env} on the bitrix-bot service."
         )
 
 

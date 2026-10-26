@@ -24,6 +24,11 @@ NEW_TABLES = {
     "bitrix_bot_inbox",
     "bitrix_bot_state",
 }
+# Columns the ORM declares that later migrations add.
+LATER_COLUMNS = {
+    "bitrix_bot_links": {"summary_profile", "summary_posted_on"},
+    "bitrix_bot_state": {"summary_post_enabled"},
+}
 
 
 def _migration():
@@ -85,7 +90,8 @@ def test_bitrix_bot_migration_matches_the_orm_and_reverses(tmp_path):
     assert NEW_TABLES <= set(inspector.get_table_names())
     for model in (BitrixBotLink, BitrixBotConversation, BitrixBotInbox, BitrixBotState):
         table = model.__table__
-        assert _columns(engine, table.name) == {column.name for column in table.columns}
+        declared = {column.name for column in table.columns}
+        assert _columns(engine, table.name) == declared - LATER_COLUMNS.get(table.name, set())
     assert {ix["name"] for ix in inspector.get_indexes("bitrix_bot_links")} >= {
         "uq_bitrix_bot_links_bitrix_user",
         "uq_bitrix_bot_links_code",

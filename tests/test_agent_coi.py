@@ -63,13 +63,13 @@ class World:
         self.user_id = add_user(self.engine)
         self.context = context_for(self.user_id)
         self.runtime = AppRuntime(engine=self.engine, artifact_store=InMemoryArtifactStore())
-        assert self.runtime.agent_settings == AgentSettings(enabled=True, model="fake-model")
+        assert self.runtime.agent.settings == AgentSettings(enabled=True, model="fake-model")
 
     def service(self, stream):
-        self.runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+        self.runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
             FunctionModel(stream_function=stream)
         )
-        return self.runtime.agent_service(self.context, web_session_id=None)
+        return self.runtime.agent.service(self.context, web_session_id=None)
 
 
 async def _turn(service, session_id, text, key, version):
@@ -750,7 +750,7 @@ def test_proposals_without_scope_keys_still_replace_every_pending_one_of_their_t
     with UnitOfWork(world.engine) as uow:
         run = uow.session.query(AgentRun).one()
         run.status = "running"
-        store = AgentStore(uow.session, world.context, world.runtime.agent_settings)
+        store = AgentStore(uow.session, world.context, world.runtime.agent.settings)
         other = PreparedAction(
             action_type="coi.generate_single",
             summary={},

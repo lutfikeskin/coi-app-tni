@@ -96,7 +96,7 @@ def main() -> None:
     @asynccontextmanager
     async def lifespan(application):
         async with original(application):
-            application.state.runtime.agent_runtime_factory = lambda settings: PydanticAIRuntime(
+            application.state.runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
                 FunctionModel(stream_function=scripted)
             )
             yield

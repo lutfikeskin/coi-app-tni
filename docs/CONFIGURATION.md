@@ -180,6 +180,10 @@ Size PostgreSQL `max_connections` for
 | `BITRIX_CHANGED_SYNC_MINUTES` | `60` | Scheduler: how often the worker runs a changed-only Bitrix sync (deals changed in Bitrix since the last sync, plus policies saved here since then without a deal). A reviewed or manual policy save also queues one about a minute later. |
 | `BITRIX_FULL_SYNC_HOUR` | `3` | Scheduler: the US Eastern hour (0 to 23; runs at minute 15) of the nightly full Bitrix sync, which also rebuilds the deal index. It replaced `BITRIX_FULL_SYNC_HOUR_UTC`; a production scheduler with that old variable set refuses to start, so the schedule cannot move unnoticed. |
 | `BITRIX_SYNC_INTERVAL_HOURS` | `6` | Recorded on each sync run; no other effect. A run still marked running after 30 minutes is treated as crashed and closed. |
+| `LEAD_FUNNEL_BIGQUERY_PROJECT` | empty | Google Cloud project holding the BigQuery copies of the intake and sales sheets (`lead-funnel-tni`). Empty: the daily summary shows Bitrix only and says the sheets are not connected. Read by `web` and `bitrix-bot`. |
+| `LEAD_FUNNEL_BIGQUERY_DATASET` | `lead_funnel` | Dataset with the views `v_intakes_clean` and `v_sales_clean`. |
+| `LEAD_FUNNEL_BIGQUERY_LOCATION` | `EU` | The dataset's location. |
+| `LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON` | empty | **Secret.** The whole JSON text of a service account key, or of a person's own Google login: the `application_default_credentials.json` that `gcloud auth application-default login` writes (on Windows in `%APPDATA%\gcloud`). The account needs BigQuery Data Viewer on the dataset and BigQuery Job User on the project, and no Google Drive access, because the summary reads the native copies, not the sheets. A person's login stops working when it is revoked (`gcloud auth application-default revoke`) or the account is suspended, and it carries that person's whole Google Cloud access, not only this dataset. Other kinds of credential file are refused. Empty: Google's application default credentials (local development after `gcloud auth application-default login`). |
 | `COI_HOLDERS_PATH` | empty | Optional path to a private certificate-holder library file merged with the `coi_holders` table. Holders normally live in the table only. |
 
 ## In-app assistant
@@ -216,6 +220,7 @@ inside the bot process. Without it, reports are confirmed in TNI Ops.
 | `BITRIX_BOT_ID` | empty | The id printed at registration. Also set it on `web`: the Bitrix chat page offers account linking only when it is set. |
 | `BITRIX_BOT_POLL_SECONDS` | `5` | Seconds between polls when the queue is empty (2 to 30). |
 | `BITRIX_BOT_IDLE_HOURS` | `8` | A Bitrix chat starts a new assistant conversation after this many quiet hours (1 to 72). |
+| `BITRIX_BOT_SUMMARY_HOUR` | `8` | The US Eastern hour (0 to 23) of the weekday morning daily summary, sent in private chats to the people an admin chose on the Bitrix chat page. `-1` turns the post off; `/summary` still works. Admins can also turn it off and on without a deploy, on the Bitrix chat page. Set it on `web` too, so the page shows the hour. Intakes and sales need the `LEAD_FUNNEL_BIGQUERY_*` settings on the bot. |
 
 ## Development only
 

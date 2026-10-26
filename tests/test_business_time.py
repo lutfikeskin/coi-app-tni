@@ -103,13 +103,6 @@ def test_policy_history_shows_the_bitrix_sync_time_in_eastern():
     assert history_minimal_value("premium_synced_at", "not a time") == "not a time"
 
 
-def test_assistant_tool_results_carry_eastern_times():
-    from core.application.agent.executor import _json_default
-
-    assert _json_default(datetime(2026, 9, 29, 8, 15)) == "2026-09-29T04:15:00-04:00"
-    assert _json_default(date(2026, 9, 29)) == "2026-09-29"
-
-
 def test_telemetry_rows_are_shown_in_eastern():
     from dataclasses import dataclass
 

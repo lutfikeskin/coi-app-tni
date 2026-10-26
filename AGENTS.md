@@ -132,6 +132,7 @@ python scripts/check_operational_dependencies.py  # read-only PG/Redis/bucket; -
 - `web/`: FastAPI app factory (`web.app:create_app`). `routes/` handle HTTP and return full pages or HTMX fragments; `presenters/` build template view models; `templates/pages` and `templates/fragments` hold Jinja templates; `security/` and `middleware/` handle auth, CSRF, and CSP; `static/` holds vendored HTMX 4, external JS, and CSS.
 - `core/`: domain and application logic (DB/ORM, `canonical_policy/`, coverage ontology and normalization, COI payloads and drafts, customer resolution, audit).
 - `modules/`: product/workflow modules (`extraction/`, `coi/`, `cancellation/`, `no_loss/`, PDF form filling).
+- The in-app assistant (`core/application/agent/`, the Bitrix bot, the daily summary) is optional: the core reaches it only through `core/platform/plugins.py` and `runtime.agent`, never by import; `tests/test_optional_agent.py` boots the app without it. See `docs/IN_APP_AGENT.md`.
 - `integrations/`: external systems (Bitrix, agent).
 - `worker/`: Celery app and tasks for extraction and report jobs; the same jobs run in-process when the `*_JOBS_INLINE` dev flags are set.
 - `alembic/`: migrations. `scripts/`: evaluation and ops tooling. `docs/`: runbooks and `docs/execplans`.

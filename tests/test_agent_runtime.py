@@ -816,20 +816,20 @@ def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch)
     try:
         app = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
         first = AgentSettings(model="model-a")
-        app.agent_runtime(first)
-        app.agent_runtime(first)
+        app.agent.model_runtime(first)
+        app.agent.model_runtime(first)
         assert built == ["model-a"]
-        app.agent_runtime(AgentSettings(model="model-b"))
+        app.agent.model_runtime(AgentSettings(model="model-b"))
         assert built == ["model-a", "model-b"]
         # Switching provider builds that provider's model, with its settings.
         app.settings = replace(app.settings, openai_api_key="test-key")
-        runtime = app.agent_runtime(AgentSettings(provider="openai", model="gpt-6-luna"))
+        runtime = app.agent.model_runtime(AgentSettings(provider="openai", model="gpt-6-luna"))
         assert built == ["model-a", "model-b"]
         assert runtime._model.model_name == "gpt-6-luna"
         assert runtime._model_settings["openai_store"] is False
         app.settings = replace(app.settings, anthropic_api_key="claude-key")
         claude = AgentSettings(provider="anthropic", model="claude-haiku-5-5")
-        assert app.agent_api_key(claude) == "claude-key"
-        assert app.agent_api_key(AgentSettings(provider="openai")) == "test-key"
+        assert app.agent.api_key(claude) == "claude-key"
+        assert app.agent.api_key(AgentSettings(provider="openai")) == "test-key"
     finally:
         engine.dispose()

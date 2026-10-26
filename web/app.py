@@ -23,6 +23,7 @@ from core.application.malware_scan import build_malware_scanner
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.config import RuntimeSettings
 from core.platform.log_streams import StripAccessQueryFilter
+from core.platform.plugins import agent_routers
 from core.platform.production import validate_production_environment
 from core.platform.runtime import AppRuntime
 from web.errors import install_error_handlers
@@ -32,13 +33,10 @@ from web.request_timing import (
     end_request_timing,
     install_engine_query_timing,
 )
-from web.routes.agent import router as agent_router
-from web.routes.assistant_admin import router as assistant_admin_router
 from web.routes.audit import router as audit_router
 from web.routes.auth import router as auth_router
 from web.routes.bitrix import router as bitrix_router
 from web.routes.bitrix_cancellations import router as bitrix_cancellations_router
-from web.routes.bitrix_chat import router as bitrix_chat_router
 from web.routes.bitrix_contacts import router as bitrix_contacts_router
 from web.routes.cancellation import router as cancellation_router
 from web.routes.coi import router as coi_router
@@ -224,12 +222,12 @@ def create_app(
             end_request_timing(token)
 
     app.mount("/static", StaticFiles(directory="web/static"), name="static")
-    app.include_router(agent_router)
-    app.include_router(assistant_admin_router)
+    # The in-app assistant's pages, when it is installed (core/platform/plugins.py).
+    for router in agent_routers():
+        app.include_router(router)
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(bitrix_router)
-    app.include_router(bitrix_chat_router)
     app.include_router(bitrix_contacts_router)
     app.include_router(bitrix_cancellations_router)
     app.include_router(cancellation_router)

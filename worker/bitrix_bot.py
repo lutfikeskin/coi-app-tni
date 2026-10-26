@@ -85,7 +85,7 @@ def main() -> int:
 
     configure_job_dispatch(settings)
     runtime = AppRuntime()
-    if not runtime.current_agent_settings().enabled:
+    if not runtime.agent.current_settings().enabled:
         print("AGENT_ENABLED is not true; the bot will tell people the assistant is off.")
     client = BitrixBotClient(
         settings.webhook_url, bot_id=settings.bot_id, bot_token=settings.bot_token

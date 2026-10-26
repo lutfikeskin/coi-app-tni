@@ -46,6 +46,9 @@ logger = logging.getLogger(__name__)
 WATCHDOG_SECONDS = 2.0
 MAX_INVALID_TOOL_CALLS = 3
 RuntimeFactory = Callable[[AgentSettings], AgentRuntime]
+# Capabilities an optional feature gives or takes per person, on top of the role's
+# (the daily summary's profile): (session, context, the role's) -> the person's.
+Grants = Callable[[Session, RequestContext, frozenset[Capability]], frozenset[Capability]]
 
 
 class _OutcomeUnknownError(Exception):
@@ -84,8 +87,10 @@ class AgentService:
         settings_source: Callable[[], AgentSettings] | None = None,
         skills: Callable[[Session, RequestContext], str] | None = None,
         access_check: Callable[[Session], None] | None = None,
+        grants: Grants | None = None,
     ) -> None:
         self.context = require_agent_access(context)
+        self.grants = grants
         self.unit_of_work = unit_of_work
         self.settings = settings
         self.registry = registry
@@ -104,9 +109,10 @@ class AgentService:
     def check_active(self, session: Session) -> frozenset[Capability]:
         """Re-check the flag, the account and the browser session from the database.
 
-        Returns the capabilities the account's role grants now, so each tool
-        and each confirmed action can require its own capabilities against
-        them rather than against the request's snapshot. A caller outside the
+        Returns the capabilities the account's role grants now, with what
+        ``grants`` gives or takes per person, so each tool and each confirmed
+        action can require its own capabilities against them rather than
+        against the request's snapshot. A caller outside the
         browser (the Bitrix chat bot) passes ``access_check`` to re-check its
         own channel the same way; it raises ``ForbiddenError`` when revoked.
         """
@@ -118,6 +124,8 @@ class AgentService:
         granted = capabilities_for_role(user.role) if user is not None else frozenset()
         if user is None or user.status != "approved" or Capability.AGENT_USE not in granted:
             raise ForbiddenError("Assistant access was revoked.", error_code="agent.access_revoked")
+        if self.grants is not None:
+            granted = self.grants(session, self.context, granted)
         if self.web_session_id is not None:
             now = datetime.utcnow()
             web = (

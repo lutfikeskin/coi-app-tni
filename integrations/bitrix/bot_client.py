@@ -255,6 +255,41 @@ class BitrixBotClient:
             {**self._bot(), "fields": {"properties": {"avatar": avatar}}},
         )
 
+    def commands(self) -> list[dict[str, Any]]:
+        """The bot's registered chat commands, as Bitrix lists them (``id``, ``command``...)."""
+
+        data = self._call("imbot.v2.Command.list", self._bot())
+        result = data.get("result") if isinstance(data.get("result"), dict) else {}
+        rows = result.get("commands")
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+    def register_command(self, command: str, *, title: str, params: str = "") -> int:
+        """List ``/command`` when someone types "/" in a chat with the bot; returns its id.
+
+        Only in the bot's own chats (not common), for staff (not extranet). A typed
+        command still reaches this fetch-mode bot as an ordinary message.
+        """
+
+        fields: dict[str, Any] = {
+            "command": command,
+            "title": {"en": title},
+            "common": False,
+            "hidden": False,
+            "extranetSupport": False,
+        }
+        if params:
+            fields["params"] = {"en": params}
+        data = self._call("imbot.v2.Command.register", {**self._bot(), "fields": fields})
+        result = data.get("result") if isinstance(data.get("result"), dict) else {}
+        registered = result.get("command") if isinstance(result.get("command"), dict) else {}
+        command_id = _int_or_none(registered.get("id"))
+        if command_id is None:
+            raise BitrixApiError("Bitrix did not return a command id.")
+        return command_id
+
+    def unregister_command(self, command_id: int) -> None:
+        self._call("imbot.v2.Command.unregister", {**self._bot(), "commandId": int(command_id)})
+
     def raw_events(self, offset: int | None, *, limit: int = 50) -> dict[str, Any]:
         """The ``Event.get`` result as Bitrix sent it. Passing ``offset`` acknowledges below it."""
 

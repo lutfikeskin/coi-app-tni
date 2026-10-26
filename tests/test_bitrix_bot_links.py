@@ -227,8 +227,8 @@ def test_operators_and_unconfigured_bots_get_no_page(web, monkeypatch):
     assert 'href="/bitrix-chat"' not in client.get("/dashboard").text
     admin = _session(engine)
     client.cookies.set("coi_session", admin.raw_token)
-    client.app.state.runtime.bitrix_bot_settings = type(
-        client.app.state.runtime.bitrix_bot_settings
+    client.app.state.runtime.agent.bot_settings = type(
+        client.app.state.runtime.agent.bot_settings
     )()
     assert client.get("/bitrix-chat").status_code == 404
 
