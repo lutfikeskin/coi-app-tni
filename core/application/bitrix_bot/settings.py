@@ -59,6 +59,8 @@ class BitrixBotSettings:
     # "celery", "inline" (development) or "": without one, reports are not offered
     # with a button, so a pressed report never runs inside the bot process.
     report_jobs: str = ""
+    # The US Eastern hour (0-23) of the weekday morning summary. -1 turns it off.
+    summary_hour: int = 8
 
     @property
     def configured(self) -> bool:
@@ -87,6 +89,7 @@ class BitrixBotSettings:
             idle_hours=_bounded(source, "BITRIX_BOT_IDLE_HOURS", 8, 1, 72),
             public_origin=origin or DEFAULT_PUBLIC_ORIGIN,
             report_jobs=report_jobs_mode(source),
+            summary_hour=_bounded(source, "BITRIX_BOT_SUMMARY_HOUR", 8, -1, 23),
         )
 
     @classmethod

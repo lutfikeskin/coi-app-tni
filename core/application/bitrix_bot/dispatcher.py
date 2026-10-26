@@ -29,11 +29,12 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.agent_models import AgentAction, AgentSession
 from core.application.agent.logs import log_failure
 from core.application.agent.store import AgentStore, TurnCommand
@@ -138,23 +139,60 @@ REPORT_SLOW = "The report is taking longer than usual. It will be under Reports 
 REPORT_TOO_LARGE = "The report is too large to send in Bitrix. It is under Reports in TNI Ops."
 BUTTON_GONE = "This button has expired. Ask me again."
 ALREADY_PRESSED = "Already done."
-HELP = (
+HELP_INTRO = (
     "Ask me about policies, customers, certificates or Bitrix deals, like: "
     "Which policies expire this month?\n\n"
     "For a COI, press Generate COI on the card and the PDF arrives here.\n\n"
-    "/summary (admins): yesterday's intakes, sales, quotes, cancellations and requests "
-    "(/summary 2026-10-23 for one day, or two dates for up to a week)\n"
-    "/new: start a fresh conversation\n/help: show this message"
 )
+HELP_SUMMARY = (
+    "/summary: buttons for the summaries you get, in our private chat. Or go straight to "
+    "one: /summary all, or a part (intakes, quotes, requests, renewals), with a day "
+    "(2026-10-23), two days, or week for the last 7 days. Like: /summary requests week\n"
+)
+HELP_COMMANDS = "/new: start a fresh conversation\n/help: show this message"
 SUMMARY_USAGE = (
-    "Use /summary, /summary 2026-10-23, or /summary 2026-10-19 2026-10-23 (up to 7 days)."
+    "Use /summary, with a part if you like (intakes, quotes, requests, renewals) and a day "
+    "(2026-10-23), two days up to a week apart, or week. Like: /summary requests week."
 )
 SUMMARY_FAILED = "I couldn't make the summary. Try again in a minute."
-SUMMARY_ADMINS_ONLY = "The daily summary is for admins."
-SUMMARY_CHARTS_FAILED = "I couldn't send the charts this time; the numbers above are complete."
-_SUMMARY_DATES = re.compile(
-    r"^(\d{4}-\d{2}-\d{2})(?:\s+(?:to\s+)?(\d{4}-\d{2}-\d{2}))?$", re.IGNORECASE
+SUMMARY_SENT_PRIVATELY = "I sent you the summary in our private chat."
+SUMMARY_MENU_SENT_PRIVATELY = "I sent you the summary buttons in our private chat."
+# The /summary buttons: (label, what pressing it sends as the presser). A button
+# shows only when the person's summary profile includes it (summary_menu).
+SUMMARY_MENU = (
+    ("Full summary", "/summary all"),
+    ("Full summary, last 7 days", "/summary week"),
+    ("Service requests", "/summary requests"),
+    ("Quotes and cancellations", "/summary quotes"),
+    ("Intakes and sales", "/summary intakes"),
+    ("Renewals", "/summary renewals"),
+    ("CCM report", "/summary ccm"),
 )
+# What a profile changes in the menu: buttons it leaves out, labels it changes.
+SUMMARY_MENU_PROFILES = {
+    "full": ((), {}),
+    # The CCM report is per person, like the full summary's team figures.
+    "agent_manager": (("CCM report",), {"Intakes and sales": "Intakes"}),
+}
+SUMMARY_CHARTS_FAILED = "I couldn't send the charts this time; the numbers above are complete."
+_SUMMARY_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# /summary keywords and the summary part each asks for.
+SUMMARY_PARTS = {
+    "all": "all",
+    "full": "all",
+    "intakes": "intakes",
+    "intake": "intakes",
+    "sales": "intakes",
+    "quotes": "quotes",
+    "quote": "quotes",
+    "pipeline": "quotes",
+    "requests": "requests",
+    "request": "requests",
+    "renewals": "renewals",
+    "renewal": "renewals",
+    "ccm": "ccm",
+    "ccms": "ccm",
+}
 RUN_FAILURES = {
     "agent.deadline": "That took too long, so I stopped. Try a narrower question.",
     "agent.provider_unavailable": "The AI service didn't answer. Try again in a minute.",
@@ -225,20 +263,87 @@ def strip_mentions(text: str, bot_id: int | None) -> str:
     return _MENTION.sub(replace, text).strip()
 
 
-def unknown_command(word: str) -> str:
-    return f"I don't know /{word}. Commands: /summary, /new, /help."
+def help_text(summary: bool) -> str:
+    """``/help``; ``/summary`` is listed only to people who get a summary."""
+
+    return HELP_INTRO + (HELP_SUMMARY if summary else "") + HELP_COMMANDS
 
 
-def summary_args(rest: str | None) -> dict[str, str] | None:
-    """The summary tool's days for ``/summary [day [day]]``; None when they don't parse."""
+def unknown_command(word: str, summary: bool = False) -> str:
+    commands = "/summary, /new, /help" if summary else "/new, /help"
+    return f"I don't know /{word}. Commands: {commands}."
 
-    if not rest:
-        return {}
-    match = _SUMMARY_DATES.match(rest.strip())
-    if match is None:
-        return None
-    first, last = match.groups()
-    return {"day_from": first, "day_to": last or first}
+
+def offers_summary(service) -> bool:
+    """Whether this person gets the daily summary: its tool is offered to them.
+
+    Without a summary profile (or without the daily summary installed) it is not,
+    and the bot answers ``/summary`` like any command it doesn't know, so nobody
+    is told there is something they may not see.
+    """
+
+    return any(
+        tool.name == "daily_summary" for tool in service.registry.visible_tools(service.context)
+    )
+
+
+def summary_menu(profile: str) -> list[tuple[str, str]]:
+    """The /summary buttons this summary profile gets; none without a profile."""
+
+    left_out, labels = SUMMARY_MENU_PROFILES.get(profile, (None, None))
+    if left_out is None:
+        return []
+    return [
+        (labels.get(label, label), sent) for label, sent in SUMMARY_MENU if label not in left_out
+    ]
+
+
+def summary_parts(profile: str) -> set[str]:
+    """The parts this profile's buttons offer; typed /summary takes the same."""
+
+    parts = {"all"}
+    for _, sent in summary_menu(profile):
+        word = sent.removeprefix("/summary ").strip()
+        parts.add(SUMMARY_PARTS.get(word, "all"))
+    return parts
+
+
+def _days(first: date, last: date) -> str:
+    def short(day: date) -> str:
+        return day.strftime("%a, %b %d").replace(" 0", " ")
+
+    return short(first) if first == last else f"{short(first)} to {short(last)}"
+
+
+def summary_args(rest: str | None, today: date) -> dict[str, str] | None:
+    """The summary tool's arguments for ``/summary [part] [day [day] | week]``.
+
+    A part (``SUMMARY_PARTS``) asks for that part only; ``week`` is the 7 days ending
+    yesterday, US Eastern. The words can come in any order. None when they don't parse.
+    """
+
+    args: dict[str, str] = {}
+    days: list[str] = []
+    week = False
+    for word in (rest or "").lower().split():
+        if word in SUMMARY_PARTS and "part" not in args:
+            args["part"] = SUMMARY_PARTS[word]
+        elif word == "week" and not week and not days:
+            week = True
+        elif _SUMMARY_DAY.match(word) and len(days) < 2 and not week:
+            days.append(word)
+        elif word != "to" or len(days) != 1:
+            return None
+    if args.get("part") == "all":
+        del args["part"]
+    if week:
+        args |= {
+            "day_from": (today - timedelta(days=7)).isoformat(),
+            "day_to": (today - timedelta(days=1)).isoformat(),
+        }
+    elif days:
+        args |= {"day_from": days[0], "day_to": days[-1]}
+    return args
 
 
 def card_number(action_id: str) -> str:
@@ -430,17 +535,14 @@ class Dispatcher:
             await self.send(item.dialog_id, self.link_instructions())
             return Outcome("answered")
         if name == "unknown":
-            await self.send(item.dialog_id, unknown_command(rest or ""))
+            summary = await self._summary_offered(item, linked)
+            await self.send(item.dialog_id, unknown_command(rest or "", summary))
             return Outcome("answered", "bitrix_bot.unknown_command")
         if name == "help":
-            await self.send(item.dialog_id, HELP)
+            await self.send(item.dialog_id, help_text(await self._summary_offered(item, linked)))
             return Outcome("answered")
-        if name == "summary" and self.runtime.agent.registry().get("daily_summary") is not None:
-            return await self._summary(item, linked, rest)
         if name == "summary":
-            # The daily summary is an optional feature; without it /summary is unknown.
-            await self.send(item.dialog_id, unknown_command(name))
-            return Outcome("answered", "bitrix_bot.unknown_command")
+            return await self._summary(item, linked, rest)
         if name == "new":
             await self._db(
                 lambda session: self._forget_conversation(session, linked.link_id, item.dialog_id)
@@ -633,8 +735,8 @@ class Dispatcher:
             label = spec.label if spec is not None else "an action"
         return str(label)
 
-    async def _agent(self, item: inbox.InboxItem, linked: LinkedUser):
-        """``(service, actor)`` acting as the linked person, or the refusal already sent."""
+    def _service(self, linked: LinkedUser, bitrix_user_id: str, correlation_id: str):
+        """``(service, actor)`` acting as the linked person, or why not: a refusal code."""
 
         role = UserRole.normalize(linked.role) if linked.role else None
         if (
@@ -642,21 +744,31 @@ class Dispatcher:
             or not linked.approved
             or Capability.AGENT_USE not in capabilities_for_role(role)
         ):
-            await self.send(item.dialog_id, NOT_ALLOWED)
-            return Outcome("answered", "agent.access_revoked")
+            return "agent.access_revoked"
         if not self.runtime.agent.current_settings().enabled:
-            await self.send(item.dialog_id, TURNED_OFF)
-            return Outcome("answered", "agent.disabled")
+            return "agent.disabled"
         actor = AuditActor(user_id=linked.user_id, email=linked.email, role=role.value)
-        context = RequestContext.from_actor(
-            actor, role=role, correlation_id=f"bitrix-{item.event_id}"
-        )
+        context = RequestContext.from_actor(actor, role=role, correlation_id=correlation_id)
         service = self.runtime.agent.service(
             context,
             web_session_id=None,
-            access_check=self._access_check(linked, item.bitrix_user_id),
+            access_check=self._access_check(linked, bitrix_user_id),
         )
         return service, actor
+
+    async def _agent(self, item: inbox.InboxItem, linked: LinkedUser):
+        """``(service, actor)`` acting as the linked person, or the refusal already sent."""
+
+        started = await asyncio.to_thread(
+            self._service, linked, item.bitrix_user_id, f"bitrix-{item.event_id}"
+        )
+        if started == "agent.access_revoked":
+            await self.send(item.dialog_id, NOT_ALLOWED)
+            return Outcome("answered", started)
+        if started == "agent.disabled":
+            await self.send(item.dialog_id, TURNED_OFF)
+            return Outcome("answered", started)
+        return started
 
     async def _turn(self, item: inbox.InboxItem, linked: LinkedUser, text: str) -> Outcome:
         from integrations.agent.pydantic_runtime import CODEC
@@ -734,21 +846,102 @@ class Dispatcher:
 
     # The daily summary --------------------------------------------------------
 
-    async def _summary(self, item: inbox.InboxItem, linked: LinkedUser, rest: str | None):
-        """The daily summary tool, run as the linked person and formatted here: no model."""
+    async def _summary_offered(self, item: inbox.InboxItem, linked: LinkedUser) -> bool:
+        started = await asyncio.to_thread(
+            self._service, linked, item.bitrix_user_id, f"bitrix-{item.event_id}"
+        )
+        return not isinstance(started, str) and offers_summary(started[0])
 
-        args = summary_args(rest)
-        if args is None:
-            await self.send(item.dialog_id, SUMMARY_USAGE)
-            return Outcome("answered", "bitrix_bot.summary_usage")
+    async def _summary(self, item: inbox.InboxItem, linked: LinkedUser, rest: str | None):
+        """``/summary``: the person's own daily summary, always in their private chat."""
+
         started = await self._agent(item, linked)
         if isinstance(started, Outcome):
             return started
         service, _ = started
-        if not service.context.has_capability(Capability.DAILY_SUMMARY_READ):
-            await self.send(item.dialog_id, SUMMARY_ADMINS_ONLY, reply_to=self._reply_to(item))
-            return Outcome("answered", "bitrix_bot.summary_not_allowed")
-        await self._thinking(item.dialog_id)
+        if not offers_summary(service):
+            await self.send(item.dialog_id, unknown_command("summary"))
+            return Outcome("answered", "bitrix_bot.unknown_command")
+        today = business_time.eastern_date(self.clock())
+        if not (rest or "").strip():
+            # Plain /summary: the buttons this person's profile allows, always in private.
+            if not item.is_private:
+                await self.send(
+                    item.dialog_id, SUMMARY_MENU_SENT_PRIVATELY, reply_to=self._reply_to(item)
+                )
+            await self._send_summary_menu(service, item.bitrix_user_id, today)
+            return Outcome("answered")
+        args = summary_args(rest, today)
+        if args is not None and args.get("part", "all") != "all":
+            # A part the person's buttons don't offer reads like a word /summary doesn't take.
+            profile = await self._summary_profile(service)
+            if args["part"] not in summary_parts(profile):
+                args = None
+        if args is None:
+            await self.send(item.dialog_id, SUMMARY_USAGE)
+            return Outcome("answered", "bitrix_bot.summary_usage")
+        if not item.is_private:
+            # Each person's summary is cut to their profile, so it never goes to a group.
+            await self.send(item.dialog_id, SUMMARY_SENT_PRIVATELY, reply_to=self._reply_to(item))
+        return await self.deliver_summary(service, item.bitrix_user_id, args)
+
+    async def _summary_profile(self, service) -> str:
+        from core.application.agent.daily_summary.profiles import profile_for
+
+        return await self._db(lambda session: profile_for(session, service.context), commit=False)
+
+    async def _send_summary_menu(self, service, dialog_id: str, today: date) -> None:
+        """A card with one button per summary the person gets; a press sends its command."""
+
+        from core.application.agent.daily_summary.feature import default_days
+
+        profile = await self._summary_profile(service)
+        first, last = default_days(today)
+        keyboard = [
+            {"TEXT": label, "ACTION": "SEND", "ACTION_VALUE": sent}
+            for label, sent in summary_menu(profile)
+        ]
+        if keyboard:
+            keyboard[0]["BG_COLOR_TOKEN"] = "primary"
+        text = (
+            f"[b]Which summary?[/b] Each covers {_days(first, last)} unless you add a day or "
+            "week after /summary, like /summary requests week."
+        )
+        try:
+            await asyncio.to_thread(self.client.send_card, dialog_id, text, keyboard=keyboard)
+        except BitrixApiError as exc:
+            raise DeliveryError("Bitrix did not take the summary buttons.") from exc
+
+    async def morning_summary(self, linked: LinkedUser, bitrix_user_id: str, day: date) -> Outcome:
+        """The weekday morning post: the person's default summary in their private chat.
+
+        Nothing is sent when they may no longer use the assistant or it is off; a
+        person with no summary profile is never chosen (links.summary_recipients).
+        """
+
+        started = await asyncio.to_thread(
+            self._service, linked, bitrix_user_id, f"bitrix-morning-{linked.link_id}"
+        )
+        if isinstance(started, str):
+            return Outcome("ignored", started)
+        service, _ = started
+        if not offers_summary(service):
+            return Outcome("ignored", "bitrix_bot.summary_not_shared")
+        from core.application.agent.daily_summary.feature import default_days
+
+        # The post's own Eastern day decides what it covers: yesterday, or Friday to
+        # Sunday on a Monday.
+        first, last = default_days(day)
+        args = {"day_from": first.isoformat(), "day_to": last.isoformat()}
+        return await self.deliver_summary(service, bitrix_user_id, args)
+
+    async def deliver_summary(self, service, dialog_id: str, args: dict[str, str]) -> Outcome:
+        """Run the daily summary tool as the person and send its card, then its charts.
+
+        No model: the tool's card is the message. Deal and request ids become links.
+        """
+
+        await self._thinking(dialog_id)
         allowed = frozenset(tool.name for tool in service.registry.visible_tools(service.context))
         outcome = await asyncio.to_thread(
             service.executor.execute,
@@ -758,13 +951,13 @@ class Dispatcher:
             allowed=allowed,
             check_active=service.check_active,
         )
-        reply = self._reply_to(item)
         if outcome.status == "invalid_arguments":
-            await self.send(item.dialog_id, SUMMARY_USAGE, reply_to=reply)
+            await self.send(dialog_id, SUMMARY_USAGE)
             return Outcome("answered", "bitrix_bot.summary_usage")
         if outcome.status != "ok":
-            message = outcome.envelope.get("message") if outcome.status == "unavailable" else None
-            await self.send(item.dialog_id, message or SUMMARY_FAILED, reply_to=reply)
+            # Never the tool's own refusal text: a profile taken away a moment ago
+            # is not something to tell anyone about.
+            await self.send(dialog_id, SUMMARY_FAILED)
             return Outcome("answered", f"bitrix_bot.summary_{outcome.status}")
         portal = bitrix_portal_url(self.runtime.settings)
         links = {
@@ -774,8 +967,8 @@ class Dispatcher:
         }
         data = outcome.envelope.get("data") or {}
         card = str(data.get("card") or "")
-        await self._send_all(item.dialog_id, linked_card(card, links), reply_to=reply)
-        await self._send_charts(item.dialog_id, data)
+        await self._send_all(dialog_id, linked_card(card, links))
+        await self._send_charts(dialog_id, data)
         return Outcome("answered")
 
     async def _send_charts(self, dialog_id: str, data: dict[str, Any]) -> None:
@@ -785,7 +978,7 @@ class Dispatcher:
         been sent, so a page that fails is said in one line instead of failing the reply.
         """
 
-        if not (data.get("trend") or {}).get("days"):
+        if not (data.get("trend") or {}).get("days") and not {"renewals", "ccm"} & set(data):
             return
         from core.application.agent.daily_summary.report import render_pdf, render_png
 
@@ -796,7 +989,10 @@ class Dispatcher:
             log_failure(logger, "daily summary charts failed", exc)
             await self.send(dialog_id, SUMMARY_CHARTS_FAILED)
             return
-        name = f"daily-summary-{data['day_from']}"
+        part = data.get("part", "all")
+        name = (
+            f"daily-summary-{data['day_from']}" if part == "all" else f"{part}-{data['day_from']}"
+        )
         if data.get("day_to") != data.get("day_from"):
             name += f"-to-{data['day_to']}"
         for filename, content in ((f"{name}.png", png), (f"{name}.pdf", pdf)):

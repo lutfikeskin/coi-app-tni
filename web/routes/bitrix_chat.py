@@ -14,11 +14,16 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from core import business_time
 from core.application.authorization import Capability
 from core.application.bitrix_bot.links import (
+    SUMMARY_PROFILES,
     add_chat_member,
     chat_members,
     create_link_code,
     link_status,
     remove_chat_member,
+    set_summary_post,
+    set_summary_profile,
+    summary_people,
+    summary_post_enabled,
     unlink,
     valid_bitrix_user_id,
 )
@@ -42,6 +47,19 @@ MEMBER_NOTICES = {
     "unavailable": "Bitrix did not answer. Try again in a minute.",
     "removed": "Removed. The bot no longer answers them.",
 }
+SUMMARY_NOTICES = {
+    "summary_saved": "Saved. The daily summary follows this choice from now on.",
+    "invalid_summary": "Choose one of the listed daily summary options.",
+    "post_on": "The morning post is on.",
+    "post_off": "The morning post is off. /summary still works.",
+}
+# The daily summary choices, in the order the page lists them.
+SUMMARY_CHOICES = (
+    ("default", "Default"),
+    ("none", "No summary"),
+    ("agent_manager", "Agent manager"),
+    ("full", "Full"),
+)
 
 
 def _require_bot(request: Request) -> None:
@@ -64,9 +82,21 @@ def _render(
 ):
     runtime = request.app.state.runtime
     manages = Capability.ADMIN_USERS in context.capabilities
+    registry = runtime.agent.registry()
+    installed = registry.get("daily_summary") is not None
+    gets_summary = False
     with runtime.unit_of_work() as uow:
         status = link_status(uow.session, context)
         members = chat_members(uow.session, context) if manages else []
+        people = summary_people(uow.session, context) if manages and installed else []
+        post_on = summary_post_enabled(uow.session, tenant_id=int(context.tenant_id))
+        if installed:
+            # /summary is mentioned only to people who get a summary (profiles.py).
+            from core.application.agent.daily_summary.profiles import person_context
+
+            person = person_context(uow.session, context)
+            gets_summary = any(t.name == "daily_summary" for t in registry.visible_tools(person))
+    hour = runtime.agent.bot_settings.summary_hour
     shell = build_shell_context(request, context)
     shell.update(
         {
@@ -87,6 +117,27 @@ def _render(
                 for member in members
             ],
             "member_notice": MEMBER_NOTICES.get(request.query_params.get("notice") or ""),
+            "summary_notice": SUMMARY_NOTICES.get(request.query_params.get("notice") or ""),
+            "summary_installed": installed,
+            "summary_post_enabled": post_on,
+            "summary_post_on": post_on and hour >= 0,
+            "gets_summary": gets_summary,
+            "summary_choices": SUMMARY_CHOICES,
+            "summary_hour": (
+                None if hour < 0 else datetime(2000, 1, 1, hour).strftime("%I %p").lstrip("0")
+            ),
+            "summary_people": [
+                {
+                    "user_id": person.user_id,
+                    "name": person.name,
+                    "bitrix_user_id": person.bitrix_user_id,
+                    "kind": "Admin"
+                    if person.role == "admin"
+                    else ("Bitrix only" if person.role == "chat" else "TNI Ops user"),
+                    "choice": person.profile or "default",
+                }
+                for person in people
+            ],
         }
     )
     return templates.TemplateResponse(
@@ -171,6 +222,49 @@ def bitrix_chat_add_member(
         outcome = add_chat_member(uow.session, context, bitrix_user_id=bitrix_id, name=name)
         uow.commit()
     return _members_redirect(outcome)
+
+
+@router.post("/bitrix-chat/summary/{user_id}")
+def bitrix_chat_summary_profile(
+    request: Request,
+    user_id: int,
+    profile: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.ADMIN_USERS)),
+):
+    """Choose which daily summary this linked person gets (or the default)."""
+
+    _require_bot(request)
+    if profile not in SUMMARY_PROFILES and profile != "default":
+        return _summary_redirect("invalid_summary")
+    with request.app.state.runtime.unit_of_work() as uow:
+        saved = set_summary_profile(
+            uow.session, context, user_id, None if profile == "default" else profile
+        )
+        uow.commit()
+    if not saved:
+        raise ResourceNotFoundError("That person is not linked to the bot.")
+    return _summary_redirect("summary_saved")
+
+
+@router.post("/bitrix-chat/summary-post")
+def bitrix_chat_summary_post(
+    request: Request,
+    enabled: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.ADMIN_USERS)),
+):
+    """Turn the weekday morning summary on or off for everyone."""
+
+    _require_bot(request)
+    if enabled not in ("true", "false"):
+        return _summary_redirect("invalid_summary")
+    with request.app.state.runtime.unit_of_work() as uow:
+        set_summary_post(uow.session, context, enabled == "true")
+        uow.commit()
+    return _summary_redirect("post_on" if enabled == "true" else "post_off")
+
+
+def _summary_redirect(notice: str) -> RedirectResponse:
+    return RedirectResponse(f"/bitrix-chat?notice={notice}#bitrix-chat-summary", status_code=303)
 
 
 @router.post("/bitrix-chat/members/{user_id}/remove")

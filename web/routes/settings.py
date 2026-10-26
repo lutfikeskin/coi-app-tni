@@ -67,7 +67,19 @@ def _load_settings(request: Request, context: RequestContext, section: str = "us
         "routing_model": ROUTING_MODEL,
         "event_retention_days": runtime.settings.event_retention_days,
         "audit_retention_days": runtime.settings.audit_retention_days,
+        "daily_summary_link": _daily_summary_link(runtime),
     }
+
+
+def _daily_summary_link(runtime) -> bool:
+    """The daily summary's settings live with the optional assistant's Bitrix chat page."""
+
+    agent = runtime.agent
+    return (
+        agent is not None
+        and agent.bot_settings.linking_available
+        and agent.registry().get("daily_summary") is not None
+    )
 
 
 def _render_page(

@@ -22,7 +22,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from statistics import median
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
@@ -37,6 +38,15 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.daily_summary.ccm import (
+    ccm_lines,
+    ccm_overdue,
+    ccm_pipeline,
+    ccm_quoted,
+    ccm_sheets,
+    ccm_steps,
+)
+from core.application.agent.daily_summary.profiles import profile_for, shape
 from core.application.agent.daily_summary.settings import SheetsSettings, funnel_client
 from core.application.agent.features.bitrix import (
     READ,
@@ -55,7 +65,8 @@ from core.application.agent.features.bitrix import (
 from core.application.agent.logs import log_failure
 from core.application.authorization import Capability
 from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
-from core.application.errors import ApplicationError
+from core.application.errors import ApplicationError, ForbiddenError
+from core.application.policy_query import PolicyQueryService
 from integrations.bigquery import BigQueryError
 from integrations.bitrix.client import (
     DEAL_ENTITY_TYPE_ID,
@@ -64,6 +75,7 @@ from integrations.bitrix.client import (
     RESPONSIBLE_AGENT_FIELD,
     SALES_MANAGER_FIELD,
     SERVICE_CATEGORY_ID,
+    SERVICE_RESPONSIBLE_FIELD,
     SERVICE_SUBJECT_FIELD,
     BitrixApiError,
     BitrixClient,
@@ -71,7 +83,9 @@ from integrations.bitrix.client import (
 
 logger = logging.getLogger(__name__)
 
-# Agency-wide sales and premium per CCM: admins only, never the chat role.
+# daily_summary.read is the person's summary profile (profiles.py), set per person on
+# the Bitrix chat page: full by default for admins, nothing for everyone else. Without
+# it the tool, its skill and /summary are simply not offered.
 CAPABILITIES = (*READ, Capability.DAILY_SUMMARY_READ)
 MAX_DAYS = 7
 # The production portal's time zone (UTC+3, no daylight saving): its date fields hold
@@ -88,7 +102,31 @@ TREND_DAYS = 7
 # largest, were about 35 a working day in Oct 2026).
 HISTORY_LIMIT = 1000
 # A closed request's result by its final stage's meaning.
-REQUEST_RESULTS = {"success": "completed", "failure": "failed"}
+REQUEST_RESULTS = {"success": "succeeded", "failure": "failed"}
+# Open requests read per summary (about 40 were open in Oct 2026).
+OPEN_LIMIT = 1000
+# An open request is waiting once this many working days (weekdays) have passed.
+WAITING_WORKDAYS = 3
+# Renewals: active policies ending from today through these many days.
+RENEWAL_DAYS = 30
+RENEWAL_SOON_DAYS = 7
+RENEWAL_LIST_LIMIT = 15
+# /summary keywords: one part of the summary instead of all of it.
+PARTS = ("all", "intakes", "quotes", "requests", "renewals", "ccm")
+PART_TITLES = {
+    "all": "Daily summary",
+    "intakes": "Intakes and sales",
+    "quotes": "Quotes and cancellations",
+    "requests": "Service requests",
+    "renewals": "Renewals",
+    "ccm": "CCM report",
+}
+# The week's measures and panels each part keeps.
+PART_TREND = {
+    "intakes": ("intakes", "sales", "premium", "by_ccm"),
+    "quotes": ("quoted", "canceled", "quotes_by_agent", "quotes_incomplete"),
+    "requests": ("requests",),
+}
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]+$")
 SHEET_COPIES = ("intakes_anwar_team_native", "intakes_ayaz_team_native", "sales_native")
 
@@ -137,6 +175,15 @@ class DailySummaryInput(ToolInput):
     with_trend: bool = Field(
         default=False,
         description=f"Also each of the {TREND_DAYS} days ending on day_to, for charts.",
+    )
+    part: Literal["all", "intakes", "quotes", "requests", "renewals", "ccm"] = Field(
+        default="all",
+        description="One part instead of the whole summary: intakes (and sales), quotes "
+        "(quotes, cancellations, rejections), requests (service requests: opened, closed, "
+        "open now, time to close), renewals (to do in the next 30 days), or ccm: the CCM "
+        "report (each CCM's intakes, sales, month-to-date conversion and sources from the "
+        "sheets, and their open Bitrix deals by stage, idle deals, overdue follow-ups and "
+        "quotes not moved to Quoted).",
     )
 
     @field_validator("day_from", "day_to")
@@ -376,6 +423,50 @@ def _history(client: BitrixClient, wanted: dict[str, tuple[list[str], datetime, 
     return {key: rows.get(key, []) for key in wanted}, cut
 
 
+def _moment(value: Any) -> datetime | None:
+    """A Bitrix time; one without an offset is the portal's own (UTC+3)."""
+
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=PORTAL_ZONE)
+
+
+def _moments_by_deal(rows: list[dict[str, Any]]) -> dict[str, list[datetime]]:
+    found: dict[str, list[datetime]] = defaultdict(list)
+    for row in rows:
+        moment = _moment(row.get("CREATED_TIME"))
+        if str(row.get("OWNER_ID") or "").isdigit() and moment is not None:
+            found[str(row["OWNER_ID"])].append(moment)
+    return found
+
+
+def _weekday_hours(start: datetime, end: datetime) -> float:
+    """Hours from ``start`` to ``end`` without Saturdays and Sundays (US Eastern)."""
+
+    moment, end = business_time.to_eastern(start), business_time.to_eastern(end)
+    seconds = 0.0
+    while moment < end:
+        midnight = _eastern_midnight(moment.date() + timedelta(days=1))
+        piece = min(end, midnight)
+        if moment.weekday() < 5:
+            seconds += (piece.astimezone(UTC) - moment.astimezone(UTC)).total_seconds()
+        moment = piece
+    return seconds / 3600
+
+
+def _workdays(start: date, end: date) -> int:
+    """Weekdays after ``start`` up to and including ``end``."""
+
+    days = (end - start).days
+    return sum((start + timedelta(days=n)).weekday() < 5 for n in range(1, days + 1))
+
+
+def _median_hours(hours: list[float]) -> float | None:
+    return round(median(hours), 1) if hours else None
+
+
 def _days_by_deal(rows: list[dict[str, Any]]) -> dict[str, set[date]]:
     found: dict[str, set[date]] = defaultdict(set)
     for row in rows:
@@ -397,6 +488,7 @@ def _details(client: BitrixClient, deal_ids: set[str]) -> dict[str, dict[str, An
         SALES_MANAGER_FIELD,
         RESPONSIBLE_AGENT_FIELD,
         SERVICE_SUBJECT_FIELD,
+        "createdTime",
     ]
     commands = {
         f"d{n}": _deal_listing({"@id": ordered[n : n + PAGE]}, select)
@@ -482,6 +574,7 @@ def _bitrix_events(client: BitrixClient, start: date, last: date) -> dict[str, A
             ("quoted", RESPONSIBLE_AGENT_FIELD),
             ("canceled", SALES_MANAGER_FIELD),
             ("rejected", SALES_MANAGER_FIELD),
+            ("requests", SERVICE_RESPONSIBLE_FIELD),
         )
         for deal in events[key]
     ]
@@ -491,6 +584,12 @@ def _bitrix_events(client: BitrixClient, start: date, last: date) -> dict[str, A
         "names": _people(client, people),
         "semantics": {s["id"]: s["semantics"] for s in table},
         "subjects": _enums(client)[SERVICE_SUBJECT_FIELD],
+        "closed_at": _moments_by_deal(moves["requests"]),
+        "open_stages": [
+            s["id"]
+            for s in table
+            if s["category_id"] == SERVICE_CATEGORY_ID and s["semantics"] == "process"
+        ],
         "incomplete": cut,
     }
 
@@ -516,19 +615,48 @@ def _crm(events: dict[str, Any], first: date, last: date) -> dict[str, Any]:
 
     closed = _on(events["requests"], first, last)
     results: Counter = Counter()
+    by_responsible: dict[str, Counter] = defaultdict(Counter)
+    hours: dict[str, list[float]] = defaultdict(list)
     failed = []
     for request in closed:
         item = details.get(request) or {}
         meaning = events["semantics"].get(str(item.get("stageId")), "process")
-        results[REQUEST_RESULTS.get(meaning, "closed")] += 1
+        result = REQUEST_RESULTS.get(meaning, "closed")
+        results[result] += 1
+        responsible = names.get(str(item.get(SERVICE_RESPONSIBLE_FIELD) or "")) or None
+        by_responsible[responsible or "Unassigned"][result] += 1
+        # Time to close: from opening to its last close on the summarized days.
+        opened = _moment(item.get("createdTime"))
+        closes = [
+            moment
+            for moment in events["closed_at"].get(request, [])
+            if first <= business_time.eastern_date(moment) <= last
+        ]
+        if opened is not None and closes and max(closes) > opened:
+            hours[responsible or "Unassigned"].append(_weekday_hours(opened, max(closes)))
         if meaning == "failure":
             failed.append(
                 {
                     "request_id": int(request),
                     "title": _free_text(item.get("title"), 80) or f"Request {request}",
                     "subject": _option(events["subjects"], item.get(SERVICE_SUBJECT_FIELD)),
+                    "responsible": responsible,
                 }
             )
+    # Who closed how many, and how many of those failed: most first, then by name.
+    handled = sorted(
+        (
+            {
+                "name": name,
+                "count": sum(counts.values()),
+                "succeeded": counts["succeeded"],
+                "failed": counts["failed"],
+                "median_hours": _median_hours(hours[name]),
+            }
+            for name, counts in by_responsible.items()
+        ),
+        key=lambda row: (-row["count"], row["name"]),
+    )
     return {
         "quoted": section("quoted", RESPONSIBLE_AGENT_FIELD),
         "canceled": section("canceled", SALES_MANAGER_FIELD),
@@ -536,9 +664,143 @@ def _crm(events: dict[str, Any], first: date, last: date) -> dict[str, Any]:
         "requests_closed": {
             "closed": len(closed),
             "closed_by_result": _ranked(results),
+            "closed_by_responsible": handled,
+            # Weekend hours left out, so Friday to Monday is not three days.
+            "median_hours_to_close": _median_hours([h for rows in hours.values() for h in rows]),
             "failed": failed[:LIST_LIMIT],
         },
         "incomplete": events["incomplete"],
+    }
+
+
+def _open_command(stage_ids: list[str], start: int = 0) -> str:
+    return _batch_command(
+        "crm.item.list",
+        {
+            "entityTypeId": DEAL_ENTITY_TYPE_ID,
+            "select": ["id", "createdTime", SERVICE_RESPONSIBLE_FIELD],
+            "filter": {"categoryId": SERVICE_CATEGORY_ID, "@stageId": stage_ids},
+            "order": {"id": "ASC"},
+            "start": start,
+        },
+    )
+
+
+def _open_requests(client: BitrixClient, stage_ids: list[str], now: datetime) -> dict[str, Any]:
+    """Service requests open now, per responsible, and how many have waited."""
+
+    if not stage_ids:
+        raise BitrixApiError("Bitrix did not list the Customer Service stages.")
+    first = _batch_all(client, {"open": _open_command(stage_ids)})
+    if first["failed"]:
+        raise BitrixApiError("Bitrix refused the open requests.")
+    items = _items(first, "open")
+    total = first["total"].get("open") or len(items)
+    pages = {
+        f"open@{start}": _open_command(stage_ids, start)
+        for start in range(PAGE, min(total, OPEN_LIMIT), PAGE)
+    }
+    if pages:
+        found = _batch_all(client, pages)
+        if found["failed"]:
+            raise BitrixApiError("Bitrix refused the open requests.")
+        for key in pages:
+            items += _items(found, key)
+    names = _people(client, [item.get(SERVICE_RESPONSIBLE_FIELD) for item in items])
+    today = business_time.eastern_date(now)
+    counts: dict[str, Counter] = defaultdict(Counter)
+    for item in items:
+        name = names.get(str(item.get(SERVICE_RESPONSIBLE_FIELD) or "")) or "Unassigned"
+        opened = _eastern_day(item.get("createdTime"))
+        counts[name]["count"] += 1
+        counts[name]["waiting"] += (
+            opened is not None and _workdays(opened, today) >= WAITING_WORKDAYS
+        )
+    return {
+        "total": total,
+        "waiting": sum(row["waiting"] for row in counts.values()),
+        "by_responsible": sorted(
+            (
+                {"name": name, "count": row["count"], "waiting": row["waiting"]}
+                for name, row in counts.items()
+            ),
+            key=lambda row: (-row["count"], row["name"]),
+        ),
+        "incomplete": total > OPEN_LIMIT,
+    }
+
+
+def _renewals(session: Any) -> dict[str, Any]:
+    """Active policies ending in the next 30 days: those still to renew, and those renewed.
+
+    A renewal counts as done only when it is recorded in the application.
+    """
+
+    from sqlalchemy import func
+
+    from core.database import Policy
+
+    queries = PolicyQueryService(session)
+    today = business_time.today()
+    soon = today + timedelta(days=RENEWAL_SOON_DAYS)
+    due = queries._expiring_policies_query(RENEWAL_DAYS)
+    renewed = due.filter(queries._has_successor_clause())
+    todo = due.filter(~queries._has_successor_clause())
+    by_day = dict(
+        todo.with_entities(Policy.expiration_date, func.count(Policy.id))
+        .group_by(Policy.expiration_date)
+        .all()
+    )
+    by_agent = Counter(
+        {
+            (name or "Unassigned"): n
+            for name, n in todo.with_entities(
+                Policy.bitrix_responsible_agent_name, func.count(Policy.id)
+            )
+            .group_by(Policy.bitrix_responsible_agent_name)
+            .all()
+        }
+    )
+    listed = (
+        todo.filter(Policy.expiration_date <= soon)
+        .order_by(Policy.expiration_date.asc(), Policy.id.asc())
+        .limit(RENEWAL_LIST_LIMIT)
+        .all()
+    )
+    deal_ids = [str(policy.bitrix_deal_id or "") for policy in listed]
+    return {
+        "as_of": today.isoformat(),
+        "soon_days": RENEWAL_SOON_DAYS,
+        "days": RENEWAL_DAYS,
+        "due_soon": todo.filter(Policy.expiration_date <= soon).count(),
+        "renewed_soon": renewed.filter(Policy.expiration_date <= soon).count(),
+        "due": sum(by_day.values()),
+        "renewed": renewed.count(),
+        "by_day": [
+            {
+                "day": (today + timedelta(days=n)).isoformat(),
+                "count": by_day.get(today + timedelta(days=n), 0),
+            }
+            for n in range(RENEWAL_DAYS + 1)
+        ],
+        "by_agent": _ranked(by_agent),
+        "policies": [
+            {
+                "policy_id": policy.id,
+                "customer": _free_text(
+                    (policy.customer.full_name if policy.customer else None)
+                    or policy.business_name
+                    or policy.insured_name,
+                    80,
+                )
+                or f"Policy {policy.id}",
+                "carrier": _free_text(policy.carrier_name, 60),
+                "expires": policy.expiration_date.isoformat(),
+                "agent": policy.bitrix_responsible_agent_name or None,
+                "deal_id": int(deal_id) if deal_id.isdigit() else None,
+            }
+            for policy, deal_id in zip(listed, deal_ids, strict=True)
+        ],
     }
 
 
@@ -639,26 +901,55 @@ def _attempt(label: str, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
     from core.database import DocumentIssuance
 
+    profile = profile_for(call.session, call.context)
+    if profile == "none":
+        # Not reached through the assistant, which never offers the tool without a
+        # profile (daily_summary.read); kept so a stale offer still reads nothing.
+        raise ForbiddenError("The daily summary is not available.", error_code="summary.not_shared")
     first, last = chosen_days(args, business_time.today())
     runtime = call.runtime
     sheets_settings = SheetsSettings.from_env()
-    # Certificates by the US Eastern day, from the append-only issuance log.
-    certificates = (
-        call.session.query(DocumentIssuance)
-        .filter(
-            DocumentIssuance.tenant_id == int(call.context.tenant_id),
-            DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
-            DocumentIssuance.issued_at >= business_time.start_of_day_utc(first),
-            DocumentIssuance.issued_at < business_time.start_of_day_utc(last + timedelta(days=1)),
+    part = args.part
+    if part == "ccm" and profile != "full":
+        # Per-person figures for everyone: full summaries only (the bot offers it only there).
+        raise ForbiddenError("The daily summary is not available.", error_code="summary.not_shared")
+    use_ccm = part == "ccm"
+    # The CCM report's counts through the assistant's own tools, built in this session.
+    ccm_counts = ccm_steps(call) if use_ccm else None
+    # Only what the asked part shows is read.
+    use_sheets = part in ("all", "intakes")
+    use_quotes = part in ("all", "quotes")
+    use_requests = part in ("all", "requests")
+    use_crm = use_quotes or use_requests
+    with_trend = args.with_trend and part not in ("renewals", "ccm")
+    certificates = None
+    if part == "all":
+        # Certificates by the US Eastern day, from the append-only issuance log.
+        certificates = (
+            call.session.query(DocumentIssuance)
+            .filter(
+                DocumentIssuance.tenant_id == int(call.context.tenant_id),
+                DocumentIssuance.document_kind == DOCUMENT_KIND_CERTIFICATE,
+                DocumentIssuance.issued_at >= business_time.start_of_day_utc(first),
+                DocumentIssuance.issued_at
+                < business_time.start_of_day_utc(last + timedelta(days=1)),
+            )
+            .count()
         )
-        .count()
+    # Renewals from today, from the application's own policies (no provider call).
+    renewals = (
+        _attempt("renewals", lambda: _renewals(call.session))
+        if part in ("all", "renewals")
+        else None
     )
-    # Requests opened by subject; the request tool reads dates in the webhook
-    # user's zone, which is US Eastern on the production portal.
-    request_days = {"created_since": first.isoformat(), "created_to": last.isoformat()}
-    opened = crm_service_request_summary(
-        call, ServiceRequestSummaryInput(status="all", limit=0, **request_days)
-    )
+    opened = None
+    if use_requests:
+        # Requests opened by subject; the request tool reads dates in the webhook
+        # user's zone, which is US Eastern on the production portal.
+        request_days = {"created_since": first.isoformat(), "created_to": last.isoformat()}
+        opened = crm_service_request_summary(
+            call, ServiceRequestSummaryInput(status="all", limit=0, **request_days)
+        )
 
     def sheets() -> dict[str, Any]:
         return _sheets(
@@ -673,11 +964,37 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
 
     def crm() -> dict[str, Any]:
         client = runtime.agent.crm_client()
-        events = _bitrix_events(client, window if args.with_trend else first, last)
-        part = _crm(events, first, last)
-        if args.with_trend:
-            part["trend"] = _attempt("crm_trend", lambda: _crm_trend(client, events, window, last))
-        return part
+        events = _bitrix_events(client, window if with_trend else first, last)
+        found = _crm(events, first, last)
+        if use_requests:
+            found["open_now"] = _attempt(
+                "open_requests",
+                lambda: _open_requests(client, events["open_stages"], business_time.now()),
+            )
+        if with_trend:
+            found["trend"] = _attempt("crm_trend", lambda: _crm_trend(client, events, window, last))
+        return found
+
+    def ccm_from_sheets() -> dict[str, Any]:
+        return ccm_sheets(
+            funnel_client(sheets_settings),
+            sheets_settings.project,
+            sheets_settings.dataset,
+            first,
+            last,
+        )
+
+    def ccm_from_bitrix() -> dict[str, Any]:
+        # One after another, so the Bitrix calls keep to its request rate.
+        client = runtime.agent.crm_client()
+        quoted, overdue = ccm_counts
+        return {
+            "pipeline": _attempt(
+                "ccm_pipeline", lambda: ccm_pipeline(client, business_time.today())
+            ),
+            "follow_ups": _attempt("ccm_follow_ups", lambda: ccm_overdue(overdue)),
+            "quoted_not_moved": _attempt("ccm_quoted", lambda: ccm_quoted(quoted)),
+        }
 
     def sheets_trend() -> dict[str, Any]:
         return _sheets_trend(
@@ -690,54 +1007,73 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
 
     def run() -> ToolResult:
         with ThreadPoolExecutor(max_workers=3, thread_name_prefix="daily-summary") as pool:
-            from_sheets = pool.submit(_attempt, "sheets", sheets)
-            from_crm = pool.submit(_attempt, "crm", crm)
+            from_sheets = pool.submit(_attempt, "sheets", sheets) if use_sheets else None
+            from_crm = pool.submit(_attempt, "crm", crm) if use_crm else None
             sheet_trend = (
-                pool.submit(_attempt, "sheets_trend", sheets_trend) if args.with_trend else None
+                pool.submit(_attempt, "sheets_trend", sheets_trend)
+                if with_trend and use_sheets
+                else None
             )
-            made = _attempt("requests", lambda: _opened(opened))
-            sheet_part, crm_part = from_sheets.result(), from_crm.result()
+            ccm_sheet_part = (
+                pool.submit(_attempt, "ccm_sheets", ccm_from_sheets) if use_ccm else None
+            )
+            ccm_crm_part = pool.submit(ccm_from_bitrix) if use_ccm else None
+            made = _attempt("requests", lambda: _opened(opened)) if opened is not None else {}
+            sheet_part = from_sheets.result() if from_sheets is not None else {}
+            crm_part = from_crm.result() if from_crm is not None else {}
             trend = (
                 _trend(
-                    sheet_trend.result(),
+                    sheet_trend.result() if sheet_trend is not None else {},
                     crm_part.get("trend") or crm_part,
                     window,
                     last,
                 )
-                if sheet_trend is not None
+                if with_trend
                 else None
             )
-        # Opened (the request tool) and closed (stage history) stand on their own.
-        closed = crm_part.get("requests_closed") or crm_part
-        requests: dict[str, Any] = {}
-        for part, key in ((made, "opened"), (closed, "closed")):
-            if key in part:
-                requests.update(part)
-            else:
-                requests[f"{key}_unavailable"] = part.get("unavailable")
-        if "opened" not in requests and "closed" not in requests:
-            requests["unavailable"] = requests["opened_unavailable"]
         data: dict[str, Any] = {
+            "part": part,
             "day_from": first.isoformat(),
             "day_to": last.isoformat(),
-            "intakes": sheet_part.get("intakes") or sheet_part,
-            "sales": sheet_part.get("sales") or sheet_part,
-            "sheets_copied_at": sheet_part.get("sheets_copied_at"),
-            "quoted": crm_part.get("quoted") or crm_part,
-            "canceled": crm_part.get("canceled") or crm_part,
-            "rejected": crm_part.get("rejected") or crm_part,
-            "service_requests": requests,
-            "certificates_issued": certificates,
         }
+        if use_sheets:
+            data["intakes"] = sheet_part.get("intakes") or sheet_part
+            data["sales"] = sheet_part.get("sales") or sheet_part
+            data["sheets_copied_at"] = sheet_part.get("sheets_copied_at")
+        if use_quotes:
+            for key in ("quoted", "canceled", "rejected"):
+                data[key] = crm_part.get(key) or crm_part
+        if use_requests:
+            # Opened (the request tool) and closed (stage history) stand on their own.
+            closed = crm_part.get("requests_closed") or crm_part
+            requests: dict[str, Any] = {}
+            for found, key in ((made, "opened"), (closed, "closed")):
+                if key in found:
+                    requests.update(found)
+                else:
+                    requests[f"{key}_unavailable"] = found.get("unavailable")
+            if "opened" not in requests and "closed" not in requests:
+                requests["unavailable"] = requests["opened_unavailable"]
+            # Open now is live, whatever days are summarized.
+            requests["open_now"] = crm_part.get("open_now") or crm_part
+            data["service_requests"] = requests
+        if renewals is not None:
+            data["renewals"] = renewals
+        if certificates is not None:
+            data["certificates_issued"] = certificates
+        if use_ccm:
+            data["ccm"] = {"sheets": ccm_sheet_part.result(), **ccm_crm_part.result()}
         if trend is not None:
-            data["trend"] = trend
+            data["trend"] = _focus_trend(trend, part)
+        shape(data, profile)
         data["card"] = format_card(data)
         deals = [
             deal["deal_id"]
             for key in ("quoted", "canceled", "rejected")
-            for deal in data[key].get("deals") or []
+            for deal in (data.get(key) or {}).get("deals") or []
         ]
-        failed = [r["request_id"] for r in requests.get("failed") or []]
+        deals += [p["deal_id"] for p in (renewals or {}).get("policies") or [] if p["deal_id"]]
+        failed = [r["request_id"] for r in (data.get("service_requests") or {}).get("failed") or []]
         return ToolResult(
             data=data,
             evidence=[
@@ -754,6 +1090,21 @@ def daily_summary(call: ToolCall, args: DailySummaryInput) -> RemoteStep:
     return RemoteStep(run)
 
 
+def _focus_trend(trend: dict[str, Any], part: str) -> dict[str, Any]:
+    """The week's measures and panels the asked part shows."""
+
+    if part == "all":
+        return trend
+    keep = PART_TREND.get(part, ())
+    for key in ("by_ccm", "quotes_by_agent", "quotes_incomplete"):
+        if key not in keep:
+            trend.pop(key, None)
+    for row in trend.get("days") or []:
+        for key in [k for k in row if k != "day" and k not in keep]:
+            row.pop(key)
+    return trend
+
+
 # The message -------------------------------------------------------------------
 
 
@@ -766,6 +1117,64 @@ def _joined(rows: list[dict[str, Any]], limit: int = 8) -> str:
     if len(rows) > limit:
         shown.append(f"{len(rows) - limit} more")
     return ", ".join(shown)
+
+
+def _duration(hours: float) -> str:
+    if hours < 1:
+        return "under 1 h"
+    return f"{hours:.0f} h" if hours < 48 else f"{hours / 24:.1f} days"
+
+
+def _handled(rows: list[dict[str, Any]], limit: int = 12) -> str:
+    """Closed requests per responsible: ``Ayse 20 (1 failed, median 5 h)``."""
+
+    shown = []
+    for row in rows[:limit]:
+        notes = [f"{row['failed']} failed"] if row["failed"] else []
+        if row.get("median_hours") is not None:
+            notes.append(f"median {_duration(row['median_hours'])}")
+        shown.append(f"{row['name']} {row['count']}" + (f" ({', '.join(notes)})" if notes else ""))
+    if len(rows) > limit:
+        shown.append(f"{len(rows) - limit} more")
+    return ", ".join(shown)
+
+
+def _waiting(rows: list[dict[str, Any]], limit: int = 12) -> str:
+    """Open requests per responsible: ``Ayse 20 (7 waiting)``."""
+
+    shown = [
+        f"{row['name']} {row['count']}" + (f" ({row['waiting']} waiting)" if row["waiting"] else "")
+        for row in rows[:limit]
+    ]
+    if len(rows) > limit:
+        shown.append(f"{len(rows) - limit} more")
+    return ", ".join(shown)
+
+
+def _renewal_lines(renewals: dict[str, Any]) -> list[str]:
+    if "unavailable" in renewals:
+        return [f"**Renewals:** not available. {renewals['unavailable']}", ""]
+    soon, days = renewals["soon_days"], renewals["days"]
+    out = [
+        f"**Renewals to do: {renewals['due_soon']} in {soon} days, {renewals['due']} in {days}**"
+    ]
+    if renewals["renewed"]:
+        out.append(
+            f"- Renewal already recorded (not counted): {renewals['renewed_soon']} in {soon} "
+            f"days, {renewals['renewed']} in {days}"
+        )
+    if renewals["by_agent"]:
+        out.append(f"- By agent, {days} days: {_joined(renewals['by_agent'])}")
+    for policy in renewals["policies"]:
+        expires = date.fromisoformat(policy["expires"]).strftime("%a, %b %d").replace(" 0", " ")
+        deal = f" #{policy['deal_id']}" if policy.get("deal_id") else ""
+        carrier = f", {policy['carrier']}" if policy.get("carrier") else ""
+        agent = f" ({policy['agent']})" if policy.get("agent") else ""
+        out.append(f"- {policy['customer']}{deal}{carrier}, ends {expires}{agent}")
+    if renewals["due_soon"] > len(renewals["policies"]):
+        out.append(f"- and {renewals['due_soon'] - len(renewals['policies'])} more")
+    out.append("")
+    return out
 
 
 def _deal_lines(part: dict[str, Any]) -> list[str]:
@@ -792,21 +1201,36 @@ def format_card(data: dict[str, Any]) -> str:
     """The standard summary message, in the Markdown subset the chat clients render."""
 
     first, last = date.fromisoformat(data["day_from"]), date.fromisoformat(data["day_to"])
-    out = [f"**Daily summary: {_days_label(first, last)}**", ""]
-
-    intakes = data["intakes"]
-    if "unavailable" in intakes:
-        out += [f"**Intakes and sales:** not available. {intakes['unavailable']}", ""]
+    part = data.get("part", "all")
+    title = PART_TITLES[part]
+    if part == "intakes" and "sales" not in data:
+        title = "Intakes"
+    if part == "renewals":
+        as_of = date.fromisoformat(
+            data["renewals"].get("as_of") or business_time.today().isoformat()
+        )
+        out = [f"**{title}: as of {_days_label(as_of, as_of)}**", ""]
     else:
-        teams = _joined(intakes["by_team"])
+        out = [f"**{title}: {_days_label(first, last)}**", ""]
+
+    # An agent manager's summary has the intake total only, and no sales (profiles.py).
+    intakes = data.get("intakes")
+    sales = data.get("sales")
+    if intakes is None:
+        pass
+    elif "unavailable" in intakes:
+        title = "Intakes and sales" if sales is not None else "Intakes"
+        out += [f"**{title}:** not available. {intakes['unavailable']}", ""]
+    else:
+        teams = _joined(intakes.get("by_team") or [])
         out.append(f"**Intakes: {intakes['total']}**" + (f" ({teams})" if teams else ""))
-        if intakes["total"]:
+        if intakes["total"] and "by_ccm" in intakes:
             out.append(f"- By CCM: {_joined(intakes['by_ccm'], 12)}")
             new = intakes["total"] - intakes["returning"]
             out.append(f"- New {new}, returning {intakes['returning']}")
             out.append(f"- Sources: {_joined(intakes['by_source'])}")
         out.append("")
-        sales = data["sales"]
+    if sales is not None and "unavailable" not in sales:
         out.append(f"**Sales: {sales['total']}** · {_money(sales['premium'])} premium")
         if sales["total"]:
             ccms = ", ".join(
@@ -825,22 +1249,28 @@ def format_card(data: dict[str, Any]) -> str:
         ("canceled", "Canceled policies", "By sales manager"),
         ("rejected", "Rejected", "By sales manager"),
     ):
-        part = data[key]
-        if "total" not in part:
-            out += [f"**{title}:** not available. {part.get('unavailable')}", ""]
+        section = data.get(key)
+        if section is None:
             continue
-        total = "unknown" if part["total"] is None else part["total"]
+        if "total" not in section:
+            out += [f"**{title}:** not available. {section.get('unavailable')}", ""]
+            continue
+        total = "unknown" if section["total"] is None else section["total"]
         out.append(f"**{title}: {total}**")
-        if part["by_person"] and len(part["by_person"]) > 1:
-            out.append(f"- {people}: {_joined(part['by_person'])}")
-        out += _deal_lines(part)
+        if section["by_person"] and len(section["by_person"]) > 1:
+            out.append(f"- {people}: {_joined(section['by_person'])}")
+        out += _deal_lines(section)
         out.append("")
 
-    requests = data["service_requests"]
-    if "unavailable" in requests:
+    requests = data.get("service_requests")
+    if requests is None:
+        pass
+    elif "unavailable" in requests:
         out += [f"**Service requests:** not available. {requests['unavailable']}", ""]
     else:
-        out.append("**Service requests**")
+        if part != "requests":
+            # Its own summary already says so in the title.
+            out.append("**Service requests**")
         if "opened" in requests:
             subjects = _joined(requests["opened_by_subject"])
             out.append(f"- Opened: {requests['opened']}" + (f" ({subjects})" if subjects else ""))
@@ -849,18 +1279,44 @@ def format_card(data: dict[str, Any]) -> str:
         if "closed" in requests:
             results = _joined(requests["closed_by_result"])
             out.append(f"- Closed: {requests['closed']}" + (f" ({results})" if results else ""))
+            if requests.get("median_hours_to_close") is not None:
+                took = _duration(requests["median_hours_to_close"])
+                out.append(f"- Median time to close: {took} (weekends left out)")
+            # An agent manager's summary has no per-person figures (profiles.py).
+            if requests.get("closed_by_responsible"):
+                out.append(f"- By responsible: {_handled(requests['closed_by_responsible'])}")
             for request in requests["failed"]:
                 subject = f", {request['subject']}" if request.get("subject") else ""
-                out.append(f"- Failed: {request['title']} #{request['request_id']}{subject}")
+                person = f" ({request['responsible']})" if request.get("responsible") else ""
+                out.append(
+                    f"- Failed: {request['title']} #{request['request_id']}{subject}{person}"
+                )
         else:
             out.append(f"- Closed: not available. {requests.get('closed_unavailable')}")
+        open_now = requests.get("open_now") or {}
+        if "total" in open_now:
+            out.append(
+                f"- Open now: {open_now['total']}, {open_now['waiting']} of them open "
+                f"{WAITING_WORKDAYS}+ working days"
+            )
+            if open_now.get("by_responsible"):
+                out.append(f"- Open by responsible: {_waiting(open_now['by_responsible'])}")
+        elif open_now:
+            out.append(f"- Open now: not available. {open_now.get('unavailable')}")
         out.append("")
 
-    out.append(f"**COIs issued: {data['certificates_issued']}**")
+    if "ccm" in data:
+        out += ccm_lines(data["ccm"], _days_label(first, last), first == last)
+    if "renewals" in data:
+        out += _renewal_lines(data["renewals"])
+    if "certificates_issued" in data:
+        out.append(f"**COIs issued: {data['certificates_issued']}**")
     copied = data.get("sheets_copied_at")
     if isinstance(copied, datetime):
         stamp = business_time.to_eastern(copied).strftime("%b %d, %I:%M %p").replace(" 0", " ")
         out += ["", f"Sheets as of {stamp} ET. Bitrix read live."]
+    elif part not in ("intakes", "renewals"):
+        out += ["", "Bitrix read live."]
     return "\n".join(out).strip()
 
 
@@ -870,15 +1326,19 @@ FEATURE = FeatureSpec(
 sales from the teams' sheets, quotes, canceled and rejected policies and service requests from
 Bitrix, and certificates issued. Its card is the standard message: answer a request for a daily
 summary with the card exactly as it is, then answer any follow-up from the data. Intakes and
-sales come only from the sheets; never count them in Bitrix.""",
+sales come only from the sheets; never count them in Bitrix. For a question about one part
+(intakes, quotes, requests or renewals), pass part to get only that part. Each person's summary
+holds what
+their summary profile includes; a part that is not in the data is simply not part of their
+summary, so never say that something was left out, hidden or restricted.""",
     tools=(
         ToolSpec(
             name="daily_summary",
             label="Summarize the day",
             description="Summary of a working day (default yesterday; on Monday, Friday to "
             "Sunday): intakes and sales from the sheets, deals quoted, canceled policies, "
-            "rejected deals, service requests opened, closed and failed, and certificates "
-            "issued. data.card is the formatted message.",
+            "rejected deals, service requests opened and closed (succeeded or failed, per "
+            "responsible), and certificates issued. data.card is the formatted message.",
             input_model=DailySummaryInput,
             handler=daily_summary,
             capabilities=CAPABILITIES,

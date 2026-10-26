@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -271,7 +271,7 @@ def test_slash_commands(world):
     assert "Ask a TNI Ops admin to add you" in world["fake"].texts()[-1]
     link(world)
     cycle(world, event("/HELP"))
-    assert world["fake"].texts()[-1] == texts.HELP
+    assert world["fake"].texts()[-1] == texts.help_text(summary=True)
     cycle(world, event("/nwe"))
     assert world["fake"].texts()[-1] == "I don't know /nwe. Commands: /summary, /new, /help."
     cycle(world, event("/link"))
@@ -339,18 +339,188 @@ def test_charts_bitrix_refused_are_said_in_one_line_after_the_numbers(world, mon
     assert world["fake"].uploads == []
 
 
-def test_bitrix_only_members_are_told_the_summary_is_for_admins(world):
-    from core.application.bitrix_bot.links import add_chat_member
+def _summary_portal(world, monkeypatch):
+    """The fake portal with Oct 23's deals, and the sheets on a fake BigQuery."""
+
+    from core.application.agent.features.bitrix import clear_option_cache
+    from integrations.bitrix.client import BitrixClient
+    from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
+    from tests.test_daily_summary import stock_portal
+
+    clear_option_cache()
+    portal = FakeBitrix()
+    runtime = world["runtime"]
+    runtime.agent.crm_client = lambda: BitrixClient(
+        WEBHOOK, http_session=portal, min_interval=0, retry_delays=(), sleep=lambda _: None
+    )
+    stock_portal(runtime, portal, monkeypatch)
+
+
+def _member(world, profile=None, bitrix_user_id="77"):
+    from core.application.bitrix_bot.links import add_chat_member, set_summary_profile
+    from core.bitrix_bot_models import BitrixBotLink
+
+    admin = context_for(world["admin"])
+    with UnitOfWork(world["engine"]) as uow:
+        add_chat_member(uow.session, admin, bitrix_user_id=bitrix_user_id, name="Ayse Agent")
+        uow.session.flush()
+        user_id = (
+            uow.session.query(BitrixBotLink).filter_by(bitrix_user_id=bitrix_user_id).one().user_id
+        )
+        if profile is not None:
+            set_summary_profile(uow.session, admin, user_id, profile)
+        uow.commit()
+    return user_id
+
+
+def test_people_without_a_summary_profile_are_never_told_it_exists(world):
+    """/summary is answered like any unknown command, and /help leaves it out."""
+
+    _member(world)
+    world["runtime"].agent.crm_client = lambda: pytest.fail("Bitrix was read for a refused summary")
+    for command in ("/summary", "/summary 2026-10-23", "/summary yesterday please"):
+        cycle(world, event(command, author="77"))
+        assert world["fake"].texts()[-1] == "I don't know /summary. Commands: /new, /help."
+    cycle(world, event("/help", author="77"))
+    assert world["fake"].texts()[-1] == texts.help_text(summary=False)
+    assert "summary" not in world["fake"].texts()[-1]
+    cycle(world, event("/nwe", author="77"))
+    assert world["fake"].texts()[-1] == "I don't know /nwe. Commands: /new, /help."
+    assert world["model"].calls == 0
+
+
+def test_a_profile_taken_away_after_the_reply_started_reads_nothing(world, monkeypatch):
+    """Each run re-checks the profile (check_active), and says nothing about access.
+
+    An admin's role holds daily_summary.read, so only the re-check takes it away.
+    """
+
+    from core.application.bitrix_bot.dispatcher import offers_summary
+
+    _summary_portal(world, monkeypatch)
+    link(world)
+    admin = context_for(world["admin"])
+    service = world["runtime"].agent.service(admin, web_session_id=None)
+    assert offers_summary(service)
+    _set_profile(world, "none")
+    world["runtime"].agent.crm_client = lambda: pytest.fail(
+        "Bitrix was read after the profile went"
+    )
+    outcome = asyncio.run(world["bot"].dispatcher.deliver_summary(service, PERSON, {}))
+    assert outcome.error_code == "bitrix_bot.summary_unavailable"
+    assert world["fake"].texts()[-1] == texts.SUMMARY_FAILED
+    assert not offers_summary(world["runtime"].agent.service(admin, web_session_id=None))
+
+
+def test_an_agent_manager_gets_the_summary_without_sales_or_team_figures(world, monkeypatch):
+    _summary_portal(world, monkeypatch)
+    _member(world, "agent_manager")
+    cycle(world, event("/summary 2026-10-23", author="77"))
+    card = next(text for text in world["fake"].texts() if text.startswith("[b]Daily summary"))
+    assert "[b]Intakes: 3[/b]" in card
+    assert "Sales" not in card and "Anwar" not in card and "Ayaz" not in card
+    assert [dialog for dialog, *_ in world["fake"].uploads] == ["77", "77"]
+
+
+def test_a_summary_asked_in_a_group_arrives_in_the_private_chat(world, monkeypatch):
+    _summary_portal(world, monkeypatch)
+    link(world)
+    cycle(world, event(f"{BOT_MENTION} /summary 2026-10-23", private=False))
+    sent = world["fake"].sent
+    assert ("chat9", texts.SUMMARY_SENT_PRIVATELY) in sent
+    card = next(text for dialog, text in sent if text.startswith("[b]Daily summary"))
+    assert next(dialog for dialog, text in sent if text == card) == PERSON
+    assert not any(dialog == "chat9" for dialog, *_ in world["fake"].uploads)
+
+
+def _morning_bot(world, eastern, hour=8):
+    """The bot with its clock at ``eastern`` (a US Eastern wall time in October 2026)."""
+
+    utc = eastern + timedelta(hours=4)  # EDT until Nov 1
+    settings = replace(world["settings"], summary_hour=hour)
+    return BitrixBot(world["runtime"], settings, world["fake"], owner="t", clock=lambda: utc)
+
+
+def _set_profile(world, profile):
+    from core.application.bitrix_bot.links import set_summary_profile
 
     with UnitOfWork(world["engine"]) as uow:
-        add_chat_member(
-            uow.session, context_for(world["admin"]), bitrix_user_id="77", name="Ayse Agent"
-        )
+        set_summary_profile(uow.session, context_for(world["admin"]), world["admin"], profile)
         uow.commit()
-    world["runtime"].agent.crm_client = lambda: pytest.fail("Bitrix was read for a refused summary")
-    cycle(world, event("/summary", author="77"))
-    assert world["fake"].texts()[-1] == texts.SUMMARY_ADMINS_ONLY
+
+
+@pytest.mark.parametrize(
+    ("eastern", "hour", "due"),
+    [
+        (datetime(2026, 10, 27, 8, 30), 8, True),  # Tuesday, the hour
+        (datetime(2026, 10, 27, 11, 59), 8, True),  # still in the window
+        (datetime(2026, 10, 27, 7, 59), 8, False),  # before
+        (datetime(2026, 10, 27, 12, 0), 8, False),  # after the window
+        (datetime(2026, 10, 31, 9, 0), 8, False),  # Saturday
+        (datetime(2026, 10, 27, 9, 0), -1, False),  # turned off
+    ],
+)
+def test_the_morning_post_is_due_on_weekday_mornings_eastern(world, eastern, hour, due):
+    assert _morning_bot(world, eastern, hour).morning_due() == (eastern.date() if due else None)
+
+
+def test_the_morning_post_goes_once_to_the_private_chat_and_retries_a_failure(world, monkeypatch):
+    _summary_portal(world, monkeypatch)
+    link(world)
+    tuesday = datetime(2026, 10, 27, 8, 30)
+    bot = _morning_bot(world, tuesday)
+    # The default profile never gets the post, admins included.
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 0
+
+    _set_profile(world, "full")
+    # A send that fails frees the post for the next check.
+    real = bot.dispatcher.morning_summary
+
+    async def failing(*args, **kwargs):
+        raise BitrixApiError("Bitrix imbot.v2.Chat.Message.send request failed: Timeout")
+
+    bot.dispatcher.morning_summary = failing
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 0
+    bot.dispatcher.morning_summary = real
+
+    before = len(world["fake"].sent)
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 1
+    cards = [(d, t) for d, t in world["fake"].sent[before:] if t.startswith("[b]Daily summary")]
+    # Tuesday's post covers Monday.
+    assert cards == [(PERSON, cards[0][1])] and "Mon, Oct 26, 2026" in cards[0][1]
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 0
     assert world["model"].calls == 0
+
+
+def test_no_morning_post_goes_out_while_it_is_turned_off(world, monkeypatch):
+    from core.application.bitrix_bot.links import set_summary_post
+
+    _summary_portal(world, monkeypatch)
+    link(world)
+    _set_profile(world, "full")
+    with UnitOfWork(world["engine"]) as uow:
+        set_summary_post(uow.session, context_for(world["admin"]), False)
+        uow.commit()
+    tuesday = datetime(2026, 10, 27, 8, 30)
+    bot = _morning_bot(world, tuesday)
+    before = len(world["fake"].sent)
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 0
+    assert len(world["fake"].sent) == before
+    with UnitOfWork(world["engine"]) as uow:
+        set_summary_post(uow.session, context_for(world["admin"]), True)
+        uow.commit()
+    assert asyncio.run(bot.post_morning_summaries(tuesday.date())) == 1
+
+
+def test_a_monday_post_covers_the_weekend(world, monkeypatch):
+    _summary_portal(world, monkeypatch)
+    link(world)
+    _set_profile(world, "agent_manager")
+    monday = datetime(2026, 10, 26, 9, 0)
+    bot = _morning_bot(world, monday)
+    assert asyncio.run(bot.post_morning_summaries(monday.date())) == 1
+    card = next(t for _, t in world["fake"].sent if t.startswith("[b]Daily summary"))
+    assert "Fri, Oct 23 to Sun, Oct 25, 2026" in card and "Sales" not in card
 
 
 @pytest.mark.parametrize(
@@ -360,11 +530,105 @@ def test_bitrix_only_members_are_told_the_summary_is_for_admins(world):
         ("2026-10-23", {"day_from": "2026-10-23", "day_to": "2026-10-23"}),
         ("2026-10-19 2026-10-23", {"day_from": "2026-10-19", "day_to": "2026-10-23"}),
         ("2026-10-19 to 2026-10-23", {"day_from": "2026-10-19", "day_to": "2026-10-23"}),
+        ("requests", {"part": "requests"}),
+        ("Renewals", {"part": "renewals"}),
+        ("sales 2026-10-23", {"part": "intakes", "day_from": "2026-10-23", "day_to": "2026-10-23"}),
+        # week: the 7 days ending yesterday (today is Mon Oct 26).
+        ("quotes week", {"part": "quotes", "day_from": "2026-10-19", "day_to": "2026-10-25"}),
+        ("week requests", {"part": "requests", "day_from": "2026-10-19", "day_to": "2026-10-25"}),
+        ("all 2026-10-23", {"day_from": "2026-10-23", "day_to": "2026-10-23"}),
         ("yesterday", None),
+        ("requests quotes", None),
+        ("week 2026-10-23", None),
+        ("2026-10-21 2026-10-22 2026-10-23", None),
     ],
 )
-def test_summary_takes_one_or_two_dates(rest, expected):
-    assert texts.summary_args(rest) == expected
+def test_summary_takes_a_part_and_one_or_two_dates_or_a_week(rest, expected):
+    assert texts.summary_args(rest, date(2026, 10, 26)) == expected
+
+
+def _menu(world, dialog):
+    """The buttons of the last summary menu sent to ``dialog``: (label, what a press sends)."""
+
+    dialog_id, text, _, keyboard = world["fake"].cards[-1]
+    assert dialog_id == dialog and text.startswith("[b]Which summary?[/b]")
+    return [(button["TEXT"], button["ACTION_VALUE"]) for button in keyboard]
+
+
+def test_summary_alone_shows_the_buttons_the_person_gets(world):
+    world["runtime"].agent.crm_client = lambda: pytest.fail("Bitrix was read for the menu")
+    link(world)
+    cycle(world, event("/summary"))
+    assert _menu(world, PERSON) == [
+        ("Full summary", "/summary all"),
+        ("Full summary, last 7 days", "/summary week"),
+        ("Service requests", "/summary requests"),
+        ("Quotes and cancellations", "/summary quotes"),
+        ("Intakes and sales", "/summary intakes"),
+        ("Renewals", "/summary renewals"),
+        ("CCM report", "/summary ccm"),
+    ]
+    assert world["fake"].cards[-1][3][0]["BG_COLOR_TOKEN"] == "primary"
+
+    # An agent manager's summary has no sales, and the button says so.
+    _member(world, "agent_manager")
+    cycle(world, event("/summary", author="77"))
+    labels = [label for label, _ in _menu(world, "77")]
+    assert "Intakes" in labels and "Intakes and sales" not in labels
+    # The CCM report is per person: full summaries only.
+    assert "CCM report" not in labels
+    assert world["model"].calls == 0
+
+
+def test_summary_buttons_asked_in_a_group_arrive_in_the_private_chat(world):
+    link(world)
+    cycle(world, event(f"{BOT_MENTION} /summary", private=False))
+    assert ("chat9", texts.SUMMARY_MENU_SENT_PRIVATELY) in world["fake"].sent
+    assert _menu(world, PERSON)[0] == ("Full summary", "/summary all")
+    assert not any(dialog == "chat9" for dialog, *_ in world["fake"].cards)
+
+
+def test_a_pressed_summary_button_sends_that_summary(world, monkeypatch):
+    """A press posts the button's command as the presser, like typing it."""
+
+    _summary_portal(world, monkeypatch)
+    link(world)
+    cycle(world, event("/summary"))
+    sent = dict(_menu(world, PERSON))["Renewals"]
+    cycle(world, event(sent))
+    assert any(text.startswith("[b]Renewals: as of") for text in world["fake"].texts())
+
+
+def test_the_ccm_report_answers_full_summaries_and_reads_like_a_typo_to_others(world, monkeypatch):
+    _summary_portal(world, monkeypatch)
+    link(world)
+    cycle(world, event("/summary ccm 2026-10-23"))
+    assert any(text.startswith("[b]CCM report: Fri, Oct 23") for text in world["fake"].texts())
+    assert [name for _, name, *_ in world["fake"].uploads][-1] == "ccm-2026-10-23.pdf"
+
+    _member(world, "agent_manager")
+    cycle(world, event("/summary ccm", author="77"))
+    assert world["fake"].texts()[-1] == texts.SUMMARY_USAGE
+
+
+def test_only_a_summary_profile_gets_buttons():
+    assert texts.summary_menu("none") == []
+    assert texts.summary_menu("unknown") == []
+    assert len(texts.summary_menu("full")) == len(texts.SUMMARY_MENU)
+
+
+def test_a_summary_part_sends_only_that_part(world, monkeypatch):
+    _summary_portal(world, monkeypatch)
+    link(world)
+    cycle(world, event("/summary requests 2026-10-23"))
+    card = next(t for t in world["fake"].texts() if t.startswith("[b]Service requests"))
+    assert "Fri, Oct 23, 2026" in card and "Open now: 4" in card
+    assert card.count("Service requests") == 1
+    for other in ("Intakes", "Quoted", "Renewals", "COIs issued"):
+        assert other not in card, other
+    names = [name for _, name, *_ in world["fake"].uploads]
+    assert names == ["requests-2026-10-23.png", "requests-2026-10-23.pdf"]
+    assert world["model"].calls == 0
 
 
 def test_unlinked_people_can_link_without_the_slash(world):

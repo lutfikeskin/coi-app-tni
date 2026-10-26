@@ -73,11 +73,59 @@
   </section>
   {% endif %}
 
+  {% if manages_members and summary_installed %}
+  <section class="bitrix-chat-card" id="bitrix-chat-summary" aria-labelledby="bitrix-chat-summary-heading">
+    <h2 id="bitrix-chat-summary-heading">Daily summary</h2>
+    <p>Choose who gets the daily summary and which one. People set to <b>Agent manager</b> or <b>Full</b> can ask for it any time with <code>/summary</code>{% if summary_post_on %}, and get it every weekday at {{ summary_hour }} ET in their private chat with TNI Assistant{% endif %}.</p>
+    <form class="bitrix-chat-add" id="bitrix-chat-summary-post" hx-boost="false" method="post" action="/bitrix-chat/summary-post">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if not summary_hour %}
+      <span>Morning post: <b>off</b> in the bot's configuration (<code>BITRIX_BOT_SUMMARY_HOUR</code>).</span>
+      {% elif summary_post_enabled %}
+      <span>Morning post: <b>on</b>, weekdays at {{ summary_hour }} ET.</span>
+      <button type="submit" name="enabled" value="false" class="secondary-button">Turn off</button>
+      {% else %}
+      <span>Morning post: <b>off</b>. Nobody gets it until it is turned on; <code>/summary</code> still works.</span>
+      <button type="submit" name="enabled" value="true" class="primary-button">Turn on</button>
+      {% endif %}
+    </form>
+    <ul>
+      <li><b>Full</b>: everything, including sales, premium, intakes and sales per team and CCM, and requests per responsible.</li>
+      <li><b>Agent manager</b>: the agency's intake total, quotes, cancellations, rejections, service requests, renewals and COIs. No sales, no premium, no team or CCM figures, no requests per responsible.</li>
+      <li><b>Default</b>: admins get Full when they ask with <code>/summary</code>, with no morning post; everyone else gets nothing, and the bot never mentions it to them.</li>
+    </ul>
+    {% if summary_notice %}
+    <p class="bitrix-chat-notice" role="status">{{ summary_notice }}</p>
+    {% endif %}
+    {% if summary_people %}
+    <ul class="bitrix-chat-members">
+      {% for person in summary_people %}
+      <li>
+        <span><b>{{ person.name }}</b> <span class="bitrix-chat-hint">{{ person.kind }}, Bitrix ID {{ person.bitrix_user_id }}</span></span>
+        <form class="bitrix-chat-add" hx-boost="false" method="post" action="/bitrix-chat/summary/{{ person.user_id }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <label class="visually-hidden" for="bitrix-chat-summary-{{ person.user_id }}">Daily summary for {{ person.name }}</label>
+          <select id="bitrix-chat-summary-{{ person.user_id }}" name="profile">
+            {% for value, label in summary_choices %}
+            <option value="{{ value }}"{% if value == person.choice %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="secondary-button">Save</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="bitrix-chat-hint">Nobody is linked to the bot yet.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <section class="bitrix-chat-card" aria-labelledby="bitrix-chat-how">
     <h2 id="bitrix-chat-how">How it works</h2>
     <ul>
       <li>The bot answers people who linked their account and people an admin added. In a group chat it answers only when someone tags it, and everyone in that chat sees the answer.</li>
-      <li>Type <code>/new</code> to start a fresh conversation and <code>/help</code> for tips. Without the slash, these words are part of your question.</li>
+      <li>Type <code>/new</code> to start a fresh conversation, {% if gets_summary %}<code>/summary</code> for your daily summary, {% endif %}and <code>/help</code> for tips. Without the slash, these words are part of your question.</li>
       <li>Certificates are confirmed in Bitrix with a Generate COI button, and the PDF arrives in the chat. Other changes are only prepared in Bitrix; you confirm them here, in the assistant panel.</li>
       <li>Answers stay in your Bitrix chat history. Unlinking stops the bot from answering you.</li>
     </ul>

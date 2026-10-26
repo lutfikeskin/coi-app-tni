@@ -220,6 +220,7 @@ inside the bot process. Without it, reports are confirmed in TNI Ops.
 | `BITRIX_BOT_ID` | empty | The id printed at registration. Also set it on `web`: the Bitrix chat page offers account linking only when it is set. |
 | `BITRIX_BOT_POLL_SECONDS` | `5` | Seconds between polls when the queue is empty (2 to 30). |
 | `BITRIX_BOT_IDLE_HOURS` | `8` | A Bitrix chat starts a new assistant conversation after this many quiet hours (1 to 72). |
+| `BITRIX_BOT_SUMMARY_HOUR` | `8` | The US Eastern hour (0 to 23) of the weekday morning daily summary, sent in private chats to the people an admin chose on the Bitrix chat page. `-1` turns the post off; `/summary` still works. Admins can also turn it off and on without a deploy, on the Bitrix chat page. Set it on `web` too, so the page shows the hour. Intakes and sales need the `LEAD_FUNNEL_BIGQUERY_*` settings on the bot. |
 
 ## Development only
 

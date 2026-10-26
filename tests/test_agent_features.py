@@ -205,6 +205,7 @@ def test_builtin_skills_pass_the_skill_rules_and_name_only_real_tools():
         "non_renewed",
         "by_person",
         "service_requests",
+        "closed_by_responsible",
     }
     skills = builtin_skills()
     assert {

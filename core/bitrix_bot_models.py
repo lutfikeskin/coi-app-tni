@@ -15,6 +15,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -23,6 +24,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     text,
+    true,
 )
 
 from core.database import Base
@@ -58,6 +60,10 @@ class BitrixBotLink(Base):
         CheckConstraint(
             "(code_hash IS NULL) = (code_expires_at IS NULL)", name="ck_bitrix_bot_links_code"
         ),
+        CheckConstraint(
+            "summary_profile IS NULL OR summary_profile IN ('none', 'agent_manager', 'full')",
+            name="ck_bitrix_bot_links_summary_profile",
+        ),
     )
 
     id = Column(Integer, primary_key=True)
@@ -67,6 +73,11 @@ class BitrixBotLink(Base):
     code_hash = Column(String(64), nullable=True)
     code_expires_at = Column(DateTime, nullable=True)
     linked_at = Column(DateTime, nullable=True)
+    # The daily summary this person gets (none, agent_manager, full); NULL keeps
+    # the default: full for admins, none for everyone else.
+    summary_profile = Column(String(16), nullable=True)
+    # The US Eastern day the bot last sent them the weekday morning summary.
+    summary_posted_on = Column(Date, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
@@ -136,7 +147,8 @@ class BitrixBotInbox(Base):
 
 
 class BitrixBotState(Base):
-    """Per tenant: the Bitrix event offset and the single poller's lease."""
+    """Per tenant: the Bitrix event offset, the single poller's lease, and the
+    admins' switch for the weekday morning summary."""
 
     __tablename__ = "bitrix_bot_state"
 
@@ -146,4 +158,5 @@ class BitrixBotState(Base):
     lease_owner = Column(String(128), nullable=True)
     lease_expires_at = Column(DateTime, nullable=True)
     last_poll_at = Column(DateTime, nullable=True)
+    summary_post_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)

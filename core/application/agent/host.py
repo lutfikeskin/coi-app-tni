@@ -101,6 +101,18 @@ class AgentHost:
         runtime = self._runtime
         factory = self.runtime_factory or self.model_runtime
         registry = self.registry()
+        grants = None
+        if registry.get("daily_summary") is not None:
+            # The daily summary's profile is the person's daily_summary.read, in the
+            # request's context and in every re-check (check_active).
+            from core.application.agent.daily_summary.profiles import (
+                person_capabilities,
+                person_context,
+            )
+
+            grants = person_capabilities
+            with runtime.unit_of_work() as uow:
+                context = person_context(uow.session, context)
         return AgentService(
             unit_of_work=runtime.unit_of_work,
             settings=self.settings,
@@ -115,4 +127,5 @@ class AgentHost:
             settings_source=self.current_settings,
             skills=skill_catalog_text,
             access_check=access_check,
+            grants=grants,
         )

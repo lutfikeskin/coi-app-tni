@@ -16,9 +16,10 @@ import hashlib
 import re
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from core.application.audit_telemetry_support import record_audit
@@ -30,7 +31,7 @@ from core.application.authorization import (
 )
 from core.application.context import RequestContext
 from core.audit import AuditActor
-from core.bitrix_bot_models import BitrixBotConversation, BitrixBotLink
+from core.bitrix_bot_models import BitrixBotConversation, BitrixBotLink, BitrixBotState
 from core.database import AppUser
 
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -432,3 +433,206 @@ def remove_chat_member(
         context.correlation_id,
     )
     return True
+
+
+# Daily summary profiles ----------------------------------------------------
+#
+# An admin chooses, per linked person, which daily summary they get (see
+# core/application/agent/daily_summary/profiles.py). The bot posts it on weekday
+# mornings to everyone whose profile is set to agent_manager or full; nobody gets
+# the post by default, admins included.
+
+SUMMARY_PROFILES = ("none", "agent_manager", "full")
+POSTED_PROFILES = ("agent_manager", "full")
+
+
+@dataclass(frozen=True)
+class SummaryPerson:
+    user_id: int
+    name: str
+    bitrix_user_id: str
+    role: str
+    # None keeps the default: full for admins, none for everyone else.
+    profile: str | None
+
+
+def summary_people(session: Session, context: RequestContext) -> list[SummaryPerson]:
+    """Everyone the bot answers: TNI Ops users who linked Bitrix and Bitrix-only people."""
+
+    require_capability(context, Capability.ADMIN_USERS)
+    rows = (
+        session.query(AppUser, BitrixBotLink)
+        .join(BitrixBotLink, BitrixBotLink.user_id == AppUser.id)
+        .filter(
+            BitrixBotLink.tenant_id == _tenant(context),
+            BitrixBotLink.bitrix_user_id.isnot(None),
+            AppUser.status == "approved",
+        )
+        .order_by(AppUser.name, AppUser.email, AppUser.id)
+        .all()
+    )
+    return [
+        SummaryPerson(
+            user_id=user.id,
+            name=user.name
+            or (
+                f"Bitrix user {link.bitrix_user_id}"
+                if user.role == UserRole.CHAT.value
+                else user.email or f"User {user.id}"
+            ),
+            bitrix_user_id=str(link.bitrix_user_id),
+            role=user.role or "",
+            profile=link.summary_profile,
+        )
+        for user, link in rows
+    ]
+
+
+def set_summary_profile(
+    session: Session,
+    context: RequestContext,
+    user_id: int,
+    profile: str | None,
+    now: datetime | None = None,
+) -> bool:
+    """Set the person's summary profile; None returns them to the default."""
+
+    require_capability(context, Capability.ADMIN_USERS)
+    if profile is not None and profile not in SUMMARY_PROFILES:
+        return False
+    link = (
+        session.query(BitrixBotLink)
+        .filter_by(tenant_id=_tenant(context), user_id=user_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if link is None or link.bitrix_user_id is None:
+        return False
+    link.summary_profile = profile
+    link.updated_at = now or datetime.utcnow()
+    session.flush()
+    record_audit(
+        session,
+        "agent.bitrix_summary_profile_set",
+        category="agent",
+        outcome="success",
+        actor=context.actor,
+        correlation_id=context.correlation_id,
+        object_type="app_user",
+        object_id=user_id,
+        metadata={"source": "bitrix", "profile": profile or "default"},
+        commit=False,
+    )
+    return True
+
+
+@dataclass(frozen=True)
+class SummaryRecipient:
+    link_id: int
+    user_id: int
+    email: str
+    role: str
+    approved: bool
+    bitrix_user_id: str
+    posted_on: date | None
+
+
+def summary_recipients(session: Session, *, tenant_id: int, day: date) -> list[SummaryRecipient]:
+    """People due the morning summary for ``day``: a profile set, not yet sent today."""
+
+    rows = (
+        session.query(AppUser, BitrixBotLink)
+        .join(BitrixBotLink, BitrixBotLink.user_id == AppUser.id)
+        .filter(
+            BitrixBotLink.tenant_id == tenant_id,
+            BitrixBotLink.bitrix_user_id.isnot(None),
+            BitrixBotLink.summary_profile.in_(POSTED_PROFILES),
+            or_(
+                BitrixBotLink.summary_posted_on.is_(None),
+                BitrixBotLink.summary_posted_on < day,
+            ),
+            AppUser.status == "approved",
+        )
+        .order_by(BitrixBotLink.id)
+        .all()
+    )
+    return [
+        SummaryRecipient(
+            link_id=link.id,
+            user_id=user.id,
+            email=user.email or "",
+            role=user.role or "",
+            approved=True,
+            bitrix_user_id=str(link.bitrix_user_id),
+            posted_on=link.summary_posted_on,
+        )
+        for user, link in rows
+    ]
+
+
+def claim_summary_post(session: Session, *, link_id: int, day: date) -> bool:
+    """Mark ``day``'s post as this person's before sending it: only one claim wins."""
+
+    claimed = (
+        session.query(BitrixBotLink)
+        .filter(
+            BitrixBotLink.id == link_id,
+            or_(
+                BitrixBotLink.summary_posted_on.is_(None),
+                BitrixBotLink.summary_posted_on < day,
+            ),
+        )
+        .update({BitrixBotLink.summary_posted_on: day}, synchronize_session=False)
+    )
+    return claimed == 1
+
+
+def release_summary_post(
+    session: Session, *, link_id: int, day: date, previous: date | None
+) -> None:
+    """A post that could not be sent: free ``day`` again so the next try sends it."""
+
+    session.query(BitrixBotLink).filter_by(id=link_id, summary_posted_on=day).update(
+        {BitrixBotLink.summary_posted_on: previous}, synchronize_session=False
+    )
+
+
+def summary_post_enabled(session: Session, *, tenant_id: int) -> bool:
+    """Whether the weekday morning summary goes out: the admins' switch, on until turned off."""
+
+    row = (
+        session.query(BitrixBotState.summary_post_enabled)
+        .filter_by(tenant_id=tenant_id)
+        .one_or_none()
+    )
+    return True if row is None else bool(row[0])
+
+
+def set_summary_post(
+    session: Session, context: RequestContext, enabled: bool, now: datetime | None = None
+) -> None:
+    """Turn the weekday morning summary on or off for everyone; /summary still works."""
+
+    require_capability(context, Capability.ADMIN_USERS)
+    now = now or datetime.utcnow()
+    tenant_id = _tenant(context)
+    state = session.query(BitrixBotState).filter_by(tenant_id=tenant_id).with_for_update().first()
+    if state is None:
+        # The bot creates this row on its first poll; the switch may come first.
+        state = BitrixBotState(tenant_id=tenant_id)
+        session.add(state)
+    state.summary_post_enabled = enabled
+    state.updated_at = now
+    session.flush()
+    record_audit(
+        session,
+        "agent.bitrix_summary_post_set",
+        category="agent",
+        outcome="success",
+        actor=context.actor,
+        correlation_id=context.correlation_id,
+        object_type="bitrix_bot",
+        object_id=tenant_id,
+        metadata={"source": "bitrix", "enabled": enabled},
+        commit=False,
+    )
