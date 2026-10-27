@@ -37,7 +37,8 @@ PERSON = "1295"
 
 class FakeBitrixBot:
     """Queues event batches; records what the bot sends. Set ``fail_sends`` or
-    ``fail_uploads`` to refuse that many sends or uploads."""
+    ``fail_uploads`` to time out that many sends or uploads, and add a dialog
+    to ``refusing`` for Bitrix to refuse every send there."""
 
     def __init__(self):
         self.batches: list[list[BotEvent]] = []
@@ -49,6 +50,7 @@ class FakeBitrixBot:
         self.thinking_calls = 0
         self.fail_sends = 0
         self.fail_uploads = 0
+        self.refusing: set[str] = set()
         self.offsets: list[int | None] = []
         self._next = 100
 
@@ -59,6 +61,11 @@ class FakeBitrixBot:
         return EventBatch(events=events, next_offset=self._next if events else None, has_more=False)
 
     def send(self, dialog_id, text, *, reply_to=None):
+        if dialog_id in self.refusing:
+            raise BitrixApiError(
+                "Bitrix imbot.v2.Chat.Message.send request failed: ACCESS_DENIED",
+                code="ACCESS_DENIED",
+            )
         if self.fail_sends:
             self.fail_sends -= 1
             raise BitrixApiError("Bitrix imbot.v2.Chat.Message.send request failed: Timeout")
@@ -691,6 +698,16 @@ def test_a_lost_reply_is_resent_without_running_the_model_again(world):
     assert inbox_rows(world)[-1][0] == "answered"
     with UnitOfWork(world["engine"]) as uow:
         assert uow.session.query(AgentRun).count() == 1
+
+
+def test_a_chat_bitrix_refuses_fails_at_once_and_does_not_hold_up_the_private_chat(world):
+    link(world)
+    world["fake"].refusing.add("chat9")
+    cycle(world, event(kind="join", private=False))
+    assert inbox_rows(world)[-1][:2] == ("failed", "bitrix_bot.undeliverable")
+    cycle(world, event("Which policy expires soonest?", private=True))
+    assert inbox_rows(world)[-1][0] == "answered"
+    assert world["fake"].texts()[-1].startswith("Found [b]9300217157[/b].")
 
 
 def test_the_same_event_delivered_twice_is_answered_once(world):

@@ -444,6 +444,28 @@ def test_token_rules_and_bot_id_requirement():
         _client(FakeBitrix(), bot_id=None).events(None)
 
 
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ((403, {"error": "ACCESS_DENIED"}), "ACCESS_DENIED"),
+        ({"error": "CHAT_NOT_FOUND", "error_description": "x"}, "CHAT_NOT_FOUND"),
+    ],
+)
+def test_a_refused_send_carries_bitrix_error_code(answer, code):
+    fake = FakeBitrix({"imbot.v2.Chat.Message.send": [answer]})
+    with pytest.raises(BitrixApiError) as raised:
+        _client(fake).send("chat5", "Hello")
+    assert raised.value.code == code
+
+
+@pytest.mark.parametrize("failure", [requests.Timeout(), (502, {"error": "BAD_GATEWAY"})])
+def test_a_send_that_may_work_later_has_no_code(failure):
+    fake = FakeBitrix({"imbot.v2.Chat.Message.send": [failure]})
+    with pytest.raises(BitrixApiError) as raised:
+        _client(fake).send("chat5", "Hello")
+    assert raised.value.code is None
+
+
 def test_errors_never_carry_the_webhook_or_token():
     fake = FakeBitrix(
         {

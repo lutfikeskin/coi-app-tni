@@ -148,7 +148,16 @@ def _unique_ids(values: Iterable[Any]) -> list[str]:
 
 
 class BitrixApiError(RuntimeError):
-    """Raised when Bitrix returns an HTTP or REST-level error."""
+    """Raised when Bitrix returns an HTTP or REST-level error.
+
+    ``code`` is Bitrix's own error code (``ACCESS_DENIED``, ``CHAT_NOT_FOUND``...)
+    when Bitrix answered and refused the call. It is None for timeouts, gateway
+    errors and rate limits, where the same call may succeed later.
+    """
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class _RetryableBitrixError(BitrixApiError):
@@ -287,12 +296,14 @@ class BitrixClient:
             response.raise_for_status()
         except requests.RequestException:
             detail = error_code or f"HTTP {status}"
-            raise BitrixApiError(f"Bitrix {method} request failed: {detail}") from None
+            raise BitrixApiError(
+                f"Bitrix {method} request failed: {detail}", code=error_code or None
+            ) from None
         if not isinstance(data, dict):
             raise BitrixApiError("Bitrix returned a non-JSON response.")
         if data.get("error"):
             message = data.get("error_description") or data.get("error") or "Unknown Bitrix error"
-            raise BitrixApiError(str(message))
+            raise BitrixApiError(str(message), code=str(data["error"]))
         return data
 
     @staticmethod
