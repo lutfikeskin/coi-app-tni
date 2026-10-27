@@ -214,7 +214,17 @@ SHOWN_REFUSALS = frozenset(
 
 
 class DeliveryError(RuntimeError):
-    """Bitrix did not take a reply; the row is retried after its lease expires."""
+    """Bitrix did not take a reply.
+
+    When Bitrix refused it with an error code (the bot was removed from the
+    chat, the chat is gone, only managers may post) the row fails at once:
+    a retry is refused the same way and would hold up the person's later
+    messages. Otherwise the row is retried after its lease expires.
+    """
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class SummaryNotMadeError(RuntimeError):
@@ -435,7 +445,7 @@ class Dispatcher:
         try:
             await asyncio.to_thread(self.client.send, dialog_id, text, reply_to=reply_to)
         except BitrixApiError as exc:
-            raise DeliveryError("Bitrix did not take the reply.") from exc
+            raise DeliveryError("Bitrix did not take the reply.", code=exc.code) from exc
 
     async def _send_all(
         self, dialog_id: str, messages: list[str], *, reply_to: int | None = None
@@ -470,10 +480,14 @@ class Dispatcher:
         try:
             outcome = await self._handle(item)
         except DeliveryError as exc:
-            # Left processing: after the lease expires the row is retried, and a
-            # finished assistant run is re-sent rather than run again.
-            log_failure(logger, "bitrix bot reply not delivered", exc)
-            return None
+            if exc.code is None:
+                # Left processing: after the lease expires the row is retried, and a
+                # finished assistant run is re-sent rather than run again.
+                log_failure(logger, "bitrix bot reply not delivered", exc)
+                return None
+            # Bitrix's codes are fixed identifiers, never message text.
+            logger.warning("bitrix bot reply refused by Bitrix: %s", exc.code[:64])
+            outcome = Outcome("failed", "bitrix_bot.undeliverable")
         except Exception as exc:
             log_failure(logger, "bitrix bot dispatch failed", exc)
             with suppress(DeliveryError):
@@ -914,7 +928,7 @@ class Dispatcher:
         try:
             await asyncio.to_thread(self.client.send_card, dialog_id, text, keyboard=keyboard)
         except BitrixApiError as exc:
-            raise DeliveryError("Bitrix did not take the summary buttons.") from exc
+            raise DeliveryError("Bitrix did not take the summary buttons.", code=exc.code) from exc
 
     async def morning_summary(self, linked: LinkedUser, bitrix_user_id: str, day: date) -> Outcome:
         """The weekday morning post: the person's default summary in their private chat.
@@ -1050,7 +1064,7 @@ class Dispatcher:
                 self.client.send_card, dialog_id, text, attach=attach, keyboard=keyboard
             )
         except BitrixApiError as exc:
-            raise DeliveryError("Bitrix did not take the card.") from exc
+            raise DeliveryError("Bitrix did not take the card.", code=exc.code) from exc
 
     async def _press(self, item: inbox.InboxItem, number: str, action_type: str) -> Outcome:
         """Confirm the presser's own prepared action on the card numbered ``number``."""
@@ -1182,7 +1196,7 @@ class Dispatcher:
                 message="Here is your COI.",
             )
         except BitrixApiError as exc:
-            raise DeliveryError("Bitrix did not take the certificate.") from exc
+            raise DeliveryError("Bitrix did not take the certificate.", code=exc.code) from exc
 
     async def _send_report(self, item: inbox.InboxItem, actor: AuditActor, job_uuid: str) -> None:
         """Wait for the queued report, then upload its file.
@@ -1255,7 +1269,7 @@ class Dispatcher:
                 self.client.upload_file, target, filename, content, message="Here is your report."
             )
         except BitrixApiError as exc:
-            raise DeliveryError("Bitrix did not take the report.") from exc
+            raise DeliveryError("Bitrix did not take the report.", code=exc.code) from exc
 
     async def _refused(self, item: inbox.InboxItem, exc: ApplicationError) -> Outcome:
         code = exc.error_code or "agent.refused"
