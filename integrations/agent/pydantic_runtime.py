@@ -71,7 +71,7 @@ def decode_messages(payload: Sequence[dict[str, Any]]) -> list[Any]:
 def counts_tokens_first(model: Model) -> bool:
     """Whether ``model`` can count a request's input tokens before sending it.
 
-    Gemini and the OpenAI Responses API implement ``count_tokens``; the
+    Gemini and Anthropic implement ``count_tokens``; the
     per-request input limit is then enforced before a request is sent (and
     billed), not only after the provider reports its usage.
     """
@@ -137,13 +137,12 @@ def _never_connected(exc: BaseException) -> bool:
 def _timed_out(exc: BaseException) -> bool:
     """Whether a ``ModelAPIError`` was a request timeout.
 
-    Pydantic AI maps the OpenAI and Anthropic SDKs' ``APITimeoutError`` to a
+    Pydantic AI maps the Anthropic SDK's ``APITimeoutError`` to a
     plain ``ModelAPIError``; the original error stays on the cause chain.
     """
 
     timeouts = (
         TimeoutError,
-        *_errors("openai", "APITimeoutError"),
         *_errors("anthropic", "APITimeoutError"),
     )
     return _caused_by(exc, timeouts)
@@ -353,32 +352,6 @@ def build_gemini_model(model_name: str, api_key: str) -> Model:
     return GoogleModel(model_name, provider=provider)
 
 
-# Chat Completions only allows function calling with reasoning off on the newest
-# models, so OpenAI goes through the Responses API. ``openai_store=False`` keeps
-# responses off OpenAI's servers (the service replays history itself); low
-# reasoning effort keeps reasoning tokens well inside the per-request output budget.
-OPENAI_SETTINGS = {"openai_store": False, "openai_reasoning_effort": "low"}
-# Explicit, so an OPENAI_BASE_URL in the environment cannot send customer data
-# (and the API key) to another host.
-OPENAI_BASE_URL = "https://api.openai.com/v1"
-
-
-def build_openai_model(model_name: str, api_key: str) -> Model:
-    """One OpenAI Responses client, with SDK retries off: the service owns retries.
-
-    Like the Gemini model, build it once per process and share it across turns.
-    """
-
-    from pydantic_ai.models.openai import OpenAIResponsesModel
-    from pydantic_ai.providers.openai import OpenAIProvider
-
-    if not api_key:
-        raise AgentRuntimeError("agent.provider_unconfigured")
-    provider = OpenAIProvider(api_key=api_key, base_url=OPENAI_BASE_URL)
-    provider.client.max_retries = 0
-    return OpenAIResponsesModel(model_name, provider=provider)
-
-
 # Claude (Haiku 5.5 and later) thinks adaptively; effort sets how much. Thinking
 # counts toward max_tokens, and low effort keeps it inside the per-request output
 # budget. Earlier turns' thinking blocks are bound to the prompt that produced
@@ -424,8 +397,6 @@ def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, Mo
 
     if provider == "gemini":
         return build_gemini_model(model_name, api_key), ModelSettings()
-    if provider == "openai":
-        return build_openai_model(model_name, api_key), ModelSettings(**OPENAI_SETTINGS)
     if provider == "anthropic":
         return build_anthropic_model(model_name, api_key), ModelSettings(**ANTHROPIC_SETTINGS)
     raise AgentRuntimeError("agent.provider_unconfigured")

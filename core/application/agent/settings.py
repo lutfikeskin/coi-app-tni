@@ -27,13 +27,13 @@ _ENABLED_VALUES = {"true": True, "1": True, "false": False, "0": False, "": Fals
 # Model provider -> the environment variable holding its API key.
 PROVIDER_KEYS = {
     "gemini": "GEMINI_API_KEY",
-    "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
 }
-# Claude counts the same request as about twice OpenAI's tokens (the evaluation
-# set measured 14.4k against 7.2k input tokens per request), so its per-request
-# and daily defaults are scaled by this factor. Set variables win. Replayed
-# history is measured in bytes and keeps its size (see ``history_bytes``).
+# Claude counts the same request as about twice the tokens the defaults were
+# sized for (the evaluation set measured 14.4k against 7.2k input tokens per
+# request), so its per-request and daily defaults are scaled by this factor.
+# Set variables win. Replayed history is measured in bytes and keeps its size
+# (see ``history_bytes``).
 TOKEN_SCALE = {"anthropic": 2}
 _SCALED_DEFAULTS = frozenset({"input_tokens", "daily_tokens"})
 
