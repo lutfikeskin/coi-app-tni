@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/css/components.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/pages.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/database.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/admin.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/process-policies.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi.css') }}?v={{ asset_version }}">
   <script src="{{ url_for('static', path='/js/form-serialize.js') }}?v={{ asset_version }}" defer></script>
@@ -26,12 +27,15 @@
   <script src="{{ url_for('static', path='/js/combobox.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/dirty-leave.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/pdf-viewer.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/verify-document.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/app.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/database-ledger.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/policy-sections.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/coi-gmail.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/review-draft-autosave.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/shell.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/navigation.js') }}?v={{ asset_version }}" defer></script>
+  <script src="{{ url_for('static', path='/js/notification-bell.js') }}?v={{ asset_version }}" defer></script>
   {% if agent_visible %}
   <link rel="stylesheet" href="{{ url_for('static', path='/css/agent.css') }}?v={{ asset_version }}">
   <script src="{{ url_for('static', path='/js/agent.js') }}?v={{ asset_version }}" defer></script>
@@ -98,7 +102,9 @@
         </details>
         {% else %}
         <a href="{{ item.href }}" {% if item.href==active_path or (item.href=='/database' and
-          active_path.startswith('/database')) %}aria-current="page" {% endif %} aria-label="{{ item.label }}">
+          active_path.startswith('/database')) or (item.active_prefix and
+          active_path.startswith(item.active_prefix)) %}aria-current="page" {% endif %}{% if item.active_prefix %}
+          data-active-prefix="{{ item.active_prefix }}" {% endif %}aria-label="{{ item.label }}">
           <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
           <span class="nav-link-label">{{ item.label }}</span>
           <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
@@ -109,7 +115,9 @@
         <p class="nav-label admin-label">Insights</p>
         {% for item in nav_items if item.group == 'admin' %}
         <a href="{{ item.href }}" {% if item.href==active_path or (item.href=='/database' and
-          active_path.startswith('/database')) %}aria-current="page" {% endif %} aria-label="{{ item.label }}">
+          active_path.startswith('/database')) or (item.active_prefix and
+          active_path.startswith(item.active_prefix)) %}aria-current="page" {% endif %}{% if item.active_prefix %}
+          data-active-prefix="{{ item.active_prefix }}" {% endif %}aria-label="{{ item.label }}">
           <span class="nav-icon" aria-hidden="true">{{ ui.icon(item.icon) }}</span>
           <span class="nav-link-label">{{ item.label }}</span>
           <span class="rail-popover" role="tooltip" aria-hidden="true">{{ item.label }}</span>
@@ -132,6 +140,10 @@
               <dt>Gmail</dt>
               <dd>{% include "fragments/gmail_status.html" %}</dd>
             </div>
+            {% if bitrix_chat_visible %}<div>
+              <dt>Bitrix chat</dt>
+              <dd><a href="/bitrix-chat">Link your account</a></dd>
+            </div>{% endif %}
             {% if usage_visible %}<div>
               <dt>Usage</dt>
               <dd>{{ usage_status }}</dd>
@@ -171,6 +183,12 @@
 
     <div class="workspace">
       <div class="topbar">
+        {% if identity_email %}{% include "fragments/notification_bell.html" %}
+        <div id="notification-panel" class="notification-popover" popover role="dialog" aria-label="Notifications" tabindex="-1">
+          <div id="notification-panel-body" hx-get="/notifications/panel" hx-trigger="notifications:open" hx-target="this" hx-swap="innerHTML">
+            <p class="notification-panel-loading" role="status">Loading notifications…</p>
+          </div>
+        </div>{% endif %}
         {% if usage_visible %}<span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' |
           format(daily_cost) }}{% endif %}</span>{% endif %}
       </div>

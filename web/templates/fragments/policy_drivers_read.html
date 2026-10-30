@@ -1,3 +1,25 @@
-{% with driver_editor=detail.editors.drivers, csrf_token=request.state.web_session.csrf_token %}
-{% include "fragments/policy_drivers_editor.html" %}
-{% endwith %}
+{% import "macros/policy_sections.html" as sections %}
+{% set shown = 4 %}
+<section id="policy-drivers" class="policy-section" data-policy-section aria-labelledby="policy-drivers-title">
+  {{ sections.read_head("policy-drivers", "Drivers", count=detail.driver_rows | length,
+     edit_href="/database/policies/%d/drivers/edit" % detail.policy.id, can_edit=detail.can_edit,
+     notice=driver_notice, notice_tone=notice_tone or "success") }}
+  <div class="policy-card">
+    {% if detail.driver_rows %}
+    <ul id="policy-driver-rows" class="policy-rows policy-collapsible" data-ledger-collapsible>
+      {% for row in detail.driver_rows %}
+      <li{% if loop.index > shown %} class="policy-extra-row"{% endif %}>
+        <div class="policy-row-main">
+          <strong>{{ row.name }}</strong>
+          {% if row.is_excluded %}<span class="status-badge status-canceled">Excluded</span>{% endif %}
+        </div>
+        <small>{% if row.license_number %}<span class="is-mono">{{ row.license_number }}</span>{% else %}No license recorded{% endif %}</small>
+      </li>
+      {% endfor %}
+    </ul>
+    {{ sections.more_rows("policy-driver-rows", (detail.driver_rows | length) - shown, "drivers") }}
+    {% else %}
+    <p class="policy-card-empty">No drivers recorded.</p>
+    {% endif %}
+  </div>
+</section>

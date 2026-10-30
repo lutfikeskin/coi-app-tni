@@ -1,30 +1,56 @@
-<section id="audit-results" class="audit-results" aria-live="polite">
-  <div class="audit-result-heading">
-    <div><p>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total }}</strong> events</p><small>{{ results.applied_summary }}</small></div>
-    <a class="export-link" href="{{ results.export_href }}">Export sanitized CSV</a>
+<section id="audit-results" class="audit-results-panel" aria-live="polite">
+  <p class="audit-summary">
+    <span>Showing <strong>{{ results.start_item }}–{{ results.end_item }}</strong> of <strong>{{ results.total_label }}</strong> events</span>
+    <span class="audit-summary-filters">{{ results.applied_summary }}</span>
+  </p>
+  <div class="admin-card">
+    {% if results.rows %}
+    <div class="admin-table-scroll">
+      <table class="admin-table audit-events-table">
+        <thead>
+          <tr>
+            <th scope="col">Timestamp (ET)</th>
+            <th scope="col">Actor</th>
+            <th scope="col">Action</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Object</th>
+            <th scope="col"><span class="visually-hidden">Details</span></th>
+          </tr>
+        </thead>
+        {% for row in results.rows %}
+        <tbody>
+          <tr class="audit-event" data-toggle-row>
+            <td class="audit-event-time">{{ row.timestamp }}</td>
+            <td><span class="audit-event-actor"><span class="admin-initials is-small" aria-hidden="true">{{ row.actor_initials }}</span><span>{{ row.actor }}</span></span></td>
+            <td><strong class="audit-event-action">{{ row.action }}</strong><small class="audit-event-category">{{ row.category }}</small></td>
+            <td><span class="status-badge {{ row.outcome_badge }}">{{ row.outcome_label }}</span></td>
+            <td class="audit-event-object">{% if row.object_href %}<a href="{{ row.object_href }}">{{ row.object_label }}</a>{% else %}<span>{{ row.object_label }}</span>{% endif %}</td>
+            <td class="audit-event-toggle-cell">
+              <button type="button" class="admin-row-toggle" data-row-toggle aria-expanded="false" aria-controls="audit-event-{{ row.key }}"><span class="visually-hidden">Details for {{ row.action }}, {{ row.timestamp }}</span></button>
+            </td>
+          </tr>
+          <tr class="audit-event-detail" id="audit-event-{{ row.key }}" hidden>
+            <td colspan="6">
+              <dl class="audit-facts">
+                {% for detail in row.details %}<div{% if detail.wide %} class="is-wide"{% endif %}><dt>{{ detail.label }}</dt><dd>{{ detail.value }}</dd></div>{% endfor %}
+              </dl>
+              {% if row.history_href %}<a class="audit-history-link" href="{{ row.history_href }}">Open policy history</a>{% endif %}
+            </td>
+          </tr>
+        </tbody>
+        {% endfor %}
+      </table>
+    </div>
+    {% else %}
+    <div class="admin-empty"><p>No audit events found</p><span>Adjust the filters or choose a newer date range.</span></div>
+    {% endif %}
+    <nav class="admin-pager" aria-label="Audit log pages">
+      <span>Page {{ results.page }} of {{ results.total_pages }}</span>
+      <div>
+        {% if results.previous_href %}<a class="admin-button" href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span class="admin-button is-disabled" aria-disabled="true">Previous</span>{% endif %}
+        {% if results.next_href %}<a class="admin-button" href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span class="admin-button is-disabled" aria-disabled="true">Next</span>{% endif %}
+      </div>
+    </nav>
   </div>
-  {% if results.rows %}
-  <div class="audit-table-wrap">
-    <table class="audit-table">
-      <thead><tr><th scope="col">Timestamp</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Outcome</th><th scope="col">Object</th><th scope="col">Context</th></tr></thead>
-      <tbody>
-      {% for row in results.rows %}
-        <tr>
-          <td data-label="Timestamp">{{ row.timestamp }}</td>
-          <td data-label="Actor">{{ row.actor }}</td>
-          <td data-label="Action"><strong>{{ row.action }}</strong><small>{{ row.category }}</small></td>
-          <td data-label="Outcome"><span class="outcome outcome-{{ row.outcome | lower }}">{{ row.outcome }}</span></td>
-          <td data-label="Object">{% if row.object_href %}<a href="{{ row.object_href }}">{{ row.object_label }}</a>{% else %}{{ row.object_label }}{% endif %}</td>
-          <td data-label="Context">{% if row.metadata %}<details><summary>View details</summary><pre>{{ row.metadata }}</pre></details>{% else %}<span class="muted">No metadata</span>{% endif %}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}<div class="audit-empty"><h2>No audit events found</h2><p>Adjust the filters or choose a newer date range.</p></div>{% endif %}
-  <nav class="pagination" aria-label="Audit log pages">
-    {% if results.previous_href %}<a href="{{ results.previous_href }}" hx-get="{{ results.previous_href }}" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
-    <strong>Page {{ results.page }} of {{ results.total_pages }}</strong>
-    {% if results.next_href %}<a href="{{ results.next_href }}" hx-get="{{ results.next_href }}" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
-  </nav>
 </section>
+{% if export_oob %}{% include "fragments/audit_export_link.html" %}{% endif %}

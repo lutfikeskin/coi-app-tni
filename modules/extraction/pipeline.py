@@ -14,6 +14,7 @@ from core.application.extraction_runs import ExtractionRunService
 from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
+from core.platform.pdf_sandbox import SandboxedPdf
 
 
 @contextlib.contextmanager
@@ -27,7 +28,7 @@ def _best_effort():
         logger.debug(f"best-effort step skipped: {type(exc).__name__}")
 
 
-from core.telemetry import new_correlation_id, persist_event, short_hash
+from core.telemetry import error_summary, new_correlation_id, persist_event, short_hash
 
 from .cache_version import POLICY_TYPE_ENUM
 from .coverage_registry_minify import get_cached_registry_json
@@ -109,7 +110,14 @@ class ExtractionPipeline:
         user_document_type: str | None = None,
         correlation_id: str | None = None,
         actor_user_id: int | None = None,
+        pdf_document: SandboxedPdf | None = None,
     ) -> tuple[dict | None, dict, str | None]:
+        """Extract one PDF.
+
+        ``pdf_document`` is the sandbox read the caller already made while
+        validating the upload, so the PDF is parsed once; without it the
+        processor reads it in the sandbox on first use.
+        """
         if user_policy_type is not None and user_policy_type not in POLICY_TYPE_ENUM:
             return None, {"source": "error", "cost": 0}, "Invalid policy type"
         if user_document_type is not None:
@@ -118,9 +126,11 @@ class ExtractionPipeline:
             if user_document_type not in DOCUMENT_TYPES:
                 return None, {"source": "error", "cost": 0}, "Invalid document type"
 
-        processor = PdfProcessor(file_bytes)
-        page_count = processor.get_page_count()
+        processor = PdfProcessor(file_bytes, document=pdf_document)
         try:
+            # The first sandbox read: an unreadable, encrypted, over-long or
+            # unsafe PDF stops here, before any provider call.
+            page_count = processor.get_page_count()
             validate_pdf_page_count(page_count)
         except UnsupportedMediaError as exc:
             return None, {"source": "error", "cost": 0}, str(exc)
@@ -148,7 +158,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run persistence unavailable: {exc}")
+            logger.warning(f"Extraction run persistence unavailable: {error_summary(exc)}")
 
         strategy_decision = select_extraction_strategy(
             collect_preflight_signals(processor, file_bytes),
@@ -423,7 +433,7 @@ class ExtractionPipeline:
             except SoftTimeLimitExceeded:
                 raise
             except Exception as e:
-                logger.error(f"Failed to save cache: {e}")
+                logger.error(f"Failed to save cache: {error_summary(e)}")
                 self._record_run_step(
                     ctx,
                     "local_cache_save",
@@ -844,7 +854,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run step unavailable: {exc}")
+            logger.warning(f"Extraction run step unavailable: {error_summary(exc)}")
 
     def _finish_run(
         self,
@@ -905,7 +915,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run finish unavailable: {exc}")
+            logger.warning(f"Extraction run finish unavailable: {error_summary(exc)}")
 
     def _fail_run(self, ctx: ExtractionContext, error_class: str, usage: dict | None) -> None:
         if not ctx.extraction_run_id:
@@ -919,7 +929,7 @@ class ExtractionPipeline:
             raise
         except Exception as exc:
             self._rollback_lifecycle_session()
-            logger.warning(f"Extraction run failure persistence unavailable: {exc}")
+            logger.warning(f"Extraction run failure persistence unavailable: {error_summary(exc)}")
 
     def _upload_document(self, file_bytes, status_callback):
         logger.info("Uploading document to extraction provider...")

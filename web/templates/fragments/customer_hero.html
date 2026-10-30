@@ -1,0 +1,30 @@
+{% import "macros/policy_sections.html" as sections %}
+<section id="customer-hero" class="policy-hero-card customer-hero" aria-labelledby="customer-hero-title"{% if identity_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <div class="policy-hero-top">
+    <span class="policy-hero-initial{% if customer.status_key == 'review' %} is-review{% endif %}" aria-hidden="true">{{ customer.initials }}</span>
+    <div class="policy-hero-copy">
+      <p class="customer-hero-kicker">Customer profile #{{ customer.id }}</p>
+      <div class="policy-hero-title-row">
+        <h1 id="customer-hero-title" class="customer-hero-name">{{ customer.full_name }}</h1>
+        <span class="status-badge status-{{ customer.status_key }}">{{ customer.status_label }}</span>
+      </div>
+      <p class="policy-hero-address">{% if customer.is_orphan %}No linked policies{% else %}Portfolio customer{% endif %}{% if customer.also_known_as %} · also known as {{ customer.also_known_as }}{% endif %}</p>
+    </div>
+  </div>
+  <dl class="policy-hero-facts customer-hero-facts">
+    <div><dt>Active policies</dt><dd class="is-num">{{ customer.active_count }} <span class="customer-fact-of">of {{ customer.policies | length }}</span></dd></div>
+    <div>
+      <dt>Active premium</dt>
+      <dd class="is-num">
+        {% if customer.premium_total %}{{ customer.premium_total }}{% else %}{{ sections.value("") }}{% endif %}
+        {% if customer.premium_missing %}<span class="customer-fact-note">{{ customer.premium_missing }} not included</span>{% endif %}
+      </dd>
+    </div>
+    <div class="is-wide">
+      <dt>Next expiration</dt>
+      <dd class="is-num">{% if customer.next_expiration_label %}{{ customer.next_expiration_label }} <span class="ledger-rel ledger-rel-{{ customer.next_expiration_tone }}">{{ customer.next_expiration_relative }}</span>{% else %}{{ sections.value("") }}{% endif %}</dd>
+    </div>
+    <div><dt>COIs · last 12 months</dt><dd class="is-num">{{ customer.certificates_last_year }}</dd></div>
+    <div><dt>Customer since</dt><dd class="is-num">{{ sections.value(customer.since_label) }}</dd></div>
+  </dl>
+</section>

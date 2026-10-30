@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
+from core import business_time
 from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatcher
 from core.application.report_jobs import ReportJobService
 from core.audit import AuditActor
@@ -21,7 +22,7 @@ def _seed(engine):
                 policy_number="CELERY-1",
                 insured_name="Celery Insured",
                 carrier_name="Carrier",
-                expiration_date=date.today() + timedelta(days=10),
+                expiration_date=business_time.today() + timedelta(days=10),
             )
         )
         uow.commit()

@@ -1,0 +1,44 @@
+name: Image smoke
+
+# Builds and starts the production image only when the image or its
+# dependencies change; a skipped workflow costs no Actions minutes. Railway
+# builds the image on every deploy regardless.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "requirements*.txt"
+      - "requirements.lock"
+      - "deploy/**"
+      - "scripts/*.sh"
+      - ".github/workflows/image-smoke.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production image with locked dependencies
+        run: docker build -t coi-image-smoke .
+      - name: Verify imports and startup without providers or production data
+        run: |
+          docker run --rm coi-image-smoke python -c 'import worker.celery_app; import web.app'
+          docker run -d --name coi-image-smoke -p 127.0.0.1:18080:8080 \
+            -e APP_ENV=development -e SERVICE_ROLE=web \
+            -e SQLITE_DB_PATH=/tmp/coi-image-smoke.db \
+            -e WEB_UVICORN_WORKERS=1 coi-image-smoke
+          trap 'docker rm -f coi-image-smoke > /dev/null' EXIT
+          if ! curl --fail --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 \
+            http://127.0.0.1:18080/health/ready; then
+            docker logs coi-image-smoke
+            exit 1
+          fi
+

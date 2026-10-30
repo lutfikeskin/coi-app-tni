@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from urllib.parse import urlencode
 
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
 from core.application.dto.policies import PolicySearchQuery
@@ -28,6 +30,18 @@ from web.presenters.cancellation import (
 )
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
+from web.security.origins import require_same_origin_navigation
+
+# Form fields that overlay the policy's stored values in a letter.
+_POLICY_FIELDS = (
+    "insured_name",
+    "insured_address",
+    "insured_city",
+    "insured_state_code",
+    "insured_zip",
+    "carrier_name",
+    "naic_number",
+)
 
 router = APIRouter(tags=["create-cancellation"])
 templates = Jinja2Templates(directory="web/templates")
@@ -53,7 +67,7 @@ def _parse_policy_id(raw: str | int | None) -> int | None:
 
 def _parse_cancellation_date(raw: str | None) -> date:
     if not raw:
-        return date.today()
+        return business_time.today()
     try:
         return date.fromisoformat(raw)
     except ValueError as exc:
@@ -163,29 +177,21 @@ def _build_cancellation_page(
         agency_code=agency_code,
         missing_policy=missing_policy,
         notice=notice,
-        default_cancellation_date=date.today().isoformat(),
+        default_cancellation_date=business_time.today().isoformat(),
     )
-    preview: CancellationPreviewPanel
-    if parsed_id is not None and policy_ctx is not None:
-        preview = _build_cancellation_preview(
-            request,
-            context,
-            parsed_id,
-            {
-                "policy_type": default_policy_type,
-                "cancellation_date": date.today(),
-            },
-        )
-    else:
-        preview = CancellationPreviewPanel(
-            ok=False,
-            preview_href="",
-            download_href="",
-            filename="",
-            errors=(),
-            warnings=(),
-            has_last_good=False,
-        )
+    # Rendering the page only reads. A preview stores a PDF, a fingerprint and
+    # an audit event, so it is made by the CSRF-protected preview POST when the
+    # user asks for it, never by opening (or being linked to) this page.
+    preview = CancellationPreviewPanel(
+        ok=False,
+        preview_href="",
+        download_href="",
+        filename="",
+        errors=(),
+        warnings=(),
+        has_last_good=False,
+        can_preview=parsed_id is not None and policy_ctx is not None,
+    )
     return cancellation, preview
 
 
@@ -316,6 +322,7 @@ def _build_cancellation_preview(
             errors=letter.errors,
             warnings=(),
             has_last_good=False,
+            can_preview=True,
         )
     return present_preview(
         preview_key=letter.preview_key,
@@ -324,6 +331,45 @@ def _build_cancellation_preview(
         insured_name=letter.insured_name,
         correlation_id=letter.correlation_id,
     )
+
+
+def _cancellation_preview_response(
+    request: Request,
+    context: RequestContext,
+    preview: CancellationPreviewPanel,
+    *,
+    policy_id: int | None,
+    submitted: dict[str, str | date | None] | None = None,
+):
+    """The preview panel for HTMX; the whole page for a native form submit.
+
+    The page shows what was submitted (the preview was made from it), not the
+    policy's stored values, so working input survives a failed preview too.
+    """
+    if _is_htmx(request):
+        return templates.TemplateResponse(
+            request=request,
+            name="fragments/create_cancellation_preview.html",
+            context={"preview": preview, "pdfjs_available": pdfjs_available()},
+            headers={"Vary": HTMX_VARY_HEADERS},
+        )
+    page, _ = _build_cancellation_page(request, context, policy_id=policy_id, query="")
+    values = submitted or {}
+    if page.policy is not None:
+        fields = {key: values[key] for key in _POLICY_FIELDS if key in values}
+        page = replace(page, policy=replace(page.policy, **fields))
+    submitted_date = values.get("cancellation_date")
+    page = replace(
+        page,
+        default_policy_type=str(values.get("policy_type") or page.default_policy_type),
+        default_cancellation_date=(
+            submitted_date.isoformat()
+            if isinstance(submitted_date, date)
+            else page.default_cancellation_date
+        ),
+    )
+    preview = replace(preview, native=True, can_preview=page.policy is not None)
+    return _render_cancellation(request, context, page, preview)
 
 
 @router.post("/cancellation/create/preview", response_class=HTMLResponse)
@@ -343,22 +389,19 @@ def cancellation_preview(
 ):
     parsed_id = _parse_policy_id(policy_id)
     if parsed_id is None:
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/create_cancellation_preview.html",
-            context={
-                "preview": CancellationPreviewPanel(
-                    ok=False,
-                    preview_href="",
-                    download_href="",
-                    filename="",
-                    errors=("Select a policy to preview a cancellation request.",),
-                    warnings=(),
-                    has_last_good=False,
-                ),
-                "pdfjs_available": pdfjs_available(),
-            },
-            status_code=200,
+        return _cancellation_preview_response(
+            request,
+            context,
+            CancellationPreviewPanel(
+                ok=False,
+                preview_href="",
+                download_href="",
+                filename="",
+                errors=("Select a policy to preview a cancellation request.",),
+                warnings=(),
+                has_last_good=False,
+            ),
+            policy_id=None,
         )
 
     overlay: dict[str, str | date] = {
@@ -373,13 +416,8 @@ def cancellation_preview(
         "cancellation_date": _parse_cancellation_date(cancellation_date),
     }
     preview = _build_cancellation_preview(request, context, parsed_id, overlay)
-    return templates.TemplateResponse(
-        request=request,
-        name="fragments/create_cancellation_preview.html",
-        context={
-            "preview": preview,
-            "pdfjs_available": pdfjs_available(),
-        },
+    return _cancellation_preview_response(
+        request, context, preview, policy_id=parsed_id, submitted=overlay
     )
 
 
@@ -407,7 +445,10 @@ def cancellation_artifact(
     )
 
 
-@router.get("/cancellation/create/artifact/{key}/download")
+@router.get(
+    "/cancellation/create/artifact/{key}/download",
+    dependencies=[Depends(require_same_origin_navigation)],
+)
 def cancellation_download(
     key: str,
     request: Request,
@@ -416,7 +457,9 @@ def cancellation_download(
     """Serve the stored PDF and record its first download as an issuance.
 
     Every detail of the issuance comes from the stored preview, so the URL
-    carries nothing but the preview id.
+    carries nothing but the preview id. The first download moves the policy to
+    Pending Cancellations and notifies people, so a request another site
+    started is refused before anything is recorded.
     """
     with request.app.state.runtime.unit_of_work() as uow:
         service = LetterDocumentService(

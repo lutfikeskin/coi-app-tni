@@ -14,11 +14,17 @@ from sqlalchemy.orm import Session
 from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import COIWorkflowService
+from core.application.document_fingerprints import (
+    pdf_sha256,
+    record_fingerprint,
+    stamp_document_id,
+)
 from core.application.document_issuances import (
     DOCUMENT_KIND_CANCELLATION,
     DOCUMENT_KIND_NO_LOSS,
     record_document_issuance,
 )
+from core.application.notifications import NotificationService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import LetterPreview
@@ -195,7 +201,18 @@ class LetterDocumentService:
                 },
             )
             return GeneratedLetter(errors=(self._failure_message(letter, correlation_id),))
+        pdf = stamp_document_id(pdf)
         insured_name = str(payload.get("insured_name") or "")
+        # The preview is the final document, so record it now: a copy saved from
+        # the preview viewer is as verifiable as a download.
+        record_fingerprint(
+            self.session,
+            pdf,
+            document_kind=letter.issuance_kind,
+            policy=policy,
+            holder_name=insured_name or str(policy.insured_name or ""),
+            actor=self.actor,
+        )
         filename = letter.filename(insured_name, str(payload.get("policy_number") or ""))
         preview_uuid = str(uuid4())
         storage_key = f"letters/{kind}/{preview_uuid}.pdf"
@@ -293,7 +310,7 @@ class LetterDocumentService:
                 "preview_uuid": str(row.preview_uuid),
             },
         )
-        record_document_issuance(
+        issuance = record_document_issuance(
             self.session,
             policy=policy,
             document_kind=letter.issuance_kind,
@@ -303,7 +320,16 @@ class LetterDocumentService:
             actor_email=self.actor.email if self.actor else None,
             correlation_id=str(row.correlation_id),
             issued_at=now,
+            content_sha256=pdf_sha256(loaded.pdf),
         )
+        if letter.issuance_kind == DOCUMENT_KIND_CANCELLATION:
+            # Same transaction as the issuance: the policy now shows on Pending
+            # Cancellations, and admins and its sales manager hear about it.
+            NotificationService(self.session).on_cancellation_letter(
+                policy,
+                issuance_id=int(issuance.id),
+                actor_user_id=self.actor.user_id if self.actor else None,
+            )
         return True
 
     def purge_expired(self, *, now: datetime | None = None, limit: int = 200) -> tuple[int, int]:

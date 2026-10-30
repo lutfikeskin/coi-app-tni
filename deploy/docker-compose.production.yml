@@ -89,15 +89,27 @@ services:
     deploy:
       replicas: 1
 
+  bitrix-bot:
+    # The Bitrix chat bot. Exactly one instance: it polls the bot's event queue.
+    # Off unless started with `--profile bitrix-bot`, because it needs the
+    # BITRIX_BOT_* settings (docs/CONFIGURATION.md).
+    <<: *app
+    profiles: ["bitrix-bot"]
+    environment:
+      SERVICE_ROLE: bitrix-bot
+    deploy:
+      replicas: 1
+
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:18-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set in .env.production}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.production}
       POSTGRES_DB: ${POSTGRES_DB:-coi_app}
     volumes:
-      - coi_postgres_data:/var/lib/postgresql/data
+      # PostgreSQL 18 images refuse a volume at the old /var/lib/postgresql/data.
+      - coi_postgres_data:/var/lib/postgresql
     networks:
       default:
         aliases:

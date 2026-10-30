@@ -1,0 +1,28 @@
+{# Notification rows grouped by Eastern day; shared by the bell popover and the inbox page.
+   Opening a row marks it read and goes to what it is about. #}
+{% import "macros/ui.html" as ui %}
+{% macro notification_groups(groups, csrf_token) -%}
+{% for group in groups %}
+<section class="notification-group" aria-label="{{ group.label }}">
+  <h3 class="notification-group-label">{{ group.label }}</h3>
+  <ol class="notification-list">
+    {% for row in group.rows %}
+    <li class="notification-item notification-tone-{{ row.tone }}{% if not row.read %} is-unread{% endif %}">
+      <form hx-boost="false" method="post" action="{{ row.open_action }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button type="submit" class="notification-open">
+          <span class="notification-icon" aria-hidden="true">{{ ui.icon(row.icon) }}</span>
+          <span class="notification-text">
+            <span class="notification-title">{% if not row.read %}<span class="visually-hidden">Unread: </span>{% endif %}{{ row.title }}</span>
+            {% if row.body %}<span class="notification-body">{{ row.body }}</span>{% endif %}
+            <time class="notification-time" datetime="{{ row.when_iso }}" title="{{ row.when_full }}">{{ row.when_label }}</time>
+          </span>
+          {% if not row.read %}<span class="notification-dot" aria-hidden="true"></span>{% endif %}
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endfor %}
+{%- endmacro %}

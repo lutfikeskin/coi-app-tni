@@ -1,0 +1,60 @@
+{% extends "shell/base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+<div class="admin-page verify-page" data-verify-page>
+  {% call ui.admin_header("Verify Document", "Check whether a PDF sent back to us is exactly what we issued. If someone edited it, see exactly what they changed.", kicker="Documents", title_id="verify-heading") %}
+    <span class="admin-hero-note">Checked files are kept for 10 minutes for the preview, then deleted.</span>
+  {% endcall %}
+
+  <ol class="process-stepper verify-stepper" aria-label="Verification steps" data-verify-stepper>
+    <li class="is-active" aria-current="step" data-verify-step="1"><span>1</span><div><strong>Upload</strong><small>Choose the PDF you received</small></div></li>
+    <li data-verify-step="2"><span>2</span><div><strong>Check</strong><small>Compared with our records</small></div></li>
+    <li data-verify-step="3"><span>3</span><div><strong>Review</strong><small>See what changed</small></div></li>
+  </ol>
+
+  <div class="verify-workspace">
+    <div class="verify-main">
+      <section class="process-upload verify-upload" aria-labelledby="verify-upload-heading">
+        <div class="section-heading">
+          <div>
+            <p class="page-kicker">Upload</p>
+            <h2 id="verify-upload-heading">Document to check</h2>
+          </div>
+          <span class="process-upload-limit">1 PDF · up to {{ max_mb }} MB</span>
+        </div>
+        {# HTMX sends the CSRF header, so the multipart body reaches the route intact. #}
+        <form hx-boost="false" class="process-upload-form verify-form" method="post" action="{{ verify_path }}" enctype="multipart/form-data"
+          data-upload-form data-upload-max-files="1" data-upload-max-bytes="{{ max_mb * 1024 * 1024 }}" data-verify-form
+          hx-post="{{ verify_path }}" hx-target="#verify-result" hx-swap="outerHTML" hx-push-url="false" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-disable="find button[type='submit']" hx-indicator="#verify-progress">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <div class="upload-dropzone verify-dropzone" data-upload-dropzone>
+            <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
+            <p><strong>Drop the PDF here</strong><span>or choose it from your computer</span></p>
+            <label class="visually-hidden" for="verify-file">PDF to check</label>
+            <input id="verify-file" type="file" name="file" accept="application/pdf,.pdf" required data-upload-input>
+          </div>
+          <div class="upload-selection" data-upload-selection hidden>
+            <div class="upload-selection-heading">
+              <strong data-upload-summary></strong>
+              <button type="button" class="quiet-button" data-upload-clear>Clear</button>
+            </div>
+            <ul data-upload-list></ul>
+          </div>
+          <div class="process-upload-actions verify-actions">
+            <button class="primary-button process-primary-action" type="submit">Check document</button>
+            <span id="verify-progress" class="admin-loading htmx-indicator" role="status">
+              <svg class="admin-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
+              Checking against our records…
+            </span>
+          </div>
+          <p class="verify-footnote">Only documents issued after verification was introduced can be confirmed. Scans and photos have no text to compare.</p>
+        </form>
+      </section>
+
+      {% include "fragments/document_verification_result.html" %}
+    </div>
+
+    {% include "fragments/document_verification_preview.html" %}
+  </div>
+</div>
+{% endblock %}

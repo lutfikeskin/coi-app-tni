@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import and_
 
+from core import business_time
 from core.database import AuditEvent
 from core.logger import logger
 from core.spreadsheet_safety import spreadsheet_safe_row
@@ -61,6 +62,13 @@ _SAFE_METADATA_KEYS = {
     "queued_count",
     "ambiguous_count",
     "vehicle_count",
+    "contact_ref",
+    "import_status",
+    "points_added",
+    "points_updated",
+    "points_ended",
+    "canceled_by",
+    "effective_date",
 }
 
 
@@ -204,14 +212,14 @@ class AuditService:
         filters = []
         if start_date:
             start = (
-                datetime.combine(start_date, datetime.min.time())
+                business_time.start_of_day_utc(start_date)
                 if isinstance(start_date, date) and not isinstance(start_date, datetime)
                 else start_date
             )
             filters.append(AuditEvent.timestamp >= start)
         if end_date:
             end = (
-                datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+                business_time.start_of_day_utc(end_date + timedelta(days=1))
                 if isinstance(end_date, date) and not isinstance(end_date, datetime)
                 else end_date
             )
@@ -273,7 +281,7 @@ class AuditService:
                     spreadsheet_safe_row(
                         {
                             "event_uuid": row.event_uuid,
-                            "timestamp": row.timestamp.isoformat(),
+                            "timestamp": business_time.to_eastern(row.timestamp).isoformat(),
                             "actor_email": row.actor_email or "system",
                             "actor_role": row.actor_role or "",
                             "action": row.action,
@@ -291,10 +299,17 @@ class AuditService:
             page += 1
         return output.getvalue().encode("utf-8")
 
-    def purge_expired(self, retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS) -> int:
+    def _older_than_retention(self, retention_days: int):
         cutoff = datetime.utcnow() - timedelta(days=max(1, int(retention_days)))
+        return self.session.query(AuditEvent).filter(AuditEvent.timestamp < cutoff)
+
+    def count_expired(self, retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS) -> int:
+        """How many events purge_expired would delete right now."""
+        return int(self._older_than_retention(retention_days).count())
+
+    def purge_expired(self, retention_days: int = DEFAULT_AUDIT_RETENTION_DAYS) -> int:
         try:
-            deleted = self.session.query(AuditEvent).filter(AuditEvent.timestamp < cutoff).delete()
+            deleted = self._older_than_retention(retention_days).delete()
             self.session.commit()
             return int(deleted or 0)
         except Exception as exc:

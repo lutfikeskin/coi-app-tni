@@ -13,10 +13,13 @@ from core.application.bitrix_sync import (
     SKIPPED,
     SUCCESS,
     BitrixSyncResult,
+    DealNumberIssue,
     SyncRunSummary,
 )
-from core.platform.bitrix_config import resolve_bitrix_webhook_url
+from core.platform.bitrix_config import bitrix_portal_url, resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from integrations.bitrix.client import deal_url
+from integrations.bitrix.policy_numbers import UNREADABLE
 from integrations.bitrix.premium_import import BitrixPremiumApplyResult, BitrixPremiumMatch
 from integrations.bitrix.preview_support import (
     STATUS_OPTIONS,
@@ -52,6 +55,7 @@ class BitrixSyncStatusView:
     sync_action: str
     notice: str | None = None
     notice_tone: str = "neutral"
+    kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,19 @@ class BitrixPreviewRowView:
     expiration: str
     deal_id: str
     policy_id: str
+    label: str = ""
+    tone: str = ""
+    policy_href: str = ""
+    deal_href: str = ""
+
+
+@dataclass(frozen=True)
+class BitrixResultTileView:
+    label: str
+    count: int
+    note: str
+    href: str = ""
+    current: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +122,7 @@ class BitrixPreviewResultsView:
     filter_action: str
     notice: str | None = None
     notice_tone: str = "neutral"
+    tiles: tuple[BitrixResultTileView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -134,6 +152,7 @@ def present_bitrix_sync_status(
         skipped_protected=display["skipped_protected"],
         protected_mismatch=display["protected_mismatch"],
         failed=display["failed"],
+        kind=display["kind"],
         sync_action=SYNC_ACTION,
         notice=notice,
         notice_tone=notice_tone,
@@ -190,9 +209,18 @@ def format_apply_result_notice(result: BitrixPremiumApplyResult) -> str:
         extras.append(f"{result.failed_count:,} failed")
     if extras:
         parts.append(", ".join(extras) + ".")
+    if result.changed_in_bitrix_count:
+        parts.append(
+            f"{result.changed_in_bitrix_count:,} changed in Bitrix since the preview and "
+            "were not applied. Fetch the preview again to import them."
+        )
 
     if not parts:
         return "No premiums were imported."
+    if result.changed_in_bitrix_count and not (
+        result.updated_count or result.metadata_updated_count or result.failed_count
+    ):
+        parts.insert(0, "No premiums were imported.")
     return " ".join(parts)
 
 
@@ -200,6 +228,8 @@ def apply_result_notice_tone(result: BitrixPremiumApplyResult) -> str:
     if result.failed_count:
         if result.updated_count == 0 and result.metadata_updated_count == 0:
             return "error"
+        return "warning"
+    if result.changed_in_bitrix_count:
         return "warning"
     return "success"
 
@@ -233,9 +263,39 @@ def present_bitrix_criteria(
     )
 
 
-def _row_views(matches: list[BitrixPremiumMatch]) -> tuple[BitrixPreviewRowView, ...]:
+# How each row reads: exact matches split into those the import will update,
+# those it keeps (premium entered here) and those with nothing to change.
+_ROW_LABELS = {
+    "ready": ("Ready", "status-future"),
+    "kept": ("Kept", "status-review"),
+    "auto_match": ("Matched", "status-active"),
+    "needs_review": ("Review", "status-review"),
+    "no_match": ("No match", ""),
+}
+
+
+def _row_state(match: BitrixPremiumMatch, ready: set[int], kept: set[int]) -> str:
+    if id(match) in ready:
+        return "ready"
+    if id(match) in kept:
+        return "kept"
+    return match.status
+
+
+def _row_views(
+    matches: list[BitrixPremiumMatch],
+    *,
+    ready: set[int] | None = None,
+    kept: set[int] | None = None,
+    portal: str = "",
+) -> tuple[BitrixPreviewRowView, ...]:
     rows = []
-    for raw in match_rows(matches):
+    for match, raw in zip(matches, match_rows(matches), strict=True):
+        label, tone = _ROW_LABELS.get(
+            _row_state(match, ready or set(), kept or set()), (match.status, "")
+        )
+        policy_id = str(raw["Local Policy ID"])
+        deal_id = str(raw["Bitrix Deal ID"])
         rows.append(
             BitrixPreviewRowView(
                 status=str(raw["Status"]),
@@ -249,8 +309,12 @@ def _row_views(matches: list[BitrixPremiumMatch]) -> tuple[BitrixPreviewRowView,
                 carrier=str(raw["Carrier"]),
                 stage=str(raw["Stage"]),
                 expiration=str(raw["Expiration"]),
-                deal_id=str(raw["Bitrix Deal ID"]),
-                policy_id=str(raw["Local Policy ID"]),
+                deal_id=deal_id,
+                policy_id=policy_id,
+                label=label,
+                tone=tone,
+                policy_href=f"/database/policies/{policy_id}" if policy_id.isdigit() else "",
+                deal_href=deal_url(portal, deal_id) if portal and deal_id else "",
             )
         )
     return tuple(rows)
@@ -263,15 +327,47 @@ def present_bitrix_preview_results(
     changed_only: bool = False,
     notice: str | None = None,
     notice_tone: str = "neutral",
+    portal: str = "",
 ) -> BitrixPreviewResultsView:
     safe_status = status if status in STATUS_OPTIONS else "All"
     matches = list(stored.matches) if stored else []
     counts = Counter(match.status for match in matches)
     importable = importable_matches(matches)
+    protected = protected_matches(matches)
     filtered = filter_matches(matches, status=safe_status, changed_only=changed_only)
     query = urlencode({"status": safe_status, "changed_only": "1" if changed_only else "0"})
     export_href = EXPORT_PATH + (f"?{query}" if query else "")
     filter_action = "/admin/bitrix-premiums"
+
+    def tile(label: str, count: int, note: str, tile_status: str = "") -> BitrixResultTileView:
+        if not tile_status:
+            return BitrixResultTileView(label, count, note)
+        href = (
+            filter_action
+            + "?"
+            + urlencode({"status": tile_status, "changed_only": "1" if changed_only else "0"})
+        )
+        return BitrixResultTileView(label, count, note, href, tile_status == safe_status)
+
+    # The first four tiles filter the table; Ready is the import's count.
+    tiles = (
+        tile("Fetched", len(matches), "All fetched records", "All"),
+        tile(
+            "Matched", int(counts.get("auto_match", 0)), "Exact policy number match.", "auto_match"
+        ),
+        tile(
+            "Review",
+            int(counts.get("needs_review", 0)),
+            "More than one local policy, or the match is unclear.",
+            "needs_review",
+        ),
+        tile("No match", int(counts.get("no_match", 0)), "No local policy found.", "no_match"),
+        tile(
+            "Ready",
+            len(importable),
+            "Matched rows whose Bitrix premium differs and can be imported.",
+        ),
+    )
     return BitrixPreviewResultsView(
         has_preview=stored is not None,
         preview_token=stored.preview_token if stored else "",
@@ -280,10 +376,16 @@ def present_bitrix_preview_results(
         needs_review_count=int(counts.get("needs_review", 0)),
         no_match_count=int(counts.get("no_match", 0)),
         ready_to_import_count=len(importable),
-        protected_count=len(protected_matches(matches)),
+        protected_count=len(protected),
         link_only_count=len(link_only_matches(matches)),
         visible_count=len(filtered),
-        rows=_row_views(filtered),
+        rows=_row_views(
+            filtered,
+            ready={id(match) for match in importable},
+            kept={id(match) for match in protected},
+            portal=portal,
+        ),
+        tiles=tiles,
         status=safe_status,
         changed_only=bool(changed_only),
         status_options=STATUS_OPTIONS,
@@ -327,5 +429,47 @@ def present_bitrix_page(
             changed_only=filter_changed,
             notice=preview_notice,
             notice_tone=preview_notice_tone,
+            portal=bitrix_portal_url(settings),
         ),
+    )
+
+
+@dataclass(frozen=True)
+class NumberIssueRowView:
+    deal_label: str
+    deal_href: str
+    raw: str
+    read_as: str
+    policy_label: str
+    policy_href: str
+
+
+@dataclass(frozen=True)
+class NumberIssuesView:
+    unreadable: tuple[NumberIssueRowView, ...]
+    noted: tuple[NumberIssueRowView, ...]
+
+    @property
+    def any(self) -> bool:
+        return bool(self.unreadable or self.noted)
+
+
+def present_number_issues(
+    settings: RuntimeSettings, issues: list[DealNumberIssue]
+) -> NumberIssuesView:
+    portal = bitrix_portal_url(settings)
+
+    def row(item: DealNumberIssue) -> NumberIssueRowView:
+        return NumberIssueRowView(
+            deal_label=f"#{item.deal_id}",
+            deal_href=deal_url(portal, item.deal_id),
+            raw=item.raw,
+            read_as=item.read_as or "—",
+            policy_label=item.policy_number or (f"#{item.policy_id}" if item.policy_id else ""),
+            policy_href=f"/database/policies/{item.policy_id}" if item.policy_id else "",
+        )
+
+    return NumberIssuesView(
+        unreadable=tuple(row(item) for item in issues if item.issue == UNREADABLE),
+        noted=tuple(row(item) for item in issues if item.issue != UNREADABLE),
     )

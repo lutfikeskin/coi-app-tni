@@ -114,21 +114,9 @@ pytest tests/test_accuracy.py -v                                      # live acc
   `python scripts/promote_evaluation_fixture.py --bundle <abs-path> --reviewer <id> --confirm-deidentified`
   (dry-run first, add `--apply` to write).
 
-### Identifier protection experiment
+### Identifier protection
 
-The implementation is only on `feat/identifier-protection-before-gemini`.
-It is not included in `main` or enabled in the current production release.
-The following commands and defaults apply only on that experiment branch.
-
-- `pytest tests/test_identifier_protection.py -v` builds synthetic PDFs and
-  never calls Gemini.
-- Defaults: `IDENTIFIER_PROTECTION=enforce`,
-  `IDENTIFIER_PROTECTION_SCANNED=ocr`. Production startup refuses anything
-  else. To see the flow end to end, start the dev server above, upload via
-  Process Policies, and check the "Identifier protection" notice on review.
-- For a protection-only check on a real PDF, call `protect_document` on the
-  bytes and report counts/statuses only, never values. Runbook:
-  `docs/IDENTIFIER_PROTECTION.md`.
+Identifier redaction before Gemini exists only on the unmerged `feat/identifier-protection-before-gemini` branch; `main` uploads PDFs unredacted (see `docs/IDENTIFIER_PROTECTION.md`).
 
 ### Operational checks
 
@@ -144,6 +132,7 @@ python scripts/check_operational_dependencies.py  # read-only PG/Redis/bucket; -
 - `web/`: FastAPI app factory (`web.app:create_app`). `routes/` handle HTTP and return full pages or HTMX fragments; `presenters/` build template view models; `templates/pages` and `templates/fragments` hold Jinja templates; `security/` and `middleware/` handle auth, CSRF, and CSP; `static/` holds vendored HTMX 4, external JS, and CSS.
 - `core/`: domain and application logic (DB/ORM, `canonical_policy/`, coverage ontology and normalization, COI payloads and drafts, customer resolution, audit).
 - `modules/`: product/workflow modules (`extraction/`, `coi/`, `cancellation/`, `no_loss/`, PDF form filling).
+- The in-app assistant (`core/application/agent/`, the Bitrix bot, the daily summary) is optional: the core reaches it only through `core/platform/plugins.py` and `runtime.agent`, never by import; `tests/test_optional_agent.py` boots the app without it. See `docs/IN_APP_AGENT.md`.
 - `integrations/`: external systems (Bitrix, agent).
 - `worker/`: Celery app and tasks for extraction and report jobs; the same jobs run in-process when the `*_JOBS_INLINE` dev flags are set.
 - `alembic/`: migrations. `scripts/`: evaluation and ops tooling. `docs/`: runbooks and `docs/execplans`.
@@ -366,8 +355,6 @@ PostgreSQL + Alembic are authoritative.
 - Keep provider calls outside open database transactions.
 - Avoid unnecessary JSON when a stable relational identity is required.
 - Do not claim migration verification that was not actually run.
-
-The active SQL is a design baseline, not a direct migration script. Reconcile it against the current ORM and Alembic head before implementation.
 
 ---
 

@@ -9,6 +9,8 @@ boto3>=1.35,<2
 authlib>=1.3.2
 cryptography>=42
 google-genai
+# Reads the lead funnel sheets' BigQuery copies for the daily summary.
+google-auth
 google-auth-oauthlib
 google-api-python-client
 sqlalchemy
@@ -21,4 +23,6 @@ loguru
 alembic
 pymupdf
 filelock
-pydantic-ai-slim[google]==2.31.0
+pydantic-ai-slim[anthropic,google,openai]==2.55.0
+# Time zone data for US Eastern business time; slim images have no system copy.
+tzdata

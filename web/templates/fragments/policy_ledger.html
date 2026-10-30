@@ -13,6 +13,7 @@
     <span class="ledger-muted">{{ row.carrier }}</span>
     <span class="ledger-expires"><b>{{ row.expires_label }}</b><span class="ledger-rel ledger-rel-{{ row.tone }}">{{ row.relative_label }}</span></span>
     <span class="ledger-muted">{{ row.servicing }}</span>
+    <span class="ledger-muted ledger-updated">{{ row.updated_label }}</span>
     <span class="ledger-premium">{{ row.premium }}</span>
     <button type="button" class="ledger-toggle" aria-expanded="false" aria-controls="policy-preview-{{ row.id }}"
             hx-get="{{ row.preview_href }}?back={{ results_url | urlencode }}" hx-target="#policy-preview-{{ row.id }}"
@@ -35,7 +36,7 @@
     {% if column.sort_href %}
     <a class="ledger-sort{% if column.aria_sort != 'none' %} is-active{% endif %}" href="{{ column.sort_href }}"
        hx-get="{{ column.sort_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true"
-       aria-label="Sort by {{ column.label }}{% if column.aria_sort != 'none' %}, currently {{ column.aria_sort }}{% endif %}">{{ column.label }}<span aria-hidden="true">{{ column.arrow }}</span></a>
+       aria-label="Sort by {{ column.label }}{% if column.aria_sort != 'none' %}, currently {{ column.aria_sort }}{% endif %}{% if column.hint %}. {{ column.hint }}{% endif %}"{% if column.hint %} title="{{ column.hint }}"{% endif %}>{{ column.label }}<span aria-hidden="true">{{ column.arrow }}</span></a>
     {% else %}
     <span class="ledger-sort ledger-align-{{ column.align }}">{{ column.label }}</span>
     {% endif %}

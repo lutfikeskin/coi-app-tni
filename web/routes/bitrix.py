@@ -8,7 +8,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
@@ -18,6 +18,12 @@ from core.audit import AuditActor
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.bitrix_scheduler import run_bitrix_sync_once
 from core.spreadsheet_safety import spreadsheet_safe_row
+from integrations.bitrix.client import BitrixApiError
+from integrations.bitrix.premium_import import (
+    BitrixRecheck,
+    recheck_with_bitrix,
+    with_bitrix_changes,
+)
 from integrations.bitrix.preview_support import (
     apply_candidates,
     filter_matches,
@@ -33,6 +39,7 @@ from web.presenters.bitrix import (
     present_bitrix_criteria,
     present_bitrix_page,
     present_bitrix_sync_status,
+    present_number_issues,
     sync_result_notice_tone,
 )
 from web.routes.shell import build_shell_context
@@ -80,6 +87,24 @@ def _parse_criteria(
         stage_mode=stage_mode or "sold",
         premium_mode=premium_mode or "with_premium",
     )
+
+
+def load_bitrix_sync_view(request: Request, context: RequestContext):
+    """Sync status for the shared Bitrix header on every tab."""
+    runtime = request.app.state.runtime
+    with runtime.unit_of_work() as uow:
+        sync = runtime.bitrix_sync(uow.session, actor=_actor(context))
+        summary = sync.latest_run_summary()
+        sync_running = sync.has_active_run()
+    return present_bitrix_sync_status(runtime.settings, summary, sync_running=sync_running)
+
+
+@router.get("/admin/bitrix")
+def bitrix_hub(
+    context: RequestContext = Depends(require_http_capability(Capability.BITRIX_MANAGE)),
+):
+    """The Bitrix area opens on its first tab."""
+    return RedirectResponse("/admin/bitrix-premiums", status_code=303)
 
 
 def _load_page(
@@ -139,12 +164,16 @@ def _render_page(
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
+    runtime = request.app.state.runtime
+    with runtime.unit_of_work() as uow:
+        issues = runtime.bitrix_sync(uow.session, actor=_actor(context)).number_issues()
     shell.update(
         {
             "page_title": "Bitrix Premiums",
             "page": page,
             "bitrix": page.sync,
             "csrf_token": csrf_token,
+            "number_issues": present_number_issues(runtime.settings, issues),
         }
     )
     return templates.TemplateResponse(
@@ -440,12 +469,41 @@ def bitrix_apply_preview(
         return _render_page(request, context, page, status_code=422)
 
     importable = apply_candidates(stored.matches)
+    # The stored preview can be up to its TTL old. Read the deals again (before
+    # any database transaction opens) and apply only those Bitrix still shows
+    # as previewed. Without that answer nothing is applied.
+    try:
+        if importable and not resolve_bitrix_webhook_url(runtime.settings):
+            raise BitrixApiError("Bitrix is not connected.")
+        recheck = (
+            recheck_with_bitrix(runtime.bitrix_client(), importable)
+            if importable
+            else BitrixRecheck(current=[], changed=[])
+        )
+    except Exception as exc:
+        logger.warning("Bitrix premium apply could not recheck the preview: %s", type(exc).__name__)
+        page = _load_page(
+            request,
+            context,
+            criteria=criteria,
+            status=criteria.status,
+            changed_only=criteria.changed_only,
+            preview_notice=(
+                "Bitrix could not be reached to confirm the preview, so nothing was "
+                "imported. Try again."
+            ),
+            preview_notice_tone="error",
+        )
+        # 409 like a stale list: the preview could not be confirmed, so the
+        # workspace swaps in with the reason and keeps the preview for a retry.
+        return _render_page(request, context, page, status_code=409)
+
     try:
         with runtime.unit_of_work() as uow:
             result = runtime.bitrix_premium_import(
                 uow.session,
                 actor=_actor(context),
-            ).apply_auto_matches(importable)
+            ).apply_auto_matches(recheck.current)
             uow.commit()
     except Exception:
         logger.exception("Bitrix premium import failed")
@@ -460,6 +518,7 @@ def bitrix_apply_preview(
         )
         return _render_page(request, context, page, status_code=500)
 
+    result = with_bitrix_changes(result, recheck.changed)
     if not result.failed_count:
         store.clear(request.state.web_session.id)
     page = _load_page(

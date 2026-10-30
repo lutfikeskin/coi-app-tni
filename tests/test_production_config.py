@@ -62,6 +62,16 @@ def test_invalid_config_names_setting_without_leaking_values(production_env, nam
     assert caught.value.__cause__ is None
 
 
+def test_scheduler_refuses_the_retired_utc_bitrix_hour(production_env):
+    production_env["BITRIX_FULL_SYNC_HOUR_UTC"] = "8"
+    # Only the scheduler reads the schedule.
+    validate_production_environment(production_env, role="web")
+
+    production_env["SERVICE_ROLE"] = "scheduler"
+    with pytest.raises(ValueError, match="BITRIX_FULL_SYNC_HOUR "):
+        validate_production_environment(production_env, role="scheduler")
+
+
 def test_role_mismatch_is_rejected(production_env):
     with pytest.raises(ValueError, match="entry point"):
         validate_production_environment(production_env, role="worker")
@@ -264,25 +274,6 @@ def test_deployment_scripts_require_explicit_environment(script):
     )
     assert result.returncode != 0
     assert "Set APP_ENV explicitly" in result.stderr
-
-
-def test_enabled_assistant_needs_model_and_credential(production_env):
-    production_env.update({"AGENT_ENABLED": "true", "AGENT_MODEL": ""})
-    with pytest.raises(ValueError, match="AGENT_MODEL"):
-        validate_production_environment(production_env)
-    production_env["AGENT_MODEL"] = "gemini-model"
-    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
-        validate_production_environment(production_env)
-    production_env["GEMINI_API_KEY"] = "configured"
-    validate_production_environment(production_env)
-    production_env["AGENT_MAX_REQUESTS"] = "999"
-    with pytest.raises(ValueError, match="AGENT_MAX_REQUESTS"):
-        validate_production_environment(production_env)
-    # A budget below one turn's reservation would refuse every message.
-    production_env["AGENT_MAX_REQUESTS"] = "8"
-    production_env["AGENT_DAILY_TOKENS"] = "100000"
-    with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS"):
-        validate_production_environment(production_env)
 
 
 def test_scheduler_does_not_need_malware_scanner_settings(production_env):

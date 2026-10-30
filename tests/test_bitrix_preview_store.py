@@ -9,7 +9,7 @@ from core.application.bitrix_preview_store import (
     serialize_match,
 )
 from integrations.bitrix.premium_import import BitrixPremiumMatch, BitrixPremiumRecord
-from web.app import _build_bitrix_preview_store
+from web.app import _build_bitrix_preview_stores
 from web.settings import WebSettings
 
 
@@ -103,17 +103,17 @@ def test_previews_are_scoped_to_their_web_session():
 def test_app_uses_redis_for_previews_when_redis_url_is_set():
     from redis import Redis
 
-    store = _build_bitrix_preview_store(_settings("redis://localhost:6379/0"))
+    stores = _build_bitrix_preview_stores(_settings("redis://localhost:6379/0"))
 
-    assert isinstance(store._backend, Redis)
+    assert all(isinstance(store._backend, Redis) for store in stores)
 
 
 def test_app_keeps_previews_in_memory_without_redis():
     from redis import Redis
 
-    store = _build_bitrix_preview_store(_settings(""))
+    stores = _build_bitrix_preview_stores(_settings(""))
 
-    assert not isinstance(store._backend, Redis)
+    assert not any(isinstance(store._backend, Redis) for store in stores)
 
 
 def test_protected_flag_survives_the_shared_store():

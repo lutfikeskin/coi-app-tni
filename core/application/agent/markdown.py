@@ -13,7 +13,9 @@ import html
 import re
 
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
-_ITALIC = re.compile(r"(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?![*\w])")
+# No "*" inside an italic span: each opening "*" scans only to the next one, so
+# the pattern stays linear (".+?" made "*a *a *a ..." quadratic: 4.9 s at 40,000).
+_ITALIC = re.compile(r"(?<![*\w])\*(?!\s)([^*]+?)(?<!\s)\*(?![*\w])")
 _CODE = re.compile(r"`([^`]+)`")
 _BULLET = re.compile(r"^\s*[-*•]\s+(.*)$")
 _NUMBERED = re.compile(r"^\s*\d+[.)]\s+(.*)$")

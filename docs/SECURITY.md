@@ -82,8 +82,9 @@ cookie. Expired, revoked, or no-longer-approved sessions are rejected.
 
 Gmail authorization does not grant application access. When Gmail is
 configured, Google sign-in also requests the Gmail compose scope so one consent
-screen covers both; the grant is stored only for an approved user, and a
-declined scope or storage failure never blocks sign-in. The separate
+screen covers both. The grant is stored for approved and pending users,
+because Google issues the refresh token only on first consent, and never for a
+denied user. A declined scope or storage failure never blocks sign-in. The separate
 `/gmail/connect` flow remains for reconnecting. Its OAuth state is bound to the
 actor and web session. Refresh tokens are encrypted before being stored, and
 access or ID tokens are not persisted as application credentials.
@@ -118,6 +119,14 @@ may supply `X-CSRF-Token`. The local login endpoint has its own double-submit
 CSRF cookie because it runs before an authenticated web session exists. Logout
 is a protected POST.
 
+GETs must not write. The few that do record something (the first download of a
+cancellation request or Statement of No Loss is its issuance) also depend on
+`require_same_origin_navigation` (`web/security/origins.py`): a SameSite=Lax
+cookie still rides on a cross-site top-level GET, so they accept only
+`Sec-Fetch-Site: same-origin` or `none`. Without that header (an old browser or
+a script) they refuse an `Origin` or `Referer` naming another origin and allow a
+request carrying neither; every supported browser sends Fetch Metadata.
+
 Production accepts the configured public origin only. Development also allows
 the local `localhost` and `127.0.0.1` aliases for the configured origin. Machine
 integrations must use their own provider authentication and must not bypass
@@ -130,9 +139,11 @@ the in-process limiter.
 ## Input validation and errors
 
 Parse forms and query parameters through explicit route models or bounded
-parsers, then apply business validation in application services. Enforce upload
-count and byte limits, report row and byte limits, idempotency keys, optimistic
-versions, and exact confirmation values for destructive policy deletion.
+parsers, then apply business validation in application services. Request bodies
+other than PDF uploads are capped by `WEB_MAX_REQUEST_BYTES` (1 MiB by default)
+and refused before they are read. Enforce upload count and byte limits, report
+row and byte limits, idempotency keys, optimistic versions, and exact
+confirmation values for destructive policy deletion.
 
 Central error handlers return a safe message, stable error code, correlation
 ID, and field errors where appropriate. Do not return stack traces, SQL,
@@ -257,7 +268,8 @@ form bodies, document bytes, policy numbers, VINs, names, addresses, phone
 numbers, and email addresses. Preserve only approved hashes, field names,
 counts, statuses, timings, and stable correlation identifiers.
 
-Audit and telemetry are separate data sets with configurable retention. Keep
+Audit and telemetry are separate data sets with configurable retention; an
+admin removes expired records from Settings > Retention. Keep
 the user-facing audit export sanitized and restrict it to the audit capability.
 Never use raw provider responses as an audit or telemetry payload.
 

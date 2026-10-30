@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from datetime import datetime
 from typing import Any
 
+from core import business_time
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import format_coverage_limit, format_deductible
 from utils.vehicle_display import format_vehicle_label
 from utils.vehicle_utils import parse_gvw_pounds, parse_vehicle_year
 
+# Stored as naive UTC; shown in Eastern time.
+TIMESTAMP_FIELDS = frozenset({"premium_synced_at"})
 HIDDEN_IN_MINIMAL = frozenset(
     {
         "extraction_extras",
@@ -22,9 +26,7 @@ HIDDEN_IN_MINIMAL = frozenset(
     }
 )
 
-COLLECTION_FIELDS = frozenset(
-    {"vehicles", "drivers", "coverages", "additional_interests"}
-)
+COLLECTION_FIELDS = frozenset({"vehicles", "drivers", "coverages", "additional_interests"})
 
 EVENT_LABELS: dict[str, str] = {
     "COI_INTEREST_ADDED": "ADDITIONAL INTEREST ADDED",
@@ -119,10 +121,27 @@ def history_minimal_value(field: str, value: object) -> str:
         return _format_simple_dict(value)
     if field == "document_type":
         return _format_document_type(value)
+    if field in TIMESTAMP_FIELDS:
+        return _timestamp_text(value)
     return _scalar_text(value)
 
 
-def history_collection_delta_values(field: str, old_value: object, new_value: object) -> tuple[str, str]:
+def _timestamp_text(value: object) -> str:
+    """A stored UTC timestamp (datetime or ISO text) in Eastern time."""
+    moment = value
+    if isinstance(value, str):
+        try:
+            moment = datetime.fromisoformat(value.strip())
+        except ValueError:
+            return _scalar_text(value)
+    if isinstance(moment, datetime):
+        return business_time.format_datetime(moment)
+    return _scalar_text(value)
+
+
+def history_collection_delta_values(
+    field: str, old_value: object, new_value: object
+) -> tuple[str, str]:
     """Minimal before/after for collections: only removed / added items."""
     old_items = list(old_value) if isinstance(old_value, (list, tuple)) else []
     new_items = list(new_value) if isinstance(new_value, (list, tuple)) else []
@@ -203,7 +222,12 @@ def review_collection_changes(field: str, old_value: object, new_value: object):
             continue
         key = identity(old)
         new = next((row for row in remaining if identity(row) == key), None)
-        if not key or (field == "coverages" and not key[0]) or old_counts[key] != 1 or new_counts[key] != 1:
+        if (
+            not key
+            or (field == "coverages" and not key[0])
+            or old_counts[key] != 1
+            or new_counts[key] != 1
+        ):
             new = None
         if new is not None:
             remaining.remove(new)
@@ -214,19 +238,40 @@ def review_collection_changes(field: str, old_value: object, new_value: object):
         if field == "vehicles":
             vin, year, make, model, *_ = _pad_sig(row, 8)
             label = f"{' '.join(part for part in (year, make, model) if part).title()} — VIN {vin.upper() or 'missing'}"
-            labels = ("VIN", "Year", "Make", "Model", "Weight (lb)", "Vehicle type", "Chassis", "Body")
+            labels = (
+                "VIN",
+                "Year",
+                "Make",
+                "Model",
+                "Weight (lb)",
+                "Vehicle type",
+                "Chassis",
+                "Body",
+            )
             before, after = [], []
             for name, a, b in zip(labels, _pad_sig(old or [], 8), _pad_sig(new or [], 8)):
                 if a != b:
                     before.append(f"{name}: {a or 'Not recorded'}")
                     after.append(f"{name}: {b or 'Will be cleared'}")
-            yield label, "\n".join(before) if old is not None else "—", "\n".join(after) if new is not None else "—"
+            yield (
+                label,
+                "\n".join(before) if old is not None else "—",
+                "\n".join(after) if new is not None else "—",
+            )
         else:
             code, _, _, vin, *_ = _pad_sig(row, 11)
             label = (COVERAGE_REGISTRY.get(code) or {}).get("display_name") or code
             label += f" — Vehicle …{vin[-6:].upper()}" if vin else " — Policy-wide"
-            before = (_format_collection_item(field, old).partition("\n")[2] or "No amount recorded") if old is not None else "—"
-            after = (_format_collection_item(field, new).partition("\n")[2] or "No amount recorded") if new is not None else "—"
+            before = (
+                (_format_collection_item(field, old).partition("\n")[2] or "No amount recorded")
+                if old is not None
+                else "—"
+            )
+            after = (
+                (_format_collection_item(field, new).partition("\n")[2] or "No amount recorded")
+                if new is not None
+                else "—"
+            )
             yield label, before, after
 
 
@@ -490,10 +535,16 @@ def _format_coverage_record(cov: dict[str, Any]) -> str:
         short = vin_text[-6:].upper() if len(vin_text) >= 6 else vin_text.upper()
         vin_line = f"Vehicle …{short}"
     # Build deductible / limit lines human readable
-    lines: list[str] = [f"{human_label} ({str(code).upper()})"] if str(code).lower() not in human_label.lower() else [human_label]
+    lines: list[str] = (
+        [f"{human_label} ({str(code).upper()})"]
+        if str(code).lower() not in human_label.lower()
+        else [human_label]
+    )
     if vin_line:
         lines.append(vin_line)
-    deductible = format_deductible(cov.get("deductible")) if cov.get("deductible") is not None else ""
+    deductible = (
+        format_deductible(cov.get("deductible")) if cov.get("deductible") is not None else ""
+    )
     if deductible:
         lines.append(f"Deductible {deductible}")
     limit = format_coverage_limit(cov)

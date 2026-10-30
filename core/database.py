@@ -20,6 +20,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    false,
     inspect,
     text,
 )
@@ -72,6 +73,15 @@ class AppEvent(Base):
 
 class AppUser(Base):
     __tablename__ = "app_users"
+    __table_args__ = (
+        Index(
+            "uq_app_users_bitrix_user_id",
+            "bitrix_user_id",
+            unique=True,
+            postgresql_where=text("bitrix_user_id IS NOT NULL"),
+            sqlite_where=text("bitrix_user_id IS NOT NULL"),
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     email = Column(String, nullable=False, unique=True, index=True)
@@ -87,6 +97,8 @@ class AppUser(Base):
     last_seen_at = Column(DateTime, nullable=True)
     google_subject = Column(String, nullable=True, unique=True, index=True)
     google_issuer = Column(String, nullable=True)
+    # Bitrix24 user this staff member is, matched by email during the Bitrix sync.
+    bitrix_user_id = Column(String(32), nullable=True)
 
     gmail_oauth_credential = relationship(
         "GmailOAuthCredential",
@@ -397,6 +409,10 @@ class CustomerEntity(Base):
 
 class Party(Base):
     __tablename__ = "parties"
+    __table_args__ = (
+        # Tenant-safe composite FK target for external_references and contact points.
+        Index("uq_parties_tenant_id", "tenant_id", "id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -409,6 +425,120 @@ class Party(Base):
 
     aliases = relationship("PartyAlias", back_populates="party", cascade="all, delete-orphan")
     roles = relationship("AccountPartyRole", back_populates="party", cascade="all, delete-orphan")
+    # Read side only; PartyContactService is the writer.
+    contact_points = relationship(
+        "PartyContactPoint",
+        viewonly=True,
+        order_by=lambda: (
+            PartyContactPoint.is_primary.desc(),
+            PartyContactPoint.kind,
+            PartyContactPoint.id,
+        ),
+    )
+
+
+class PartyContactPoint(Base):
+    """One phone number or email address of a party, owned by the source that supplied it."""
+
+    __tablename__ = "party_contact_points"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "party_id"],
+            ["parties.tenant_id", "parties.id"],
+            ondelete="CASCADE",
+            name="fk_party_contact_points_party_tenant",
+        ),
+        CheckConstraint("tenant_id > 0", name="ck_party_contact_points_tenant_positive"),
+        CheckConstraint("kind IN ('phone', 'email')", name="ck_party_contact_points_kind"),
+        CheckConstraint("length(value) > 0", name="ck_party_contact_points_value_nonempty"),
+        CheckConstraint(
+            "length(normalized_value) > 0", name="ck_party_contact_points_normalized_nonempty"
+        ),
+        CheckConstraint("length(source) > 0", name="ck_party_contact_points_source_nonempty"),
+        Index(
+            "uq_party_contact_points_active",
+            "tenant_id",
+            "party_id",
+            "kind",
+            "normalized_value",
+            "source",
+            unique=True,
+            postgresql_where=text("ended_at IS NULL"),
+            sqlite_where=text("ended_at IS NULL"),
+        ),
+        Index(
+            "uq_party_contact_points_primary",
+            "tenant_id",
+            "party_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("is_primary AND ended_at IS NULL"),
+            sqlite_where=text("is_primary = 1 AND ended_at IS NULL"),
+        ),
+        Index("ix_party_contact_points_lookup", "tenant_id", "kind", "normalized_value"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    party_id = Column(Integer, nullable=False)
+    kind = Column(String(16), nullable=False)
+    value = Column(String(320), nullable=False)
+    normalized_value = Column(String(320), nullable=False)
+    label = Column(String(32), nullable=True)
+    is_primary = Column(Boolean, nullable=False, default=False, server_default=false())
+    source = Column(String(32), nullable=False)
+    first_seen_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    ended_at = Column(DateTime, nullable=True)
+
+
+class ExternalReference(Base):
+    """Maps one record in an outside system to exactly one local party or account."""
+
+    __tablename__ = "external_references"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "party_id"],
+            ["parties.tenant_id", "parties.id"],
+            ondelete="RESTRICT",
+            name="fk_external_references_party_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "account_id"],
+            ["accounts.tenant_id", "accounts.id"],
+            ondelete="RESTRICT",
+            name="fk_external_references_account_tenant",
+        ),
+        CheckConstraint("tenant_id > 0", name="ck_external_references_tenant_positive"),
+        CheckConstraint("length(source_system) > 0", name="ck_external_references_source_nonempty"),
+        CheckConstraint("length(external_type) > 0", name="ck_external_references_type_nonempty"),
+        CheckConstraint("length(external_id) > 0", name="ck_external_references_id_nonempty"),
+        CheckConstraint(
+            "(party_id IS NULL) <> (account_id IS NULL)", name="ck_external_references_one_target"
+        ),
+        Index(
+            "uq_external_references_source",
+            "tenant_id",
+            "source_system",
+            "external_type",
+            "external_id",
+            unique=True,
+        ),
+        Index("ix_external_references_party", "tenant_id", "party_id"),
+        Index("ix_external_references_account", "tenant_id", "account_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    source_system = Column(String(32), nullable=False)
+    external_type = Column(String(32), nullable=False)
+    external_id = Column(String(64), nullable=False)
+    party_id = Column(Integer, nullable=True)
+    account_id = Column(Integer, nullable=True)
+    first_seen_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=False)
 
 
 class PartyAlias(Base):
@@ -428,6 +558,10 @@ class PartyAlias(Base):
 
 class Account(Base):
     __tablename__ = "accounts"
+    __table_args__ = (
+        # Tenant-safe composite FK target for external_references.
+        Index("uq_accounts_tenant_id", "tenant_id", "id", unique=True),
+    )
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -1018,6 +1152,7 @@ class Policy(Base):
     bitrix_contact_email = Column(String, nullable=True)
     bitrix_sales_manager_name = Column(String, nullable=True)
     bitrix_responsible_agent_name = Column(String, nullable=True)
+    bitrix_sales_manager_id = Column(String(32), nullable=True, index=True)
     state = Column(String)
     financial_responsibility_name = Column(String)
     has_full_collision = Column(Boolean)
@@ -1269,6 +1404,7 @@ class DocumentIssuance(Base):
         Index("ix_document_issuances_holder_key", "tenant_id", "holder_name_key"),
         Index("ix_document_issuances_batch_uuid", "batch_uuid"),
         Index("ix_document_issuances_correlation_id", "correlation_id"),
+        Index("ix_document_issuances_content_sha256", "tenant_id", "content_sha256"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1290,10 +1426,188 @@ class DocumentIssuance(Base):
     actor_email = Column(String, nullable=True)
     correlation_id = Column(String, nullable=True)
     source_table = Column(String, nullable=True)
+    # SHA-256 of the exact PDF delivered; links the delivery to its DocumentFingerprintRecord.
+    content_sha256 = Column(String(64), nullable=True)
 
     policy = relationship("Policy", back_populates="document_issuances")
     customer = relationship("Customer")
     additional_interest = relationship("AdditionalInterest")
+
+
+class DocumentFingerprintRecord(Base):
+    """Append-only fingerprint of one final PDF the app produced.
+
+    Written when a certificate or letter is generated, so a copy saved from a
+    preview viewer is as verifiable as one downloaded. Deliveries are the
+    DocumentIssuance rows with the same content_sha256.
+    """
+
+    __tablename__ = "document_fingerprints"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_document_fingerprints_tenant_positive"),
+        CheckConstraint(
+            "length(content_sha256) = 64", name="ck_document_fingerprints_sha256_length"
+        ),
+        Index("ix_document_fingerprints_sha256", "tenant_id", "content_sha256"),
+        Index("ix_document_fingerprints_document_uid", "tenant_id", "document_uid"),
+        Index("ix_document_fingerprints_policy_number_key", "tenant_id", "policy_number_key"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    document_kind = Column(String, nullable=False)
+    policy_id = Column(Integer, ForeignKey("policies.id", ondelete="SET NULL"), nullable=True)
+    # Snapshot as written, for display: a deleted policy clears policy_id, not this.
+    policy_number = Column(String, nullable=True)
+    # The same number in matching form (letters and digits only), used to find
+    # a copy that lost its hidden id however the number was spaced or dashed.
+    policy_number_key = Column(String, nullable=True)
+    holder_name = Column(String, nullable=True)
+    content_sha256 = Column(String(64), nullable=False)
+    document_uid = Column(String(64), nullable=True)
+    content_text = Column(Text, nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    actor_email = Column(String, nullable=True)
+
+    policy = relationship("Policy")
+
+
+class PolicyCancellationEvent(Base):
+    """Append-only cancellation lifecycle of a policy: canceled, reinstated, pending dismissed.
+
+    The latest canceled or reinstated event is the current state; it is mirrored
+    onto ``policies.policy_status`` and a transaction on the policy term.
+    """
+
+    __tablename__ = "policy_cancellation_events"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_policy_cancellation_events_tenant_positive"),
+        CheckConstraint(
+            "event_type IN ('canceled', 'reinstated', 'pending_dismissed')",
+            name="ck_policy_cancellation_events_type",
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'bitrix')", name="ck_policy_cancellation_events_source"
+        ),
+        CheckConstraint(
+            "canceled_by IS NULL OR canceled_by IN ('insured', 'carrier')",
+            name="ck_policy_cancellation_events_side",
+        ),
+        CheckConstraint(
+            "length(trim(comment)) > 0", name="ck_policy_cancellation_events_comment_nonempty"
+        ),
+        CheckConstraint(
+            "event_type <> 'canceled' OR (canceled_by IS NOT NULL AND reason_code IS NOT NULL "
+            "AND effective_date IS NOT NULL)",
+            name="ck_policy_cancellation_events_canceled_fields",
+        ),
+        CheckConstraint(
+            "event_type <> 'reinstated' OR effective_date IS NOT NULL",
+            name="ck_policy_cancellation_events_reinstated_fields",
+        ),
+        CheckConstraint(
+            "length(idempotency_key) > 0", name="ck_policy_cancellation_events_key_nonempty"
+        ),
+        Index("uq_policy_cancellation_events_key", "tenant_id", "idempotency_key", unique=True),
+        Index("ix_policy_cancellation_events_policy", "tenant_id", "policy_id", "created_at"),
+        Index("ix_policy_cancellation_events_actor_user", "actor_user_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    policy_id = Column(
+        Integer,
+        ForeignKey("policies.id", ondelete="RESTRICT", name="fk_policy_cancellation_events_policy"),
+        nullable=False,
+    )
+    event_type = Column(String(24), nullable=False)
+    canceled_by = Column(String(16), nullable=True)
+    reason_code = Column(String(48), nullable=True)
+    effective_date = Column(Date, nullable=True)
+    comment = Column(Text, nullable=False)
+    source = Column(String(16), nullable=False)
+    bitrix_deal_id = Column(String(32), nullable=True)
+    bitrix_reason_text = Column(Text, nullable=True)
+    actor_user_id = Column(
+        Integer,
+        ForeignKey(
+            "app_users.id", ondelete="SET NULL", name="fk_policy_cancellation_events_actor_user"
+        ),
+        nullable=True,
+    )
+    idempotency_key = Column(String(160), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class Notification(Base):
+    """One in-app notification for one recipient; ``read_at`` null means unread."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint("tenant_id > 0", name="ck_notifications_tenant_positive"),
+        CheckConstraint("length(kind) > 0", name="ck_notifications_kind_nonempty"),
+        CheckConstraint("length(title) > 0", name="ck_notifications_title_nonempty"),
+        CheckConstraint(
+            "link_path IS NULL OR link_path LIKE '/%'", name="ck_notifications_link_path_local"
+        ),
+        Index("uq_notifications_recipient_dedupe", "recipient_user_id", "dedupe_key", unique=True),
+        Index("ix_notifications_recipient_inbox", "recipient_user_id", "read_at", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False)
+    recipient_user_id = Column(
+        Integer,
+        ForeignKey("app_users.id", ondelete="CASCADE", name="fk_notifications_recipient_user"),
+        nullable=False,
+    )
+    kind = Column(String(48), nullable=False)
+    object_type = Column(String(32), nullable=True)
+    object_id = Column(String(64), nullable=True)
+    title = Column(String(200), nullable=False)
+    body = Column(String(500), nullable=True)
+    link_path = Column(String(300), nullable=True)
+    dedupe_key = Column(String(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    read_at = Column(DateTime, nullable=True)
+
+
+class BitrixDealIndex(Base):
+    """Every eligible Bitrix deal and its normalized policy number.
+
+    Lets a changed-only sync prove a deal is the only one with its number
+    without re-reading every deal. The full sync rebuilds it; changed-only
+    syncs keep it current. ``number_issue`` records a field read past a note
+    ("note") or not read at all ("unreadable", no number), for fixing in Bitrix.
+    """
+
+    __tablename__ = "bitrix_deal_index"
+    __table_args__ = (
+        CheckConstraint("length(deal_id) > 0", name="ck_bitrix_deal_index_deal_nonempty"),
+        CheckConstraint(
+            "length(policy_number_normalized) > 0", name="ck_bitrix_deal_index_number_nonempty"
+        ),
+        CheckConstraint(
+            "number_issue IS NULL OR number_issue IN ('note', 'unreadable')",
+            name="ck_bitrix_deal_index_number_issue",
+        ),
+        CheckConstraint(
+            "policy_number_normalized IS NOT NULL OR number_issue = 'unreadable'",
+            name="ck_bitrix_deal_index_number_readable",
+        ),
+        Index("uq_bitrix_deal_index_deal", "deal_id", unique=True),
+        Index("ix_bitrix_deal_index_number", "policy_number_normalized"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    deal_id = Column(String(32), nullable=False)
+    policy_number_normalized = Column(String(120), nullable=True)
+    raw_policy_number = Column(String(255), nullable=True)
+    number_issue = Column(String(16), nullable=True)
+    stage_id = Column(String(64), nullable=True)
+    bitrix_updated_at = Column(String(40), nullable=True)
+    seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 class LetterPreview(Base):
@@ -1516,6 +1830,19 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                 )
             )
 
+    if "document_issuances" in table_names:
+        issuance_cols = {c["name"] for c in insp.get_columns("document_issuances")}
+        if "content_sha256" not in issuance_cols:
+            connection.execute(
+                text("ALTER TABLE document_issuances ADD COLUMN content_sha256 VARCHAR(64)")
+            )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_document_issuances_content_sha256 "
+                "ON document_issuances (tenant_id, content_sha256)"
+            )
+        )
+
     if "coverages" in table_names:
         coverage_cols = {c["name"] for c in insp.get_columns("coverages")}
         if "limit_descriptor" not in coverage_cols:
@@ -1554,6 +1881,25 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
     ):
         if column not in policy_cols_refresh:
             connection.execute(text(f"ALTER TABLE policies ADD COLUMN {column} VARCHAR"))
+    if "bitrix_sales_manager_id" not in policy_cols_refresh:
+        connection.execute(
+            text("ALTER TABLE policies ADD COLUMN bitrix_sales_manager_id VARCHAR(32)")
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policies_bitrix_sales_manager_id "
+                "ON policies (bitrix_sales_manager_id)"
+            )
+        )
+    user_cols = {c["name"] for c in insp.get_columns("app_users")}
+    if "bitrix_user_id" not in user_cols:
+        connection.execute(text("ALTER TABLE app_users ADD COLUMN bitrix_user_id VARCHAR(32)"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_app_users_bitrix_user_id "
+                "ON app_users (bitrix_user_id) WHERE bitrix_user_id IS NOT NULL"
+            )
+        )
 
     if "integration_sync_runs" not in table_names:
         Base.metadata.tables["integration_sync_runs"].create(connection)
@@ -1618,6 +1964,16 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                 "ON extraction_runs (actor_user_id, started_at)"
             )
         )
+    if "agent_sessions" in table_names:
+        # Bitrix chat conversations are marked; earlier ones are web conversations.
+        agent_session_cols = {c["name"] for c in insp.get_columns("agent_sessions")}
+        if "channel" not in agent_session_cols:
+            connection.execute(
+                text(
+                    "ALTER TABLE agent_sessions "
+                    "ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT 'web'"
+                )
+            )
 
 
 def init_db(db_name="insurance_data.db"):
@@ -1660,13 +2016,19 @@ def _init_sqlite_engine(sqlite_db_name: str):
             _acquire_sqlite_schema_lock(connection, sqlite_db_name)
         try:
             # Existing SQLite files never receive new unique indexes through
-            # create_all. Create the tenant-safe policy_terms index before the
-            # policy_revisions composite foreign key can require it.
-            if "policy_terms" in set(inspect(connection).get_table_names()):
-                connection.exec_driver_sql(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_policy_terms_tenant_id "
-                    "ON policy_terms (tenant_id, id)"
-                )
+            # create_all. Create the tenant-safe (tenant_id, id) indexes before
+            # the composite foreign keys of new tables can require them.
+            existing_tables = set(inspect(connection).get_table_names())
+            for index_name, table_name in (
+                ("uq_policy_terms_tenant_id", "policy_terms"),
+                ("uq_parties_tenant_id", "parties"),
+                ("uq_accounts_tenant_id", "accounts"),
+            ):
+                if table_name in existing_tables:
+                    connection.exec_driver_sql(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table_name} (tenant_id, id)"
+                    )
             Base.metadata.create_all(connection)
             if engine.dialect.name == "sqlite":
                 _apply_sqlite_compatibility_upgrades(connection)
@@ -1699,5 +2061,8 @@ from core import history_model
 
 PolicyHistory = history_model.PolicyHistory
 
-# Register the assistant tables with the shared metadata. Do not move.
-from core import agent_models  # noqa: F401
+# Register the in-app assistant's tables with the shared metadata, when it is
+# installed (core/platform/plugins.py). Do not move.
+from core.platform.plugins import register_agent_models
+
+register_agent_models()

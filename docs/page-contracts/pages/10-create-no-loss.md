@@ -18,19 +18,20 @@ Create a Statement of No Loss from a selected policy, optionally applying a canc
 - Open the page with an optional `policy_id` or search policies with a bounded ten-result search.
 - A selected policy supplies the insured, policy, carrier, and address values. The form can edit those displayed values before preview.
 - Toggle removal and enter a cancellation date in `YYYY-MM-DD` format when applicable.
+- Opening the page (or selecting a policy) only reads: the preview panel waits with a Preview button. Choosing Preview, or editing a field afterwards, posts the form with its CSRF token.
 - Preview generates a private PDF artifact and displays it inline when PDF.js is available, with a browser download fallback.
-- Download records `no_loss.downloaded` and a document issuance, then returns a private, no-store PDF response.
+- Download records `no_loss.downloaded` and a document issuance, then returns a private, no-store PDF response. Because that GET writes, a request another site started (`Sec-Fetch-Site` other than `same-origin`/`none`, or a foreign `Origin`/`Referer` when the header is absent) is refused with 403 `csrf.cross_site_navigation` before anything is recorded.
 
 ## Routes and interactions
 
 | Trigger | Route | Result | Failure behavior |
 |---|---|---|---|
-| Open page | `GET /no-loss/create` | Workspace with policy/search and preview state | Missing policy shows an actionable notice |
+| Open page | `GET /no-loss/create` | Workspace with policy/search and an empty preview panel; never generates | Missing policy shows an actionable notice |
 | Search | `GET /no-loss/create/search` | HTMX result fragment with up to ten policies | Empty result state remains in the workspace |
 | Select policy | `POST /no-loss/create/select-policy` | Redirect or HTMX workspace update with policy context | Invalid or missing policy is reported |
-| Preview | `POST /no-loss/create/preview` | Generated PDF preview panel | Missing required insured name/policy number, invalid date, or generator error preserves the form and shows errors |
+| Preview | `POST /no-loss/create/preview` (Preview button, then field edits) | Generated PDF preview panel | Missing required insured name/policy number, invalid date, or generator error preserves the form and shows errors |
 | View artifact | `GET /no-loss/create/artifact/{key}` | Inline PDF | Expired or unknown key returns not found |
-| Download | `GET /no-loss/create/artifact/{key}/download` | PDF attachment | Missing policy or artifact returns an error without issuance |
+| Download | `GET /no-loss/create/artifact/{key}/download` | PDF attachment | Missing policy or artifact, or a cross-site start, returns an error without issuance |
 
 ## Data, security, and accessibility
 

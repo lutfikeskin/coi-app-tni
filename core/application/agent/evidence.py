@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
@@ -140,7 +141,10 @@ KINDS: dict[str, EvidenceKind] = {
     "skill": EvidenceKind(
         Capability.AGENT_USE,
         _skill_exists,
-        lambda identifier, params: "/admin/assistant#skills",
+        lambda identifier, params: (
+            "/admin/assistant?"
+            + urlencode({"tab": "skills", "skill": (_skill_parts(identifier) or ("",))[0]})
+        ),
         "Skill {name}",
         lambda session, identifier: (_skill_parts(identifier) or ("",))[0] or None,
     ),

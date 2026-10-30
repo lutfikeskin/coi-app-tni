@@ -1,15 +1,13 @@
-{% from "fragments/process_policies_review_editors.html" import review_driver_editor %}
-<section id="policy-drivers" class="record-section" aria-live="polite">
-  <div class="section-heading"><div class="section-heading-title"><h2>Drivers</h2><span>{{ driver_editor.rows | length }}</span></div></div>
-  {% if driver_editor.message %}<p class="form-notice notice-error" role="alert">{{ driver_editor.message }}</p>{% endif %}
-  {% if driver_notice %}<p class="form-notice notice-success" role="status">{{ driver_notice }}</p>{% endif %}
-  <form hx-boost="false" class="driver-editor" data-error-message="The driver list could not be saved. Your edits remain on this page." method="post" action="/database/policies/{{ driver_editor.policy_id }}/drivers" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="/database/policies/{{ driver_editor.policy_id }}/drivers" hx-target="#policy-drivers" hx-swap="outerHTML" hx-disable="find button[type='submit']">
+{% import "macros/policy_sections.html" as sections %}
+{% from "fragments/policy_table_editors.html" import driver_table_editor %}
+<section id="policy-drivers" class="policy-section is-editing" data-policy-section data-editing aria-labelledby="policy-drivers-title">
+  <form class="driver-editor" {{ sections.form_attrs("/database/policies/%d/drivers" % driver_editor.policy_id, "policy-drivers", "driver", draft=driver_editor.message is not none) }}>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="version" value="{{ driver_editor.version }}">
-    {{ review_driver_editor(driver_editor, saved_policy=true) }}
-    <div class="editor-actions">
-      <button type="submit">Save drivers</button>
-      <a href="{{ driver_editor.cancel_href }}" hx-get="{{ driver_editor.cancel_href }}" hx-target="#policy-drivers" hx-select="#policy-drivers" hx-swap="outerHTML" hx-disable="this">Cancel</a>
+    {{ sections.edit_head("policy-drivers", "Drivers", "Save drivers", driver_editor.cancel_href, count=driver_editor.rows | length) }}
+    {% if driver_editor.message %}<p class="form-notice notice-error" role="alert">{{ driver_editor.message }}</p>{% endif %}
+    <div class="policy-card is-editing is-table-editor">
+      {{ driver_table_editor(driver_editor) }}
     </div>
   </form>
 </section>

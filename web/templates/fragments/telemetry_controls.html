@@ -1,0 +1,11 @@
+{# Range and refresh links carry the current range, tab and pages, so every
+   partial response refreshes them out of band. #}
+<div id="telemetry-controls" class="telemetry-controls"{% if controls_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  <span class="admin-hero-note" id="telemetry-range-label">Time range</span>
+  <nav class="admin-segmented" aria-labelledby="telemetry-range-label">
+    {% for option in telemetry.range_options %}
+    <a href="{{ option.href }}" hx-get="{{ option.href }}" hx-target="#telemetry-content" hx-swap="outerHTML" hx-push-url="true"{% if option.current %} aria-current="true"{% endif %}><span aria-hidden="true">{{ option.short }}</span><span class="visually-hidden">{{ option.label }}</span></a>
+    {% endfor %}
+  </nav>
+  <a class="admin-button" href="{{ telemetry.refresh_href }}" hx-get="{{ telemetry.refresh_href }}" hx-target="#telemetry-content" hx-swap="outerHTML">Refresh</a>
+</div>

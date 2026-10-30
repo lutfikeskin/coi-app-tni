@@ -31,6 +31,8 @@ class WebSettings:
     allowed_hosts: tuple[str, ...]
     session_absolute_hours: int = 8
     session_idle_minutes: int = 60
+    # How often an open, visible tab refreshes the notification bell.
+    notification_poll_seconds: int = 120
     recent_auth_minutes: int = 15
     redis_url: str = ""
     mutation_rate_limit: int = 60
@@ -59,6 +61,8 @@ class WebSettings:
     gmail_redirect_uri: str = ""
     gmail_token_encryption_key: str = ""
     gemini_api_key: str = ""
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
     asset_version: str = "dev"
 
     def __post_init__(self) -> None:
@@ -125,6 +129,8 @@ class WebSettings:
         if environment == "production" and local_password:
             raise ValueError("APP_PASSWORD local login is not allowed in production.")
         gemini_api_key = (source.get("GEMINI_API_KEY") or "").strip()
+        openai_api_key = (source.get("OPENAI_API_KEY") or "").strip()
+        anthropic_api_key = (source.get("ANTHROPIC_API_KEY") or "").strip()
 
         explicit_version = (source.get("WEB_ASSET_VERSION") or "").strip()
         if explicit_version:
@@ -150,6 +156,9 @@ class WebSettings:
             ),
             recent_auth_minutes=_bounded_duration(
                 source.get("WEB_RECENT_AUTH_MINUTES"), 15, maximum=120
+            ),
+            notification_poll_seconds=_notification_poll_seconds(
+                source.get("WEB_NOTIFICATION_POLL_SECONDS")
             ),
             redis_url=(source.get("REDIS_URL") or "").strip(),
             mutation_rate_limit=_bounded_duration(
@@ -221,6 +230,8 @@ class WebSettings:
             gmail_redirect_uri=(source.get("GMAIL_OAUTH_REDIRECT_URI") or "").strip(),
             gmail_token_encryption_key=(source.get("GMAIL_TOKEN_ENCRYPTION_KEY") or "").strip(),
             gemini_api_key=gemini_api_key,
+            openai_api_key=openai_api_key,
+            anthropic_api_key=anthropic_api_key,
             asset_version=asset_version,
         )
 
@@ -240,6 +251,13 @@ def _bounded_setting(
         raise ValueError(f"{name} must be an integer.") from exc
     if parsed <= 0 or parsed > maximum:
         raise ValueError(f"{name} must be between 1 and {maximum}.")
+    return parsed
+
+
+def _notification_poll_seconds(value: str | None) -> int:
+    parsed = _bounded_setting(value, 120, maximum=3600, name="WEB_NOTIFICATION_POLL_SECONDS")
+    if parsed < 30:
+        raise ValueError("WEB_NOTIFICATION_POLL_SECONDS must be between 30 and 3600.")
     return parsed
 
 

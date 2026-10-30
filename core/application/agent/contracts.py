@@ -70,13 +70,20 @@ class Evidence:
 
 @dataclass(frozen=True)
 class PreparedAction:
-    """An immutable proposal the person confirms outside the model."""
+    """An immutable proposal the person confirms outside the model.
+
+    ``scope_keys`` name the payload values that say what the proposal is about.
+    A new proposal replaces pending ones of its type only when those values
+    match, so several certificates for different holders stay usable. None
+    replaces every pending proposal of the type.
+    """
 
     action_type: str
     summary: dict[str, Any]
     payload: dict[str, Any]
     fingerprint: str
     expires_in_seconds: int = 600
+    scope_keys: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)

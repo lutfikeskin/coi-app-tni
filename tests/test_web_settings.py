@@ -51,17 +51,29 @@ def test_settings_page_is_admin_only_and_organized(monkeypatch, tmp_path):
         client.cookies.set("coi_session", operator.raw_token)
         assert client.get("/admin/settings").status_code == 403
         client.cookies.set("coi_session", admin.raw_token)
-        response = client.get("/admin/settings")
+        pages = {
+            section: client.get("/admin/settings", params={"section": section})
+            for section in ("users", "extraction", "usage", "retention")
+        }
+        unknown = client.get("/admin/settings", params={"section": "backup"})
 
-    assert response.status_code == 200
-    for section in ("Users", "Extraction", "Usage", "Retention"):
-        assert f">{section}<" in response.text
-    assert ">Backup<" not in response.text
-    assert "/admin/settings/backup" not in response.text
-    assert "Configured" in response.text
-    assert "private-key" not in response.text
-    assert 'type="password"' not in response.text
-    assert "Import" not in response.text
+    for section, response in pages.items():
+        assert response.status_code == 200
+        # One section at a time; the side menu links every section.
+        for label in ("Users", "Extraction", "Usage", "Retention"):
+            assert f">{label}<" in response.text or f">{label}</a>" in response.text
+        assert f'href="/admin/settings?section={section}" aria-current="page"' in response.text
+        assert ">Backup<" not in response.text
+        assert "/admin/settings/backup" not in response.text
+        assert "private-key" not in response.text
+        assert 'type="password"' not in response.text
+        assert "Import" not in response.text
+    assert ">Configured</span>" in pages["extraction"].text
+    assert 'id="users-heading"' in pages["users"].text
+    assert 'id="retention"' not in pages["users"].text
+    # An unknown section shows Users rather than failing.
+    assert unknown.status_code == 200
+    assert 'href="/admin/settings?section=users" aria-current="page"' in unknown.text
 
 
 def test_settings_user_approval_refreshes_users_fragment(monkeypatch, tmp_path):
@@ -83,6 +95,74 @@ def test_settings_user_approval_refreshes_users_fragment(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert "Approved pending@example.com." in response.text
     assert "0 pending" in response.text
+    # The side menu's pending count is refreshed out of band.
+    assert (
+        '<nav id="settings-nav" class="settings-nav" aria-label="Settings sections" hx-swap-oob="outerHTML">'
+        in (response.text)
+    )
+    assert "settings-nav-count" not in response.text
+
+
+def test_settings_deny_asks_first_and_names_the_user(monkeypatch, tmp_path):
+    db_path = tmp_path / "settings-deny.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    with UnitOfWork(engine) as uow:
+        uow.session.add(AppUser(email="waiting@example.com", role="user", status="pending"))
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get("/admin/settings")
+
+    assert 'data-confirm="Deny waiting@example.com? They will not be able to sign in' in page.text
+    assert "a denied user can't be approved again" in page.text
+    assert (
+        '<span class="settings-nav-count">1<span class="visually-hidden"> pending</span>'
+        in page.text
+    )
+
+
+def test_settings_retention_shows_what_a_cleanup_would_delete(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta
+
+    from core.database import AppEvent, AuditEvent
+
+    db_path = tmp_path / "settings-retention-preview.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine)
+    old = datetime.utcnow() - timedelta(days=4000)
+    with UnitOfWork(engine) as uow:
+        uow.session.add_all(
+            [
+                AppEvent(event_name="old", category="test", status="success", timestamp=old),
+                AppEvent(event_name="old", category="test", status="success", timestamp=old),
+                AppEvent(event_name="new", category="test", status="success"),
+                AuditEvent(
+                    event_uuid="00000000-0000-4000-8000-000000000001",
+                    action="old.audit",
+                    category="test",
+                    outcome="success",
+                    timestamp=old,
+                ),
+            ]
+        )
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        before = client.get("/admin/settings", params={"section": "retention"})
+        purged = _post(
+            client, session, "/admin/settings/retention/telemetry", {"confirm": "telemetry"}
+        )
+
+    assert "2 older records would be deleted" in before.text
+    assert "1 older record would be deleted" in before.text
+    # The count and the purge select the same rows.
+    assert "Deleted 2 old telemetry events." in purged.text
+    assert "0 older records would be deleted" in purged.text
 
 
 def test_settings_usage_reset_requires_confirmation_and_clears_rows(monkeypatch, tmp_path):

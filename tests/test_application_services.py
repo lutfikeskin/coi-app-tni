@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from sqlalchemy import event
 
+from core import business_time
 from core.application.admin_service import AdminService
 from core.application.coi_delivery import COIDeliveryService
 from core.application.coi_workflow import (
@@ -466,7 +467,7 @@ def _portfolio_policy(mock_db_session, customer, number, **overrides):
         "insured_name": customer.full_name if customer else "Portfolio Insured",
         "carrier_name": "Portfolio Carrier",
         "premium": "$1,200.00",
-        "expiration_date": date.today() + timedelta(days=10),
+        "expiration_date": business_time.today() + timedelta(days=10),
     }
     data.update(overrides)
     policy = Policy(**data)
@@ -483,7 +484,7 @@ def test_portfolio_dashboard_data_includes_totals_usage_and_buckets(mock_db_sess
         customer,
         "PORT-LATER",
         premium="$300",
-        expiration_date=date.today() + timedelta(days=45),
+        expiration_date=business_time.today() + timedelta(days=45),
     )
     mock_db_session.add(Vehicle(policy_id=soon.id, vin="1M8GDM9AXKP042788"))
     mock_db_session.add(

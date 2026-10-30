@@ -1,6 +1,6 @@
 # In-app agent TODO
 
-Source: [`BLUEPRINT.md`](BLUEPRINT.md) (September 16, 2026). Current behavior:
+Based on the September 16, 2026 design blueprint (kept outside the repository). Current behavior:
 [`../IN_APP_AGENT.md`](../IN_APP_AGENT.md). Work top to bottom. An item is done
 only when its tests pass.
 
@@ -62,6 +62,10 @@ only when its tests pass.
 - [x] Live deal read, search, timeline, contacts; premium sync summary.
 - [x] Confirmed timeline comment (signed with the confirming user).
 - [x] General and Customer Service pipelines kept apart; customer service requests per policy or customer (`crm_service_requests`).
+- [x] Agency-wide service request counts by stage and subject, without request text (`crm_service_request_summary`).
+- [x] General pipeline deal counts and paged lists by stage, status, person ("me" included), carrier, dates and inactivity (`crm_deal_counts`, `crm_deal_list`); leads labelled and searchable with `kind`.
+- [x] A customer's latest activity across their deals, service requests, contacts and company (`crm_customer_activity`); open and overdue follow-ups (`crm_open_activities`, and an open-activities section on the deal timeline).
+- [x] One `stage_status` on every deal view; `crm_deal_get` compares the linked policies' synced copies with the live deal; deal search through the sync's deal index, with linked policies; customer search by phone or email; service requests by policy number without a deal link, paged with a total; timeline cursors per section; people Bitrix did not name kept as ids.
 - [ ] Tasks (`task` scope), stage/field updates, notifications, outbound events.
 
 ## 6. Skills and workflows
@@ -78,7 +82,7 @@ only when its tests pass.
 - [x] 28 synthetic scenarios and `scripts/run_agent_evaluation.py` (live runs are opt-in).
 - [x] Run manifest (model, codec, registry versions, instruction hash, limits).
 - [x] Answer feedback, admin quality view, browser test for the panel.
-- [ ] Run the live evaluation with the chosen model and review answers.
+- [x] Run the live evaluation with the chosen model and review answers (28 of 28 on `gemini-3.5-flash`, September 27, 2026).
 - [x] Provider data-processing approval (Gemini paid tier; audit M7).
 - [ ] Admin beta in production.
 - [x] Fix the Phase 1 code findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2, M1, M2, M4, M5, M6, M10).

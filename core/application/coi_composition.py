@@ -7,7 +7,7 @@ import io
 import json
 import logging
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,6 +32,12 @@ from core.application.coi_workflow import (
     safe_bulk_zip_filename,
     safe_coi_pdf_filename,
 )
+from core.application.document_fingerprints import (
+    pdf_sha256,
+    record_fingerprint,
+    stamp_document_id,
+)
+from core.application.document_issuances import DOCUMENT_KIND_CERTIFICATE
 from core.application.dto.coi import (
     COI_TYPES,
     CoiCompositionJobRead,
@@ -66,6 +72,12 @@ DEFAULT_COI_PREVIEW_TTL = timedelta(minutes=10)
 DEFAULT_COI_TYPE = "Additional Insured"
 MAX_BULK_HOLDERS = 25
 _PREVIEW_RESULT_SLOT = "preview"
+
+
+def _clean_description(description: str | None) -> str:
+    # Native form posts send textarea newlines as CRLF; HTMX sends LF. Normalize
+    # so one idempotency key matches the same certificate from either path.
+    return (description or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def coi_generate_request_fingerprint(payload: dict[str, object]) -> str:
@@ -381,7 +393,7 @@ class CoiCompositionService:
             "coi_type": cleaned_type,
             "desc_font_size": int(desc_font_size),
             "mode": "bulk",
-            "description": str(description or "").strip(),
+            "description": _clean_description(description),
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
@@ -500,14 +512,15 @@ class CoiCompositionService:
             job.updated_at = self._now()
             job.request_json = {"policy_id": int(policy.id), "policy_version": policy.version}
             self.session.flush()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not store the COI preview: %s", type(exc).__name__)
             if stored is not None:
                 try:
                     self.artifact_store.delete(storage_key)
-                except Exception as exc:
+                except Exception as delete_exc:
                     logger.warning(
                         "Could not delete a partial COI artifact after a failed generation: %s",
-                        type(exc).__name__,
+                        type(delete_exc).__name__,
                     )
             raise ApplicationValidationError("The preview could not be generated.") from None
 
@@ -690,7 +703,7 @@ class CoiCompositionService:
         selected_vehicles: list | None = None,
     ) -> dict:
         data = dict(holder or {})
-        text = (description or "").strip()
+        text = _clean_description(description)
         if not text:
             text = self.workflow.default_description(
                 policy,
@@ -700,6 +713,12 @@ class CoiCompositionService:
             )
         data["description"] = text
         return data
+
+    def job_request(self, job_uuid: str) -> dict[str, object] | None:
+        """The stored request of a visible single or bulk COI job (type, vehicles, description)."""
+
+        job = self._visible_coi_job(job_uuid)
+        return dict(job.request_json or {}) if job is not None else None
 
     def job_detail(self, job_uuid: str) -> CoiCompositionJobRead | None:
         job = self._visible_coi_job(job_uuid)
@@ -827,7 +846,18 @@ class CoiCompositionService:
             str(artifact.artifact_uuid),
         )
 
-    def record_download(self, *, job_uuid: str, artifact_uuid: str, byte_count: int) -> None:
+    def record_download(
+        self,
+        *,
+        job_uuid: str,
+        artifact_uuid: str,
+        byte_count: int,
+        content: bytes | None = None,
+        channel: str | None = None,
+    ) -> None:
+        """Record a delivered certificate. ``channel`` names where it went (for example
+        ``bitrix_upload``); by default a PDF or ZIP downloaded from the web."""
+
         detail = self.job_detail(job_uuid)
         policy_id = detail.policy_id if detail is not None else None
         if policy_id is None:
@@ -835,14 +865,16 @@ class CoiCompositionService:
             request = dict(request_job.request_json or {}) if request_job else {}
             policy_id = int(request["policy_id"]) if request.get("policy_id") is not None else 0
         correlation_id = detail.correlation_id if detail else None
+        delivery_channel = channel or (
+            "bulk_zip"
+            if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
+            else "single_pdf"
+        )
         self.record_generated_interests_for_job(
             job_uuid,
+            delivered_sha256=self.delivered_hashes(job_uuid, content) if content else None,
             correlation_id=correlation_id,
-            delivery_channel=(
-                "bulk_zip"
-                if detail is not None and detail.job_type == COI_GENERATE_BULK_ZIP_JOB_TYPE
-                else "single_pdf"
-            ),
+            delivery_channel=delivery_channel,
         )
         self.delivery.record_coi_audit(
             "coi.downloaded",
@@ -855,6 +887,7 @@ class CoiCompositionService:
                 "artifact_uuid": artifact_uuid,
                 "byte_count": byte_count,
                 "job_type": detail.job_type if detail else None,
+                "delivery_channel": delivery_channel,
             },
         )
 
@@ -863,14 +896,21 @@ class CoiCompositionService:
         job_uuid: str,
         *,
         holder_names: list[str] | tuple[str, ...] | None = None,
+        delivered_sha256: Mapping[str, str] | None = None,
         correlation_id: str | None = None,
         delivery_channel: str = "single_pdf",
     ) -> list[COIInterestRecordResult]:
-        """Persist generated COI holders after download or successful Gmail draft delivery."""
+        """Persist generated COI holders after download or successful Gmail draft delivery.
+
+        ``delivered_sha256`` maps holder name to the SHA-256 of the exact PDF
+        delivered ("" for a single job's one PDF) so each issuance links to its
+        fingerprint. Callers pass hashes they already hold; nothing is fetched.
+        """
         interests = self._generated_interests_for_job(
             job_uuid,
             holder_names=holder_names,
         )
+        hashes = {name: sha for name, sha in (delivered_sha256 or {}).items() if sha}
         results: list[COIInterestRecordResult] = []
         for interest in interests:
             result = self.workflow.record_generated_interest(
@@ -882,9 +922,40 @@ class CoiCompositionService:
                 interest_id=result.interest_id,
                 delivery_channel=delivery_channel,
                 correlation_id=correlation_id,
+                content_sha256=hashes.get(interest.holder_name, hashes.get("")),
             )
             results.append(result)
         return results
+
+    def _record_fingerprint(self, pdf: bytes, policy, holder_name: str) -> None:
+        if self.session is not None:
+            record_fingerprint(
+                self.session,
+                pdf,
+                document_kind=DOCUMENT_KIND_CERTIFICATE,
+                policy=policy,
+                holder_name=holder_name,
+                actor=self.actor,
+            )
+
+    def delivered_hashes(self, job_uuid: str, content: bytes) -> dict[str, str]:
+        """Map holder name to certificate PDF hash for a downloaded artifact.
+
+        A single job's PDF is keyed by "". Bulk ZIP members follow the order of
+        the generated holder names, as the bulk Gmail drafts do.
+        """
+        if content.startswith(b"%PDF"):
+            return {"": pdf_sha256(content)}
+        detail = self.job_detail(job_uuid)
+        names = list(detail.holder_names) if detail is not None else []
+        hashes: dict[str, str] = {}
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                for name, member in zip(names, archive.namelist(), strict=False):
+                    hashes.setdefault(name, pdf_sha256(archive.read(member)))
+        except zipfile.BadZipFile:
+            return {}
+        return hashes
 
     def _holder_snapshot(self, holder: dict) -> dict[str, str]:
         return {
@@ -1185,11 +1256,13 @@ class CoiCompositionService:
                 str(payload.get("insured_name") or policy.insured_name or ""),
                 str(holder.get("name") or ""),
             )
+            final_pdf = stamp_document_id(result.pdf)
             stored = self.artifact_store.put(
                 storage_key,
-                result.pdf,
+                final_pdf,
                 content_type="application/pdf",
             )
+            self._record_fingerprint(final_pdf, policy, str(holder.get("name") or ""))
             running = self.operations.get(job.job_uuid)
             if running is None:
                 raise ApplicationValidationError("The certificate generation job was lost.")
@@ -1326,7 +1399,9 @@ class CoiCompositionService:
                         insured_name,
                         holder_name,
                     )
-                    archive.writestr(filename, pdf)
+                    final_pdf = stamp_document_id(pdf)
+                    archive.writestr(filename, final_pdf)
+                    self._record_fingerprint(final_pdf, policy, holder_name)
                     holder_names.append(holder_name)
                     generated_count += 1
 

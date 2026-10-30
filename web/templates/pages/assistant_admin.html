@@ -1,147 +1,241 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
+{% macro skill_fields(values, kind_labels) -%}
+  <label>Name <input name="title" required maxlength="120" value="{{ values.title or '' }}"></label>
+  <label>Use when <input name="description" required maxlength="300" value="{{ values.description or '' }}" placeholder="One sentence the assistant uses to pick this skill"></label>
+  <label>Type
+    <select name="kind">
+      <option value="workflow" {% if values.kind != 'guide' %}selected{% endif %}>{{ kind_labels[0] }}</option>
+      <option value="guide" {% if values.kind == 'guide' %}selected{% endif %}>{{ kind_labels[1] }}</option>
+    </select>
+  </label>
+  <label class="is-wide">Steps or guidance <textarea name="body" rows="12" required maxlength="6000">{{ values.body or '' }}</textarea></label>
+{%- endmacro %}
 {% block content %}
-<div class="settings-page assistant-admin">
-  {{ ui.page_header("assistant-heading", "Administration", "Assistant", "Status, today's usage and the skills the assistant can follow.") }}
+<div class="admin-page assistant-page">
+  {% call ui.admin_header("Assistant", "Status, today's usage and the skills the assistant can follow.", title_id="assistant-heading") %}
+    <span class="admin-state{% if assistant.enabled %} is-on{% endif %}">{{ 'On · admin beta' if assistant.enabled else 'Off' }}</span>
+  {% endcall %}
 
-  <nav class="settings-section-nav" aria-label="Assistant sections">
-    <a href="#status">Status</a>
-    <a href="#usage">Usage</a>
-    <a href="#quality">Quality</a>
-    <a href="#skills">Skills</a>
+  <nav class="admin-tabs admin-page-tabs" aria-label="Assistant sections">
+    <a href="/admin/assistant"{% if tab == 'overview' %} aria-current="page"{% endif %}>Overview</a>
+    <a href="/admin/assistant?tab=quality"{% if tab == 'quality' %} aria-current="page"{% endif %}>Quality <span class="admin-tab-count">7 d</span></a>
+    <a href="/admin/assistant?tab=skills"{% if tab == 'skills' %} aria-current="page"{% endif %}>Skills <span class="admin-tab-count">{{ skills | length }}</span></a>
   </nav>
 
   {% if notice %}
-  <div class="form-notice notice-{{ 'error' if notice.kind == 'error' else 'success' }}" role="alert">
+  <div class="form-notice notice-{{ 'error' if notice.kind == 'error' else 'success' }} admin-page-notice" role="alert">
     {% for message in notice.messages %}<p>{{ message }}</p>{% endfor %}
   </div>
   {% endif %}
 
-  <section class="surface-card settings-section" id="status" aria-labelledby="assistant-status-heading">
-    <div class="settings-section-heading">
-      <div><span class="settings-kicker">Configuration</span><h2 id="assistant-status-heading">Status</h2></div>
-      <span class="status-badge status-{{ 'success' if assistant.enabled else 'warning' }}">{{ 'On' if assistant.enabled else 'Off' }}</span>
-    </div>
-    <p>The assistant is turned on with <code>AGENT_ENABLED</code> and <code>AGENT_MODEL</code> in the deployment environment. Only admins can use it during the beta.</p>
-    <dl class="settings-detail-list">
-      <div><dt>Model</dt><dd>{{ assistant.model }}</dd></div>
-      <div><dt>Gemini credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (GEMINI_API_KEY)' }}</dd></div>
-      <div><dt>Per reply</dt><dd>{{ assistant.limits.max_requests }} model requests, {{ assistant.limits.max_tool_calls }} tool calls, {{ assistant.limits.deadline_seconds }} s</dd></div>
-      <div><dt>Retention</dt><dd>Messages {{ assistant.limits.content_days }} days, metadata {{ assistant.limits.metadata_days }} days</dd></div>
-      <div><dt>Tools</dt><dd>{{ assistant.tools | join(', ') }}</dd></div>
-    </dl>
-  </section>
+  {% if tab == 'quality' %}
+  <div class="assistant-quality">
+    <div class="assistant-column">
+      <section class="admin-block" aria-labelledby="assistant-tools-heading">
+        <div class="admin-block-head">
+          <h2 id="assistant-tools-heading">Tools</h2>
+          <span class="admin-block-note">Last {{ insights.days }} days · {{ insights.replies }} {{ 'reply' if insights.replies == 1 else 'replies' }} · {{ insights.confirmations }} {{ 'confirmation' if insights.confirmations == 1 else 'confirmations' }}</span>
+        </div>
+        <div class="admin-card">
+          {% if insights.tools %}
+          {% set most_calls = insights.tools | map(attribute='1.calls') | max %}
+          <div class="admin-table-scroll">
+            <table class="admin-table assistant-tools">
+              <thead><tr><th scope="col">Tool</th><th scope="col"><span class="visually-hidden">Share of calls</span></th><th scope="col" class="is-num">Calls</th><th scope="col" class="is-num">Failed or refused</th></tr></thead>
+              <tbody>
+                {% for name, row in insights.tools %}
+                <tr>
+                  <td><code>{{ name }}</code></td>
+                  <td class="assistant-tool-bar"><progress max="{{ most_calls or 1 }}" value="{{ row.calls }}" aria-hidden="true"></progress></td>
+                  <td class="is-num">{{ '{:,}'.format(row.calls) }}</td>
+                  <td class="is-num{% if row.failed %} is-alert{% else %} is-muted{% endif %}">{{ row.failed }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}<p class="admin-card-empty">No tool calls in the last {{ insights.days }} days.</p>{% endif %}
+        </div>
+      </section>
 
-  <section class="surface-card settings-section" id="usage" aria-labelledby="assistant-usage-heading">
-    <div class="settings-section-heading">
-      <div><span class="settings-kicker">Today</span><h2 id="assistant-usage-heading">Usage</h2></div>
-    </div>
-    <dl class="settings-detail-list">
-      <div><dt>Replies</dt><dd>{{ usage.runs }}{% if usage.by_status %} ({% for name, count in usage.by_status.items() %}{{ count }} {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}</dd></div>
-      <div><dt>Tokens charged</dt><dd>{{ '{:,}'.format(usage.tokens) }} of {{ '{:,}'.format(usage.daily_tokens) }} daily limit</dd></div>
-    </dl>
-  </section>
-
-  <section class="surface-card settings-section" id="quality" aria-labelledby="assistant-quality-heading">
-    <div class="settings-section-heading">
-      <div><span class="settings-kicker">Last {{ insights.days }} days</span><h2 id="assistant-quality-heading">Quality</h2></div>
-      {% if insights.failure_rate is not none %}<span class="status-badge status-{{ 'warning' if insights.failure_rate > 0.1 else 'success' }}">{{ '%.0f' | format(insights.failure_rate * 100) }}% failed</span>{% endif %}
-    </div>
-    <dl class="settings-detail-list">
-      <div><dt>Replies</dt><dd>{{ insights.replies }} replies, {{ insights.confirmations }} confirmations</dd></div>
-      <div><dt>Reply time</dt><dd>{% if insights.latency_p50 is not none %}median {{ '%.1f' | format(insights.latency_p50) }} s, 95th percentile {{ '%.1f' | format(insights.latency_p95) }} s{% else %}No completed replies yet{% endif %}</dd></div>
-      <div><dt>Feedback</dt><dd>👍 {{ insights.feedback.get('up', 0) }} · 👎 {{ insights.feedback.get('down', 0) }}</dd></div>
-      <div><dt>Errors</dt><dd>{% for code, count in insights.errors %}<code>{{ code }}</code> {{ count }}{% if not loop.last %}, {% endif %}{% else %}None{% endfor %}</dd></div>
-    </dl>
-    {% if insights.tools %}
-    <div class="assistant-table-wrap">
-      <table class="assistant-table">
-        <thead><tr><th>Tool</th><th>Calls</th><th>Failed or refused</th></tr></thead>
-        <tbody>{% for name, row in insights.tools %}<tr><td><code>{{ name }}</code></td><td>{{ row.calls }}</td><td>{{ row.failed }}</td></tr>{% endfor %}</tbody>
-      </table>
-    </div>
-    {% endif %}
-    {% if insights.users %}
-    <div class="assistant-table-wrap">
-      <table class="assistant-table">
-        <thead><tr><th>User</th><th>Runs</th><th>Tokens</th></tr></thead>
-        <tbody>{% for user in insights.users %}<tr><td>{{ user.email }}</td><td>{{ user.runs }}</td><td>{{ '{:,}'.format(user.tokens) }}</td></tr>{% endfor %}</tbody>
-      </table>
-    </div>
-    {% endif %}
-    {% if insights.negative_feedback %}
-    <h3>Recent 👎 feedback</h3>
-    <ul class="assistant-feedback-list">
-      {% for item in insights.negative_feedback %}<li><span>{{ item.at.strftime('%b %d %H:%M') }} · {{ item.email }}</span> {{ item.comment or 'No comment' }}</li>{% endfor %}
-    </ul>
-    {% endif %}
-  </section>
-
-  <section class="surface-card settings-section" id="skills" aria-labelledby="assistant-skills-heading">
-    <div class="settings-section-heading">
-      <div><span class="settings-kicker">Guidance</span><h2 id="assistant-skills-heading">Skills</h2></div>
-    </div>
-    <p>Skills are written procedures the assistant loads when a request matches. They cannot grant permissions or skip confirmations. You can also ask the assistant to draft one and press <b>Save skill</b>: it is saved <b>disabled</b>, so read it here and press <b>Enable</b> before the assistant can follow it. Changing skills requires a recent sign-in.</p>
-    <div class="assistant-table-wrap">
-      <table class="assistant-table">
-        <thead><tr><th>Name</th><th>Key</th><th>Type</th><th>Source</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
-        <tbody>
-          {% for skill in skills %}
-          <tr>
-            <td><details><summary>{{ skill.title }}</summary><p>{{ skill.description }}</p><pre class="assistant-skill-body">{{ skill.body }}</pre></details></td>
-            <td><code>{{ skill.key }}</code></td>
-            <td>{{ skill.kind }}</td>
-            <td>{{ skill.source }}{% if skill.source == 'agency' %} · v{{ skill.version }}{% endif %}</td>
-            <td>{{ skill.status }}</td>
-            <td>
-              {% if skill.source == 'agency' %}
-              <form method="post" action="/admin/assistant/skills/{{ skill.id }}/status" hx-boost="false" class="assistant-inline-form">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                <input type="hidden" name="status" value="{{ 'disabled' if skill.status == 'active' else 'active' }}">
-                <button class="secondary-button" type="submit">{{ 'Disable' if skill.status == 'active' else 'Enable' }}</button>
-              </form>
-              <form method="post" action="/admin/assistant/skills/{{ skill.id }}/delete" hx-boost="false" class="assistant-inline-form">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                <button class="secondary-button" type="submit">Delete</button>
-              </form>
-              <details class="assistant-skill-edit">
-                <summary>Edit</summary>
-                <form method="post" action="/admin/assistant/skills/{{ skill.id }}/edit" hx-boost="false" class="assistant-skill-form">
-                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                  <label>Name <input name="title" required maxlength="120" value="{{ skill.title }}"></label>
-                  <label>Use when <input name="description" required maxlength="300" value="{{ skill.description }}"></label>
-                  <label>Type
-                    <select name="kind">
-                      <option value="workflow" {% if skill.kind == 'workflow' %}selected{% endif %}>Workflow</option>
-                      <option value="guide" {% if skill.kind == 'guide' %}selected{% endif %}>Guide</option>
-                    </select>
-                  </label>
-                  <label>Steps or guidance <textarea name="body" rows="8" required maxlength="6000">{{ skill.body }}</textarea></label>
-                  <div><button class="primary-button" type="submit">Save changes</button></div>
-                </form>
-              </details>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <section class="admin-block" aria-labelledby="assistant-errors-heading">
+        <div class="admin-block-head"><h2 id="assistant-errors-heading">Errors</h2></div>
+        <div class="admin-card">
+          {% if insights.errors %}
+          <ul class="assistant-chips">
+            {% for code, count in insights.errors %}<li class="is-alert"><code>{{ code }}</code><span>{{ count }}</span></li>{% endfor %}
+          </ul>
+          {% else %}<p class="admin-card-empty">None.</p>{% endif %}
+        </div>
+      </section>
     </div>
 
-    <form method="post" action="/admin/assistant/skills" hx-boost="false" class="assistant-skill-form">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <h3>Add a skill</h3>
-      <label>Name <input name="title" required maxlength="120" value="{{ form.title or '' }}"></label>
-      <label>Use when <input name="description" required maxlength="300" value="{{ form.description or '' }}" placeholder="One sentence the assistant uses to pick this skill"></label>
-      <label>Type
-        <select name="kind">
-          <option value="workflow" {% if form.kind != 'guide' %}selected{% endif %}>Workflow (numbered steps)</option>
-          <option value="guide" {% if form.kind == 'guide' %}selected{% endif %}>Guide (reference text)</option>
-        </select>
-      </label>
-      <label>Steps or guidance <textarea name="body" rows="8" required maxlength="6000">{{ form.body or '' }}</textarea></label>
-      <div><button class="primary-button" type="submit">Add skill</button></div>
-    </form>
+    <div class="assistant-column">
+      <section class="admin-block" aria-labelledby="assistant-users-heading">
+        <div class="admin-block-head"><h2 id="assistant-users-heading">Users</h2></div>
+        <div class="admin-card">
+          {% if insights.users %}
+          <div class="admin-table-scroll">
+            <table class="admin-table">
+              <thead><tr><th scope="col">User</th><th scope="col" class="is-num">Runs</th><th scope="col" class="is-num">Tokens</th></tr></thead>
+              <tbody>{% for user in insights.users %}<tr><td>{{ user.email }}</td><td class="is-num">{{ user.runs }}</td><td class="is-num">{{ '{:,}'.format(user.tokens) }}</td></tr>{% endfor %}</tbody>
+            </table>
+          </div>
+          {% else %}<p class="admin-card-empty">No replies in the last {{ insights.days }} days.</p>{% endif %}
+        </div>
+      </section>
+
+      <section class="admin-block" aria-labelledby="assistant-feedback-heading">
+        <div class="admin-block-head">
+          <h2 id="assistant-feedback-heading">Recent negative feedback</h2>
+          <span class="admin-count">{{ insights.negative_feedback | length }}</span>
+        </div>
+        <div class="admin-card">
+          {% if insights.negative_feedback %}
+          <ul class="assistant-feedback">
+            {% for item in insights.negative_feedback %}
+            <li><span>{{ item.at.strftime('%b %d · %I:%M %p') }} ET · {{ item.email }}</span><p>{{ item.comment or 'No comment' }}</p></li>
+            {% endfor %}
+          </ul>
+          {% else %}<p class="admin-card-empty">No negative feedback in the last {{ insights.days }} days.</p>{% endif %}
+        </div>
+      </section>
+    </div>
+  </div>
+
+  {% elif tab == 'skills' %}
+  {% set view = skills_view %}
+  <p class="assistant-skills-intro">Skills are written procedures the assistant loads when a request matches. They cannot grant permissions or skip confirmations. You can also ask the assistant to draft one and press <b>Save skill</b>: it is saved <b>disabled</b>, so read it here and press <b>Enable</b> before the assistant can follow it. Changing skills requires a recent sign-in.</p>
+  <div class="assistant-skills">
+    <div class="admin-card assistant-skill-list">
+      <div class="assistant-skill-toolbar">
+        <nav class="admin-chips" aria-label="Filter skills">
+          {% for option in view.filters %}<a href="{{ option.href }}"{% if option.current %} aria-current="true"{% endif %}>{{ option.label }}</a>{% endfor %}
+        </nav>
+        <a class="admin-button is-primary" href="{{ view.add_href }}"{% if view.adding %} aria-current="true"{% endif %}>Add skill</a>
+      </div>
+      {% if view.entries %}
+      <ul>
+        {% for item in view.entries %}{% set skill = item.skill %}
+        <li>
+          <a href="{{ item.href }}"{% if item.current %} aria-current="true"{% endif %}>
+            <span class="assistant-skill-name">{{ skill.title }}</span>
+            <span class="status-badge {{ 'status-active' if skill.status == 'active' else '' }}">{{ skill.status }}</span>
+            <span class="assistant-skill-meta"><code>{{ skill.key }}</code> · {{ skill.kind | capitalize }} · {{ skill.source }}{% if skill.source == 'agency' %} · v{{ skill.version }}{% endif %}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="admin-card-empty">No {{ '' if view.filter == 'all' else view.filter ~ ' ' }}skills.</p>{% endif %}
+    </div>
+
+    <section class="admin-card assistant-skill-panel" aria-labelledby="assistant-skill-heading">
+      {% if view.adding %}
+      <form method="post" action="/admin/assistant/skills" hx-boost="false" class="assistant-skill-editor" data-dirty-leave data-dirty-leave-message="You have an unsaved skill. Leave without saving?">
+        <div class="assistant-skill-head"><h2 id="assistant-skill-heading">Add a skill</h2></div>
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <div class="assistant-skill-fields">
+          {{ skill_fields(form, ('Workflow (numbered steps)', 'Guide (reference text)')) }}
+        </div>
+        <div class="assistant-skill-actions"><a class="admin-button" href="/admin/assistant?tab=skills">Cancel</a><button class="admin-button is-primary" type="submit">Add skill</button></div>
+      </form>
+      {% elif view.current %}{% set skill = view.current %}
+        {% if view.editing %}
+        <form method="post" action="/admin/assistant/skills/{{ skill.id }}/edit" hx-boost="false" class="assistant-skill-editor" data-dirty-leave data-dirty-leave-message="You have unsaved skill changes. Leave without saving?">
+          <div class="assistant-skill-head"><h2 id="assistant-skill-heading">Edit {{ skill.title }}</h2><span class="assistant-skill-meta"><code>{{ skill.key }}</code> · v{{ skill.version }}</span></div>
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="key" value="{{ skill.key }}">
+          <div class="assistant-skill-fields">
+            {{ skill_fields(form if form else skill, ('Workflow', 'Guide')) }}
+          </div>
+          <div class="assistant-skill-actions"><a class="admin-button" href="{{ view.cancel_href }}">Cancel</a><button class="admin-button is-primary" type="submit">Save changes</button></div>
+        </form>
+        {% else %}
+        <div class="assistant-skill-head">
+          <h2 id="assistant-skill-heading">{{ skill.title }}</h2>
+          <span class="status-badge {{ 'status-active' if skill.status == 'active' else '' }}">{{ skill.status }}</span>
+          {% if skill.source == 'agency' %}
+          <div class="assistant-skill-buttons">
+            <form method="post" action="/admin/assistant/skills/{{ skill.id }}/status" hx-boost="false">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="status" value="{{ 'disabled' if skill.status == 'active' else 'active' }}">
+              <button class="admin-button{% if skill.status != 'active' %} is-primary{% endif %}" type="submit">{{ 'Disable' if skill.status == 'active' else 'Enable' }}</button>
+            </form>
+            <a class="admin-button" href="{{ view.edit_href }}">Edit</a>
+            <form method="post" action="/admin/assistant/skills/{{ skill.id }}/delete" hx-boost="false"
+              data-confirm="Delete the skill “{{ skill.title }}”? The assistant stops using it and it cannot be restored from this page.">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="admin-button is-danger" type="submit">Delete</button>
+            </form>
+          </div>
+          {% endif %}
+        </div>
+        <dl class="assistant-skill-facts">
+          <div class="is-wide"><dt>Use when</dt><dd>{{ skill.description }}</dd></div>
+          <div><dt>Type</dt><dd>{{ skill.kind | capitalize }}</dd></div>
+          <div><dt>Source</dt><dd>{{ 'Agency · v' ~ skill.version if skill.source == 'agency' else 'Built-in' }}</dd></div>
+          <div><dt>Key</dt><dd><code>{{ skill.key }}</code></dd></div>
+        </dl>
+        <div class="assistant-skill-body-wrap">
+          <p class="assistant-skill-label">Steps or guidance</p>
+          <pre class="assistant-skill-text">{{ skill.body }}</pre>
+          {% if skill.source != 'agency' %}<p class="admin-note">Built-in skills ship with the app and cannot be changed here.</p>{% endif %}
+        </div>
+        {% endif %}
+      {% else %}
+      <p class="admin-card-empty">Choose a skill to read it.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {% else %}
+  <section class="admin-block" aria-labelledby="assistant-today-heading">
+    <div class="admin-block-head"><h2 id="assistant-today-heading">Today</h2><span class="admin-block-note">Resets at midnight ET</span></div>
+    <div class="admin-card">
+      <dl class="admin-stats assistant-today">
+        <div>
+          <dt>Replies</dt><dd>{{ usage.runs }}</dd>
+          <dd class="admin-stat-note">{% for name, count in usage.by_status.items() %}{{ count }} {{ name }}{% if not loop.last %} · {% endif %}{% else %}None yet{% endfor %}</dd>
+        </div>
+        <div>
+          <dt>Tokens charged</dt><dd>{{ '{:,}'.format(usage.tokens) }}</dd>
+          <dd class="admin-stat-note assistant-budget"><progress max="{{ usage.daily_tokens or 1 }}" value="{{ [usage.tokens, usage.daily_tokens] | min }}" aria-hidden="true"></progress><span>of {{ '{:,}'.format(usage.daily_tokens) }} daily limit</span></dd>
+        </div>
+        <div>
+          <dt>Reply time · {{ insights.days }} d</dt>
+          {% if insights.latency_p50 is not none %}
+          <dd>{{ '%.1f' | format(insights.latency_p50) }} s</dd>
+          <dd class="admin-stat-note">median · 95th percentile {{ '%.1f' | format(insights.latency_p95) }} s</dd>
+          {% else %}<dd>—</dd><dd class="admin-stat-note">No completed replies yet</dd>{% endif %}
+        </div>
+        <div>
+          <dt>Failure rate · {{ insights.days }} d</dt>
+          {% if insights.failure_rate is not none %}
+          <dd>{{ '%.0f' | format(insights.failure_rate * 100) }}% <span class="admin-pill {{ 'is-warning' if insights.failure_rate > 0.1 else 'is-ok' }}">{{ 'above 10%' if insights.failure_rate > 0.1 else '10% or less' }}</span></dd>
+          {% else %}<dd>—</dd>{% endif %}
+          <dd class="admin-stat-note">Feedback {{ insights.feedback.get('up', 0) }} up · {{ insights.feedback.get('down', 0) }} down</dd>
+        </div>
+      </dl>
+    </div>
   </section>
+
+  <section class="admin-block" aria-labelledby="assistant-config-heading">
+    <div class="admin-block-head">
+      <h2 id="assistant-config-heading">Configuration</h2>
+      <span class="admin-block-note">Set with <code>AGENT_ENABLED</code>, <code>AGENT_PROVIDER</code> and <code>AGENT_MODEL</code> in the deployment environment. Only admins can use it during the beta.</span>
+    </div>
+    <div class="admin-card">
+      <dl class="admin-kv assistant-config">
+        <div><dt>Provider</dt><dd>{{ {'gemini': 'Google Gemini', 'openai': 'OpenAI', 'anthropic': 'Anthropic Claude'}[assistant.provider] }}</dd></div>
+        <div><dt>Model</dt><dd>{{ assistant.model }}</dd></div>
+        <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (' ~ assistant.provider_key ~ ')' }}</dd></div>
+        <div><dt>Per reply</dt><dd>{{ assistant.limits.max_requests }} model requests, {{ assistant.limits.max_tool_calls }} tool calls, {{ assistant.limits.deadline_seconds }} s</dd></div>
+        <div><dt>Retention</dt><dd>Messages {{ assistant.limits.content_days }} days, metadata {{ assistant.limits.metadata_days }} days</dd></div>
+        <div class="is-wide"><dt>Tools</dt><dd><ul class="assistant-chips is-plain">{% for tool in assistant.tools %}<li><code>{{ tool }}</code></li>{% endfor %}</ul></dd></div>
+      </dl>
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

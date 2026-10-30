@@ -1,0 +1,32 @@
+{# Always rendered, so a save can clear or refill it out of band. #}
+{% set name_message = customer.identity_message if customer.identity_action == "personal_name" else none %}
+<div id="customer-name-repair" class="customer-name-repair-slot"{% if identity_oob %} hx-swap-oob="outerHTML"{% endif %}>
+  {% if customer.show_personal_name_repair %}
+  <section class="customer-name-repair" aria-labelledby="customer-name-repair-title">
+    <div class="customer-name-repair-copy">
+      <h2 id="customer-name-repair-title">Personal name repair</h2>
+      <p>This profile needs a real personal name. Update it here to clear the review flag.</p>
+      {% if name_message %}<p class="form-notice notice-{{ customer.identity_message_tone }}" role="alert">{{ name_message }}</p>{% endif %}
+      {% if customer.identity_action == "personal_name" and customer.identity_errors.version %}<p class="field-error" role="alert">{{ customer.identity_errors.version }}</p>{% endif %}
+    </div>
+    <form hx-boost="false" class="customer-name-repair-form" method="post" action="{{ customer.personal_name_action }}"
+      hx-post="{{ customer.personal_name_action }}" hx-target="#customer-identity" hx-swap="outerHTML"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+      hx-disable="find button[type='submit']" data-dirty-leave
+      data-error-message="The name could not be saved. Your entry remains on this page.">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="version" value="{{ customer.version }}">
+      <label for="customer-real-name">Person's real name</label>
+      <div class="customer-name-repair-row">
+        <input id="customer-real-name" type="text" name="full_name" value="{{ customer.personal_name_value }}"
+          placeholder="First and last name" autocomplete="off" required
+          {% if customer.identity_errors.full_name %}aria-invalid="true" aria-describedby="error-full-name"{% endif %}>
+        <button type="submit" class="policy-action is-primary">Update personal name</button>
+      </div>
+      {% if customer.identity_errors.full_name %}<span class="field-error" id="error-full-name">{{ customer.identity_errors.full_name }}</span>{% endif %}
+    </form>
+  </section>
+  {% elif name_message %}
+  <p class="form-notice notice-{{ customer.identity_message_tone }}" role="status">{{ name_message }}</p>
+  {% endif %}
+</div>

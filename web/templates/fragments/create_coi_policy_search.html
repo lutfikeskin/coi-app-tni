@@ -19,17 +19,20 @@
         hx-swap="innerHTML"
         hx-trigger="input changed delay:300ms"
         hx-sync="this:replace"
-        hx-include="closest .coi-combobox"
+        hx-include="#create-coi-search-state"
       >
-      {% if coi.selected_policy_id %}
-      <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
-      {% endif %}
-      {% for selected in coi.selected_holder_names %}
-      <input type="hidden" name="holder" value="{{ selected }}">
-      {% endfor %}
-      {% if coi.mode != 'single' %}
-      <input type="hidden" name="mode" value="{{ coi.mode }}">
-      {% endif %}
+      {# Only this block goes with a search; the result forms below carry their own fields. #}
+      <div id="create-coi-search-state" hidden>
+        {% if coi.selected_policy_id %}
+        <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id }}">
+        {% endif %}
+        {% for selected in coi.selected_holder_names %}
+        <input type="hidden" name="holder" value="{{ selected }}">
+        {% endfor %}
+        {% if coi.mode != 'single' %}
+        <input type="hidden" name="mode" value="{{ coi.mode }}">
+        {% endif %}
+      </div>
       <div id="create-coi-search-results" class="coi-combobox-popup" data-combobox-list>
         {% include "fragments/create_coi_policy_search_results.html" %}
       </div>

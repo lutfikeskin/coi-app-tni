@@ -556,3 +556,181 @@ def test_apply_refuses_matches_without_a_recorded_policy_version(mock_db_session
     assert result.skipped_count == 1
     assert any("fetch again" in m for m in result.messages)
     assert policy.premium != "$425.00"
+
+
+class _FakeBitrix:
+    """Answers fetch_deals_by_ids from a dict, or fails like an unreachable portal."""
+
+    def __init__(
+        self, items=(), *, error: Exception | None = None, truncated=False, emails=None, names=None
+    ):
+        self.items = list(items)
+        self.error = error
+        self.truncated = truncated
+        self.emails = dict(emails or {})
+        self.names = dict(names or {})
+        self.requested: list[list[str]] = []
+        self.last_list_truncated = False
+
+    def contact_emails(self, contact_ids):
+        return {str(i): self.emails[str(i)] for i in contact_ids if str(i) in self.emails}
+
+    def user_names(self, user_ids):
+        return {str(i): self.names[str(i)] for i in user_ids if i and str(i) in self.names}
+
+    def fetch_deals_by_ids(self, deal_ids):
+        self.requested.append(list(deal_ids))
+        if self.error is not None:
+            raise self.error
+        self.last_list_truncated = self.truncated
+        return list(self.items)
+
+
+def _deal(deal_id, number, premium="425|USD", **extra):
+    return {"id": deal_id, NEW_POLICY_NUMBER_FIELD: number, PREMIUM_PRICE_FIELD: premium, **extra}
+
+
+def _previewed(mock_db_session, *deals):
+    """Policies and a preview built the way the admin page builds one."""
+    policies = []
+    for deal in deals:
+        policy = Policy(policy_number=deal[NEW_POLICY_NUMBER_FIELD], insured_name="Insured")
+        mock_db_session.add(policy)
+        mock_db_session.commit()
+        seed_policy_master_term_and_baseline(mock_db_session, policy)
+        policies.append(policy)
+    service = BitrixPremiumImportService(mock_db_session)
+    records = [BitrixPremiumRecord.from_item(deal) for deal in deals]
+    return service, policies, service.preview(records)
+
+
+def test_recheck_keeps_unchanged_deals_and_holds_back_changed_ones(mock_db_session):
+    from integrations.bitrix.premium_import import recheck_with_bitrix, with_bitrix_changes
+
+    deals = [
+        _deal(1, "RECHECK-1", stageId="C0:WON", assignedById="7"),
+        _deal(2, "RECHECK-2", stageId="C0:WON"),
+        _deal(3, "RECHECK-3", stageId="C0:WON"),
+        _deal(4, "RECHECK-4", stageId="C0:WON"),
+        _deal(5, "RECHECK-5", stageId="C0:WON"),
+    ]
+    service, policies, matches = _previewed(mock_db_session, *deals)
+    service.end_read_transaction()
+    fake = _FakeBitrix(
+        [
+            # Same values; Bitrix spells the amount differently and a field
+            # apply never writes (expiration) changed: still current.
+            _deal(1, "RECHECK-1", "425.00|USD", stageId="C0:WON", assignedById="7")
+            | {"ufCrm_1666791619566": "2027-01-01"},
+            _deal(2, "RECHECK-2", "500|USD", stageId="C0:WON"),  # premium edited
+            _deal(3, "RECHECK-3", stageId="C0:LOSE"),  # moved stage
+            _deal(4, "", stageId="C0:WON"),  # policy number removed
+            # deal 5 deleted in Bitrix: not returned at all
+        ]
+    )
+
+    recheck = recheck_with_bitrix(fake, matches)
+
+    assert mock_db_session.in_transaction() is False
+    assert fake.requested == [["1", "2", "3", "4", "5"]]
+    assert [m.bitrix.deal_id for m in recheck.current] == ["1"]
+    assert [m.bitrix.deal_id for m in recheck.changed] == ["2", "3", "4", "5"]
+
+    result = with_bitrix_changes(service.apply_auto_matches(recheck.current), recheck.changed)
+
+    for policy in policies:
+        mock_db_session.refresh(policy)
+    assert result.updated_count == 1
+    assert result.changed_in_bitrix_count == 4
+    assert result.skipped_count == 4
+    assert set(result.retry_deal_ids) >= {"2", "3", "4", "5"}
+    assert any("changed in Bitrix since the preview" in m for m in result.messages)
+    assert policies[0].premium == "$425.00"
+    assert [policy.premium for policy in policies[1:]] == [None, None, None, None]
+    assert [policy.bitrix_deal_id for policy in policies[1:]] == [None, None, None, None]
+
+
+def test_recheck_applies_current_people_details_not_the_previewed_ones(mock_db_session):
+    from dataclasses import replace
+
+    from integrations.bitrix.premium_import import recheck_with_bitrix
+
+    deal = _deal(1, "PEOPLE-1", stageId="C0:WON", contactId="55")
+    service, policies, matches = _previewed(mock_db_session, deal)
+    # The preview resolved the contact's email at the time.
+    matches = [
+        replace(
+            m, bitrix=replace(m.bitrix, contact_email="old@example.com", contact_lookup_ok=True)
+        )
+        for m in matches
+    ]
+    service.end_read_transaction()
+    fake = _FakeBitrix([deal], emails={"55": "new@example.com"})
+
+    recheck = recheck_with_bitrix(fake, matches)
+    assert [m.bitrix.contact_email for m in recheck.current] == ["new@example.com"]
+
+    service.apply_auto_matches(recheck.current)
+    mock_db_session.refresh(policies[0])
+    assert policies[0].bitrix_contact_email == "new@example.com"
+
+
+def test_recheck_fails_closed_when_bitrix_cannot_answer(mock_db_session):
+    import pytest
+
+    from integrations.bitrix.client import BitrixApiError
+    from integrations.bitrix.premium_import import recheck_with_bitrix
+
+    _, _, matches = _previewed(mock_db_session, _deal(1, "DOWN-1"))
+
+    with pytest.raises(BitrixApiError):
+        recheck_with_bitrix(_FakeBitrix(error=BitrixApiError("Bitrix down")), matches)
+    # A listing cut short cannot prove the missing deals changed or not.
+    with pytest.raises(BitrixApiError):
+        recheck_with_bitrix(_FakeBitrix([_deal(1, "DOWN-1")], truncated=True), matches)
+    # Nothing to apply means nothing to ask.
+    empty = _FakeBitrix(error=AssertionError("not called"))
+    assert recheck_with_bitrix(empty, []).current == []
+
+
+def test_link_only_deal_is_skipped_when_the_policy_changed_since_the_preview(mock_db_session):
+    policy = Policy(policy_number="LINK-STALE-1", insured_name="Insured", premium="$900.00")
+    mock_db_session.add(policy)
+    mock_db_session.commit()
+    service = BitrixPremiumImportService(mock_db_session)
+    matches = service.preview(
+        [
+            BitrixPremiumRecord(
+                deal_id="777",
+                policy_number="LINK-STALE-1",
+                premium="",
+                premium_amount="",
+                premium_currency="",
+                has_premium=False,
+                sales_manager_id="42",
+            )
+        ]
+    )
+    assert matches[0].links_policy is True and matches[0].status == "needs_review"
+
+    # Someone edits the policy after the preview (an edit advances its
+    # version): the stale link must not land.
+    policy.insured_name = "Edited Insured"
+    policy.version = int(policy.version) + 1
+    mock_db_session.commit()
+    result = service.apply_auto_matches(matches)
+
+    mock_db_session.refresh(policy)
+    assert result.metadata_updated_count == 0
+    assert result.skipped_count == 1
+    assert result.retry_deal_ids == ("777",)
+    assert any("changed since the preview; fetch again" in m for m in result.messages)
+    assert policy.bitrix_deal_id is None
+    assert policy.bitrix_sales_manager_id is None
+
+    # A fresh preview of the edited policy links it.
+    fresh = service.apply_auto_matches(service.preview([matches[0].bitrix]))
+    mock_db_session.refresh(policy)
+    assert fresh.metadata_updated_count == 1
+    assert policy.bitrix_deal_id == "777"
+    assert policy.bitrix_sales_manager_id == "42"

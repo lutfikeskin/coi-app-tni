@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 from urllib.parse import urlencode
 
+from core import business_time
 from core.audit import AuditEvent, AuditFilterOptions
 
 
@@ -36,15 +39,27 @@ class AuditFilters:
 
 
 @dataclass(frozen=True)
+class AuditDetail:
+    label: str
+    value: str
+    wide: bool = False
+
+
+@dataclass(frozen=True)
 class AuditRow:
+    key: str
     timestamp: str
     actor: str
+    actor_initials: str
     action: str
     category: str
     outcome: str
+    outcome_label: str
+    outcome_badge: str
     object_label: str
     object_href: str | None
-    metadata: str | None
+    history_href: str | None
+    details: tuple[AuditDetail, ...]
 
 
 @dataclass(frozen=True)
@@ -59,6 +74,10 @@ class AuditView:
     next_href: str | None
     export_href: str
     applied_summary: str
+
+    @property
+    def total_label(self) -> str:
+        return f"{self.total:,}"
 
 
 def validate_audit_filters(filters: AuditFilters, options: AuditFilterOptions) -> None:
@@ -83,6 +102,107 @@ def _href(path: str, filters: AuditFilters, *, page: int | None = None) -> str:
     return f"{path}?{urlencode(filters.query_params(page=page))}"
 
 
+# Outcomes are free text from many writers; unknown ones stay neutral.
+_OUTCOME_BADGES = {
+    "success": "status-active",
+    "succeeded": "status-active",
+    "accepted": "status-active",
+    "completed": "status-active",
+    "failure": "status-canceled",
+    "failed": "status-canceled",
+    "error": "status-canceled",
+    "denied": "status-review",
+    "rejected": "status-review",
+    "blocked": "status-review",
+    "partial_success": "status-review",
+}
+
+_OBJECT_LABELS = {
+    "agent_run": "Assistant run",
+    "agent_skill": "Skill",
+    "app_user": "User",
+    "audit_log": "Audit log",
+    "database_report": "Report",
+    "usage_meter": "Usage meter",
+}
+
+
+def object_type_label(object_type: str) -> str:
+    return _OBJECT_LABELS.get(object_type, object_type.replace("_", " ").capitalize())
+
+
+def _object_label(object_type: str | None, object_id: str | None) -> str:
+    if not object_type:
+        return "—"
+    name = object_type_label(object_type)
+    if not object_id:
+        return name
+    return f"{name} #{object_id}" if str(object_id).isdigit() else f"{name} · {object_id}"
+
+
+def _object_href(object_type: str | None, object_id: str | None) -> str | None:
+    if not str(object_id or "").isdigit():
+        return None
+    if object_type == "policy":
+        return f"/database/policies/{object_id}"
+    if object_type == "customer":
+        return f"/database/customers/{object_id}"
+    return None
+
+
+def _metadata_value(value: Any) -> str:
+    if value is None or value == "" or value == [] or value == {}:
+        return "—"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(item) for item in value)
+    if isinstance(value, dict):
+        return json.dumps(value, sort_keys=True)
+    return str(value)
+
+
+def _details(row: AuditEvent) -> tuple[AuditDetail, ...]:
+    """Everything the event stores, as label/value pairs. Metadata was
+    sanitized when it was recorded, so this only reshapes it for reading."""
+    details = [
+        AuditDetail(
+            "Time", business_time.format_datetime(row.timestamp, "%b %d, %Y · %I:%M:%S %p")
+        ),
+        AuditDetail("Actor role", (row.actor_role or "—").replace("_", " ")),
+        AuditDetail("Correlation", row.correlation_id or "—"),
+        AuditDetail("Event ID", row.event_uuid or "—"),
+    ]
+    if row.object_type:
+        details.append(AuditDetail("Object", f"{row.object_type} {row.object_id or ''}".strip()))
+    metadata = row.metadata_json if isinstance(row.metadata_json, dict) else {}
+    changed = metadata.get("changed_fields")
+    if changed:
+        details.append(AuditDetail("Changed fields", _metadata_value(changed), wide=True))
+    for key in sorted(metadata):
+        if key == "changed_fields":
+            continue
+        details.append(
+            AuditDetail(key.replace("_", " ").capitalize(), _metadata_value(metadata[key]))
+        )
+    return tuple(details)
+
+
+_FILTER_LABELS = (
+    ("actor_email", "User"),
+    ("action", "Action"),
+    ("category", "Category"),
+    ("outcome", "Outcome"),
+    ("object_type", "Object"),
+)
+
+
+def _initials(email: str | None) -> str:
+    local = (email or "").split("@", 1)[0]
+    letters = [part[0] for part in re.split(r"[._\-+]+", local) if part]
+    return "".join(letters[:2]).upper() or "SY"
+
+
 def present_audit_results(
     rows: list[AuditEvent],
     total: int,
@@ -93,36 +213,41 @@ def present_audit_results(
     total_pages = max(1, (total + per_page - 1) // per_page)
     shown = tuple(
         AuditRow(
-            timestamp=row.timestamp.strftime("%b %d, %Y · %I:%M:%S %p"),
+            key=str(row.id),
+            timestamp=business_time.format_datetime(
+                row.timestamp, "%b %d, %Y · %I:%M %p", label=False
+            ),
             actor=row.actor_email or "System",
+            actor_initials=_initials(row.actor_email),
             action=row.action,
             category=row.category,
             outcome=row.outcome,
-            object_label=(
-                f"{row.object_type}: {row.object_id}"
-                if row.object_type and row.object_id
-                else row.object_type or "—"
-            ),
-            object_href=(
-                f"/database/policies/{row.object_id}"
+            outcome_label=(row.outcome or "").replace("_", " "),
+            outcome_badge=_OUTCOME_BADGES.get((row.outcome or "").lower(), ""),
+            object_label=_object_label(row.object_type, row.object_id),
+            object_href=_object_href(row.object_type, row.object_id),
+            history_href=(
+                f"/database/policies/{row.object_id}/history"
                 if row.object_type == "policy" and str(row.object_id or "").isdigit()
                 else None
             ),
-            metadata=(
-                json.dumps(row.metadata_json, sort_keys=True, indent=2)
-                if row.metadata_json
-                else None
-            ),
+            details=_details(row),
         )
         for row in rows
     )
     start_item = (filters.page - 1) * per_page + 1 if total else 0
     end_item = min(filters.page * per_page, total)
-    active = [
-        f"{key.replace('_', ' ')}: {value}"
-        for key, value in filters.query_params(page=1).items()
-        if key != "page"
-    ]
+    active = []
+    start, end = filters.start_date, filters.end_date
+    if start and end:
+        active.append(f"{start:%b %d, %Y} – {end:%b %d, %Y}")
+    elif start:
+        active.append(f"From {start:%b %d, %Y}")
+    elif end:
+        active.append(f"Through {end:%b %d, %Y}")
+    for key, label in _FILTER_LABELS:
+        if value := getattr(filters, key):
+            active.append(f"{label}: {value}")
     return AuditView(
         rows=shown,
         total=total,
@@ -137,5 +262,5 @@ def present_audit_results(
         if filters.page < total_pages
         else None,
         export_href=_href("/admin/audit-log/export", filters, page=1),
-        applied_summary="; ".join(active) if active else "No filters applied",
+        applied_summary=" · ".join(active) if active else "No filters applied",
     )

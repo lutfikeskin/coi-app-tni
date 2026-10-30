@@ -28,6 +28,10 @@ class NavItem:
     group: str = "primary"
     icon: str = "grid"
     children: tuple[NavItem, ...] = ()
+    # Also mark this item current on any path under this prefix (tabbed areas).
+    active_prefix: str = ""
+    # Shown only while the in-app assistant is installed (core/platform/plugins.py).
+    needs_agent: bool = False
 
 
 NAV_ITEMS = (
@@ -57,7 +61,17 @@ NAV_ITEMS = (
             ),
         ),
     ),
-    NavItem("Bitrix Premiums", "/admin/bitrix-premiums", Capability.BITRIX_MANAGE, "admin", "sync"),
+    NavItem(
+        "Verify Document", "/documents/verify", Capability.DOCUMENT_VERIFY, icon="check-circle"
+    ),
+    NavItem(
+        "Bitrix",
+        "/admin/bitrix-premiums",
+        Capability.BITRIX_MANAGE,
+        "admin",
+        "sync",
+        active_prefix="/admin/bitrix",
+    ),
     NavItem("Telemetry", "/admin/telemetry", Capability.TELEMETRY_READ, "admin", "pulse"),
     NavItem(
         "Evaluation Corpus",
@@ -67,7 +81,14 @@ NAV_ITEMS = (
         "document",
     ),
     NavItem("Audit Log", "/admin/audit-log", Capability.AUDIT_READ, "admin", "audit"),
-    NavItem("Assistant", "/admin/assistant", Capability.AGENT_SKILLS_MANAGE, "admin", "activity"),
+    NavItem(
+        "Assistant",
+        "/admin/assistant",
+        Capability.AGENT_SKILLS_MANAGE,
+        "admin",
+        "activity",
+        needs_agent=True,
+    ),
 )
 
 
@@ -78,18 +99,25 @@ PAGE_TITLES = {
     "/coi/create": "Create COI",
     "/no-loss/create": "Create No Loss Statement",
     "/cancellation/create": "Create Cancellation",
+    "/admin/bitrix": "Bitrix",
     "/admin/bitrix-premiums": "Bitrix Premiums",
+    "/admin/bitrix-contacts": "Bitrix Contacts",
+    "/admin/bitrix-cancellations": "Bitrix Cancellations",
     "/admin/telemetry": "Telemetry",
     "/admin/evaluation-corpus": "Evaluation Corpus",
     "/admin/audit-log": "Audit Log",
+    "/documents/verify": "Verify Document",
     "/admin/settings": "Settings",
     "/admin/assistant": "Assistant",
 }
 
 
 def build_shell_context(request: Request, context: RequestContext) -> dict:
+    agent = request.app.state.runtime.agent
     visible: list[NavItem] = []
     for item in NAV_ITEMS:
+        if item.needs_agent and agent is None:
+            continue
         if item.children:
             child_items = tuple(
                 child for child in item.children if child.capability in context.capabilities
@@ -153,6 +181,16 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
             request.app.state.web_settings,
             context,
         )
+    # The bell's first count comes with the page (cached like the rest of the
+    # shell); the bell then refreshes itself every 60 s.
+    unread_count = cache.get_unread(context.user_id) if context.user_id is not None else 0
+    if unread_count is None:
+        unread_count = 0
+        with contextlib.suppress(Exception), request.app.state.runtime.unit_of_work() as uow:
+            unread_count = request.app.state.runtime.notifications(uow.session).unread_count(
+                context.user_id
+            )
+            cache.put_unread(context.user_id, unread_count)
     email = context.user_email or ""
     local = email.split("@", 1)[0]
     parts = [part for part in local.replace(".", " ").replace("_", " ").split() if part]
@@ -164,12 +202,14 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         initials = "OP"
 
     agent_visible = (
-        Capability.AGENT_USE in context.capabilities
-        and request.app.state.runtime.agent_settings.enabled
+        agent is not None
+        and Capability.AGENT_USE in context.capabilities
+        and agent.settings.enabled
     )
     return {
         "nav_items": visible,
         "agent_visible": agent_visible,
+        "bitrix_chat_visible": (agent_visible and agent.bot_settings.linking_available),
         "settings_visible": settings_visible,
         "active_path": request.url.path,
         "page_title": PAGE_TITLES.get(request.url.path, "TNI COI Platform"),
@@ -186,6 +226,8 @@ def build_shell_context(request: Request, context: RequestContext) -> dict:
         "usage_status": usage_status,
         "daily_cost": daily_cost,
         "daily_calls": daily_calls,
+        "unread_count": unread_count,
+        "notification_poll_seconds": request.app.state.web_settings.notification_poll_seconds,
     }
 
 

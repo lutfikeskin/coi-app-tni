@@ -31,11 +31,22 @@
   </div>
   <div class="coi-generate-actions">
     <a hx-boost="false" class="primary-button" href="{{ preview.download_href }}" download>Download PDF</a>
+    {% if preview.native %}<button type="submit" form="create-no-loss-form" class="secondary-button">Refresh preview</button>{% endif %}
   </div>
   <p class="section-empty">Use the browser PDF controls above, or <a href="{{ preview.preview_href }}#navpanes=0" target="_blank"
       rel="noopener">open the preview in a new tab</a>.</p>
   {% elif not preview.errors %}
+  {% if preview.can_preview %}
+  <p class="coi-preview-awaiting" role="status">Review the details, then choose Preview to see the Statement of No Loss.</p>
+  {% else %}
   <p class="coi-preview-awaiting" role="status">Select a policy and complete the form to view the Statement of No Loss
     preview.</p>
+  {% endif %}
+  {% endif %}
+
+  {% if preview.can_preview and not preview.has_last_good %}
+  <div class="coi-generate-actions">
+    <button type="submit" form="create-no-loss-form" class="primary-button">{% if preview.errors %}Try preview again{% else %}Preview{% endif %}</button>
+  </div>
   {% endif %}
 </div>

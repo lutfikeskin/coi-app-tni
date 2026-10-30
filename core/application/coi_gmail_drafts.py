@@ -316,11 +316,23 @@ class CoiGmailDraftService:
             raise ApplicationValidationError(
                 "Only ambiguous or failed Gmail draft operations can be reconciled."
             )
+        was_succeeded = operation.status == "succeeded"
         reconciled = self.draft_operations.reconcile_operation(
             operation,
             credentials_info=credentials_info,
             account_email=account_email,
         )
+        # A draft confirmed by reconciliation was delivered like any other:
+        # record it once, on the transition, so repeat reconciles add nothing.
+        if not was_succeeded and reconciled.status == "succeeded" and detail.holder_name:
+            self.composition.record_generated_interests_for_job(
+                job_uuid,
+                holder_names=(detail.holder_name,),
+                # The stored hash survives the attachment bytes' shorter retention.
+                delivered_sha256={detail.holder_name: reconciled.attachment_sha256},
+                correlation_id=COIDeliveryService.new_correlation_id("gmail"),
+                delivery_channel="gmail_draft",
+            )
         return self.draft_operations.snapshot(reconciled)
 
     def _process_and_record(
@@ -350,6 +362,7 @@ class CoiGmailDraftService:
             self.composition.record_generated_interests_for_job(
                 job_uuid,
                 holder_names=(holder_name,),
+                delivered_sha256={holder_name: operation.attachment_sha256},
                 correlation_id=run_id,
                 delivery_channel="gmail_draft",
             )
@@ -558,9 +571,17 @@ class CoiGmailDraftService:
             and str(getattr(row, "holder_name", "") or "").strip()
         )
         if succeeded_holders:
+            # Each draft stores its attachment hash; no artifact fetch is needed.
+            attachments = {
+                str(operation.holder_name).strip(): operation.attachment_sha256
+                for operation in operations
+                if operation.operation_uuid in queued_uuids
+                and str(operation.holder_name or "").strip() in succeeded_holders
+            }
             self.composition.record_generated_interests_for_job(
                 job_uuid,
                 holder_names=succeeded_holders,
+                delivered_sha256=attachments,
                 delivery_channel="bulk_gmail_draft",
             )
         return results

@@ -1,8 +1,8 @@
 # Operations
 
 This runbook covers the FastAPI, Jinja, and HTMX application in this
-repository. The checked-in Railway configuration uses separate `web`,
-`worker`, and `scheduler` processes. PostgreSQL stores application and job
+repository. Production runs separate `web`, `worker`, and `scheduler`
+processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
@@ -72,7 +72,7 @@ Run the side-effect-free validator before starting each production process:
 
 With `APP_ENV=production`, validation requires:
 
-- `SERVICE_ROLE` set to exactly `web`, `worker`, or `scheduler`;
+- `SERVICE_ROLE` set to exactly `web`, `worker`, `scheduler`, or `bitrix-bot`;
 - an explicit PostgreSQL `DATABASE_URL` with `sslmode=require`, `verify-ca`,
   or `verify-full`;
 - an explicit `REDIS_URL` using `rediss://`;
@@ -80,7 +80,9 @@ With `APP_ENV=production`, validation requires:
 - `TELEMETRY_HASH_SALT` of at least 32 characters;
 - `MALWARE_SCANNER_URL` (`tcp://host:3310`, clamd) or the explicit
   `MALWARE_SCAN_ACCEPT_ALLOW_ALL=1`; and
-- `WEB_FORWARDED_ALLOW_IPS` for the web role.
+- `WEB_FORWARDED_ALLOW_IPS` for the web role; and
+- for `bitrix-bot`, the `BITRIX_BOT_*` settings and an HTTPS `WEB_PUBLIC_ORIGIN`,
+  plus `AGENT_ENABLED=true` and the provider key while `BITRIX_BOT_ENABLED=true`.
 
 Hosts whose name ends in `.internal` (Railway's private names end in
 `.railway.internal`) are private-network transports and may use plaintext
@@ -104,10 +106,10 @@ Redis, and object-storage credentials.
 ## Process commands
 
 `scripts/migrate.sh` validates settings and runs `python -m alembic upgrade head`
-for the `web` role; it skips migrations for `worker` and `scheduler`. Run it
-once per release before the new `web` image serves traffic. On Railway,
-`railway.toml` runs it as the pre-deploy command and uses `/health/ready` as
-the health check.
+for the `web` role; it skips migrations for the other roles. Run it
+once per release before the new `web` image serves traffic: on Railway it is
+the `web` service's pre-deploy command (see [Railway service
+settings](#railway-service-settings)).
 
 `scripts/start.sh` (the image's default command) validates settings and starts:
 
@@ -115,17 +117,59 @@ the health check.
 web       uvicorn web.app:app --host 0.0.0.0 --proxy-headers --log-config deploy/uvicorn-logging.json
 worker    celery -A worker.celery_app worker
 scheduler celery -A worker.celery_app beat
+bitrix-bot python -m worker.bitrix_bot
 ```
 
 The web command defaults to two Uvicorn workers and uses
 `WEB_FORWARDED_ALLOW_IPS` for trusted proxy forwarding. Run exactly one
-scheduler process so periodic maintenance tasks are not duplicated.
+scheduler process so periodic maintenance tasks are not duplicated, and at
+most one `bitrix-bot`: it polls a single Bitrix event queue.
 
-All three roles write INFO and DEBUG logs to stdout and WARNING and above to
+All roles write INFO and DEBUG logs to stdout and WARNING and above to
 stderr, so hosts that label stderr as errors (Railway does) show severity
 correctly. `core/platform/log_streams.py` implements the split for loguru,
 Celery, and the Uvicorn log config. Command-line scripts (no `SERVICE_ROLE`)
 keep every log line on stderr because several print JSON reports on stdout.
+
+### Railway service settings
+
+The repository keeps no Railway configuration file. Railway stops reading
+`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and never
+reads its newer `.railway/` authoring files during a deploy, so these settings
+live on each service (Settings in the Railway dashboard, or
+`serviceInstanceUpdate` through `railway api`):
+
+| Setting | `web` | `worker` | `scheduler` | `bitrix-bot` |
+|---|---|---|---|---|
+| Source | this repository, branch `main` | same | same | same |
+| Dockerfile path | `Dockerfile` | `Dockerfile` | `Dockerfile` | `Dockerfile` |
+| Start command | none needed (the image runs `scripts/start.sh`) | same | same | same |
+| Pre-deploy command | `sh scripts/migrate.sh` | none | none | none |
+| Health check | `/health/ready`, 300 s timeout | none | none | none |
+| Restart policy | on failure, 5 retries | same | same | same |
+| Replicas | as needed | as needed | exactly 1 | at most 1 |
+| Config file path | none | none | none | none |
+| `SERVICE_ROLE` | `web` | `worker` | `scheduler` | `bitrix-bot` |
+
+Railway builds a root `Dockerfile` on its own (the build log says "Using
+detected Dockerfile!"); the path setting only makes that explicit. The image's
+start script picks the process from `SERVICE_ROLE`. The background roles serve
+no HTTP, so a health check there would fail every deploy. After a deploy,
+the deployment's details show the settings it actually used; check that the
+`web` deployment ran the pre-deploy command and that no config file was read.
+
+### Bitrix chat bot on Railway
+
+1. Register the bot once and note its id (`scripts/register_bitrix_bot.py --apply`).
+2. Stop any other copy of the bot, for example one run locally with
+   `scripts/run_bitrix_bot.py`; two copies would read the same queue.
+3. Add a service from this repository with the `bitrix-bot` settings above
+   (one replica, `SERVICE_ROLE=bitrix-bot`).
+4. Give it the `web` service's variables (Railway variable references keep them
+   in step) and the `BITRIX_BOT_*` variables from `CONFIGURATION.md`. Add
+   `BITRIX_BOT_ID` to `web` too.
+5. The bot's tables come from the normal migration that the `web` deploy runs;
+   deploy `web` first. The bot needs no public port.
 
 ## Release pipeline
 
@@ -199,7 +243,7 @@ the object bucket, and runs the one-shot migration before updating `web`,
 `worker`, and `scheduler`. It waits for the web health check before updating the
 host-scoped Caddy service.
 
-Points that differ from Railway:
+The commands below use this shorthand, run from the repository root:
 
 - **Private network.** The compose file gives PostgreSQL, Redis, MinIO, and
   clamd the aliases `postgres.internal`, `redis.internal`, `minio.internal`,
@@ -314,7 +358,7 @@ and Celery provide at-least-once delivery; Celery messages contain a job UUID,
 and the worker reloads the job from the database. Jobs use expiring leases,
 attempt counts, cooperative cancellation, and idempotency keys.
 
-The singleton scheduler publishes two periodic tasks:
+The singleton scheduler publishes four periodic tasks:
 
 - `jobs.reconcile` resets stale outbox deliveries, reclaims stale leases, and
   republishes claimable outbox rows. Its interval defaults to 120 seconds and
@@ -322,6 +366,22 @@ The singleton scheduler publishes two periodic tasks:
 - `jobs.cleanup_artifacts` expires artifact metadata and deletes the matching
   storage bytes. Its interval defaults to 300 seconds and is controlled by
   `WEB_JOB_CLEANUP_INTERVAL_SECONDS`.
+- `bitrix.sync_changed` reads only the Bitrix deals changed since the last
+  sync (10-minute overlap) and applies premiums and deal links, counting
+  uniqueness from the `bitrix_deal_index` table. It notifies admins and the
+  sales manager about deals newly in a canceled stage; it never cancels a
+  policy. Deals a run could not apply (a failed write, or a policy edited
+  mid-run) are read again by the next run; a run with more than 200 of them
+  does not move the window forward. Every 60 minutes by default (`BITRIX_CHANGED_SYNC_MINUTES`); a
+  policy save also queues one about a minute later. With no earlier sync that
+  left the index current, it runs a full sync instead.
+- `bitrix.sync_full` reads every eligible deal, as Sync now does, and rebuilds
+  the deal index. Daily at minute 15 of `BITRIX_FULL_SYNC_HOUR` (US Eastern,
+  default 3). If another sync is running it retries every 5 minutes, up to 3 times.
+
+Both Bitrix tasks need `BITRIX_WEBHOOK_URL` on the worker and do nothing
+without it. Only one Bitrix sync runs at a time; a run still marked running
+after 30 minutes is closed as crashed.
 
 Use the authorized web actions for cancellation and retry. Do not publish
 arbitrary Celery messages or edit failed job rows directly. An ambiguous
@@ -357,6 +417,16 @@ uploads unscanned; development and test use the allow-all scanner. Run clamd
 (for example the `clamav/clamav` image) as a private service and keep its
 signatures updated; readiness does not check it.
 
+After the scan the worker reads the PDF once, in a child process
+(`core/platform/pdf_sandbox.py`) started from the worker's own interpreter with
+no application environment: a compressed or crafted PDF cannot hold the worker
+past `PDF_SANDBOX_TIMEOUT_SECONDS` (default 60, also its CPU-time limit) or, on
+Linux, grow past `PDF_SANDBOX_MAX_MEMORY_MB` (default 1024). A PDF that does is
+killed, its job fails with `unsafe_pdf` and the message "This PDF could not be
+read safely…", and the upload is rejected like any unreadable PDF. Size worker
+memory for `CELERY_WORKER_CONCURRENCY` such children at that limit on top of
+the worker processes. Inline development extraction uses the same sandbox.
+
 ## Health and dependency checks
 
 `GET /health/live` returns {"status":"ok"} when the process can serve a
@@ -386,7 +456,9 @@ checks were intentionally skipped.
 The web application does not create or restore backups.
 
 Infrastructure backups, PostgreSQL point-in-time recovery, bucket versioning,
-and restore ownership are managed by the hosting and storage operators. Test a
+and restore ownership are managed by the hosting and storage operators. The
+single-server layout's dump and restore commands are in "Self-hosting on one
+server". Test a
 restore in an isolated environment and verify authentication, row counts,
 invariants, object checksums, and representative workflows before reopening
 writes. Never test destructive recovery against a live database or bucket.

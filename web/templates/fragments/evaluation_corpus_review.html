@@ -8,6 +8,8 @@
   </div>
   {% if request.query_params.get('saved') == '1' %}
   <p class="form-notice notice-success" role="status">Saved PDF, extracted JSON, expected JSON, and a manifest stub. The accuracy manifest was not changed.</p>
+  {% elif request.query_params.get('previous_saved') == '1' %}
+  <p class="form-notice notice-success" role="status">Saved the previous document to the corpus. This is the next one waiting for review.</p>
   {% endif %}
 
   {% if not review.available %}

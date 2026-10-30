@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
     CustomerSearchQuery,
     CustomerSegmentCounts,
     CustomerSummary,
+    ServicingContactSummary,
 )
 from core.application.dto.operations import RecentReportJob
 from core.application.dto.policies import (
     EXPIRING_SEGMENT_DAYS,
     AssignmentCandidate,
     AssignmentGroup,
+    AssignmentReasonCounts,
     CoverageSummary,
     CustomerAssignmentContext,
     PolicyDetail,
@@ -38,6 +45,7 @@ from core.application.policy_normalization import format_policy_type_label
 from core.coverage_ontology import COVERAGE_REGISTRY
 from core.display_format import coverage_display_order, format_currency
 from core.insured_entity import is_organization_name
+from core.premium_metadata import parse_premium_parts
 from integrations.bitrix.client import deal_url
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
@@ -50,104 +58,7 @@ from web.presenters.history_display import (
     history_values_equal,
 )
 
-POLICY_COLUMN_KEYS = (
-    "policy",
-    "insured",
-    "carrier",
-    "type",
-    "term",
-    "status",
-    "updated",
-    "interest_name",
-    "interest_type",
-    "customer_email",
-    "sales_manager",
-    "responsible_agent",
-    "bitrix_deal",
-)
-DEFAULT_POLICY_COLUMNS = (
-    "policy",
-    "insured",
-    "carrier",
-    "type",
-    "term",
-    "status",
-)
-_POLICY_COLUMN_LABELS = {
-    "policy": "Policy",
-    "insured": "Insured",
-    "carrier": "Carrier",
-    "type": "Type",
-    "term": "Term",
-    "status": "Status",
-    "updated": "Updated",
-    "interest_name": "Additional Interest",
-    "interest_type": "Interest Type",
-    "customer_email": "Customer Email",
-    "sales_manager": "Sales Manager",
-    "responsible_agent": "Responsible Agent",
-    "bitrix_deal": "Bitrix Deal",
-}
-_POLICY_COLUMN_SORTS = {
-    "policy": "policy_number_asc",
-    "insured": "insured_name_asc",
-    "term": "expiration_asc",
-    "updated": "updated_desc",
-}
-_POLICY_COLUMN_KEY_SET = frozenset(POLICY_COLUMN_KEYS)
-
-
-@dataclass(frozen=True)
-class PolicyRowView:
-    id: int
-    detail_href: str
-    policy_number: str
-    insured_name: str
-    carrier: str
-    policy_type: str
-    term: str
-    status_key: str
-    status_label: str
-    updated_label: str
-    matched_interest_names: str = ""
-    matched_interest_types: str = ""
-    customer_email: str = ""
-    sales_manager: str = ""
-    responsible_agent: str = ""
-    bitrix_deal_href: str = ""
-
-
-@dataclass(frozen=True)
-class PolicyColumnOptionView:
-    key: str
-    label: str
-    selected: bool
-    sortable: bool
-    sort_key: str | None
-    sort_href: str | None
-    aria_sort: str | None
-
-
-@dataclass(frozen=True)
-class PolicyResultsView:
-    rows: tuple[PolicyRowView, ...]
-    query: str
-    status: str
-    sort: str
-    page: int
-    total_pages: int
-    total_items: int
-    start_item: int
-    end_item: int
-    previous_href: str | None
-    next_href: str | None
-    empty_title: str | None
-    empty_message: str | None
-    show_interest_columns: bool = False
-    visible_columns: tuple[str, ...] = DEFAULT_POLICY_COLUMNS
-    column_options: tuple[PolicyColumnOptionView, ...] = ()
-    cols_param: str = ""
-    table_controls_enabled: bool = False
+ASSIGNMENT_QUEUE_PATH = "/database/needs-customer-assignment"
 
 
 @dataclass(frozen=True)
@@ -193,6 +104,62 @@ class PolicyBitrixView:
 
 
 @dataclass(frozen=True)
+class ContactPointView:
+    kind_label: str
+    value: str
+    href: str
+    label: str
+    source_label: str
+
+
+@dataclass(frozen=True)
+class ServicingContactView:
+    name: str
+    customer_href: str
+    phone: str
+    phone_href: str
+    email: str
+    email_href: str
+    other_points: tuple[ContactPointView, ...]
+
+
+@dataclass(frozen=True)
+class PolicyFieldView:
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class PolicyCoverageRowView:
+    name: str
+    scope: str
+    limit: str
+    deductible: str
+
+
+@dataclass(frozen=True)
+class PolicyVehicleRowView:
+    year: str
+    make_model: str
+    vin: str
+    vehicle_type: str
+
+
+@dataclass(frozen=True)
+class PolicyDriverRowView:
+    name: str
+    license_number: str
+    is_excluded: bool
+
+
+@dataclass(frozen=True)
+class PolicyInterestRowView:
+    name: str
+    interest_type: str
+    address: str
+
+
+@dataclass(frozen=True)
 class PolicyDetailView:
     policy: PolicyDetail
     status_label: str
@@ -205,6 +172,20 @@ class PolicyDetailView:
     notice: str | None = None
     notice_tone: str = "success"
     bitrix: PolicyBitrixView | None = None
+    servicing_contact: ServicingContactView | None = None
+    assignment_href: str = ""
+    # Section Edit links render only for people who may save the edit.
+    can_edit: bool = False
+    initial: str = "?"
+    effective_label: str = "—"
+    expiration_label: str = "—"
+    relative_label: str = ""
+    relative_tone: str = "none"
+    fields: tuple[PolicyFieldView, ...] = ()
+    coverage_rows: tuple[PolicyCoverageRowView, ...] = ()
+    vehicle_rows: tuple[PolicyVehicleRowView, ...] = ()
+    driver_rows: tuple[PolicyDriverRowView, ...] = ()
+    interest_rows: tuple[PolicyInterestRowView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -223,6 +204,25 @@ class CustomerPolicyView:
     term: str
     status_key: str
     status_label: str
+    insured: str = ""
+    effective_label: str = "—"
+    expiration_label: str = "—"
+    relative_label: str = ""
+    relative_tone: str = "none"
+    premium: str = ""
+    is_active: bool = False
+    # Set only for active policies and people who may compose certificates.
+    create_coi_href: str = ""
+
+
+@dataclass(frozen=True)
+class CustomerCertificateView:
+    issued_label: str
+    holder: str
+    policy_number: str
+    policy_href: str
+    delivery_label: str
+    actor: str
 
 
 @dataclass(frozen=True)
@@ -253,6 +253,22 @@ class CustomerDetailView:
     personal_name_value: str = ""
     entity_name_value: str = ""
     entity_type_value: str = "business"
+    # Which identity form produced identity_message: "personal_name" or "entities".
+    identity_action: str = ""
+    initials: str = "?"
+    status_key: str = "active"
+    status_label: str = "Active"
+    also_known_as: str = ""
+    active_count: int = 0
+    premium_total: str = ""
+    premium_missing: int = 0
+    next_expiration_label: str = ""
+    next_expiration_relative: str = ""
+    next_expiration_tone: str = "none"
+    certificates_last_year: int = 0
+    certificate_count: int = 0
+    since_label: str = ""
+    recent_certificates: tuple[CustomerCertificateView, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -264,6 +280,8 @@ class PolicyEditorView:
     errors: dict[str, str]
     message: str | None
     cancel_href: str
+    # Stored values, so a re-rendered draft still marks what differs from them.
+    originals: dict[str, str] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -309,6 +327,9 @@ class VehicleEditorRowView:
     index: int
     values: dict[str, str]
     errors: dict[str, str]
+    # Saved-policy table editor: fields kept behind the row's More toggle.
+    more_hint: str = ""
+    more_open: bool = False
 
 
 @dataclass(frozen=True)
@@ -343,6 +364,14 @@ class CoverageEditorRowView:
     index: int
     values: dict[str, str]
     errors: dict[str, str]
+    # Saved-policy table editor: the limit field(s) shown in the Limit cell;
+    # every other limit field and the vehicle sit behind the row's More toggle.
+    limit_fields: tuple[str, ...] = ("combined_single_limit",)
+    more_fields: tuple[str, ...] = ()
+    more_hint: str = ""
+    more_open: bool = False
+    # Shown under the coverage type, as the read table shows the vehicle.
+    vehicle_hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -355,6 +384,8 @@ class CoverageEditorView:
     message: str | None
     collection_error: str | None
     cancel_href: str
+    # Coverage code -> the limit field(s) its Limit cell edits, for new rows.
+    limit_shapes: dict[str, tuple[str, ...]] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -399,175 +430,12 @@ def _date_label(value: date | None) -> str:
 
 
 def _datetime_label(value: datetime) -> str:
-    return value.strftime("%b %d, %Y")
+    """The Eastern calendar date of a stored timestamp."""
+    return business_time.eastern_date(value).strftime(business_time.DATE_FORMAT)
 
 
 def _status_label(value: str) -> str:
     return value.replace("_", " ").title()
-
-
-def parse_policy_columns(raw_cols: list[str] | str | None) -> tuple[str, ...] | None:
-    """Return an allowlisted column tuple, or None when the caller did not set cols."""
-    if raw_cols is None:
-        return None
-    if isinstance(raw_cols, str):
-        tokens = raw_cols.split(",")
-    else:
-        tokens = []
-        for item in raw_cols:
-            tokens.extend(str(item).split(","))
-    if not tokens:
-        return None
-    seen: list[str] = []
-    for part in tokens:
-        key = part.strip().lower()
-        if key in _POLICY_COLUMN_KEY_SET and key not in seen:
-            seen.append(key)
-    if not seen:
-        return None
-    return tuple(seen)
-
-
-def _query_href(
-    query: PolicySearchQuery,
-    *,
-    page: int,
-    base_path: str = "/database/policies",
-    cols_param: str = "",
-    sort: str | None = None,
-) -> str:
-    params = {
-        "query": query.query,
-        "status": query.status,
-        "sort": sort if sort is not None else query.sort,
-        "page": page,
-        "cols": cols_param,
-    }
-    return (
-        base_path
-        + "?"
-        + urlencode({key: value for key, value in params.items() if value not in {"", 1}})
-    )
-
-
-def present_policy_results(
-    result: PageResult[PolicySummary],
-    query: PolicySearchQuery,
-    *,
-    base_path: str = "/database/policies",
-    detail_base_path: str | None = None,
-    empty_title: str | None = None,
-    empty_message: str | None = None,
-    cols: list[str] | str | None = None,
-    table_controls_enabled: bool = False,
-    bitrix_portal_url: str = "",
-) -> PolicyResultsView:
-    detail_root = detail_base_path or "/database/policies"
-    rows = tuple(
-        PolicyRowView(
-            id=item.id,
-            detail_href=f"{detail_root}/{item.id}",
-            policy_number=item.policy_number or "No policy number",
-            insured_name=item.insured_name,
-            carrier=item.carrier_name or item.underwriter_name or "Carrier not recorded",
-            policy_type=format_policy_type_label(item.policy_type),
-            term=f"{_date_label(item.effective_date)} – {_date_label(item.expiration_date)}",
-            status_key=item.status,
-            status_label=_status_label(item.status),
-            updated_label=_datetime_label(item.updated_at),
-            matched_interest_names=item.matched_interest_names,
-            matched_interest_types=item.matched_interest_types,
-            customer_email=item.customer_email,
-            sales_manager=item.sales_manager,
-            responsible_agent=item.responsible_agent,
-            bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
-        )
-        for item in result.items
-    )
-    start_item = (result.page - 1) * result.page_size + 1 if rows else 0
-    end_item = start_item + len(rows) - 1 if rows else 0
-    if result.total_items == 0 and query.query:
-        empty_title = "No policies match this search"
-        empty_message = "Try a policy number, insured name, VIN, or Additional Interest."
-    elif result.total_items == 0:
-        empty_title = empty_title or "No policy records yet"
-        empty_message = (
-            empty_message
-            or "Policies will appear here after they are added through the production workflow."
-        )
-    else:
-        empty_title = empty_message = None
-
-    explicit_columns = parse_policy_columns(cols)
-    auto_interest = bool(query.query) and any(
-        row.matched_interest_names or row.matched_interest_types for row in rows
-    )
-    if explicit_columns is None:
-        visible_columns = list(DEFAULT_POLICY_COLUMNS)
-        if auto_interest:
-            visible_columns.extend(("interest_name", "interest_type"))
-        cols_param = ""
-    else:
-        visible_columns = list(explicit_columns)
-        cols_param = ",".join(visible_columns)
-
-    show_interest_columns = "interest_name" in visible_columns or "interest_type" in visible_columns
-    column_options = tuple(
-        PolicyColumnOptionView(
-            key=key,
-            label=_POLICY_COLUMN_LABELS[key],
-            selected=key in visible_columns,
-            sortable=key in _POLICY_COLUMN_SORTS and table_controls_enabled,
-            sort_key=_POLICY_COLUMN_SORTS.get(key),
-            sort_href=(
-                _query_href(
-                    query,
-                    page=1,
-                    base_path=base_path,
-                    cols_param=cols_param,
-                    sort=_POLICY_COLUMN_SORTS[key],
-                )
-                if key in _POLICY_COLUMN_SORTS and table_controls_enabled
-                else None
-            ),
-            aria_sort=(
-                ("descending" if query.sort.endswith("_desc") else "ascending")
-                if _POLICY_COLUMN_SORTS.get(key) == query.sort
-                else "none"
-                if key in _POLICY_COLUMN_SORTS and table_controls_enabled
-                else None
-            ),
-        )
-        for key in POLICY_COLUMN_KEYS
-    )
-    return PolicyResultsView(
-        rows=rows,
-        query=query.query,
-        status=query.status,
-        sort=query.sort,
-        page=result.page,
-        total_pages=result.total_pages,
-        total_items=result.total_items,
-        start_item=start_item,
-        end_item=end_item,
-        previous_href=(
-            _query_href(query, page=result.page - 1, base_path=base_path, cols_param=cols_param)
-            if result.has_previous
-            else None
-        ),
-        next_href=(
-            _query_href(query, page=result.page + 1, base_path=base_path, cols_param=cols_param)
-            if result.has_next
-            else None
-        ),
-        empty_title=empty_title,
-        empty_message=empty_message,
-        show_interest_columns=show_interest_columns,
-        visible_columns=tuple(visible_columns),
-        column_options=column_options,
-        cols_param=cols_param,
-        table_controls_enabled=table_controls_enabled,
-    )
 
 
 _LEDGER_SEGMENTS = (
@@ -576,6 +444,7 @@ _LEDGER_SEGMENTS = (
     ("expiring", f"Expiring ≤ {EXPIRING_SEGMENT_DAYS} d"),
     ("future", "Future"),
     ("inactive", "Inactive"),
+    ("canceled", "Canceled"),
 )
 # (column key, label, sort field or None, alignment)
 _LEDGER_COLUMNS = (
@@ -584,8 +453,14 @@ _LEDGER_COLUMNS = (
     ("carrier", "Carrier", "carrier", "left"),
     ("expires", "Expires", "expiration", "left"),
     ("servicing", "Servicing", "servicing", "left"),
-    ("premium", "Premium", None, "right"),
+    ("updated", "Updated", "updated", "left"),
+    ("premium", "Premium", "premium", "right"),
 )
+_COLUMN_HINTS = {"premium": "Policies without a recorded amount are listed last."}
+# The default sort: best match while searching, otherwise most recently updated.
+POLICY_DEFAULT_SORT = "relevance"
+# Columns whose first click sorts newest first.
+_RECENT_FIRST = frozenset({"updated"})
 _LEDGER_URGENT_DAYS = 30
 _LEDGER_PREVIEW_LIMIT = 5
 _LEDGER_GROUPS = (
@@ -613,6 +488,7 @@ class LedgerRowView:
     status_key: str
     bucket: str
     bitrix_deal_href: str = ""
+    updated_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -639,6 +515,7 @@ class LedgerColumnView:
     sort_href: str | None
     aria_sort: str | None
     arrow: str
+    hint: str = ""
 
 
 @dataclass(frozen=True)
@@ -703,13 +580,15 @@ class PolicyPreviewView:
     create_coi_href: str
     detail_href: str
     bitrix: PolicyBitrixView | None = None
+    # Set when the policy has no servicing customer yet.
+    assign_href: str = ""
 
 
 def _ledger_href(*, query: str, status: str, sort: str, grouped: bool, page: int = 1) -> str:
     params = {
         "query": query,
         "status": status,
-        "sort": sort if sort != "updated_desc" else "",
+        "sort": sort if sort != POLICY_DEFAULT_SORT else "",
         "group": "1" if grouped else "0",
         "page": page if page != 1 else "",
     }
@@ -717,8 +596,11 @@ def _ledger_href(*, query: str, status: str, sort: str, grouped: bool, page: int
     return "/database/policies" + (f"?{encoded}" if encoded else "")
 
 
-def _ledger_timing(item: PolicySummary, today: date) -> tuple[str, str, str]:
-    """Return (relative label, tone, group bucket) for one policy row."""
+def ledger_timing(item: PolicySummary, today: date) -> tuple[str, str, str]:
+    """Return (relative label, tone, group bucket) for one policy row.
+
+    ``item`` needs only ``status``, ``effective_date`` and ``expiration_date``.
+    """
     expiration = item.expiration_date
     if item.status == "future":
         if item.effective_date:
@@ -740,6 +622,49 @@ def _ledger_timing(item: PolicySummary, today: date) -> tuple[str, str, str]:
     return f"in {days} d", "none", "later"
 
 
+def ledger_columns(
+    specs: tuple[tuple[str, str, str | None, str], ...],
+    sort: str,
+    sort_href: Callable[[str], str],
+    *,
+    recent_first: frozenset[str] = frozenset(),
+) -> tuple[LedgerColumnView, ...]:
+    """Ledger header columns from (key, label, sort field or None, alignment) specs.
+
+    A sortable column links to its ascending sort (descending for a field in
+    ``recent_first``), or flips direction when active.
+    """
+    sort_field, _, direction = sort.rpartition("_")
+    columns = []
+    for key, label, field, align in specs:
+        if field is None:
+            columns.append(LedgerColumnView(key, label, align, None, None, ""))
+            continue
+        active = field == sort_field
+        if active:
+            next_direction = "asc" if direction == "desc" else "desc"
+        else:
+            next_direction = "desc" if field in recent_first else "asc"
+        columns.append(
+            LedgerColumnView(
+                key=key,
+                label=label,
+                align=align,
+                sort_href=sort_href(f"{field}_{next_direction}"),
+                aria_sort=(
+                    ("descending" if direction == "desc" else "ascending") if active else "none"
+                ),
+                arrow=("↓" if direction == "desc" else "↑") if active else "↕",
+            )
+        )
+    return tuple(columns)
+
+
+def _shown_sort(sort: str, search: str) -> str:
+    """The sort a ledger header shows: the default reads as recently updated unless searching."""
+    return "updated_desc" if sort == POLICY_DEFAULT_SORT and not search else sort
+
+
 def present_policy_ledger(
     result: PageResult[PolicySummary],
     query: PolicySearchQuery,
@@ -749,10 +674,10 @@ def present_policy_ledger(
     today: date | None = None,
     bitrix_portal_url: str = "",
 ) -> PolicyLedgerView:
-    today = today or date.today()
+    today = today or business_time.today()
     rows = []
     for item in result.items:
-        relative, tone, bucket = _ledger_timing(item, today)
+        relative, tone, bucket = ledger_timing(item, today)
         rows.append(
             LedgerRowView(
                 id=item.id,
@@ -772,6 +697,7 @@ def present_policy_ledger(
                 status_key=item.status,
                 bucket=bucket,
                 bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
+                updated_label=business_time.eastern_date(item.updated_at).strftime("%m/%d/%Y"),
             )
         )
     groups = tuple(
@@ -796,6 +722,7 @@ def present_policy_ledger(
         "expiring": counts.expiring,
         "future": counts.future,
         "inactive": counts.inactive,
+        "canceled": counts.canceled,
     }
     segments = tuple(
         LedgerSegmentView(
@@ -807,26 +734,15 @@ def present_policy_ledger(
         )
         for key, label in _LEDGER_SEGMENTS
     )
-    sort_field, _, direction = query.sort.rpartition("_")
-    columns = []
-    for key, label, field, align in _LEDGER_COLUMNS:
-        if field is None:
-            columns.append(LedgerColumnView(key, label, align, None, None, ""))
-            continue
-        active = field == sort_field
-        next_direction = "desc" if active and direction == "asc" else "asc"
-        columns.append(
-            LedgerColumnView(
-                key=key,
-                label=label,
-                align=align,
-                sort_href=href(sort=f"{field}_{next_direction}"),
-                aria_sort=(
-                    ("descending" if direction == "desc" else "ascending") if active else "none"
-                ),
-                arrow=("↓" if direction == "desc" else "↑") if active else "↕",
-            )
+    columns = tuple(
+        replace(column, hint=_COLUMN_HINTS.get(column.key, ""))
+        for column in ledger_columns(
+            _LEDGER_COLUMNS,
+            _shown_sort(query.sort, query.query),
+            lambda sort: href(sort=sort),
+            recent_first=_RECENT_FIRST,
         )
+    )
     start_item = (result.page - 1) * result.page_size + 1 if rows else 0
     end_item = start_item + len(rows) - 1 if rows else 0
     if result.total_items == 0 and query.query:
@@ -848,7 +764,7 @@ def present_policy_ledger(
         grouped=grouped,
         group_toggle_href=href(grouped=not grouped),
         segments=segments,
-        columns=tuple(columns),
+        columns=columns,
         query=query.query,
         status=query.status,
         sort=query.sort,
@@ -890,7 +806,7 @@ def _coverage_limit_label(coverage: CoverageSummary) -> str:
 
 
 def present_policy_preview(
-    policy: PolicyDetail, *, bitrix_portal_url: str = ""
+    policy: PolicyDetail, *, bitrix_portal_url: str = "", assign_back_href: str = ""
 ) -> PolicyPreviewView:
     ordered = sorted(
         policy.coverages,
@@ -902,7 +818,7 @@ def present_policy_preview(
         policy_id=policy.id,
         status_key=policy.status,
         status_label=_status_label(policy.status),
-        term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+        term=f"{_slash_date(policy.effective_date)} – {_slash_date(policy.expiration_date)}",
         carrier=policy.carrier_name or policy.underwriter_name or "Not recorded",
         naic=policy.naic_number or "—",
         premium=policy.premium or "—",
@@ -940,6 +856,12 @@ def present_policy_preview(
         create_coi_href=f"/coi/create?policy_id={policy.id}",
         detail_href=f"/database/policies/{policy.id}",
         bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
+        assign_href=(
+            f"{ASSIGNMENT_QUEUE_PATH}/{policy.id}"
+            + (f"?{urlencode({'back': assign_back_href})}" if assign_back_href else "")
+            if policy.servicing_contact is None
+            else ""
+        ),
     )
 
 
@@ -1009,6 +931,7 @@ class AssignmentGroupPolicyView:
     policy_number: str
     policy_type: str
     term: str
+    carrier: str = ""
 
 
 @dataclass(frozen=True)
@@ -1019,29 +942,221 @@ class AssignmentGroupView:
     policy_count: int
     policies: tuple[AssignmentGroupPolicyView, ...]
     detail_href: str
+    # "Account #12", or why policies without an account were grouped.
+    basis_label: str = ""
+    # A few policy numbers for the collapsed row, e.g. "CA-1 · CA-2 · +3 more".
+    policy_numbers_label: str = ""
+    carriers_label: str = ""
+
+
+_GROUP_NUMBERS_SHOWN = 3
+
+
+def _carriers_label(carriers: list[str]) -> str:
+    if not carriers:
+        return "Not recorded"
+    if len(carriers) == 1:
+        return carriers[0]
+    return f"{len(carriers)} carriers"
 
 
 def present_assignment_groups(
     groups: tuple[AssignmentGroup, ...],
 ) -> tuple[AssignmentGroupView, ...]:
-    return tuple(
-        AssignmentGroupView(
-            group_key=group.group_key,
-            display_name=group.display_name,
-            account_id=group.account_id,
-            policy_count=group.policy_count,
-            policies=tuple(
-                AssignmentGroupPolicyView(
-                    id=p.id,
-                    policy_number=p.policy_number or "No policy number",
-                    policy_type=format_policy_type_label(p.policy_type),
-                    term=f"{_date_label(p.effective_date)} – {_date_label(p.expiration_date)}",
-                )
-                for p in group.policies
-            ),
-            detail_href=f"/database/needs-customer-assignment/group/{group.group_key}",
+    views = []
+    for group in groups:
+        numbers = [p.policy_number or "No policy number" for p in group.policies]
+        shown = " · ".join(numbers[:_GROUP_NUMBERS_SHOWN])
+        if len(numbers) > _GROUP_NUMBERS_SHOWN:
+            shown += f" · +{len(numbers) - _GROUP_NUMBERS_SHOWN} more"
+        carriers = sorted(
+            {p.carrier_name or p.underwriter_name for p in group.policies} - {None, ""}
         )
-        for group in groups
+        views.append(
+            AssignmentGroupView(
+                group_key=group.group_key,
+                display_name=group.display_name,
+                account_id=group.account_id,
+                policy_count=group.policy_count,
+                policies=tuple(
+                    AssignmentGroupPolicyView(
+                        id=p.id,
+                        policy_number=p.policy_number or "No policy number",
+                        policy_type=format_policy_type_label(p.policy_type),
+                        term=f"{_date_label(p.effective_date)} – {_date_label(p.expiration_date)}",
+                        carrier=p.carrier_name or p.underwriter_name or "Not recorded",
+                    )
+                    for p in group.policies
+                ),
+                detail_href=f"{ASSIGNMENT_QUEUE_PATH}/group/{group.group_key}",
+                basis_label=(
+                    f"Account #{group.account_id}"
+                    if group.account_id is not None
+                    else "Same insured name"
+                ),
+                policy_numbers_label=shown,
+                carriers_label=_carriers_label(carriers),
+            )
+        )
+    return tuple(views)
+
+
+ASSIGNMENT_DEFAULT_SORT = POLICY_DEFAULT_SORT
+_ASSIGNMENT_SEGMENTS = (
+    ("", "All"),
+    ("bitrix", "Bitrix contact to review"),
+    ("no_deal", "No Bitrix deal"),
+)
+# (column key, label, sort field or None, alignment)
+_ASSIGNMENT_COLUMNS = (
+    ("policy", "Policy", "policy_number", "left"),
+    ("insured", "Insured", "insured_name", "left"),
+    ("carrier", "Carrier", "carrier", "left"),
+    ("expires", "Expires", "expiration", "left"),
+    ("reason", "Why it's here", None, "left"),
+    ("updated", "Updated", "updated", "left"),
+)
+
+
+def assignment_queue_href(
+    *, query: str = "", reason: str = "", sort: str = ASSIGNMENT_DEFAULT_SORT, page: int = 1
+) -> str:
+    params = {
+        "query": query,
+        "reason": reason,
+        "sort": sort if sort != ASSIGNMENT_DEFAULT_SORT else "",
+        "page": page if page != 1 else "",
+    }
+    encoded = urlencode({key: value for key, value in params.items() if value != ""})
+    return ASSIGNMENT_QUEUE_PATH + (f"?{encoded}" if encoded else "")
+
+
+@dataclass(frozen=True)
+class AssignmentLedgerRowView:
+    id: int
+    assign_href: str
+    preview_href: str
+    policy_number: str
+    insured_name: str
+    policy_type: str
+    carrier: str
+    expires_label: str
+    relative_label: str
+    tone: str
+    has_bitrix_deal: bool
+    bitrix_deal_href: str
+    updated_label: str
+
+
+@dataclass(frozen=True)
+class AssignmentLedgerView:
+    rows: tuple[AssignmentLedgerRowView, ...]
+    segments: tuple[LedgerSegmentView, ...]
+    columns: tuple[LedgerColumnView, ...]
+    query: str
+    reason: str
+    sort: str
+    page: int
+    total_pages: int
+    total_items: int
+    start_item: int
+    end_item: int
+    previous_href: str | None
+    next_href: str | None
+    empty_title: str | None
+    empty_message: str | None
+    has_filters: bool
+    href: str
+
+
+def present_assignment_ledger(
+    result: PageResult[PolicySummary],
+    query: PolicySearchQuery,
+    counts: AssignmentReasonCounts,
+    *,
+    reason: str = "",
+    today: date | None = None,
+    bitrix_portal_url: str = "",
+) -> AssignmentLedgerView:
+    today = today or business_time.today()
+    rows = []
+    for item in result.items:
+        relative, tone, _ = ledger_timing(item, today)
+        rows.append(
+            AssignmentLedgerRowView(
+                id=item.id,
+                assign_href=f"{ASSIGNMENT_QUEUE_PATH}/{item.id}",
+                preview_href=f"/database/policies/{item.id}/preview",
+                policy_number=item.policy_number or "No policy number",
+                insured_name=item.insured_name,
+                policy_type=format_policy_type_label(item.policy_type),
+                carrier=item.carrier_name or item.underwriter_name or "Not recorded",
+                expires_label=(
+                    item.expiration_date.strftime("%m/%d/%Y") if item.expiration_date else "—"
+                ),
+                relative_label=relative,
+                tone=tone,
+                has_bitrix_deal=bool(item.bitrix_deal_id),
+                bitrix_deal_href=deal_url(bitrix_portal_url, item.bitrix_deal_id),
+                updated_label=business_time.eastern_date(item.updated_at).strftime("%m/%d/%Y"),
+            )
+        )
+
+    def href(**overrides) -> str:
+        values = {"query": query.query, "reason": reason, "sort": query.sort}
+        values.update(overrides)
+        return assignment_queue_href(**values)
+
+    segment_counts = {"": counts.all, "bitrix": counts.bitrix, "no_deal": counts.no_deal}
+    segments = tuple(
+        LedgerSegmentView(
+            key=key,
+            label=label,
+            count=segment_counts[key],
+            selected=reason == key,
+            href=href(reason=key),
+        )
+        for key, label in _ASSIGNMENT_SEGMENTS
+    )
+    start_item = (result.page - 1) * result.page_size + 1 if rows else 0
+    end_item = start_item + len(rows) - 1 if rows else 0
+    if result.total_items == 0 and query.query:
+        empty_title = "No queued policies match this search"
+        empty_message = "Try a policy number, insured name, VIN, or carrier."
+    elif result.total_items == 0 and reason:
+        empty_title = "No policies in this view"
+        empty_message = "Choose another filter to see the rest of the queue."
+    elif result.total_items == 0:
+        empty_title = "No policies need customer assignment"
+        empty_message = (
+            "Every active policy has a servicing person. "
+            "New ones appear here when they are saved without one."
+        )
+    else:
+        empty_title = empty_message = None
+    return AssignmentLedgerView(
+        rows=tuple(rows),
+        segments=segments,
+        columns=ledger_columns(
+            _ASSIGNMENT_COLUMNS,
+            _shown_sort(query.sort, query.query),
+            lambda sort: href(sort=sort),
+            recent_first=_RECENT_FIRST,
+        ),
+        query=query.query,
+        reason=reason,
+        sort=query.sort,
+        page=result.page,
+        total_pages=result.total_pages,
+        total_items=result.total_items,
+        start_item=start_item,
+        end_item=end_item,
+        previous_href=href(page=result.page - 1) if result.has_previous else None,
+        next_href=href(page=result.page + 1) if result.has_next else None,
+        empty_title=empty_title,
+        empty_message=empty_message,
+        has_filters=bool(query.query or reason),
+        href=href(page=result.page),
     )
 
 
@@ -1056,7 +1171,11 @@ def present_customer_detail(
     personal_name_value: str = "",
     entity_name_value: str = "",
     entity_type_value: str = "business",
+    can_compose: bool = False,
+    identity_action: str = "",
+    today: date | None = None,
 ) -> CustomerDetailView:
+    today = today or business_time.today()
     entities = tuple(
         CustomerEntityView(
             name=entity.name,
@@ -1081,18 +1200,59 @@ def present_customer_detail(
         )
         for alias in customer.aliases
     )
-    policies = tuple(
-        CustomerPolicyView(
-            detail_href=f"/database/policies/{policy.id}",
-            policy_number=policy.policy_number,
-            policy_type=format_policy_type_label(policy.policy_type),
-            carrier=policy.carrier_name or "Carrier not recorded",
-            term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
-            status_key=policy.status,
-            status_label=_status_label(policy.status),
+    policy_rows = []
+    for policy in customer.policies:
+        relative, tone, _bucket = ledger_timing(policy, today)
+        active = policy.status == "active"
+        policy_rows.append(
+            CustomerPolicyView(
+                detail_href=f"/database/policies/{policy.id}",
+                policy_number=policy.policy_number,
+                policy_type=format_policy_type_label(policy.policy_type),
+                carrier=policy.carrier_name or "Carrier not recorded",
+                term=f"{_date_label(policy.effective_date)} – {_date_label(policy.expiration_date)}",
+                status_key=policy.status,
+                status_label=_status_label(policy.status),
+                insured=policy.insured_name or "",
+                effective_label=_slash_date(policy.effective_date),
+                expiration_label=_slash_date(policy.expiration_date),
+                relative_label=relative,
+                relative_tone=tone,
+                premium=policy.premium or "",
+                is_active=active,
+                create_coi_href=(
+                    f"/coi/create?policy_id={policy.id}" if active and can_compose else ""
+                ),
+            )
         )
-        for policy in customer.policies
+    policies = tuple(policy_rows)
+    active_policies = [policy for policy in customer.policies if policy.status == "active"]
+    premium_total, premium_missing = _premium_total(active_policies)
+    upcoming = sorted(
+        (
+            policy
+            for policy in active_policies
+            if policy.expiration_date and policy.expiration_date >= today
+        ),
+        key=lambda policy: policy.expiration_date,
     )
+    next_relative, next_tone = "", "none"
+    if upcoming:
+        next_relative, next_tone, _bucket = ledger_timing(upcoming[0], today)
+    if customer.needs_real_name_entry:
+        status_key, status_label = "review", "Name review needed"
+    elif customer.is_orphan:
+        status_key, status_label = "expired", "No policies"
+    else:
+        status_key, status_label = "active", "Active"
+    other_names = [
+        entity.name
+        for entity in customer.entities
+        if entity.name.strip().lower() != customer.full_name.strip().lower()
+    ]
+    also_known_as = ", ".join(other_names[:3])
+    if len(other_names) > 3:
+        also_known_as += f" +{len(other_names) - 3} more"
     account_detail = "No account linked"
     if customer.account_name:
         account_detail = (
@@ -1132,8 +1292,8 @@ def present_customer_detail(
     return CustomerDetailView(
         id=customer.id,
         full_name=customer.full_name,
-        email=customer.primary_email or "Not recorded",
-        phone=customer.primary_phone or "Not recorded",
+        email=customer.primary_email or "",
+        phone=customer.primary_phone or "",
         created_label=_datetime_label(customer.created_at)
         if customer.created_at
         else "Not recorded",
@@ -1163,7 +1323,88 @@ def present_customer_detail(
         personal_name_value=personal_name_value,
         entity_name_value=entity_name_value,
         entity_type_value=entity_type_value or "business",
+        identity_action=identity_action,
+        initials=_initials(customer.full_name),
+        status_key=status_key,
+        status_label=status_label,
+        also_known_as=also_known_as,
+        active_count=len(active_policies),
+        premium_total=premium_total,
+        premium_missing=premium_missing,
+        next_expiration_label=_slash_date(upcoming[0].expiration_date) if upcoming else "",
+        next_expiration_relative=next_relative,
+        next_expiration_tone=next_tone,
+        certificates_last_year=customer.certificates_last_year,
+        certificate_count=customer.certificate_count,
+        since_label=(
+            business_time.eastern_date(customer.created_at).strftime("%m/%d/%Y")
+            if customer.created_at
+            else ""
+        ),
+        recent_certificates=tuple(
+            CustomerCertificateView(
+                issued_label=business_time.eastern_date(certificate.issued_at).strftime("%m/%d/%Y"),
+                holder=certificate.holder_name,
+                policy_number=certificate.policy_number or "",
+                policy_href=(
+                    f"/database/policies/{certificate.policy_id}" if certificate.policy_id else ""
+                ),
+                delivery_label=_DELIVERY_LABELS.get(
+                    certificate.delivery_channel,
+                    certificate.delivery_channel.replace("_", " ").capitalize(),
+                ),
+                actor=certificate.actor_email or "",
+            )
+            for certificate in customer.recent_certificates
+        ),
     )
+
+
+_DELIVERY_LABELS = {
+    "single_pdf": "PDF download",
+    "bulk_zip": "ZIP download",
+    "gmail_draft": "Gmail draft",
+    "bulk_gmail_draft": "Gmail draft (bulk)",
+}
+
+
+def _initials(name: str) -> str:
+    words = re.findall(r"[A-Za-z0-9]+", name or "")
+    if not words:
+        return "?"
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[1][0]).upper()
+
+
+def _premium_total(policies) -> tuple[str, int]:
+    """Sum USD premiums; return the total and how many were left out.
+
+    Uses the stored amount, or for older records the premium text read by the
+    same parser that sets the stored amount on save. A premium that does not
+    parse, or is in another currency, is left out and counted, so the total
+    never mixes currencies or guesses.
+    """
+    total = Decimal(0)
+    summed = 0
+    for policy in policies:
+        amount_text, currency = policy.premium_amount, policy.premium_currency
+        if not amount_text and policy.premium:
+            amount_text, currency = parse_premium_parts(policy.premium)
+        currency = (currency or "USD").upper()
+        try:
+            amount = Decimal(str(amount_text)) if amount_text else None
+        except InvalidOperation:
+            amount = None
+        if amount is None or currency != "USD" or not amount.is_finite():
+            continue
+        total += amount
+        summed += 1
+    missing = len(policies) - summed
+    if not summed:
+        return "", missing
+    text = f"${total:,.2f}"
+    return (text.removesuffix(".00")), missing
 
 
 def present_policy_detail(
@@ -1173,11 +1414,14 @@ def present_policy_detail(
     notice: str | None = None,
     notice_tone: str = "success",
     bitrix_portal_url: str = "",
+    can_edit: bool = False,
+    today: date | None = None,
 ) -> PolicyDetailView:
     if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
-        back_label = "← Back to review"
+        back_label = "Review"
     else:
-        back_label = "← Back to policies"
+        back_label = "Policies"
+    relative, tone, _bucket = ledger_timing(policy, today or business_time.today())
     return PolicyDetailView(
         policy=policy,
         status_label=_status_label(policy.status),
@@ -1196,6 +1440,138 @@ def present_policy_detail(
         notice=notice,
         notice_tone=notice_tone,
         bitrix=_present_policy_bitrix(policy, bitrix_portal_url),
+        servicing_contact=_present_servicing_contact(policy),
+        assignment_href=f"/database/needs-customer-assignment/{policy.id}",
+        can_edit=can_edit,
+        initial=(policy.insured_name or "?").strip()[:1].upper() or "?",
+        effective_label=_slash_date(policy.effective_date),
+        expiration_label=_slash_date(policy.expiration_date),
+        relative_label=relative,
+        relative_tone=tone,
+        fields=_policy_fields(policy),
+        coverage_rows=_policy_coverage_rows(policy),
+        vehicle_rows=tuple(
+            PolicyVehicleRowView(
+                year=str(vehicle.year or ""),
+                make_model=" ".join(part for part in (vehicle.make, vehicle.model) if part),
+                vin=vehicle.vin or "",
+                vehicle_type=vehicle.vehicle_type or "",
+            )
+            for vehicle in policy.vehicles
+        ),
+        driver_rows=tuple(
+            PolicyDriverRowView(
+                name=driver.full_name,
+                license_number=driver.license_number or "",
+                is_excluded=driver.is_excluded,
+            )
+            for driver in policy.drivers
+        ),
+        interest_rows=tuple(
+            PolicyInterestRowView(
+                name=interest.name,
+                interest_type=interest.interest_type or "",
+                address=interest.address or "",
+            )
+            for interest in policy.additional_interests
+        ),
+    )
+
+
+def _slash_date(value: date | None) -> str:
+    return value.strftime("%m/%d/%Y") if value else "—"
+
+
+def _policy_fields(policy: PolicyDetail) -> tuple[PolicyFieldView, ...]:
+    """The Policy details grid, in the order of its editor cells."""
+    state_zip = " · ".join(part for part in (policy.insured_state_code, policy.insured_zip) if part)
+    return tuple(
+        PolicyFieldView(label, value or "")
+        for label, value in (
+            ("Insured name", policy.insured_name),
+            ("Business name", policy.business_name),
+            ("Carrier", policy.carrier_name),
+            ("Underwriter", policy.underwriter_name),
+            ("NAIC number", policy.naic_number),
+            ("Premium", policy.premium),
+            ("Effective date", policy.effective_date and _slash_date(policy.effective_date)),
+            ("Expiration date", policy.expiration_date and _slash_date(policy.expiration_date)),
+            ("Financial responsibility", policy.financial_responsibility_name),
+            ("Address", policy.insured_address),
+            ("City", policy.insured_city),
+            ("State · ZIP", state_zip),
+        )
+    )
+
+
+def _policy_coverage_rows(policy: PolicyDetail) -> tuple[PolicyCoverageRowView, ...]:
+    vehicles = {
+        (vehicle.vin or "").upper(): " ".join(
+            str(part) for part in (vehicle.year, vehicle.make, vehicle.model) if part
+        )
+        for vehicle in policy.vehicles
+        if vehicle.vin
+    }
+    ordered = sorted(
+        policy.coverages,
+        key=lambda coverage: coverage_display_order(
+            {"coverage_code": coverage.code or "", "vehicle_vin": coverage.vehicle_vin or ""}
+        ),
+    )
+    rows = []
+    for coverage in ordered:
+        vin = (coverage.vehicle_vin or "").upper()
+        scope = ""
+        if vin:
+            scope = f"{vehicles.get(vin) or 'Vehicle'} · VIN …{vin[-6:]}"
+        rows.append(
+            PolicyCoverageRowView(
+                name=_coverage_display_name(coverage),
+                scope=scope,
+                limit=_coverage_limit_label(coverage),
+                deductible=(
+                    format_currency(coverage.deductible) if coverage.deductible is not None else "—"
+                ),
+            )
+        )
+    return tuple(rows)
+
+
+def _tel_href(value: str) -> str:
+    digits = "".join(ch for ch in value if ch.isdigit() or ch == "+")
+    return f"tel:{digits}" if digits else ""
+
+
+def _present_servicing_contact(policy: PolicyDetail) -> ServicingContactView | None:
+    return present_servicing_contact(policy.servicing_contact)
+
+
+def present_servicing_contact(
+    contact: ServicingContactSummary | None,
+) -> ServicingContactView | None:
+    if contact is None:
+        return None
+    phone = contact.phone or ""
+    email = contact.email or ""
+    shown = {("phone", phone), ("email", email)}
+    return ServicingContactView(
+        name=contact.name or "Unnamed contact",
+        customer_href=(f"/database/customers/{contact.customer_id}" if contact.customer_id else ""),
+        phone=phone,
+        phone_href=_tel_href(phone) if phone else "",
+        email=email,
+        email_href=f"mailto:{email}" if email else "",
+        other_points=tuple(
+            ContactPointView(
+                kind_label="Phone" if point.kind == "phone" else "Email",
+                value=point.value,
+                href=_tel_href(point.value) if point.kind == "phone" else f"mailto:{point.value}",
+                label=(point.label or "").capitalize(),
+                source_label="from Bitrix" if point.source == "bitrix" else "",
+            )
+            for point in contact.points
+            if (point.kind, point.value) not in shown
+        ),
     )
 
 
@@ -1240,7 +1616,8 @@ def present_policy_editor(
         values=values or canonical,
         errors=errors or {},
         message=message,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/details",
+        originals=canonical,
     )
 
 
@@ -1300,7 +1677,7 @@ def present_policy_history(
             PolicyHistoryEntryView(
                 id=item.id,
                 entry_key=entry_key,
-                timestamp=item.timestamp.strftime("%b %d, %Y · %I:%M %p"),
+                timestamp=business_time.format_datetime(item.timestamp),
                 source=(
                     "Bitrix"
                     if compact
@@ -1371,12 +1748,12 @@ def present_vehicle_editor(
         policy_id=policy.id,
         version=policy.version,
         rows=tuple(
-            VehicleEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            _vehicle_editor_row(index, row, (errors or {}).get(index, {}))
             for index, row in enumerate(rows)
         ),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/vehicles",
     )
 
 
@@ -1406,7 +1783,7 @@ def present_driver_editor(
         ),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/drivers",
     )
 
 
@@ -1419,16 +1796,18 @@ def present_coverage_editor(
     collection_error: str | None = None,
 ) -> CoverageEditorView:
     if rows is None:
+        # Amounts read like the table ("$1,000,000"); the parser reads that back
+        # exactly. A stored 0 stays "$0" rather than turning blank on save.
         rows = [
             {
                 "coverage_code": coverage.code or "",
                 "vehicle_vin": coverage.vehicle_vin or "",
-                "per_person": str(coverage.per_person or ""),
-                "per_accident": str(coverage.per_accident or ""),
-                "per_occurrence": str(coverage.per_occurrence or ""),
-                "combined_single_limit": str(coverage.combined_single_limit or ""),
-                "aggregate": str(coverage.aggregate or ""),
-                "deductible": str(coverage.deductible) if coverage.deductible is not None else "",
+                "per_person": _money_input(coverage.per_person),
+                "per_accident": _money_input(coverage.per_accident),
+                "per_occurrence": _money_input(coverage.per_occurrence),
+                "combined_single_limit": _money_input(coverage.combined_single_limit),
+                "aggregate": _money_input(coverage.aggregate),
+                "deductible": _money_input(coverage.deductible),
                 "limit_descriptor": coverage.descriptor or "",
             }
             for coverage in policy.coverages
@@ -1437,7 +1816,7 @@ def present_coverage_editor(
         policy_id=policy.id,
         version=policy.version,
         rows=tuple(
-            CoverageEditorRowView(index=index, values=row, errors=(errors or {}).get(index, {}))
+            _coverage_editor_row(index, row, (errors or {}).get(index, {}))
             for index, row in sorted(
                 enumerate(rows), key=lambda item: coverage_display_order(item[1])
             )
@@ -1446,7 +1825,109 @@ def present_coverage_editor(
         vehicle_options=eligible_vehicle_options(policy.vehicles),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/coverages",
+        limit_shapes={code: coverage_limit_shape(code) for code in COVERAGE_REGISTRY},
+    )
+
+
+_LIMIT_FIELDS = (
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "limit_descriptor",
+)
+_COVERAGE_FIELD_LABELS = {
+    "vehicle_vin": "Vehicle",
+    "per_person": "Per person",
+    "per_accident": "Per accident",
+    "per_occurrence": "Per occurrence",
+    "combined_single_limit": "CSL",
+    "aggregate": "Aggregate",
+    "limit_descriptor": "Descriptor",
+    "deductible": "Deductible",
+    "coverage_code": "Coverage",
+}
+_VEHICLE_MORE_FIELDS = (("gvw", "GVW pounds"), ("chassis", "Chassis"), ("body", "Body"))
+
+
+def _money_input(value: int | None) -> str:
+    return format_currency(value) if value is not None else ""
+
+
+def coverage_limit_shape(code: str) -> tuple[str, ...]:
+    """The limit field(s) a coverage type's Limit cell edits, from the ontology."""
+    meta = COVERAGE_REGISTRY.get(code)
+    if meta is None:
+        return ("combined_single_limit",)
+    structure = meta["limit_structure"]
+    allowed = tuple(meta.get("allowed_limits") or ())
+    if structure == "deductible_only":
+        return ("limit_descriptor",)
+    if structure == "split":
+        return tuple(f for f in ("per_person", "per_accident") if f in allowed) or ("per_person",)
+    if structure == "csl":
+        return ("combined_single_limit",)
+    if structure == "aggregate":
+        return ("aggregate",)
+    return ("per_occurrence",)
+
+
+def _coverage_row_limit_fields(values: dict[str, str]) -> tuple[str, ...]:
+    """The field(s) behind the row's Limit, matching what the read view shows."""
+    filled = {field for field in _LIMIT_FIELDS if (values.get(field) or "").strip()}
+    if {"per_person", "per_accident"} <= filled:
+        return ("per_person", "per_accident")
+    for field in ("combined_single_limit", "per_occurrence", "per_accident", "per_person"):
+        if field in filled:
+            return (field,)
+    if "aggregate" in filled:
+        return ("aggregate",)
+    if "limit_descriptor" in filled:
+        return ("limit_descriptor",)
+    return coverage_limit_shape(values.get("coverage_code") or "")
+
+
+def _more_hint(labels: list[str]) -> str:
+    return ", ".join(labels[:2]) + (f" +{len(labels) - 2}" if len(labels) > 2 else "")
+
+
+def _coverage_editor_row(
+    index: int, values: dict[str, str], errors: dict[str, str]
+) -> CoverageEditorRowView:
+    limit_fields = _coverage_row_limit_fields(values)
+    more_fields = ("vehicle_vin", *(f for f in _LIMIT_FIELDS if f not in limit_fields))
+    vin = (values.get("vehicle_vin") or "").strip()
+    set_labels = [
+        _COVERAGE_FIELD_LABELS[field]
+        for field in more_fields
+        if field != "vehicle_vin" and (values.get(field) or "").strip()
+    ]
+    return CoverageEditorRowView(
+        index=index,
+        values=values,
+        errors=errors,
+        limit_fields=limit_fields,
+        more_fields=more_fields,
+        more_hint=_more_hint(set_labels),
+        more_open=any(field in errors for field in more_fields),
+        vehicle_hint=f"VIN …{vin[-6:].upper()}" if vin else "",
+    )
+
+
+def _vehicle_editor_row(
+    index: int, values: dict[str, str], errors: dict[str, str]
+) -> VehicleEditorRowView:
+    set_labels = [
+        label for field, label in _VEHICLE_MORE_FIELDS if (values.get(field) or "").strip()
+    ]
+    return VehicleEditorRowView(
+        index=index,
+        values=values,
+        errors=errors,
+        more_hint=_more_hint(set_labels),
+        more_open=any(field in errors for field, _label in _VEHICLE_MORE_FIELDS),
     )
 
 
@@ -1477,7 +1958,7 @@ def present_interest_editor(
         type_options=interest_type_options(),
         message=message,
         collection_error=collection_error,
-        cancel_href=f"/database/policies/{policy.id}",
+        cancel_href=f"/database/policies/{policy.id}/interests",
     )
 
 
@@ -1548,6 +2029,8 @@ _REPORT_JOB_KINDS = {
     "database.customer_directory": "Customer directory",
     "database.full_policy_database": "Full policy database",
     "database.search_results_all": "Search results",
+    "database.additional_interests": "Additional Interests",
+    "database.certificate_issuances": "Certificates issued",
 }
 _JOB_STATUS_TONES = {
     "queued": "info",
@@ -1679,7 +2162,7 @@ def present_report_builder(
     jobs_enabled: bool,
     idempotency_key: str,
     days: int = 30,
-    window_options: tuple[int, ...] = (30, 60, 90),
+    window_options: tuple[int, ...] = (30, 60, 90, 120),
     interest_name: str = "",
     interest_type: str = "",
     search_term: str = "",
@@ -1801,7 +2284,7 @@ def present_recent_exports(
                 report_format=job.report_format.upper() or "—",
                 status_label="Expired" if expired else status.replace("_", " ").title(),
                 tone="neutral" if expired else _JOB_STATUS_TONES.get(status, "neutral"),
-                when=snapshot.created_at.strftime("%b %d, %H:%M"),
+                when=business_time.format_datetime(snapshot.created_at, "%b %d, %I:%M %p"),
                 active=active,
                 progress_label=progress_label,
                 download_href=(
@@ -1927,7 +2410,7 @@ def present_customer_ledger(
     *,
     today: date | None = None,
 ) -> CustomerLedgerView:
-    today = today or date.today()
+    today = today or business_time.today()
     list_state = _customer_list_state(
         query=query.query, filter_value=query.filter, sort=query.sort, page=query.page
     )

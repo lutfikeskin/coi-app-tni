@@ -28,7 +28,7 @@ from core.constants import (
 from core.database import get_session
 from core.logger import logger
 from core.platform.config import gemini_request_timeout_seconds
-from core.telemetry import TelemetryService, log_event, new_correlation_id
+from core.telemetry import TelemetryService, error_summary, log_event, new_correlation_id
 
 from .provider import (
     DocumentReference,
@@ -238,20 +238,8 @@ class GeminiTransport:
 
     @staticmethod
     def _error_summary(exc: Exception) -> str:
-        """Bounded, content-free description of a provider failure.
-
-        Raw SDK error text can echo request details; persist and log only the
-        exception class plus a numeric status/code when the SDK exposes one.
-        """
-        summary = type(exc).__name__
-        code = getattr(exc, "code", None)
-        if code is None:
-            code = getattr(exc, "status_code", None)
-        if isinstance(code, bool):
-            code = None
-        if isinstance(code, int) or (isinstance(code, str) and code.isdigit()):
-            summary = f"{summary} {code}"
-        return summary[:120]
+        """Raw SDK error text can echo request details; keep class and code only."""
+        return error_summary(exc)
 
     def _is_retryable_error(self, exc: Exception) -> bool:
         # The SDK surfaces the HTTP client's deadline as e.g. httpx.ReadTimeout

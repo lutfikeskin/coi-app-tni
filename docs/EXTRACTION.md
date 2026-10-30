@@ -21,7 +21,7 @@ PDF preflight
 → local cache save and cleanup
 ```
 
-PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata.
+PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata. The PDF is parsed once, in a child process with a deadline and CPU/memory limits (`core/platform/pdf_sandbox.py`, `PDF_SANDBOX_TIMEOUT_SECONDS`, `PDF_SANDBOX_MAX_MEMORY_MB`); the pipeline reads page count, sizes and text from that result, and a PDF that overruns the limits fails as `unsafe_pdf`.
 
 The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation, verification, ontology, and the Commercial Auto product module. Re-upload with `force_refresh=True` bypasses the local result cache.
 
@@ -44,16 +44,16 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ## Provider boundary and contract identity
 
-`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget, and retries retryable provider failures up to two times.
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
 
 The current contract identity is defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
 
 | Field | Current value |
 | --- | --- |
-| Routing model | `gemini-3.5-flash-lite` |
-| Extraction model | `gemini-3.5-flash-lite` |
+| Routing model | `gemini-3.1-flash-lite` |
+| Extraction model | `gemini-3.1-flash-lite` |
 | Thinking level | `minimal` |
-| Contract version | `2026.09.03.1` |
+| Contract version | `2026.09.30.1` |
 | Fingerprint | Derived from the values above and the carrier-hints digest |
 
 Each durable `ExtractionRun` is created before a provider call when persistence is available. It records contract/model identity, route, goal, status, bounded step metadata, token/cost/latency totals, and optional saved entity links. It does not store raw PDFs, raw model responses, or sensitive policy values in run metadata. Provider usage is accounted in `api_usage` and grouped by correlation ID.

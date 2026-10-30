@@ -652,3 +652,21 @@ def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separ
     assert result["reefer_deductible"] == "$2,500"
     unrelated = "CARGO COVERAGE\nOther coverage\nWith Refrigeration\n$100k/$2,500"
     assert "reefer_limit" not in extract_memo_cargo_reefer_limits(StubPdfProcessor([unrelated]))
+
+
+def test_exception_outcome_keeps_exception_text_out_of_the_event(mock_db_session):
+    from core.database import AppEvent
+    from modules.extraction.extraction_outcomes import exception_outcome
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    outcome = exception_outcome(
+        mock_db_session,
+        ctx,
+        0.0,
+        RuntimeError("Insured Ada Lovelace, policy CA-12345678, refused by the provider"),
+    )
+    mock_db_session.commit()
+
+    event = mock_db_session.query(AppEvent).filter_by(event_name="extraction_failed").one()
+    assert event.message == "RuntimeError"
+    assert outcome.error == "Extraction Error: RuntimeError"

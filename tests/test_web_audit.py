@@ -14,7 +14,9 @@ from web.settings import WebSettings
 
 
 def _settings() -> WebSettings:
-    return WebSettings(environment="development", public_origin="http://testserver", allowed_hosts=("testserver",))
+    return WebSettings(
+        environment="development", public_origin="http://testserver", allowed_hosts=("testserver",)
+    )
 
 
 def _seed(engine, *, role: str, count: int = 3):
@@ -33,7 +35,11 @@ def _seed(engine, *, role: str, count: int = 3):
                 actor=AuditActor(user_id=int(user.id), email=user.email, role=role),
                 object_type="policy",
                 object_id=int(policy.id),
-                metadata={"source": "web", "operation_id": f"op-{index}", "token": "must-not-render"},
+                metadata={
+                    "source": "web",
+                    "operation_id": f"op-{index}",
+                    "token": "must-not-render",
+                },
                 timestamp=datetime(2026, 7, 14, 12, 0) - timedelta(minutes=index),
                 commit=False,
             )
@@ -76,11 +82,25 @@ def test_audit_log_renders_filters_sanitized_rows_and_htmx_fragment(monkeypatch,
     assert "Audit Log" in full.text
     assert 'option value="policy.saved" selected' in full.text
     assert 'option value="success" selected' in full.text
-    assert "operation_id" in full.text
+    # The expandable row shows what the event stores, sanitized.
+    assert "<dt>Operation id</dt><dd>op-2</dd>" in full.text
+    assert "<dt>Source</dt><dd>web</dd>" in full.text
+    assert "<dt>Actor role</dt><dd>admin</dd>" in full.text
+    assert "<dt>Event ID</dt>" in full.text
     assert "must-not-render" not in full.text
-    assert f'/database/policies/{policy_id}' in full.text
+    assert f'<a href="/database/policies/{policy_id}">Policy #{policy_id}</a>' in full.text
+    assert f'href="/database/policies/{policy_id}/history">Open policy history</a>' in full.text
+    assert "Action: policy.saved · Outcome: success" in full.text
     assert '<section id="audit-results"' in fragment.text
     assert "<html" not in fragment.text
+    # The export is a file download: boosted navigation would fetch it with
+    # HTMX and reject the CSV body, so the link opts out.
+    export_link = full.text.split('id="audit-export"')[1].split(">")[0]
+    assert 'hx-boost="false"' in export_link and " download" in export_link
+    # The export link follows the filters, so the fragment refreshes it.
+    assert 'id="audit-export"' in fragment.text
+    assert 'hx-swap-oob="outerHTML"' in fragment.text
+    assert "action=policy.saved&amp;outcome=success" in fragment.text
 
 
 def test_audit_pagination_preserves_filters(monkeypatch, tmp_path):

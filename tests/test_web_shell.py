@@ -12,7 +12,7 @@ from web.security.rate_limit import MemoryRateLimiter
 from web.settings import WebSettings
 
 OPERATOR_LABELS = ("Dashboard", "Process Policies", "Database", "Create COI")
-ADMIN_LABELS = ("Bitrix Premiums", "Telemetry", "Evaluation Corpus", "Audit Log")
+ADMIN_LABELS = ("Bitrix", "Telemetry", "Evaluation Corpus", "Audit Log")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -210,7 +210,9 @@ def test_shell_status_cache_removes_repeated_navigation_queries(monkeypatch, tmp
         first = client.get("/admin/settings")
         second = client.get("/admin/settings")
 
-    assert 'desc="6 queries"' in first.headers["Server-Timing"]
+    # The first navigation also counts unread notifications for the bell; a
+    # repeat navigation within the cache window adds nothing.
+    assert 'desc="7 queries"' in first.headers["Server-Timing"]
     assert 'desc="5 queries"' in second.headers["Server-Timing"]
 
 

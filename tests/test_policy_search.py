@@ -1,15 +1,12 @@
 from datetime import datetime, timedelta
 
-import pytest
-
 import core.history_model  # noqa: F401 — registers PolicyHistory for SQLAlchemy mappers
-
 from core.application.dto.policies import PolicySearchQuery
 from core.application.policy_query import PolicyQueryService
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import AdditionalInterest, Customer, Policy, Vehicle
-from tests.policy_app import PolicyService
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
+from tests.policy_app import PolicyService
 
 
 def test_search_policies_empty_term_returns_recent(mock_db_session):
@@ -59,9 +56,7 @@ def test_search_policies_orders_by_updated_at_then_id(mock_db_session):
 
 def test_search_policies_filter_by_insured(mock_db_session):
     svc = PolicyService(mock_db_session)
-    mock_db_session.add(
-        Policy(policy_number="A-1", insured_name="UniqueNameXYZ", carrier_name="X")
-    )
+    mock_db_session.add(Policy(policy_number="A-1", insured_name="UniqueNameXYZ", carrier_name="X"))
     mock_db_session.add(
         Policy(policy_number="B-1", insured_name="Other", carrier_name="Y"),
     )
@@ -615,3 +610,57 @@ def test_save_policy_from_extraction_update_resolves_invalid_naic(mock_db_sessio
     mock_db_session.refresh(existing)
     assert success is True
     assert existing.naic_number == "11770"
+
+
+def test_search_ranks_best_match_by_default_and_recency_when_chosen(mock_db_session):
+    exact = Policy(
+        policy_number="CA-100",
+        insured_name="Zeta Freight",
+        carrier_name="Carrier",
+        updated_at=datetime(2026, 1, 1),
+    )
+    mention = Policy(
+        policy_number="XX-900",
+        insured_name="CA-100 Holdings",
+        carrier_name="Carrier",
+        updated_at=datetime(2026, 2, 1),
+    )
+    mock_db_session.add_all([exact, mention])
+    mock_db_session.commit()
+    query_service = PolicyQueryService(mock_db_session)
+
+    def order(**kwargs):
+        result = query_service.list_policy_summaries(
+            PolicySearchQuery(query="CA-100", page=1, page_size=20, **kwargs)
+        )
+        return [item.policy_number for item in result.items]
+
+    assert PolicySearchQuery().sort == "relevance"
+    assert order() == ["CA-100", "XX-900"]
+    assert order(sort="updated_desc") == ["XX-900", "CA-100"]
+    assert order(sort="updated_asc") == ["CA-100", "XX-900"]
+
+
+def test_canceled_segment_counts_and_filters(mock_db_session):
+    today = datetime.utcnow().date()
+    for number, status in (("C-1", "canceled"), ("C-2", "Cancelled"), ("A-1", "active")):
+        mock_db_session.add(
+            Policy(
+                policy_number=number,
+                insured_name=f"Insured {number}",
+                effective_date=today - timedelta(days=30),
+                expiration_date=today + timedelta(days=300),
+                policy_status=status,
+            )
+        )
+    mock_db_session.commit()
+    query_service = PolicyQueryService(mock_db_session)
+
+    counts = query_service.count_policy_segments("")
+    canceled = query_service.list_policy_summaries(
+        PolicySearchQuery(status="canceled", page=1, page_size=20)
+    )
+
+    assert counts.canceled == 2
+    assert counts.inactive == 2
+    assert sorted(item.policy_number for item in canceled.items) == ["C-1", "C-2"]

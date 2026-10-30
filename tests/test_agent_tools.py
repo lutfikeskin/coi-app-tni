@@ -79,7 +79,8 @@ def test_policy_get_returns_requested_sections_and_marks_the_rest(world):
     data = outcome.envelope["data"]
     assert data["summary"]["policy_number"] == "9300217157"
     assert data["summary"]["premium_as_recorded"] == "$18,430.00"
-    assert data["vehicles"]["items"][0]["vin"] == "1FUJHHDR0LLLH1234"
+    assert data["vehicles"]["items"][0]["vin"] == "…LH1234"  # last 6 only (L4)
+    assert "1FUJHHDR0LLLH1234" not in str(outcome.envelope)
     assert "coverages" not in data
     assert data["collection_counts"]["coverages"] == 2
     assert "license_number" not in str(data["drivers"])
@@ -255,6 +256,37 @@ def test_oversized_results_are_replaced(world):
     assert outcome.status == "result_too_large"
 
 
+def test_only_a_tool_that_takes_a_page_is_offered_the_next_one(world):
+    engine, _, context, _, _ = world
+
+    class Paged(ToolInput):
+        page: int = 1
+
+    class Capped(ToolInput):
+        pass
+
+    def more(call, args):
+        return ToolResult(data=[], has_more=True, page=getattr(args, "page", 1))
+
+    registry = FeatureRegistry(
+        [
+            FeatureSpec(
+                "more",
+                (
+                    ToolSpec("paged_read", "x", Paged, more),
+                    ToolSpec("capped_read", "x", Capped, more),
+                ),
+            )
+        ]
+    )
+    executor = ToolExecutor(registry, unit_of_work_factory(engine))
+    allowed = {"paged_read", "capped_read"}
+    paged = run(executor, context, "paged_read", {"page": 2}, allowed=allowed).envelope
+    assert paged["has_more"] is True and paged["next_page"] == 3
+    capped = run(executor, context, "capped_read", {}, allowed=allowed).envelope
+    assert capped["has_more"] is True and capped["next_page"] is None
+
+
 def test_registry_rejects_unsafe_definitions():
     class Loose(ToolInput):
         model_config = ConfigDict(extra="allow")
@@ -346,7 +378,8 @@ def test_policy_compare_uses_the_recorded_prior_term(world):
     assert {"policy_number", "insured_name", "expiration_date"} <= fields
     assert "carrier_name" not in fields  # both Progressive
     assert {c["change"] for c in data["coverage_changes"]} == {"added"}
-    assert data["vehicles_added"] == ["1FUJHHDR0LLLH1234"]
+    assert data["vehicles_added"] == ["2020 Freightliner Cascadia (VIN …LH1234)"]
+    assert "1FUJHHDR0LLLH1234" not in str(outcome.envelope)
     assert data["drivers_added"] == ["Ayaz Driver"]
 
 
@@ -392,3 +425,123 @@ def test_policy_compare_without_a_prior_term_asks_for_one(world):
     )
     assert outcome.status == "rejected"
     assert outcome.envelope["error_code"] == "policy.no_prior_term"
+
+
+VIN = "1FUJHHDR0LLLH1234"
+RAW = (VIN, "jane.doe@example.com", "555-010-0199", "ops@rebber.example.com", "D1234567")
+
+
+def test_tool_results_never_carry_full_vins_emails_or_phones(world):
+    """L4: personal identifiers reach the model masked, in every read tool."""
+
+    from core.database import Customer
+    from core.history_model import PolicyHistory
+
+    engine, ids, context, _, executor = world
+    session = get_session(engine)
+    try:
+        customer = session.get(Customer, ids["rebber"])
+        customer.primary_email, customer.primary_phone = "jane.doe@example.com", "555-010-0199"
+        session.get(Policy, ids["auto"]).bitrix_contact_email = "ops@rebber.example.com"
+        session.add(
+            PolicyHistory(
+                policy_id=ids["auto"],
+                changes=[
+                    {"field": "vin", "old_value": None, "new_value": VIN},
+                    {
+                        "field": "bitrix_contact_email",
+                        "old_value": "jane.doe@example.com",
+                        "new_value": "ops@rebber.example.com",
+                    },
+                    {"field": "vehicles", "old_value": [], "new_value": [{"vin": VIN}]},
+                    {"field": "license_number", "old_value": None, "new_value": "D1234567"},
+                    {"field": "primary_phone", "old_value": None, "new_value": "555-010-0199"},
+                ],
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    tools = {"customer_get", "policy_get", "policy_history"}
+    outcomes = {
+        "customer": run(
+            executor,
+            context,
+            "customer_get",
+            {"customer_id": ids["rebber"], "include_contacts": True},
+            allowed=tools,
+        ),
+        "policy": run(
+            executor,
+            context,
+            "policy_get",
+            {
+                "policy_id": ids["auto"],
+                "sections": ["summary", "coverages", "vehicles", "drivers", "contacts"],
+            },
+            allowed=tools,
+        ),
+        "history": run(executor, context, "policy_history", {"policy_id": ids["auto"]}, tools),
+    }
+    for name, outcome in outcomes.items():
+        assert outcome.status == "ok", name
+        text = json.dumps(outcome.envelope, ensure_ascii=False)
+        for raw in RAW:
+            assert raw not in text, (name, raw)
+    assert outcomes["customer"].envelope["data"]["contacts"] == {
+        "email": "j…@example.com",
+        "phone": "…0199",
+    }
+    policy = outcomes["policy"].envelope["data"]
+    # Bitrix deal contact first (the address COI drafts use), then the customer's own.
+    assert policy["contacts"] == {
+        "emails": [
+            {"value": "o…@rebber.example.com", "source": "bitrix_deal_contact"},
+            {"value": "j…@example.com", "source": "servicing_customer"},
+        ],
+        "phones": [{"value": "…0199", "source": "servicing_customer"}],
+    }
+    assert policy["vehicles"]["items"][0]["vin"] == "…LH1234"
+    assert {item.get("vehicle_vin") for item in policy["coverages"]["items"]} == {None, "…LH1234"}
+    changes = {
+        change["field"]: change
+        for entry in outcomes["history"].envelope["data"]["entries"]
+        for change in entry["changes"]
+    }
+    assert changes["vin"]["new_value"] == "…LH1234"
+    assert changes["bitrix_contact_email"]["old_value"] == "j…@example.com"
+    assert changes["vehicles"]["new_value"] == [{"vin": "…LH1234"}]
+    assert changes["license_number"]["new_value"] == "…"
+    assert changes["primary_phone"]["new_value"] == "…0199"
+
+
+def test_tools_require_their_capabilities_from_the_current_role(world):
+    """L13: the role's capabilities now, not the reply's starting snapshot."""
+
+    _, ids, context, _, executor = world
+    args = {"policy_id": ids["auto"]}
+    demoted = executor.execute(
+        "policy_get",
+        args,
+        context=context,
+        allowed=READ_TOOLS,
+        check_active=lambda session: frozenset({Capability.AGENT_USE}),
+    )
+    assert demoted.status == "unavailable"
+    assert "9300217157" not in str(demoted.envelope)
+    current = executor.execute(
+        "policy_get",
+        args,
+        context=context,
+        allowed=READ_TOOLS,
+        check_active=lambda session: context.capabilities,
+    )
+    assert current.status == "ok"
+
+
+@pytest.mark.parametrize("query", [VIN, "…LH1234", "LLLH1234"])
+def test_policy_search_still_finds_a_vin_server_side(world, query):
+    _, ids, context, _, executor = world
+    outcome = run(executor, context, "policy_search", {"query": query})
+    assert [item["policy_id"] for item in outcome.envelope["data"]["policies"]] == [ids["auto"]]

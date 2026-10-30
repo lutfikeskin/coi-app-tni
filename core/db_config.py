@@ -21,6 +21,15 @@ def resolve_database_url(db_name: str = "insurance_data.db") -> str:
     return f"sqlite:///{sqlite_path}"
 
 
+def alembic_config_url(url: str) -> str:
+    """The URL as Alembic's configparser-backed Config must receive it.
+
+    Config interpolates ``%``, so a URL-encoded password (``p%40ss``) fails
+    with "invalid interpolation syntax" unless each ``%`` is doubled.
+    """
+    return url.replace("%", "%%")
+
+
 def is_postgres_url(url: str) -> bool:
     return url.startswith(("postgresql", "postgres+"))
 

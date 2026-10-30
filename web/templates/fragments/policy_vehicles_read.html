@@ -1,3 +1,27 @@
-{% with vehicle_editor=detail.editors.vehicles, csrf_token=request.state.web_session.csrf_token %}
-{% include "fragments/policy_vehicles_editor.html" %}
-{% endwith %}
+{% import "macros/policy_sections.html" as sections %}
+{% set shown = 5 %}
+<section id="policy-vehicles" class="policy-section" data-policy-section aria-labelledby="policy-vehicles-title">
+  {{ sections.read_head("policy-vehicles", "Vehicles", count=detail.vehicle_rows | length,
+     edit_href="/database/policies/%d/vehicles/edit" % detail.policy.id, can_edit=detail.can_edit,
+     notice=vehicle_notice, notice_tone=notice_tone or "success") }}
+  <div class="policy-card">
+    {% if detail.vehicle_rows %}
+    <div class="policy-table-scroll"><table class="policy-detail-table policy-vehicle-table">
+      <thead><tr><th scope="col">Year</th><th scope="col">Make / model</th><th scope="col">Type</th><th scope="col">VIN</th></tr></thead>
+      <tbody id="policy-vehicle-rows" class="policy-collapsible" data-ledger-collapsible>
+        {% for row in detail.vehicle_rows %}
+        <tr{% if loop.index > shown %} class="policy-extra-row"{% endif %}>
+          <td class="is-muted">{{ sections.value(row.year) }}</td>
+          <td><strong>{{ row.make_model or "Vehicle" }}</strong></td>
+          <td class="is-muted">{{ sections.value(row.vehicle_type) }}</td>
+          <td>{{ sections.value(row.vin, mono=true) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {{ sections.more_rows("policy-vehicle-rows", (detail.vehicle_rows | length) - shown, "vehicles") }}
+    {% else %}
+    <p class="policy-card-empty">No vehicles recorded.</p>
+    {% endif %}
+  </div>
+</section>

@@ -10,7 +10,6 @@ from typing import cast
 from sqlalchemy.engine import Engine
 
 from core.application.admin_service import AdminService
-from core.application.agent.settings import AgentSettings
 from core.application.artifact_storage import ArtifactStore
 from core.application.auth_workflow import AuthWorkflowService
 from core.application.bitrix_sync import BitrixSyncService
@@ -33,6 +32,8 @@ from core.application.job_dispatch import CeleryJobDispatcher, InlineJobDispatch
 from core.application.job_maintenance import JobMaintenanceService
 from core.application.job_operations import JobOperationsService
 from core.application.malware_scan import MalwareScanner, build_malware_scanner
+from core.application.notifications import NotificationService
+from core.application.policy_cancellations import PolicyCancellationService
 from core.application.policy_review import PolicyReviewService
 from core.application.policy_revisions import PolicyRevisionService
 from core.application.policy_services import PolicyPersistenceService, PolicyQueryService
@@ -50,10 +51,13 @@ from core.gmail_credentials import GmailCredentialService
 from core.platform.artifact_storage import ArtifactStorageSettings, build_artifact_store
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
 from core.platform.config import RuntimeSettings
+from core.platform.plugins import agent_plugin
 from core.platform.production import validate_production_environment
 from core.platform.unit_of_work import UnitOfWork
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
+from integrations.bitrix.cancellation_import import BitrixCancellationImportService
+from integrations.bitrix.contact_import import BitrixContactImportService
 
 
 def build_default_artifact_store() -> ArtifactStore:
@@ -85,12 +89,12 @@ class AppRuntime:
         self._malware_scanner = malware_scanner or build_malware_scanner(
             environment=os.environ.get("APP_ENV") or "development"
         )
-        self.agent_settings = AgentSettings.from_env()
-        self.agent_runtime_factory = None
         # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
         self.gmail_oauth_config = None
-        self._agent_registry = None
-        self._agent_actions = None
+        # The in-app assistant's settings and services; None when it is not installed
+        # (core/platform/plugins.py).
+        plugin = agent_plugin()
+        self.agent = plugin.attach(self) if plugin is not None else None
 
     def web_auth_attempts(self, session) -> WebAuthAttemptService:
         return WebAuthAttemptService(session)
@@ -382,6 +386,36 @@ class AppRuntime:
     ) -> BitrixPremiumImportService:
         return BitrixPremiumImportService(session, actor=actor)
 
+    def policy_cancellations(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> PolicyCancellationService:
+        return PolicyCancellationService(
+            session,
+            actor=actor,
+            listeners=(NotificationService(session).on_cancellation_event,),
+        )
+
+    def notifications(self, session) -> NotificationService:
+        return NotificationService(session)
+
+    def bitrix_cancellation_import(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> BitrixCancellationImportService:
+        return BitrixCancellationImportService(
+            session, self.policy_cancellations(session, actor=actor)
+        )
+
+    def bitrix_contact_import(
+        self,
+        session,
+        actor: AuditActor | None = None,
+    ) -> BitrixContactImportService:
+        return BitrixContactImportService(session, actor=actor)
+
     def bitrix_sync(
         self,
         session,
@@ -395,69 +429,3 @@ class AppRuntime:
             else self.settings.bitrix_sync_interval_hours
         )
         return BitrixSyncService(session, actor=actor, interval_hours=hours)
-
-    # In-app assistant ---------------------------------------------------------
-
-    def current_agent_settings(self) -> AgentSettings:
-        """Re-read the flag so ``AGENT_ENABLED=false`` stops work without a deploy."""
-
-        try:
-            current = AgentSettings.from_env()
-        except ValueError:
-            return AgentSettings()
-        if not current.enabled:
-            return current
-        return self.agent_settings
-
-    def agent_registry(self):
-        if self._agent_registry is None:
-            from core.application.agent.registry import build_default_registry
-
-            self._agent_registry = build_default_registry()
-        return self._agent_registry
-
-    def agent_actions(self):
-        if self._agent_actions is None:
-            from core.application.agent.features import build_default_actions
-
-            self._agent_actions = build_default_actions()
-        return self._agent_actions
-
-    def crm_client(self) -> BitrixClient:
-        """Bitrix client for interactive assistant calls: short timeout, one retry.
-
-        Chat must answer within the reply deadline, so it does not reuse the sync
-        client's long retry schedule.
-        """
-
-        url = resolve_bitrix_webhook_url(self.settings)
-        if not url:
-            from core.application.errors import ResourceNotFoundError
-
-            raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
-        return BitrixClient(url, timeout=10, retry_delays=(1.0,))
-
-    def agent_service(self, context: RequestContext, *, web_session_id: int | None):
-        from core.application.agent.executor import ToolExecutor
-        from core.application.agent.service import AgentService
-        from core.application.agent.skills import skill_catalog_text
-        from integrations.agent.pydantic_runtime import CODEC, build_gemini_runtime
-
-        factory = self.agent_runtime_factory or (
-            lambda settings: build_gemini_runtime(settings.model, self.settings.gemini_api_key)
-        )
-        registry = self.agent_registry()
-        return AgentService(
-            unit_of_work=self.unit_of_work,
-            settings=self.agent_settings,
-            registry=registry,
-            executor=ToolExecutor(registry, self.unit_of_work, runtime=self),
-            runtime_factory=factory,
-            codec=CODEC,
-            context=context,
-            web_session_id=web_session_id,
-            actions=self.agent_actions(),
-            app_runtime=self,
-            settings_source=self.current_agent_settings,
-            skills=skill_catalog_text,
-        )
