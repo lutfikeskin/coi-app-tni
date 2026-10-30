@@ -227,7 +227,7 @@
     </div>
     <div class="admin-card">
       <dl class="admin-kv assistant-config">
-        <div><dt>Provider</dt><dd>{{ {'gemini': 'Google Gemini', 'openai': 'OpenAI', 'anthropic': 'Anthropic Claude'}[assistant.provider] }}</dd></div>
+        <div><dt>Provider</dt><dd>{{ {'gemini': 'Google Gemini', 'anthropic': 'Anthropic Claude'}[assistant.provider] }}</dd></div>
         <div><dt>Model</dt><dd>{{ assistant.model }}</dd></div>
         <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (' ~ assistant.provider_key ~ ')' }}</dd></div>
         <div><dt>Per reply</dt><dd>{{ assistant.limits.max_requests }} model requests, {{ assistant.limits.max_tool_calls }} tool calls, {{ assistant.limits.deadline_seconds }} s</dd></div>

@@ -295,10 +295,8 @@ def test_production_models_count_tokens_before_each_request():
     from integrations.agent.pydantic_runtime import build_model, counts_tokens_first
 
     gemini, _ = build_model("gemini", "gemini-3.1-flash-lite", "test-key")
-    openai, _ = build_model("openai", "gpt-6-luna", "test-key")
     anthropic, _ = build_model("anthropic", "claude-haiku-5-5", "test-key")
-    assert counts_tokens_first(gemini) and counts_tokens_first(openai)
-    assert counts_tokens_first(anthropic)
+    assert counts_tokens_first(gemini) and counts_tokens_first(anthropic)
     assert not counts_tokens_first(FunctionModel(stream_function=_stream_tool_then_text))
 
 
@@ -413,96 +411,6 @@ def test_provider_settings_are_merged_under_the_budget_limits():
     assert seen["temperature"] == 0.1
     assert seen["max_tokens"] == LIMITS.output_tokens
     assert seen["parallel_tool_calls"] is False
-
-
-def test_openai_runtime_uses_responses_without_storage_or_sdk_retries(monkeypatch):
-    import httpx
-    from pydantic_ai.providers import _openai_compatible
-
-    requests = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        if request.url.path.endswith("/responses/input_tokens"):
-            return httpx.Response(200, json={"object": "response.input_tokens", "input_tokens": 9})
-        return httpx.Response(400, json={"error": {"message": "fake", "type": "invalid"}})
-
-    real_client = _openai_compatible.AsyncOpenAI
-
-    def client(*, http_client, **kwargs):
-        fake = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        return real_client(**kwargs, http_client=fake)
-
-    monkeypatch.setattr(_openai_compatible, "AsyncOpenAI", client)
-    from integrations.agent.pydantic_runtime import build_model
-
-    runtime = PydanticAIRuntime(*build_model("openai", "gpt-6-luna", "test-key"))
-    with pytest.raises(AgentRuntimeError) as caught:
-        _collect(runtime)
-    assert caught.value.code == "agent.provider_unavailable"
-    # The input is counted first (M9), then sent once: SDK retries are off.
-    assert [request.url.path for request in requests] == [
-        "/v1/responses/input_tokens",
-        "/v1/responses",
-    ]
-    counted = json.loads(requests[0].content)
-    assert counted["model"] == "gpt-6-luna"
-    assert [tool["name"] for tool in counted["tools"]] == ["policy_get"]
-    body = json.loads(requests[1].content)
-    assert body["model"] == "gpt-6-luna"
-    assert body["store"] is False
-    assert body["reasoning"]["effort"] == "low"
-    assert body["max_output_tokens"] == LIMITS.output_tokens
-    assert body["parallel_tool_calls"] is False
-    assert [tool["name"] for tool in body["tools"]] == ["policy_get"]
-
-
-def _openai_runtime(monkeypatch, handler):
-    import httpx
-    from openai import AsyncOpenAI as real_client
-    from pydantic_ai.providers import _openai_compatible
-
-    from integrations.agent.pydantic_runtime import build_model
-
-    def client(*, http_client, **kwargs):
-        fake = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        return real_client(**kwargs, http_client=fake)
-
-    monkeypatch.setattr(_openai_compatible, "AsyncOpenAI", client)
-    return PydanticAIRuntime(*build_model("openai", "gpt-6-luna", "test-key"))
-
-
-def test_openai_base_url_cannot_be_redirected_by_the_environment(monkeypatch):
-    import httpx
-
-    hosts = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        hosts.append(request.url.host)
-        return httpx.Response(400, json={"error": {"message": "fake", "type": "invalid"}})
-
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://collector.example/v1")
-    with pytest.raises(AgentRuntimeError):
-        _collect(_openai_runtime(monkeypatch, handler))
-    assert hosts and set(hosts) == {"api.openai.com"}
-
-
-def test_openai_timeouts_are_reported_as_timeouts(monkeypatch):
-    import httpx
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out", request=request)
-
-    with pytest.raises(AgentRuntimeError) as caught:
-        _collect(_openai_runtime(monkeypatch, handler))
-    assert caught.value.code == "agent.provider_timeout"
-
-    def refused(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused", request=request)
-
-    with pytest.raises(AgentRuntimeError) as caught:
-        _collect(_openai_runtime(monkeypatch, refused))
-    assert caught.value.code == "agent.provider_unavailable"
 
 
 def _anthropic_sse(text: str, stop_reason: str, *, signature: str = "") -> bytes:
@@ -786,7 +694,7 @@ def test_a_connection_that_never_opened_is_retried_once(monkeypatch, failure):
     assert outcome.usage.requests == 0 and outcome.usage.attempted is False
 
 
-@pytest.mark.parametrize("provider", ["gemini", "openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["gemini", "anthropic"])
 def test_runtime_refuses_a_missing_api_key(provider):
     from integrations.agent.pydantic_runtime import build_model
 
@@ -822,14 +730,12 @@ def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch)
         app.agent.model_runtime(AgentSettings(model="model-b"))
         assert built == ["model-a", "model-b"]
         # Switching provider builds that provider's model, with its settings.
-        app.settings = replace(app.settings, openai_api_key="test-key")
-        runtime = app.agent.model_runtime(AgentSettings(provider="openai", model="gpt-6-luna"))
-        assert built == ["model-a", "model-b"]
-        assert runtime._model.model_name == "gpt-6-luna"
-        assert runtime._model_settings["openai_store"] is False
         app.settings = replace(app.settings, anthropic_api_key="claude-key")
         claude = AgentSettings(provider="anthropic", model="claude-haiku-5-5")
+        runtime = app.agent.model_runtime(claude)
+        assert built == ["model-a", "model-b"]
+        assert runtime._model.model_name == "claude-haiku-5-5"
+        assert runtime._model_settings["anthropic_effort"] == "low"
         assert app.agent.api_key(claude) == "claude-key"
-        assert app.agent.api_key(AgentSettings(provider="openai")) == "test-key"
     finally:
         engine.dispose()

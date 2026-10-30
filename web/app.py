@@ -89,7 +89,6 @@ def _build_runtime(settings: WebSettings) -> AppRuntime:
     runtime_settings = replace(
         RuntimeSettings.from_env(),
         gemini_api_key=settings.gemini_api_key,
-        openai_api_key=settings.openai_api_key,
         anthropic_api_key=settings.anthropic_api_key,
     )
     runtime = AppRuntime(
