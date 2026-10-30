@@ -799,11 +799,11 @@ def test_claude_token_limits_default_to_twice_the_others():
     assert claude.output_tokens == AgentSettings().output_tokens
     explicit = AgentSettings.from_env({**base, "AGENT_INPUT_TOKENS": "30000"})
     assert explicit.input_tokens == 30_000
-    openai = AgentSettings.from_env({**base, "AGENT_PROVIDER": "openai"})
-    assert (openai.input_tokens, openai.daily_tokens) == (24_000, 2_000_000)
+    gemini = AgentSettings.from_env({**base, "AGENT_PROVIDER": "gemini"})
+    assert (gemini.input_tokens, gemini.daily_tokens) == (24_000, 2_000_000)
     # The larger limit is room for Claude's denser count, not for more history.
-    assert claude.history_bytes == openai.history_bytes == 48_000
-    # A per-user limit set for OpenAI can be below Claude's reservation; the error
+    assert claude.history_bytes == gemini.history_bytes == 48_000
+    # A per-user limit set for Gemini can be below Claude's reservation; the error
     # shows the doubled input limit that raised it.
     with pytest.raises(ValueError, match=r"8 x \(48000 \+ 2048\) = 400384"):
         AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": "300000"})

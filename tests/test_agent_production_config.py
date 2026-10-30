@@ -18,12 +18,10 @@ def test_enabled_assistant_needs_model_and_credential(production_env):
         validate_production_environment(production_env)
     production_env["GEMINI_API_KEY"] = "configured"
     validate_production_environment(production_env)
-    # OpenAI needs its own key; the Gemini key does not count.
+    # OpenAI is no longer a provider.
     production_env.update({"AGENT_PROVIDER": "openai", "AGENT_MODEL": "gpt-6-luna"})
-    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+    with pytest.raises(ValueError, match="AGENT_PROVIDER"):
         validate_production_environment(production_env)
-    production_env["OPENAI_API_KEY"] = "configured"
-    validate_production_environment(production_env)
     production_env.update({"AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "claude-haiku-5-5"})
     with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
         validate_production_environment(production_env)
@@ -83,8 +81,8 @@ def test_a_running_bot_needs_the_assistant_and_its_key(bot_env):
     bot_env["BITRIX_BOT_ENABLED"] = "true"
     with pytest.raises(ValueError, match="AGENT_ENABLED=true"):
         validate_production_environment(bot_env, role="bitrix-bot")
-    bot_env.update({"AGENT_ENABLED": "true", "AGENT_PROVIDER": "openai", "AGENT_MODEL": "m"})
-    with pytest.raises(ValueError, match="OPENAI_API_KEY on the bitrix-bot service"):
+    bot_env.update({"AGENT_ENABLED": "true", "AGENT_PROVIDER": "anthropic", "AGENT_MODEL": "m"})
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY on the bitrix-bot service"):
         validate_production_environment(bot_env, role="bitrix-bot")
-    bot_env["OPENAI_API_KEY"] = "configured"
+    bot_env["ANTHROPIC_API_KEY"] = "configured"
     validate_production_environment(bot_env, role="bitrix-bot")
