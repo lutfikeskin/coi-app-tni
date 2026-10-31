@@ -48,9 +48,8 @@ from core.application.agent.daily_summary.ccm import (
 )
 from core.application.agent.daily_summary.profiles import profile_for, shape
 from core.application.agent.daily_summary.settings import SheetsSettings, funnel_client
-from core.application.agent.features.bitrix import (
+from core.application.agent.features.bitrix.common import (
     READ,
-    ServiceRequestSummaryInput,
     _batch_all,
     _batch_command,
     _count,
@@ -60,6 +59,9 @@ from core.application.agent.features.bitrix import (
     _option,
     _people,
     _stage_table,
+)
+from core.application.agent.features.bitrix.service_requests import (
+    ServiceRequestSummaryInput,
     crm_service_request_summary,
 )
 from core.application.agent.logs import log_failure

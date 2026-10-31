@@ -289,7 +289,7 @@ def test_slash_commands(world):
 
 
 def test_summary_is_the_tools_card_with_deal_links_and_no_model(world, monkeypatch):
-    from core.application.agent.features.bitrix import clear_option_cache
+    from core.application.agent.features.bitrix.common import clear_option_cache
     from integrations.bitrix.client import BitrixClient
     from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
     from tests.test_daily_summary import stock_portal
@@ -325,7 +325,7 @@ def test_summary_is_the_tools_card_with_deal_links_and_no_model(world, monkeypat
 
 
 def test_charts_bitrix_refused_are_said_in_one_line_after_the_numbers(world, monkeypatch):
-    from core.application.agent.features.bitrix import clear_option_cache
+    from core.application.agent.features.bitrix.common import clear_option_cache
     from integrations.bitrix.client import BitrixClient
     from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
     from tests.test_daily_summary import stock_portal
@@ -349,7 +349,7 @@ def test_charts_bitrix_refused_are_said_in_one_line_after_the_numbers(world, mon
 def _summary_portal(world, monkeypatch):
     """The fake portal with Oct 23's deals, and the sheets on a fake BigQuery."""
 
-    from core.application.agent.features.bitrix import clear_option_cache
+    from core.application.agent.features.bitrix.common import clear_option_cache
     from integrations.bitrix.client import BitrixClient
     from tests.test_agent_bitrix import WEBHOOK, FakeBitrix
     from tests.test_daily_summary import stock_portal
