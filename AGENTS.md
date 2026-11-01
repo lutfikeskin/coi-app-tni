@@ -14,9 +14,13 @@ Historical presentation baseline:
 feat/htmx-jinja-migration
 ```
 
-`main` is FastAPI / Jinja / HTMX, deployed on Railway. Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. `legacy/streamlit` is retired and unused; do not develop on it.
+`main` is FastAPI / Jinja / HTMX. Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. `legacy/streamlit` is retired and unused; do not develop on it.
 
-Railway is the current production host. The company plans to move to self-hosting on its own private servers, so keep deployment and configuration host-neutral.
+Production is moving from Railway to the company's own servers, which the company IT team deploys from a GitLab mirror of this repository. Keep deployment and configuration host-neutral; current topology lives in `docs/OPERATIONS.md`. A push to the mirror's `master` deploys to production: never push there without the maintainer's explicit go-ahead.
+
+### Working with these rules
+
+These rules are defaults, written from what was known when each was added. They are not a reason to ship a worse solution. If a rule blocks a clearly better approach, say so, show the evidence (a measurement, a failing case, a simpler design), and propose changing the rule. Do not silently work around it, and do not silently comply. The Database and Security / Data Handling rules are the exception: never relax them without the maintainer's explicit approval.
 
 Reusable subagents should remain role-specific and implementation-agnostic. They are expected to read this file, the active ExecPlan, the current task, and the repository before acting.
 
@@ -116,7 +120,7 @@ pytest tests/test_accuracy.py -v                                      # live acc
 
 ### Identifier protection
 
-Identifier redaction before Gemini exists only on the unmerged `feat/identifier-protection-before-gemini` branch; `main` uploads PDFs unredacted (see `docs/IDENTIFIER_PROTECTION.md`).
+`main` uploads PDFs to Gemini unredacted. Current status and the requirements any redaction must meet are in `docs/IDENTIFIER_PROTECTION.md`.
 
 ### Operational checks
 
@@ -280,6 +284,8 @@ Current extraction non-goals:
 - repeated AI verifier loops.
 
 Do not build a generic document extraction platform.
+
+These non-goals limit what we build by default, not what we may test. A bounded experiment measured against the evaluation baseline (for example, sending a PDF's native text instead of the file) is welcome; adopt it only if it measurably wins on accuracy, cost, latency, or data exposure.
 
 ---
 
