@@ -1,0 +1,11 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<div class="database-page">
+{% include "fragments/database_page_header.html" %}
+{% set database_tab_target = true %}
+{% include "fragments/database_tabs.html" %}
+<div id="database-page-content">
+{% include "fragments/database_pending_content.html" %}
+</div>
+</div>
+{% endblock %}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core.application.usage_service import UsageService
 from core.database import get_db_engine, get_session
+from core.platform.pdf_sandbox import SandboxedPdf
 
 from .gemini_transport import GeminiTransport
 from .pipeline import ExtractionPipeline
@@ -19,6 +20,7 @@ def process_pdf(
     correlation_id: str | None = None,
     session=None,
     actor_user_id: int | None = None,
+    pdf_document: SandboxedPdf | None = None,
 ):
     """Compose the configured provider and run the extraction pipeline."""
     owns_session = session is None
@@ -44,6 +46,7 @@ def process_pdf(
             user_document_type=user_document_type,
             correlation_id=correlation_id,
             actor_user_id=actor_user_id,
+            pdf_document=pdf_document,
         )
     finally:
         if owns_session:

@@ -63,6 +63,12 @@ The suite includes architecture guards in `tests/test_architecture_boundaries.py
 
 Also run the smallest affected-domain tests while iterating; the full deterministic suite is the closure gate.
 
+## Running the CI jobs locally
+
+`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`). On Windows, run it from Git Bash.
+
+It uses a Python 3.12 venv with `requirements.lock` installed, `.venv-ci` in the main checkout by default (`CI_VENV` to change it); `--sync` creates or updates it and installs Playwright's Chromium. `postgresql` needs a local PostgreSQL reachable as your user (`PG_ADMIN_URL`) and uses a throwaway `coi_ci_local` database; `image-smoke` needs Docker running. A job whose tool is missing is reported as SKIPPED, never as passed.
+
 ## Focused checks by change area
 
 The commands below are starting points—adjust them after inspecting the affected code and behavior.
@@ -82,7 +88,7 @@ The commands below are starting points—adjust them after inspecting the affect
 | Web auth/security | `pytest tests/test_web_auth.py tests/test_web_sessions.py tests/test_web_rate_limit.py -v` |
 | Database web workflows | `pytest tests/test_web_database.py tests/test_policy_collection_edits.py tests/test_customer_query.py -v` |
 | Durable jobs/artifacts | `pytest tests/test_job_dispatch.py tests/test_job_maintenance.py tests/test_report_jobs.py tests/test_artifact_storage_fs.py tests/test_artifact_storage_s3.py -v` |
-| Bitrix | `pytest tests/test_bitrix_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py tests/test_policy_history_query.py tests/test_web_database.py -v` |
+| Bitrix | `pytest tests/test_bitrix_sync.py tests/test_bitrix_incremental_sync.py tests/test_web_bitrix.py tests/test_bitrix_premium_import.py tests/test_policy_history_query.py tests/test_web_database.py -v` |
 | Revision backfill | `pytest tests/test_policy_revision_backfill.py tests/test_policy_revision_backfill_postgres.py -v` |
 | PostgreSQL bootstrap | `pytest tests/test_stamp_alembic_head.py tests/test_postgres_integration.py tests/test_postgres_lifecycle.py -v` |
 | Documentation contracts | `pytest tests/test_documentation_contracts.py -v` |
@@ -182,8 +188,10 @@ Schema, cutover, worker, object-storage, and recovery changes require the focuse
 
 Set `DATABASE_URL` to an isolated, Alembic-current PostgreSQL test database before running the integration and contention suite. Set `POSTGRES_ADMIN_URL` to a PostgreSQL administration database when running lifecycle tests; those tests create UUID-named databases owned by the application role and force-drop only those generated databases during fixture cleanup. Omit the admin URL to skip lifecycle creation explicitly.
 
+The fixtures refuse a `DATABASE_URL` whose database name does not start with `coi_pytest_` or end with `_test` (a local host alone is not enough, since a local copy of production also lives there); set `COI_POSTGRES_TESTS_ALLOW_ANY=1` only to override that on purpose. Tests without the `postgres` marker never see `DATABASE_URL` or `SQLITE_DB_PATH`, so an exported value cannot send them to a real database.
+
 ```bash
-DATABASE_URL="postgresql+psycopg2://coi_app@127.0.0.1:5432/<test_db>" \
+DATABASE_URL="postgresql+psycopg2://coi_app@127.0.0.1:5432/coi_app_test" \
 POSTGRES_ADMIN_URL="postgresql+psycopg2:///postgres" \
 pytest -m postgres tests/test_postgres_lifecycle.py tests/test_postgres_integration.py tests/test_identity_assignment_postgres.py tests/test_job_concurrency_postgres.py -v
 ```

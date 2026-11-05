@@ -1,5 +1,6 @@
 """Document delivery: frozen recipients, attachments, draft links and safe retries."""
 
+import hashlib
 import json
 from urllib.parse import parse_qs, urlparse
 
@@ -337,6 +338,21 @@ def test_single_draft_click_fetches_artifact_bytes_exactly_once(monkeypatch, tmp
         assert response.status_code == 200
         assert len(fetches) == 1
 
+    # The issuance fingerprints the exact attachment without a second fetch.
+    _assert_issuances_fingerprint_attachments(engine, "gmail_draft")
+
+
+def _assert_issuances_fingerprint_attachments(engine, delivery_channel):
+    with UnitOfWork(engine) as uow:
+        attachments = {
+            op.holder_name: hashlib.sha256(op.attachment_pdf).hexdigest()
+            for op in uow.session.query(COIEmailOperation).filter_by(status="succeeded")
+        }
+        issuances = uow.session.query(DocumentIssuance).filter_by(delivery_channel=delivery_channel)
+        recorded = {row.holder_name: row.content_sha256 for row in issuances}
+    assert recorded
+    assert recorded == attachments
+
 
 def test_bulk_confirm_does_not_fetch_artifact_bytes(monkeypatch, tmp_path):
     engine, user_id, session, policy_id = _setup(monkeypatch, tmp_path, "bulkfetch.db")
@@ -358,6 +374,8 @@ def test_bulk_confirm_does_not_fetch_artifact_bytes(monkeypatch, tmp_path):
         )
         assert confirmed.status_code == 200
         assert fetches == []
+
+    _assert_issuances_fingerprint_attachments(engine, "bulk_gmail_draft")
 
 
 def _second_operator(engine, *, email: str = "other@example.com"):
@@ -438,6 +456,12 @@ def test_owner_can_reconcile_own_ambiguous_draft(monkeypatch, tmp_path):
         lambda gmail_service, message_id: {"id": "draft-9", "message": {"id": "msg-9"}},
     )
     own_uuid = _ambiguous_operation(engine, actor_user_id=owner_id, policy_id=policy_id)
+    # Reconciled after the attachment bytes' retention ran: only the hash remains.
+    with UnitOfWork(engine) as uow:
+        uow.session.query(COIEmailOperation).filter_by(operation_uuid=own_uuid).update(
+            {"attachment_pdf": None}
+        )
+        uow.commit()
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -447,10 +471,20 @@ def test_owner_can_reconcile_own_ambiguous_draft(monkeypatch, tmp_path):
             data={"_csrf": session.csrf_token, "operation_uuid": own_uuid},
             headers={"X-CSRF-Token": session.csrf_token},
         )
+        # Reconciling an already-confirmed draft must not record it twice.
+        again = client.post(
+            f"{job_url}/gmail-draft/reconcile",
+            data={"_csrf": session.csrf_token, "operation_uuid": own_uuid},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
 
     assert response.status_code == 200
+    assert again.status_code == 200
     assert "Gmail draft operation was not found." not in response.text
     with UnitOfWork(engine) as uow:
         row = uow.session.query(COIEmailOperation).filter_by(operation_uuid=own_uuid).one()
         assert row.status == "succeeded"
         assert row.provider_draft_id == "draft-9"
+        # The confirmed draft counts as a delivery of its exact attachment.
+        deliveries = uow.session.query(DocumentIssuance).filter_by(delivery_channel="gmail_draft")
+        assert [d.content_sha256 for d in deliveries] == [row.attachment_sha256]

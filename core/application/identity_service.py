@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -194,8 +195,15 @@ class IdentityService:
         create_first_name: str = "",
         create_last_name: str = "",
         create_separate_account: bool = False,
+        evidence_categories: Sequence[str] = (),
     ) -> AccountAssignmentDecision:
-        """Apply an explicit operator assignment; names never select identity."""
+        """Apply an explicit operator assignment; names never select identity.
+
+        ``evidence_categories`` are appended to the recorded decision's
+        evidence (for example ``bitrix_deal_contact``). They are provenance,
+        not part of the request, so they do not change the idempotency
+        fingerprint.
+        """
         if not idempotency_key:
             raise ValueError("An idempotency key is required.")
         first_name = (create_first_name or "").strip()
@@ -331,15 +339,18 @@ class IdentityService:
             account_id=resolved_account_id,
             customer_id=customer_id,
             action=action,
-            evidence_categories=(
-                ["operator_created_person", "operator_created_separate_account"]
-                if creating_person and create_separate_account
-                else ["operator_created_person"]
-                if creating_person
-                else ["operator_created_separate_account"]
-                if create_separate_account
-                else ["operator_selected_ids"]
-            ),
+            evidence_categories=[
+                *(
+                    ["operator_created_person", "operator_created_separate_account"]
+                    if creating_person and create_separate_account
+                    else ["operator_created_person"]
+                    if creating_person
+                    else ["operator_created_separate_account"]
+                    if create_separate_account
+                    else ["operator_selected_ids"]
+                ),
+                *(str(category) for category in evidence_categories if str(category).strip()),
+            ],
             actor_id=actor_id,
             correlation_id=correlation_id,
             idempotency_key=idempotency_key,
@@ -564,6 +575,28 @@ class IdentityService:
         self.session.add(party)
         self.session.flush()
         customer.party_id = party.id
+        return customer
+
+    def ensure_customer_for_party(self, *, tenant_id: int, party_id: int) -> Customer:
+        """Return the Customer bridge for an active person party, creating it if missing."""
+        party = self.session.get(Party, party_id)
+        if (
+            party is None
+            or int(party.tenant_id) != int(tenant_id)
+            or party.party_type != "person"
+            or party.status != "active"
+        ):
+            raise ValueError("Servicing customer must be an active person in this tenant.")
+        customer = (
+            self.session.query(Customer)
+            .filter(Customer.party_id == party.id)
+            .order_by(Customer.id)
+            .first()
+        )
+        if customer is None:
+            customer = Customer(full_name=party.display_name, party_id=party.id)
+            self.session.add(customer)
+            self.session.flush()
         return customer
 
     def _create_separate_commercial_account(

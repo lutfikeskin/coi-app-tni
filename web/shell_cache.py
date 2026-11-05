@@ -18,6 +18,7 @@ class ShellStatusCache:
         self._lock = Lock()
         self._usage: tuple[float, tuple[float, int]] | None = None
         self._gmail: dict[int, tuple[float, GmailStatusView]] = {}
+        self._unread: dict[int, tuple[float, int]] = {}
 
     def _expires_at(self) -> float:
         return time.monotonic() + self._ttl_seconds
@@ -56,3 +57,22 @@ class ShellStatusCache:
             return
         with self._lock:
             self._gmail.pop(user_id, None)
+
+    def get_unread(self, user_id: int) -> int | None:
+        now = time.monotonic()
+        with self._lock:
+            cached = self._unread.get(user_id)
+            if cached is None or cached[0] <= now:
+                self._unread.pop(user_id, None)
+                return None
+            return cached[1]
+
+    def put_unread(self, user_id: int, count: int) -> None:
+        with self._lock:
+            self._unread[user_id] = (self._expires_at(), int(count))
+
+    def invalidate_unread(self, user_id: int | None) -> None:
+        if user_id is None:
+            return
+        with self._lock:
+            self._unread.pop(user_id, None)

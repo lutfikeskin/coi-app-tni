@@ -37,6 +37,7 @@ from core.application.identity_service import ReviewIdentityDecision
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
+from core.platform.bitrix_scheduler import queue_changed_sync_after_save
 from web.errors import _application_status
 from web.htmx import (
     HTMX_VARY_HEADERS,
@@ -936,6 +937,9 @@ async def process_policies_job_save(
             draft_notice_tone="error",
             status_code=_application_status(exc),
         )
+    if result.disposition == "saved":
+        # Bring the new policy's Bitrix deal, premium, and people in soon.
+        queue_changed_sync_after_save(request.app.state.runtime)
     # "Save and create documents" → go directly to COI creation for the saved policy
     if create_documents:
         if result.policy_id is not None:
@@ -1032,6 +1036,7 @@ async def process_policies_manual_entry_submit(
         if success:
             uow.commit()
     if success:
+        queue_changed_sync_after_save(request.app.state.runtime)
         return RedirectResponse("/policies/process?manual_saved=1", status_code=303)
     view = present_process_policies_manual_entry(values=submitted, error=message)
     shell = build_shell_context(request, context)

@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from core import business_time
 from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
 from core.application.errors import ApplicationValidationError, FieldError
-from web.presenters.audit import AuditFilters, present_audit_results, validate_audit_filters
-from web.routes.shell import build_shell_context
 from web.htmx import HTMX_VARY_HEADERS, wants_partial_page
+from web.presenters.audit import (
+    AuditFilters,
+    object_type_label,
+    present_audit_results,
+    validate_audit_filters,
+)
+from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["audit-log"])
@@ -110,11 +116,19 @@ def audit_log(
         return templates.TemplateResponse(
             request=request,
             name="fragments/audit_results.html",
-            context={"results": results},
+            context={"results": results, "export_oob": True},
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     shell = build_shell_context(request, context)
-    shell.update({"page_title": "Audit Log", "filters": filters, "options": options, "results": results})
+    shell.update(
+        {
+            "page_title": "Audit Log",
+            "filters": filters,
+            "options": options,
+            "results": results,
+            "object_type_label": object_type_label,
+        }
+    )
     return templates.TemplateResponse(
         request=request,
         name="pages/audit_log.html",
@@ -165,7 +179,7 @@ def export_audit_log(
             object_type=filters.object_type or None,
         )
         service.record_export(actor=context.actor, source="web_audit_log")
-    filename = f"audit-log-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}.csv"
+    filename = f"audit-log-{business_time.now().strftime('%Y%m%d-%H%M%S')}.csv"
     return Response(
         content=payload,
         media_type="text/csv; charset=utf-8",

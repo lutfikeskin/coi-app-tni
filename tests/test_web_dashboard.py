@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
+from core import business_time
 from core.application.web_sessions import WebSessionService
 from core.database import AppUser, Policy, Vehicle, init_db
 from core.platform.unit_of_work import UnitOfWork
@@ -26,7 +27,7 @@ def _seed(engine):
         uow.session.add(user)
         uow.session.flush()
         web_session = WebSessionService(uow.session).create(int(user.id))
-        today = date.today()
+        today = business_time.today()
         soon = Policy(
             policy_number="DASH-SOON",
             insured_name="Soon Freight LLC",
@@ -92,9 +93,7 @@ def test_dashboard_quick_lookup_is_url_backed_and_links_to_workflows(monkeypatch
     engine = init_db(str(db_path))
     session = _seed(engine)
     with UnitOfWork(engine) as uow:
-        policy_id = int(
-            uow.session.query(Policy).filter_by(policy_number="DASH-SOON").one().id
-        )
+        policy_id = int(uow.session.query(Policy).filter_by(policy_number="DASH-SOON").one().id)
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
@@ -104,8 +103,8 @@ def test_dashboard_quick_lookup_is_url_backed_and_links_to_workflows(monkeypatch
     assert match.status_code == 200
     assert 'value="Soon Freight"' in match.text
     assert "DASH-SOON" in match.text
-    assert f'/database/policies/{policy_id}?back=/dashboard' in match.text
-    assert f'/coi/create?policy_id={policy_id}' in match.text
+    assert f"/database/policies/{policy_id}?back=/dashboard" in match.text
+    assert f"/coi/create?policy_id={policy_id}" in match.text
     assert "DASH-LATER" not in match.text.split('class="lookup-results"', 1)[1]
     assert empty.status_code == 200
     assert "No policies match “does-not-exist”." in empty.text

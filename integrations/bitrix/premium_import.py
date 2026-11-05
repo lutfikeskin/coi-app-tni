@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy.orm import Session
 
@@ -29,6 +30,7 @@ from integrations.bitrix.client import (
     BitrixClient,
     parse_bitrix_money,
 )
+from integrations.bitrix.policy_numbers import read_policy_number
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,8 @@ class BitrixPremiumRecord:
         stage_options: dict[str, str] | None = None,
     ) -> BitrixPremiumRecord | None:
         money = parse_bitrix_money(item.get(PREMIUM_PRICE_FIELD))
-        policy_number = str(item.get(NEW_POLICY_NUMBER_FIELD) or "").strip()
+        # A note typed after the number is ignored; an unreadable field matches nothing.
+        policy_number = read_policy_number(item.get(NEW_POLICY_NUMBER_FIELD)).number or ""
         if not policy_number:
             return None
         carrier_id = str(item.get(NEW_INSURANCE_COMPANY_FIELD) or "").strip() or None
@@ -126,6 +129,11 @@ class BitrixPremiumApplyResult:
     metadata_updated_count: int
     failed_count: int
     messages: list[str]
+    # Deals that failed or went stale before they could be applied: worth
+    # reading again on the next run.
+    retry_deal_ids: tuple[str, ...] = ()
+    # Deals left alone because Bitrix no longer shows what the preview showed.
+    changed_in_bitrix_count: int = 0
 
 
 def records_from_client(
@@ -135,14 +143,25 @@ def records_from_client(
     stage_ids: list[str] | None = None,
     require_premium: bool = True,
 ) -> list[BitrixPremiumRecord]:
+    return records_from_items(
+        client,
+        client.fetch_premium_deals(
+            max_records=max_records,
+            stage_ids=stage_ids,
+            require_premium=require_premium,
+        ),
+    )
+
+
+def records_from_items(client: BitrixClient, items: Iterable[dict]) -> list[BitrixPremiumRecord]:
+    """Premium records for already-fetched deal items (carrier and stage names resolved)."""
+    items = list(items)
+    if not items:
+        return []
     carrier_options = client.enum_options(NEW_INSURANCE_COMPANY_FIELD)
     stage_options = client.stage_options()
     records: list[BitrixPremiumRecord] = []
-    for item in client.fetch_premium_deals(
-        max_records=max_records,
-        stage_ids=stage_ids,
-        require_premium=require_premium,
-    ):
+    for item in items:
         record = BitrixPremiumRecord.from_item(
             item,
             carrier_options=carrier_options,
@@ -174,6 +193,98 @@ def _preview_is_current(policy: Policy, match: BitrixPremiumMatch) -> bool:
     if match.policy_version is None:
         return False
     return int(policy.version or 0) == int(match.policy_version)
+
+
+def _amount(value: str) -> Decimal | str:
+    try:
+        return Decimal(value)
+    except (InvalidOperation, ValueError):
+        return value
+
+
+def _deal_state(record: BitrixPremiumRecord) -> tuple:
+    """The deal fields apply acts on: the number it matches by, the premium it
+    writes, the people it links, and the stage the preview was filtered by.
+
+    Carrier and expiration are shown but never written, so they are left out.
+    """
+    return (
+        normalize_policy_number(record.policy_number),
+        record.has_premium,
+        _amount(record.premium_amount or ""),
+        (record.premium_currency or "").upper(),
+        record.stage_id or None,
+        record.contact_id or None,
+        record.sales_manager_id or None,
+        record.responsible_agent_id or None,
+    )
+
+
+@dataclass(frozen=True)
+class BitrixRecheck:
+    """Previewed matches split by whether Bitrix still shows the same deal."""
+
+    current: list[BitrixPremiumMatch]
+    changed: list[BitrixPremiumMatch]
+
+
+def recheck_with_bitrix(
+    client: BitrixClient, matches: Iterable[BitrixPremiumMatch]
+) -> BitrixRecheck:
+    """Read the previewed deals again just before apply.
+
+    A stored preview can be up to its TTL old, and someone may have edited the
+    deal in Bitrix since. A deal that is gone, lost its number, or differs in a
+    field apply acts on goes to ``changed``. Call this with no database
+    transaction open. Raises ``BitrixApiError`` when Bitrix cannot answer in
+    full, so the caller applies nothing rather than unverified values.
+    """
+    matches = list(matches)
+    if not matches:
+        return BitrixRecheck(current=[], changed=[])
+    items = client.fetch_deals_by_ids([match.bitrix.deal_id for match in matches])
+    if listing_truncated(client):
+        raise BitrixApiError("Bitrix did not return every previewed deal.")
+    fresh: dict[str, tuple | None] = {}
+    for item in items:
+        deal_id = str(item.get("id") or "").strip()
+        record = BitrixPremiumRecord.from_item(item)
+        fresh[deal_id] = _deal_state(record) if record is not None else None
+    current: list[BitrixPremiumMatch] = []
+    changed: list[BitrixPremiumMatch] = []
+    for match in matches:
+        state = fresh.get(match.bitrix.deal_id)
+        if state is not None and state == _deal_state(match.bitrix):
+            current.append(match)
+        else:
+            changed.append(match)
+    # The deal still names the same people, but their email or display name
+    # may have changed since the preview: look them up again, as the preview
+    # did, so apply never writes a stale contact email. A failed lookup marks
+    # the values unknown and apply keeps what the policy has.
+    current, _ = resolve_deal_people(client, current)
+    return BitrixRecheck(current=current, changed=changed)
+
+
+def with_bitrix_changes(
+    result: BitrixPremiumApplyResult, changed: Iterable[BitrixPremiumMatch]
+) -> BitrixPremiumApplyResult:
+    """Count deals that ``recheck_with_bitrix`` held back as skipped, with a reason."""
+    changed = list(changed)
+    if not changed:
+        return result
+    deal_ids = {match.bitrix.deal_id for match in changed if match.bitrix.deal_id}
+    return replace(
+        result,
+        skipped_count=result.skipped_count + len(changed),
+        changed_in_bitrix_count=result.changed_in_bitrix_count + len(changed),
+        messages=[
+            *result.messages,
+            f"{len(changed):,} deal(s) changed in Bitrix since the preview and were not "
+            "applied; fetch the preview again.",
+        ],
+        retry_deal_ids=tuple(sorted(set(result.retry_deal_ids) | deal_ids)),
+    )
 
 
 @dataclass(frozen=True)
@@ -242,7 +353,11 @@ def resolve_deal_people(
 def apply_bitrix_metadata(
     policy: Policy, match: BitrixPremiumMatch, *, synced_at: datetime | None = None
 ) -> bool:
-    """Update Bitrix link metadata on a matched policy. Returns True when fields changed."""
+    """Update Bitrix link metadata on a matched policy. Returns True when fields changed.
+
+    ``premium_synced_at`` is stamped only when something changed, so a sync
+    that finds nothing new leaves the policy row (and its version) alone.
+    """
     synced = synced_at or utcnow()
     changed = False
     deal_changed = policy.bitrix_deal_id != match.bitrix.deal_id
@@ -252,13 +367,15 @@ def apply_bitrix_metadata(
     if policy.premium_match_status != match.status:
         policy.premium_match_status = match.status
         changed = True
-    if policy.premium_synced_at != synced:
-        policy.premium_synced_at = synced
-        changed = True
     # A successful lookup is authoritative, so an empty answer clears the old
     # value (a removed contact must not keep receiving COI CCs). A failed lookup
     # keeps what we had, unless the policy now points at a different deal.
     record = match.bitrix
+    # The sales manager is a field of the deal itself, not a lookup.
+    manager_id = record.sales_manager_id or None
+    if policy.bitrix_sales_manager_id != manager_id:
+        policy.bitrix_sales_manager_id = manager_id
+        changed = True
     for column, value, looked_up in (
         ("bitrix_contact_email", record.contact_email, record.contact_lookup_ok),
         ("bitrix_sales_manager_name", record.sales_manager_name, record.user_lookup_ok),
@@ -270,6 +387,8 @@ def apply_bitrix_metadata(
         if getattr(policy, column) != new_value:
             setattr(policy, column, new_value)
             changed = True
+    if changed:
+        policy.premium_synced_at = synced
     return changed
 
 
@@ -359,19 +478,24 @@ class BitrixPremiumImportService:
         records: Iterable[BitrixPremiumRecord],
         *,
         complete: bool = True,
+        duplicate_counts: Mapping[str, int] | None = None,
     ) -> list[BitrixPremiumMatch]:
         """Match Bitrix records to local policies.
 
-        ``complete`` says the records cover every eligible deal. A capped fetch
-        cannot prove a deal is the only one for its number, so it never links
-        deal people to a policy.
+        ``complete`` says a deal's uniqueness for its number can be proven. A
+        capped fetch cannot, so it never links deal people to a policy. By
+        default uniqueness is counted within ``records``; a changed-only sync
+        passes ``duplicate_counts`` from the deal index instead.
         """
         rows = list(records)
-        duplicate_counts = Counter(
-            normalized
-            for normalized in (normalize_policy_number(row.policy_number) for row in rows)
-            if normalized
-        )
+        if duplicate_counts is None:
+            duplicate_counts = Counter(
+                normalized
+                for normalized in (normalize_policy_number(row.policy_number) for row in rows)
+                if normalized
+            )
+        else:
+            duplicate_counts = Counter(dict(duplicate_counts))
         policies_by_number = self._policies_by_normalized_number()
         matches: list[BitrixPremiumMatch] = []
 
@@ -459,19 +583,31 @@ class BitrixPremiumImportService:
         pending_premium: list[tuple[Policy, BitrixPremiumMatch, list[dict]]] = []
         pending_metadata: list[tuple[Policy, BitrixPremiumMatch]] = []
         pending_snapshots: list[tuple[Policy, BitrixPremiumMatch, bool]] = []
+        retry: set[str] = set()
         synced_at = utcnow()
 
         for match in matches:
             if match.status != self.AUTO_MATCH or match.policy_id is None:
                 # Link-only deals (e.g. no premium) still carry the deal link and people.
                 linked = self.session.get(Policy, match.policy_id) if match.links_policy else None
-                if (
-                    linked is not None
-                    and _still_matches(linked, match)
-                    and apply_bitrix_metadata(linked, match, synced_at=synced_at)
+                if linked is not None and not _still_matches(linked, match):
+                    retry.add(match.bitrix.deal_id)
+                    skipped += 1
+                elif linked is not None and not _preview_is_current(linked, match):
+                    # Same guard as a premium: a stale preview must not put back
+                    # a deal link or people someone changed since.
+                    retry.add(match.bitrix.deal_id)
+                    skipped += 1
+                    messages.append(
+                        f"Policy id {linked.id} changed since the preview; fetch again."
+                    )
+                elif linked is not None and apply_bitrix_metadata(
+                    linked, match, synced_at=synced_at
                 ):
                     linked.updated_at = synced_at
                     pending_metadata.append((linked, match))
+                elif linked is not None:
+                    unchanged += 1
                 else:
                     skipped += 1
                 continue
@@ -482,10 +618,12 @@ class BitrixPremiumImportService:
                 continue
             if not _still_matches(policy, match):
                 skipped += 1
+                retry.add(match.bitrix.deal_id)
                 messages.append(f"Policy id {policy.id} changed since the match; fetch again.")
                 continue
             if not _preview_is_current(policy, match):
                 skipped += 1
+                retry.add(match.bitrix.deal_id)
                 messages.append(f"Policy id {policy.id} changed since the preview; fetch again.")
                 continue
 
@@ -523,12 +661,14 @@ class BitrixPremiumImportService:
                     ).apply_bitrix_premium_update(policy, match, premium_payload, synced_at)
                 except Exception as exc:
                     failed += 1
+                    retry.add(match.bitrix.deal_id)
                     messages.append(
                         f"Policy id {policy.id} premium update failed: {type(exc).__name__}"
                     )
                     continue
                 if not result.success:
                     failed += 1
+                    retry.add(match.bitrix.deal_id)
                     messages.append(
                         f"Policy id {policy.id} premium update failed: {result.message}"
                     )
@@ -541,8 +681,12 @@ class BitrixPremiumImportService:
 
             metadata_changed = apply_bitrix_metadata(policy, match, synced_at=synced_at)
             cache_changed = apply_bitrix_external_premium_cache(policy, match)
+            if (cache_changed or premium_applied) and not metadata_changed:
+                policy.premium_synced_at = synced_at
 
-            if match.bitrix.has_premium:
+            # A snapshot records a new Bitrix premium, or one applied here; a
+            # sync that reads the same premium again adds nothing.
+            if match.bitrix.has_premium and (premium_applied or cache_changed):
                 pending_snapshots.append((policy, match, premium_applied))
 
             if is_changed:
@@ -578,6 +722,9 @@ class BitrixPremiumImportService:
                 failed_ids |= {policy.id for policy, _ in pending_metadata}
                 failed_ids |= {policy.id for policy, _, _ in pending_snapshots}
                 failed = len(failed_ids)
+                retry |= {match.bitrix.deal_id for _, match, _ in pending_premium}
+                retry |= {match.bitrix.deal_id for _, match in pending_metadata}
+                retry |= {match.bitrix.deal_id for _, match, _ in pending_snapshots}
                 messages.append(f"Batch premium import failed: {type(exc).__name__}: {exc}")
 
         self.telemetry.record_event(
@@ -604,6 +751,7 @@ class BitrixPremiumImportService:
             metadata_updated_count=metadata_updated,
             failed_count=failed,
             messages=messages,
+            retry_deal_ids=tuple(sorted(deal_id for deal_id in retry if deal_id)),
         )
 
     def _policies_by_normalized_number(self) -> dict[str, list[Policy]]:

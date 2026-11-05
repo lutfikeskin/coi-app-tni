@@ -88,6 +88,23 @@ class CustomerPolicySummary:
     effective_date: date | None
     expiration_date: date | None
     status: str
+    insured_name: str | None = None
+    premium: str | None = None
+    # Normalized amount and ISO currency, when the premium was parsed.
+    premium_amount: str | None = None
+    premium_currency: str | None = None
+
+
+@dataclass(frozen=True)
+class CustomerCertificateSummary:
+    """One certificate issued on a policy this customer services."""
+
+    issued_at: datetime
+    holder_name: str
+    policy_id: int | None
+    policy_number: str | None
+    delivery_channel: str
+    actor_email: str | None
 
 
 @dataclass(frozen=True)
@@ -109,3 +126,30 @@ class CustomerDetail:
     aliases: tuple[PartyAliasSummary, ...]
     policies: tuple[CustomerPolicySummary, ...]
     is_orphan: bool
+    recent_certificates: tuple[CustomerCertificateSummary, ...] = ()
+    certificate_count: int = 0
+    certificates_last_year: int = 0
+
+
+@dataclass(frozen=True)
+class ContactPointSummary:
+    kind: str  # "phone" or "email"
+    value: str
+    label: str | None
+    source: str
+    is_primary: bool
+
+
+@dataclass(frozen=True)
+class ServicingContactSummary:
+    """A servicing customer's name and how to reach them.
+
+    ``phone`` and ``email`` come from the party's active contact points first
+    and fall back to the legacy ``customers.primary_*`` columns.
+    """
+
+    customer_id: int | None
+    name: str
+    phone: str | None
+    email: str | None
+    points: tuple[ContactPointSummary, ...] = ()

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from utils.naic_utils import resolve_naic_number
-from utils.vehicle_utils import get_vehicle_model_for_display
-
 from core.database import Policy
 from core.policy_limits import format_policy_limits, resolve_policy_limits
+from utils.naic_utils import resolve_naic_number
+from utils.vehicle_utils import get_vehicle_model_for_display
 
 
 def format_coi_vehicle_label(vehicle) -> str:
@@ -41,15 +40,16 @@ class COIService:
             return compact
 
         insurer_name = (
-            clean_text(attr("underwriter_name"))
-            or clean_text(attr("carrier_name"))
+            clean_text(attr("underwriter_name")) or clean_text(attr("carrier_name")) or ""
+        )
+        naic_number = (
+            resolve_naic_number(
+                explicit_naic=clean_text(attr("naic_number")),
+                carrier_name=clean_text(attr("carrier_name")),
+                underwriter_name=clean_text(attr("underwriter_name")),
+            )
             or ""
         )
-        naic_number = resolve_naic_number(
-            explicit_naic=clean_text(attr("naic_number")),
-            carrier_name=clean_text(attr("carrier_name")),
-            underwriter_name=clean_text(attr("underwriter_name")),
-        ) or ""
 
         limit_view = resolve_policy_limits(p)
         limit_fields = format_policy_limits(limit_view)
@@ -87,14 +87,23 @@ class COIService:
         return payload
 
     @staticmethod
-    def prepare_coi_data(p: Policy):
+    def prepare_coi_data(p: Policy, vehicles=None):
+        """Payload and standard description lines.
+
+        ``vehicles`` limits the vehicle-specific lines (Vehicle List, BAP
+        symbols) to a selection; None or empty lists every vehicle on the policy.
+        """
         from reporting.acord_view import build_acord_view_from_orm_policy
 
         p_data = COIService.build_generation_payload(p)
+        listed = list(vehicles) if vehicles else list(p.vehicles or [])
+        selected_vins = (
+            {str(v.vin).strip() for v in listed if getattr(v, "vin", None)} if vehicles else None
+        )
 
         desc_lines = []
-        if p.vehicles:
-            v_str = ", ".join([format_coi_vehicle_label(v) for v in p.vehicles])
+        if listed:
+            v_str = ", ".join([format_coi_vehicle_label(v) for v in listed])
             desc_lines.append(f"Vehicle List: {v_str}")
             p_data["vehicle_list_str"] = v_str
         if p.drivers:
@@ -110,7 +119,7 @@ class COIService:
             desc_lines.append(f"MC # / motor carrier: {comp.get('motor_carrier_id')}")
         if comp.get("dot"):
             desc_lines.append(f"USDOT: {comp.get('dot')}")
-        for de in (comp.get("doc_endorsements") or []):
+        for de in comp.get("doc_endorsements") or []:
             if not isinstance(de, dict):
                 continue
             fid = (de.get("form_id") or "").strip()
@@ -118,10 +127,14 @@ class COIService:
             nms_s = ", ".join(str(x) for x in nms) if nms else ""
             if fid or nms_s:
                 desc_lines.append(
-                    f"Drive Other Car / DOC: {fid or '—'}"
-                    + (f" — named: {nms_s}" if nms_s else "")
+                    f"Drive Other Car / DOC: {fid or '—'}" + (f" — named: {nms_s}" if nms_s else "")
                 )
         for vrow in av.get("acord_127_vehicles") or []:
+            if (
+                selected_vins is not None
+                and str(vrow.get("vin") or "").strip() not in selected_vins
+            ):
+                continue
             sym = vrow.get("covered_auto_symbols")
             if sym and str(sym).strip().lower() not in ("null", "none", ""):
                 vlabel = vrow.get("vin") or "vehicle"

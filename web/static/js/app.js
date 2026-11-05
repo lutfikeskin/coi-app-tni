@@ -13,6 +13,19 @@
     return params.toString();
   };
   const clearCoiPreview = () => document.querySelector('[data-coi-preview-content]')?.remove();
+  // A rejected security token only recovers with the token a fresh page load carries.
+  const csrfErrorMessage = (ctx) => {
+    if (ctx.response?.status !== 403) return null;
+    try {
+      const body = JSON.parse(ctx.text);
+      if (String(body?.error_code).startsWith('csrf.') && body.message) {
+        return `${body.message} Reload the page and try again.`;
+      }
+    } catch {
+      // Not JSON; use the generic message.
+    }
+    return null;
+  };
 
   document.body.addEventListener('input', (event) => {
     const form = event.target.form;
@@ -57,7 +70,8 @@
     if (ctx.text && !ctx.response.headers.get('content-type')?.includes('text/html')) {
       ctx.responseRejected = true;
       event.preventDefault();
-      window.TNIAnnounce?.error('The request could not be completed. Your edits remain on this page.');
+      window.TNIAnnounce?.error(csrfErrorMessage(ctx)
+        || 'The request could not be completed. Your edits remain on this page.');
     } else if (status >= 400 && !(ctx.sourceElement?.hasAttribute(`hx-status:${status}`)
         && [409, 422].includes(status))) {
       // Suppress every swap, including out-of-band content and URL changes.
@@ -315,6 +329,39 @@
     });
   });
 
+  // Forms marked data-confirm ask first (deny a user, delete a skill). Capture
+  // phase, so declining stops HTMX before it builds a request, and a native
+  // post never leaves the page.
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+    if (!window.confirm(form.dataset.confirm)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
+  // Rows with more detail (audit events, skills): the row's toggle button
+  // shows the panel its aria-controls names. A click elsewhere on the row does
+  // the same, except on links and controls or when it ends a text selection.
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    let toggle = target.closest('[data-row-toggle]');
+    if (!toggle) {
+      const row = target.closest('[data-toggle-row]');
+      if (!row || target.closest('a, button, input, select, textarea, label')) return;
+      if (window.getSelection()?.toString()) return;
+      toggle = row.querySelector('[data-row-toggle]');
+    }
+    const panel = toggle && document.getElementById(toggle.getAttribute('aria-controls'));
+    if (!panel) return;
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.closest('[data-toggle-row]')?.classList.toggle('is-open', open);
+  });
+
   // Dirty-guard for cross-form navigation. Implementations live in
   // dirty-leave.js (window.TNIDirtyLeave) and form-serialize.js; fall back to
   // allowing the submit if those assets failed to load.
@@ -370,6 +417,8 @@
     if (!trigger.id) trigger.id = `popover-trigger-${popover.id}`;
     popover.dataset.fallbackTrigger = trigger.id;
     popover.classList.add('popover-fallback-open');
+    // Native popovers fire toggle; tell listeners this one opened too.
+    popover.dispatchEvent(new CustomEvent('app:popover-open'));
     const focusTarget = popover.querySelector('[data-popover-autofocus]')
       || popover.querySelector('button, [href], input, select, textarea, [tabindex]');
     if (focusTarget instanceof HTMLElement) focusTarget.focus();
@@ -400,6 +449,21 @@
       ? document.getElementById(open.dataset.fallbackTrigger)
       : null;
     closeFallbackPopover(open, trigger);
+  });
+
+  // Bitrix cancellations: the apply button counts what it will cancel, the
+  // ready rows plus the rows given a reason, as reasons are picked or cleared.
+  document.body.addEventListener('change', (event) => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || select.name !== 'row_reason') return;
+    const form = select.closest('[data-bitrix-cancel-form]');
+    const button = form?.querySelector('[data-cancel-count]');
+    if (!button) return;
+    const chosen = [...form.querySelectorAll('select[name="row_reason"]')].filter((s) => s.value).length;
+    const count = (Number(button.dataset.ready) || 0) + chosen;
+    button.textContent = `Cancel ${count} ${count === 1 ? 'policy' : 'policies'}`;
+    button.disabled = count === 0;
+    button.setAttribute('aria-disabled', count === 0 ? 'true' : 'false');
   });
 
 })();

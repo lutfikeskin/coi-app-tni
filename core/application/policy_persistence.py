@@ -95,6 +95,7 @@ from core.premium_metadata import (
 )
 from core.telemetry import TelemetryService, private_hash
 from utils.naic_utils import normalize_policy_naic_fields
+from utils.policy_number_utils import normalize_policy_number_for_matching
 from utils.vehicle_display import normalize_vehicle_record
 
 
@@ -1094,10 +1095,13 @@ class PolicyPersistenceService:
             correlation_id=correlation_id,
         )
         normalized_sidecar = dict(sidecar)
-        normalized_sidecar["policy"] = {
-            **(sidecar.get("policy") or {}),
-            **(canonical_payload.get("policy") or {}),
-        }
+        sidecar_policy = sidecar.get("policy") or {}
+        merged_policy = {**sidecar_policy, **(canonical_payload.get("policy") or {})}
+        if self._FORMATTING_EXCEPTION in merged_policy:
+            merged_policy[self._FORMATTING_EXCEPTION] = self._policy_number_as_written(
+                sidecar_policy, merged_policy[self._FORMATTING_EXCEPTION]
+            )
+        normalized_sidecar["policy"] = merged_policy
         sidecar = self._operational_sidecar(
             normalized_sidecar,
             allow_assignments=source_system != "extraction",
@@ -1174,6 +1178,27 @@ class PolicyPersistenceService:
             projection_callback,
             no_op_callback=_no_op_callback,
         )
+
+    @classmethod
+    def _policy_number_as_written(
+        cls, sidecar_policy: Mapping[str, Any], canonical_number: Any
+    ) -> Any:
+        """The policy number to store on the policy.
+
+        A payload rebuilt from the canonical snapshot carries the number in its
+        matching form (letters and digits only). When the sidecar has the number
+        as written and it is the same number, keep it, so an edit, a Bitrix
+        premium import or a COI never rewrites "CA-7713042-05" as "CA771304205".
+        A different number is never taken from the sidecar.
+        """
+        written = sidecar_policy.get(cls._FORMATTING_EXCEPTION)
+        if not isinstance(written, str) or not written.strip():
+            return canonical_number
+        if normalize_policy_number_for_matching(written) != normalize_policy_number_for_matching(
+            canonical_number
+        ):
+            return canonical_number
+        return written
 
     def _operational_sidecar(
         self,

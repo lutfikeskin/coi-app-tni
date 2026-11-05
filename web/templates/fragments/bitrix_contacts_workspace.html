@@ -1,0 +1,128 @@
+<div id="bitrix-contacts-workspace" class="bitrix-workspace">
+  <section class="admin-card bitrix-preview" aria-labelledby="bitrix-contacts-preview-heading">
+    <div class="bitrix-preview-copy">
+      <h2 id="bitrix-contacts-preview-heading">Preview</h2>
+      <p class="bitrix-intro">Uses the Bitrix deal already linked to each policy. Run Sync now above first so deal links are fresh. Previewing writes nothing.</p>
+      {% if not page.connected %}
+      <p class="form-notice notice-warning bitrix-notice" role="alert">Bitrix is not connected. Add BITRIX_WEBHOOK_URL, then preview.</p>
+      {% endif %}
+    </div>
+
+    <form hx-boost="false" class="bitrix-preview-form" method="post" action="/admin/bitrix-contacts/preview"
+      hx-post="/admin/bitrix-contacts/preview" hx-target="#bitrix-contacts-workspace" hx-swap="outerHTML"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+      hx-status:500="swap:outerHTML push:false"
+      hx-disable="find button[type='submit']" hx-indicator="#bx-contacts-indicator">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <span id="bx-contacts-indicator" class="admin-loading htmx-indicator" role="status">
+        <svg class="admin-spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
+        Reading Bitrix…
+      </span>
+      <button type="submit" class="admin-button is-primary" {% if not page.connected %}disabled aria-disabled="true"{% endif %}>Preview from Bitrix</button>
+    </form>
+  </section>
+
+  <section id="bitrix-contacts-results" class="bitrix-results" aria-label="Preview results" aria-live="polite">
+    {% if page.notice %}
+    <p class="form-notice notice-{{ page.notice_tone }} bitrix-notice" role="alert">{{ page.notice }}</p>
+    {% endif %}
+
+    {% if page.applied %}
+    <p class="form-notice notice-{{ page.applied.tone }} bitrix-notice" role="status">{{ page.applied.summary }}</p>
+    {% if page.applied.skipped %}
+    <div class="admin-card admin-table-scroll bitrix-skipped">
+      <table class="admin-table">
+        <caption class="visually-hidden">Skipped policies</caption>
+        <thead><tr><th scope="col">Policy</th><th scope="col">Why it was skipped</th></tr></thead>
+        <tbody>
+          {% for number, detail in page.applied.skipped %}
+          <tr><td data-label="Policy">{{ number }}</td><td data-label="Why">{{ detail }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    {% if not page.has_preview %}
+    {% if not page.applied %}<p class="admin-card admin-card-empty">Preview from Bitrix to see what would change.</p>{% endif %}
+    {% else %}
+    <div class="admin-block-head"><h2 id="bitrix-contacts-results-heading">What would change</h2></div>
+    <div class="admin-card bitrix-stats-card">
+      <dl class="admin-stats">
+        {% for metric in page.metrics %}
+        <div><dt>{{ metric.label }}</dt><dd>{{ metric.value }}</dd></div>
+        {% endfor %}
+      </dl>
+    </div>
+
+    <form hx-boost="false" class="bitrix-apply-form" method="post" action="/admin/bitrix-contacts/apply"
+      hx-post="/admin/bitrix-contacts/apply" hx-target="#bitrix-contacts-workspace" hx-swap="outerHTML"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+      hx-status:500="swap:outerHTML push:false"
+      hx-disable="find button[type='submit']">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="preview_token" value="{{ page.preview_token }}">
+
+      {% for group in page.groups %}
+      {# Long, low-priority groups (policies with no deal) scroll inside their card
+         instead of collapsing, so nothing is hidden. #}
+      <section class="admin-block bitrix-group" aria-labelledby="bitrix-contacts-group-{{ loop.index }}">
+        <div class="admin-block-head">
+          <h3 id="bitrix-contacts-group-{{ loop.index }}">{{ group.title }}</h3>
+          <span class="admin-count">{{ group.rows|length }}</span>
+          {% if group.status == "adoptable" %}
+          <label class="bitrix-check bitrix-group-action">
+            <input type="checkbox" name="adopt_all" value="1" {% if page.adopt_all %}checked{% endif %}>
+            Attach all {{ group.rows|length }}
+          </label>
+          {% endif %}
+        </div>
+        <p class="bitrix-intro">{{ group.description }}</p>
+        <div class="admin-card admin-table-scroll{% if group.collapsed %} bitrix-scroll-limit{% endif %}"{% if group.collapsed %} tabindex="0" role="region" aria-label="{{ group.title }}, scrolls"{% endif %}>
+          <table class="admin-table">
+            <caption class="visually-hidden">{{ group.title }}</caption>
+            <thead>
+              <tr>
+                {% if group.status == "adoptable" %}<th scope="col">Attach</th>{% endif %}
+                <th scope="col">Policy</th>
+                <th scope="col">Insured</th>
+                <th scope="col">Bitrix contact</th>
+                <th scope="col">Phone</th>
+                <th scope="col">Email</th>
+                <th scope="col">Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in group.rows %}
+              <tr>
+                {% if group.status == "adoptable" %}
+                <td data-label="Attach"><input type="checkbox" name="adopt" value="{{ row.policy_id }}" aria-label="Attach Bitrix details for {{ row.policy_number }}" {% if row.selected %}checked{% endif %}></td>
+                {% endif %}
+                <td data-label="Policy"><a class="bitrix-link" href="{{ row.policy_href }}">{{ row.policy_number or "Policy #" ~ row.policy_id }}</a></td>
+                <td data-label="Insured">{{ row.insured_name }}</td>
+                <td data-label="Bitrix contact">{{ row.contact_name }}</td>
+                <td data-label="Phone">{{ row.phone }}</td>
+                <td data-label="Email">{{ row.email }}</td>
+                <td data-label="Note">{{ row.note }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endfor %}
+
+      <div class="admin-card-footer bitrix-apply is-standalone">
+        {% set actionable = page.ready_count + page.adoptable_count %}
+        <label class="bitrix-check bitrix-apply-confirm">
+          <input type="checkbox" name="confirm" value="1" aria-describedby="bx-contacts-scope" {% if actionable == 0 %}disabled{% endif %}>
+          Apply {{ page.ready_count }} ready row{{ "" if page.ready_count == 1 else "s" }}{% if page.adoptable_count %} and the ticked attachments{% endif %}
+        </label>
+        <p id="bx-contacts-scope" class="bitrix-apply-scope">Creates or reuses servicing contacts and stores their Bitrix phones and emails. Never reassigns a policy that already has a servicing contact, and never changes phones or emails typed here. Review, conflict, and no-deal rows are left alone.</p>
+        <button type="submit" class="admin-button is-primary" {% if actionable == 0 %}disabled aria-disabled="true"{% endif %}>Apply</button>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+</div>

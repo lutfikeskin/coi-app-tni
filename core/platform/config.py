@@ -60,6 +60,7 @@ class RuntimeSettings:
     """Framework-neutral runtime settings for application services."""
 
     gemini_api_key: str = ""
+    anthropic_api_key: str = ""
     gemini_request_timeout_seconds: int = DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS
     extraction_max_outstanding_jobs_per_user: int = DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
     gmail_token_encryption_key: str = ""
@@ -76,6 +77,7 @@ class RuntimeSettings:
         source = env if env is not None else os.environ
         return cls(
             gemini_api_key=(source.get("GEMINI_API_KEY") or "").strip(),
+            anthropic_api_key=(source.get("ANTHROPIC_API_KEY") or "").strip(),
             gemini_request_timeout_seconds=gemini_request_timeout_seconds(source),
             extraction_max_outstanding_jobs_per_user=_bounded_int(
                 source.get("EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER"),

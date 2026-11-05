@@ -1,0 +1,48 @@
+{# Policy detail sections: a title row above a card, read by default.
+
+   Edit swaps the whole section for its editor; only one section is edited at a
+   time (policy-sections.js makes the other Edit links inert), because every
+   save advances the policy version. #}
+
+{% macro read_head(section_id, title, count=none, edit_href="", can_edit=false, notice=none, notice_tone="success") -%}
+<div class="policy-section-head">
+  <h2 id="{{ section_id }}-title">{{ title }}</h2>
+  {% if count is not none %}<span class="policy-section-count">{{ count }}</span>{% endif %}
+  {% if notice %}<span class="policy-section-saved is-{{ notice_tone }}" role="status">{% if notice_tone == "success" %}<span aria-hidden="true">✓ </span>{% endif %}{{ notice }}</span>{% endif %}
+  {% if can_edit and edit_href %}
+  <a class="policy-section-edit" href="{{ edit_href }}" hx-get="{{ edit_href }}" hx-target="closest [data-policy-section]" hx-swap="outerHTML" hx-disable="this" data-section-edit>Edit<span class="visually-hidden"> {{ title | lower }}</span></a>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro edit_head(section_id, title, save_label, cancel_href, count=none) -%}
+<div class="policy-section-head is-editing">
+  <h2 id="{{ section_id }}-title">{{ title }}</h2>
+  {% if count is not none %}<span class="policy-section-count">{{ count }}</span>{% endif %}
+  <span class="policy-section-changes" data-section-changes>No changes</span>
+  <a class="policy-section-cancel" href="{{ cancel_href }}" hx-get="{{ cancel_href }}" hx-target="closest [data-policy-section]" hx-swap="outerHTML" hx-disable="this" data-section-cancel>Cancel</a>
+  <button type="submit" class="policy-section-save" aria-label="{{ save_label }}">Save</button>
+</div>
+{%- endmacro %}
+
+{# Attributes shared by every section editor form. A form rendered from a
+   rejected save (422/409) holds a draft that is not stored yet. #}
+{% macro form_attrs(action, section_id, noun, draft=false) -%}
+hx-boost="false" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="closest [data-policy-section]" hx-swap="outerHTML"
+hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+hx-disable="find button[type='submit']"
+data-section-form data-dirty-leave data-dirty-leave-message="You have unsaved {{ noun }} changes. Leave without saving?"
+data-error-message="The {{ noun }} could not be saved. Your edits remain on this page."
+{%- if draft %} data-section-draft{% endif %}
+{%- endmacro %}
+
+{% macro more_rows(list_id, hidden_count, noun) -%}
+{% if hidden_count > 0 %}
+<button type="button" class="policy-card-more" data-ledger-more aria-controls="{{ list_id }}" aria-expanded="false"
+  data-more-label="+{{ hidden_count }} more {{ noun }}" data-less-label="Show fewer {{ noun }}">+{{ hidden_count }} more {{ noun }}</button>
+{% endif %}
+{%- endmacro %}
+
+{% macro value(text, mono=false) -%}
+{% if text %}<span{% if mono %} class="is-mono"{% endif %}>{{ text }}</span>{% else %}<span class="policy-empty" aria-hidden="true">—</span><span class="visually-hidden">Not recorded</span>{% endif %}
+{%- endmacro %}

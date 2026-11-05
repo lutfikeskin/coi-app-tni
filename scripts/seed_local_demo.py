@@ -34,6 +34,7 @@ if (
 
 from sqlalchemy import create_engine
 
+from core import business_time
 from core.coverage_ontology import CoverageFamily as F
 from core.database import (
     AdditionalInterest,
@@ -48,7 +49,7 @@ from core.database import (
 )
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
-TODAY = date.today()
+TODAY = business_time.today()
 
 
 def d(days: int) -> date:

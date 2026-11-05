@@ -13,6 +13,13 @@ from urllib.parse import urlparse
 
 import requests
 
+from integrations.bitrix.contacts import (
+    BitrixContact,
+    BitrixDealContacts,
+    parse_contact_row,
+    parse_deal_contacts,
+)
+
 DEAL_ENTITY_TYPE_ID = 2
 NEW_POLICY_NUMBER_FIELD = "ufCrm_1666791591446"
 PREMIUM_PRICE_FIELD = "ufCrm_1676991837071"
@@ -21,6 +28,26 @@ NEW_INSURANCE_COMPANY_FIELD = "ufCrm_1670578847414"
 # Bitrix's standard "Responsible" field, labeled "Sales manager" on the deal card.
 SALES_MANAGER_FIELD = "assignedById"
 RESPONSIBLE_AGENT_FIELD = "ufCrm_1671636465"
+# "Responsible backoffice" on General pipeline deals (production portal, 2026-10-22).
+BACK_OFFICE_FIELD = "ufCrm_1666878583"
+# A deal's current policy: "Policy #" and "Expiration date". A renewal deal, copied
+# about two months before expiration, carries these and no New policy # until a new
+# policy is sold (production portal, 2026-10-22).
+CURRENT_POLICY_NUMBER_FIELD = "ufCrm_1666787742492"
+CURRENT_EXPIRATION_DATE_FIELD = "ufCrm_1666787756956"
+# "Quoted [data/time]", set when a deal is quoted. The "Quoted" checkbox cannot be
+# filtered on: every value matches every deal.
+QUOTED_AT_FIELD = "ufCrm_1718092556"
+# When a deal entered a General stage: the stage's [data/time] field, then its older
+# [date] field (production portal, 2026-10-22). Stages not listed fall back to the
+# deal's creation, which is when a renewal copy enters the Renewal stage.
+STAGE_ENTERED_FIELDS = {
+    "new": ("ufCrm_1718092358", "ufCrm_1673625123"),
+    "need to call back": ("ufCrm_1718092376", "ufCrm_1673620966"),
+    "did not answer": ("ufCrm_1718092392", "ufCrm_1673620983"),
+    "collecting documents": ("ufCrm_1718092493", "ufCrm_1670236437"),
+    "waiting for quote": ("ufCrm_1718092527", "ufCrm_1673622800"),
+}
 # Deal pipelines ("categories"). General holds one deal per policy; Customer
 # Service holds one deal per customer request, carrying the related policy's
 # New policy # and the same contact as its General deal.
@@ -31,7 +58,26 @@ SERVICE_DESCRIPTION_FIELD = "ufCrm_1760092036"
 SERVICE_SOURCE_FIELD = "ufCrm_1760093470920"
 SERVICE_RESULT_FIELD = "ufCrm_1760093556607"
 SERVICE_REFERENCE_FIELD = "ufCrm_1760619877"
+# A service request's CSR is the deal's standard Responsible field; the "Responsible CSR"
+# custom fields are empty or a copy of it (production portal, 2026-10-22).
+SERVICE_RESPONSIBLE_FIELD = SALES_MANAGER_FIELD
 CONTACT_LOOKUP_CHUNK = 50
+# Deal fields every premium sync listing reads.
+PREMIUM_DEAL_FIELDS = (
+    "id",
+    "title",
+    "stageId",
+    "categoryId",
+    "updatedTime",
+    NEW_POLICY_NUMBER_FIELD,
+    PREMIUM_PRICE_FIELD,
+    NEW_EXPIRATION_DATE_FIELD,
+    NEW_INSURANCE_COMPANY_FIELD,
+    "contactId",
+    "contactIds",
+    SALES_MANAGER_FIELD,
+    RESPONSIBLE_AGENT_FIELD,
+)
 # Bitrix24 REST allows about 2 requests per second per portal and answers
 # QUERY_LIMIT_EXCEEDED (HTTP 503) when the bucket is full. Stay under it and
 # back off on throttling or transient gateway/network failures.
@@ -40,6 +86,11 @@ RETRY_DELAYS_SECONDS = (2.0, 5.0, 10.0)
 RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
 RETRYABLE_ERROR_CODES = frozenset({"QUERY_LIMIT_EXCEEDED", "INTERNAL_SERVER_ERROR"})
 SOLD_STAGE_NAME_RE = re.compile(r"\b(sold|sold\s+aor)\b", re.IGNORECASE)
+CANCELED_STAGE_NAME_RE = re.compile(r"\bcancel+ed\b", re.IGNORECASE)
+# Cancellation fields on the deal (production portal, 2026-09-29).
+CANCELED_REASON_FIELD = "ufCrm_1783942300"  # enumeration "Canceled Reason"
+CANCELED_REASON_TEXT_FIELD = "ufCrm_1674145782274"  # free text "Cancelled policy reason"
+CANCELED_DATE_FIELD = "ufCrm_1674658090"  # date "Cancelled [date]"
 # Bounds on what the configured endpoint may make us read or follow. Bitrix
 # pages are ~50 deals; a real portal is far below either ceiling.
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
@@ -63,6 +114,30 @@ def deal_url(portal_url: str, deal_id: str | None) -> str:
     return f"{portal_url}/crm/deal/details/{deal}/"
 
 
+def stage_status(name: str, semantics: str) -> str:
+    """A deal stage as open, won, lost or canceled.
+
+    Canceled is an "apology" stage named canceled (``canceled_stage_ids``); other
+    failure and apology stages are lost, even when named sold ("Not Sold"). Won is
+    a stage Bitrix calls a success or one named sold (``sold_stage_ids``, which the
+    premium sync reads, goes by the name alone).
+    """
+    if semantics == "apology" and CANCELED_STAGE_NAME_RE.search(name):
+        return "canceled"
+    if semantics in ("failure", "apology"):
+        return "lost"
+    if SOLD_STAGE_NAME_RE.search(name) or semantics == "success":
+        return "won"
+    return "open"
+
+
+def user_display_name(row: dict[str, Any], *, middle: bool = False) -> str:
+    """A Bitrix user's first and last name, whitespace collapsed; ``middle`` adds SECOND_NAME."""
+
+    keys = ("NAME", "SECOND_NAME", "LAST_NAME") if middle else ("NAME", "LAST_NAME")
+    return " ".join(" ".join(str(row.get(key) or "") for key in keys).split())
+
+
 def _unique_ids(values: Iterable[Any]) -> list[str]:
     seen: dict[str, None] = {}
     for value in values:
@@ -73,11 +148,24 @@ def _unique_ids(values: Iterable[Any]) -> list[str]:
 
 
 class BitrixApiError(RuntimeError):
-    """Raised when Bitrix returns an HTTP or REST-level error."""
+    """Raised when Bitrix returns an HTTP or REST-level error.
+
+    ``code`` is Bitrix's own error code (``ACCESS_DENIED``, ``CHAT_NOT_FOUND``...)
+    when Bitrix answered and refused the call. It is None for timeouts, gateway
+    errors and rate limits, where the same call may succeed later.
+    """
+
+    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class _RetryableBitrixError(BitrixApiError):
     """Throttling or a transient failure; the same call may succeed later."""
+
+
+class _RefusedBitrixError(_RetryableBitrixError):
+    """Bitrix refused the call for its rate limit, so the method did not run."""
 
 
 @dataclass(frozen=True)
@@ -106,6 +194,12 @@ def parse_bitrix_money(value: Any) -> BitrixMoney | None:
     except (InvalidOperation, ValueError):
         return None
     return BitrixMoney(amount=amount, currency=(currency or "USD").strip() or "USD")
+
+
+@dataclass(frozen=True)
+class BitrixUserProfile:
+    name: str
+    email: str
 
 
 class BitrixClient:
@@ -137,13 +231,30 @@ class BitrixClient:
         self._last_request_at: float | None = None
         # Set by iter_deal_items: True when max_records stopped the listing early.
         self.last_list_truncated = False
+        # Set by deal_contact_links: False when any chunk was read incompletely.
+        self.last_links_complete = True
+        self._user_profiles: dict[str, BitrixUserProfile] = {}
 
-    def call(self, method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(
+        self,
+        method: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        retry_refused_only: bool = False,
+    ) -> dict[str, Any]:
+        """Call ``method``, retrying transient failures.
+
+        ``retry_refused_only`` is for calls that must not run twice (posting a
+        chat message): they are retried only when Bitrix refused them for its
+        rate limit, never after a timeout or a gateway error, when the first
+        attempt may already have taken effect.
+        """
         for delay in (*self.retry_delays, None):
             try:
                 return self._call_once(method, payload)
             except _RetryableBitrixError as exc:
-                if delay is None:
+                refused = isinstance(exc, _RefusedBitrixError)
+                if delay is None or (retry_refused_only and not refused):
                     raise BitrixApiError(str(exc)) from None
                 self._sleep(delay)
         raise AssertionError("unreachable")
@@ -175,6 +286,9 @@ class BitrixClient:
             if callable(close):
                 close()
         error_code = str(data.get("error") or "") if isinstance(data, dict) else ""
+        if status == 429 or error_code == "QUERY_LIMIT_EXCEEDED":
+            detail = error_code or f"HTTP {status}"
+            raise _RefusedBitrixError(f"Bitrix {method} request failed: {detail}")
         if status in RETRYABLE_HTTP_STATUSES or error_code in RETRYABLE_ERROR_CODES:
             detail = error_code or f"HTTP {status}"
             raise _RetryableBitrixError(f"Bitrix {method} request failed: {detail}")
@@ -182,12 +296,14 @@ class BitrixClient:
             response.raise_for_status()
         except requests.RequestException:
             detail = error_code or f"HTTP {status}"
-            raise BitrixApiError(f"Bitrix {method} request failed: {detail}") from None
+            raise BitrixApiError(
+                f"Bitrix {method} request failed: {detail}", code=error_code or None
+            ) from None
         if not isinstance(data, dict):
             raise BitrixApiError("Bitrix returned a non-JSON response.")
         if data.get("error"):
             message = data.get("error_description") or data.get("error") or "Unknown Bitrix error"
-            raise BitrixApiError(str(message))
+            raise BitrixApiError(str(message), code=str(data["error"]))
         return data
 
     @staticmethod
@@ -260,12 +376,64 @@ class BitrixClient:
             and row.get("STATUS_ID") is not None
         }
 
+    def deal_stages(self) -> list[dict[str, Any]]:
+        """Every deal stage from one request: id, name, Bitrix meaning and pipeline id.
+
+        Bitrix lists the General pipeline's stages as ``DEAL_STAGE`` and another
+        pipeline's as ``DEAL_STAGE_<category id>``.
+        """
+        stages = []
+        for row in self.call("crm.status.list").get("result") or []:
+            entity = str(row.get("ENTITY_ID") or "")
+            if not entity.startswith("DEAL_STAGE") or row.get("STATUS_ID") is None:
+                continue
+            suffix = entity.removeprefix("DEAL_STAGE").removeprefix("_")
+            category = int(suffix) if suffix.isdigit() else None
+            stages.append(
+                {
+                    "id": str(row.get("STATUS_ID")),
+                    "name": str(row.get("NAME") or "").strip(),
+                    "semantics": str((row.get("EXTRA") or {}).get("SEMANTICS") or "process"),
+                    "category_id": GENERAL_CATEGORY_ID if not suffix else category,
+                    "sort": int(row["SORT"]) if str(row.get("SORT") or "").isdigit() else 0,
+                }
+            )
+        return stages
+
     def sold_stage_ids(self) -> list[str]:
         return [
             stage_id
             for stage_id, name in self.stage_options().items()
             if SOLD_STAGE_NAME_RE.search(name)
         ]
+
+    def canceled_stage_ids(self) -> list[str]:
+        """Deal stages that mean a canceled policy: Bitrix "apology" stages named canceled."""
+        names = self.stage_options()
+        return [
+            stage_id
+            for stage_id, meaning in self.deal_stage_semantics().items()
+            if meaning == "apology" and CANCELED_STAGE_NAME_RE.search(names.get(stage_id, ""))
+        ]
+
+    def fetch_canceled_deals(self, stage_ids: list[str]) -> list[dict[str, Any]]:
+        """Every deal in the given canceled stages, with the fields the import reads."""
+        if not stage_ids:
+            return []
+        return list(
+            self.iter_deal_items(
+                select=[
+                    "id",
+                    "stageId",
+                    NEW_POLICY_NUMBER_FIELD,
+                    CANCELED_REASON_FIELD,
+                    CANCELED_REASON_TEXT_FIELD,
+                    CANCELED_DATE_FIELD,
+                    "comments",
+                ],
+                filter_={"@stageId": stage_ids},
+            )
+        )
 
     def iter_deal_items(
         self,
@@ -336,20 +504,6 @@ class BitrixClient:
         stage_ids: list[str] | None = None,
         require_premium: bool = True,
     ) -> list[dict[str, Any]]:
-        fields = [
-            "id",
-            "title",
-            "stageId",
-            "categoryId",
-            NEW_POLICY_NUMBER_FIELD,
-            PREMIUM_PRICE_FIELD,
-            NEW_EXPIRATION_DATE_FIELD,
-            NEW_INSURANCE_COMPANY_FIELD,
-            "contactId",
-            "contactIds",
-            SALES_MANAGER_FIELD,
-            RESPONSIBLE_AGENT_FIELD,
-        ]
         filter_: dict[str, Any] = {
             f"!{NEW_POLICY_NUMBER_FIELD}": "",
         }
@@ -359,11 +513,42 @@ class BitrixClient:
             filter_["@stageId"] = stage_ids
         return list(
             self.iter_deal_items(
-                select=fields,
+                select=list(PREMIUM_DEAL_FIELDS),
                 filter_=filter_,
                 max_records=max_records,
             )
         )
+
+    def fetch_changed_deals(self, since: str) -> list[dict[str, Any]]:
+        """Deals modified after ``since`` (ISO 8601), in any stage, with or without a number.
+
+        The caller also sees deals that left the eligible stages or lost their
+        policy number, so it can drop them from the deal index.
+        """
+        return list(
+            self.iter_deal_items(
+                select=list(PREMIUM_DEAL_FIELDS),
+                filter_={">updatedTime": since},
+            )
+        )
+
+    def fetch_deals_by_ids(self, deal_ids: Iterable[Any]) -> list[dict[str, Any]]:
+        """Deals by ID, in chunks of 50, with the premium sync's fields."""
+        ids = _unique_ids(deal_ids)
+        items: list[dict[str, Any]] = []
+        complete = True
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            items.extend(
+                self.iter_deal_items(
+                    select=list(PREMIUM_DEAL_FIELDS),
+                    filter_={"@id": [int(deal_id) for deal_id in chunk]},
+                    max_records=len(chunk),
+                )
+            )
+            complete = complete and not self.last_list_truncated
+        self.last_list_truncated = not complete
+        return items
 
     def contact_emails(self, contact_ids: Iterable[Any]) -> dict[str, str]:
         """Map contact ID to its first email address."""
@@ -383,20 +568,117 @@ class BitrixClient:
                         break
         return emails
 
+    def deal_contact_links(self, deal_ids: Iterable[Any]) -> dict[str, BitrixDealContacts]:
+        """Map deal ID to its primary contact, all contacts, and company.
+
+        Sets ``last_links_complete`` to False when any chunk could not be read
+        in full; deals missing from the result were then not proven absent.
+        """
+        ids = _unique_ids(deal_ids)
+        links: dict[str, BitrixDealContacts] = {}
+        complete = True
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            for item in self.iter_deal_items(
+                select=["id", "contactId", "contactIds", "companyId"],
+                filter_={"@id": [int(deal_id) for deal_id in chunk]},
+                max_records=len(chunk),
+            ):
+                parsed = parse_deal_contacts(item)
+                if parsed is not None and parsed.deal_id in chunk:
+                    links[parsed.deal_id] = parsed
+            complete = complete and not self.last_list_truncated
+        self.last_links_complete = complete
+        return links
+
+    def contact_details(self, contact_ids: Iterable[Any]) -> dict[str, BitrixContact]:
+        """Map contact ID to its name, job title, phones, and emails."""
+        ids = _unique_ids(contact_ids)
+        contacts: dict[str, BitrixContact] = {}
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            data = self.call(
+                "crm.contact.list",
+                {
+                    "filter": {"@ID": chunk},
+                    "select": ["ID", "NAME", "LAST_NAME", "POST", "PHONE", "EMAIL"],
+                },
+            )
+            for row in data.get("result") or []:
+                parsed = parse_contact_row(row) if isinstance(row, dict) else None
+                if parsed is not None and parsed.contact_id in chunk:
+                    contacts[parsed.contact_id] = parsed
+        return contacts
+
+    def user_profiles(self, user_ids: Iterable[Any]) -> dict[str, BitrixUserProfile]:
+        """Map Bitrix user ID to name and email. Needs the user_basic webhook scope.
+
+        Profiles are cached on this client, so names and emails for the same
+        users cost one ``user.get`` call each per sync.
+        """
+        profiles: dict[str, BitrixUserProfile] = {}
+        for user_id in _unique_ids(user_ids):
+            if user_id not in self._user_profiles:
+                data = self.call("user.get", {"ID": user_id})
+                for row in data.get("result") or []:
+                    email = str(row.get("EMAIL") or "").strip().lower()
+                    self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(
+                        user_display_name(row), email
+                    )
+                self._user_profiles.setdefault(user_id, BitrixUserProfile("", ""))
+            profiles[user_id] = self._user_profiles[user_id]
+        return profiles
+
     def user_names(self, user_ids: Iterable[Any]) -> dict[str, str]:
         """Map Bitrix user ID to display name. Needs the user_basic webhook scope."""
+        return {uid: p.name for uid, p in self.user_profiles(user_ids).items() if p.name}
+
+    def user_emails(self, user_ids: Iterable[Any]) -> dict[str, str]:
+        """Map Bitrix user ID to lowercased email. Needs the user_basic webhook scope."""
+        return {uid: p.email for uid, p in self.user_profiles(user_ids).items() if p.email}
+
+    def find_users(self, text: str) -> dict[str, str]:
+        """Map Bitrix user ID to display name for active staff found by ``text``.
+
+        ``user.search`` FIND matches the start of words in a user's name, position
+        or department, so callers still check the names. Names include the middle
+        name, so a search with it still matches. Reads the first 50 matches. Needs
+        the user_basic webhook scope.
+        """
+        data = self.call(
+            "user.search",
+            {"FILTER": {"FIND": text, "ACTIVE": True, "USER_TYPE": "employee"}},
+        )
+        return _user_rows(data.get("result") or [], middle=True)
+
+    def active_staff(self, *, max_records: int = 200) -> dict[str, str]:
+        """Map Bitrix user ID to display name for active staff, 50 a page, at most ``max_records``.
+
+        Needs the user_basic webhook scope.
+        """
         names: dict[str, str] = {}
-        for user_id in _unique_ids(user_ids):
-            data = self.call("user.get", {"ID": user_id})
-            for row in data.get("result") or []:
-                name = " ".join(
-                    part
-                    for part in (
-                        str(row.get("NAME") or "").strip(),
-                        str(row.get("LAST_NAME") or "").strip(),
-                    )
-                    if part
-                )
-                if name:
-                    names[str(row.get("ID"))] = name
-        return names
+        start = 0
+        while len(names) < max_records:
+            data = self.call(
+                "user.get",
+                {"FILTER": {"ACTIVE": True, "USER_TYPE": "employee"}, "start": start},
+            )
+            rows = data.get("result") or []
+            names |= _user_rows(rows)
+            try:
+                next_start = int(data.get("next"))
+            except (TypeError, ValueError):
+                break
+            if not rows or next_start <= start:
+                break
+            start = next_start
+        return dict(list(names.items())[:max_records])
+
+
+def _user_rows(rows: list[dict[str, Any]], *, middle: bool = False) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for row in rows:
+        uid, name = str(row.get("ID") or "").strip(), user_display_name(row, middle=middle)
+        if uid.isdigit() and uid != "0" and name:
+            names[uid] = name
+    return names

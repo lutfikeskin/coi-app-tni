@@ -277,8 +277,10 @@ def _budget_and_run(world, run_id):
 
 def test_interrupted_run_releases_all_but_one_request_of_its_reservation(tmp_path):
     # Two full reservations would exceed this budget; one plus an interrupted
-    # run's remainder fits.
-    settings = AgentSettings(enabled=True, model="fake-model", daily_tokens=250_000)
+    # run's remainder fits. The user may use all of it (this is about the tenant).
+    settings = AgentSettings(
+        enabled=True, model="fake-model", daily_tokens=250_000, user_daily_tokens=250_000
+    )
     one_request = settings.input_tokens + settings.output_tokens
     world = World(tmp_path, settings=settings)
     service = world.service()
@@ -692,3 +694,413 @@ def test_confirmations_have_their_own_rate_limit(world, monkeypatch):
     with world.uow() as uow, pytest.raises(ConflictError) as caught:
         world.store(uow.session).admit(session["id"], action("b"), codec=CODEC, manifest={})
     assert caught.value.error_code == "agent.rate_limit"
+
+
+def _budget_version(world):
+    db = get_session(world.engine)
+    try:
+        budget = db.query(AgentBudget).one_or_none()
+        return budget.version if budget is not None else None
+    finally:
+        db.close()
+
+
+def test_admission_replays_history_before_taking_the_budget_lock(world, monkeypatch):
+    """L8: per-conversation work runs under the conversation lock only."""
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    order = []
+    for name in ("resolve_page", "replay_history", "action_notes", "_budget_lock", "recover"):
+        original = getattr(AgentStore, name)
+
+        def spy(self, *args, _name=name, _original=original, **kwargs):
+            order.append(_name)
+            return _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(AgentStore, name, spy)
+    owned = AgentStore.owned
+
+    def owned_spy(self, session_id, *, lock=False):
+        if lock:
+            order.append("session_lock")
+        return owned(self, session_id, lock=lock)
+
+    monkeypatch.setattr(AgentStore, "owned", owned_spy)
+    run_turn(service, session["id"], command("And the carrier?", version=2, key="j" * 20))
+    admission = order[: order.index("recover") + 1]
+    assert admission == [
+        "session_lock",
+        "resolve_page",
+        "replay_history",
+        "action_notes",
+        "_budget_lock",
+        "recover",
+    ]
+    # Finalization takes the same order: conversation, then budget.
+    finalize = order[order.index("recover") + 1 :]
+    assert finalize.index("session_lock") < finalize.index("_budget_lock")
+
+
+def test_duplicate_and_refused_admissions_never_take_the_budget_lock(world):
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    run_turn(service, session["id"], command())
+    before = _budget_version(world)
+    duplicate = asyncio.run(service.admit(session["id"], command()))
+    assert duplicate.duplicate
+    with pytest.raises(ConflictError) as stale:
+        asyncio.run(service.admit(session["id"], command("hi", version=9, key="s" * 20)))
+    assert stale.value.error_code == "agent.stale_version"
+    assert _budget_version(world) == before
+
+
+def test_a_lock_wait_timeout_during_admission_answers_busy(world, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    class LockNotAvailable(Exception):
+        pgcode = "55P03"
+
+    def timed_out(self):
+        raise OperationalError("UPDATE agent_budgets", {}, LockNotAvailable())
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    monkeypatch.setattr(AgentStore, "_budget_lock", timed_out)
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(service.admit(session["id"], command()))
+    assert caught.value.error_code == "agent.busy"
+    with world.uow() as uow:
+        assert uow.session.query(AgentRun).count() == 0
+
+
+def test_user_daily_tokens_default_to_half_the_budget_and_are_bounded():
+    base = {"AGENT_ENABLED": "true", "AGENT_MODEL": "m"}
+    default = AgentSettings.from_env(base)
+    assert default.user_daily_tokens == 0  # unset
+    assert default.user_daily_limit == default.daily_tokens // 2 == 1_000_000
+    assert default.manifest()["user_daily_tokens"] == 1_000_000
+    explicit = AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": "300000"})
+    assert explicit.user_daily_limit == 300_000
+    # Half of a small budget would be less than one reply: one reservation instead.
+    small = AgentSettings.from_env({**base, "AGENT_DAILY_TOKENS": "250000"})
+    assert small.user_daily_limit == small.reservation_tokens
+    for value in ("0", "100000", "2000001"):
+        with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS"):
+            AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": value})
+
+
+def test_claude_token_limits_default_to_twice_the_others():
+    base = {"AGENT_ENABLED": "true", "AGENT_MODEL": "m", "AGENT_PROVIDER": "anthropic"}
+    claude = AgentSettings.from_env(base)
+    assert (claude.input_tokens, claude.daily_tokens) == (48_000, 4_000_000)
+    assert claude.user_daily_limit == 2_000_000
+    assert claude.output_tokens == AgentSettings().output_tokens
+    explicit = AgentSettings.from_env({**base, "AGENT_INPUT_TOKENS": "30000"})
+    assert explicit.input_tokens == 30_000
+    gemini = AgentSettings.from_env({**base, "AGENT_PROVIDER": "gemini"})
+    assert (gemini.input_tokens, gemini.daily_tokens) == (24_000, 2_000_000)
+    # The larger limit is room for Claude's denser count, not for more history.
+    assert claude.history_bytes == gemini.history_bytes == 48_000
+    # A per-user limit set for Gemini can be below Claude's reservation; the error
+    # shows the doubled input limit that raised it.
+    with pytest.raises(ValueError, match=r"8 x \(48000 \+ 2048\) = 400384"):
+        AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": "300000"})
+
+
+def test_one_user_cannot_use_another_users_share_of_the_daily_budget(tmp_path):
+    """M8: a per-user daily limit under the tenant budget, on Eastern days."""
+
+    from dataclasses import replace
+
+    from core import business_time
+
+    one_turn = SETTINGS.reservation_tokens
+    world = World(tmp_path, settings=replace(SETTINGS, user_daily_tokens=one_turn))
+    first = world.service()
+    session = asyncio.run(first.create_session())
+    admission, _ = run_turn(first, session["id"], command())
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(first.admit(session["id"], command("again", version=2, key="u" * 20)))
+    assert caught.value.error_code == "agent.user_daily_limit"
+
+    # The tenant budget has room, and another user has their own share.
+    world.context = context_for(add_user(world.engine, email="other@example.com"))
+    second = world.service()
+    other = asyncio.run(second.create_session())
+    assert asyncio.run(second.admit(other["id"], command(key="o" * 20))).status == "running"
+
+    # Usage from before midnight Eastern does not count against today.
+    with world.uow() as uow:
+        uow.session.get(AgentRun, admission.run_id).created_at = (
+            business_time.start_of_day_utc() - timedelta(minutes=1)
+        )
+        uow.commit()
+    again = asyncio.run(first.admit(session["id"], command("again", version=2, key="u" * 20)))
+    assert again.status == "running"
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_reported_usage_beyond_the_reservation_is_charged_in_full(world, status):
+    """M9: the budget records what the provider reported, even past the reservation."""
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    reserved = SETTINGS.reservation_tokens
+    usage = AgentUsage(input_tokens=reserved, output_tokens=10_000, requests=8, attempted=True)
+    with world.uow() as uow:
+        world.store(uow.session).finalize(
+            admission.run_id, admission.fence, status=status, error_code=None, usage=usage
+        )
+        uow.commit()
+    one_request = SETTINGS.input_tokens + SETTINGS.output_tokens
+    expected = reserved + 10_000 + (0 if status == "completed" else one_request)
+    charged, _, run_charged = _budget_and_run(world, admission.run_id)
+    assert run_charged == expected > reserved
+    assert charged == expected  # the excess was added to the budget row
+
+
+@pytest.mark.parametrize(
+    ("requests", "attempted", "extra"), [(0, False, 0), (2, False, 0), (2, True, 1)]
+)
+def test_a_refusal_before_sending_charges_only_reported_requests(world, requests, attempted, extra):
+    """A limit checked before a request is sent leaves nothing in flight to charge for."""
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission = asyncio.run(service.admit(session["id"], command()))
+    usage = AgentUsage(
+        input_tokens=1_000 * requests,
+        output_tokens=100 * requests,
+        requests=requests,
+        attempted=attempted,
+    )
+    with world.uow() as uow:
+        world.store(uow.session).finalize(
+            admission.run_id, admission.fence, status="failed", error_code=None, usage=usage
+        )
+        uow.commit()
+    one_request = SETTINGS.input_tokens + SETTINGS.output_tokens
+    _, _, run_charged = _budget_and_run(world, admission.run_id)
+    assert run_charged == 1_100 * requests + extra * one_request
+
+
+def test_interrupted_charge_is_not_capped_at_the_reservation():
+    from types import SimpleNamespace
+
+    run = SimpleNamespace(
+        reserved_tokens=208_384,
+        input_tokens=300_000,
+        output_tokens=5_000,
+        manifest={"limits": {"input_tokens": 24_000, "output_tokens": 2_048}},
+    )
+    assert store_module.interrupted_charge(run, SETTINGS) == 305_000 + 26_048
+
+
+def test_oversized_input_fails_the_reply_before_the_model_is_called(world):
+    """M9 end to end: a fake model counts more input than the per-request limit."""
+
+    from pydantic_ai.usage import RequestUsage
+
+    called = []
+
+    async def never(messages, info):
+        called.append(1)
+        yield "should not be generated"
+
+    class Oversized(FunctionModel):
+        async def count_tokens(self, messages, model_settings, model_request_parameters):
+            return RequestUsage(input_tokens=SETTINGS.input_tokens + 1)
+
+    service = world.service()
+    service.runtime_factory = lambda settings: PydanticAIRuntime(Oversized(stream_function=never))
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert events[-1] == {"type": "run.failed", "code": "agent.budget_exceeded"}
+    assert called == []
+    with world.uow() as uow:
+        assert uow.session.get(AgentRun, admission.run_id).model_requests == 0
+
+
+def test_a_conversation_with_an_unresolved_action_is_kept(world):
+    """L12: an executing or unknown-outcome action is the record of what was done."""
+
+    from core.agent_models import AgentAction
+    from core.application.agent.store import expire_stranded_actions
+
+    service = world.service()
+    session = asyncio.run(service.create_session())
+    admission, _ = run_turn(service, session["id"], command())
+    with world.uow() as uow:
+        action = AgentAction(
+            tenant_id=1,
+            user_id=world.user_id,
+            session_id=session["id"],
+            run_id=admission.run_id,
+            action_type="crm.timeline_comment",
+            status="pending",
+            payload={"deal_id": 1, "comment": "x"},
+            fingerprint="f" * 64,
+            expires_at=datetime.utcnow() + timedelta(minutes=10),
+            created_at=datetime.utcnow(),
+        )
+        uow.session.add(action)
+        uow.commit()
+        action_id = action.id
+    # Confirm (claim) the action, then end its run as the remote path does
+    # when the other system answered but the outcome could not be saved.
+    with world.uow() as uow:
+        store = world.store(uow.session)
+        confirm = store.admit(
+            session["id"],
+            TurnCommand(
+                message="Confirmed",
+                expected_version=99,
+                idempotency_key="c" * 20,
+                kind="action",
+                action_id=action_id,
+            ),
+            codec=CODEC,
+            manifest={},
+        )
+        store.claim_action(action_id)
+        uow.commit()
+    with world.uow() as uow:
+        world.store(uow.session).finalize(
+            confirm.run_id,
+            confirm.fence,
+            status="failed",
+            error_code="agent.action_outcome_unknown",
+            usage=AgentUsage(known=True),
+        )
+        uow.commit()
+
+    def delete_refused() -> str:
+        with pytest.raises(ConflictError) as caught:
+            asyncio.run(service.delete_session(session["id"]))
+        return caught.value.error_code
+
+    assert delete_refused() == "agent.action_unresolved"
+    # The stranded sweep marks it failed with an unknown outcome: still kept.
+    with world.uow() as uow:
+        expire_stranded_actions(uow.session, datetime.utcnow() + timedelta(hours=1))
+        uow.commit()
+    with world.uow() as uow:
+        stored = uow.session.get(AgentAction, action_id)
+        assert (stored.status, stored.error_code) == ("failed", "agent.action_outcome_unknown")
+    assert delete_refused() == "agent.action_unresolved"
+    assert asyncio.run(service.load_session(session["id"]))["id"] == session["id"]
+
+    # Once reconciled (recorded as executed), the conversation can be deleted.
+    with world.uow() as uow:
+        stored = uow.session.get(AgentAction, action_id)
+        stored.status, stored.error_code = "executed", None
+        uow.commit()
+    asyncio.run(service.delete_session(session["id"]))
+    with world.uow() as uow:
+        assert uow.session.query(AgentSession).count() == 0
+
+
+def test_a_role_change_mid_reply_refuses_the_next_tool(world, monkeypatch):
+    """L13: a demoted user keeps agent.use but loses policy.read between two tools."""
+
+    import json
+
+    from core.application.authorization import Capability
+
+    granted = service_module.capabilities_for_role
+
+    def capabilities(role):
+        # A role that may still chat but no longer read policies.
+        return frozenset({Capability.AGENT_USE}) if role == "chat_only" else granted(role)
+
+    monkeypatch.setattr(service_module, "capabilities_for_role", capabilities)
+    results = []
+
+    async def demote_after_the_first_tool(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned:
+            yield {0: DeltaToolCall(name="policy_search", json_args='{"query": "9300217157"}')}
+            return
+        results.append(returned[-1].content)
+        if len(returned) == 1:
+            db = get_session(world.engine)
+            try:
+                db.get(AppUser, world.user_id).role = "chat_only"
+                db.commit()
+            finally:
+                db.close()
+            args = json.dumps({"policy_id": world.ids["auto"]})
+            yield {0: DeltaToolCall(name="policy_get", json_args=args)}
+            return
+        yield "I can no longer read that policy."
+
+    service = world.service(stream=demote_after_the_first_tool)
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert [result["status"] for result in results] == ["ok", "unavailable"]
+    assert "9300217157" not in json.dumps(results[1])
+    assert events[-1]["type"] == "run.completed"
+    with world.uow() as uow:
+        calls = uow.session.query(AgentToolCall).filter_by(run_id=admission.run_id).all()
+        assert sorted((c.tool_name, c.status) for c in calls) == [
+            ("policy_get", "failed"),
+            ("policy_search", "completed"),
+        ]
+
+
+def test_turning_the_assistant_off_mid_reply_stops_it_before_the_next_tool(world):
+    """I10: the flag is re-read during a reply, not only at admission."""
+
+    import json
+
+    flag = {"enabled": True}
+
+    def current_settings():
+        return SETTINGS if flag["enabled"] else AgentSettings()
+
+    async def switch_off_after_the_first_tool(messages, info):
+        if not any(p.part_kind == "tool-return" for m in messages for p in m.parts):
+            yield {0: DeltaToolCall(name="policy_search", json_args='{"query": "9300217157"}')}
+            return
+        flag["enabled"] = False  # an admin turns the assistant off
+        args = json.dumps({"policy_id": world.ids["auto"]})
+        yield {0: DeltaToolCall(name="policy_get", json_args=args)}
+
+    service = world.service(
+        stream=switch_off_after_the_first_tool, settings_source=current_settings
+    )
+    session = asyncio.run(service.create_session())
+    admission, events = run_turn(service, session["id"], command())
+    assert events[-1] == {"type": "run.failed", "code": "agent.disabled"}
+    assert [e["label"] for e in events if e["type"] == "tool.completed"] == ["Searched policies"]
+    with world.uow() as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        assert (run.status, run.error_code) == ("failed", "agent.disabled")
+        calls = uow.session.query(AgentToolCall).filter_by(run_id=run.id).all()
+        assert [call.tool_name for call in calls] == ["policy_search"]
+
+
+def test_purge_writes_conversations_before_actions(world):
+    """Confirming locks the conversation, then the action; cleanup keeps that order."""
+
+    from sqlalchemy import event
+
+    statements: list[str] = []
+    with world.uow() as uow:
+        bind = uow.session.get_bind()
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement.lstrip().upper())
+
+        event.listen(bind, "before_cursor_execute", record)
+        try:
+            purge_agent_data(uow.session, SETTINGS)
+        finally:
+            event.remove(bind, "before_cursor_execute", record)
+    writes = [s for s in statements if s.startswith(("UPDATE", "DELETE"))]
+    first_session = next(i for i, s in enumerate(writes) if "AGENT_SESSIONS" in s.split("WHERE")[0])
+    first_action = next(i for i, s in enumerate(writes) if "AGENT_ACTIONS" in s.split("WHERE")[0])
+    assert first_session < first_action

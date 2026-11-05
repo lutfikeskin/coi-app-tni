@@ -39,6 +39,11 @@ SENSITIVE_KEYS = {
     "phone",
     "primary_phone",
     "license_number",
+    "contact_name",
+    "first_name",
+    "last_name",
+    "phones",
+    "emails",
 }
 
 EMAIL_RE = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", re.IGNORECASE)
@@ -49,6 +54,11 @@ POLICY_LIKE_RE = re.compile(
     r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}\b",
     re.IGNORECASE,
 )
+# Numeric identifiers (policy, account or claim numbers), whole or split into
+# groups by dashes, slashes, dots or whitespace ("1234 - 5678 - 9012"). Seven or more
+# digits in all: shorter numbers are counts, codes and durations.
+NUMERIC_ID_RE = re.compile(r"\b\d+(?:(?:\s*[-/.]\s*|\s+)\d+)*\b")
+NUMERIC_ID_MIN_DIGITS = 7
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))
 
 
@@ -83,13 +93,39 @@ def _mask_text(text: str, *, keep_tail: int = 4) -> str:
     return f"***{text[-keep_tail:]}"
 
 
+def _mask_numeric_id(match: re.Match[str]) -> str:
+    number = match.group(0)
+    if sum(character.isdigit() for character in number) >= NUMERIC_ID_MIN_DIGITS:
+        return "[ID]"
+    return number
+
+
 def _redact_free_text(text: str) -> str:
     redacted = API_KEY_RE.sub("[API_KEY]", text)
     redacted = EMAIL_RE.sub("[EMAIL]", redacted)
     redacted = PHONE_RE.sub("[PHONE]", redacted)
     redacted = VIN_RE.sub("[VIN]", redacted)
     redacted = POLICY_LIKE_RE.sub("[ID]", redacted)
+    redacted = NUMERIC_ID_RE.sub(_mask_numeric_id, redacted)
     return redacted[:1000]
+
+
+def error_summary(exc: BaseException) -> str:
+    """Bounded, content-free description of a failure.
+
+    Exception text can echo request details, document values or SQL
+    parameters; keep only the class plus a numeric status/code when one is
+    exposed.
+    """
+    summary = type(exc).__name__
+    code = getattr(exc, "code", None)
+    if code is None:
+        code = getattr(exc, "status_code", None)
+    if isinstance(code, bool):
+        code = None
+    if isinstance(code, int) or (isinstance(code, str) and code.isdigit()):
+        summary = f"{summary} {code}"
+    return summary[:120]
 
 
 def redact_value(value: Any, key: str | None = None) -> Any:
@@ -173,7 +209,10 @@ def log_event(
     if duration_ms is not None:
         payload["duration_ms"] = duration_ms
     if message:
-        payload["message"] = redact_value(message)
+        # Free-text redaction, then the generic identifier fallback the message
+        # always had (it masks a whole identifier-like message such as
+        # "Policy A1234 failed", which no free-text pattern recognizes).
+        payload["message"] = redact_value(redact_value(message, key="message"))
     if metadata:
         payload["metadata"] = redact_payload(metadata)
 
@@ -266,10 +305,17 @@ class TelemetryService:
             return None
         return event
 
-    def purge_old_events(self, retention_days: int = DEFAULT_EVENT_RETENTION_DAYS) -> int:
+    def _older_than_retention(self, retention_days: int):
         cutoff = datetime.utcnow() - timedelta(days=max(1, int(retention_days)))
+        return self.session.query(AppEvent).filter(AppEvent.timestamp < cutoff)
+
+    def count_old_events(self, retention_days: int = DEFAULT_EVENT_RETENTION_DAYS) -> int:
+        """How many events purge_old_events would delete right now."""
+        return int(self._older_than_retention(retention_days).count())
+
+    def purge_old_events(self, retention_days: int = DEFAULT_EVENT_RETENTION_DAYS) -> int:
         try:
-            deleted = self.session.query(AppEvent).filter(AppEvent.timestamp < cutoff).delete()
+            deleted = self._older_than_retention(retention_days).delete()
             self.session.commit()
             return int(deleted or 0)
         except Exception as exc:

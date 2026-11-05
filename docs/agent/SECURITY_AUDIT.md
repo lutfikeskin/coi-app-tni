@@ -2,7 +2,9 @@
 
 Audit of branch `feat/in-app-agent` at commit `2056a60`, against `main`.
 Date: September 25, 2026. Status: findings recorded; **Phase 1 complete**: code fixes H1, H2, M1, M2, M4, M5,
-M6, M10 (M4 also closes L14), decisions M3 and M7 recorded. Phases 2-3 remain open.
+M6, M10 (M4 also closes L14), decisions M3 and M7 recorded. **Phase 2 complete** (October 5, 2026,
+branch `fix/assistant-phase2-security`): M8, M9, L4, L8, L12, L13 and I10 fixed, with L1 and I4 from
+Phase 3. The rest of Phase 3 remains open.
 
 The assistant is not ready for production as-is. There are 0 Critical, 2 High, 10 Medium,
 16 Low and 10 informational findings. No way was found to bypass authorization or the
@@ -83,27 +85,27 @@ it follows from the code but was not executed.
 | M5 | `web/static/css/agent.css:302`; `features/coi.py` description (1,500 chars); `features/bitrix.py` comment (1,000 chars) | Long model-written text is shown in a 220 px scrolling box. "Standard wording" at the top can hide broader coverage wording 300 blank lines below, and the certificate then misstates coverage (an E&O risk). A Bitrix comment can hide a BBCode image link that loads when staff open the deal. | Collapse blank lines. Show the full text, or enable the confirm button only after the user scrolls to the end. Highlight COI wording that differs from the default. Reject links and BBCode in comments. | Verified (input + CSS). **Fixed:** `collapse_lines` (`core/application/agent/text.py`) trims lines and keeps at most one blank line in COI descriptions and Bitrix comments before staging; the card shows long fields in full (no scroll box); the COI card adds a Wording field (Standard / Custom) and highlights a description that differs from the standard text; comments with web addresses or `[tags]` are refused as invalid arguments before the deal is even read. Tests: `test_card_collapses_blank_lines_that_could_hide_wording`, `test_card_shows_the_full_printed_description_and_flags_custom_wording`, `test_comments_with_links_or_bbcode_are_refused_before_staging`, `test_comment_blank_lines_are_collapsed_so_the_card_shows_everything`, browser `test_coi_card_enables_after_the_reply_and_generates_once`. |
 | M6 | `store.py:480`, `:936` | A conversation's title is its first 64 characters, often a customer name or policy number. It is erased only after the whole conversation has been idle for 30 days, so a conversation that stays in use keeps it indefinitely. | Erase the auto-title when its source run passes the content cutoff. Treat renamed titles as content too. | Verified. **Fixed:** `agent_sessions.title_set_at` (migration `y0z1a2b3c4d5`) records when a title was set, by the first message or a rename; the cleanup erases any title older than the content cutoff whether or not the conversation is still in use. Test: `test_retention_erases_titles_from_when_they_were_set_even_in_active_chats`. |
 | M7 | `integrations/agent/pydantic_runtime.py:212`, `core/platform/production.py` | The assistant calls the Gemini Developer API with the key it shares with extraction. Data use depends on the Google project's billing tier and terms, and nothing checks either. Any model name is accepted, including previews. | Record a decision: a paid project with Google's data-processing terms, or Vertex AI. Consider a separate key and an allowlist of approved models. | Reasoned. **Decided (September 26, 2026):** the Gemini project is on the paid tier, so customer data is covered by Google's paid-service data terms (not used for training). The shared key and the model name remain as configured; a separate key and a model allowlist are optional hardening. |
-| M8 | `store.py:464` | There is only a deployment-wide daily budget. One account can use all of it (6 messages a minute, up to 208,000 tokens each). | Add a per-user daily cap. | Reasoned |
-| M9 | `pydantic_runtime.py:124`, `store.py:760` | The per-request input limit is checked against reported usage after the request is sent. A failed reply's charge is also capped at its reservation. Actual spend can therefore exceed what is recorded. | Count tokens before each request, and remove the reservation cap on failed replies. | Verified (library source) |
+| M8 | `store.py:464` | There is only a deployment-wide daily budget. One account can use all of it (6 messages a minute, up to 208,000 tokens each). | Add a per-user daily cap. | Reasoned. **Fixed:** `AGENT_USER_DAILY_TOKENS` (default half of `AGENT_DAILY_TOKENS`, never below one reservation; an explicit value must lie between one reservation and the daily budget). Under the budget lock, admission sums the user's charged and reserved tokens since midnight US Eastern (`ix_agent_runs_user_created`, no migration) and refuses with `agent.user_daily_limit`. Tests: `test_one_user_cannot_use_another_users_share_of_the_daily_budget`, `test_user_daily_tokens_default_to_half_the_budget_and_are_bounded`. |
+| M9 | `pydantic_runtime.py:124`, `store.py:760` | The per-request input limit is checked against reported usage after the request is sent. A failed reply's charge is also capped at its reservation. Actual spend can therefore exceed what is recorded. | Count tokens before each request, and remove the reservation cap on failed replies. | Verified (library source). **Fixed:** the runtime sets `count_tokens_before_request` whenever the model implements `count_tokens`; both production models do (Gemini `countTokens`, Anthropic `messages/count_tokens`), so an oversized request is refused with `agent.budget_exceeded` before it is sent. Cost: one extra round trip per model request. On the Gemini Developer API the count omits instructions and tool definitions, so the after-response check still applies there. `_charge` and `interrupted_charge` no longer cap at the reservation; `finalize` adds spend beyond it to the budget row. Tests: `test_an_oversized_request_is_refused_before_it_is_sent`, `test_oversized_input_fails_the_reply_before_the_model_is_called`, `test_reported_usage_beyond_the_reservation_is_charged_in_full`, `test_interrupted_charge_is_not_capped_at_the_reservation`. |
 | M10 | `store.py:925` | The retention update has no "not already erased" condition, so every cleanup rewrites every run aged 30 to 180 days. The first large purge also builds an unbounded id list. | Only touch rows that are not yet erased. Delete in batches. Index `agent_runs(created_at)`. | Verified. **Fixed:** the content sweep selects only runs whose `request_digest` is still set (cleared by the sweep; JSON columns are set to SQL NULL), so a second sweep writes nothing. Deletes run in batches of 500 ids, at most 20 batches per call. `ix_agent_runs_created` added in `y0z1a2b3c4d5`. Tests: `test_retention_erases_old_content_and_keeps_recent`, `test_retention_deletes_in_bounded_batches`. Migration exercised down and up on SQLite; not yet on PostgreSQL. |
 
 ## Low
 
 | ID | Finding | Where | Fix |
 | --- | --- | --- | --- |
-| L1 | The Markdown italic pattern is quadratic: 0.45 s at 12,000 characters and 4.9 s at the 40,000 cap. | `markdown.py:16` | Use a linear pattern, lower the cap, and render off the event loop. |
+| L1 | The Markdown italic pattern is quadratic: 0.45 s at 12,000 characters and 4.9 s at the 40,000 cap. | `markdown.py:16` | Use a linear pattern, lower the cap, and render off the event loop. **Fixed:** an italic span no longer contains `*`, so the pattern is linear; the worst case at the cap renders in about a millisecond, so the cap and the event loop were left as they are. Tests: `tests/test_agent_markdown.py`. |
 | L2 | Oversized record ids return 500 instead of 400. | `web/routes/agent.py:41`, `:186` | Add an upper bound. |
 | L3 | The browser link filter accepts `/\evil.com`. Links are built by the server, so this filter is a backup layer only. | `agent.js:188` | Compare the resolved origin with the page origin. |
-| L4 | Contacts and full VINs go to the model whenever the model asks for them (`include_contacts` is set by the model). Bitrix contacts always include email and phone. | `features/customer.py`, `features/bitrix.py`, `features/policy.py` | Mask by default. |
+| L4 | Contacts and full VINs go to the model whenever the model asks for them (`include_contacts` is set by the model). Bitrix contacts always include email and phone. | `features/customer.py`, `features/bitrix.py`, `features/policy.py` | Mask by default. **Fixed** (decision: mask always): `core/application/agent/masking.py` keeps a VIN's last 6 characters (`…LH1234`), an email's first character and domain (`j…@example.com`) and a phone's last 4 digits (`…0100`). Applied to customer and policy contacts, vehicles, coverages, history (by field name, at any depth), renewal comparisons, Bitrix contacts, emails and VINs in CRM text, Gmail draft recipients and the issuance log; the executor also masks any email left in a tool result or in the model's copy of a confirmation card. Cards and confirmed actions use the full record values; searches run on what the person typed. Tests: `tests/test_agent_masking.py`, `test_tool_results_never_carry_full_vins_emails_or_phones`, `test_contacts_are_minimal_and_masked`, `test_gmail_draft_recipients_are_masked_for_the_model_but_not_for_the_draft`. |
 | L5 | Retention settings are read on the worker, but the docs say to set them on the web service only. | `worker/tasks.py`, `docs/IN_APP_AGENT.md` | Document for all services. |
 | L6 | Feedback comments are visible to all admins, together with the author's email. | `insights.py:80` | Document this, or show ratings only. |
 | L7 | Bitrix throttling is per client object, and a new object is created per call, so bursts can exceed 2 requests a second. | `runtime.py` `crm_client` | Share one throttled client. |
-| L8 | The budget row lock is held while history is replayed, with no lock or statement timeout. | `store.py` `admit` | Take the lock last and set `lock_timeout`. |
+| L8 | The budget row lock is held while history is replayed, with no lock or statement timeout. | `store.py` `admit` | Take the lock last and set `lock_timeout`. **Fixed:** admission locks the conversation, does the idempotency, version, page, replay and notes work, and only then takes the budget lock; `finalize` and the retention sweep use the same order (conversation, budget, runs). On PostgreSQL the admission transaction sets `lock_timeout` to 2 s, and a lock timeout or deadlock answers `agent.busy`. Tests: `test_admission_replays_history_before_taking_the_budget_lock`, `test_duplicate_and_refused_admissions_never_take_the_budget_lock`, `test_a_lock_wait_timeout_during_admission_answers_busy`, and on PostgreSQL `test_admission_behind_a_held_budget_lock_answers_busy` (run locally). |
 | L9 | Final bookkeeping after a browser disconnect runs in an unreferenced task, and no test covers this. | `web/routes/agent.py:273`, `service.py:576` | Keep a reference to the task and add a test. |
 | L10 | Heartbeats are duplicated during tool calls, so a reply uses about 3 database connections. | `service.py:398`, `:513` | Send heartbeats from one loop only. |
 | L11 | `agent_actions.run_id` has no foreign key. | migration `v7w8x9y0z1a2` | Add the key in a new migration. |
-| L12 | A conversation can be deleted while an action's outcome is unknown. | `store.py:175` | Block the delete while an action is executing. |
-| L13 | During a reply only `agent.use` is re-checked. This is safe while every capability is admin-only. | `service.py:93` | Re-check each tool's own capabilities. |
+| L12 | A conversation can be deleted while an action's outcome is unknown. | `store.py:175` | Block the delete while an action is executing. **Fixed:** deleting refuses with `agent.action_unresolved` while any action is executing or failed with `agent.action_outcome_unknown`; retention still removes it later. A confirmed remote action is audited as `agent.<action type>` with outcome `success` or `unknown`, without content. Tests: `test_a_conversation_with_an_unresolved_action_is_kept`, `test_a_posted_comment_whose_result_cannot_be_saved_is_not_retried`. |
+| L13 | During a reply only `agent.use` is re-checked. This is safe while every capability is admin-only. | `service.py:93` | Re-check each tool's own capabilities. **Fixed:** `check_active` returns the current role's capabilities; the executor requires each tool's capabilities from them, and a confirmation requires its action's at admission and before it executes (`auth.missing_capability`). Tests: `test_a_role_change_mid_reply_refuses_the_next_tool`, `test_tools_require_their_capabilities_from_the_current_role`, `test_confirming_after_the_role_lost_the_capability_is_refused`. |
 | L14 | Skill changes do not require a recent sign-in. | `assistant_admin.py:23` | Use the recent-sign-in check. **Fixed with M4.** |
 | L15 | Dependencies are not hash-pinned. This is existing repository practice; the branch adds 8 packages. | `requirements.lock`, `Dockerfile` | Generate hashes and install with `--require-hashes`. |
 | L16 | A reply that spans midnight UTC keeps its reservation in the new day. | `store.py:464`, `:705` | Refund against the booking day. |
@@ -116,7 +118,9 @@ it follows from the code but was not executed.
   only for length.
 - **I3:** The open conversation id stays in browser storage after logout. It holds no
   content.
-- **I4:** The Bitrix deal redirect ignores the assistant on/off flag.
+- **I4:** The Bitrix deal redirect ignores the assistant on/off flag. **Fixed:**
+  `/agent/crm/deals/{id}` answers `agent.disabled` (403) when the assistant is off
+  (`test_crm_deal_links_redirect_to_the_configured_portal`).
 - **I5:** Two admin skill forms return raw JSON errors.
 - **I6:** Unexpected internal errors are reported to users as "provider unavailable".
 - **I7:** The COI action writes the PDF to storage inside a database transaction. The
@@ -130,6 +134,13 @@ it follows from the code but was not executed.
   - Markdown renderer unit tests;
   - a mid-reply stop when the flag is turned off;
   - refusal of the Bitrix comment tool without `bitrix.manage`.
+
+  **Fixed:** `test_every_unsafe_agent_route_refuses_requests_without_csrf_proof` (each
+  state-changing `/agent` route, for a missing or wrong token, a foreign Origin and a
+  cross-site fetch; a guard test fails when a new unsafe route is not listed),
+  `tests/test_agent_markdown.py`,
+  `test_turning_the_assistant_off_mid_reply_stops_it_before_the_next_tool` and
+  `test_comment_tool_without_bitrix_manage_is_unavailable_and_stages_nothing`.
 
 ## Controls verified sound
 
@@ -182,9 +193,9 @@ it follows from the code but was not executed.
 | User messages, pasted emails | `agent_messages`, conversation history | 30 days | Yes, each turn plus replay | No |
 | Conversation title | `agent_sessions.title` | Unbounded while active (M6) | No | No |
 | Assistant answers | `agent_messages`, history | 30 days | Yes, as history | No |
-| Policy data (insured, address, VIN, drivers, coverages, premium) | History | 30 days | Yes, when read (license numbers via M1) | No |
-| Customer email and phone | History | 30 days | Yes, on the model's request (L4) | No |
-| Bitrix deal, timeline, contacts | History | 30 days | Yes | Read from Bitrix |
+| Policy data (insured, address, VIN, drivers, coverages, premium) | History | 30 days | Yes, when read; VINs masked to their last 6 characters, license numbers never (M1, L4) | No |
+| Customer email and phone | History | 30 days | Masked, on the model's request (L4) | No |
+| Bitrix deal, timeline, contacts | History | 30 days | Yes; contact emails and phones, and emails and VINs in CRM text, masked (L4) | Read from Bitrix |
 | Proposed actions | `agent_actions` | Payload cleared on execution or expiry; everything after 30 days | Summary only | Comment to Bitrix; COI PDF to the user's own Gmail draft |
 | Feedback comments | `agent_runs.feedback_comment` | 30 days; admins can see them (L6) | No | No |
 | Tool-call and run metadata | `agent_tool_calls`, `agent_runs` | 180 days | No | No |
@@ -207,6 +218,8 @@ it follows from the code but was not executed.
   `opentelemetry-api` has no exporter.
 - **Outbound hosts:** neither users nor the model can choose a host.
   - `generativelanguage.googleapis.com`
+  - `api.anthropic.com` with `AGENT_PROVIDER=anthropic` (added after the audit; the base
+    URL is fixed, so `ANTHROPIC_BASE_URL` cannot redirect it)
   - the configured Bitrix portal
   - `gmail.googleapis.com`
   - `genai-prices` can refresh prices from GitHub, but nothing calls that.
@@ -217,7 +230,7 @@ it follows from the code but was not executed.
 | --- | --- | --- |
 | 1. Code fixes before an admin pilot | H1, H2, M1, M2, M4, M5, M6, M10 | Fixed, tested, re-reviewed |
 | 1. Decisions before an admin pilot | M3 (database kill switch or corrected docs), M7 (Gemini data terms) | Decision recorded |
-| 2. Before operator rollout | M8, M9, L4, L8, L12, L13, L14, I10 | Fixed, tested |
+| 2. Before operator rollout | M8, M9, L4, L8, L12, L13, L14, I10 | Fixed, tested (October 5, 2026) |
 | 3. Hardening backlog | Remaining Low and informational items | Tracked |
 
 Open questions for IT:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.dto.customers import (
     CustomerDetail,
@@ -18,6 +19,7 @@ from core.application.dto.customers import (
 from core.application.dto.policies import (
     AssignmentCandidate,
     AssignmentGroup,
+    AssignmentReasonCounts,
     CustomerAssignmentContext,
     DashboardPolicySummary,
     PolicyDetail,
@@ -70,7 +72,7 @@ class PortfolioService:
         expiration_limit: int = 10,
         timeline_months: int = 6,
     ) -> PortfolioDashboardData:
-        today = date.today()
+        today = business_time.today()
         (
             total_policies,
             total_vehicles,
@@ -133,8 +135,15 @@ class PortfolioService:
     def count_policy_segments(self, search_term: str = "") -> PolicySegmentCounts:
         return self.query.count_policy_segments(search_term)
 
-    def list_needs_customer_assignment(self, query: PolicySearchQuery) -> PageResult[PolicySummary]:
-        return self.query.list_needs_customer_assignment(query)
+    def list_needs_customer_assignment(
+        self, query: PolicySearchQuery, *, reason: str = ""
+    ) -> PageResult[PolicySummary]:
+        return self.query.list_needs_customer_assignment(query, reason=reason)
+
+    def count_needs_customer_assignment_reasons(
+        self, search_term: str = ""
+    ) -> AssignmentReasonCounts:
+        return self.query.count_needs_customer_assignment_reasons(search_term)
 
     def list_needs_customer_assignment_grouped(self) -> tuple[AssignmentGroup, ...]:
         return self.query.list_needs_customer_assignment_grouped()
@@ -178,8 +187,8 @@ class PortfolioService:
     def count_customer_segments(self, search_term: str = "") -> CustomerSegmentCounts:
         return self.query.count_customer_segments(search_term)
 
-    def get_customer_detail_dto(self, customer_id: int) -> CustomerDetail | None:
-        return self.query.get_customer_detail_dto(customer_id)
+    def get_customer_detail_dto(self, customer_id: int, *, tenant_id: int) -> CustomerDetail | None:
+        return self.query.get_customer_detail_dto(customer_id, tenant_id=tenant_id)
 
     def get_policy_deletion_impact(self, policy_id: int):
         return self.query.get_policy_deletion_impact(policy_id)

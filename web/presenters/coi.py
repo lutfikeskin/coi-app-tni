@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from core import business_time
 from core.application.coi_composition import (
     COI_GENERATE_BULK_ZIP_JOB_TYPE,
     MAX_BULK_HOLDERS,
@@ -841,7 +842,9 @@ def present_create_coi_job(detail: CoiCompositionJobRead) -> CreateCoiJobView:
         filename=_fmt_optional(detail.filename),
         warnings=detail.warnings,
         byte_count=str(detail.byte_count) if detail.byte_count is not None else "—",
-        expires_at=_fmt_date(detail.expires_at.date()) if detail.expires_at else "—",
+        expires_at=_fmt_date(business_time.eastern_date(detail.expires_at))
+        if detail.expires_at
+        else "—",
         artifact_ready=detail.artifact_ready,
         previewable=bool(detail.previewable),
         is_bulk=is_bulk,

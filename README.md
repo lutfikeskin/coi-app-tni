@@ -16,6 +16,6 @@ GitHub Flow on GitLab: short-lived `feat/` / `fix/` branches, merge request into
 ## Docs
 
 - [Documentation index](docs/README.md)
-- [Deployment and recovery runbook](docs/OPERATIONS.md)
+- [Deployment and recovery runbook](docs/OPERATIONS.md) and [environment variable reference](docs/CONFIGURATION.md)
 - [Agent and architecture rules](AGENTS.md)
 - Local tests and run commands: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)

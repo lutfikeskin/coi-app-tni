@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-ROUTING_MODEL = "gemini-3.5-flash-lite"
-EXTRACTION_MODEL = "gemini-3.5-flash-lite"
-EXTRACTION_CONTRACT_VERSION = "2026.09.03.1"
+ROUTING_MODEL = "gemini-3.1-flash-lite"
+EXTRACTION_MODEL = "gemini-3.1-flash-lite"
+EXTRACTION_CONTRACT_VERSION = "2026.09.30.1"
 THINKING_LEVEL = "minimal"
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]

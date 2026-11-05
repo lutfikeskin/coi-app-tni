@@ -1,3 +1,11 @@
-{% with editor=detail.editors.details, csrf_token=request.state.web_session.csrf_token %}
-{% include "fragments/policy_details_editor.html" %}
-{% endwith %}
+{% import "macros/policy_sections.html" as sections %}
+<section id="policy-details" class="policy-section" data-policy-section aria-labelledby="policy-details-title">
+  {{ sections.read_head("policy-details", "Policy details", edit_href="/database/policies/%d/details/edit" % detail.policy.id,
+     can_edit=detail.can_edit, notice=detail.notice, notice_tone=detail.notice_tone) }}
+  <dl class="policy-card policy-fields-grid">
+    {% for field in detail.fields %}
+    <div class="policy-field"><dt>{{ field.label }}</dt><dd>{{ sections.value(field.value) }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+{% if hero_oob %}{% include "fragments/policy_hero.html" %}{% endif %}

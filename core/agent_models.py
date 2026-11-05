@@ -43,6 +43,7 @@ class AgentSession(Base):
         UniqueConstraint("tenant_id", "user_id", "id", name="uq_agent_sessions_owner"),
         CheckConstraint("version > 0", name="ck_agent_sessions_version"),
         CheckConstraint("status IN ('active', 'closed')", name="ck_agent_sessions_status"),
+        CheckConstraint("channel IN ('web', 'bitrix')", name="ck_agent_sessions_channel"),
         Index("ix_agent_sessions_owner_updated", "tenant_id", "user_id", "updated_at"),
     )
 
@@ -56,6 +57,8 @@ class AgentSession(Base):
     title_set_at = Column(DateTime, nullable=True)
     model = Column(String(128), nullable=False)
     codec = Column(String(64), nullable=False)
+    # Where the conversation is held: the web panel, or a Bitrix chat with the bot.
+    channel = Column(String(16), nullable=False, default="web", server_default="web")
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 

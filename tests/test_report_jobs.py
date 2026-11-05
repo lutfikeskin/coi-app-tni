@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 
+from core import business_time
 from core.application.artifact_storage import InMemoryArtifactStore
 from core.application.artifact_storage_fs import FileSystemArtifactStore
 from core.application.dto.operations import JobStatus
@@ -15,7 +16,7 @@ from core.application.errors import (
 from core.application.job_operations import JobOperationsService
 from core.application.report_jobs import InlineOutboxDrainer, ReportJobExecutor, ReportJobService
 from core.audit import AuditActor
-from core.database import Artifact, AppUser, AuditEvent, Customer, Job, JobOutbox, Policy, init_db
+from core.database import AppUser, Artifact, AuditEvent, Customer, Job, JobOutbox, Policy, init_db
 from core.platform.unit_of_work import UnitOfWork
 
 
@@ -28,7 +29,7 @@ def _seed(engine):
                 policy_number="JOB-1",
                 insured_name="Job Insured",
                 carrier_name="Carrier",
-                expiration_date=date.today() + timedelta(days=10),
+                expiration_date=business_time.today() + timedelta(days=10),
             )
         )
         uow.commit()
@@ -148,9 +149,7 @@ def test_cancel_queued_job_is_immediate(tmp_path):
         assert job.status == "cancelled"
         assert job.cancellation_requested is True
         assert (
-            uow.session.query(AuditEvent)
-            .filter_by(action="database.report_job_cancelled")
-            .count()
+            uow.session.query(AuditEvent).filter_by(action="database.report_job_cancelled").count()
             == 1
         )
 
@@ -252,6 +251,50 @@ def test_retry_failed_creates_new_job(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    ("create", "arguments"),
+    [
+        ("create_expiring_policies_job", {"days": 60, "carrier": "Carrier"}),
+        ("create_additional_interests_job", {"name": "Acme", "interest_type": "Lienholder"}),
+        (
+            "create_certificate_issuances_job",
+            {"date_from": "2026-09-01", "date_to": "2026-09-30"},
+        ),
+    ],
+)
+def test_retry_keeps_the_report_options(tmp_path, create, arguments):
+    engine = init_db(str(tmp_path / "report-retry-options.db"))
+    user_id = _seed(engine)
+    actor = AuditActor(user_id=user_id, email="operator@example.com", role="user")
+    store = InMemoryArtifactStore(fail_operations=("put",))
+    with UnitOfWork(engine) as uow:
+        created = getattr(ReportJobService(uow.session, actor=actor), create)(
+            report_format="csv", idempotency_key="retry-options-1", **arguments
+        )
+        uow.commit()
+    job_uuid = str(created.snapshot.job_id)
+    assert (
+        InlineOutboxDrainer(engine, ReportJobExecutor(engine, store)).drain_job(job_uuid) is False
+    )
+    with UnitOfWork(engine) as uow:
+        retried = ReportJobService(uow.session, actor=actor).retry_failed_job(job_uuid)
+        uow.commit()
+    with UnitOfWork(engine) as uow:
+        source, again = (
+            uow.session.query(Job).filter_by(job_uuid=str(job_id)).one()
+            for job_id in (created.snapshot.job_id, retried.snapshot.job_id)
+        )
+        assert again.job_type == source.job_type
+        assert again.request_json == source.request_json
+
+
+def test_every_report_job_type_has_a_recent_exports_label():
+    from core.application.report_jobs import SUPPORTED_REPORT_JOB_TYPES
+    from web.presenters.database import _REPORT_JOB_KINDS
+
+    assert set(_REPORT_JOB_KINDS) == SUPPORTED_REPORT_JOB_TYPES
+
+
 def test_retry_ambiguous_is_rejected(tmp_path):
     engine = init_db(str(tmp_path / "report-retry-ambiguous.db"))
     user_id = _seed(engine)
@@ -282,7 +325,7 @@ def test_wrong_actor_cannot_cancel(tmp_path):
                 policy_number="JOB-AUTHZ",
                 insured_name="Insured",
                 carrier_name="Carrier",
-                expiration_date=date.today() + timedelta(days=5),
+                expiration_date=business_time.today() + timedelta(days=5),
             )
         )
         uow.commit()
@@ -429,9 +472,7 @@ def test_full_policy_database_job_executes_xlsx_and_csv_zip(tmp_path):
     )
     with UnitOfWork(engine) as uow:
         csv_artifact = (
-            uow.session.query(Artifact)
-            .filter_by(filename="insurance_database_full.zip")
-            .one()
+            uow.session.query(Artifact).filter_by(filename="insurance_database_full.zip").one()
         )
         zip_bytes = store.get(csv_artifact.storage_key)
         assert zip_bytes[:2] == b"PK"
@@ -479,7 +520,7 @@ def test_full_policy_database_wrong_actor_isolation(tmp_path):
                     policy_number="FULL-AUTHZ",
                     insured_name="Insured",
                     carrier_name="Carrier",
-                    expiration_date=date.today() + timedelta(days=5),
+                    expiration_date=business_time.today() + timedelta(days=5),
                 ),
             ]
         )
@@ -578,7 +619,7 @@ def test_search_results_wrong_actor_isolation(tmp_path):
                     policy_number="SEARCH-AUTHZ",
                     insured_name="Insured",
                     carrier_name="Carrier",
-                    expiration_date=date.today() + timedelta(days=5),
+                    expiration_date=business_time.today() + timedelta(days=5),
                 ),
             ]
         )

@@ -1,43 +1,120 @@
 {% extends "shell/base.html" %}
+{% import "macros/policy_sections.html" as sections %}
 {% block content %}
-<a class="back-link" href="{{ customer.back_href }}">← Back to customer results</a>
-<header class="policy-detail-heading customer-detail-heading">
-  <div>
-    <p class="page-kicker">Customer profile #{{ customer.id }}</p>
-    <h1>{{ customer.full_name }}</h1>
-    <p>{% if customer.is_orphan %}Orphan profile · No linked policies{% else %}Portfolio customer{% endif %}</p>
+<div class="database-page database-detail-page">
+  {% with active_database_tab="customers", database_detail_page=true %}
+  {% include "fragments/database_page_header.html" %}
+  {% include "fragments/database_tabs.html" %}
+  {% endwith %}
+
+  <div class="policy-workspace customer-workspace">
+    <nav class="policy-breadcrumb" aria-label="Breadcrumb">
+      <a class="back-link" href="{{ customer.back_href }}"><span aria-hidden="true">‹ </span>Customers</a>
+      <span class="policy-breadcrumb-sep" aria-hidden="true">/</span>
+      <span aria-current="page">Customer profile #{{ customer.id }}</span>
+    </nav>
+
+    {% include "fragments/customer_hero.html" %}
+    {% include "fragments/customer_name_repair.html" %}
+
+    <div class="policy-grid">
+      <div class="policy-main">
+        <section id="customer-policies" class="policy-section" aria-labelledby="customer-policies-title">
+          <div class="policy-section-head">
+            <h2 id="customer-policies-title">Linked policies</h2>
+            <span class="policy-section-count">{{ customer.policies | length }}</span>
+            {% if customer.policies and customer.active_count != customer.policies | length %}
+            <div class="customer-policy-filter" role="group" aria-label="Show policies">
+              <button type="button" aria-pressed="true" data-row-filter="all" aria-controls="customer-policy-rows">All</button>
+              <button type="button" aria-pressed="false" data-row-filter="active" aria-controls="customer-policy-rows">Active</button>
+            </div>
+            {% endif %}
+          </div>
+          <div class="policy-card">
+            {% if customer.policies %}
+            <div class="policy-table-scroll"><table class="policy-detail-table customer-policy-table">
+              <caption class="visually-hidden">Policies linked to {{ customer.full_name }}</caption>
+              <thead><tr><th scope="col">Policy</th><th scope="col">Carrier</th><th scope="col">Term</th><th scope="col" class="is-num">Premium</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+              <tbody id="customer-policy-rows">
+                {% for policy in customer.policies %}
+                <tr data-row-active="{{ 'true' if policy.is_active else 'false' }}">
+                  <td><a class="customer-policy-link is-mono" href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><small>{{ policy.policy_type }}{% if policy.insured %} · {{ policy.insured }}{% endif %}</small></td>
+                  <td>{{ policy.carrier }}</td>
+                  <td class="customer-term"><span class="customer-term-dates">{{ policy.effective_label }} – <strong>{{ policy.expiration_label }}</strong></span>{% if policy.relative_label %}<span class="ledger-rel ledger-rel-{{ policy.relative_tone }}">{{ policy.relative_label }}</span>{% endif %}</td>
+                  <td class="is-num">{{ sections.value(policy.premium) }}</td>
+                  <td><span class="status-badge status-{{ policy.status_key }}">{{ policy.status_label }}</span></td>
+                  <td class="customer-row-action">{% if policy.create_coi_href %}<a href="{{ policy.create_coi_href }}">Create COI<span class="visually-hidden"> for {{ policy.policy_number }}</span></a>{% endif %}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table></div>
+            {% else %}
+            <p class="policy-card-empty">No policies are associated with this customer profile.</p>
+            {% endif %}
+          </div>
+        </section>
+
+        <section id="customer-certificates" class="policy-section" aria-labelledby="customer-certificates-title">
+          <div class="policy-section-head">
+            <h2 id="customer-certificates-title">Recent COIs</h2>
+            <span class="policy-section-count">{{ customer.certificate_count }}</span>
+            {% if customer.certificate_count > customer.recent_certificates | length %}<span class="customer-head-note">Latest {{ customer.recent_certificates | length }}</span>{% endif %}
+          </div>
+          <div class="policy-card">
+            {% if customer.recent_certificates %}
+            <div class="policy-table-scroll"><table class="policy-detail-table">
+              <thead><tr><th scope="col">Issued</th><th scope="col">Holder</th><th scope="col">Policy</th><th scope="col">Delivery</th></tr></thead>
+              <tbody>
+                {% for certificate in customer.recent_certificates %}
+                <tr>
+                  <td class="is-num is-muted">{{ certificate.issued_label }}</td>
+                  <td><strong>{{ certificate.holder }}</strong></td>
+                  <td>{% if certificate.policy_href %}<a class="customer-policy-link is-mono" href="{{ certificate.policy_href }}">{{ certificate.policy_number }}</a>{% else %}{{ sections.value(certificate.policy_number) }}{% endif %}</td>
+                  <td class="is-muted">{{ certificate.delivery_label }}{% if certificate.actor %} · {{ certificate.actor }}{% endif %}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table></div>
+            {% else %}
+            <p class="policy-card-empty">No certificates have been issued on these policies yet.</p>
+            {% endif %}
+          </div>
+        </section>
+      </div>
+
+      <div class="policy-side">
+        <section id="customer-contact" class="policy-section" aria-labelledby="customer-contact-title">
+          <div class="policy-section-head"><h2 id="customer-contact-title">Contact &amp; account</h2></div>
+          <dl class="policy-card policy-kv is-rows">
+            <div><dt>Email</dt><dd>{% if customer.email %}<a href="mailto:{{ customer.email }}">{{ customer.email }}</a>{% else %}{{ sections.value("") }}{% endif %}</dd></div>
+            <div><dt>Phone</dt><dd>{{ sections.value(customer.phone) }}</dd></div>
+            <div><dt>Account</dt><dd>{{ customer.account_name }}{% if customer.account_detail != customer.account_name %}<small class="customer-kv-note">{{ customer.account_detail }}</small>{% endif %}</dd></div>
+            <div><dt>Party</dt><dd>{{ customer.party_name }}{% if customer.party_detail != customer.party_name %}<small class="customer-kv-note">{{ customer.party_detail }}</small>{% endif %}</dd></div>
+          </dl>
+        </section>
+
+        {% include "fragments/customer_identity.html" %}
+
+        <section id="customer-aliases" class="policy-section" aria-labelledby="customer-aliases-heading">
+          <div class="policy-section-head">
+            <h2 id="customer-aliases-heading">Party aliases</h2>
+            <span class="policy-section-count">{{ customer.aliases | length }}</span>
+            <span class="customer-head-note">Normalized · read-only</span>
+          </div>
+          <div class="policy-card">
+            {% if customer.aliases %}
+            <ul class="policy-rows">
+              {% for alias in customer.aliases %}
+              <li><strong class="is-mono">{{ alias.name }}</strong><small>{{ alias.type_label }} · {{ alias.metadata }}</small></li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <p class="policy-card-empty">No party aliases recorded.</p>
+            {% endif %}
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
-  {% if customer.needs_real_name_entry %}<span class="status-badge status-future">Name review needed</span>{% elif customer.is_orphan %}<span class="status-badge status-expired">Orphan</span>{% else %}<span class="status-badge status-active">Active</span>{% endif %}
-</header>
-
-<section class="detail-grid" aria-label="Customer details">
-  <div><span>Email</span><strong>{{ customer.email }}</strong></div>
-  <div><span>Phone</span><strong>{{ customer.phone }}</strong></div>
-  <div><span>Created</span><strong>{{ customer.created_label }}</strong></div>
-  <div><span>Account</span><strong>{{ customer.account_name }}</strong><small>{{ customer.account_detail }}</small></div>
-  <div><span>Party</span><strong>{{ customer.party_name }}</strong><small>{{ customer.party_detail }}</small></div>
-  <div><span>Identity review</span><strong>{% if customer.needs_real_name_entry %}Real name required{% else %}No review required{% endif %}</strong></div>
-</section>
-
-<div class="collection-columns">
-  {% include "fragments/customer_identity.html" %}
-
-  <section class="record-section" aria-labelledby="customer-aliases-heading">
-    <div class="section-heading"><div><p class="page-kicker">Normalized identity</p><h2 id="customer-aliases-heading">Party aliases</h2></div><span>{{ customer.aliases | length }}</span></div>
-    {% if customer.aliases %}<ul class="record-list">{% for alias in customer.aliases %}<li><strong>{{ alias.name }}</strong><span>{{ alias.type_label }} · {{ alias.metadata }}</span></li>{% endfor %}</ul>{% else %}<p class="section-empty">No party aliases recorded.</p>{% endif %}
-  </section>
 </div>
-
-<section class="record-section" aria-labelledby="customer-policies-heading">
-  <div class="section-heading"><div><p class="page-kicker">Portfolio</p><h2 id="customer-policies-heading">Linked policies</h2></div><span>{{ customer.policies | length }}</span></div>
-  {% if customer.policies %}
-  <div class="policy-table-wrap customer-policy-table-wrap">
-    <table class="policy-table">
-      <caption class="visually-hidden">Policies linked to {{ customer.full_name }}</caption>
-      <thead><tr><th scope="col">Policy</th><th scope="col">Type</th><th scope="col">Carrier</th><th scope="col">Term</th><th scope="col">Status</th></tr></thead>
-      <tbody>{% for policy in customer.policies %}<tr><td data-label="Policy"><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a></td><td data-label="Type">{{ policy.policy_type }}</td><td data-label="Carrier">{{ policy.carrier }}</td><td data-label="Term">{{ policy.term }}</td><td data-label="Status"><span class="status-badge status-{{ policy.status_key }}">{{ policy.status_label }}</span></td></tr>{% endfor %}</tbody>
-    </table>
-  </div>
-  {% else %}<p class="section-empty">No policies are associated with this customer profile.</p>{% endif %}
-</section>
 {% endblock %}

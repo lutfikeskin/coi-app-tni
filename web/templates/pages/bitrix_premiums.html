@@ -1,10 +1,11 @@
 {% extends "shell/base.html" %}
-{% import "macros/ui.html" as ui %}
 {% block content %}
-<div class="bx-page">
-  {{ ui.page_header("bitrix-heading", "Administration", "Bitrix Premiums", "Pull premiums from Bitrix, check the matches, then import the ones that line up.") }}
-
-  {% include "fragments/bitrix_sync_status.html" %}
-  {% include "fragments/bitrix_preview_workspace.html" %}
+<div class="admin-page bitrix-page">
+  {% set bitrix_tab = "premiums" %}
+  {% include "fragments/bitrix_hub_header.html" %}
+  <div class="bitrix-body">
+    {% include "fragments/bitrix_number_issues.html" %}
+    {% include "fragments/bitrix_preview_workspace.html" %}
+  </div>
 </div>
 {% endblock %}

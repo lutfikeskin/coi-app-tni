@@ -1,20 +1,24 @@
 {% extends "shell/base.html" %}
 {% import "macros/ui.html" as ui %}
 {% block content %}
-{% call ui.page_header("audit-heading", "Administration", "Audit Log", "Review attributable business actions and sanitized object context.") %}
-  <p class="retention-note">Events follow the configured audit retention policy.</p>
-{% endcall %}
+<div class="admin-page audit-page">
+  {% call ui.admin_header("Audit Log", "Review attributable business actions and sanitized object context.", title_id="audit-heading") %}
+    <span class="admin-hero-note">Events follow the configured audit retention policy.</span>
+    {% include "fragments/audit_export_link.html" %}
+  {% endcall %}
 
-<form hx-boost="false" class="audit-filters" method="get" action="/admin/audit-log" hx-get="/admin/audit-log" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change delay:150ms">
-  <label>From<input type="date" name="start_date" value="{{ filters.start_date.isoformat() if filters.start_date else '' }}"></label>
-  <label>To<input type="date" name="end_date" value="{{ filters.end_date.isoformat() if filters.end_date else '' }}"></label>
-  <label>User<select name="actor_email"><option value="">All users</option>{% for value in options.users %}<option value="{{ value }}" {% if filters.actor_email == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
-  <label>Action<select name="action"><option value="">All actions</option>{% for value in options.actions %}<option value="{{ value }}" {% if filters.action == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
-  <label>Category<select name="category"><option value="">All categories</option>{% for value in options.categories %}<option value="{{ value }}" {% if filters.category == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
-  <label>Outcome<select name="outcome"><option value="">All outcomes</option>{% for value in options.outcomes %}<option value="{{ value }}" {% if filters.outcome == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
-  <label>Object<select name="object_type"><option value="">All object types</option>{% for value in options.object_types %}<option value="{{ value }}" {% if filters.object_type == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
-  <div class="audit-filter-actions"><button type="submit">Apply filters</button><a href="/admin/audit-log">Clear</a></div>
-</form>
+  <form hx-boost="false" class="admin-card audit-filter-bar" method="get" action="/admin/audit-log" hx-get="/admin/audit-log" hx-target="#audit-results" hx-swap="outerHTML" hx-push-url="true" hx-trigger="submit, change delay:150ms" aria-label="Filter audit events">
+    <label>From<input type="date" name="start_date" value="{{ filters.start_date.isoformat() if filters.start_date else '' }}"></label>
+    <label>To<input type="date" name="end_date" value="{{ filters.end_date.isoformat() if filters.end_date else '' }}"></label>
+    <label>User<select name="actor_email"><option value="">All users</option>{% for value in options.users %}<option value="{{ value }}" {% if filters.actor_email == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+    <label>Action<select name="action"><option value="">All actions</option>{% for value in options.actions %}<option value="{{ value }}" {% if filters.action == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+    <label>Category<select name="category"><option value="">All categories</option>{% for value in options.categories %}<option value="{{ value }}" {% if filters.category == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+    <label>Outcome<select name="outcome"><option value="">All outcomes</option>{% for value in options.outcomes %}<option value="{{ value }}" {% if filters.outcome == value %}selected{% endif %}>{{ value | replace('_', ' ') }}</option>{% endfor %}</select></label>
+    <label>Object<select name="object_type"><option value="">All object types</option>{% for value in options.object_types %}<option value="{{ value }}" {% if filters.object_type == value %}selected{% endif %}>{{ object_type_label(value) }}</option>{% endfor %}</select></label>
+    {# Changes apply on their own; Apply is there for keyboard use and when scripts are off. #}
+    <div class="audit-filter-buttons"><button class="admin-button" type="submit">Apply</button><a class="admin-text-link" href="/admin/audit-log">Clear</a></div>
+  </form>
 
-{% include "fragments/audit_results.html" %}
+  {% include "fragments/audit_results.html" %}
+</div>
 {% endblock %}

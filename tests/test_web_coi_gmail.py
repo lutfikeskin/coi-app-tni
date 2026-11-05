@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import core.coi_draft_operations as operations_module
 import core.gmail_credentials as gmail_credentials_module
+from core import business_time
 from core.application.web_sessions import WebSessionService
 from core.database import (
     AdditionalInterest,
@@ -106,7 +107,7 @@ def _connect_gmail(
 
 def _seed_policy(engine) -> int:
     with UnitOfWork(engine) as uow:
-        today = date.today()
+        today = business_time.today()
         policy = Policy(
             policy_number="COI-GMAIL-1",
             insured_name="Ada Lovelace",

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import quote_plus
 
+from core import business_time
 from core.application.dto.common import PageResult
 from core.application.dto.policies import DashboardPolicySummary, PolicySummary
 from core.application.portfolio import PortfolioDashboardData
@@ -104,7 +105,7 @@ def present_dashboard(
         has_needs_customer_assignment=data.needs_customer_assignment_count > 0,
         total_vehicles=f"{data.total_vehicles:,}",
         total_premium=f"${data.total_premium:,.0f}",
-        refreshed_label=data.refreshed_at.strftime("%b %d, %Y · %I:%M %p"),
+        refreshed_label=business_time.format_datetime(data.refreshed_at),
         expiring_soon=tuple(_row(item) for item in data.expiring_soon),
         expiring_later=tuple(_row(item) for item in data.expiring_later),
         carrier_bars=carriers,

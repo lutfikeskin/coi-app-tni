@@ -49,6 +49,7 @@ def test_sync_run_summary_as_display_keys_match_auto_sync_panel():
         "skipped_protected",
         "protected_mismatch",
         "failed",
+        "kind",
     }
 
 

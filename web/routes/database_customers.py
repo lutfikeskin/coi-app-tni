@@ -72,10 +72,22 @@ def _list_query_parts(
     return search, encoded, back_href
 
 
-def _load_customer_detail(request: Request, customer_id: int) -> CustomerDetail:
+def _tenant_id(context: RequestContext) -> int:
+    tenant_id = context.tenant_id
+    if tenant_id is None or int(tenant_id) < 1:
+        raise ApplicationValidationError(
+            "Customer details require trusted tenant context.",
+            field_errors=(FieldError("tenant", "Trusted tenant context is required."),),
+        )
+    return int(tenant_id)
+
+
+def _load_customer_detail(
+    request: Request, context: RequestContext, customer_id: int
+) -> CustomerDetail:
     with request.app.state.runtime.unit_of_work() as uow:
         detail = request.app.state.runtime.portfolio(uow.session).get_customer_detail_dto(
-            customer_id
+            customer_id, tenant_id=_tenant_id(context)
         )
     if detail is None:
         raise ResourceNotFoundError(
@@ -86,6 +98,7 @@ def _load_customer_detail(request: Request, customer_id: int) -> CustomerDetail:
 
 
 def _present(
+    context: RequestContext,
     detail: CustomerDetail,
     *,
     back_href: str,
@@ -96,9 +109,12 @@ def _present(
     personal_name_value: str = "",
     entity_name_value: str = "",
     entity_type_value: str = "business",
+    identity_action: str = "",
 ) -> CustomerDetailView:
     return present_customer_detail(
         detail,
+        can_compose=context.has_capability(Capability.COI_COMPOSE),
+        identity_action=identity_action,
         back_href=back_href,
         list_query=list_query,
         identity_message=identity_message,
@@ -121,7 +137,12 @@ def _render_customer_response(
         return templates.TemplateResponse(
             request=request,
             name="fragments/customer_identity.html",
-            context={"customer": customer, "csrf_token": request.state.web_session.csrf_token},
+            context={
+                "customer": customer,
+                "csrf_token": request.state.web_session.csrf_token,
+                # A repaired name also changes the hero and clears the review banner.
+                "identity_oob": True,
+            },
             status_code=status_code,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
@@ -238,7 +259,7 @@ def customer_preview(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     _search, encoded, _back_href = _list_query_parts(query, filter, page, sort)
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return templates.TemplateResponse(
         request=request,
         name="fragments/customer_ledger_preview.html",
@@ -258,11 +279,11 @@ def customer_detail(
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_READ)),
 ):
     _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return _render_customer_response(
         request,
         context,
-        _present(detail, back_href=back_href, list_query=encoded),
+        _present(context, detail, back_href=back_href, list_query=encoded),
     )
 
 
@@ -281,12 +302,14 @@ def repair_customer_personal_name(
     _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="personal_name",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="Correct the highlighted fields.",
@@ -308,12 +331,14 @@ def repair_customer_personal_name(
             )
             uow.commit()
     except StaleVersionError:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="personal_name",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="This customer changed after you opened it. Reload and try again.",
@@ -326,13 +351,15 @@ def repair_customer_personal_name(
             status_code=409,
         )
     except ApplicationValidationError as exc:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         field_errors = {item.field: item.message for item in exc.field_errors}
         return _render_customer_response(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="personal_name",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message=exc.detail,
@@ -342,12 +369,14 @@ def repair_customer_personal_name(
             ),
             status_code=422,
         )
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return _render_customer_response(
         request,
         context,
         _present(
+            context,
             detail,
+            identity_action="personal_name",
             back_href=back_href,
             list_query=encoded,
             identity_message="Personal name updated.",
@@ -372,12 +401,14 @@ def add_customer_alternate_entity(
     _search, encoded, back_href = _list_query_parts(query, filter, page, sort)
     expected_version, errors = _parse_expected_version(version)
     if errors:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="entities",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="Correct the highlighted fields.",
@@ -401,12 +432,14 @@ def add_customer_alternate_entity(
             )
             uow.commit()
     except StaleVersionError:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         return _render_customer_response(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="entities",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message="This customer changed after you opened it. Reload and try again.",
@@ -420,13 +453,15 @@ def add_customer_alternate_entity(
             status_code=409,
         )
     except ApplicationValidationError as exc:
-        detail = _load_customer_detail(request, customer_id)
+        detail = _load_customer_detail(request, context, customer_id)
         field_errors = {item.field: item.message for item in exc.field_errors}
         return _render_customer_response(
             request,
             context,
             _present(
+                context,
                 detail,
+                identity_action="entities",
                 back_href=back_href,
                 list_query=encoded,
                 identity_message=exc.detail,
@@ -437,12 +472,14 @@ def add_customer_alternate_entity(
             ),
             status_code=422,
         )
-    detail = _load_customer_detail(request, customer_id)
+    detail = _load_customer_detail(request, context, customer_id)
     return _render_customer_response(
         request,
         context,
         _present(
+            context,
             detail,
+            identity_action="entities",
             back_href=back_href,
             list_query=encoded,
             identity_message="Alternate entity added.",

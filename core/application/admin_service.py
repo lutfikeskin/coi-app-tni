@@ -17,10 +17,10 @@ from core.app_auth import (
 )
 from core.application.authorization import Capability, require_capability
 from core.application.context import RequestContext
+from core.application.usage_service import UsageService
 from core.audit import AuditActor, AuditService
 from core.database import AppUser
 from core.platform.config import RuntimeSettings
-from core.application.usage_service import UsageService
 from core.telemetry import TelemetryService, log_event
 
 
@@ -86,11 +86,7 @@ class AdminService:
     def user_approval_overview(self, admin_email: str) -> UserApprovalData:
         self._require(Capability.ADMIN_USERS)
         normalized = (admin_email or "").strip().lower()
-        admin_user = (
-            self.session.query(AppUser)
-            .filter(AppUser.email == normalized)
-            .one_or_none()
-        )
+        admin_user = self.session.query(AppUser).filter(AppUser.email == normalized).one_or_none()
         admin_actor = AuditActor(
             admin_user.id if admin_user else None,
             normalized,
@@ -114,11 +110,7 @@ class AdminService:
             return True
         if self.actor and self.actor.role == "admin":
             return (self.actor.email or "").strip().lower() == normalized
-        admin_user = (
-            self.session.query(AppUser)
-            .filter(AppUser.email == normalized)
-            .one_or_none()
-        )
+        admin_user = self.session.query(AppUser).filter(AppUser.email == normalized).one_or_none()
         return (
             admin_user is not None
             and admin_user.role == "admin"
@@ -211,9 +203,7 @@ class AdminService:
                 actor=self.actor,
                 object_type="telemetry",
                 object_id="retention",
-                metadata={**metadata, "deleted": deleted}
-                if source
-                else metadata,
+                metadata={**metadata, "deleted": deleted} if source else metadata,
             )
             self.telemetry.record_event(
                 "admin_telemetry_retention_cleanup",
@@ -228,6 +218,14 @@ class AdminService:
                 metadata={**metadata, "deleted": deleted},
             )
         return AdminActionResult(True, f"Deleted {deleted} old telemetry events.", deleted)
+
+    def retention_preview(self) -> tuple[int, int]:
+        """(telemetry events, audit events) the retention cleanups would delete now."""
+        self._require(Capability.ADMIN_RETENTION)
+        return (
+            self.telemetry.count_old_events(self.settings.event_retention_days),
+            self.audit.count_expired(self.settings.audit_retention_days),
+        )
 
     def purge_audit(
         self,

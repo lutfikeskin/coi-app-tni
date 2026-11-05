@@ -1,5 +1,5 @@
 (() => {
-  // Database > Policies ledger: row previews, row density, and export selection.
+  // Database ledgers (Policies, Customers, queues): row previews, row density, and export selection.
   // All handlers are delegated so they survive HTMX swaps of #policy-results.
   const densityStorageKey = 'tni.ledger.density';
 
@@ -69,6 +69,17 @@
 
     if (target.closest('[data-ledger-clear]')) {
       setAll(Array.from(document.querySelectorAll('[data-ledger-check]')), false);
+      return;
+    }
+
+    const more = target.closest('[data-ledger-more]');
+    if (more) {
+      const list = document.getElementById(more.getAttribute('aria-controls'));
+      if (!list) return;
+      const expanded = more.getAttribute('aria-expanded') !== 'true';
+      list.classList.toggle('is-expanded', expanded);
+      more.setAttribute('aria-expanded', String(expanded));
+      more.textContent = expanded ? more.dataset.lessLabel : more.dataset.moreLabel;
       return;
     }
 

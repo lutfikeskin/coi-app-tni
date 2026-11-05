@@ -1,3 +1,24 @@
-{% with coverage_editor=detail.editors.coverages, csrf_token=request.state.web_session.csrf_token %}
-{% include "fragments/policy_coverages_editor.html" %}
-{% endwith %}
+{% import "macros/policy_sections.html" as sections %}
+<section id="policy-coverages" class="policy-section" data-policy-section aria-labelledby="policy-coverages-title">
+  {{ sections.read_head("policy-coverages", "Coverages", count=detail.coverage_rows | length,
+     edit_href="/database/policies/%d/coverages/edit" % detail.policy.id, can_edit=detail.can_edit,
+     notice=coverage_notice, notice_tone=notice_tone or "success") }}
+  <div class="policy-card">
+    {% if detail.coverage_rows %}
+    <div class="policy-table-scroll"><table class="policy-detail-table policy-coverage-table">
+      <thead><tr><th scope="col">Coverage</th><th scope="col" class="is-num">Limit</th><th scope="col" class="is-num">Deductible</th></tr></thead>
+      <tbody>
+        {% for row in detail.coverage_rows %}
+        <tr>
+          <td><strong>{{ row.name }}</strong>{% if row.scope %}<small>{{ row.scope }}</small>{% endif %}</td>
+          <td class="is-num">{{ row.limit }}</td>
+          <td class="is-num{% if row.deductible == '—' %} is-muted{% endif %}">{{ row.deductible }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="policy-card-empty">No coverages recorded.</p>
+    {% endif %}
+  </div>
+</section>

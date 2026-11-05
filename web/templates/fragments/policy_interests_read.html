@@ -1,3 +1,20 @@
-{% with interest_editor=detail.editors.interests, csrf_token=request.state.web_session.csrf_token %}
-{% include "fragments/policy_interests_editor.html" %}
-{% endwith %}
+{% import "macros/policy_sections.html" as sections %}
+<section id="policy-interests" class="policy-section" data-policy-section aria-labelledby="policy-interests-title">
+  {{ sections.read_head("policy-interests", "Additional interests", count=detail.interest_rows | length,
+     edit_href="/database/policies/%d/interests/edit" % detail.policy.id, can_edit=detail.can_edit,
+     notice=interest_notice, notice_tone=notice_tone or "success") }}
+  <div class="policy-card">
+    {% if detail.interest_rows %}
+    <ul class="policy-rows">
+      {% for row in detail.interest_rows %}
+      <li>
+        <strong>{{ row.name }}</strong>
+        <small>{{ row.interest_type or "Type not recorded" }}{% if row.address %} · {{ row.address }}{% endif %}</small>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="policy-card-empty">No additional interests.</p>
+    {% endif %}
+  </div>
+</section>

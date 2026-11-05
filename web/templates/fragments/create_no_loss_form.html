@@ -1,6 +1,6 @@
 {% if no_loss.policy %}
 <form hx-boost="false" id="create-no-loss-form" method="post" action="{{ no_loss.preview_action }}" class="coi-compose-form"
-  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ no_loss.preview_action }}" hx-trigger="change delay:600ms, input delay:600ms"
+  hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ no_loss.preview_action }}" hx-trigger="submit, change delay:600ms, input delay:600ms"
   hx-target="#create-no-loss-preview-panel" hx-swap="outerHTML" hx-sync="this:replace">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input type="hidden" name="policy_id" value="{{ no_loss.selected_policy_id }}">
@@ -49,12 +49,12 @@
       </label>
       <label for="no-loss-removal" class="coi-coverage-check">
         <input id="no-loss-removal" type="checkbox" name="removal" value="on"
-          data-enable-target="no-loss-cancellation-date">
+          data-enable-target="no-loss-cancellation-date"{% if no_loss.removal_checked %} checked{% endif %}>
         Removal of Coverage/Vehicle
       </label>
       <label for="no-loss-cancellation-date" class="coi-field-span">Cancellation date
         <input id="no-loss-cancellation-date" type="date" name="cancellation_date"
-          value="{{ no_loss.default_cancellation_date }}" readonly aria-disabled="true">
+          value="{{ no_loss.default_cancellation_date }}"{% if not no_loss.removal_checked %} readonly aria-disabled="true"{% endif %}>
       </label>
     </div>
   </section>

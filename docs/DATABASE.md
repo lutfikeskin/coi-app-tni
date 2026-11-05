@@ -1,10 +1,10 @@
 # Database
 
-This document describes the database behavior currently implemented by the FastAPI application. The runtime schema is defined by the SQLAlchemy models in [`core/database.py`](../core/database.py) and [`core/history_model.py`](../core/history_model.py), and by the revisions in [`alembic/versions/`](../alembic/versions/). The SQL file in [`docs/database/`](database/) is a separate design baseline; it is not an executable schema migration.
+This document describes the database behavior currently implemented by the FastAPI application. The runtime schema is defined by the SQLAlchemy models in [`core/database.py`](../core/database.py) and [`core/history_model.py`](../core/history_model.py), and by the revisions in [`alembic/versions/`](../alembic/versions/).
 
 ## Runtime database setup
 
-When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `z1a2b3c4d5e6`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
+When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `d5e6f7a8b9c0`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
@@ -18,13 +18,14 @@ Existing Alembic revisions are immutable. Every PostgreSQL schema change require
 
 ## Data model
 
-The current ORM metadata contains 43 tables, including the late-loaded `policy_history` model. The principal groups are:
+The current ORM metadata contains 56 tables, including the late-loaded `policy_history` model. The principal groups are:
 
-- Identity and access: `app_users`, `web_sessions`, `web_auth_attempts`, `oauth_states`, `gmail_oauth_credentials`, `customers`, `customer_entities`, `parties`, `party_aliases`, `accounts`, `account_party_roles`, and `account_assignment_decisions`.
+- Identity and access: `app_users`, `web_sessions`, `web_auth_attempts`, `oauth_states`, `gmail_oauth_credentials`, `customers`, `customer_entities`, `parties`, `party_aliases`, `accounts`, `account_party_roles`, `account_assignment_decisions`, `external_references`, and `party_contact_points`.
 - Policy identity and operations: `policy_masters`, `policy_terms`, `policies`, `policy_history`, `policy_links`, `policy_relationships`, `policy_transactions`, `policy_endorsements`, `vehicles`, `drivers`, `coverages`, `additional_interests`, and `coi_holders`.
 - Source and extraction evidence: `documents`, `extracted_fields`, `extraction_runs`, `policy_revisions`, `policy_revision_changes`, and `document_links`.
-- Delivery and integrations: `document_issuances`, `integration_sync_runs`, `external_premium_snapshots`, and `coi_email_operations`.
+- Delivery and integrations: `document_issuances`, `letter_previews`, `integration_sync_runs`, `external_premium_snapshots`, and `coi_email_operations`.
 - Jobs, artifacts, audit, and telemetry: `jobs`, `job_outbox`, `artifacts`, `audit_events`, `app_events`, `api_usage`, `data_migration_runs`, and `data_migration_row_maps`.
+- In-app assistant: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, and `agent_skills`.
 
 Some legacy tables predate tenant-aware relationships. Newer application services validate tenant ownership explicitly, and tenant-scoped composite foreign keys protect revision provenance. Do not infer tenant identity from a default in a caller; pass and validate it at the application boundary.
 
@@ -66,9 +67,15 @@ Audit events are append-only, user-attributed records of critical actions. Telem
 
 `letter_previews` (migration `z1a2b3c4d5e6`) records each generated cancellation request or Statement of No Loss PDF: who generated it, the policy and insured name it was built from, and when it expires (one hour). The bytes live in the artifact store under the row's `storage_key`. Preview and download routes resolve the row by its UUID, refuse other people's previews and expired ones, take the issuance details from the row rather than the URL, and record at most one document issuance per preview. The scheduled cleanup task deletes expired rows and their bytes.
 
+`external_references` and `party_contact_points` (migration `a2b3c4d5e6f7`) hold contact data imported from outside systems. An external reference maps one outside record (for example Bitrix contact 123) to exactly one local party or account; the pair `(tenant_id, source_system, external_type, external_id)` is unique, and composite foreign keys to `parties (tenant_id, id)` and `accounts (tenant_id, id)` keep both sides in one tenant. A contact point is one phone number or email address of a party with a label, a primary flag, and the `source` that supplied it. Each source manages only its own rows: at most one active row per party, kind, normalized value, and source, and at most one active primary per party and kind. Ending a row sets `ended_at` instead of deleting it.
+
+`policy_cancellation_events` and `notifications` (migration `b3c4d5e6f7a8`). A cancellation event is one append-only step in a policy's cancellation lifecycle: `canceled` (who canceled, `insured` or `carrier`, a reason code, an effective date), `reinstated` (an effective date), or `pending_dismissed` (a pending cancellation letter that will not lead to a cancellation). Every event needs a non-empty comment, records its `source` (`manual` or `bitrix`) and actor, and is unique per tenant and idempotency key. The latest `canceled` or `reinstated` event is the policy's current state and is mirrored onto `policies.policy_status` and a transaction on the policy term. A notification is one in-app message for one recipient, unique per recipient and dedupe key, unread while `read_at` is null; its link is always a local path. The same migration adds `app_users.bitrix_user_id` (unique when set; the Bitrix user a staff member is, matched by email) and `policies.bitrix_sales_manager_id` (the deal's Bitrix sales manager) so notifications can reach the sales manager without calling Bitrix.
+
+`bitrix_deal_index` (migration `c4d5e6f7a8b9`) lists every eligible Bitrix deal (a sold-stage deal with a policy number) with its normalized policy number, stage, and Bitrix modified time. Since `d5e6f7a8b9c0` it also keeps the raw text of the deal's policy number field (which may include a staff note) and `number_issue`: `note` when a note after the number was ignored, `unreadable` when the field could not be read safely (two numbers, words first); unreadable deals have no number and never match. Bitrix → Premiums lists both for fixing in Bitrix. The nightly full sync rebuilds it from its complete listing; the hourly changed-only sync upserts changed eligible deals and removes deals that left the eligible stages. A changed-only sync links a deal to a policy only when this index shows it is the only eligible deal with that number, the same rule the full sync applies to its complete listing. It holds no other customer data.
+
 Assistant tables (`agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, `agent_skills`) hold private conversations, run leases and usage, safe tool-call metadata, pending proposals and agency skills. They never hold business truth; confirmed actions write through the normal services. Retention is described in [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
 
-Jobs are durable records claimed under an expiring lease. `job_outbox` provides transactional delivery records, and `artifacts` stores private artifact metadata while bytes remain behind the configured storage adapter. Browser routes authorize before serving an artifact. Gmail refresh tokens are encrypted and excluded from portable backups.
+Jobs are durable records claimed under an expiring lease. `job_outbox` provides transactional delivery records, and `artifacts` stores private artifact metadata while bytes remain behind the configured storage adapter. Browser routes authorize before serving an artifact. Gmail refresh tokens are stored encrypted with `GMAIL_TOKEN_ENCRYPTION_KEY`; a database dump includes them, and only the same key can decrypt them.
 
 ## Imports and migration safety
 

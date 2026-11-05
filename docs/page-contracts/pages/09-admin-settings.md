@@ -11,13 +11,13 @@
 
 ## Goal and boundaries
 
-Manage pending user access, view extraction configuration and usage, and purge retained telemetry or audit events. The page does not expose secret editing, backups, or restore; database and object-storage backups belong to the hosting environment (FC-06).
+Manage pending user access, view extraction configuration and usage, and purge retained telemetry or audit events. The page does not expose secret editing, backups, or restore; database and object-storage backups belong to the hosting environment (see [Operations](../../OPERATIONS.md#backups-restore-and-incidents)).
 
 ## Current behavior
 
-- `GET /admin/settings` loads pending/recent users, Gemini configured status and model names, daily usage, and retention days.
-- `POST /admin/settings/users/{user_id}/{approve|deny}` updates user status and refreshes the users fragment. Unknown actions, missing users, and conflicts produce an error notice.
-- `POST /admin/settings/usage/reset` requires `confirm=reset`, updates the usage meter, invalidates the shell usage cache, and refreshes the usage fragment.
+- `GET /admin/settings?section={users|extraction|usage|retention}` shows one section beside a side menu; an unknown or missing section shows Users. Users lists pending requests (with the request time in Eastern time) and recent app users; Extraction shows Gemini configured status and model names; Usage shows today's calls and estimated cost; Retention shows each retention period and how many older records a cleanup would delete, counted with the same filter the cleanup uses.
+- `POST /admin/settings/users/{user_id}/{approve|deny}` updates user status and refreshes the users fragment and, out of band, the side menu's pending count. Deny asks for confirmation first because the page cannot undo it. Unknown actions, missing users, and conflicts produce an error notice.
+- `POST /admin/settings/usage/reset` requires `confirm=reset`, deletes all recorded API usage (not only today's, which also empties the LLM usage history on Telemetry), invalidates the shell usage cache, and refreshes the usage fragment. The confirmation wording says this.
 - `POST /admin/settings/retention/{telemetry|audit}` requires a matching confirmation value and purges the selected data through the admin service.
 
 ## States and failures
@@ -30,4 +30,4 @@ Each route enforces the corresponding admin capability and CSRF protects posts. 
 
 ## Dependencies
 
-Uses PC-01 for the shell. FC-06 records that backups are a hosting responsibility. Audit and telemetry services own the records affected by retention cleanup.
+Uses PC-01 for the shell. Audit and telemetry services own the records affected by retention cleanup.

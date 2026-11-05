@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 
 from core.database import init_db, init_sqlite_db
-from core.db_config import engine_kwargs, is_postgres_url, resolve_database_url
+from core.db_config import (
+    alembic_config_url,
+    engine_kwargs,
+    is_postgres_url,
+    resolve_database_url,
+)
 
 
 def test_init_sqlite_db_ignores_ambient_database_url_and_sqlite_db_path(monkeypatch, tmp_path):
@@ -73,3 +78,19 @@ def test_init_db_honors_sqlite_db_path(monkeypatch, tmp_path):
         assert database_path.exists()
     finally:
         engine.dispose()
+
+
+def test_alembic_receives_urls_with_encoded_passwords_intact():
+    # alembic/env.py hands the URL to Alembic's configparser-backed Config,
+    # which reads "%" as interpolation; an encoded "@" in a password (%40)
+    # used to fail migrations with "invalid interpolation syntax".
+    from alembic.config import Config
+
+    url = "postgresql+psycopg2://coi_app:p%40ss%25word@postgres.internal:5432/coi_app"
+    config = Config()
+    config.set_main_option("sqlalchemy.url", alembic_config_url(url))
+
+    assert config.get_main_option("sqlalchemy.url") == url
+    assert config.get_section(config.config_ini_section)["sqlalchemy.url"] == url
+    with pytest.raises(ValueError, match="interpolation"):
+        Config().set_main_option("sqlalchemy.url", url)

@@ -1,0 +1,19 @@
+{# Shared by the three Bitrix tabs: kicker, title, lede, sync on the right, then the
+   tab bar. Contacts and Cancellations read deal links written by the sync, so Sync now
+   is on every tab. #}
+{% import "macros/ui.html" as ui %}
+{% set bitrix_tabs = [
+  ("premiums", "/admin/bitrix-premiums", "Sync & premiums", "Pull premiums from Bitrix, check the matches, then import the ones that line up."),
+  ("contacts", "/admin/bitrix-contacts", "Contacts", "Bring in the contact person from each policy's Bitrix deal as its servicing contact, with their phones and emails."),
+  ("cancellations", "/admin/bitrix-cancellations", "Cancellations", "Bring in policies canceled in Bitrix. Pick a reason where Bitrix has none, then apply."),
+] %}
+{% for key, _href, _label, description in bitrix_tabs if key == bitrix_tab %}
+{% call ui.admin_header("Bitrix", description, kicker="CRM integration · Admin") %}
+  {% include "fragments/bitrix_sync_status.html" %}
+{% endcall %}
+{% endfor %}
+<nav class="admin-tabs admin-page-tabs" aria-label="Bitrix areas">
+  {% for key, href, label, _description in bitrix_tabs %}
+  <a href="{{ href }}"{% if key == bitrix_tab %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>

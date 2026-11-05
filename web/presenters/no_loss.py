@@ -34,6 +34,7 @@ class NoLossPage:
     page_note: str
     default_cancellation_date: str
     clear_policy_href: str
+    removal_checked: bool = False
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,12 @@ class NoLossPreviewPanel:
     errors: tuple[str, ...]
     warnings: tuple[str, ...]
     has_last_good: bool
+    # A policy is selected but no preview exists yet: offer the Preview button.
+    # Opening the page never generates one (that would write on a GET).
+    can_preview: bool = False
+    # Rendered into a whole page after a native (non-HTMX) submit: keep a
+    # button to preview again, since edits cannot trigger one there.
+    native: bool = False
 
 
 def present_search_results(

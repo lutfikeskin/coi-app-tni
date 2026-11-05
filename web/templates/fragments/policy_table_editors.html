@@ -1,0 +1,189 @@
+{# Saved-policy collection editors laid out like their read tables: each cell
+   becomes a compact input in place. Fields without a column sit behind the
+   row's More toggle. Field names and the data-add/-remove hooks are the ones
+   app.js and the collection parsers already use, so saving is unchanged. #}
+
+{% set LABELS = {
+  "coverage_code": "type", "vehicle_vin": "VIN", "per_person": "Per person", "per_accident": "Per accident",
+  "per_occurrence": "Per occurrence", "combined_single_limit": "CSL", "aggregate": "Aggregate",
+  "limit_descriptor": "Descriptor", "deductible": "Deductible",
+  "year": "Year", "make": "Make", "model": "Model", "type": "Type", "vin": "VIN", "gvw": "GVW pounds",
+  "chassis": "Chassis", "body": "Body",
+  "full_name": "Full name", "license_number": "License", "is_excluded": "Excluded",
+  "name": "Name", "address": "Address", "interest_type": "Type",
+} %}
+
+{# name/id for a saved row, data-field for the add-row template (app.js names it). #}
+{% macro field_attrs(collection, row, field) -%}
+{%- if row -%}id="{{ collection }}-{{ row.index }}-{{ field }}" name="{{ collection }}.{{ row.index }}.{{ field }}"
+{%- if row.errors.get(field) %} aria-invalid="true" aria-describedby="{{ collection }}-{{ row.index }}-{{ field }}-error"{% endif -%}
+{%- else -%}data-field="{{ field }}"{%- endif -%}
+{%- endmacro %}
+
+{% macro text_input(collection, row, field, who, extra_class="", placeholder="", mono=false) -%}
+<input class="pe-input{% if mono %} is-mono{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}" {{ field_attrs(collection, row, field) }}
+  value="{{ row.values.get(field, '') if row else '' }}" placeholder="{{ placeholder }}" aria-label="{{ who }} {{ LABELS[field] }}" autocomplete="off">
+{%- endmacro %}
+
+{# A labelled slot; in a table cell the label is visually hidden, in More it shows. #}
+{% macro slot(collection, row, field, who, placeholder="—", extra_class="") -%}
+<label class="pe-field" data-limit-slot="{{ field }}"><span class="pe-field-label">{{ LABELS[field] }}</span>{{ text_input(collection, row, field, who, extra_class, placeholder) }}</label>
+{%- endmacro %}
+
+{% macro row_errors(collection, row) -%}
+{% if row and row.errors %}
+<ul class="pe-row-errors">
+  {% for field, message in row.errors.items() %}<li id="{{ collection }}-{{ row.index }}-{{ field }}-error">{% set label = LABELS.get(field, field) %}{{ label[:1] | upper }}{{ label[1:] }}: {{ message }}</li>{% endfor %}
+</ul>
+{% endif %}
+{%- endmacro %}
+
+{% macro more_toggle(collection, row, hint="") -%}
+<button type="button" class="pe-more-toggle" data-row-more aria-expanded="{{ 'true' if row and row.more_open else 'false' }}"
+  {% if row %}aria-controls="{{ collection }}-{{ row.index }}-more"{% endif %}{% if hint %} title="Also recorded: {{ hint }}"{% endif %}>More{% if hint %}<span class="pe-more-dot" aria-hidden="true"></span><span class="visually-hidden"> (also recorded: {{ hint }})</span>{% endif %}</button>
+{%- endmacro %}
+
+{# --- Coverages ------------------------------------------------------------ #}
+{% macro coverage_row(editor, row, n) -%}
+{% set who = "Coverage %d" % n if row else "New coverage" %}
+{% set limit_fields = row.limit_fields if row else ("combined_single_limit",) %}
+{% set more_fields = row.more_fields if row else ("vehicle_vin", "per_person", "per_accident", "per_occurrence", "aggregate", "limit_descriptor") %}
+{% set code = row.values.get("coverage_code", "") if row else "" %}
+<div class="pe-row{% if row and row.errors %} has-error{% endif %}" data-coverage-row data-table-row>
+  <div class="pe-line pe-coverage-line">
+    <span class="pe-cell">
+      <select class="pe-input pe-select" {{ field_attrs("coverages", row, "coverage_code") }} aria-label="{{ who }} type" data-coverage-code>
+        <option value="">Select coverage…</option>
+        {% if code and code not in editor.code_options | map(attribute=0) | list %}<option value="{{ code }}" selected>{{ code }}</option>{% endif %}
+        {% for option_code, label in editor.code_options %}<option value="{{ option_code }}"{% if code == option_code %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% if row and row.vehicle_hint %}<small class="pe-cell-note">{{ row.vehicle_hint }}</small>{% endif %}
+    </span>
+    <span class="pe-cell pe-limit-cell" data-limit-cell>
+      {% for field in limit_fields %}{{ slot("coverages", row, field, who, "e.g. ACV" if field == "limit_descriptor" else "—", "is-num") }}{% endfor %}
+    </span>
+    <span class="pe-cell">{{ slot("coverages", row, "deductible", who, "—", "is-num") }}</span>
+    {{ more_toggle("coverages", row, row.more_hint if row else "") }}
+    <button type="button" class="pe-remove" data-remove-coverage aria-label="Remove coverage{% if row %} {{ n }}{% endif %}"><span aria-hidden="true">×</span></button>
+  </div>
+  <div class="pe-more" data-row-more-panel{% if row %} id="coverages-{{ row.index }}-more"{% endif %}{% if not (row and row.more_open) %} hidden{% endif %}>
+    <div class="pe-more-fields" data-more-fields>
+      <label class="pe-field pe-field-wide"><span class="pe-field-label">Vehicle</span>
+        <select class="pe-input pe-select" {{ field_attrs("coverages", row, "vehicle_vin") }} aria-label="{{ who }} VIN">
+          <option value="">No vehicle assigned</option>
+          {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}"{% if row and row.values.get('vehicle_vin') == vin %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      {% for field in more_fields if field != "vehicle_vin" %}{{ slot("coverages", row, field, who, "e.g. ACV" if field == "limit_descriptor" else "—", "is-num") }}{% endfor %}
+    </div>
+  </div>
+  {{ row_errors("coverages", row) }}
+</div>
+{%- endmacro %}
+
+{% macro coverage_table_editor(editor) -%}
+<div class="pe-table pe-coverages" data-coverage-editor data-limit-shapes='{{ editor.limit_shapes | tojson }}'>
+  {% if editor.collection_error %}<p class="field-error pe-collection-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
+  <input type="hidden" name="coverages_present" value="1">
+  <div class="pe-head pe-coverage-line" aria-hidden="true"><span>Coverage</span><span class="is-num">Limit</span><span class="is-num">Deductible</span></div>
+  <div class="pe-rows" data-coverage-rows>
+    {% for row in editor.rows %}{{ coverage_row(editor, row, loop.index) }}{% endfor %}
+  </div>
+  <template data-coverage-template>{{ coverage_row(editor, none, none) }}</template>
+  <button type="button" class="pe-add" data-add-coverage><span aria-hidden="true">+ </span>Add coverage</button>
+</div>
+{%- endmacro %}
+
+{# --- Vehicles ------------------------------------------------------------- #}
+{% macro vehicle_row(row, n) -%}
+{% set who = "Vehicle %d" % n if row else "New vehicle" %}
+<div class="pe-row{% if row and row.errors %} has-error{% endif %}" data-vehicle-row data-table-row>
+  <div class="pe-line pe-vehicle-line">
+    <span class="pe-cell">{{ text_input("vehicles", row, "year", who, "is-num", "Year") }}</span>
+    <span class="pe-cell pe-pair">{{ text_input("vehicles", row, "make", who, "is-strong", "Make") }}{{ text_input("vehicles", row, "model", who, "is-strong", "Model") }}</span>
+    <span class="pe-cell">{{ text_input("vehicles", row, "type", who, "", "Type") }}</span>
+    <span class="pe-cell">{{ text_input("vehicles", row, "vin", who, "", "VIN", mono=true) }}</span>
+    {{ more_toggle("vehicles", row, row.more_hint if row else "") }}
+    <button type="button" class="pe-remove remove-vehicle" data-remove-vehicle aria-label="Remove vehicle{% if row %} {{ n }}{% endif %}"><span aria-hidden="true">×</span></button>
+  </div>
+  <div class="pe-more" data-row-more-panel{% if row %} id="vehicles-{{ row.index }}-more"{% endif %}{% if not (row and row.more_open) %} hidden{% endif %}>
+    <div class="pe-more-fields">
+      {{ slot("vehicles", row, "gvw", who, "Not recorded") }}{{ slot("vehicles", row, "chassis", who, "Not recorded") }}{{ slot("vehicles", row, "body", who, "Not recorded") }}
+    </div>
+  </div>
+  {{ row_errors("vehicles", row) }}
+</div>
+{%- endmacro %}
+
+{% macro vehicle_table_editor(editor) -%}
+<div class="pe-table pe-vehicles" data-vehicle-editor>
+  {% if editor.collection_error %}<p class="field-error pe-collection-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
+  <input type="hidden" name="vehicles_present" value="1">
+  <div class="pe-head pe-vehicle-line" aria-hidden="true"><span>Year</span><span>Make / model</span><span>Type</span><span>VIN</span></div>
+  <div class="pe-rows" data-vehicle-rows>
+    {% for row in editor.rows %}{{ vehicle_row(row, loop.index) }}{% endfor %}
+  </div>
+  <template data-vehicle-template>{{ vehicle_row(none, none) }}</template>
+  <button type="button" class="pe-add" data-add-vehicle><span aria-hidden="true">+ </span>Add vehicle</button>
+</div>
+{%- endmacro %}
+
+{# --- Drivers: two lines, like the read list ------------------------------ #}
+{% macro driver_row(row, n) -%}
+{% set who = "Driver %d" % n if row else "New driver" %}
+<div class="pe-row pe-stacked{% if row and row.errors %} has-error{% endif %}" data-driver-row data-table-row>
+  <div class="pe-line pe-stack-line">
+    {{ text_input("drivers", row, "full_name", who, "is-strong", "Full name") }}
+    <button type="button" class="pe-remove remove-driver" data-remove-driver aria-label="Remove driver{% if row %} {{ n }}{% endif %}"><span aria-hidden="true">×</span></button>
+  </div>
+  <div class="pe-line pe-stack-sub">
+    {{ text_input("drivers", row, "license_number", who, "is-small", "License", mono=true) }}
+    <label class="pe-check"><input type="checkbox" {{ field_attrs("drivers", row, "is_excluded") }} value="1"{% if row and row.values.get('is_excluded') %} checked{% endif %}> Excluded</label>
+  </div>
+  {{ row_errors("drivers", row) }}
+</div>
+{%- endmacro %}
+
+{% macro driver_table_editor(editor) -%}
+<div class="pe-table pe-list" data-driver-editor>
+  {% if editor.collection_error %}<p class="field-error pe-collection-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
+  <input type="hidden" name="drivers_present" value="1">
+  <div class="pe-rows" data-driver-rows>
+    {% for row in editor.rows %}{{ driver_row(row, loop.index) }}{% endfor %}
+  </div>
+  <template data-driver-template>{{ driver_row(none, none) }}</template>
+  <button type="button" class="pe-add" data-add-driver><span aria-hidden="true">+ </span>Add driver</button>
+</div>
+{%- endmacro %}
+
+{# --- Additional interests: name, then type and address ------------------- #}
+{% macro interest_row(editor, row, n) -%}
+{% set who = "Interest %d" % n if row else "New interest" %}
+{% set chosen = row.values.get("interest_type", "") if row else "" %}
+<div class="pe-row pe-stacked{% if row and row.errors %} has-error{% endif %}" data-interest-row data-table-row>
+  <div class="pe-line pe-stack-line">
+    {{ text_input("interests", row, "name", who, "is-strong", "Name") }}
+    <button type="button" class="pe-remove remove-interest" data-remove-interest aria-label="Remove interest{% if row %} {{ n }}{% endif %}"><span aria-hidden="true">×</span></button>
+  </div>
+  <div class="pe-line pe-stack-sub">
+    <select class="pe-input pe-select is-small" {{ field_attrs("interests", row, "interest_type") }} aria-label="{{ who }} Type">
+      <option value="">Type…</option>
+      {% for option in editor.type_options %}<option value="{{ option }}"{% if chosen == option %} selected{% endif %}>{{ option }}</option>{% endfor %}
+    </select>
+    {{ text_input("interests", row, "address", who, "is-small", "Address") }}
+  </div>
+  {{ row_errors("interests", row) }}
+</div>
+{%- endmacro %}
+
+{% macro interest_table_editor(editor) -%}
+<div class="pe-table pe-list" data-interest-editor>
+  {% if editor.collection_error %}<p class="field-error pe-collection-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
+  <input type="hidden" name="interests_present" value="1">
+  <div class="pe-rows" data-interest-rows>
+    {% for row in editor.rows %}{{ interest_row(editor, row, loop.index) }}{% endfor %}
+  </div>
+  <template data-interest-template>{{ interest_row(editor, none, none) }}</template>
+  <button type="button" class="pe-add" data-add-interest><span aria-hidden="true">+ </span>Add interest</button>
+</div>
+{%- endmacro %}

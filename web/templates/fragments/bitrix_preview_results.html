@@ -1,125 +1,98 @@
-<section id="bitrix-preview-results" aria-labelledby="bitrix-results-heading" aria-live="polite">
+<section id="bitrix-preview-results" class="admin-block" aria-labelledby="bitrix-results-heading" aria-live="polite">
 
   {% if page.results.notice %}
-  <p class="form-notice notice-{{ page.results.notice_tone }}" role="alert">{{ page.results.notice }}</p>
+  <p class="form-notice notice-{{ page.results.notice_tone }} bitrix-notice" role="alert">{{ page.results.notice }}</p>
   {% endif %}
 
   {% if not page.results.has_preview %}
-  <p class="bx-empty-hint">Fetch from Bitrix to compare premiums.</p>
+  <p class="admin-card admin-card-empty">Fetch from Bitrix to compare premiums.</p>
   {% else %}
-
-  <h2 id="bitrix-results-heading" class="bx-results-heading">Results</h2>
-  <dl class="bx-metrics bx-metrics-5">
-    <div>
-      <dt>Fetched</dt>
-      <dd class="bx-metric-val">{{ page.results.fetched_count }}</dd>
-    </div>
-    <div class="bx-tip" tabindex="0">
-      <dt>Matched</dt>
-      <dd class="bx-metric-val">{{ page.results.auto_match_count }}</dd>
-      <span class="bx-tip-pop" role="tooltip">Exact policy number match.</span>
-    </div>
-    <div class="bx-tip" tabindex="0">
-      <dt>Review</dt>
-      <dd class="bx-metric-val">{{ page.results.needs_review_count }}</dd>
-      <span class="bx-tip-pop" role="tooltip">More than one local policy, or the match is unclear.</span>
-    </div>
-    <div>
-      <dt>No match</dt>
-      <dd class="bx-metric-val">{{ page.results.no_match_count }}</dd>
-    </div>
-    <div class="bx-tip" tabindex="0">
-      <dt>Ready</dt>
-      <dd class="bx-metric-val">{{ page.results.ready_to_import_count }}</dd>
-      <span class="bx-tip-pop" role="tooltip">Matched rows whose Bitrix premium differs and can be imported.</span>
-    </div>
-  </dl>
-
-  <form hx-boost="false" class="bx-results-filter" method="get" action="{{ page.results.filter_action }}"
-    hx-get="{{ page.results.filter_action }}" hx-target="#bitrix-preview-results" hx-swap="outerHTML" hx-push-url="true"
-    hx-trigger="submit, change">
-    <div class="bx-field">
-      <label for="bitrix-status-filter" class="bx-label">Status</label>
-      <select id="bitrix-status-filter" name="status" class="bx-select">
-        {% for option in page.results.status_options %}
-        <option value="{{ option }}" {% if option==page.results.status %}selected{% endif %}>{{ option }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <label class="bx-check">
-      <input type="checkbox" name="changed_only" value="1" {% if page.results.changed_only %}checked{% endif %}>
-      Changed only
-    </label>
-    <button type="submit" class="bx-btn-outline">Filter</button>
-    <span class="bx-result-count">{{ page.results.visible_count }} shown</span>
-  </form>
-
-  <div class="bx-table-wrap">
-    <table class="bx-table">
-      <thead>
-        <tr>
-          <th>Status</th>
-          <th>Reason</th>
-          <th>Our policy</th>
-          <th>Bitrix policy</th>
-          <th>Ours</th>
-          <th>Bitrix</th>
-          <th>Changed</th>
-          <th>Carrier</th>
-          <th>Stage</th>
-          <th>Deal</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in page.results.rows %}
-        <tr>
-          <td data-label="Status"><span class="bx-status-pill bx-status-{{ row.status|lower|replace(' ', '-') }}">{{
-              row.status }}</span></td>
-          <td data-label="Reason">{{ row.reason }}</td>
-          <td data-label="Our policy">{{ row.local_policy_number }}</td>
-          <td data-label="Bitrix policy">{{ row.bitrix_policy_number }}</td>
-          <td data-label="Ours">{{ row.local_premium }}</td>
-          <td data-label="Bitrix">{{ row.bitrix_premium }}</td>
-          <td data-label="Changed">{{ row.changed }}</td>
-          <td data-label="Carrier">{{ row.carrier }}</td>
-          <td data-label="Stage">{{ row.stage }}</td>
-          <td data-label="Deal">{{ row.deal_id }}</td>
-        </tr>
-        {% else %}
-        <tr>
-          <td colspan="10" class="bx-table-empty">No rows match this filter.</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+  {% set results = page.results %}
+  <div class="admin-block-head bitrix-results-head">
+    <h2 id="bitrix-results-heading">Results</h2>
+    <span class="admin-block-note">{{ '{:,}'.format(results.fetched_count) }} {{ 'record' if results.fetched_count == 1 else 'records' }} fetched</span>
+    <form hx-boost="false" class="bitrix-results-filter" method="get" action="{{ results.filter_action }}"
+      hx-get="{{ results.filter_action }}" hx-target="#bitrix-preview-results" hx-swap="outerHTML" hx-push-url="true"
+      hx-trigger="submit, change">
+      <input type="hidden" name="status" value="{{ results.status }}">
+      <label class="bitrix-check"><input type="checkbox" name="changed_only" value="1" {% if results.changed_only %}checked{% endif %}> Changed only</label>
+      <noscript><button type="submit" class="admin-button">Filter</button></noscript>
+    </form>
+    <span class="admin-count">{{ results.visible_count }} shown</span>
+    <a href="{{ results.export_href }}" class="admin-text-link" hx-boost="false" download>Download CSV</a>
   </div>
 
-  <div class="bx-import-bar">
-    <a href="{{ page.results.export_href }}" class="bx-btn-outline">Download CSV</a>
+  <div class="admin-card">
+    <nav class="bitrix-tiles" aria-label="Show results by match">
+      {% for tile in results.tiles %}
+      {% if tile.href %}
+      <a href="{{ tile.href }}" hx-get="{{ tile.href }}" hx-target="#bitrix-preview-results" hx-swap="outerHTML" hx-push-url="true"{% if tile.current %} aria-current="true"{% endif %}>
+        <span class="bitrix-tile-label">{{ tile.label }}</span><strong>{{ '{:,}'.format(tile.count) }}</strong><small>{{ tile.note }}</small>
+      </a>
+      {% else %}
+      <div class="is-static"><span class="bitrix-tile-label">{{ tile.label }}</span><strong>{{ '{:,}'.format(tile.count) }}</strong><small>{{ tile.note }}</small></div>
+      {% endif %}
+      {% endfor %}
+    </nav>
 
-    <form hx-boost="false" class="bx-import-form" method="post" action="{{ page.results.apply_action }}"
-      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ page.results.apply_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
+    <div class="admin-table-scroll">
+      <table class="admin-table bitrix-results-table">
+        <thead>
+          <tr>
+            <th scope="col">Status</th>
+            <th scope="col">Reason</th>
+            <th scope="col">Our policy</th>
+            <th scope="col">Bitrix policy</th>
+            <th scope="col" class="is-num">Ours</th>
+            <th scope="col" class="is-num">Bitrix</th>
+            <th scope="col">Changed</th>
+            <th scope="col">Carrier</th>
+            <th scope="col">Stage</th>
+            <th scope="col">Deal</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in results.rows %}
+          <tr>
+            <td><span class="status-badge {{ row.tone }}">{{ row.label }}</span></td>
+            <td class="is-muted">{{ row.reason }}</td>
+            <td class="is-mono">{% if row.policy_href and row.local_policy_number %}<a class="bitrix-link" href="{{ row.policy_href }}">{{ row.local_policy_number }}</a>{% else %}{{ row.local_policy_number or '—' }}{% endif %}</td>
+            <td class="is-mono is-muted">{{ row.bitrix_policy_number or '—' }}</td>
+            <td class="is-num">{{ row.local_premium or '—' }}</td>
+            <td class="is-num"><strong>{{ row.bitrix_premium or '—' }}</strong></td>
+            <td>{{ row.changed }}</td>
+            <td>{{ row.carrier or '—' }}</td>
+            <td class="is-muted">{{ row.stage or '—' }}</td>
+            <td>{% if row.deal_href %}<a class="bitrix-link" href="{{ row.deal_href }}" target="_blank" rel="noopener noreferrer">#{{ row.deal_id }}<span class="visually-hidden"> (opens Bitrix)</span></a>{% else %}{{ row.deal_id or '—' }}{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="10" class="admin-card-empty">No rows match this filter.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <form hx-boost="false" class="admin-card-footer bitrix-apply" method="post" action="{{ results.apply_action }}"
+      hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ results.apply_action }}" hx-target="#bitrix-preview-workspace" hx-swap="outerHTML"
       hx-disable="find button[type='submit']">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <input type="hidden" name="preview_token" value="{{ page.results.preview_token }}">
-      <input type="hidden" name="status" value="{{ page.results.status }}">
-      <input type="hidden" name="changed_only" value="{% if page.results.changed_only %}1{% else %}0{% endif %}">
-      {% set results = page.results %}
+      <input type="hidden" name="preview_token" value="{{ results.preview_token }}">
+      <input type="hidden" name="status" value="{{ results.status }}">
+      <input type="hidden" name="changed_only" value="{% if results.changed_only %}1{% else %}0{% endif %}">
       {% set linked = results.link_only_count + results.protected_count %}
       {% set actionable = results.ready_to_import_count + linked %}
-      <label class="bx-check">
-        <input type="checkbox" name="confirm" value="1" aria-describedby="bx-import-scope" {% if actionable==0 %}disabled{% endif %}>
+      <label class="bitrix-check bitrix-apply-confirm">
+        <input type="checkbox" name="confirm" value="1" aria-describedby="bx-import-scope" {% if actionable == 0 %}disabled{% endif %}>
         Update {{ results.ready_to_import_count }} premium{{ "" if results.ready_to_import_count == 1 else "s" }}{% if linked %} and link {{ linked }} deal{{ "" if linked == 1 else "s" }}{% endif %}
       </label>
-      <button type="submit" class="bx-btn-primary" {% if actionable==0 %}disabled
-        aria-disabled="true" {% endif %}
-        title="Writes Bitrix amounts onto exact policy matches. Leaves premiums entered here or from extraction alone.">
-        Import matches
-      </button>
-      <p id="bx-import-scope" class="bx-import-scope">
+      <p id="bx-import-scope" class="bitrix-apply-scope">
         Applies to every exact match among the {{ results.fetched_count }} fetched records, not only the rows shown. Needs-review and unmatched records are left alone.{% if results.protected_count %}
         {{ results.protected_count }} premium{{ " was" if results.protected_count == 1 else "s were" }} entered here or from extraction and will not be overwritten.{% endif %}
       </p>
+      <button type="submit" class="admin-button is-primary" {% if actionable == 0 %}disabled aria-disabled="true"{% endif %}
+        title="Writes Bitrix amounts onto exact policy matches. Leaves premiums entered here or from extraction alone.">
+        Import matches
+      </button>
     </form>
   </div>
   {% endif %}

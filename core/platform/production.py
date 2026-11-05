@@ -14,6 +14,7 @@ PRIVATE_NETWORK_SUFFIXES = (".railway.internal", ".internal")
 PLAINTEXT_OVERRIDE_VAR = "ALLOW_PLAINTEXT_PRIVATE_NETWORK"
 POSTGRES_TLS_MODES = frozenset({"require", "verify-ca", "verify-full"})
 TELEMETRY_HASH_SALT_MIN_LENGTH = 32
+SERVICE_ROLES = frozenset({"web", "worker", "scheduler", "bitrix-bot"})
 
 
 def application_environment(env: Mapping[str, str]) -> str:
@@ -76,8 +77,10 @@ def validate_production_environment(
     if application_environment(source) != "production":
         return
     configured_role = (source.get("SERVICE_ROLE") or "").strip()
-    if configured_role not in {"web", "worker", "scheduler"}:
-        raise ValueError("SERVICE_ROLE must explicitly be web, worker, or scheduler in production.")
+    if configured_role not in SERVICE_ROLES:
+        raise ValueError(
+            "SERVICE_ROLE must explicitly be web, worker, scheduler, or bitrix-bot in production."
+        )
     if role is not None and configured_role != role:
         raise ValueError("SERVICE_ROLE does not match the process entry point.")
     require_postgres_url((source.get("DATABASE_URL") or "").strip(), source)
@@ -126,19 +129,23 @@ def validate_production_environment(
         raise ValueError(
             "WEB_FORWARDED_ALLOW_IPS must explicitly identify trusted proxies in production."
         )
-    _validate_assistant(source, configured_role)
+    # The in-app assistant checks its own settings, when it is installed.
+    from core.platform.plugins import agent_plugin
 
-
-def _validate_assistant(source: Mapping[str, str], configured_role: str) -> None:
-    from core.application.agent.settings import AgentSettings
-
-    settings = AgentSettings.from_env(source)
-    if (
-        settings.enabled
-        and configured_role == "web"
-        and not (source.get("GEMINI_API_KEY") or "").strip()
-    ):
-        raise ValueError("AGENT_ENABLED=true requires GEMINI_API_KEY on the web service.")
+    plugin = agent_plugin()
+    if plugin is not None:
+        plugin.validate_environment(source, configured_role)
+    elif configured_role == "bitrix-bot":
+        raise ValueError(
+            "SERVICE_ROLE=bitrix-bot needs the in-app assistant, which is not installed."
+        )
+    if configured_role == "scheduler" and (source.get("BITRIX_FULL_SYNC_HOUR_UTC") or "").strip():
+        # The schedule is in US Eastern time now; a UTC hour must not move silently.
+        raise ValueError(
+            "BITRIX_FULL_SYNC_HOUR_UTC is no longer read. Set BITRIX_FULL_SYNC_HOUR to the "
+            "US Eastern hour (0-23) for the nightly Bitrix sync, then remove "
+            "BITRIX_FULL_SYNC_HOUR_UTC."
+        )
 
 
 def main() -> int:

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
 from playwright.sync_api import expect
-
 from support.assertions import (
     assert_no_console_errors,
     assert_no_csrf_json_error,
@@ -28,6 +29,34 @@ def test_coi_search_filters_results_on_typed_query(admin_page, base_url, e2e_see
     assert "E2E-COI-1" in options.first.inner_text()
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
+
+
+@pytest.mark.parametrize(
+    ("path", "box", "endpoint"),
+    [
+        ("/coi/create", "#create-coi-query", "/coi/create/search"),
+        ("/no-loss/create", "#create-no-loss-query", "/no-loss/create/search"),
+        ("/cancellation/create", "#create-cancellation-query", "/cancellation/create/search"),
+    ],
+)
+def test_policy_search_sends_only_the_typed_query(
+    admin_page, base_url, e2e_seed, path, box, endpoint
+):
+    """The result forms carry their own query fields; a search must not send them along.
+
+    The server reads the last "query", so a stale one from the listed results made
+    No Loss and Cancellation show the recent policies instead of the matches.
+    """
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}{path}")
+    search = admin_page.locator(box)
+    search.click()
+    with admin_page.expect_request(lambda request: endpoint in request.url) as sent:
+        search.fill("E2E-COI-1")
+    params = parse_qs(urlsplit(sent.value.url).query, keep_blank_values=True)
+    assert params["query"] == ["E2E-COI-1"]
+    assert "_csrf" not in params
+    assert_no_console_errors(errors)
 
 
 def test_queue_count_badge_announces_status(admin_page, base_url):

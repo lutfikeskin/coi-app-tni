@@ -73,7 +73,6 @@ from core.application.pdf_upload import (
     DEFAULT_MAX_PDF_PAGES,
     QuarantinedPdfUpload,
     store_quarantine_pdf,
-    validate_pdf_structure,
 )
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
@@ -83,6 +82,7 @@ from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.config import DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
+from core.platform.pdf_sandbox import SandboxedPdf, UnsafePdfError, read_pdf
 
 try:
     from celery.exceptions import SoftTimeLimitExceeded
@@ -663,6 +663,34 @@ class ExtractionJobService:
         )
         corpus = [job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE]
         return [self._job_detail(job) for job in corpus[:limit]]
+
+    def next_corpus_job_to_review(self, current_job_uuid: str, *, limit: int = 80) -> str | None:
+        """The next extracted, unsaved corpus job after the current one, in queue order."""
+
+        jobs = self.operations.list_for_actor(
+            job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 80)
+        )
+        queue = [job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE]
+        queue = queue[:limit]
+        ids = [job.job_uuid for job in queue]
+        start = ids.index(current_job_uuid) + 1 if current_job_uuid in ids else 0
+        for job in queue[start:] + queue[:start]:
+            if job.job_uuid == current_job_uuid or job.status != JobStatus.SUCCEEDED.value:
+                continue
+            if (job.result_summary_json or {}).get("corpus_saved"):
+                continue
+            # Expired PDFs and snapshots leave the job succeeded but unreviewable.
+            if self._artifact_available(
+                self.operations.source_artifact_for_job(job)
+            ) and self._artifact_available(self.operations.result_artifact_for_job(job)):
+                return job.job_uuid
+        return None
+
+    @staticmethod
+    def _artifact_available(artifact: Artifact | None) -> bool:
+        if artifact is None or artifact.status != ArtifactStatus.READY.value:
+            return False
+        return artifact.expires_at is None or artifact.expires_at > datetime.utcnow()
 
     def cancel_job(self, job_uuid: str) -> JobSnapshot:
         job = self._visible_owned_extraction_job(job_uuid)
@@ -1917,9 +1945,7 @@ class ExtractionJobService:
 
     def _load_review_draft_payload(self, job: Job) -> dict | None:
         artifact = self.operations.draft_artifact_for_job(job)
-        if artifact is None or artifact.status != ArtifactStatus.READY.value:
-            return None
-        if artifact.expires_at is not None and artifact.expires_at <= datetime.utcnow():
+        if not self._artifact_available(artifact):
             return None
         try:
             raw = self.artifact_store.get(str(artifact.storage_key))
@@ -2147,7 +2173,9 @@ class ExtractionJobExecutor:
             stage = "malware_scan"
             self._promote_or_reject(artifact_id, storage_key, content, source_sha=source_sha)
             stage = "validate_pdf"
-            validate_pdf_structure(content, max_pages=self.max_pages)
+            # The one parse of this PDF: a child process with a deadline and
+            # memory/CPU limits. Its page text feeds the extraction pipeline.
+            document = read_pdf(content, max_pages=self.max_pages)
             stage = "provider_configuration"
             if not self.api_key and self._process_pdf is None:
                 # Terminal configuration failure: no provider request occurred, so no
@@ -2191,6 +2219,7 @@ class ExtractionJobExecutor:
                 ),
                 correlation_id=correlation_id,
                 actor_user_id=actor.user_id if actor is not None else None,
+                document=document,
             )
             data, usage, error = self._unpack_result(result)
             # Persist the extraction result only in a fresh transaction opened
@@ -2277,7 +2306,9 @@ class ExtractionJobExecutor:
                 self._reject_artifact(uow.session, artifact_id)
                 operations.mark_failed(
                     claim,
-                    error_code="invalid_pdf",
+                    # unsafe_pdf: the sandbox stopped the reader (deadline,
+                    # memory or CPU limit); the same file would stop again.
+                    error_code=("unsafe_pdf" if isinstance(exc, UnsafePdfError) else "invalid_pdf"),
                     safe_error_message=str(exc)[:500],
                 )
                 uow.commit()
@@ -2345,6 +2376,7 @@ class ExtractionJobExecutor:
         user_document_type: str | None = None,
         correlation_id: str,
         actor_user_id: int | None = None,
+        document: SandboxedPdf | None = None,
     ):
         if self._process_pdf is not None:
             return self._process_pdf(
@@ -2365,6 +2397,7 @@ class ExtractionJobExecutor:
             user_document_type=user_document_type,
             correlation_id=correlation_id,
             actor_user_id=actor_user_id,
+            pdf_document=document,
         )
 
     def _run_extraction_standalone(
@@ -2376,6 +2409,7 @@ class ExtractionJobExecutor:
         correlation_id: str,
         user_document_type: str | None = None,
         actor_user_id: int | None = None,
+        document: SandboxedPdf | None = None,
     ):
         """Run provider work on a short-lived session, not the job UoW."""
         extraction_session = get_session(self.engine)
@@ -2388,6 +2422,7 @@ class ExtractionJobExecutor:
                 user_document_type=user_document_type,
                 correlation_id=correlation_id,
                 actor_user_id=actor_user_id,
+                document=document,
             )
             # The extraction pipeline owns lifecycle persistence.  Do not
             # commit here: a best-effort lifecycle failure may have left this

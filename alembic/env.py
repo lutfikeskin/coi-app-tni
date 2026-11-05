@@ -1,7 +1,6 @@
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 
@@ -23,14 +22,16 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from core.database import Base
-# Import all models to register them with Base.metadata
-from core.history_model import PolicyHistory
-from core.db_config import resolve_database_url
+from core.db_config import alembic_config_url, resolve_database_url
+
+# Registers PolicyHistory with Base.metadata; import after core.database, whose
+# module-level import of core.history_model is circular otherwise.
+from core.history_model import PolicyHistory  # noqa: F401
 from core.postgres_schema import bootstrap_empty_postgres
 
 target_metadata = Base.metadata
 
-config.set_main_option("sqlalchemy.url", resolve_database_url())
+config.set_main_option("sqlalchemy.url", alembic_config_url(resolve_database_url()))
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

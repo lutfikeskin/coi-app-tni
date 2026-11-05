@@ -34,7 +34,10 @@
     const path = location.pathname;
     document.querySelectorAll('#shell-nav a[href]').forEach((link) => {
       const href = new URL(link.href).pathname;
-      const active = href === path || (href === '/database' && path.startsWith('/database'));
+      const prefix = link.dataset.activePrefix;
+      const active = href === path
+        || (href === '/database' && path.startsWith('/database'))
+        || (!!prefix && path.startsWith(prefix));
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
