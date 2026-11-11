@@ -6,8 +6,9 @@ processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
-Railway is the current production host; the company plans to self-host on its
-own private servers later, so these instructions stay host-neutral. The
+Production runs on the company's own servers, deployed by the company IT team
+from a GitLab mirror of this repository. Railway is a test environment whose
+services are usually stopped. These instructions stay host-neutral. The
 repository does not contain deployment credentials or a record of the
 current hosting environment. Verify the target service environment before
 running any command that connects to a database, broker, or bucket.

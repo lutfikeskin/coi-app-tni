@@ -16,7 +16,11 @@ feat/htmx-jinja-migration
 
 `main` is FastAPI / Jinja / HTMX. Use GitHub Flow: short-lived branches and PRs into `main`. Do not add `dev` or `staging` git branches. `legacy/streamlit` is retired and unused; do not develop on it.
 
-Production is moving from Railway to the company's own servers, which the company IT team deploys from a GitLab mirror of this repository. Keep deployment and configuration host-neutral; current topology lives in `docs/OPERATIONS.md`. A push to the mirror's `master` deploys to production: never push there without the maintainer's explicit go-ahead.
+Production runs on the company's own Hetzner servers, which the company IT team deploys from a GitLab mirror of this repository. Changes go through GitHub as usual (branch, PR, merge into `main`); `main` is then synced to the mirror's `master`, and a push or merge there deploys to production: never do that without the maintainer's explicit go-ahead.
+
+Railway is the maintainer's test environment, not production. Its services are usually stopped and are not connected to GitHub, so merges do not deploy there; start them only when the maintainer asks for a test.
+
+Keep deployment and configuration host-neutral; current topology lives in `docs/OPERATIONS.md`.
 
 ### Working with these rules
 
