@@ -39,7 +39,7 @@ EXPECTED_PARITY_HASHES = {
     "full_policy_schema": "1f09c63cd96ed886db4f05619cb0d4b881d6a9ad3bf8eb5425868627ff1cd8d0",
     "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28",
+    "compact_registry": "0250396f47a5ad77421bc96cbe756faa72b54d6c1e23d5c8fd88b339ef71e2ed",
 }
 
 
@@ -112,6 +112,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
     assert is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
     assert COMMERCIAL_AUTO_PROFILE.allowed_coverage_families() == [
         "auto_liability",
+        "non_trucking_liability",
         "uninsured_motorist",
         "underinsured_motorist",
         "physical_damage",
@@ -119,6 +120,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
         "pip",
         "cargo",
         "general_liability",
+        "other",
     ]
 
 

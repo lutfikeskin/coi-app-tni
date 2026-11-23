@@ -8,11 +8,13 @@ from typing import Any
 
 from core.coverage_normalization import coerce_limit_int, enrich_coverage_from_registry
 from core.coverage_ontology import (
+    NON_TRUCKING_CODES,
     CoverageFamily,
     summarize_auto_liability,
     summarize_cargo,
     summarize_general_liability,
     summarize_med_pay,
+    summarize_non_trucking_liability,
     summarize_physical_damage,
     summarize_pip,
     summarize_reefer,
@@ -35,6 +37,7 @@ GL_FLAT_REPAIR_FIELDS = (
 
 FLAT_LIMIT_POLICY_KEYS = (
     "liability_limit",
+    "non_trucking_liability_limit",
     "general_liability_limit",
     *GL_FLAT_REPAIR_FIELDS,
     "cargo_limit",
@@ -50,6 +53,7 @@ FLAT_LIMIT_POLICY_KEYS = (
 
 COVERAGE_FLAG_POLICY_KEYS = (
     "has_auto_liability",
+    "has_non_trucking_liability",
     "has_general_liability",
     "has_cargo",
     "has_reefer",
@@ -128,6 +132,7 @@ class LimitSlot:
 @dataclass
 class PolicyLimitView:
     auto_liability: LimitSlot = field(default_factory=LimitSlot)
+    non_trucking_liability: LimitSlot = field(default_factory=LimitSlot)
     cargo: LimitSlot = field(default_factory=LimitSlot)
     cargo_deductible: LimitSlot = field(default_factory=LimitSlot)
     reefer: LimitSlot = field(default_factory=LimitSlot)
@@ -141,10 +146,18 @@ class PolicyLimitView:
     comp_deductible: LimitSlot = field(default_factory=LimitSlot)
     coll_deductible: LimitSlot = field(default_factory=LimitSlot)
     has_auto_liability: bool = False
+    has_non_trucking_liability: bool = False
     has_general_liability: bool = False
     has_cargo: bool = False
     has_reefer: bool = False
     has_full_collision: bool = False
+
+
+def _is_non_trucking_coverage(coverage: dict) -> bool:
+    return (
+        coverage.get("family") == CoverageFamily.NON_TRUCKING_LIABILITY
+        or coverage.get("coverage_code") in NON_TRUCKING_CODES
+    )
 
 
 def coverages_to_dict_list(policy: Any) -> list[dict]:
@@ -164,8 +177,14 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
     covs = coverages_to_dict_list(policy)
     view = PolicyLimitView()
 
-    view.has_auto_liability = any(c.get("family") == CoverageFamily.AUTO_LIABILITY for c in covs)
-    view.has_general_liability = any(c.get("family") == CoverageFamily.GENERAL_LIABILITY for c in covs)
+    view.has_non_trucking_liability = any(_is_non_trucking_coverage(c) for c in covs)
+    view.has_auto_liability = any(
+        c.get("family") == CoverageFamily.AUTO_LIABILITY and not _is_non_trucking_coverage(c)
+        for c in covs
+    )
+    view.has_general_liability = any(
+        c.get("family") == CoverageFamily.GENERAL_LIABILITY for c in covs
+    )
     view.has_cargo = any(c.get("coverage_code") == "CARGO_LEGAL_LIAB" for c in covs)
     view.has_reefer = any(c.get("coverage_code") == "CARGO_REEFER" for c in covs)
     view.has_full_collision = any(c.get("family") == CoverageFamily.PHYSICAL_DAMAGE for c in covs)
@@ -178,6 +197,15 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
             else None,
             structured=auto_struct,
         )
+
+    ntl_struct = summarize_non_trucking_liability(covs)
+    if ntl_struct:
+        view.non_trucking_liability = LimitSlot(
+            amount=ntl_struct.get("value"),
+            descriptor=ntl_struct.get("display_name"),
+            structured=ntl_struct,
+        )
+        view.has_non_trucking_liability = True
 
     gl_struct = summarize_general_liability(covs)
     if gl_struct:
@@ -195,7 +223,9 @@ def resolve_policy_limits(policy: Any) -> PolicyLimitView:
     cargo_struct = summarize_cargo(covs)
     if cargo_struct:
         view.cargo = LimitSlot(amount=cargo_struct.get("value"))
-        view.cargo_deductible = LimitSlot(deductible=coerce_limit_int(cargo_struct.get("deductible")))
+        view.cargo_deductible = LimitSlot(
+            deductible=coerce_limit_int(cargo_struct.get("deductible"))
+        )
         view.has_cargo = True
 
     reefer_struct = summarize_reefer(covs)
@@ -266,6 +296,8 @@ def numeric_limit_amount(slot: LimitSlot) -> float:
             return float(structured.get("value") or 0)
         if kind == "per_occurrence":
             return float(structured.get("value") or 0)
+        if kind == "aggregate":
+            return float(structured.get("value") or 0)
         if kind == "split":
             return float(structured.get("bi_accident") or structured.get("bi_person") or 0)
     return float(slot.amount or 0)
@@ -277,12 +309,26 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     if not auto_text and view.auto_liability.amount is not None:
         auto_text = format_currency(view.auto_liability.amount)
 
+    ntl_text = format_liability_summary(view.non_trucking_liability.structured)
+    if not ntl_text and view.non_trucking_liability.amount is not None:
+        ntl_text = format_currency(view.non_trucking_liability.amount)
+    ntl_label = ""
+    if view.non_trucking_liability.structured:
+        ntl_label = str(view.non_trucking_liability.structured.get("display_name") or "").strip()
+    elif view.non_trucking_liability.descriptor:
+        ntl_label = str(view.non_trucking_liability.descriptor).strip()
+    elif view.has_non_trucking_liability:
+        ntl_label = "Non-Trucking Liability"
+
     gl_text = format_liability_summary(view.general_liability.structured)
     if not gl_text and view.general_liability.amount is not None:
         gl_text = format_currency(view.general_liability.amount)
 
     gl_occurrence_text = ""
-    if view.general_liability.structured and view.general_liability.structured.get("value") is not None:
+    if (
+        view.general_liability.structured
+        and view.general_liability.structured.get("value") is not None
+    ):
         gl_occurrence_text = format_currency(view.general_liability.structured["value"])
     elif view.general_liability.amount is not None:
         gl_occurrence_text = format_currency(view.general_liability.amount)
@@ -298,7 +344,11 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
     )
 
     cargo_text = format_currency(view.cargo.amount) if view.cargo.amount is not None else ""
-    cargo_ded_text = format_deductible(view.cargo_deductible.deductible) if view.cargo_deductible.deductible is not None else ""
+    cargo_ded_text = (
+        format_deductible(view.cargo_deductible.deductible)
+        if view.cargo_deductible.deductible is not None
+        else ""
+    )
     if not cargo_ded_text and view.cargo_deductible.amount is not None:
         cargo_ded_text = format_deductible(view.cargo_deductible.amount)
 
@@ -329,6 +379,8 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
 
     return {
         "liability_limit": auto_text or "",
+        "non_trucking_liability_limit": ntl_text or "",
+        "non_trucking_liability_label": ntl_label,
         "general_liability_limit": gl_text or "",
         "gl_occurrence_limit": gl_occurrence_text or "",
         "gl_general_aggregate": gl_aggregate_text,
@@ -343,6 +395,7 @@ def format_policy_limits(view: PolicyLimitView) -> dict[str, str | bool]:
         "comp_deductible": comp_text,
         "coll_deductible": coll_text,
         "has_auto_liability": view.has_auto_liability,
+        "has_non_trucking_liability": view.has_non_trucking_liability,
         "has_general_liability": view.has_general_liability,
         "has_cargo": view.has_cargo,
         "has_reefer": view.has_reefer,
@@ -376,6 +429,13 @@ def apply_derived_limit_display(policy: dict, coverages: list) -> None:
         if not new_flag and policy.get(key):
             continue
         policy[key] = new_flag
+    if derived.get("non_trucking_liability_label"):
+        policy["non_trucking_liability_label"] = derived["non_trucking_liability_label"]
+    # NTL/Bobtail/Unladen-only policies must never retain a flat Primary Auto Liability
+    # limit or flag that was emitted on declarations or COI summary rows.
+    if derived.get("has_non_trucking_liability") and not derived.get("has_auto_liability"):
+        policy["has_auto_liability"] = False
+        policy["liability_limit"] = ""
 
 
 def _normalize_limit_value_for_diff(value: Any) -> str:
@@ -395,10 +455,7 @@ def _normalize_limit_value_for_diff(value: Any) -> str:
 def derive_limit_fields_for_diff(coverages: list) -> dict[str, str]:
     """Return flat limit field strings derived from structured coverage rows."""
     derived = derive_policy_limit_display(coverages or [])
-    return {
-        key: str(derived.get(key) or "").strip()
-        for key in FLAT_LIMIT_POLICY_KEYS
-    }
+    return {key: str(derived.get(key) or "").strip() for key in FLAT_LIMIT_POLICY_KEYS}
 
 
 def build_limit_field_diff_changes(existing_policy: Any, normalized_new_data: dict) -> list[dict]:
@@ -409,11 +466,15 @@ def build_limit_field_diff_changes(existing_policy: Any, normalized_new_data: di
     for key in FLAT_LIMIT_POLICY_KEYS:
         old_display = old_limits.get(key, "")
         new_display = new_limits.get(key, "")
-        if _normalize_limit_value_for_diff(old_display) == _normalize_limit_value_for_diff(new_display):
+        if _normalize_limit_value_for_diff(old_display) == _normalize_limit_value_for_diff(
+            new_display
+        ):
             continue
-        changes.append({
-            "field": key,
-            "old_value": old_display or "—",
-            "new_value": new_display or "—",
-        })
+        changes.append(
+            {
+                "field": key,
+                "old_value": old_display or "—",
+                "new_value": new_display or "—",
+            }
+        )
     return changes
