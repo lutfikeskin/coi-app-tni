@@ -42,9 +42,9 @@
       }
     },
     {
-      "coverage_code": "TRAILER_INTERCHANGE",
+      "coverage_code": "TRAILER_INTERCHANGE_COMP",
       "family": "physical_damage",
-      "display_name": "Trailer Interchange",
+      "display_name": "Trailer Interchange — Comprehensive",
       "limit_structure": "per_occurrence",
       "limits": {
         "per_occurrence": 20000

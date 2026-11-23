@@ -4,7 +4,13 @@ import json
 from collections import defaultdict
 from typing import Any
 
+from core.coverage_ontology import (
+    NON_TRUCKING_CODES,
+    CoverageFamily,
+    summarize_non_trucking_liability,
+)
 from core.coverage_persistence import coverage_to_dict
+from core.display_format import format_liability_summary
 from core.policy_limits import format_policy_limits, resolve_policy_limits
 
 
@@ -67,6 +73,8 @@ def build_acord_view(policy_dict: dict) -> dict:
     coverages_by_family: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in coverages:
         family = row.get("family") or "other"
+        if row.get("coverage_code") in NON_TRUCKING_CODES:
+            family = CoverageFamily.NON_TRUCKING_LIABILITY
         coverages_by_family[family].append(row)
 
     acord_127_vehicles = []
@@ -83,11 +91,39 @@ def build_acord_view(policy_dict: dict) -> dict:
             }
         )
 
+    ntl_struct = summarize_non_trucking_liability(coverages)
+    has_primary_auto = bool(coverages_by_family.get(CoverageFamily.AUTO_LIABILITY))
+    has_ntl_cov = bool(coverages_by_family.get(CoverageFamily.NON_TRUCKING_LIABILITY))
+    auto_liab_limit = policy.get("liability_limit")
+    if has_ntl_cov and not has_primary_auto:
+        auto_liab_limit = ""
+
     acord_25_automobile_liability = {
         "insurer_affording_coverage": insurer,
         "um_stacked_effective": policy_ontology.get("um_stacked_effective_limit"),
-        "liability_limit": policy.get("liability_limit"),
+        "liability_limit": auto_liab_limit,
     }
+
+    ntl_limit_text = (
+        format_liability_summary(ntl_struct)
+        if ntl_struct
+        else (policy.get("non_trucking_liability_limit") or "")
+    )
+    acord_25_non_trucking_liability = (
+        {
+            "insurer_affording_coverage": insurer,
+            "coverage_code": ntl_struct.get("coverage_code") if ntl_struct else None,
+            "label": (
+                ntl_struct.get("display_name")
+                if ntl_struct
+                else (policy.get("non_trucking_liability_label") or "Non-Trucking Liability")
+            ),
+            "limit": ntl_limit_text or "",
+            "aggregate": ntl_struct.get("aggregate") if ntl_struct else None,
+        }
+        if (has_ntl_cov or ntl_limit_text)
+        else None
+    )
 
     return {
         "carrier_name": carrier_name,
@@ -98,6 +134,7 @@ def build_acord_view(policy_dict: dict) -> dict:
         "commercial_flags": _safe_dict(extraction_audit.get("commercial_flags")),
         "acord_127_vehicles": acord_127_vehicles,
         "acord_25_automobile_liability": acord_25_automobile_liability,
+        "acord_25_non_trucking_liability": acord_25_non_trucking_liability,
         "coverages_by_family": dict(coverages_by_family),
     }
 
@@ -121,18 +158,22 @@ def build_acord_view_from_orm_policy(policy: Any) -> dict:
             "effective_date": str(getattr(policy, "effective_date", "") or ""),
             "expiration_date": str(getattr(policy, "expiration_date", "") or ""),
             "liability_limit": limit_fields["liability_limit"],
+            "non_trucking_liability_limit": limit_fields["non_trucking_liability_limit"],
+            "non_trucking_liability_label": limit_fields["non_trucking_liability_label"],
             "um_stacked_effective_limit": _safe_dict(extras.get("policy_ontology")).get(
                 "um_stacked_effective_limit"
             ),
-            "statutory_auto_liability_display": _safe_dict(
-                extras.get("policy_ontology")
-            ).get("statutory_auto_liability_display"),
-            "statutory_auto_liability_resolved": _safe_dict(
-                extras.get("policy_ontology")
-            ).get("statutory_auto_liability_resolved"),
+            "statutory_auto_liability_display": _safe_dict(extras.get("policy_ontology")).get(
+                "statutory_auto_liability_display"
+            ),
+            "statutory_auto_liability_resolved": _safe_dict(extras.get("policy_ontology")).get(
+                "statutory_auto_liability_resolved"
+            ),
         },
         "compliance": _safe_dict(extras.get("compliance")),
-        "extraction_audit": {"commercial_flags": _safe_dict(extras.get("audits")).get("commercial_flags", {})},
+        "extraction_audit": {
+            "commercial_flags": _safe_dict(extras.get("audits")).get("commercial_flags", {})
+        },
         "vehicles": [],
         "coverages": [],
     }

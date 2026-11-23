@@ -39,7 +39,7 @@ EXPECTED_PARITY_HASHES = {
     "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
     "coi_schema": "0e7519cfbf0f0a0296ed21cfa799ea5d6fa7abebeb6aaa3061bb0719d0761bcb",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28"
+    "compact_registry": "0250396f47a5ad77421bc96cbe756faa72b54d6c1e23d5c8fd88b339ef71e2ed",
 }
 
 
@@ -71,7 +71,9 @@ def test_commercial_auto_module_is_schema_and_ontology_authority():
     assert COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert build_complete_policy_schema("commercial_auto") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert POLICY_TYPE_CONSTRAINTS["commercial_auto"] is COMMERCIAL_AUTO_CONSTRAINT
-    assert COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert (
+        COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    )
 
 
 def test_get_product_profile_one_argument_compatibility():
@@ -89,9 +91,7 @@ def test_commercial_auto_resolves_for_every_extractable_document_type():
     ]
     assert extractable
     for doc_type in extractable:
-        assert (
-            get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE
-        ), doc_type
+        assert get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE, doc_type
     assert get_product_profile("commercial_auto", "quote") is None
     assert get_product_profile("commercial_auto", "not_a_document") is None
 
@@ -112,6 +112,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
     assert is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
     assert COMMERCIAL_AUTO_PROFILE.allowed_coverage_families() == [
         "auto_liability",
+        "non_trucking_liability",
         "uninsured_motorist",
         "underinsured_motorist",
         "physical_damage",
@@ -119,6 +120,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
         "pip",
         "cargo",
         "general_liability",
+        "other",
     ]
 
 
@@ -152,16 +154,15 @@ def test_commercial_auto_request_contract_hashes_remain_frozen():
                 carrier_hints_suffix="__HINT__",
             )
         ),
-        "full_policy_schema": _sha256_json(
-            COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")
-        ),
+        "full_policy_schema": _sha256_json(COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")),
         "coi_schema": _sha256_json(COI_SUMMARY_SCHEMA),
         "endorsement_schema": _sha256_json(ENDORSEMENT_SCHEMA),
         "compact_registry": _sha256_text(registry),
     }
     assert observed == EXPECTED_PARITY_HASHES
-    assert _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json()) == (
-        EXPECTED_PARITY_HASHES["compact_registry"]
+    assert (
+        _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json())
+        == (EXPECTED_PARITY_HASHES["compact_registry"])
     )
 
 
@@ -234,7 +235,9 @@ def test_personal_auto_does_not_request_unevaluated_verification():
     from modules.extraction.validation import ValidationResult
 
     profile = get_product_profile("personal_auto")
-    payload = {"vehicles": [{"vin": "invalid"}],
-               "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}]}
+    payload = {
+        "vehicles": [{"vin": "invalid"}],
+        "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}],
+    }
     assert profile.verification_targets(payload, ValidationResult()) == ()
     assert profile.build_targeted_verification_request(()) is None

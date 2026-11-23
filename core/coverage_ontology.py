@@ -11,6 +11,7 @@ class LineOfBusiness:
 
 class CoverageFamily:
     AUTO_LIABILITY = "auto_liability"
+    NON_TRUCKING_LIABILITY = "non_trucking_liability"
     UNINSURED_MOTORIST = "uninsured_motorist"
     UNDERINSURED_MOTORIST = "underinsured_motorist"
     PHYSICAL_DAMAGE = "physical_damage"
@@ -19,6 +20,9 @@ class CoverageFamily:
     MEDICAL_PAYMENTS = "medical_payments"
     PIP = "pip"
     OTHER = "other"
+
+
+NON_TRUCKING_CODES = frozenset({"NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"})
 
 
 class LimitStructure:
@@ -41,23 +45,47 @@ POLICY_TYPE_CONSTRAINTS = {
             CoverageFamily.PHYSICAL_DAMAGE,
             CoverageFamily.MEDICAL_PAYMENTS,
             CoverageFamily.PIP,
+            CoverageFamily.OTHER,
         ],
         "forbidden_codes": ["CARGO_LEGAL_LIAB", "CARGO_REEFER"],
     },
     "commercial_auto": COMMERCIAL_AUTO_CONSTRAINT,
-    "general_liability": {"allowed_families": [CoverageFamily.GENERAL_LIABILITY]},
+    "general_liability": {
+        "allowed_families": [
+            CoverageFamily.GENERAL_LIABILITY,
+            CoverageFamily.MEDICAL_PAYMENTS,
+        ]
+    },
 }
 
 # The Canonical Registry
 COVERAGE_REGISTRY = {
-    # --- Auto Liability ---
+    # --- Non-Trucking / Bobtail / Unladen Liability (isolated from Primary Auto Liability) ---
     "NTL": {
         "display_name": "Non-Trucking Liability",
-        "family": CoverageFamily.AUTO_LIABILITY,
+        "family": CoverageFamily.NON_TRUCKING_LIABILITY,
         "line_of_business": LineOfBusiness.AUTO,
         "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence", "aggregate"],
+        "allowed_limit_structures": [LimitStructure.PER_OCCURRENCE, LimitStructure.CSL],
+        "allowed_limits": ["combined_single_limit", "per_occurrence", "aggregate"],
     },
+    "BOBTAIL_LIAB": {
+        "display_name": "Bobtail Liability",
+        "family": CoverageFamily.NON_TRUCKING_LIABILITY,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limit_structures": [LimitStructure.PER_OCCURRENCE, LimitStructure.CSL],
+        "allowed_limits": ["combined_single_limit", "per_occurrence", "aggregate"],
+    },
+    "UNLADEN_LIAB": {
+        "display_name": "Unladen Liability",
+        "family": CoverageFamily.NON_TRUCKING_LIABILITY,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limit_structures": [LimitStructure.PER_OCCURRENCE, LimitStructure.CSL],
+        "allowed_limits": ["combined_single_limit", "per_occurrence", "aggregate"],
+    },
+    # --- Auto Liability ---
     "AUTO_LIAB_CSL": {
         "display_name": "Auto Liability - Combined Single Limit - Automobile Liability",
         "family": CoverageFamily.AUTO_LIABILITY,
@@ -75,6 +103,13 @@ COVERAGE_REGISTRY = {
     "AUTO_LIAB_PD": {
         "display_name": "Property Damage Liability",
         "family": CoverageFamily.AUTO_LIABILITY,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence"],
+    },
+    "MI_PPI": {
+        "display_name": "Michigan Property Protection Insurance (PPI)",
+        "family": CoverageFamily.OTHER,
         "line_of_business": LineOfBusiness.AUTO,
         "limit_structure": LimitStructure.PER_OCCURRENCE,
         "allowed_limits": ["per_occurrence"],
@@ -114,6 +149,13 @@ COVERAGE_REGISTRY = {
         "line_of_business": LineOfBusiness.AUTO,
         "limit_structure": LimitStructure.CSL,
         "allowed_limits": ["combined_single_limit"],
+    },
+    "UIM_PD": {
+        "display_name": "Underinsured Motorist PD",
+        "family": CoverageFamily.UNDERINSURED_MOTORIST,
+        "line_of_business": LineOfBusiness.AUTO,
+        "limit_structure": LimitStructure.PER_OCCURRENCE,
+        "allowed_limits": ["per_occurrence", "per_accident"],
     },
     # --- Physical Damage ---
     "APD": {
@@ -270,7 +312,8 @@ def validate_coverage(cov_data):
         return False, f"{code}: Family mismatch. Registry requires {reg['family']}"
 
     # 2. Enforce Limit Structure Parity
-    if cov_data.get("limit_structure") != reg["limit_structure"]:
+    allowed_structures = set(reg.get("allowed_limit_structures") or [reg["limit_structure"]])
+    if cov_data.get("limit_structure") not in allowed_structures:
         return False, f"{code}: Structure mismatch. Registry requires {reg['limit_structure']}"
 
     # 3. Enforce Allowed Keys (Limits ⊆ Registry.allowed)
@@ -314,11 +357,15 @@ def summarize_auto_liability(coverages):
     """
     RETURNS RAW STRUCTURED DATA, NOT STRINGS.
     Decouples Data Logic from Presentation.
+
+    Non-Trucking / Bobtail / Unladen Liability coverages are strictly excluded
+    so they never populate Primary Commercial Auto Liability.
     """
     auto_liab_coverages = [
         c
         for c in coverages
         if c.get("family") == CoverageFamily.AUTO_LIABILITY
+        and c.get("coverage_code") not in NON_TRUCKING_CODES
         and COVERAGE_REGISTRY.get(c.get("coverage_code"), {}).get("line_of_business")
         == LineOfBusiness.AUTO
     ]
@@ -352,17 +399,61 @@ def summarize_auto_liability(coverages):
             "pd_accident": pd_cov.get("limits", {}).get("per_occurrence") if pd_cov else None,
         }
 
-    ntl = next(
-        (
-            c
-            for c in auto_liab_coverages
-            if c.get("coverage_code") == "NTL"
-            and (c.get("limits") or {}).get("per_occurrence") is not None
-        ),
-        None,
-    )
-    if ntl:
-        return {"type": "per_occurrence", "value": ntl["limits"]["per_occurrence"]}
+    return None
+
+
+def summarize_non_trucking_liability(coverages):
+    """
+    Summarize Non-Trucking / Bobtail / Unladen Liability coverages separately
+    from Primary Commercial Auto Liability.
+
+    Returns raw structured data or None when no limit is present.
+    """
+    ntl_coverages = [
+        c
+        for c in (coverages or [])
+        if isinstance(c, dict)
+        and (
+            c.get("family") == CoverageFamily.NON_TRUCKING_LIABILITY
+            or c.get("coverage_code") in NON_TRUCKING_CODES
+        )
+    ]
+    if not ntl_coverages:
+        return None
+
+    def _best_for_key(limit_key: str):
+        matches = [
+            (c, (c.get("limits") or {}).get(limit_key))
+            for c in ntl_coverages
+            if (c.get("limits") or {}).get(limit_key) is not None
+        ]
+        if not matches:
+            return None
+        return max(matches, key=lambda pair: int(pair[1]))
+
+    for limit_key, limit_type in (
+        ("combined_single_limit", "csl"),
+        ("per_occurrence", "per_occurrence"),
+        ("aggregate", "aggregate"),
+    ):
+        best = _best_for_key(limit_key)
+        if best:
+            cov, val = best
+            code = cov.get("coverage_code") or "NTL"
+            agg = (cov.get("limits") or {}).get("aggregate")
+            display_name = (
+                (COVERAGE_REGISTRY.get(code) or {}).get("display_name")
+                or cov.get("display_name")
+                or "Non-Trucking Liability"
+            )
+            return {
+                "type": limit_type,
+                "value": int(val),
+                "coverage_code": code,
+                "display_name": display_name,
+                "aggregate": int(agg) if agg is not None else None,
+            }
+
     return None
 
 
@@ -448,6 +539,10 @@ def format_liability_limit(structured_data):
     if structured_data.get("type") == "per_occurrence":
         val = structured_data["value"]
         return f"{val:,} Occ"
+
+    if structured_data.get("type") == "aggregate":
+        val = structured_data["value"]
+        return f"{val:,} Agg"
 
     return None
 

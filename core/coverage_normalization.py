@@ -5,7 +5,7 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from core.coverage_ontology import COVERAGE_REGISTRY
+from core.coverage_ontology import COVERAGE_REGISTRY, NON_TRUCKING_CODES
 from core.logger import logger
 
 _SLASH_LIMIT_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d+)?)\s*/\s*\$?\s*([0-9][0-9,]*(?:\.\d+)?)")
@@ -153,7 +153,7 @@ def enrich_statutory_policy_display(final: dict[str, Any]) -> None:
 
     auto_limits: dict[str, Any] = {}
     for cov in coverages:
-        if cov.get("family") != "auto_liability":
+        if cov.get("family") != "auto_liability" or cov.get("coverage_code") in NON_TRUCKING_CODES:
             continue
         limits = cov.get("limits") or {}
         for key in ("combined_single_limit", "per_person", "per_accident", "per_occurrence"):
@@ -218,9 +218,26 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
         "bodily injury": "AUTO_LIAB_BI",
         "property damage liability": "AUTO_LIAB_PD",
         "uninsured motorist bi": "UM_BI",
+        "uninsured motorist pd": "UM_PD",
+        "uninsured motorist property damage": "UM_PD",
+        "um pd": "UM_PD",
         "underinsured motorist bi": "UIM_BI",
+        "underinsured motorist pd": "UIM_PD",
+        "underinsured motorist property damage": "UIM_PD",
+        "underinsured motorists property damage": "UIM_PD",
+        "uim pd": "UIM_PD",
+        "uim property damage": "UIM_PD",
+        "michigan ppi": "MI_PPI",
+        "mi ppi": "MI_PPI",
+        "property protection": "MI_PPI",
+        "property protection insurance": "MI_PPI",
+        "ppi": "MI_PPI",
         "comprehensive": "COMP",
         "collision": "COLL",
+        "trailer interchange comp": "TRAILER_INTERCHANGE_COMP",
+        "trailer interchange comprehensive": "TRAILER_INTERCHANGE_COMP",
+        "trailer interchange coll": "TRAILER_INTERCHANGE_COLL",
+        "trailer interchange collision": "TRAILER_INTERCHANGE_COLL",
         "medical payments": "MED_PAY",
         "medical payments incl": "MED_PAY",
         "medical payments included": "MED_PAY",
@@ -235,6 +252,17 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
         "non-truck liability": "NTL",
         "non-trucking liability": "NTL",
         "non trucking liability": "NTL",
+        "ntl": "NTL",
+        "non-trucking auto liability": "NTL",
+        "non trucking auto liability": "NTL",
+        "bobtail": "BOBTAIL_LIAB",
+        "bobtail liability": "BOBTAIL_LIAB",
+        "bobtail insurance": "BOBTAIL_LIAB",
+        "deadhead": "BOBTAIL_LIAB",
+        "deadhead liability": "BOBTAIL_LIAB",
+        "unladen": "UNLADEN_LIAB",
+        "unladen liability": "UNLADEN_LIAB",
+        "unladen auto liability": "UNLADEN_LIAB",
         "general liability per occurrence": "GL_OCCURRENCE",
         "general liability aggregate": "GL_AGGREGATE",
     }
@@ -273,9 +301,12 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
 POLICY_WIDE_AUTO_CODES = frozenset(
     {
         "NTL",
+        "BOBTAIL_LIAB",
+        "UNLADEN_LIAB",
         "AUTO_LIAB_CSL",
         "AUTO_LIAB_BI",
         "AUTO_LIAB_PD",
+        "MI_PPI",
         "UM_BI",
         "UM_CSL",
         "UIM_BI",
@@ -316,7 +347,7 @@ def normalize_extracted_coverages(coverages: list[dict[str, Any]]) -> list[dict[
         d = _normalize_text(desc)
 
         if (
-            row.get("coverage_code") == "UM_PD"
+            row.get("coverage_code") in {"UM_PD", "UIM_PD"}
             and limits.get("per_occurrence") is None
             and limits.get("per_accident") is not None
         ):

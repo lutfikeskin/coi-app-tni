@@ -129,6 +129,9 @@ class CoiCoverageFormInput:
     reefer_deductible: str = ""
     comp_deductible: str = ""
     coll_deductible: str = ""
+    has_non_trucking_liability: bool | None = None
+    non_trucking_liability_limit: str = ""
+    non_trucking_liability_label: str = ""
 
 
 def apply_coi_coverage_overrides(
@@ -167,6 +170,13 @@ def apply_coi_coverage_overrides(
         "has_reefer": reefer_enabled,
         "coi_type": cleaned_type,
     }
+    if coverage.has_non_trucking_liability is not None:
+        overrides["has_non_trucking_liability"] = bool(coverage.has_non_trucking_liability)
+        overrides["non_trucking_liability_limit"] = (
+            coverage.non_trucking_liability_limit if coverage.has_non_trucking_liability else ""
+        )
+        if coverage.non_trucking_liability_label:
+            overrides["non_trucking_liability_label"] = coverage.non_trucking_liability_label
     if extra_overrides:
         overrides.update(extra_overrides)
     return overrides

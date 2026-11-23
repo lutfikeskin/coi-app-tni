@@ -5,8 +5,8 @@ from types import SimpleNamespace
 from core.policy_limits import (
     apply_derived_limit_display,
     format_policy_limits,
-    resolve_policy_limits,
     resolve_limits_from_coverages,
+    resolve_policy_limits,
 )
 
 
@@ -44,10 +44,24 @@ def test_resolve_auto_liability_csl():
 
 def test_ntl_summary_does_not_backfill_trucking_liability():
     from modules.extraction.coverage_backfill import synthesize_missing_coverages
-    rows = [{"coverage_code": "NTL", "family": "auto_liability",
-             "limits": {"per_occurrence": 1000000, "aggregate": 1000000}}]
-    assert format_policy_limits(resolve_limits_from_coverages(rows))["liability_limit"] == "$1,000,000 Occ"
-    assert synthesize_missing_coverages(rows, {"liability_limit": "$1,000,000"}, "commercial_auto") == []
+
+    rows = [
+        {
+            "coverage_code": "NTL",
+            "family": "non_trucking_liability",
+            "limits": {"per_occurrence": 1000000, "aggregate": 1000000},
+        }
+    ]
+    formatted = format_policy_limits(resolve_limits_from_coverages(rows))
+    assert formatted["has_auto_liability"] is False
+    assert formatted["liability_limit"] == ""
+    assert formatted["has_non_trucking_liability"] is True
+    assert formatted["non_trucking_liability_limit"] == "$1,000,000 Occ"
+    assert formatted["non_trucking_liability_label"] == "Non-Trucking Liability"
+    assert (
+        synthesize_missing_coverages(rows, {"liability_limit": "$1,000,000"}, "commercial_auto")
+        == []
+    )
 
 
 def test_resolve_cargo_with_deductible():
