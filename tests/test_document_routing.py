@@ -93,8 +93,51 @@ class TestInferPolicyTypeHint:
         text = "motor truck cargo policy declarations"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "motor_truck_cargo"
 
-    def test_commercial_auto_from_cargo_keyword(self, stub_pdf_processor):
-        text = "cargo coverage schedule"
+    def test_bare_cargo_does_not_hijack_routing_as_commercial_auto(self, stub_pdf_processor):
+        assert infer_policy_type_hint(stub_pdf_processor("cargo coverage schedule")) is None
+        assert (
+            infer_policy_type_hint(stub_pdf_processor("inland marine cargo coverage schedule"))
+            is None
+        )
+        assert (
+            infer_policy_type_hint(stub_pdf_processor("commercial property cargo warehouse policy"))
+            is None
+        )
+
+    def test_cargo_van_on_personal_auto_stays_personal_auto(self, stub_pdf_processor):
+        text = (
+            "personal auto policy declarations auto liability 100/300 2023 ford transit cargo van"
+        )
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "personal_auto"
+
+    def test_bop_and_gl_mentioning_cargo_are_not_hijacked_as_commercial_auto(
+        self, stub_pdf_processor
+    ):
+        assert (
+            infer_policy_type_hint(stub_pdf_processor("businessowners policy cargo coverage"))
+            == "bop"
+        )
+        assert (
+            infer_policy_type_hint(
+                stub_pdf_processor("commercial general liability coverage form cargo loading dock")
+            )
+            == "general_liability"
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "business auto declarations schedule",
+            "non-trucking liability declarations page",
+            "bobtail liability policy declarations",
+            "unladen liability coverage form",
+            "truckers coverage form declarations",
+            "motor carrier policy declarations",
+        ],
+    )
+    def test_genuine_commercial_auto_and_ntl_signals_route_to_commercial_auto(
+        self, stub_pdf_processor, text
+    ):
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
     def test_personal_auto(self, stub_pdf_processor):
@@ -208,6 +251,44 @@ class TestResolveRoutingLlmPath:
             },
         )
         assert decision.scoped_policy_type == "general_liability"
+        assert decision.classification["policy_type"] == "general_liability"
+
+    @pytest.mark.parametrize(
+        ("text", "expected_policy_type"),
+        [
+            ("motor truck cargo coverage schedule extra words", "motor_truck_cargo"),
+            ("excess umbrella liability schedule extra words", "umbrella"),
+            ("commercial package policy schedule extra words", "commercial_package"),
+            ("businessowners policy schedule extra words", "bop"),
+        ],
+    )
+    def test_low_confidence_fallback_honors_all_supported_policy_type_hints(
+        self, stub_pdf_processor, text, expected_policy_type
+    ):
+        decision = resolve_routing(
+            processor=stub_pdf_processor(text),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+            },
+        )
+        assert decision.scoped_policy_type == expected_policy_type
+        assert decision.classification["policy_type"] == expected_policy_type
+        assert "defaulted_unknown_policy_type" in decision.classification.get("signals", [])
+
+    def test_low_confidence_non_unknown_llm_falls_back_to_supported_hint(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("excess umbrella liability schedule extra words"),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "general_liability",
+                "confidence": "low",
+            },
+        )
+        assert decision.scoped_policy_type == "umbrella"
         assert decision.classification["policy_type"] == "general_liability"
 
 

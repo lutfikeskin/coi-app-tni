@@ -45,6 +45,11 @@ class AutoProductProfile:
         return None
 
     def validate_result(self, final_result: dict, context=None, processor=None):
+        if self.policy_type == "personal_auto":
+            from .validation.personal_auto import validate_personal_auto
+
+            return validate_personal_auto(final_result, context, processor)
+
         from .validation import ValidationResult
 
         return ValidationResult()

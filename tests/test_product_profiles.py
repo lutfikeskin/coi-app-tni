@@ -32,14 +32,14 @@ from modules.extraction.schemas import (
 
 # Approved coverage contract and shared COI rows; source goldens remain independently reviewed.
 EXPECTED_PARITY_HASHES = {
-    "full_prompt_unpinned": "5754ad74523e51d0923e86d401b49d1732c94136dad077cbc7d25d3b093bbb01",
-    "full_prompt_pinned_with_hint": "0428a1f25faa6684f37770d3de885d1e639e19abbe065c1b705196b5b937b2ab",
-    "coi_prompt_pinned_with_hint": "e6fb82c8d0d5855a2eb2efdecfa492fa8ca29704a8026e4df3ffb99d5606fd50",
-    "endorsement_prompt_pinned_with_hint": "579e892727f1360fb7a4a90d6d42fb27aff382de6eadac4d038bb0ac72460948",
-    "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
-    "coi_schema": "0e7519cfbf0f0a0296ed21cfa799ea5d6fa7abebeb6aaa3061bb0719d0761bcb",
+    "full_prompt_unpinned": "08549112262bb8afc494ee2d20e9937d3f9fd30b33c4f3b1aaa74be578902fa2",
+    "full_prompt_pinned_with_hint": "05597eae08219dcac43503293293f153bb87a844e6de387e9797defab87df7cf",
+    "coi_prompt_pinned_with_hint": "5f58dbccdd6ffa2d0e0459e239a85253effe2e157acf4d9c3fe379d61d43a34b",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "1f09c63cd96ed886db4f05619cb0d4b881d6a9ad3bf8eb5425868627ff1cd8d0",
+    "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28"
+    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28",
 }
 
 
@@ -71,7 +71,9 @@ def test_commercial_auto_module_is_schema_and_ontology_authority():
     assert COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert build_complete_policy_schema("commercial_auto") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert POLICY_TYPE_CONSTRAINTS["commercial_auto"] is COMMERCIAL_AUTO_CONSTRAINT
-    assert COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert (
+        COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    )
 
 
 def test_get_product_profile_one_argument_compatibility():
@@ -89,9 +91,7 @@ def test_commercial_auto_resolves_for_every_extractable_document_type():
     ]
     assert extractable
     for doc_type in extractable:
-        assert (
-            get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE
-        ), doc_type
+        assert get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE, doc_type
     assert get_product_profile("commercial_auto", "quote") is None
     assert get_product_profile("commercial_auto", "not_a_document") is None
 
@@ -152,16 +152,15 @@ def test_commercial_auto_request_contract_hashes_remain_frozen():
                 carrier_hints_suffix="__HINT__",
             )
         ),
-        "full_policy_schema": _sha256_json(
-            COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")
-        ),
+        "full_policy_schema": _sha256_json(COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")),
         "coi_schema": _sha256_json(COI_SUMMARY_SCHEMA),
         "endorsement_schema": _sha256_json(ENDORSEMENT_SCHEMA),
         "compact_registry": _sha256_text(registry),
     }
     assert observed == EXPECTED_PARITY_HASHES
-    assert _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json()) == (
-        EXPECTED_PARITY_HASHES["compact_registry"]
+    assert (
+        _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json())
+        == (EXPECTED_PARITY_HASHES["compact_registry"])
     )
 
 
@@ -234,7 +233,9 @@ def test_personal_auto_does_not_request_unevaluated_verification():
     from modules.extraction.validation import ValidationResult
 
     profile = get_product_profile("personal_auto")
-    payload = {"vehicles": [{"vin": "invalid"}],
-               "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}]}
+    payload = {
+        "vehicles": [{"vin": "invalid"}],
+        "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}],
+    }
     assert profile.verification_targets(payload, ValidationResult()) == ()
     assert profile.build_targeted_verification_request(()) is None

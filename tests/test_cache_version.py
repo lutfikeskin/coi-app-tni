@@ -52,3 +52,10 @@ def test_cache_identity_includes_commercial_auto_module_inputs():
     }
     assert _compute_cache_version()
     assert CACHE_VERSION == f"v_auto_{_compute_cache_version()}"
+
+
+def test_cache_identity_includes_personal_auto_validation_and_profiles():
+    from modules.extraction.cache_version import _VERIFICATION_HASH_FILES
+
+    names = {path.name for path in _VERIFICATION_HASH_FILES}
+    assert {"product_profiles.py", "personal_auto.py", "result.py"} <= names

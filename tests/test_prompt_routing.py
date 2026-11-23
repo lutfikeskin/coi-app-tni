@@ -4,8 +4,18 @@ from modules.extraction.document_routing import (
     resolve_routing,
 )
 from modules.extraction.extraction_response import normalize_coi_result
-from modules.extraction.prompts import get_extract_all_prompt, get_extract_coi_prompt
-from modules.extraction.schemas import COMPLETE_POLICY_SCHEMA
+from modules.extraction.prompts import (
+    get_extract_all_prompt,
+    get_extract_coi_prompt,
+    get_extract_endorsement_prompt,
+)
+from modules.extraction.schemas import (
+    COI_SUMMARY_SCHEMA,
+    COMPLETE_POLICY_SCHEMA,
+    COVERAGE_SCHEMA,
+    ENDORSEMENT_SCHEMA,
+    PERSONAL_AUTO_COVERAGE_SCHEMA,
+)
 
 
 class _StubProcessor:
@@ -71,22 +81,16 @@ def test_doc_type_hint_returns_none_when_ambiguous():
 
 
 def test_doc_type_hint_renewal_wins_over_dec_when_both_present():
-    text = (
-        "Renewal Declarations\n"
-        "Policy Declarations\n"
-        "Effective 2026-01-01\n"
-    )
+    text = "Renewal Declarations\nPolicy Declarations\nEffective 2026-01-01\n"
     doc, _policy = _hints(text)
     assert doc == "renewal_declarations"
 
 
 def test_manual_policy_type_preserves_detected_document_type():
     decision = resolve_routing(
-        processor=_StubProcessor(
-            "certificate holder acord 25 certificate of liability insurance"
-        ),
+        processor=_StubProcessor("certificate holder acord 25 certificate of liability insurance"),
         user_policy_type="commercial_auto",
-        classify_fn=lambda: {},
+        classify_fn=dict,
     )
 
     classification = decision.classification
@@ -182,7 +186,9 @@ def test_coi_normalization_splits_insured_address_city_state_zip():
                 "address": "5074 LINDORA DR COLUMBUS, OH 43232",
             },
             "producer": None,
-            "policies": [{"policy_type": "commercial_auto", "limits": {"liability_limit": "$1,000,000"}}],
+            "policies": [
+                {"policy_type": "commercial_auto", "limits": {"liability_limit": "$1,000,000"}}
+            ],
         },
         {},
     )
@@ -210,7 +216,9 @@ def test_coi_normalization_prefers_structured_insured_address_fields():
                 "zip": "43232",
             },
             "producer": None,
-            "policies": [{"policy_type": "commercial_auto", "limits": {"liability_limit": "$1,000,000"}}],
+            "policies": [
+                {"policy_type": "commercial_auto", "limits": {"liability_limit": "$1,000,000"}}
+            ],
         },
         {},
     )
@@ -248,3 +256,118 @@ def test_coi_normalization_preserves_medical_payments_included_and_gl_false():
     assert normalized["policy"]["med_pay_limit"] == "MEDICAL PAYMENTS INCL"
     assert normalized["policy"]["has_auto_liability"] is True
     assert normalized["policy"]["has_general_liability"] is False
+
+
+def test_coi_summary_schema_marks_absent_value_fields_nullable_and_keeps_required_structure():
+    props = COI_SUMMARY_SCHEMA["properties"]
+    assert COI_SUMMARY_SCHEMA["required"] == [
+        "classification",
+        "certificate_holder",
+        "insured",
+        "producer",
+        "policies",
+        "coverages",
+    ]
+    assert props["certificate_holder"]["nullable"] is True
+    assert props["certificate_holder"]["properties"]["name"]["nullable"] is True
+    assert props["certificate_holder"]["properties"]["address"]["nullable"] is True
+    assert props["insured"]["nullable"] is True
+    for field in ("name", "address", "city", "state_code", "zip"):
+        assert props["insured"]["properties"][field]["nullable"] is True
+
+    policy_item = props["policies"]["items"]
+    policy_props = policy_item["properties"]
+    for field in (
+        "policy_type",
+        "carrier_name",
+        "underwriter_name",
+        "naic_number",
+        "policy_number",
+        "effective_date",
+        "expiration_date",
+        "insured_name",
+        "business_name",
+        "premium",
+    ):
+        assert policy_props[field]["nullable"] is True, field
+
+    for conf_field in (
+        "carrier_name_confidence",
+        "policy_number_confidence",
+        "effective_date_confidence",
+        "expiration_date_confidence",
+        "insured_name_confidence",
+        "premium_confidence",
+    ):
+        assert conf_field in policy_item["required"]
+        assert policy_props[conf_field].get("nullable") is not True
+
+    limits_props = policy_props["limits"]["properties"]
+    for limit_field in (
+        "liability_limit",
+        "general_liability_limit",
+        "cargo_limit",
+        "cargo_deductible",
+        "reefer_limit",
+        "reefer_deductible",
+        "um_uim_limit",
+        "med_pay_limit",
+        "pip_limit",
+        "comp_deductible",
+        "coll_deductible",
+        "gl_occurrence_limit",
+        "gl_general_aggregate",
+        "gl_products_completed_operations_aggregate",
+    ):
+        assert limits_props[limit_field]["nullable"] is True, limit_field
+    assert policy_props["limits"]["required"] == [
+        "liability_limit_confidence",
+        "cargo_limit_confidence",
+    ]
+
+
+def test_coverage_schema_family_enum_includes_non_trucking_liability():
+    for schema in (COVERAGE_SCHEMA, PERSONAL_AUTO_COVERAGE_SCHEMA):
+        family_enum = schema["properties"]["coverages"]["items"]["properties"]["family"]["enum"]
+        assert "non_trucking_liability" in family_enum
+    coi_family_enum = COI_SUMMARY_SCHEMA["properties"]["coverages"]["items"]["properties"][
+        "family"
+    ]["enum"]
+    assert "non_trucking_liability" in coi_family_enum
+
+
+def test_endorsement_prompt_omits_classification_instructions_matching_schema():
+    assert "classification" not in ENDORSEMENT_SCHEMA["properties"]
+    for user_policy_type in (None, "commercial_auto", "personal_auto"):
+        prompt = get_extract_endorsement_prompt(user_policy_type=user_policy_type)
+        assert "classification.policy_type" not in prompt
+        assert "classification.signals" not in prompt
+        assert "--- CLASSIFICATION ---" not in prompt
+        for key in ENDORSEMENT_SCHEMA["properties"]:
+            assert key in prompt
+
+
+def test_prompts_align_with_new_coverage_codes_and_base_declarations_fields():
+    commercial_prompt = get_extract_all_prompt("{}", scoped_policy_type="commercial_auto")
+    for token in (
+        "MI_PPI",
+        "UIM_PD",
+        "NTL",
+        "BOBTAIL_LIAB",
+        "UNLADEN_LIAB",
+        "non_trucking_liability",
+        "insured_address",
+        "insured_city",
+        "insured_state_code",
+        "insured_zip",
+        "state",
+    ):
+        assert token in commercial_prompt
+
+    gl_prompt = get_extract_all_prompt("{}", scoped_policy_type="general_liability")
+    assert "MED_PAY" in gl_prompt
+    assert "GL_OCCURRENCE" in gl_prompt
+
+    coi_prompt = get_extract_coi_prompt()
+    for token in ("UIM_PD", "MI_PPI", "NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"):
+        assert token in coi_prompt
