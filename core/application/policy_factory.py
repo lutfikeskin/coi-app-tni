@@ -172,8 +172,12 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         extraction_extras = json.dumps(extras, sort_keys=True)
 
     policy_kwargs: dict[str, Any] = {}
+    child_tenant_kwargs: dict[str, Any] = {}
+    resolved_tenant_id: int | None = None
     if data.get("tenant_id") is not None:
-        policy_kwargs["tenant_id"] = int(data["tenant_id"])
+        resolved_tenant_id = int(data["tenant_id"])
+        policy_kwargs["tenant_id"] = resolved_tenant_id
+        child_tenant_kwargs["tenant_id"] = resolved_tenant_id
 
     policy_number = data.get("policy_number")
     policy = Policy(
@@ -226,6 +230,7 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
                 v = normalize_vehicle_record(v)
             policy.vehicles.append(
                 Vehicle(
+                    **child_tenant_kwargs,
                     year=v.get("year"),
                     make=v.get("make"),
                     model=v.get("model"),
@@ -237,6 +242,8 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
                 )
             )
         elif isinstance(v, Vehicle):
+            if resolved_tenant_id is not None and v.tenant_id is None:
+                v.tenant_id = resolved_tenant_id
             policy.vehicles.append(v)
 
     for d in data.get("drivers", []):
@@ -245,12 +252,15 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
                 continue
             policy.drivers.append(
                 Driver(
+                    **child_tenant_kwargs,
                     full_name=d.get("full_name"),
                     license_number=d.get("license_number"),
                     is_excluded=d.get("is_excluded", False),
                 )
             )
         elif isinstance(d, Driver):
+            if resolved_tenant_id is not None and d.tenant_id is None:
+                d.tenant_id = resolved_tenant_id
             policy.drivers.append(d)
 
     vin_to_vehicle = {}
@@ -277,6 +287,8 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         if isinstance(c, dict):
             append_coverage_from_dict(policy, c, vin_to_vehicle)
         elif isinstance(c, Coverage):
+            if resolved_tenant_id is not None and c.tenant_id is None:
+                c.tenant_id = resolved_tenant_id
             policy.coverages.append(c)
 
     derive_coverage_flags(policy)
@@ -287,12 +299,15 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
                 continue
             policy.additional_interests.append(
                 AdditionalInterest(
+                    **child_tenant_kwargs,
                     name=a.get("name"),
                     address=a.get("address"),
                     interest_type=a.get("interest_type"),
                 )
             )
         elif isinstance(a, AdditionalInterest):
+            if resolved_tenant_id is not None and a.tenant_id is None:
+                a.tenant_id = resolved_tenant_id
             policy.additional_interests.append(a)
 
     return policy

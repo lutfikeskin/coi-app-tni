@@ -21,13 +21,21 @@ from core.database import (
     Account,
     AccountAssignmentDecision,
     AccountPartyRole,
+    AdditionalInterest,
     Base,
+    Coverage,
     Customer,
+    Driver,
     Party,
     Policy,
     PolicyCancellationEvent,
+    PolicyEndorsement,
+    PolicyLink,
     PolicyMaster,
+    PolicyRelationship,
     PolicyTerm,
+    PolicyTransaction,
+    Vehicle,
     get_session,
 )
 from core.duplicate_detection import DuplicateDetectionService
@@ -792,3 +800,113 @@ def test_find_possible_related_policy_punctuation_and_tenant_scoping(mock_db_ses
         tenant_id=2,
     )
     assert related_t2 is None
+
+
+def test_non_default_tenant_propagates_to_children_endorsements_and_relationships(mock_db_session):
+    persistence = PolicyPersistenceService(mock_db_session)
+
+    # Seed Tenant 1 with the SAME policy number to prove endorsement lookup is tenant-isolated.
+    assert persistence.save_policy_from_extraction(
+        _extraction_payload(
+            policy_number="TENANT-PROP-100",
+            insured_name="Tenant One Hauling LLC",
+            tenant_id=1,
+        )
+    )[0]
+
+    t2_payload = _extraction_payload(
+        policy_number="TENANT-PROP-100",
+        insured_name="Tenant Two Hauling LLC",
+        tenant_id=2,
+    )
+    t2_payload["vehicles"] = [
+        {"year": 2022, "make": "Freightliner", "model": "Cascadia", "vin": "1FUJGLDR5CSBM1234"}
+    ]
+    t2_payload["drivers"] = [{"full_name": "Alex Driver", "license_number": "DL-900"}]
+    t2_payload["coverages"] = [
+        {
+            "coverage_code": "AUTO_LIABILITY",
+            "family": "liability",
+            "type": "Auto Liability",
+            "combined_single_limit": 1_000_000,
+        },
+        {
+            "coverage_code": "COLLISION",
+            "family": "physical_damage",
+            "type": "Collision",
+            "deductible": 1000,
+            "vehicle_vin": "1FUJGLDR5CSBM1234",
+        },
+    ]
+    t2_payload["additional_interests"] = [
+        {
+            "name": "Broker Holder LLC",
+            "address": "100 Main St",
+            "interest_type": "Certificate Holder",
+        }
+    ]
+
+    ok, msg = persistence.save_policy_from_extraction(t2_payload)
+    assert ok is True, msg
+
+    mock_db_session.expire_all()
+    t2_policy = (
+        mock_db_session.query(Policy).filter_by(tenant_id=2, policy_number="TENANT-PROP-100").one()
+    )
+    vehicles = mock_db_session.query(Vehicle).filter_by(policy_id=t2_policy.id).all()
+    drivers = mock_db_session.query(Driver).filter_by(policy_id=t2_policy.id).all()
+    coverages = mock_db_session.query(Coverage).filter_by(policy_id=t2_policy.id).all()
+    interests = mock_db_session.query(AdditionalInterest).filter_by(policy_id=t2_policy.id).all()
+
+    assert len(vehicles) == 1
+    assert len(drivers) == 1
+    assert len(coverages) == 2
+    assert len(interests) == 1
+    assert all(v.tenant_id == 2 for v in vehicles)
+    assert all(d.tenant_id == 2 for d in drivers)
+    assert all(c.tenant_id == 2 for c in coverages)
+    assert all(a.tenant_id == 2 for a in interests)
+
+    # Save an endorsement for Tenant 2: must bind to Tenant 2's policy (not Tenant 1's)
+    # and persist tenant_id == 2 on both PolicyEndorsement and PolicyTransaction.
+    ok_end, end_msg = persistence.save_endorsement_from_extraction(
+        {
+            "tenant_id": 2,
+            "endorsement": {
+                "parent_policy_number": "TENANT-PROP-100",
+                "endorsement_type": "Vehicle Addition",
+                "endorsement_form_number": "CA-99",
+                "effective_date": "2026-06-01",
+                "changes_summary": "Added tractor",
+                "file_hash": "end-hash-t2",
+            },
+        }
+    )
+    assert ok_end is True, end_msg
+    endorsement = mock_db_session.query(PolicyEndorsement).one()
+    assert endorsement.parent_policy_id == t2_policy.id
+    assert endorsement.tenant_id == 2
+    end_txns = (
+        mock_db_session.query(PolicyTransaction)
+        .filter_by(policy_term_id=t2_policy.policy_term_id)
+        .all()
+    )
+    assert len(end_txns) == 1
+    assert end_txns[0].tenant_id == 2
+
+    # Save a related replacement policy for Tenant 2 and verify PolicyRelationship + PolicyLink tenant_id == 2.
+    ok_rel, rel_msg = persistence.save_with_relationship(
+        _extraction_payload(
+            policy_number="TENANT-PROP-200",
+            insured_name="Tenant Two Hauling LLC",
+            tenant_id=2,
+        ),
+        t2_policy.id,
+        "canceled_replaced",
+    )
+    assert ok_rel is True, rel_msg
+    rel = mock_db_session.query(PolicyRelationship).one()
+    assert rel.tenant_id == 2
+    assert rel.related_policy_id == t2_policy.id
+    link = mock_db_session.query(PolicyLink).one()
+    assert link.tenant_id == 2

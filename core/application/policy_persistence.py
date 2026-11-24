@@ -378,9 +378,11 @@ class PolicyPersistenceService:
     def _resolve_payload_tenant_id(payload: Mapping[str, Any]) -> int:
         raw = payload.get("tenant_id")
         if raw is None:
-            policy_block = payload.get("policy")
-            if isinstance(policy_block, Mapping):
-                raw = policy_block.get("tenant_id")
+            for block_key in ("policy", "endorsement"):
+                block = payload.get(block_key)
+                if isinstance(block, Mapping) and block.get("tenant_id") is not None:
+                    raw = block.get("tenant_id")
+                    break
         if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
             return raw
         return DEFAULT_TENANT_ID
@@ -591,10 +593,20 @@ class PolicyPersistenceService:
         if not parent_policy_number:
             return False, "Endorsement missing parent policy number."
 
-        parent = self._queries.get_policy_by_number(parent_policy_number)
+        payload_tenant_id = self._resolve_payload_tenant_id(extraction_result)
+        parent = self._queries.get_policy_by_number(
+            parent_policy_number,
+            tenant_id=payload_tenant_id,
+        )
+        endorsement_tenant_id = (
+            int(parent.tenant_id)
+            if parent is not None and parent.tenant_id is not None
+            else payload_tenant_id
+        )
         effective_raw = endorsement.get("effective_date")
         effective_dt = pd.to_datetime(effective_raw, errors="coerce")
         endorsement_row = PolicyEndorsement(
+            tenant_id=endorsement_tenant_id,
             parent_policy_id=parent.id if parent else None,
             parent_policy_number=parent_policy_number,
             endorsement_type=clean_text(endorsement.get("endorsement_type")),
@@ -605,7 +617,7 @@ class PolicyPersistenceService:
         )
         self.session.add(endorsement_row)
         if parent:
-            self._sync_policy_lifecycle(parent)
+            self._sync_policy_lifecycle(parent, tenant_id=endorsement_tenant_id)
             self.session.flush()
             self._transactions.record_endorsement(
                 parent,
@@ -1400,9 +1412,18 @@ class PolicyPersistenceService:
         review_identity: ReviewIdentityDecision | None = None,
         source: str = "extraction",
     ) -> CanonicalProjectionResult:
+        term_tenant_id = int(policy_term.tenant_id)
         flat = self._flatten_payload_to_policy_dict(payload)
+        flat["tenant_id"] = term_tenant_id
         policy = create_policy_from_dict(flat, canonical=True)
-        policy.tenant_id = int(policy_term.tenant_id)
+        policy.tenant_id = term_tenant_id
+        for child in (
+            *policy.vehicles,
+            *policy.drivers,
+            *policy.coverages,
+            *policy.additional_interests,
+        ):
+            child.tenant_id = term_tenant_id
         policy.policy_master_id = policy_term.policy_master_id
         policy.policy_term_id = policy_term.id
         policy.policy_number_normalized = normalize_policy_number_for_matching(policy.policy_number)

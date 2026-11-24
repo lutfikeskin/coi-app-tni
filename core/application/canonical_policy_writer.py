@@ -209,7 +209,11 @@ class CanonicalPolicyWriter:
             raise ApplicationValidationError(
                 "persisted projection is not canonically equivalent to the requested draft"
             )
-        result.policy.tenant_id = int(term.tenant_id)
+        term_tenant_id = int(term.tenant_id)
+        result.policy.tenant_id = term_tenant_id
+        for collection in self._load_children(result.policy).values():
+            for child in collection:
+                child.tenant_id = term_tenant_id
         sync_master_and_term_from_policy(
             master,
             term,

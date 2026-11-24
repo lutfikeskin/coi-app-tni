@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from core.database import Policy, PolicyEndorsement, PolicyLink, PolicyRelationship, PolicyTransaction
+from core.database import (
+    Policy,
+    PolicyEndorsement,
+    PolicyLink,
+    PolicyRelationship,
+    PolicyTerm,
+    PolicyTransaction,
+)
 
 DEFAULT_TENANT_ID = 1
 
@@ -13,7 +20,9 @@ class PolicyTransactionService:
     def __init__(self, session):
         self.session = session
 
-    def record_issuance(self, policy: Policy, *, change_summary: str | None = None) -> PolicyTransaction | None:
+    def record_issuance(
+        self, policy: Policy, *, change_summary: str | None = None
+    ) -> PolicyTransaction | None:
         if not policy.policy_term_id:
             return None
         return self._add_transaction(
@@ -90,7 +99,13 @@ class PolicyTransactionService:
 
         link_type = relationship.relationship_type or "related"
         if link_type in {"renewal", "rewrite", "canceled_replaced", "cancel_replace"}:
-            mapped = "renewal" if link_type == "renewal" else "rewrite" if link_type == "rewrite" else "cancel_replace"
+            mapped = (
+                "renewal"
+                if link_type == "renewal"
+                else "rewrite"
+                if link_type == "rewrite"
+                else "cancel_replace"
+            )
         else:
             mapped = "related"
 
@@ -106,8 +121,11 @@ class PolicyTransactionService:
         if exists:
             return exists
 
+        link_tenant_id = (
+            int(from_policy.tenant_id) if from_policy.tenant_id is not None else DEFAULT_TENANT_ID
+        )
         link = PolicyLink(
-            tenant_id=DEFAULT_TENANT_ID,
+            tenant_id=link_tenant_id,
             from_master_id=from_policy.policy_master_id,
             to_master_id=to_policy.policy_master_id,
             link_type=mapped,
@@ -125,8 +143,14 @@ class PolicyTransactionService:
         raw_payload: dict | None = None,
         effective_at=None,
     ) -> PolicyTransaction:
+        term = self.session.get(PolicyTerm, policy_term_id)
+        txn_tenant_id = (
+            int(term.tenant_id)
+            if term is not None and term.tenant_id is not None
+            else DEFAULT_TENANT_ID
+        )
         txn = PolicyTransaction(
-            tenant_id=DEFAULT_TENANT_ID,
+            tenant_id=txn_tenant_id,
             policy_term_id=policy_term_id,
             transaction_type=transaction_type,
             transaction_status="posted",
