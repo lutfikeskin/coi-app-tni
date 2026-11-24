@@ -9,10 +9,10 @@ rolls back, never infers tenant, and never imports ``DEFAULT_TENANT_ID``.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -20,9 +20,10 @@ from core.application.errors import (
     ApplicationValidationError,
     CanonicalNoOpError,
     ConflictError,
-    ResourceNotFoundError,
     FieldError,
+    ResourceNotFoundError,
 )
+from core.application.policy_lifecycle import sync_master_and_term_from_policy
 from core.application.policy_revisions import PolicyRevisionService
 from core.audit import AuditActor
 from core.canonical_policy import (
@@ -193,9 +194,7 @@ class CanonicalPolicyWriter:
         if result.no_change:
             return result
         if result.policy is None:
-            raise ApplicationValidationError(
-                "projection persistence did not return a policy"
-            )
+            raise ApplicationValidationError("projection persistence did not return a policy")
 
         term, master = self._lock_term_and_master(policy_term_id)
         self._require_matching_tenants(draft, term, master)
@@ -205,14 +204,19 @@ class CanonicalPolicyWriter:
             self._require_no_revisions(term)
         document = self._complete_document_term(result.document, term)
         self._require_linked_tenants(result.policy, document, draft, term, master)
-        persisted = self._snapshot_from_explicit_collections(
-            result.policy, draft, document
-        )
+        persisted = self._snapshot_from_explicit_collections(result.policy, draft, document)
         if canonical_snapshot_bytes(persisted) != canonical_snapshot_bytes(requested):
             raise ApplicationValidationError(
-                "persisted projection is not canonically equivalent to the "
-                "requested draft"
+                "persisted projection is not canonically equivalent to the requested draft"
             )
+        result.policy.tenant_id = int(term.tenant_id)
+        sync_master_and_term_from_policy(
+            master,
+            term,
+            result.policy,
+            has_newer_term=self._has_newer_term(master, term),
+        )
+        self.session.flush()
         try:
             self._revisions.create_revision(
                 tenant_id=int(term.tenant_id),
@@ -235,6 +239,17 @@ class CanonicalPolicyWriter:
             message=result.message,
             policy=result.policy,
             document=document,
+        )
+
+    def _has_newer_term(self, master: PolicyMaster, term: PolicyTerm) -> bool:
+        return (
+            self.session.query(PolicyTerm.id)
+            .filter(
+                PolicyTerm.policy_master_id == master.id,
+                PolicyTerm.term_sequence > term.term_sequence,
+            )
+            .first()
+            is not None
         )
 
     def _lock_term_and_master(self, policy_term_id: int) -> tuple[PolicyTerm, PolicyMaster]:
@@ -271,17 +286,13 @@ class CanonicalPolicyWriter:
         if not _positive_int(term.tenant_id):
             raise ApplicationValidationError("policy term tenant must be a positive integer")
         if not _positive_int(master.tenant_id):
-            raise ApplicationValidationError(
-                "policy master tenant must be a positive integer"
-            )
+            raise ApplicationValidationError("policy master tenant must be a positive integer")
         if int(term.tenant_id) != int(master.tenant_id):
             raise ApplicationValidationError(
                 "policy term tenant does not match the policy master tenant"
             )
         if int(term.tenant_id) != int(draft.tenant_id):
-            raise ApplicationValidationError(
-                "policy term tenant does not match the draft tenant"
-            )
+            raise ApplicationValidationError("policy term tenant does not match the draft tenant")
 
     def _require_policy_links(
         self,
@@ -290,34 +301,20 @@ class CanonicalPolicyWriter:
         master: PolicyMaster,
     ) -> None:
         if policy.policy_term_id is None or int(policy.policy_term_id) != int(term.id):
-            raise ApplicationValidationError(
-                "policy is not linked to the locked policy term"
-            )
-        if policy.policy_master_id is None or int(policy.policy_master_id) != int(
-            master.id
-        ):
-            raise ApplicationValidationError(
-                "policy is not linked to the locked policy master"
-            )
+            raise ApplicationValidationError("policy is not linked to the locked policy term")
+        if policy.policy_master_id is None or int(policy.policy_master_id) != int(master.id):
+            raise ApplicationValidationError("policy is not linked to the locked policy master")
         if int(term.policy_master_id) != int(master.id):
             raise ApplicationValidationError(
                 "locked policy term does not belong to the locked policy master"
             )
 
     def _require_single_policy_on_term(self, term: PolicyTerm, *, expected: int) -> None:
-        count = (
-            self.session.query(Policy)
-            .filter(Policy.policy_term_id == term.id)
-            .count()
-        )
+        count = self.session.query(Policy).filter(Policy.policy_term_id == term.id).count()
         if count > 1:
-            raise ApplicationValidationError(
-                "policy term already has more than one policy"
-            )
+            raise ApplicationValidationError("policy term already has more than one policy")
         if count != expected:
-            raise ApplicationValidationError(
-                "policy term does not have the expected single policy"
-            )
+            raise ApplicationValidationError("policy term does not have the expected single policy")
 
     def _revision_count(self, term: PolicyTerm) -> int:
         return (
@@ -331,16 +328,10 @@ class CanonicalPolicyWriter:
 
     def _require_no_revisions(self, term: PolicyTerm) -> None:
         if self._revision_count(term) != 0:
-            raise ApplicationValidationError(
-                "policy term already has a policy revision"
-            )
+            raise ApplicationValidationError("policy term already has a policy revision")
 
     def _require_issuance_term_clear(self, term: PolicyTerm) -> None:
-        count = (
-            self.session.query(Policy)
-            .filter(Policy.policy_term_id == term.id)
-            .count()
-        )
+        count = self.session.query(Policy).filter(Policy.policy_term_id == term.id).count()
         if count != 0:
             raise ApplicationValidationError("policy term already has a policy")
         self._require_no_revisions(term)
@@ -350,9 +341,7 @@ class CanonicalPolicyWriter:
             return
         account = self.session.get(Account, account_id)
         if account is None or int(account.tenant_id) != tenant_id:
-            raise ApplicationValidationError(
-                "linked account tenant does not match the policy term"
-            )
+            raise ApplicationValidationError("linked account tenant does not match the policy term")
 
     def _require_linked_tenants(
         self,
@@ -389,22 +378,16 @@ class CanonicalPolicyWriter:
             .first()
         )
         if latest is None:
-            raise ConflictError(
-                "latest policy revision is required before updating the projection"
-            )
+            raise ConflictError("latest policy revision is required before updating the projection")
         prewrite = self._snapshot_from_explicit_collections(policy, None, None, term=term)
         if not isinstance(latest.canonical_snapshot, Mapping):
-            raise ConflictError(
-                "latest policy revision has a malformed canonical snapshot"
-            )
+            raise ConflictError("latest policy revision has a malformed canonical snapshot")
         same_schema = str(latest.snapshot_schema_version or "") == prewrite.version
-        same_bytes = _stored_content_bytes(
-            latest.canonical_snapshot
-        ) == canonical_snapshot_bytes(prewrite)
+        same_bytes = _stored_content_bytes(latest.canonical_snapshot) == canonical_snapshot_bytes(
+            prewrite
+        )
         if not same_schema or not same_bytes:
-            raise ConflictError(
-                "latest policy revision does not match the current projection"
-            )
+            raise ConflictError("latest policy revision does not match the current projection")
         return int(latest.id)
 
     def _complete_document_term(

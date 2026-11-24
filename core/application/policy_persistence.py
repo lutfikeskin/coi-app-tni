@@ -45,7 +45,11 @@ from core.application.policy_factory import (
     normalize_policy_data,
     prepare_extraction_candidate,
 )
-from core.application.policy_lifecycle import PolicyLifecycleService
+from core.application.policy_lifecycle import (
+    DEFAULT_TENANT_ID,
+    PolicyLifecycleService,
+    sync_policy_status_fields,
+)
 from core.application.policy_normalization import validate_extraction_candidate
 from core.application.policy_query import PolicyQueryService
 from core.application.policy_service_support import (
@@ -140,6 +144,8 @@ class PolicyPersistenceService:
             "policy_status",
             "customer_id",
             "account_id",
+            "master_policy_number",
+            "certificate_number",
             "carrier_name_confidence",
             "underwriter_name_confidence",
             "policy_number_confidence",
@@ -360,8 +366,24 @@ class PolicyPersistenceService:
                 customer=customer,
             )
 
-    def _sync_policy_lifecycle(self, policy: Policy) -> None:
-        self._lifecycle.ensure_master_and_term(policy)
+    def _sync_policy_lifecycle(
+        self,
+        policy: Policy,
+        *,
+        tenant_id: int | None = None,
+    ) -> None:
+        self._lifecycle.ensure_master_and_term(policy, tenant_id=tenant_id)
+
+    @staticmethod
+    def _resolve_payload_tenant_id(payload: Mapping[str, Any]) -> int:
+        raw = payload.get("tenant_id")
+        if raw is None:
+            policy_block = payload.get("policy")
+            if isinstance(policy_block, Mapping):
+                raw = policy_block.get("tenant_id")
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            return raw
+        return DEFAULT_TENANT_ID
 
     def _sync_document_provenance(
         self,
@@ -426,8 +448,11 @@ class PolicyPersistenceService:
         review_identity: ReviewIdentityDecision | None = None,
         prepared_preview: dict | None = None,
     ) -> tuple[bool, str]:
+        payload_tenant_id = self._resolve_payload_tenant_id(extraction_result)
         duplicate_result = self._queries.detect_duplicate_for_extraction(
-            extraction_result, include_policy=True
+            extraction_result,
+            include_policy=True,
+            tenant_id=payload_tenant_id,
         )
         existing = (
             duplicate_result.get("_policy_object")
@@ -490,7 +515,7 @@ class PolicyPersistenceService:
             self._flatten_payload_to_policy_dict(canonical_payload),
             canonical=True,
         )
-        term = self._ensure_term(new_policy)
+        term = self._ensure_term(new_policy, tenant_id=payload_tenant_id)
         result = self._apply_canonical_write(
             canonical_payload,
             extraction_result,
@@ -610,7 +635,15 @@ class PolicyPersistenceService:
         if not policy_number:
             return False, "Policy number is required."
 
-        existing = self._queries.get_policy_by_number(policy_number)
+        payload_tenant_id = self._resolve_payload_tenant_id(policy_payload)
+        existing = self._queries.get_policy_by_number(
+            policy_number,
+            tenant_id=payload_tenant_id,
+            effective_date=policy_payload.get("effective_date"),
+            expiration_date=policy_payload.get("expiration_date"),
+            master_policy_number=policy_payload.get("master_policy_number"),
+            certificate_number=policy_payload.get("certificate_number"),
+        )
         if existing:
             self._record_policy_event(
                 "policy_save_skipped_duplicate",
@@ -629,7 +662,7 @@ class PolicyPersistenceService:
                     self._flatten_payload_to_policy_dict(canonical_payload),
                     canonical=True,
                 )
-                term = self._ensure_term(new_policy)
+                term = self._ensure_term(new_policy, tenant_id=payload_tenant_id)
                 result = self._apply_canonical_write(
                     canonical_payload,
                     extraction_result,
@@ -659,7 +692,17 @@ class PolicyPersistenceService:
 
     def save_policy_object(self, policy: Policy, *, commit: bool = True):
         """Low-level save; prefer save_manual_policy_from_payload for UI manual entry."""
-        existing = self._queries.get_policy_by_number(policy.policy_number)
+        policy_tenant_id = (
+            int(policy.tenant_id) if policy.tenant_id is not None else DEFAULT_TENANT_ID
+        )
+        existing = self._queries.get_policy_by_number(
+            policy.policy_number,
+            tenant_id=policy_tenant_id,
+            effective_date=policy.effective_date,
+            expiration_date=policy.expiration_date,
+            master_policy_number=policy.master_policy_number,
+            certificate_number=policy.certificate_number,
+        )
         if existing:
             self._record_policy_event(
                 "policy_save_skipped_duplicate",
@@ -678,7 +721,7 @@ class PolicyPersistenceService:
                     self._flatten_payload_to_policy_dict(canonical_payload),
                     canonical=True,
                 )
-                term = self._ensure_term(new_policy)
+                term = self._ensure_term(new_policy, tenant_id=policy_tenant_id)
                 result = self._apply_canonical_write(
                     canonical_payload,
                     extraction_result,
@@ -746,12 +789,21 @@ class PolicyPersistenceService:
                 commit=False,
                 review_identity=review_identity,
             )
+            policy_block = extraction_result.get("policy") or {}
             new_policy = self._queries.get_policy_by_number(
-                extraction_result["policy"]["policy_number"]
+                policy_block.get("policy_number"),
+                tenant_id=self._resolve_payload_tenant_id(extraction_result),
+                effective_date=policy_block.get("effective_date"),
+                expiration_date=policy_block.get("expiration_date"),
+                master_policy_number=policy_block.get("master_policy_number"),
+                certificate_number=policy_block.get("certificate_number"),
             )
             if not new_policy:
                 return saved_result
             relationship = PolicyRelationship(
+                tenant_id=int(new_policy.tenant_id)
+                if new_policy.tenant_id is not None
+                else DEFAULT_TENANT_ID,
                 policy_id=new_policy.id,
                 related_policy_id=related_policy_id,
                 relationship_type=relationship_type,
@@ -762,9 +814,12 @@ class PolicyPersistenceService:
 
             if relationship_type in ("canceled_replaced", "rewrite"):
                 old_policy = self.session.query(Policy).get(related_policy_id)
-                old_policy.policy_status = "replaced"
-                old_policy.replaced_by_policy_id = new_policy.id
-                old_policy.updated_at = datetime.utcnow()
+                if old_policy is not None:
+                    sync_policy_status_fields(old_policy, policy_status="replaced")
+                    old_policy.replaced_by_policy_id = new_policy.id
+                    old_policy.updated_at = datetime.utcnow()
+                    if old_policy.policy_master_id and old_policy.policy_term_id:
+                        self._sync_policy_lifecycle(old_policy)
 
             self.session.flush()
             self._transactions.record_relationship_link(relationship)
@@ -1025,6 +1080,17 @@ class PolicyPersistenceService:
                     {model.policy_id: None},
                     synchronize_session=False,
                 )
+            # Clear self-referential supersedes_id links before deleting non-nullable
+            # AccountAssignmentDecision rows referencing this policy.
+            self.session.query(AccountAssignmentDecision).filter(
+                AccountAssignmentDecision.policy_id == policy_id
+            ).update(
+                {AccountAssignmentDecision.supersedes_id: None},
+                synchronize_session=False,
+            )
+            self.session.query(AccountAssignmentDecision).filter(
+                AccountAssignmentDecision.policy_id == policy_id
+            ).delete(synchronize_session=False)
             self.session.delete(policy)
             self.session.flush()
             customer_cleanup = delete_orphan_customer_if_safe(self.session, customer_id)
@@ -1054,10 +1120,10 @@ class PolicyPersistenceService:
 
     # Canonical writer helpers ------------------------------------------------
 
-    def _ensure_term(self, policy: Policy) -> PolicyTerm:
+    def _ensure_term(self, policy: Policy, *, tenant_id: int | None = None) -> PolicyTerm:
         """Ensure the policy is linked to a master/term and return the term."""
         if not policy.policy_term_id:
-            self._lifecycle.ensure_master_and_term(policy)
+            self._lifecycle.ensure_master_and_term(policy, tenant_id=tenant_id)
         term = self.session.get(PolicyTerm, policy.policy_term_id)
         if term is None:
             raise ValueError("policy term could not be established")
@@ -1336,8 +1402,10 @@ class PolicyPersistenceService:
     ) -> CanonicalProjectionResult:
         flat = self._flatten_payload_to_policy_dict(payload)
         policy = create_policy_from_dict(flat, canonical=True)
+        policy.tenant_id = int(policy_term.tenant_id)
         policy.policy_master_id = policy_term.policy_master_id
         policy.policy_term_id = policy_term.id
+        policy.policy_number_normalized = normalize_policy_number_for_matching(policy.policy_number)
         policy.policy_data_source = flat.get("policy_data_source") or source
         policy.customer_id = flat.get("customer_id")
         policy.account_id = flat.get("account_id")
@@ -1355,6 +1423,8 @@ class PolicyPersistenceService:
 
         self._sync_identity_bridge(policy, dict(payload))
         self.session.add(policy)
+        self.session.flush()
+        self._sync_policy_lifecycle(policy, tenant_id=int(policy_term.tenant_id))
         self.session.flush()
         document = self._sync_document_provenance(
             policy,
@@ -1406,6 +1476,8 @@ class PolicyPersistenceService:
 
         scalar_fields = {
             "policy_number",
+            "master_policy_number",
+            "certificate_number",
             "carrier_name",
             "underwriter_name",
             "naic_number",
@@ -1436,11 +1508,22 @@ class PolicyPersistenceService:
                     value = dt.date() if pd.notnull(dt) else None
                 elif not isinstance(value, (date, type(None))):
                     value = None
+            elif field in {"master_policy_number", "certificate_number"}:
+                value = str(value or "").strip() or None
             setattr(policy, field, value)
-        if "status" in policy_block:
-            policy.status = policy_block["status"]
-        if "policy_status" in policy_block:
-            policy.policy_status = str(policy_block["policy_status"]).casefold()
+        policy.policy_number_normalized = normalize_policy_number_for_matching(policy.policy_number)
+        if (
+            source != "extraction"
+            and "account_id" in policy_block
+            and policy_block["account_id"] is not None
+        ):
+            policy.account_id = policy_block["account_id"]
+        if "policy_status" in policy_block or "status" in policy_block:
+            sync_policy_status_fields(
+                policy,
+                policy_status=policy_block.get("policy_status"),
+                status=policy_block.get("status"),
+            )
 
         if source == "manual_edit" and "premium" in policy_block and policy.premium:
             policy.premium_source = PREMIUM_SOURCE_MANUAL
@@ -1501,7 +1584,7 @@ class PolicyPersistenceService:
 
         if source != "extraction" or (review_identity is not None and review_identity.has_decision):
             self._sync_identity_bridge(policy, dict(payload))
-        self._sync_policy_lifecycle(policy)
+        self._sync_policy_lifecycle(policy, tenant_id=int(policy_term.tenant_id))
         self.session.flush()
         document = self._sync_document_provenance(
             policy,
@@ -1632,6 +1715,10 @@ class PolicyPersistenceService:
         if overlay:
             overlay_policy = overlay.get("policy") if isinstance(overlay, Mapping) else None
             if isinstance(overlay_policy, Mapping):
+                if self._FORMATTING_EXCEPTION in overlay_policy:
+                    sidecar_policy[self._FORMATTING_EXCEPTION] = overlay_policy[
+                        self._FORMATTING_EXCEPTION
+                    ]
                 for key in self._OPERATIONAL_POLICY_KEYS:
                     if key in overlay_policy:
                         sidecar_policy[key] = overlay_policy[key]
@@ -1645,6 +1732,8 @@ class PolicyPersistenceService:
         """Flatten an existing transient Policy into an extraction-shaped payload."""
         policy_payload = {
             "policy_number": policy.policy_number,
+            "master_policy_number": policy.master_policy_number,
+            "certificate_number": policy.certificate_number,
             "carrier_name": policy.carrier_name,
             "underwriter_name": policy.underwriter_name,
             "naic_number": policy.naic_number,
@@ -1670,7 +1759,11 @@ class PolicyPersistenceService:
             "field_confidences": policy.field_confidences,
             "customer_id": policy.customer_id,
             "account_id": policy.account_id,
+            "status": policy.status,
+            "policy_status": policy.policy_status,
         }
+        if policy.tenant_id is not None:
+            policy_payload["tenant_id"] = int(policy.tenant_id)
         extraction_result = build_manual_extraction_result(policy_payload)
         extraction_result["vehicles"] = [
             {

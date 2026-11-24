@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-import json
 import copy
+import json
+from typing import Any
 
 import pandas as pd
 
+from core.application.policy_lifecycle import (
+    legacy_status_label,
+    normalize_policy_status,
+)
 from core.application.policy_normalization import (
     ACCOUNT_TYPE_BY_POLICY,
+    adapt_extraction_coverages,
     build_extraction_extras_json,
+    normalize_ingestion_dates,
     overlay_coi_summary_limits_into_policy,
     reconcile_flat_limits_into_coverages,
-    normalize_ingestion_dates,
-    adapt_extraction_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
 from core.collection_compare import normalize_driver_record
@@ -24,6 +27,7 @@ from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
 from core.policy_limits import derive_coverage_flags
 from core.premium_metadata import apply_extraction_premium_metadata
 from utils.naic_utils import normalize_policy_naic_fields
+from utils.policy_number_utils import normalize_policy_number_for_matching
 from utils.vehicle_display import normalize_vehicle_record
 
 
@@ -60,16 +64,18 @@ def normalize_policy_data(
             # Pass-through existing ORM vehicles without re-normalizing,
             # preserving already-persisted display case for COI and other
             # canonical reads that echo the current projection.
-            vehicles.append({
-                "year": row.year,
-                "make": row.make,
-                "model": row.model,
-                "vin": row.vin,
-                "gvw": row.gvw,
-                "vehicle_type": row.vehicle_type,
-                "chassis": row.chassis,
-                "body": row.body,
-            })
+            vehicles.append(
+                {
+                    "year": row.year,
+                    "make": row.make,
+                    "model": row.model,
+                    "vin": row.vin,
+                    "gvw": row.gvw,
+                    "vehicle_type": row.vehicle_type,
+                    "chassis": row.chassis,
+                    "body": row.body,
+                }
+            )
         elif isinstance(row, dict) and (row.get("vin") or row.get("make")):
             vehicles.append(normalize_vehicle_record(row, skip_nhtsa=skip_nhtsa))
     raw_drivers = extraction_result.get("drivers", [])
@@ -99,7 +105,10 @@ def normalize_policy_data(
 
 def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
     """One full replacement, shared by extraction preview and persistence."""
-    from core.canonical_policy.adapters import content_from_normalized_payload, content_to_policy_projection
+    from core.canonical_policy.adapters import (
+        content_from_normalized_payload,
+        content_to_policy_projection,
+    )
 
     source = copy.deepcopy(extraction_result)
     normalize_ingestion_dates(source.setdefault("policy", {}))
@@ -131,8 +140,13 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
     effective_dt = pd.to_datetime(data.get("effective_date"), errors="coerce")
     expiration_dt = pd.to_datetime(data.get("expiration_date"), errors="coerce")
 
-    status_val = data.get("status", "Active")
-    policy_status_val = data.get("policy_status") or str(status_val).strip().lower()
+    raw_policy_status = data.get("policy_status")
+    raw_status = data.get("status")
+    policy_status_val = normalize_policy_status(
+        raw_policy_status if raw_policy_status not in (None, "") else raw_status,
+        default="active",
+    )
+    status_val = legacy_status_label(policy_status_val)
 
     data = dict(data)
     normalize_policy_naic_fields(data)
@@ -157,11 +171,20 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         extras["product_extensions"] = product_extensions
         extraction_extras = json.dumps(extras, sort_keys=True)
 
+    policy_kwargs: dict[str, Any] = {}
+    if data.get("tenant_id") is not None:
+        policy_kwargs["tenant_id"] = int(data["tenant_id"])
+
+    policy_number = data.get("policy_number")
     policy = Policy(
+        **policy_kwargs,
         carrier_name=data.get("carrier_name"),
         underwriter_name=data.get("underwriter_name"),
         naic_number=data.get("naic_number"),
-        policy_number=data.get("policy_number"),
+        policy_number=policy_number,
+        policy_number_normalized=normalize_policy_number_for_matching(policy_number),
+        master_policy_number=(str(data.get("master_policy_number") or "").strip() or None),
+        certificate_number=(str(data.get("certificate_number") or "").strip() or None),
         effective_date=effective_dt.date() if pd.notnull(effective_dt) else None,
         expiration_date=expiration_dt.date() if pd.notnull(expiration_dt) else None,
         insured_name=data.get("insured_name"),
@@ -241,7 +264,9 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         from modules.extraction.coverage_backfill import synthesize_missing_coverages
 
         synth = synthesize_missing_coverages(
-            existing=[], flat=data, policy_type=data.get("policy_type"),
+            existing=[],
+            flat=data,
+            policy_type=data.get("policy_type"),
         )
         if synth:
             for entry in synth:

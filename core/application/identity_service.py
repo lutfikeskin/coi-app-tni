@@ -503,10 +503,16 @@ class IdentityService:
             return self._assignment_tenant_id(policy, tenant_id)
         if policy.policy_master is not None:
             return int(policy.policy_master.tenant_id)
+        if policy.policy_master_id is not None:
+            master = self.session.get(PolicyMaster, policy.policy_master_id)
+            if master is not None:
+                return int(master.tenant_id)
         if policy.account_id is not None:
             account = self.session.get(Account, policy.account_id)
             if account is not None:
                 return int(account.tenant_id)
+        if policy.tenant_id is not None:
+            return int(policy.tenant_id)
         return DEFAULT_TENANT_ID
 
     @staticmethod
