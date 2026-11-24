@@ -5,6 +5,7 @@ from typing import ClassVar
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -24,6 +25,7 @@ from sqlalchemy import (
     inspect,
     text,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, deferred, relationship, sessionmaker
 
@@ -370,8 +372,10 @@ class COIEmailOperation(Base):
 
 class Customer(Base):
     __tablename__ = "customers"
+    __table_args__ = (Index("ix_customers_tenant_id", "tenant_id"),)
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     full_name = Column(String, nullable=False)
     primary_email = Column(String, nullable=True)
     primary_phone = Column(String, nullable=True)
@@ -395,8 +399,13 @@ class Customer(Base):
 
 class CustomerEntity(Base):
     __tablename__ = "customer_entities"
+    __table_args__ = (
+        Index("ix_customer_entities_customer_id", "customer_id"),
+        Index("ix_customer_entities_tenant_customer", "tenant_id", "customer_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     customer_id = Column(Integer, ForeignKey("customers.id"))
     entity_name = Column(String, nullable=False)
     entity_type = Column(String)  # personal, business, dba, maiden_name
@@ -543,6 +552,7 @@ class ExternalReference(Base):
 
 class PartyAlias(Base):
     __tablename__ = "party_aliases"
+    __table_args__ = (Index("ix_party_aliases_party_id", "party_id"),)
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -589,6 +599,8 @@ class AccountPartyRole(Base):
             sqlite_where=text("ended_at IS NULL"),
             postgresql_where=text("ended_at IS NULL"),
         ),
+        Index("ix_account_party_roles_party_id", "party_id"),
+        Index("ix_account_party_roles_account_id", "account_id"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -725,6 +737,19 @@ class PolicyTerm(Base):
     __table_args__ = (
         # Tenant-safe composite FK target for policy_revisions.
         Index("uq_policy_terms_tenant_id", "tenant_id", "id", unique=True),
+        Index(
+            "uq_policy_terms_master_sequence",
+            "policy_master_id",
+            "term_sequence",
+            unique=True,
+        ),
+        Index("ix_policy_terms_policy_master_id", "policy_master_id"),
+        Index(
+            "ix_policy_terms_tenant_master_certificate",
+            "tenant_id",
+            "master_policy_number",
+            "certificate_number",
+        ),
     )
 
     id = Column(Integer, primary_key=True)
@@ -734,9 +759,11 @@ class PolicyTerm(Base):
     effective_date = Column(Date, nullable=True)
     expiration_date = Column(Date, nullable=True)
     term_status = Column(String, nullable=False, default="active")
-    written_premium_cents = Column(Integer, nullable=True)
+    written_premium_cents = Column(BigInteger, nullable=True)
     currency = Column(String(3), nullable=False, default="USD")
     source_system = Column(String, nullable=True)
+    master_policy_number = Column(String, nullable=True)
+    certificate_number = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -852,7 +879,9 @@ class PolicyRevision(Base):
     revision_number = Column(Integer, nullable=False)
     previous_revision_id = Column(Integer, nullable=True)
     snapshot_schema_version = Column(String, nullable=False)
-    canonical_snapshot = Column(JSON, nullable=False)
+    canonical_snapshot = Column(
+        JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False
+    )
     content_hash = Column(String(64), nullable=False)
     change_kind = Column(String, nullable=False)
     effective_at = Column(DateTime, nullable=True)
@@ -979,6 +1008,8 @@ class Document(Base):
     __table_args__ = (
         # Tenant-safe composite FK target for policy-revision provenance.
         Index("uq_documents_tenant_id", "tenant_id", "id", unique=True),
+        Index("ix_documents_policy_id", "policy_id"),
+        Index("ix_documents_policy_term_id", "policy_term_id"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -1007,6 +1038,7 @@ class Document(Base):
 
 class ExtractedField(Base):
     __tablename__ = "extracted_fields"
+    __table_args__ = (Index("ix_extracted_fields_document_id", "document_id"),)
 
     id = Column(Integer, primary_key=True)
     document_id = Column(Integer, ForeignKey("documents.id"), nullable=False)
@@ -1080,6 +1112,7 @@ class ExtractionRun(Base):
 
 class PolicyTransaction(Base):
     __tablename__ = "policy_transactions"
+    __table_args__ = (Index("ix_policy_transactions_policy_term_id", "policy_term_id"),)
 
     id = Column(Integer, primary_key=True)
     tenant_id = Column(Integer, nullable=False, default=1)
@@ -1088,7 +1121,7 @@ class PolicyTransaction(Base):
     transaction_status = Column(String, nullable=False, default="posted")
     transaction_effective_at = Column(DateTime, default=datetime.utcnow)
     recorded_at = Column(DateTime, default=datetime.utcnow)
-    premium_delta_cents = Column(Integer, nullable=True)
+    premium_delta_cents = Column(BigInteger, nullable=True)
     change_summary = Column(String, nullable=True)
     raw_payload = Column(JSON, nullable=True)
 
@@ -1113,9 +1146,35 @@ class Policy(Base):
     __table_args__ = (
         Index("ix_policies_updated_at_id", "updated_at", "id"),
         Index("ix_policies_expiration_date", "expiration_date"),
+        Index("ix_policies_tenant_id", "tenant_id"),
+        Index(
+            "ix_policies_tenant_policy_number_normalized",
+            "tenant_id",
+            "policy_number_normalized",
+        ),
+        Index("ix_policies_policy_number_normalized", "policy_number_normalized"),
+        Index(
+            "uq_policies_policy_term_id",
+            "policy_term_id",
+            unique=True,
+            postgresql_where=text("policy_term_id IS NOT NULL"),
+            sqlite_where=text("policy_term_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_policies_tenant_master_certificate",
+            "tenant_id",
+            "master_policy_number",
+            "certificate_number",
+        ),
+        Index("ix_policies_customer_id", "customer_id"),
+        Index("ix_policies_account_id", "account_id"),
+        Index("ix_policies_policy_master_id", "policy_master_id"),
+        Index("ix_policies_policy_term_id", "policy_term_id"),
+        Index("ix_policies_insured_name", "insured_name"),
     )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     account_id = Column(Integer, ForeignKey("accounts.id"), nullable=True)
     policy_master_id = Column(Integer, ForeignKey("policy_masters.id"), nullable=True)
@@ -1123,7 +1182,10 @@ class Policy(Base):
     carrier_name = Column(String)
     underwriter_name = Column(String, nullable=True)
     naic_number = Column(String)  # New
-    policy_number = Column(String, unique=True, nullable=False)
+    policy_number = Column(String, nullable=False)
+    policy_number_normalized = Column(String, nullable=True)
+    master_policy_number = Column(String, nullable=True)
+    certificate_number = Column(String, nullable=True)
     effective_date = Column(Date)
     expiration_date = Column(Date)
     account_type = Column(String)  # Personal or Commercial
@@ -1291,8 +1353,14 @@ class ExternalPremiumSnapshot(Base):
 
 class PolicyRelationship(Base):
     __tablename__ = "policy_relationships"
+    __table_args__ = (
+        Index("ix_policy_relationships_policy_id", "policy_id"),
+        Index("ix_policy_relationships_related_policy_id", "related_policy_id"),
+        Index("ix_policy_relationships_tenant_policy", "tenant_id", "policy_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     policy_id = Column(Integer, ForeignKey("policies.id"))
     related_policy_id = Column(Integer, ForeignKey("policies.id"))
     relationship_type = Column(
@@ -1309,8 +1377,13 @@ class PolicyRelationship(Base):
 
 class PolicyEndorsement(Base):
     __tablename__ = "policy_endorsements"
+    __table_args__ = (
+        Index("ix_policy_endorsements_parent_policy_id", "parent_policy_id"),
+        Index("ix_policy_endorsements_tenant_parent_policy", "tenant_id", "parent_policy_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     parent_policy_id = Column(Integer, ForeignKey("policies.id"), nullable=True)
     parent_policy_number = Column(String)
     endorsement_type = Column(String)
@@ -1327,8 +1400,14 @@ class PolicyEndorsement(Base):
 
 class Vehicle(Base):
     __tablename__ = "vehicles"
+    __table_args__ = (
+        Index("ix_vehicles_policy_id", "policy_id"),
+        Index("ix_vehicles_vin", "vin"),
+        Index("ix_vehicles_tenant_policy", "tenant_id", "policy_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     policy_id = Column(Integer, ForeignKey("policies.id"))
     year = Column(Integer)
     make = Column(String)
@@ -1345,8 +1424,13 @@ class Vehicle(Base):
 
 class Driver(Base):
     __tablename__ = "drivers"
+    __table_args__ = (
+        Index("ix_drivers_policy_id", "policy_id"),
+        Index("ix_drivers_tenant_policy", "tenant_id", "policy_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     policy_id = Column(Integer, ForeignKey("policies.id"))
     full_name = Column(String)
     license_number = Column(String)
@@ -1376,8 +1460,13 @@ class CoiHolder(Base):
 
 class AdditionalInterest(Base):
     __tablename__ = "additional_interests"
+    __table_args__ = (
+        Index("ix_additional_interests_policy_id", "policy_id"),
+        Index("ix_additional_interests_tenant_policy", "tenant_id", "policy_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     policy_id = Column(Integer, ForeignKey("policies.id"))
     name = Column(String)
     address = Column(String)
@@ -1648,8 +1737,14 @@ class LetterPreview(Base):
 
 class Coverage(Base):
     __tablename__ = "coverages"
+    __table_args__ = (
+        Index("ix_coverages_policy_id", "policy_id"),
+        Index("ix_coverages_vehicle_id", "vehicle_id"),
+        Index("ix_coverages_tenant_policy", "tenant_id", "policy_id"),
+    )
 
     id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1, server_default="1")
     policy_id = Column(Integer, ForeignKey("policies.id"))
     vehicle_id = Column(Integer, ForeignKey("vehicles.id"), nullable=True)
     type = Column(String)  # Legacy "display name"
@@ -1974,6 +2069,138 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
                     "ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT 'web'"
                 )
             )
+
+    # Phase 1 DB hygiene additive compatibility for legacy SQLite files.
+    for tenant_table in (
+        "policies",
+        "vehicles",
+        "drivers",
+        "coverages",
+        "additional_interests",
+        "customers",
+        "customer_entities",
+        "policy_endorsements",
+        "policy_relationships",
+        "policy_history",
+    ):
+        if tenant_table in table_names:
+            cols = {c["name"] for c in insp.get_columns(tenant_table)}
+            if "tenant_id" not in cols:
+                connection.execute(
+                    text(
+                        f"ALTER TABLE {tenant_table} ADD COLUMN tenant_id INTEGER NOT NULL DEFAULT 1"
+                    )
+                )
+
+    if "policies" in table_names:
+        insp.clear_cache()
+        policy_cols_phase1 = {c["name"] for c in insp.get_columns("policies")}
+        for col_name in ("policy_number_normalized", "master_policy_number", "certificate_number"):
+            if col_name not in policy_cols_phase1:
+                connection.execute(text(f"ALTER TABLE policies ADD COLUMN {col_name} VARCHAR"))
+        insp.clear_cache()
+        policy_cols_phase1 = {c["name"] for c in insp.get_columns("policies")}
+        for idx_name, col_expr, unique_clause, where_clause in (
+            ("ix_policies_tenant_id", "tenant_id", "", ""),
+            (
+                "ix_policies_tenant_policy_number_normalized",
+                "tenant_id, policy_number_normalized",
+                "",
+                "",
+            ),
+            ("ix_policies_policy_number_normalized", "policy_number_normalized", "", ""),
+            (
+                "uq_policies_policy_term_id",
+                "policy_term_id",
+                "UNIQUE ",
+                " WHERE policy_term_id IS NOT NULL",
+            ),
+            (
+                "ix_policies_tenant_master_certificate",
+                "tenant_id, master_policy_number, certificate_number",
+                "",
+                "",
+            ),
+            ("ix_policies_customer_id", "customer_id", "", ""),
+            ("ix_policies_account_id", "account_id", "", ""),
+            ("ix_policies_policy_master_id", "policy_master_id", "", ""),
+            ("ix_policies_policy_term_id", "policy_term_id", "", ""),
+            ("ix_policies_insured_name", "insured_name", "", ""),
+        ):
+            required_cols = [c.strip() for c in col_expr.split(",")]
+            if all(c in policy_cols_phase1 for c in required_cols):
+                connection.execute(
+                    text(
+                        f"CREATE {unique_clause}INDEX IF NOT EXISTS {idx_name} "
+                        f"ON policies ({col_expr}){where_clause}"
+                    )
+                )
+
+    if "policy_terms" in table_names:
+        term_cols = {c["name"] for c in insp.get_columns("policy_terms")}
+        for col_name in ("master_policy_number", "certificate_number"):
+            if col_name not in term_cols:
+                connection.execute(text(f"ALTER TABLE policy_terms ADD COLUMN {col_name} VARCHAR"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_policy_terms_master_sequence "
+                "ON policy_terms (policy_master_id, term_sequence)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policy_terms_policy_master_id "
+                "ON policy_terms (policy_master_id)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_policy_terms_tenant_master_certificate "
+                "ON policy_terms (tenant_id, master_policy_number, certificate_number)"
+            )
+        )
+
+    insp.clear_cache()
+    for tbl_name, idx_name, col_expr in (
+        ("vehicles", "ix_vehicles_policy_id", "policy_id"),
+        ("vehicles", "ix_vehicles_vin", "vin"),
+        ("vehicles", "ix_vehicles_tenant_policy", "tenant_id, policy_id"),
+        ("drivers", "ix_drivers_policy_id", "policy_id"),
+        ("drivers", "ix_drivers_tenant_policy", "tenant_id, policy_id"),
+        ("coverages", "ix_coverages_policy_id", "policy_id"),
+        ("coverages", "ix_coverages_vehicle_id", "vehicle_id"),
+        ("coverages", "ix_coverages_tenant_policy", "tenant_id, policy_id"),
+        ("additional_interests", "ix_additional_interests_policy_id", "policy_id"),
+        ("additional_interests", "ix_additional_interests_tenant_policy", "tenant_id, policy_id"),
+        ("customers", "ix_customers_tenant_id", "tenant_id"),
+        ("customer_entities", "ix_customer_entities_customer_id", "customer_id"),
+        ("customer_entities", "ix_customer_entities_tenant_customer", "tenant_id, customer_id"),
+        ("policy_endorsements", "ix_policy_endorsements_parent_policy_id", "parent_policy_id"),
+        (
+            "policy_endorsements",
+            "ix_policy_endorsements_tenant_parent_policy",
+            "tenant_id, parent_policy_id",
+        ),
+        ("policy_relationships", "ix_policy_relationships_policy_id", "policy_id"),
+        ("policy_relationships", "ix_policy_relationships_related_policy_id", "related_policy_id"),
+        ("policy_relationships", "ix_policy_relationships_tenant_policy", "tenant_id, policy_id"),
+        ("policy_history", "ix_policy_history_policy_id", "policy_id"),
+        ("policy_history", "ix_policy_history_tenant_policy", "tenant_id, policy_id"),
+        ("policy_transactions", "ix_policy_transactions_policy_term_id", "policy_term_id"),
+        ("documents", "ix_documents_policy_id", "policy_id"),
+        ("documents", "ix_documents_policy_term_id", "policy_term_id"),
+        ("extracted_fields", "ix_extracted_fields_document_id", "document_id"),
+        ("party_aliases", "ix_party_aliases_party_id", "party_id"),
+        ("account_party_roles", "ix_account_party_roles_party_id", "party_id"),
+        ("account_party_roles", "ix_account_party_roles_account_id", "account_id"),
+    ):
+        if tbl_name in table_names:
+            tbl_cols = {c["name"] for c in insp.get_columns(tbl_name)}
+            required_cols = [c.strip() for c in col_expr.split(",")]
+            if all(c in tbl_cols for c in required_cols):
+                connection.execute(
+                    text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {tbl_name} ({col_expr})")
+                )
 
 
 def init_db(db_name="insurance_data.db"):
