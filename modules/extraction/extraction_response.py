@@ -2,9 +2,10 @@
 
 import json
 import re
-from typing import Any, Optional
+from typing import Any
 
 from core.logger import logger
+from utils.vehicle_utils import vin_for_storage
 
 from .extraction_types import ExtractionContext
 
@@ -21,17 +22,13 @@ _US_ADDRESS_RE = re.compile(
 )
 
 
-def parse_json_response(
-    text: str, ctx: Optional[ExtractionContext] = None
-) -> dict:
+def parse_json_response(text: str, ctx: ExtractionContext | None = None) -> dict:
     """Centralized result parser to handle Gemini's list/dict inconsistency recursively."""
     try:
         data = json.loads(text)
         while isinstance(data, list):
             if ctx:
-                ctx.usage_metadata["json_unwraps"] = ctx.usage_metadata.get(
-                    "json_unwraps", 0
-                ) + 1
+                ctx.usage_metadata["json_unwraps"] = ctx.usage_metadata.get("json_unwraps", 0) + 1
 
             if not data:
                 return {}
@@ -100,9 +97,7 @@ def _aggregate_coi_limits(policy_rows: list[dict]) -> dict[str, Any]:
                 "",
             ):
                 aggregated_limits[limit_key] = clean_limit
-        row_text = " ".join(
-            str(v) for v in row.values() if not isinstance(v, (dict, list)) and v
-        )
+        row_text = " ".join(str(v) for v in row.values() if not isinstance(v, (dict, list)) and v)
         limit_text = " ".join(str(v) for v in limits.values() if v)
         medpay_evidence = f"{row_text} {limit_text}".lower()
         if (
@@ -120,11 +115,17 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
     aggregated_limits = _aggregate_coi_limits(policy_rows)
     # Empty ACORD section headings are not selected benefits. Keep malformed
     # rows with an amount or descriptor so validation can explain the problem.
-    coverages = [row for row in raw_data.get("coverages") or [] if not (
-        isinstance(row, dict) and not row.get("coverage_code")
-        and row.get("deductible") is None and not row.get("limit_descriptor")
-        and not any(value is not None for value in (row.get("limits") or {}).values())
-    )]
+    coverages = [
+        row
+        for row in raw_data.get("coverages") or []
+        if not (
+            isinstance(row, dict)
+            and not row.get("coverage_code")
+            and row.get("deductible") is None
+            and not row.get("limit_descriptor")
+            and not any(value is not None for value in (row.get("limits") or {}).values())
+        )
+    ]
 
     classification = raw_data.get("classification") or fallback_classification or {}
     if "document_type" not in classification:
@@ -132,17 +133,13 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
 
     insured_section = _object_section(raw_data, "insured")
     parsed_insured_address = _parse_us_address(insured_section.get("address"))
-    insured_city = _clean_text(insured_section.get("city")) or parsed_insured_address[
-        "city"
-    ]
+    insured_city = _clean_text(insured_section.get("city")) or parsed_insured_address["city"]
     insured_state_code = (
         _clean_text(insured_section.get("state_code"))
         or _clean_text(insured_section.get("state"))
         or parsed_insured_address["state_code"]
     )
-    insured_zip = _clean_text(insured_section.get("zip")) or parsed_insured_address[
-        "zip"
-    ]
+    insured_zip = _clean_text(insured_section.get("zip")) or parsed_insured_address["zip"]
     classified_policy_type = (classification.get("policy_type") or "").lower()
     has_gl = bool(
         aggregated_limits.get("general_liability_limit")
@@ -188,12 +185,8 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
         "policy": normalized_policy,
         "compliance": {},
         "coverages": coverages,
-        "vehicles": raw_data.get("vehicles")
-        if isinstance(raw_data.get("vehicles"), list)
-        else [],
-        "drivers": raw_data.get("drivers")
-        if isinstance(raw_data.get("drivers"), list)
-        else [],
+        "vehicles": raw_data.get("vehicles") if isinstance(raw_data.get("vehicles"), list) else [],
+        "drivers": raw_data.get("drivers") if isinstance(raw_data.get("drivers"), list) else [],
         "coi_summary": {
             "certificate_holder": _object_section(raw_data, "certificate_holder"),
             "insured": {
@@ -249,6 +242,8 @@ def clean_coverage_zeros(coverages: list) -> list:
             for k in limit_keys:
                 if c["limits"].get(k) == 0:
                     c["limits"][k] = None
-        if c.get("vehicle_vin") in ("null", ""):
-            c["vehicle_vin"] = None
+        if "vehicle_vin" in c:
+            # Store it the way vehicles[].vin is stored, so the row still names its
+            # vehicle; an invalid VIN stays visible for validation to flag.
+            c["vehicle_vin"] = vin_for_storage(c["vehicle_vin"])
     return coverages
