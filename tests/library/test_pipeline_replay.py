@@ -656,15 +656,19 @@ FROZEN: dict[str, Frozen] = {
         ((ONE_SHOT, REQ_PA_DEC_UNPINNED),),
         {**USAGE_PA_DEC, "extraction_mode": "auto"},
     ),
-    # Frozen as observed: the classifier call's tokens and cost are not in usage.
+    # Usage counts both calls; ReplayProvider reports the same usage for each.
     "classifier_commercial_auto_dec": Frozen(
         "834176a2b4606ed8bbadbd92796ae1f2136651abf3a12fae6d8104489a1dbeb8",
         (("classification", REQ_CLASSIFICATION), (ONE_SHOT, REQ_CA_DEC_UNPINNED)),
         {
             **USAGE_CA_DEC,
+            "cost": 0.0011,
             "extraction_mode": "auto",
             "file_size_bytes": 1017,
             "native_text_char_count": 228,
+            "output_tokens": 400,
+            "prompt_tokens": 2000,
+            "total_tokens": 2400,
         },
     ),
     "product_mismatch": _pinned_dec(
@@ -685,9 +689,9 @@ FROZEN: dict[str, Frozen] = {
     # Normalization drops the VIN from the policy-wide row, so the payload
     # equals the clean declarations case.
     "policy_wide_vin": _pinned_dec(RESULT_CA_DEC),
-    "lower_case_vin": _pinned_dec(
-        "b9b7e95de7abbd1ad9a9df836422a8497fc711d7e5de5d0690dc39b8bc93d284"
-    ),
+    # Vehicle and coverage VINs are both upper-cased, so the payload equals the
+    # clean declarations case.
+    "lower_case_vin": _pinned_dec(RESULT_CA_DEC),
     "vin_with_o": Frozen(
         "7937a7143d088743c29c6f66795e149dee6aca2ec2fd72d09c2de1f295fd90d5",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_VIN_WITH_O)),
@@ -1247,7 +1251,7 @@ def test_a_mismatch_names_the_shared_constants_and_the_rerun_variable(
     assert "the frozen request digest is the module constant REQ_PA_DEC_PINNED" in message
     assert "1 other case(s) freeze the same value: personal_auto_dec." in message
     assert "the frozen result hash is the module constant RESULT_CA_DEC" in message
-    assert "commercial_auto_dec, policy_wide_vin." in message
+    assert "commercial_auto_dec, lower_case_vin, policy_wide_vin." in message
     assert "the frozen usage is the module constant USAGE_CA_COI" in message
     assert "usage differs in: " in message
     assert f"rerun with {REPLAY_DIAGNOSTICS_ENV}=<dir>" in message
@@ -1459,8 +1463,8 @@ def _check_policy_wide_vin(data: dict) -> None:
 
 def _check_lower_case_vin(data: dict) -> None:
     assert data["vehicles"][0]["vin"] == SYNTHETIC_VIN
-    # Frozen as observed: the coverage row keeps the provider's lower case.
-    assert data["coverages"][2]["vehicle_vin"] == SYNTHETIC_VIN.lower()
+    # The coverage row is stored in the same form as the vehicle it names.
+    assert data["coverages"][2]["vehicle_vin"] == SYNTHETIC_VIN
 
 
 def _check_vin_with_o(data: dict) -> None:
