@@ -39,7 +39,17 @@ EXPECTED_PARITY_HASHES = {
     "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
     "coi_schema": "0e7519cfbf0f0a0296ed21cfa799ea5d6fa7abebeb6aaa3061bb0719d0761bcb",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28"
+    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28",
+}
+
+# Freezes the Personal Auto request contract before the library move (docs/execplans/extraction_library.md Milestone 1).
+EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
+    "full_prompt_unpinned": "0569ed8ae9e87881ba81d749090748ad3e4c39e34753ec4174c02514c55ca534",
+    "full_prompt_pinned_with_hint": "f487cfc50ddea2caab12f51acfefa3717f69211be5358247316cd589ffce08b6",
+    "coi_prompt_pinned_with_hint": "c9854699b959e1a82648a4c176062e03fbf55c23c68b32b120e3b477d5fabbb5",
+    "endorsement_prompt_pinned_with_hint": "72b354731b96d939608e7d4c80c0dee00ec549dfab99ea1c6ef3bf3eec764dea",
+    "full_policy_schema": "b1dbb315b4791ec366e41b7fd9ad71324a07778e4effe2586b4f4a43e6a4daae",
+    "compact_registry": "f5e904d1a08f2f1b2e77bbedf8a178cf5e15ce965988fb740878c0a5f8d560cb",
 }
 
 
@@ -71,7 +81,9 @@ def test_commercial_auto_module_is_schema_and_ontology_authority():
     assert COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert build_complete_policy_schema("commercial_auto") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert POLICY_TYPE_CONSTRAINTS["commercial_auto"] is COMMERCIAL_AUTO_CONSTRAINT
-    assert COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert (
+        COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    )
 
 
 def test_get_product_profile_one_argument_compatibility():
@@ -89,9 +101,7 @@ def test_commercial_auto_resolves_for_every_extractable_document_type():
     ]
     assert extractable
     for doc_type in extractable:
-        assert (
-            get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE
-        ), doc_type
+        assert get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE, doc_type
     assert get_product_profile("commercial_auto", "quote") is None
     assert get_product_profile("commercial_auto", "not_a_document") is None
 
@@ -152,17 +162,54 @@ def test_commercial_auto_request_contract_hashes_remain_frozen():
                 carrier_hints_suffix="__HINT__",
             )
         ),
-        "full_policy_schema": _sha256_json(
-            COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")
-        ),
+        "full_policy_schema": _sha256_json(COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")),
         "coi_schema": _sha256_json(COI_SUMMARY_SCHEMA),
         "endorsement_schema": _sha256_json(ENDORSEMENT_SCHEMA),
         "compact_registry": _sha256_text(registry),
     }
     assert observed == EXPECTED_PARITY_HASHES
-    assert _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json()) == (
-        EXPECTED_PARITY_HASHES["compact_registry"]
+    assert (
+        _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json())
+        == (EXPECTED_PARITY_HASHES["compact_registry"])
     )
+
+
+def test_personal_auto_request_contract_hashes_remain_frozen():
+    profile = get_product_profile("personal_auto")
+    assert profile is not None
+    registry = get_cached_registry_json("personal_auto")
+    observed = {
+        "full_prompt_unpinned": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                scoped_policy_type="personal_auto",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "full_prompt_pinned_with_hint": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "coi_prompt_pinned_with_hint": _sha256_text(
+            get_extract_coi_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "endorsement_prompt_pinned_with_hint": _sha256_text(
+            get_extract_endorsement_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "full_policy_schema": _sha256_json(profile.response_schema("full_policy")),
+        "compact_registry": _sha256_text(registry),
+    }
+    assert observed == EXPECTED_PERSONAL_AUTO_PARITY_HASHES
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -234,7 +281,9 @@ def test_personal_auto_does_not_request_unevaluated_verification():
     from modules.extraction.validation import ValidationResult
 
     profile = get_product_profile("personal_auto")
-    payload = {"vehicles": [{"vin": "invalid"}],
-               "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}]}
+    payload = {
+        "vehicles": [{"vin": "invalid"}],
+        "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}],
+    }
     assert profile.verification_targets(payload, ValidationResult()) == ()
     assert profile.build_targeted_verification_request(()) is None

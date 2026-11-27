@@ -1,0 +1,81 @@
+{
+  "classification": {
+    "document_type": "certificate_of_insurance",
+    "policy_type": "commercial_auto",
+    "confidence": "high",
+    "signals": ["certificate of liability insurance"]
+  },
+  "certificate_holder": {
+    "name": "Example Holder Inc",
+    "address": "200 Sample Avenue, Springfield, IL 62701"
+  },
+  "insured": {
+    "name": "Example Trucking LLC",
+    "address": "100 Example Street Springfield, IL 62701",
+    "city": null,
+    "state_code": null,
+    "zip": null
+  },
+  "producer": {
+    "name": "Example Insurance Agency",
+    "address": "300 Demo Road, Springfield, IL 62701",
+    "phone": "555-0100"
+  },
+  "policies": [
+    {
+      "policy_type": "commercial auto",
+      "carrier_name": "Example Mutual Insurance Company",
+      "carrier_name_confidence": "high",
+      "underwriter_name": null,
+      "naic_number": "12345",
+      "policy_number": "CA-0000001",
+      "policy_number_confidence": "high",
+      "effective_date": "2026-01-01",
+      "effective_date_confidence": "high",
+      "expiration_date": "2027-01-01",
+      "expiration_date_confidence": "high",
+      "insured_name": "Example Trucking LLC",
+      "insured_name_confidence": "high",
+      "business_name": null,
+      "business_name_confidence": "low",
+      "premium": null,
+      "premium_confidence": "low",
+      "limits": {
+        "liability_limit": "$1,000,000",
+        "liability_limit_confidence": "high",
+        "cargo_limit_confidence": "low"
+      }
+    }
+  ],
+  "coverages": [
+    {
+      "coverage_code": "AUTO_LIAB_CSL",
+      "display_name": "Auto Liability - Combined Single Limit",
+      "family": "auto_liability",
+      "limit_structure": "csl",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": 1000000,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null,
+      "is_stacked": null,
+      "stacked_vehicle_count": null,
+      "hnoa_basis": null,
+      "hnoa_attached_to": null,
+      "full_glass_waiver": null,
+      "deductible_scope": null,
+      "fl_pip_tier": null,
+      "valuation_method": null
+    }
+  ],
+  "additional_insured_text": "Certificate holder is included as additional insured where required by written contract.",
+  "cancellation_notice_days": 30,
+  "description_of_operations": "Synthetic replay certificate for testing.",
+  "vehicles": [],
+  "drivers": []
+}

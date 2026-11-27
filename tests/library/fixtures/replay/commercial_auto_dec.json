@@ -1,0 +1,146 @@
+{
+  "classification": {
+    "document_type": "declarations_page",
+    "policy_type": "commercial_auto",
+    "confidence": "high",
+    "signals": ["commercial auto declarations"]
+  },
+  "policy": {
+    "carrier_name": "Example Mutual Insurance Company",
+    "carrier_name_confidence": "high",
+    "underwriter_name": null,
+    "underwriter_name_confidence": "low",
+    "naic_number": "12345",
+    "policy_number": "CA-0000001",
+    "policy_number_confidence": "high",
+    "effective_date": "2026-01-01",
+    "effective_date_confidence": "high",
+    "expiration_date": "2027-01-01",
+    "expiration_date_confidence": "high",
+    "account_type": "commercial",
+    "insured_name": "Example Trucking LLC",
+    "insured_name_confidence": "high",
+    "insured_address": "100 Example Street",
+    "insured_city": "Springfield",
+    "insured_state_code": "IL",
+    "insured_zip": "62701",
+    "business_name": "Example Trucking LLC",
+    "premium": "$2,500.00",
+    "premium_confidence": "high",
+    "financial_responsibility_name": null,
+    "state": "IL",
+    "liability_limit": "$1,000,000",
+    "liability_limit_confidence": "high",
+    "general_liability_limit": null,
+    "cargo_limit": null,
+    "cargo_limit_confidence": "low",
+    "mcs90_noted": null,
+    "motor_carrier_id": null,
+    "dot_number": null,
+    "drive_other_car_note": null
+  },
+  "compliance": {
+    "mcs90_noted": null,
+    "motor_carrier_id": null,
+    "dot_number": null,
+    "doc_endorsement_text": null,
+    "doc_endorsements": []
+  },
+  "coverages": [
+    {
+      "coverage_code": "AUTO_LIAB_CSL",
+      "display_name": "Auto Liability - Combined Single Limit",
+      "family": "auto_liability",
+      "limit_structure": "csl",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": 1000000,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null,
+      "is_stacked": null,
+      "stacked_vehicle_count": null,
+      "hnoa_basis": null,
+      "hnoa_attached_to": null,
+      "full_glass_waiver": null,
+      "deductible_scope": null,
+      "fl_pip_tier": null,
+      "valuation_method": null
+    },
+    {
+      "coverage_code": "UM_BI",
+      "display_name": "Uninsured Motorist Bodily Injury",
+      "family": "uninsured_motorist",
+      "limit_structure": "split",
+      "limits": {
+        "per_person": 100000,
+        "per_accident": 300000,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null,
+      "limit_descriptor": null,
+      "is_stacked": false,
+      "stacked_vehicle_count": null,
+      "hnoa_basis": null,
+      "hnoa_attached_to": null,
+      "full_glass_waiver": null,
+      "deductible_scope": null,
+      "fl_pip_tier": null,
+      "valuation_method": null
+    },
+    {
+      "coverage_code": "COMP",
+      "display_name": "Comprehensive",
+      "family": "physical_damage",
+      "limit_structure": "deductible_only",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": 1000,
+      "vehicle_vin": "1HGCM82633A004352",
+      "limit_descriptor": null,
+      "is_stacked": null,
+      "stacked_vehicle_count": null,
+      "hnoa_basis": null,
+      "hnoa_attached_to": null,
+      "full_glass_waiver": null,
+      "deductible_scope": "per_vehicle",
+      "fl_pip_tier": null,
+      "valuation_method": "ACV"
+    }
+  ],
+  "vehicles": [
+    {
+      "year": 2003,
+      "make": "Honda",
+      "model": "Accord",
+      "vin": "1HGCM82633A004352",
+      "gvw": null,
+      "type": null,
+      "chassis": null,
+      "body": null,
+      "covered_auto_symbols": "1",
+      "radius_of_operation": "local",
+      "business_use_class": null,
+      "valuation_basis": "ACV"
+    }
+  ],
+  "drivers": [
+    {
+      "full_name": "Pat Example",
+      "license_number": null,
+      "is_excluded": false
+    }
+  ]
+}
