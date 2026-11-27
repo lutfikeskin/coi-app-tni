@@ -69,9 +69,6 @@ class ReplayProvider:
     def last_call_retries(self) -> int:
         return 0
 
-    def requests_of_type(self, request_type: str) -> list[StructuredGenerationRequest]:
-        return [request for request in self.requests if request.request_type == request_type]
-
     def unused_responses(self) -> dict[str, int]:
         """Request types that still hold recorded responses, with their counts."""
         return {

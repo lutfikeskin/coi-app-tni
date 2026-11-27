@@ -42,7 +42,10 @@ EXPECTED_PARITY_HASHES = {
     "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28",
 }
 
-# Freezes the Personal Auto request contract before the library move (docs/execplans/extraction_library.md Milestone 1).
+# Freezes the Personal Auto request contract (prompts, schema, compact registry) so the
+# move of extraction code into the policyextract library can be checked for exact parity.
+# Update a hash only when that contract changes on purpose: copy the observed value from
+# the failing dict diff and state the reason in the pull request, which keeps the history.
 EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
     "full_prompt_unpinned": "0569ed8ae9e87881ba81d749090748ad3e4c39e34753ec4174c02514c55ca534",
     "full_prompt_pinned_with_hint": "f487cfc50ddea2caab12f51acfefa3717f69211be5358247316cd589ffce08b6",
