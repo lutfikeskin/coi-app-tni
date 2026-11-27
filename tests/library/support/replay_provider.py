@@ -27,8 +27,10 @@ class ReplayProvider:
     ``responses`` maps a request type (for example ``"universal_one_shot"``,
     ``"coi_summary"``, ``"classification"`` or ``"targeted_verification"``) to
     the response texts to return for successive requests of that type. A
-    request whose type has no response left raises ``AssertionError`` naming
-    the type, so an unexpected provider call is visible in the test.
+    request whose type has no response left is recorded in ``unexpected`` and
+    raises ``AssertionError`` naming the type. The pipeline may catch that
+    error (for example on targeted verification), so callers must check that
+    ``unexpected`` is empty rather than rely on the exception.
     """
 
     def __init__(self, responses: Mapping[str, Sequence[str]]):
@@ -38,6 +40,7 @@ class ReplayProvider:
         self.requests: list[StructuredGenerationRequest] = []
         self.uploaded: list[bytes] = []
         self.deleted: list[OpaqueDocumentReference] = []
+        self.unexpected: list[str] = []
 
     def generate_structured(
         self, request: StructuredGenerationRequest
@@ -45,6 +48,7 @@ class ReplayProvider:
         self.requests.append(request)
         remaining = self._responses.get(request.request_type) or []
         if not remaining:
+            self.unexpected.append(request.request_type)
             raise AssertionError(
                 f"ReplayProvider has no recorded response for request_type={request.request_type!r}"
             )

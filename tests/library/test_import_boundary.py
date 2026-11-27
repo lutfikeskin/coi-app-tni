@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -232,7 +233,10 @@ def _run_import_guard(
     package_name: str, *search_paths: Path, cwd: Path
 ) -> subprocess.CompletedProcess[str]:
     # -P keeps the working directory off sys.path; cwd is a neutral empty directory.
+    # PYTHONPATH is dropped: the search path is passed explicitly, and an inherited
+    # relative entry such as "." would resolve to cwd.
     cwd.mkdir(parents=True, exist_ok=True)
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     return subprocess.run(
         [
             sys.executable,
@@ -244,6 +248,7 @@ def _run_import_guard(
             *(str(path) for path in search_paths),
         ],
         cwd=cwd,
+        env=env,
         capture_output=True,
         text=True,
         timeout=120,
@@ -272,6 +277,19 @@ def _write_package(root: Path, files: dict[str, str]) -> None:
 # --- static pass -------------------------------------------------------------------
 
 _IMPORT_FUNCTIONS = frozenset({"import_module", "__import__", "find_spec", "resolve_name"})
+# Calls are matched on these fully qualified names (after resolving import aliases),
+# so an unrelated helper or method named, say, resolve_name or find_spec is not flagged.
+_QUALIFIED_IMPORT_FUNCTIONS = frozenset(
+    {
+        "__import__",
+        "builtins.__import__",
+        "importlib.__import__",
+        "importlib.import_module",
+        "importlib.util.find_spec",
+        "importlib.util.resolve_name",
+        "pkgutil.resolve_name",
+    }
+)
 # Their second argument (or ``package=``) is the anchor for a relative name.
 _PACKAGE_ARGUMENT_FUNCTIONS = frozenset({"import_module", "find_spec", "resolve_name"})
 _CODE_LOADERS = frozenset(
@@ -394,7 +412,7 @@ def _file_problems(
         elif isinstance(node, ast.Call):
             qualified = _dotted(node.func, aliases) or ""
             last = qualified.rpartition(".")[2]
-            if last in _IMPORT_FUNCTIONS:
+            if qualified in _QUALIFIED_IMPORT_FUNCTIONS:
                 argument = _module_name_argument(node)
                 if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
                     target = argument.value.partition(":")[0]
@@ -508,7 +526,10 @@ def test_forbidden_list_covers_first_party_names() -> None:
     names = set()
     for path in filter(None, listed.split("\0")):
         head, separator, _ = path.partition("/")
-        names.add(head if separator else head.removesuffix(".py"))
+        name = head if separator else head.removesuffix(".py")
+        # Only identifiers are importable by name (".github" is not).
+        if name.isidentifier():
+            names.add(name)
     assert LIBRARY_PACKAGE in names, sorted(names)
     names.discard(LIBRARY_PACKAGE)
 

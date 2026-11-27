@@ -394,7 +394,8 @@ CA_DEC_FLAT_LINES = (
 CA_DEC_EVIDENCE_LINES = CA_DEC_LINES + ("NAIC 12345", "Total Premium $2,500.00")
 # A carrier key from the static hints file, named on the first page so the
 # hint path matches it. Every other value stays synthetic.
-REPO_CARRIER_HINTS_PATH = Path(__file__).resolve().parents[2] / "data" / "carrier_hints.json"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_CARRIER_HINTS_PATH = REPO_ROOT / "data" / "carrier_hints.json"
 HINTED_CARRIER_KEY = "PROGRESSIVE"
 HINTED_CARRIER_NAME = "Progressive"
 # ``build_carrier_context`` keeps at most this many bullets for the prompt.
@@ -729,17 +730,24 @@ def test_every_case_is_frozen():
 
 @pytest.fixture
 def replay_env(monkeypatch, tmp_path):
-    """Isolate the local result cache and refuse any network connection.
+    """Run from the repository root, isolate the local result cache, and refuse
+    socket connects (``connect``, ``connect_ex``, ``create_connection``) and
+    datagram sends (``sendto``).
 
-    Returns ``tmp_path``, where ``_assert_frozen`` writes failure diagnostics
-    when ``REPLAY_DIAGNOSTICS_DIR`` is unset.
+    The working directory matters: ``CarrierKnowledgeBase`` reads the relative
+    path ``data/carrier_hints.json``. Returns ``tmp_path``, where
+    ``_assert_frozen`` writes failure diagnostics when ``REPLAY_DIAGNOSTICS_DIR``
+    is unset.
     """
+    monkeypatch.chdir(REPO_ROOT)
     monkeypatch.setenv("EXTRACTION_CACHE_DIR", str(tmp_path / "extraction-cache"))
 
     def _no_network(*_args, **_kwargs):
         raise AssertionError("replay tests must not open network connections")
 
     monkeypatch.setattr(socket.socket, "connect", _no_network)
+    monkeypatch.setattr(socket.socket, "connect_ex", _no_network)
+    monkeypatch.setattr(socket.socket, "sendto", _no_network)
     monkeypatch.setattr(socket, "create_connection", _no_network)
     return tmp_path
 
@@ -773,6 +781,8 @@ def _run_replay(session, case: ReplayCase) -> ReplayRun:
         user_policy_type=case.user_policy_type,
         user_document_type=case.user_document_type,
     )
+    # The pipeline can swallow the provider's AssertionError, so check the record.
+    assert provider.unexpected == [], f"unexpected provider requests: {provider.unexpected}"
     run_row = (
         session.query(ExtractionRun).filter_by(correlation_id=usage.get("correlation_id")).first()
     )
@@ -1557,9 +1567,9 @@ def test_carrier_hint_replay_is_frozen(mock_db_session, replay_env):
     (base_request,) = no_carrier.provider.requests
     (request,) = run.provider.requests
 
-    # CarrierKnowledgeBase reads the relative path data/carrier_hints.json, so this
-    # test needs the repository root as working directory; it reads the same file
-    # by absolute path to build the expected hint block.
+    # CarrierKnowledgeBase reads the relative path data/carrier_hints.json; replay_env
+    # runs from the repository root, and this test reads the same file by absolute
+    # path to build the expected hint block.
     hints = _repo_carrier_hints()[HINTED_CARRIER_KEY]
     assert hints, "the chosen carrier must have hints"
     capped = hints[:CARRIER_HINT_CAP]
@@ -1581,7 +1591,11 @@ def test_carrier_hint_replay_is_frozen(mock_db_session, replay_env):
 
 def test_carrier_hint_request_digest_sees_the_hint_text(mock_db_session, replay_env, monkeypatch):
     original = _repo_carrier_hints()
-    kept, replaced = original[HINTED_CARRIER_KEY][:CARRIER_HINT_CAP]
+    hints = original[HINTED_CARRIER_KEY]
+    assert len(hints) >= CARRIER_HINT_CAP, (
+        f"{HINTED_CARRIER_KEY} needs at least {CARRIER_HINT_CAP} hints in data/carrier_hints.json"
+    )
+    kept, replaced = hints[0], hints[1]
     changed_hint = "Synthetic changed hint for the replay oracle."
     past_cap_hint = "Synthetic hint past the bullet cap."
     changed = {**original, HINTED_CARRIER_KEY: [kept, changed_hint, past_cap_hint]}
