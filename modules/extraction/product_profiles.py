@@ -105,5 +105,18 @@ def match_registered_policy_text(text: str) -> str | None:
     return None
 
 
+def match_registered_fallback_policy_text(text: str) -> str | None:
+    """Return a registered policy type whose weak text hint applies.
+
+    Called only after every line hint has declined the text, so a module's
+    weak phrase never outranks another line's own declaration wording.
+    """
+    for policy_type, profile in _PROFILES.items():
+        matcher = getattr(profile, "matches_fallback_policy_text", None)
+        if callable(matcher) and matcher(text):
+            return policy_type
+    return None
+
+
 def registered_product_types() -> tuple[str, ...]:
     return tuple(_PROFILES)

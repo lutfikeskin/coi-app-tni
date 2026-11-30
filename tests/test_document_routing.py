@@ -181,6 +181,38 @@ class TestInferPolicyTypeHint:
         assert infer_policy_type_hint(stub_pdf_processor(text)) == expected
 
     @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (
+                "personal auto policy declarations vehicle use: business auto",
+                "personal_auto",
+            ),
+            (
+                "private passenger auto declarations this policy does not cover "
+                "business automobile use",
+                "personal_auto",
+            ),
+            (
+                "bop declarations hired and non-owned auto see business auto policy",
+                "bop",
+            ),
+            (
+                "motor truck cargo declarations insured also carries business auto policy",
+                "motor_truck_cargo",
+            ),
+            (
+                "personal auto policy declarations business auto declarations "
+                "not applicable to this policy",
+                "personal_auto",
+            ),
+        ],
+    )
+    def test_business_auto_ranks_behind_every_other_line_hint(
+        self, stub_pdf_processor, text, expected
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == expected
+
+    @pytest.mark.parametrize(
         "text",
         [
             "business auto declarations item two schedule of coverages and covered autos "

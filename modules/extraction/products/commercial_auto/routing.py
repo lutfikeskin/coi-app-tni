@@ -23,26 +23,14 @@ _COMMERCIAL_AUTO_DIRECT_PHRASES = (
     "unladen liability",
 )
 
-# "Business auto" also covers "business automobile". Umbrella, CGL, BOP and
-# package declarations often mention a business auto policy (for example in a
-# schedule of underlying insurance), so the phrase only counts when none of
-# these other lines' declaration phrases is present. Those documents then fall
-# through to their own line hints in infer_policy_type_hint.
+# "Business auto" also covers "business automobile". Umbrella, excess, CGL,
+# BOP, package, personal auto and cargo declarations often mention a business
+# auto policy (for example in a schedule of underlying insurance), so the
+# phrase is only a fallback: infer_policy_type_hint asks for it after every
+# other line hint has declined the text.
 _BUSINESS_AUTO_PHRASE = "business auto"
 
-_OTHER_LINE_DECLARATION_PHRASES = (
-    "umbrella",
-    "schedule of underlying",
-    "commercial general liability",
-    "general liability coverage part",
-    "general liability coverage form",
-    "cgl declarations",
-    "commercial package policy",
-    "commercial package declarations",
-    "businessowners policy",
-    "business owners policy",
-    "businessowner policy",
-)
+_BUSINESS_AUTO_FALLBACK_BLOCKERS = ("schedule of underlying",)
 
 _AUTO_COVERAGE_CO_SIGNALS = (
     "auto coverage part",
@@ -72,10 +60,6 @@ def matches_commercial_auto_policy_text(text: str) -> bool:
         return False
     if any(phrase in text for phrase in _COMMERCIAL_AUTO_DIRECT_PHRASES):
         return True
-    if _BUSINESS_AUTO_PHRASE in text and not any(
-        phrase in text for phrase in _OTHER_LINE_DECLARATION_PHRASES
-    ):
-        return True
     has_auto_co_signal = any(phrase in text for phrase in _AUTO_COVERAGE_CO_SIGNALS)
     if "motor truck cargo" in text and has_auto_co_signal:
         return True
@@ -86,3 +70,14 @@ def matches_commercial_auto_policy_text(text: str) -> bool:
     if any(phrase in text for phrase in _PERSONAL_AUTO_GUARD_PHRASES):
         return False
     return "cargo" in text and "cargo van" not in text and has_auto_co_signal
+
+
+def matches_commercial_auto_fallback_policy_text(text: str) -> bool:
+    """Return True when text no other line hint claimed reads as Business Auto.
+
+    Runs after every line hint in infer_policy_type_hint, so a document of
+    another line that only mentions a business auto policy keeps its own route.
+    """
+    if not text or _BUSINESS_AUTO_PHRASE not in text:
+        return False
+    return not any(phrase in text for phrase in _BUSINESS_AUTO_FALLBACK_BLOCKERS)

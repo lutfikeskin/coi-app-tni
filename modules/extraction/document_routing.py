@@ -54,7 +54,10 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
     text = processor.early_page_text_lower()
     if not text:
         return None
-    from .product_profiles import match_registered_policy_text
+    from .product_profiles import (
+        match_registered_fallback_policy_text,
+        match_registered_policy_text,
+    )
 
     matched = match_registered_policy_text(text)
     if matched:
@@ -84,7 +87,7 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
         return "umbrella"
     if "your car" in text and ("automobile policy" in text or "automobile insurance" in text):
         return "personal_auto"
-    return None
+    return match_registered_fallback_policy_text(text)
 
 
 def infer_document_type_hint(processor: PdfProcessor) -> str | None:
