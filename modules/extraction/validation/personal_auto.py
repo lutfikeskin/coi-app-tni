@@ -8,7 +8,7 @@ from typing import Any
 
 from core.coverage_ontology import COVERAGE_REGISTRY, is_coverage_allowed_for_policy_type
 from utils.naic_utils import normalize_naic
-from utils.vehicle_utils import normalize_vin
+from utils.vehicle_utils import normalize_vin, parse_vehicle_year
 
 from .result import ValidationFinding, ValidationResult
 
@@ -53,10 +53,12 @@ _REQUIRED_POLICY_DOCUMENTS = frozenset(
         "renewal_declarations",
         "certificate_of_insurance",
         "memorandum",
-        "application",
         "endorsement",
     }
 )
+# Model years before 1981 predate the 17-character VIN standard (49 CFR 565),
+# so their printed identifiers are irregular and cannot be corrected.
+_FIRST_STANDARD_VIN_MODEL_YEAR = 1981
 
 
 def _is_present(value: Any) -> bool:
@@ -228,6 +230,7 @@ def _validate_required_core_fields(
                     f"{section_path}.expiration_date",
                     entity_key,
                     _MISSING_EXPIRATION_DATE,
+                    severity="WARNING",
                 )
             )
         insured_val = section.get("insured_name")
@@ -240,6 +243,7 @@ def _validate_required_core_fields(
                     f"{section_path}.insured_name",
                     entity_key,
                     _MISSING_INSURED_NAME,
+                    severity="WARNING",
                 )
             )
         if not _is_present(section.get("carrier_name")):
@@ -249,6 +253,7 @@ def _validate_required_core_fields(
                     f"{section_path}.carrier_name",
                     entity_key,
                     _MISSING_CARRIER_NAME,
+                    severity="WARNING",
                 )
             )
 
@@ -304,21 +309,40 @@ def _validate_date_ranges(
             )
 
 
+def _legacy_vin_key(value: Any) -> str:
+    return str(value).strip().upper()
+
+
+def _is_pre_standard_vin_vehicle(row: Mapping[str, Any]) -> bool:
+    year = parse_vehicle_year(row.get("year"))
+    return year is not None and year < _FIRST_STANDARD_VIN_MODEL_YEAR
+
+
 def _validate_vehicles(result: Mapping[str, Any], findings: list[ValidationFinding]) -> set[str]:
+    """Flag invalid VINs and return the identifiers coverages may reference.
+
+    A pre-1981 vehicle's non-standard VIN is a WARNING (REVIEW), not an ERROR,
+    and stays referenceable by its coverages; every other invalid VIN is an
+    ERROR.
+    """
     valid_vins: set[str] = set()
     for index, vehicle in enumerate(_as_list(result.get("vehicles"))):
         row = vehicle if isinstance(vehicle, dict) else {}
         raw_vin = row.get("vin")
         normalized = normalize_vin(raw_vin) if _is_present(raw_vin) else None
         if _is_present(raw_vin) and normalized is None:
+            pre_standard = _is_pre_standard_vin_vehicle(row)
             findings.append(
                 _finding(
                     "INVALID_VIN",
                     f"vehicles[{index}].vin",
                     f"vehicle[{index}]",
                     _INVALID_VIN,
+                    severity="WARNING" if pre_standard else "ERROR",
                 )
             )
+            if pre_standard:
+                valid_vins.add(_legacy_vin_key(raw_vin))
         if normalized is not None:
             valid_vins.add(normalized)
     return valid_vins
@@ -584,8 +608,8 @@ def _validate_vehicle_references(
         raw_vin = row.get("vehicle_vin")
         if not _is_present(raw_vin):
             continue
-        normalized = normalize_vin(raw_vin)
-        if normalized is None or normalized not in valid_vins:
+        reference = normalize_vin(raw_vin) or _legacy_vin_key(raw_vin)
+        if reference not in valid_vins:
             findings.append(
                 _finding(
                     "BROKEN_VEHICLE_REFERENCE",

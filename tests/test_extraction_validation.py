@@ -433,3 +433,126 @@ def test_personal_auto_validation_passes_valid_policy_without_commercial_auto_ch
     result = profile.validate_result(valid_payload)
     assert len(result) == 0
     assert derive_system_review_disposition(True, result).disposition == "PASS"
+
+
+def _personal_auto_declarations_payload(**policy_overrides):
+    policy = {
+        "policy_number": "PA-TEST-0001",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2026-07-01",
+        "insured_name": "Test Insured",
+        "carrier_name": "Example Mutual",
+    }
+    policy.update(policy_overrides)
+    return {
+        "classification": {
+            "document_type": "declarations_page",
+            "policy_type": "personal_auto",
+        },
+        "policy": policy,
+        "vehicles": [],
+        "coverages": [],
+    }
+
+
+def test_personal_auto_application_without_policy_number_is_not_blocked():
+    # Applications are issued before a policy number exists; commercial auto
+    # does not require one there and neither did the base save path.
+    profile = get_product_profile("personal_auto")
+    payload = _personal_auto_declarations_payload(policy_number=None)
+    payload["classification"]["document_type"] = "application"
+
+    result = profile.validate_result(payload)
+
+    assert "MISSING_POLICY_NUMBER" not in {finding.code for finding in result}
+    assert derive_system_review_disposition(True, result).disposition == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("field", "code"),
+    [
+        ("carrier_name", "MISSING_CARRIER_NAME"),
+        ("insured_name", "MISSING_INSURED_NAME"),
+        ("expiration_date", "MISSING_EXPIRATION_DATE"),
+    ],
+)
+def test_personal_auto_missing_editable_core_field_requires_review_not_block(field, code):
+    profile = get_product_profile("personal_auto")
+    payload = _personal_auto_declarations_payload(**{field: None})
+
+    result = profile.validate_result(payload)
+
+    assert [(finding.code, finding.severity) for finding in result] == [(code, "WARNING")]
+    disposition = derive_system_review_disposition(True, result)
+    assert disposition.disposition == "REVIEW"
+    assert code in disposition.reason_codes
+
+
+@pytest.mark.parametrize(
+    ("field", "code"),
+    [
+        ("policy_number", "MISSING_POLICY_NUMBER"),
+        ("effective_date", "MISSING_EFFECTIVE_DATE"),
+    ],
+)
+def test_personal_auto_missing_policy_number_or_effective_date_still_blocks(field, code):
+    profile = get_product_profile("personal_auto")
+    payload = _personal_auto_declarations_payload(**{field: None})
+
+    result = profile.validate_result(payload)
+
+    assert [(finding.code, finding.severity) for finding in result] == [(code, "ERROR")]
+    assert derive_system_review_disposition(True, result).disposition == "BLOCK"
+
+
+def test_personal_auto_pre_1981_short_vin_requires_review_not_block():
+    # Model years before 1981 predate the 17-character VIN standard, so the
+    # printed identifier cannot be corrected to a modern VIN.
+    profile = get_product_profile("personal_auto")
+    legacy_vin = "1A23B456789"
+    payload = _personal_auto_declarations_payload()
+    payload["vehicles"] = [{"year": "1972", "make": "Example", "vin": legacy_vin}]
+    payload["coverages"] = [
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "limit_structure": "deductible_only",
+            "limits": {},
+            "deductible": 500,
+            "vehicle_vin": legacy_vin,
+        }
+    ]
+
+    result = profile.validate_result(payload)
+    metadata = build_validation_metadata(result)
+
+    assert [(finding.code, finding.severity) for finding in result] == [("INVALID_VIN", "WARNING")]
+    disposition = derive_system_review_disposition(True, metadata)
+    assert disposition.disposition == "REVIEW"
+    assert disposition.reason_codes == ("INVALID_VIN",)
+    assert legacy_vin not in str(metadata)
+
+
+@pytest.mark.parametrize("year", [2015, None])
+def test_personal_auto_modern_or_undated_invalid_vin_still_blocks(year):
+    profile = get_product_profile("personal_auto")
+    payload = _personal_auto_declarations_payload()
+    payload["vehicles"] = [{"year": year, "make": "Example", "vin": "1A23B456789"}]
+    payload["coverages"] = [
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "limit_structure": "deductible_only",
+            "limits": {},
+            "deductible": 500,
+            "vehicle_vin": "1A23B456789",
+        }
+    ]
+
+    result = profile.validate_result(payload)
+
+    assert {(finding.code, finding.severity) for finding in result} == {
+        ("INVALID_VIN", "ERROR"),
+        ("BROKEN_VEHICLE_REFERENCE", "ERROR"),
+    }
+    assert derive_system_review_disposition(True, result).disposition == "BLOCK"
