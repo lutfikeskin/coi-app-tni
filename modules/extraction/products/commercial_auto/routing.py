@@ -23,14 +23,33 @@ _COMMERCIAL_AUTO_DIRECT_PHRASES = (
     "unladen liability",
 )
 
-# "Business auto" also covers "business automobile". Umbrella, excess, CGL,
-# BOP, package, personal auto and cargo declarations often mention a business
-# auto policy (for example in a schedule of underlying insurance), so the
-# phrase is only a fallback: infer_policy_type_hint asks for it after every
-# other line hint has declined the text.
+# Umbrella, excess, CGL, BOP, package, personal auto, cargo and workers
+# compensation declarations often mention a business auto policy (for example
+# in a schedule of underlying insurance), so a bare "business auto" mention is
+# not a routing signal and such documents go to the classifier. Only Business
+# Auto declarations or coverage-form wording counts, and only as a fallback:
+# infer_policy_type_hint asks for it after every other line hint has declined
+# the text. "business auto" also covers "business automobile".
 _BUSINESS_AUTO_PHRASE = "business auto"
 
-_BUSINESS_AUTO_FALLBACK_BLOCKERS = ("schedule of underlying",)
+_BUSINESS_AUTO_DECLARATION_PHRASES = (
+    "business auto declarations",
+    "business automobile declarations",
+    "business auto policy declarations",
+    "business automobile policy declarations",
+    "business auto coverage form",
+    "business automobile coverage form",
+)
+
+_BUSINESS_AUTO_CO_SIGNAL = "covered autos"
+
+_BUSINESS_AUTO_FALLBACK_BLOCKERS = (
+    "schedule of underlying",
+    "underlying insurance",
+    "underlying polic",
+    "excess liability",
+    "follow form",
+)
 
 _AUTO_COVERAGE_CO_SIGNALS = (
     "auto coverage part",
@@ -76,8 +95,14 @@ def matches_commercial_auto_fallback_policy_text(text: str) -> bool:
     """Return True when text no other line hint claimed reads as Business Auto.
 
     Runs after every line hint in infer_policy_type_hint, so a document of
-    another line that only mentions a business auto policy keeps its own route.
+    another line that mentions a business auto policy keeps its own route. A
+    bare mention, or one in an underlying or excess schedule, returns False so
+    the classifier decides.
     """
     if not text or _BUSINESS_AUTO_PHRASE not in text:
         return False
-    return not any(phrase in text for phrase in _BUSINESS_AUTO_FALLBACK_BLOCKERS)
+    if any(phrase in text for phrase in _BUSINESS_AUTO_FALLBACK_BLOCKERS):
+        return False
+    return _BUSINESS_AUTO_CO_SIGNAL in text or any(
+        phrase in text for phrase in _BUSINESS_AUTO_DECLARATION_PHRASES
+    )

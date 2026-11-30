@@ -215,9 +215,27 @@ class TestInferPolicyTypeHint:
     @pytest.mark.parametrize(
         "text",
         [
+            "excess liability policy declarations underlying insurance: "
+            "business auto 1,000,000 csl",
+            "follow form excess declarations underlying policies business auto policy",
+            "workers compensation and employers liability declarations business auto",
+            "excess liability declarations underlying insurance business auto "
+            "coverage form 1,000,000 each accident",
+        ],
+    )
+    def test_bare_business_auto_mention_leaves_the_route_to_the_classifier(
+        self, stub_pdf_processor, text
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
             "business auto declarations item two schedule of coverages and covered autos "
             "covered autos liability 1,000,000 each accident",
             "business automobile policy declarations schedule of covered autos you own",
+            "business auto coverage form ca 00 01 schedule of coverages",
+            "named insured business auto policy item two covered autos symbol 1",
         ],
     )
     def test_genuine_business_auto_declarations_route_to_commercial_auto(
@@ -284,6 +302,29 @@ class TestResolveRoutingBusinessAutoMention:
         )
         assert decision.classification["policy_type"] == "umbrella"
         assert decision.scoped_policy_type == "umbrella"
+
+    def test_excess_declarations_listing_business_auto_ask_the_classifier(self, stub_pdf_processor):
+        calls = []
+
+        def classify_fn():
+            calls.append(True)
+            return {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+            }
+
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "Excess Liability Policy Declarations Underlying Insurance: "
+                "Business Auto 1,000,000 CSL"
+            ),
+            user_policy_type=None,
+            classify_fn=classify_fn,
+        )
+        assert calls
+        assert decision.skip_reason == "llm"
+        assert decision.scoped_policy_type is None
 
     def test_user_selected_product_type_still_overrides(self, stub_pdf_processor):
         def classify_fn():
