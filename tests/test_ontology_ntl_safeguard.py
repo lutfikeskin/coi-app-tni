@@ -50,6 +50,10 @@ from modules.extraction.extraction_types import ExtractionContext
 from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
 from reporting.acord_view import build_acord_view, build_acord_view_from_orm_policy
 
+NTL_MISSING_LIMIT_WARNING = (
+    "Non-Trucking Liability is on the policy but has no limit; it will be left off the certificate."
+)
+
 
 class _StubPdfProcessor:
     def get_dimensions(self) -> list[dict]:
@@ -736,9 +740,14 @@ def test_coi_validation_and_query_defaults_respect_ntl_only_policy():
     assert errors == []
     assert "No coverage sections are selected." not in warnings
 
+    # A missing NTL limit cannot be fixed from the COI form, and the generator
+    # drops NTL without a limit, so it is a warning rather than a blocking error.
     missing_limit_payload = {**payload, "non_trucking_liability_limit": ""}
-    err2, _ = validate_coi_generation(missing_limit_payload, _holder(), "Additional Insured", [])
-    assert any("Non-Trucking Liability" in msg for msg in err2)
+    err2, warn2 = validate_coi_generation(
+        missing_limit_payload, _holder(), "Additional Insured", []
+    )
+    assert not any("Non-Trucking Liability" in msg for msg in err2)
+    assert NTL_MISSING_LIMIT_WARNING in warn2
 
     # Compose defaults must keep Primary Auto Liability unchecked even if ORM has_auto_liability=True.
     query_service = CoiQueryService(session=None)
@@ -766,3 +775,48 @@ def test_coi_validation_and_query_defaults_respect_ntl_only_policy():
     assert explicit["has_non_trucking_liability"] is True
     assert explicit["non_trucking_liability_limit"] == "$1,000,000 CSL"
     assert explicit["non_trucking_liability_label"] == "Bobtail Liability"
+
+
+def test_missing_ntl_limit_warns_and_is_left_off_the_certificate():
+    policy = _orm_policy(
+        [
+            _orm_coverage(
+                coverage_code="NTL",
+                family=CoverageFamily.NON_TRUCKING_LIABILITY,
+                combined_single_limit=1_000_000,
+            )
+        ],
+        policy_number="NTL-700",
+    )
+    payload = COIService.build_generation_payload(
+        policy, overrides={"coi_type": "Additional Insured"}
+    )
+
+    # A valid NTL row still validates cleanly and renders in the Other Policy row.
+    errors, warnings = validate_coi_generation(payload, _holder(), "Additional Insured", [])
+    assert errors == []
+    assert NTL_MISSING_LIMIT_WARNING not in warnings
+    widgets = _generate_unflattened_widgets(payload, _holder())
+    assert widgets["other_box"] == "Non-Trucking Liability"
+    assert widgets["other_limit"] == "$1,000,000 CSL"
+    assert widgets["other_policy"] == "NTL-700"
+
+    # Without a limit, NTL is a warning, not a blocking error, and the
+    # certificate leaves it off instead of printing a blank limit.
+    for blank in ("", None, "N/A"):
+        missing = {**payload, "non_trucking_liability_limit": blank}
+        errors, warnings = validate_coi_generation(missing, _holder(), "Additional Insured", [])
+        assert errors == []
+        assert NTL_MISSING_LIMIT_WARNING in warnings
+        assert "NTL-700" not in " ".join(warnings)
+
+    missing = {**payload, "non_trucking_liability_limit": ""}
+    widgets = _generate_unflattened_widgets(missing, _holder())
+    assert widgets.get("other_box", "") == ""
+    assert widgets.get("other_limit", "") == ""
+    assert "Non-Trucking" not in widgets.get("description", "")
+
+    # Other missing limits keep blocking generation.
+    cargo_missing = {**payload, "has_cargo": True, "cargo_limit": ""}
+    errors, _ = validate_coi_generation(cargo_missing, _holder(), "Additional Insured", [])
+    assert "Motor Truck Cargo is selected but cargo limit is missing." in errors

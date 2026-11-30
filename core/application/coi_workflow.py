@@ -487,7 +487,12 @@ def validate_coi_generation(
     if p_data.get("has_non_trucking_liability") and not has_meaningful_limit(
         p_data.get("non_trucking_liability_limit")
     ):
-        errors.append("Non-Trucking Liability is selected but its limit is missing.")
+        # The COI form has no NTL limit input, so an error here could never be
+        # cleared; the generator already leaves NTL off when its limit is blank.
+        warnings.append(
+            "Non-Trucking Liability is on the policy but has no limit; "
+            "it will be left off the certificate."
+        )
     if p_data.get("has_cargo") and not has_meaningful_limit(p_data.get("cargo_limit")):
         errors.append("Motor Truck Cargo is selected but cargo limit is missing.")
     if p_data.get("has_reefer"):
