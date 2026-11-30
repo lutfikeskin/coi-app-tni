@@ -371,3 +371,47 @@ def test_prompts_align_with_new_coverage_codes_and_base_declarations_fields():
     coi_prompt = get_extract_coi_prompt()
     for token in ("UIM_PD", "MI_PPI", "NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"):
         assert token in coi_prompt
+
+
+# Pre-#164 POLICY DECLARATIONS guidance (base 2458b032), plus the insured address
+# line #164 added for schema fields the base prompt never named.
+_BASE_DECLARATIONS_LINES = (
+    "- Distinguish between Carrier (Risk Bearer) and Agency (Broker). Extract Carrier only.",
+    '- carrier_name: The brand name shown prominently on the document (e.g. "Progressive", '
+    '"GEICO", "Allstate"). This is what the customer recognizes.',
+    "- underwriter_name: The legal underwriting entity, often shown in smaller text near "
+    'declarations as "Underwritten by:" or in fine print.',
+    "- If only one name appears, populate carrier_name with it and leave underwriter_name null.",
+    "- If both appear, populate both.",
+    "- Never invent an underwriter; return null if unsure.",
+    "- naic_number: insurer NAIC from declarations/schedules only; do not use producer/agency "
+    "license numbers.",
+    "- effective_date / expiration_date: use YYYY-MM-DD when the document shows a full parseable "
+    "date; otherwise use the string as printed.",
+    "- premium: copy the grand total as printed (string); do not compute or invent totals.",
+    "- insured_name: the named insured exactly as printed (the human or entity the policy is "
+    "issued to).",
+    "- insured_address / insured_city / insured_state_code / insured_zip: mailing address "
+    "components; insured_state_code is the 2-letter US state code, when visible.",
+    "- business_name: populate ONLY when the named insured is a business entity (LLC, Inc., "
+    'Corp., Co., Ltd., Trust, or includes "DBA"/"trading as" with a company name). Capture the '
+    'entity name exactly as printed. For "John Smith DBA Smith Trucking" set '
+    'insured_name="John Smith" and business_name="Smith Trucking". If the named insured is one '
+    "or more individuals with no business qualifier, leave business_name null.",
+)
+
+
+def _declarations_lines(prompt: str) -> list[str]:
+    block = prompt.split("--- POLICY DECLARATIONS ---", 1)[1].split("\n    ---", 1)[0]
+    return [line.strip() for line in block.splitlines() if line.strip()]
+
+
+def test_full_policy_declarations_block_keeps_base_guidance_for_auto_products():
+    for policy_type in ("commercial_auto", "personal_auto"):
+        for kwargs in (
+            {"user_policy_type": policy_type},
+            {"scoped_policy_type": policy_type},
+        ):
+            prompt = get_extract_all_prompt("{}", **kwargs)
+            assert _declarations_lines(prompt) == list(_BASE_DECLARATIONS_LINES), kwargs
+            assert "insured_zip & state" not in prompt

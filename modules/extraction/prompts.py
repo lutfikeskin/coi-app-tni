@@ -110,15 +110,18 @@ def get_extract_all_prompt(
 
     declarations_block = """
     --- POLICY DECLARATIONS ---
-    - Distinguish Carrier (Risk Bearer) from Agency (Broker); extract Carrier only.
-    - carrier_name: Prominent brand name (e.g. "Progressive", "GEICO", "Allstate").
-    - underwriter_name: Legal underwriting entity ("Underwritten by:" / fine print). If only one name appears, set carrier_name and leave underwriter_name null; if both appear, populate both. Never invent an underwriter.
-    - naic_number: Insurer NAIC from declarations/schedules only; never use producer/agency license numbers.
-    - effective_date / expiration_date: YYYY-MM-DD when parseable; otherwise copy as printed.
-    - premium: Copy the grand total as printed (string); do not compute or invent totals.
-    - insured_name: Named insured as printed.
-    - insured_address / insured_city / insured_state_code / insured_zip & state: Mailing address components and 2-letter US state code when visible.
-    - business_name: Populate ONLY for business entities (LLC, Inc., Corp., Co., Ltd., Trust, or DBA company; e.g. "John Smith DBA Smith Trucking" -> insured_name="John Smith", business_name="Smith Trucking"); null for individuals.
+    - Distinguish between Carrier (Risk Bearer) and Agency (Broker). Extract Carrier only.
+    - carrier_name: The brand name shown prominently on the document (e.g. "Progressive", "GEICO", "Allstate"). This is what the customer recognizes.
+    - underwriter_name: The legal underwriting entity, often shown in smaller text near declarations as "Underwritten by:" or in fine print.
+    - If only one name appears, populate carrier_name with it and leave underwriter_name null.
+    - If both appear, populate both.
+    - Never invent an underwriter; return null if unsure.
+    - naic_number: insurer NAIC from declarations/schedules only; do not use producer/agency license numbers.
+    - effective_date / expiration_date: use YYYY-MM-DD when the document shows a full parseable date; otherwise use the string as printed.
+    - premium: copy the grand total as printed (string); do not compute or invent totals.
+    - insured_name: the named insured exactly as printed (the human or entity the policy is issued to).
+    - insured_address / insured_city / insured_state_code / insured_zip: mailing address components; insured_state_code is the 2-letter US state code, when visible.
+    - business_name: populate ONLY when the named insured is a business entity (LLC, Inc., Corp., Co., Ltd., Trust, or includes "DBA"/"trading as" with a company name). Capture the entity name exactly as printed. For "John Smith DBA Smith Trucking" set insured_name="John Smith" and business_name="Smith Trucking". If the named insured is one or more individuals with no business qualifier, leave business_name null.
     """
 
     if is_personal_auto:

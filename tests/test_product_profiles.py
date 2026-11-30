@@ -32,8 +32,8 @@ from modules.extraction.schemas import (
 
 # Approved coverage contract and shared COI rows; source goldens remain independently reviewed.
 EXPECTED_PARITY_HASHES = {
-    "full_prompt_unpinned": "08549112262bb8afc494ee2d20e9937d3f9fd30b33c4f3b1aaa74be578902fa2",
-    "full_prompt_pinned_with_hint": "05597eae08219dcac43503293293f153bb87a844e6de387e9797defab87df7cf",
+    "full_prompt_unpinned": "326edb23640745fa9ecb8f8abbe5fecba4b4fb410f34de938e0bd85700a1f195",
+    "full_prompt_pinned_with_hint": "8e2687597dd0478d3abe0d7d126ec3ce457f951f29c4179202a305e88d77b417",
     "coi_prompt_pinned_with_hint": "5f58dbccdd6ffa2d0e0459e239a85253effe2e157acf4d9c3fe379d61d43a34b",
     "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
     "full_policy_schema": "1f09c63cd96ed886db4f05619cb0d4b881d6a9ad3bf8eb5425868627ff1cd8d0",
