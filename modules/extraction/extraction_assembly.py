@@ -231,6 +231,17 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
                 f"Aligned {code} code with its explicit combined single limit."
             )
         registry = COVERAGE_REGISTRY.get(code)
+        # NTL, Bobtail and Unladen used to sit in the auto_liability family.
+        # Realign only that legacy label; any other family mismatch still fails.
+        if (
+            registry
+            and code in NON_TRUCKING_CODES
+            and c.get("family") == CoverageFamily.AUTO_LIABILITY
+        ):
+            c["family"] = registry["family"]
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} family with its registry entry."
+            )
         allowed_structures = (
             set(registry.get("allowed_limit_structures") or [registry["limit_structure"]])
             if registry

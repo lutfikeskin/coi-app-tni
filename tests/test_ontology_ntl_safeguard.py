@@ -456,6 +456,76 @@ def test_assembly_keeps_csl_bobtail_isolated_from_primary_auto_liability():
     assert assembled["policy"]["non_trucking_liability_label"] == "Bobtail Liability"
 
 
+def _assemble_single_coverage(file_hash: str, coverage: dict) -> dict:
+    ctx = ExtractionContext(
+        file_bytes=b"%PDF",
+        file_hash=file_hash,
+        classification={"document_type": "declarations_page", "policy_type": "commercial_auto"},
+        extracted_data={
+            "policy": {
+                "policy_number": "SYN-NTL-1",
+                "effective_date": "2026-01-01",
+                "expiration_date": "2027-01-01",
+            },
+            "coverages": [coverage],
+            "vehicles": [],
+            "drivers": [],
+        },
+    )
+    return assemble_extraction_result(ctx, _StubPdfProcessor())
+
+
+@pytest.mark.parametrize("code", ["NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"])
+def test_assembly_realigns_legacy_auto_liability_family_on_ntl_rows(code):
+    assembled = _assemble_single_coverage(
+        f"legacy-family-{code}",
+        {
+            "coverage_code": code,
+            "family": "auto_liability",
+            "limit_structure": "csl",
+            "limits": {"combined_single_limit": 1_000_000},
+        },
+    )
+
+    assert [c["coverage_code"] for c in assembled["coverages"]] == [code]
+    assert assembled["coverages"][0]["family"] == CoverageFamily.NON_TRUCKING_LIABILITY
+    assert assembled["extraction_audit"]["rejected_coverages"] == []
+    assert f"Aligned {code} family with its registry entry." in (
+        assembled["extraction_audit"].get("ontology_notes") or []
+    )
+    assert assembled["policy"]["has_auto_liability"] is False
+    assert assembled["policy"]["has_non_trucking_liability"] is True
+
+
+@pytest.mark.parametrize(
+    ("code", "family", "limit_structure", "limits"),
+    [
+        ("NTL", "general_liability", "csl", {"combined_single_limit": 1_000_000}),
+        ("NTL", "cargo", "csl", {"combined_single_limit": 1_000_000}),
+        ("AUTO_LIAB_CSL", "non_trucking_liability", "csl", {"combined_single_limit": 1_000_000}),
+    ],
+)
+def test_assembly_still_rejects_other_wrong_families(code, family, limit_structure, limits):
+    assembled = _assemble_single_coverage(
+        f"wrong-family-{code}-{family}",
+        {
+            "coverage_code": code,
+            "family": family,
+            "limit_structure": limit_structure,
+            "limits": limits,
+        },
+    )
+
+    assert assembled["coverages"] == []
+    rejected = assembled["extraction_audit"]["rejected_coverages"]
+    assert [r["coverage_code"] for r in rejected] == [code]
+    assert "Family mismatch" in rejected[0]["reason"]
+    assert not any(
+        "family with its registry entry" in note
+        for note in assembled["extraction_audit"].get("ontology_notes") or []
+    )
+
+
 def test_apply_derived_limit_display_clears_primary_auto_for_ntl_only():
     policy = {"has_auto_liability": True, "liability_limit": "$1,000,000"}
     coverages = [
