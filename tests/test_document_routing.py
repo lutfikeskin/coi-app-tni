@@ -140,6 +140,59 @@ class TestInferPolicyTypeHint:
     ):
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (
+                "commercial umbrella liability policy declarations schedule of underlying "
+                "insurance business auto liability 1,000,000 each accident",
+                "umbrella",
+            ),
+            (
+                "umbrella policy declarations schedule of underlying insurance "
+                "business automobile policy employers liability",
+                "umbrella",
+            ),
+            (
+                "commercial general liability coverage part declarations "
+                "other coverages written: business auto",
+                "general_liability",
+            ),
+            (
+                "businessowners policy declarations hired and non-owned auto "
+                "see business auto policy for owned autos",
+                "bop",
+            ),
+            (
+                "commercial package policy declarations coverage parts: "
+                "commercial property, business auto",
+                "commercial_package",
+            ),
+            (
+                "excess liability policy declarations schedule of underlying "
+                "insurance business auto 1,000,000 combined single limit",
+                None,
+            ),
+        ],
+    )
+    def test_business_auto_mention_does_not_override_other_line_declarations(
+        self, stub_pdf_processor, text, expected
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "business auto declarations item two schedule of coverages and covered autos "
+            "covered autos liability 1,000,000 each accident",
+            "business automobile policy declarations schedule of covered autos you own",
+        ],
+    )
+    def test_genuine_business_auto_declarations_route_to_commercial_auto(
+        self, stub_pdf_processor, text
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
+
     def test_personal_auto(self, stub_pdf_processor):
         text = "personal auto policy your car automobile insurance"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "personal_auto"
@@ -180,6 +233,39 @@ class TestRoutingNeedsLlmClassifier:
         assert not routing_needs_llm_classifier(
             None, None, "commercial_auto", "certificate_of_insurance"
         )
+
+
+class TestResolveRoutingBusinessAutoMention:
+    def test_umbrella_declarations_listing_business_auto_keep_umbrella_route(
+        self, stub_pdf_processor
+    ):
+        def classify_fn():
+            raise AssertionError("text hints should decide this route")
+
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "Umbrella Policy Declarations Schedule of Underlying Insurance "
+                "Business Auto Liability 1,000,000 combined single limit"
+            ),
+            user_policy_type=None,
+            classify_fn=classify_fn,
+        )
+        assert decision.classification["policy_type"] == "umbrella"
+        assert decision.scoped_policy_type == "umbrella"
+
+    def test_user_selected_product_type_still_overrides(self, stub_pdf_processor):
+        def classify_fn():
+            raise AssertionError("a user-selected product type skips the classifier")
+
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "Umbrella Policy Declarations Schedule of Underlying Insurance Business Auto"
+            ),
+            user_policy_type="commercial_auto",
+            classify_fn=classify_fn,
+        )
+        assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.skip_reason == "user_pinned"
 
 
 class TestResolveRoutingLlmPath:
