@@ -32,10 +32,9 @@ COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
             "bobtail liability",
             "bobtail",
             "bobtail insurance",
-            "deadhead liability",
         ],
         "audit_patterns": [
-            r"\b(bobtail(?:\s+(?:liability|insurance))?|deadhead(?:\s+liability)?)\b",
+            r"\b(bobtail(?:\s+(?:liability|insurance))?)\b",
         ],
         "policy_types": ("commercial_auto",),
         "requires_limit": True,
@@ -45,9 +44,10 @@ COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
             "unladen liability",
             "unladen",
             "unladen auto liability",
+            "deadhead liability",
         ],
         "audit_patterns": [
-            r"\b(unladen(?:\s+(?:auto\s+)?liability)?)\b",
+            r"\b(unladen(?:\s+(?:auto\s+)?liability)?|deadhead(?:\s+liability)?)\b",
         ],
         "policy_types": ("commercial_auto",),
         "requires_limit": True,

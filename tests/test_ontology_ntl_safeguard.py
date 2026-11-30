@@ -45,6 +45,7 @@ from core.policy_limits import (
 from modules.coi import COIGenerator
 from modules.coi.generator import _build_other_policy_limit_plan
 from modules.extraction.coverage_backfill import synthesize_missing_coverages
+from modules.extraction.coverage_signal_audit import collect_coverage_text_signals
 from modules.extraction.extraction_assembly import assemble_extraction_result
 from modules.extraction.extraction_types import ExtractionContext
 from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
@@ -362,8 +363,8 @@ def test_ntl_bobtail_unladen_registry_accepts_csl_and_occurrence_aggregate(code)
         ("Bobtail", "BOBTAIL_LIAB"),
         ("Bobtail Liability", "BOBTAIL_LIAB"),
         ("Bobtail Insurance", "BOBTAIL_LIAB"),
-        ("Deadhead", "BOBTAIL_LIAB"),
-        ("Deadhead Liability", "BOBTAIL_LIAB"),
+        ("Deadhead", "UNLADEN_LIAB"),
+        ("Deadhead Liability", "UNLADEN_LIAB"),
         ("Unladen", "UNLADEN_LIAB"),
         ("Unladen Liability", "UNLADEN_LIAB"),
         ("Unladen Auto Liability", "UNLADEN_LIAB"),
@@ -383,6 +384,45 @@ def test_ntl_bobtail_unladen_alias_resolution_and_policy_wide_scope(raw_label, e
     assert rows[0]["coverage_code"] == expected_code
     normalized = normalize_extracted_coverages(rows)
     assert normalized[0]["vehicle_vin"] is None
+
+
+class _TextPagesProcessor:
+    def __init__(self, pages: list[str]):
+        self._pages = pages
+
+    def get_page_count(self) -> int:
+        return len(self._pages)
+
+    def extract_text(self, page_indexes: list[int]) -> str:
+        return self._pages[page_indexes[0]]
+
+
+@pytest.mark.parametrize(
+    ("page_text", "expected_code"),
+    [
+        ("Deadhead Liability $1,000,000 CSL", "UNLADEN_LIAB"),
+        ("Deadhead coverage applies while not under dispatch", "UNLADEN_LIAB"),
+        ("Unladen Liability $1,000,000 CSL", "UNLADEN_LIAB"),
+        ("Bobtail Liability $1,000,000 CSL", "BOBTAIL_LIAB"),
+        ("Bobtail Insurance $1,000,000 CSL", "BOBTAIL_LIAB"),
+    ],
+)
+def test_deadhead_is_unladen_not_bobtail_in_extraction_vocabulary(page_text, expected_code):
+    # Deadhead means driving an empty trailer (unladen); bobtail means a
+    # tractor with no trailer at all. The two must not share a code.
+    signals = collect_coverage_text_signals(_TextPagesProcessor([page_text]), "commercial_auto")
+    non_trucking = {
+        code
+        for signal in signals
+        for code in signal["expected_codes"]
+        if code in {"NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"}
+    }
+    assert non_trucking == {expected_code}
+
+    bobtail_aliases = prompt_aliases_for_code("BOBTAIL_LIAB", "commercial_auto")
+    unladen_aliases = prompt_aliases_for_code("UNLADEN_LIAB", "commercial_auto")
+    assert not any("deadhead" in alias for alias in bobtail_aliases)
+    assert "deadhead liability" in unladen_aliases
 
 
 @pytest.mark.parametrize("code", ["NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"])

@@ -258,11 +258,11 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
         "bobtail": "BOBTAIL_LIAB",
         "bobtail liability": "BOBTAIL_LIAB",
         "bobtail insurance": "BOBTAIL_LIAB",
-        "deadhead": "BOBTAIL_LIAB",
-        "deadhead liability": "BOBTAIL_LIAB",
         "unladen": "UNLADEN_LIAB",
         "unladen liability": "UNLADEN_LIAB",
         "unladen auto liability": "UNLADEN_LIAB",
+        "deadhead": "UNLADEN_LIAB",
+        "deadhead liability": "UNLADEN_LIAB",
         "general liability per occurrence": "GL_OCCURRENCE",
         "general liability aggregate": "GL_AGGREGATE",
     }
