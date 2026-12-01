@@ -956,6 +956,240 @@ def test_extraction_context_carries_an_optional_run_handle() -> None:
     assert ExtractionContext(file_bytes=b"", file_hash="h", run_handle=handle).run_handle is handle
 
 
+# --- Milestone 3b, step 5b: the runner, its outcomes and the cache version ----------
+
+
+def _runner_shim_pairs():
+    import modules.extraction.cache_version as shim_cache_version
+    import modules.extraction.extraction_outcomes as shim_extraction_outcomes
+    from policyextract.pipeline import cache_version, extraction_outcomes
+
+    return (
+        (shim_cache_version, cache_version),
+        (shim_extraction_outcomes, extraction_outcomes),
+    )
+
+
+def test_runner_shims_re_export_the_library_objects() -> None:
+    for shim, library in _runner_shim_pairs():
+        _assert_shim_re_exports(shim, library)
+
+
+def test_runner_shims_cover_every_public_library_name() -> None:
+    for shim, library in _runner_shim_pairs():
+        tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
+        public = set()
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef | ast.ClassDef):
+                public.add(node.name)
+            elif isinstance(node, ast.Assign):
+                public.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                public.add(node.target.id)
+        public = {name for name in public if not name.startswith("_")}
+        missing = sorted(public - set(shim.__all__))
+        assert not missing, (shim.__name__, missing)
+
+
+def test_cache_version_shim_keeps_the_private_names_tests_read() -> None:
+    import modules.extraction.cache_version as shim
+    from policyextract.pipeline import cache_version
+
+    for name in (
+        "_ASSEMBLY_HASH_FILES",
+        "_VERIFICATION_HASH_FILES",
+        "_assembly_content_hash",
+        "_verification_content_hash",
+        "_compute_cache_version",
+        "_content_hash",
+    ):
+        assert name in shim.__all__, name
+        assert getattr(shim, name) is getattr(cache_version, name), name
+
+
+def test_cache_version_hashes_only_files_inside_the_package() -> None:
+    import policyextract
+    from policyextract.pipeline import cache_version
+
+    package_root = Path(policyextract.__file__).resolve().parent
+    hashed = cache_version._ASSEMBLY_HASH_FILES + cache_version._VERIFICATION_HASH_FILES
+    for path in hashed:
+        assert path.is_relative_to(package_root), path
+        assert path.is_file(), path
+    # The runner replaced modules/extraction/pipeline.py in place, second in the list.
+    assert cache_version._ASSEMBLY_HASH_FILES[1] == package_root / "pipeline" / "runner.py"
+
+
+def test_app_pipeline_is_a_partial_shim_over_the_library_runner() -> None:
+    from modules.extraction import extraction_local_cache, host_config, pdf_ops
+    from modules.extraction import pipeline as adapter
+    from policyextract.pdf import ops
+    from policyextract.pipeline import runner
+
+    assert adapter.ExtractionPipeline is not runner.ExtractionPipeline
+    assert issubclass(adapter.ExtractionPipeline, runner.ExtractionPipeline)
+    # The adapter builds the application's reader and cache from these module names,
+    # which the pipeline tests patch.
+    assert adapter.PdfProcessor is pdf_ops.PdfProcessor
+    assert issubclass(adapter.PdfProcessor, ops.PdfProcessor)
+    assert adapter.ExtractionCache is extraction_local_cache.ExtractionCache
+    assert adapter.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded
+    assert not hasattr(runner, "SoftTimeLimitExceeded")
+    assert not hasattr(runner, "process_pdf")
+    assert callable(adapter.process_pdf)
+
+
+def test_app_pipeline_wires_the_application_hooks() -> None:
+    from unittest.mock import MagicMock
+
+    from core.application.usage_service import UsageService
+    from modules.extraction import pipeline as adapter
+    from modules.extraction.host_config import SoftTimeLimitExceeded, app_extractor_config
+    from modules.extraction.host_hooks import DatabaseRunObserver, DatabaseUsageMeter
+
+    session = MagicMock()
+    pipeline = adapter.ExtractionPipeline(session, provider=MagicMock())
+    assert pipeline.session is session
+    assert isinstance(pipeline.usage_service, UsageService)
+    assert pipeline._config == app_extractor_config()
+    assert pipeline._reraise == (SoftTimeLimitExceeded,)
+    assert isinstance(pipeline._observer, DatabaseRunObserver)
+    assert pipeline._observer.session is session
+    # One source for the soft limit: the observer re-raises the config's tuple.
+    assert pipeline._observer.reraise == pipeline._config.reraise
+    assert isinstance(pipeline._usage_meter, DatabaseUsageMeter)
+    assert pipeline._usage_meter.usage_service is pipeline.usage_service
+    assert pipeline._cache is None
+
+    service = MagicMock()
+    assert (
+        adapter.ExtractionPipeline(
+            session, provider=MagicMock(), usage_service=service
+        )._usage_meter.usage_service
+        is service
+    )
+
+
+def test_app_pipeline_reads_through_the_application_reader_and_cache(monkeypatch) -> None:
+    from unittest.mock import MagicMock
+
+    from modules.extraction import pipeline as adapter
+
+    pipeline = adapter.ExtractionPipeline(MagicMock(), provider=MagicMock())
+    processor_cls = MagicMock()
+    cache_cls = MagicMock()
+    monkeypatch.setattr(adapter, "PdfProcessor", processor_cls)
+    monkeypatch.setattr(adapter, "ExtractionCache", cache_cls)
+
+    document = object()
+    assert pipeline._open_pdf(b"%PDF", document) is processor_cls.return_value
+    processor_cls.assert_called_once_with(b"%PDF", document=document)
+    cache = pipeline._open_result_cache()
+    assert cache is cache_cls.return_value
+    pipeline._cache_get(cache, "h" * 64, "auto")
+    cache.get.assert_called_once_with("h" * 64, "auto")
+    pipeline._cache_put(cache, "h" * 64, "auto", {"k": 1})
+    cache.save.assert_called_once_with("h" * 64, {"k": 1}, "auto")
+
+
+def test_app_pipeline_imports_no_gemini_adapter_or_redaction() -> None:
+    from modules.extraction import pipeline as adapter
+
+    tree = ast.parse(Path(adapter.__file__).read_text(encoding="utf-8"))
+    imported = {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    imported |= {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    assert not any(name.endswith("gemini_transport") for name in imported), imported
+    assert "policyextract._redaction" not in imported
+
+
+def test_library_runner_defaults_to_in_process_hooks() -> None:
+    from unittest.mock import MagicMock
+
+    from policyextract.config import ExtractorConfig
+    from policyextract.hooks import NullObserver, UnlimitedUsageMeter
+    from policyextract.pipeline.runner import ExtractionPipeline
+
+    provider = MagicMock()
+    pipeline = ExtractionPipeline(provider)
+    assert pipeline._provider is provider
+    assert isinstance(pipeline._observer, NullObserver)
+    assert isinstance(pipeline._usage_meter, UnlimitedUsageMeter)
+    assert pipeline._cache is None
+    assert pipeline._config == ExtractorConfig()
+    assert pipeline._reraise == ()
+    assert pipeline._open_result_cache() is None
+    assert pipeline._cache_get(None, "h", "auto") is None
+    assert pipeline._cache_put(None, "h", "auto", {}) is None
+
+
+def test_library_runner_cache_key_matches_the_app_cache_key() -> None:
+    from unittest.mock import MagicMock
+
+    from modules.extraction.extraction_local_cache import ExtractionCache
+    from policyextract.pipeline.runner import ExtractionPipeline
+
+    class DictCache:
+        def __init__(self) -> None:
+            self.store: dict[str, dict] = {}
+
+        def get(self, key: str) -> dict | None:
+            return self.store.get(key)
+
+        def put(self, key: str, value: dict) -> None:
+            self.store[key] = value
+
+    cache = DictCache()
+    pipeline = ExtractionPipeline(MagicMock(), cache=cache)
+    assert pipeline._open_result_cache() is cache
+    file_hash = "b" * 64
+    for scope in ("auto", "manual_commercial_auto", "manual_auto_declarations_page"):
+        pipeline._cache_put(cache, file_hash, scope, {"scope": scope})
+        assert ExtractionCache._result_storage_key(file_hash, scope) in cache.store
+        assert pipeline._cache_get(cache, file_hash, scope) == {"scope": scope}
+
+
+def test_library_runner_re_raises_only_the_configured_types() -> None:
+    from unittest.mock import MagicMock
+
+    import pytest
+
+    from policyextract.config import ExtractorConfig
+    from policyextract.pipeline.runner import ExtractionPipeline
+
+    class HostLimit(Exception):
+        pass
+
+    pipeline = ExtractionPipeline(MagicMock(), config=ExtractorConfig(reraise=(HostLimit,)))
+    assert pipeline._reraise == (HostLimit,)
+    with pipeline._best_effort():
+        raise RuntimeError("bookkeeping failed")
+    with pytest.raises(HostLimit), pipeline._best_effort():
+        raise HostLimit()
+    with ExtractionPipeline(MagicMock())._best_effort():
+        raise HostLimit()
+
+
+def test_moved_runner_modules_hold_no_app_persistence() -> None:
+    from policyextract.pipeline import cache_version, extraction_outcomes, runner
+
+    for module in (runner, extraction_outcomes, cache_version):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        for word in (
+            "SoftTimeLimitExceeded",
+            "ExtractionRunService",
+            "persist_event",
+            "UsageService",
+            "session",
+            "celery",
+        ):
+            assert word not in source, (module.__name__, word)
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -982,6 +1216,7 @@ _MARKED_SHIMS = frozenset(
         "core/policy_limits.py",
         "core/premium_metadata.py",
         "core/telemetry.py",
+        "modules/extraction/cache_version.py",
         "modules/extraction/coverage_backfill.py",
         "modules/extraction/coverage_registry_minify.py",
         "modules/extraction/coverage_signal_audit.py",
@@ -993,6 +1228,7 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/extraction_hints.py",
         "modules/extraction/extraction_invoke.py",
         "modules/extraction/extraction_local_cache.py",
+        "modules/extraction/extraction_outcomes.py",
         "modules/extraction/extraction_postprocess.py",
         "modules/extraction/extraction_response.py",
         "modules/extraction/extraction_types.py",
@@ -1003,6 +1239,7 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/memo_physical_damage.py",
         "modules/extraction/memo_text.py",
         "modules/extraction/pdf_ops.py",
+        "modules/extraction/pipeline.py",
         "modules/extraction/policy_types.py",
         "modules/extraction/product_profiles.py",
         "modules/extraction/products/commercial_auto/ontology.py",

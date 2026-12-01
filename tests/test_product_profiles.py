@@ -544,6 +544,45 @@ _M3B_SOFT_LIMIT_CHECK = (
     "assert pipeline.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
     "print('ok')"
 )
+# Library paths (Milestone 3b, step 5b): the runner, its outcomes and the cache version
+# live in policyextract.pipeline; modules.extraction.pipeline is the app adapter that
+# subclasses the runner, and the outcomes and cache version paths are identity shims.
+_M3B_RUNNER_SHIM_IMPORTS = (
+    "import modules.extraction.pipeline as s_pipeline\n"
+    "import modules.extraction.extraction_outcomes as s_outcomes\n"
+    "import modules.extraction.cache_version as s_cache_version\n"
+)
+_M3B_RUNNER_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.runner as runner\n"
+    "import policyextract.pipeline.extraction_outcomes as outcomes\n"
+    "import policyextract.pipeline.cache_version as cache_version\n"
+)
+_M3B_RUNNER_IDENTITY_CHECK = (
+    "assert issubclass(s_pipeline.ExtractionPipeline, runner.ExtractionPipeline)\n"
+    "assert s_pipeline.ExtractionPipeline is not runner.ExtractionPipeline\n"
+    "assert s_outcomes.success_outcome is outcomes.success_outcome\n"
+    "assert s_outcomes.PipelineReturn is outcomes.PipelineReturn\n"
+    "assert s_cache_version.CACHE_VERSION is cache_version.CACHE_VERSION\n"
+    "assert s_cache_version.POLICY_TYPE_ENUM is runner.POLICY_TYPE_ENUM\n"
+    "assert s_cache_version._ASSEMBLY_HASH_FILES is cache_version._ASSEMBLY_HASH_FILES\n"
+    "from modules.extraction.extraction_local_cache import ExtractionCache\n"
+    "assert ExtractionCache._result_storage_key('f' * 64, 'auto') == (\n"
+    "    runner.result_cache_key(runner.CACHE_VERSION, 'auto', 'f' * 64))\n"
+    "print('ok')"
+)
+# The application entry points reach the adapter through entry.py and the package.
+_M3B_RUNNER_ENTRY_SCRIPTS = (
+    "import modules.extraction.entry\nimport modules.extraction.pipeline as p\n"
+    "import policyextract.pipeline.runner as runner\n"
+    "assert issubclass(p.ExtractionPipeline, runner.ExtractionPipeline)\n"
+    "assert modules.extraction.entry.ExtractionPipeline is p.ExtractionPipeline\n"
+    "print('ok')",
+    "import modules.extraction.pipeline as p\nimport modules.extraction.entry\n"
+    "assert modules.extraction.entry.ExtractionPipeline is p.ExtractionPipeline\n"
+    "print('ok')",
+    "import modules.extraction.host_hooks\nimport policyextract.pipeline.runner\n"
+    "import modules.extraction.pipeline\nprint('ok')",
+)
 
 
 _IMPORT_ISOLATION_SCRIPTS = (
@@ -811,6 +850,17 @@ _IMPORT_ISOLATION_SCRIPTS = (
     + _M3B_SOFT_LIMIT_CHECK,
     "import modules.extraction.host_config\nimport modules.extraction.host_hooks\n"
     + _M3B_SOFT_LIMIT_CHECK,
+    _M3B_RUNNER_SHIM_IMPORTS + _M3B_RUNNER_LIBRARY_IMPORTS + _M3B_RUNNER_IDENTITY_CHECK,
+    (
+        _M3B_RUNNER_LIBRARY_IMPORTS + "import sys\n"
+        "assert runner.ExtractionPipeline(object())._reraise == ()\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules\n"
+        "    if m.split('.')[0] in {'core', 'modules', 'utils', 'celery', 'sqlalchemy', 'loguru'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_RUNNER_SHIM_IMPORTS + _M3B_RUNNER_IDENTITY_CHECK
+    ),
+    *_M3B_RUNNER_ENTRY_SCRIPTS,
 )
 
 

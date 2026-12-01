@@ -38,7 +38,7 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
 
 
 def test_extraction_pipeline_does_not_import_or_construct_gemini_adapter():
-    path = ROOT / "modules" / "extraction" / "pipeline.py"
+    path = ROOT / "policyextract" / "pipeline" / "runner.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     imported_modules: list[str] = []
     constructed_names: list[str] = []

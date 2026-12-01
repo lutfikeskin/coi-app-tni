@@ -63,13 +63,10 @@ def test_cache_identity_includes_personal_auto_validation_and_profiles():
 
 # Milestone 3b moves hashed modules into policyextract and leaves a re-export shim at
 # the old path, so a hash-list entry that still names the old path would silently hash
-# the shim instead of the code. Each move replaces its entries in place; these are the
-# app files still hashed at this step, and the set shrinks with every move.
-_APP_HASHED_FILES = frozenset(
-    {
-        "modules/extraction/pipeline.py",
-    }
-)
+# the shim instead of the code. Each move replaced its entries in place. Since step 5b
+# (the runner and cache_version moved) no app file is hashed: every path is under
+# policyextract/ and resolves from the package itself.
+_APP_HASHED_FILES: frozenset[str] = frozenset()
 # Partial shims hashed on purpose because they still hold code that assembly runs.
 # None since step 2: assembly calls the library refine_vehicle_type and VIN binding.
 _HASHED_PARTIAL_SHIMS: frozenset[str] = frozenset()

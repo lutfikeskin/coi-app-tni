@@ -719,10 +719,11 @@ def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separ
 def test_exception_outcome_keeps_exception_text_out_of_the_event(mock_db_session):
     from core.database import AppEvent
     from modules.extraction.extraction_outcomes import exception_outcome
+    from modules.extraction.host_hooks import DatabaseRunObserver
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
     outcome = exception_outcome(
-        mock_db_session,
+        DatabaseRunObserver(mock_db_session),
         ctx,
         0.0,
         RuntimeError("Insured Ada Lovelace, policy CA-12345678, refused by the provider"),
