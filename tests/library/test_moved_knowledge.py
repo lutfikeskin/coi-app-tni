@@ -1,9 +1,10 @@
-"""Milestone 2 moves: packaged resources and the compatibility shims.
+"""Milestone 2 and 3b moves: packaged resources and the compatibility shims.
 
-The carrier hints exist twice until Milestone 3b: ``CarrierKnowledgeBase`` reads
-``data/carrier_hints.json``, and the contract fingerprint digests the packaged copy
-``policyextract/resources/carrier_hints.json``. The two must stay byte-identical, or
-the fingerprint would describe hints the pipeline does not use.
+The carrier hints exist twice. Since Milestone 3b ``CarrierKnowledgeBase`` reads the
+packaged copy ``policyextract/resources/carrier_hints.json``, which the contract
+fingerprint also digests; ``data/carrier_hints.json`` stays until the maintainer
+approves its removal. The two must stay byte-identical, so the app copy never drifts
+from the hints the pipeline uses and the fingerprint describes.
 """
 
 from __future__ import annotations
@@ -1285,3 +1286,147 @@ def test_no_app_module_wraps_the_milestone_9_marker() -> None:
                 mentions.add(relative)
                 assert _has_one_line_marker(source), relative
     assert mentions >= _MARKED_SHIMS, sorted(_MARKED_SHIMS - mentions)
+
+
+def test_marked_shim_list_is_exactly_the_app_files_carrying_the_marker() -> None:
+    # The other direction of the check above: an app file that carries the marker but
+    # is missing from _MARKED_SHIMS would escape the Milestone 9 inventory.
+    marked = set()
+    for root in _SHIM_ROOTS:
+        for path in (REPO_ROOT / root).rglob("*.py"):
+            if _has_one_line_marker(path.read_text(encoding="utf-8")):
+                marked.add(path.relative_to(REPO_ROOT).as_posix())
+    assert marked == _MARKED_SHIMS, (sorted(marked - _MARKED_SHIMS), sorted(_MARKED_SHIMS - marked))
+
+
+# The application's extraction adapter layer after Milestone 3b: the composition root,
+# the Gemini adapter (until Milestone 3c), the host hooks and configuration, the
+# evaluation harness (until Milestone 5) and the package inits that keep lazy names.
+# Every other module under modules/extraction/ is a compatibility shim.
+_EXTRACTION_ADAPTER_LAYER = frozenset(
+    {
+        "modules/extraction/__init__.py",
+        "modules/extraction/entry.py",
+        "modules/extraction/gemini_transport.py",
+        "modules/extraction/host_config.py",
+        "modules/extraction/host_hooks.py",
+        "modules/extraction/products/__init__.py",
+        "modules/extraction/products/commercial_auto/__init__.py",
+    }
+)
+
+# Old paths of the modules Milestone 3b moved, plus its partial shims.
+_MILESTONE_3B_SHIMS = frozenset(
+    {
+        # Step 1: leaf pipeline helpers and the validation package.
+        "modules/extraction/coverage_backfill.py",
+        "modules/extraction/coverage_signal_audit.py",
+        "modules/extraction/coverage_text_candidates.py",
+        "modules/extraction/extraction_evidence.py",
+        "modules/extraction/extraction_postprocess.py",
+        "modules/extraction/extraction_response.py",
+        "modules/extraction/extraction_types.py",
+        "modules/extraction/memo_text.py",
+        "modules/extraction/policy_types.py",
+        "modules/extraction/strategy.py",
+        "modules/extraction/validation/__init__.py",
+        "modules/extraction/validation/personal_auto.py",
+        "modules/extraction/validation/result.py",
+        # Step 2: assembly and the legacy repairs; the VIN binding (partial shim).
+        "core/extraction_canonical.py",
+        "modules/extraction/extraction_assembly.py",
+        "modules/extraction/gl_flat_limits.py",
+        "modules/extraction/legacy_repairs.py",
+        "modules/extraction/memo_cargo_reefer.py",
+        "modules/extraction/memo_physical_damage.py",
+        # Step 3: prompting, schemas, the product registry and Commercial Auto.
+        "modules/extraction/coverage_registry_minify.py",
+        "modules/extraction/product_profiles.py",
+        "modules/extraction/products/commercial_auto/profile.py",
+        "modules/extraction/products/commercial_auto/prompts.py",
+        "modules/extraction/products/commercial_auto/routing.py",
+        "modules/extraction/products/commercial_auto/schema.py",
+        "modules/extraction/products/commercial_auto/validators.py",
+        "modules/extraction/products/commercial_auto/verification.py",
+        "modules/extraction/prompts.py",
+        "modules/extraction/schemas.py",
+        # Step 4: routing, the knowledge base, hints and invocation.
+        "modules/extraction/document_routing.py",
+        "modules/extraction/extraction_hints.py",
+        "modules/extraction/extraction_invoke.py",
+        "modules/extraction/knowledge_base.py",
+        # Step 5a: correlation ids and the cache scope (partial shims).
+        "core/telemetry.py",
+        "modules/extraction/extraction_local_cache.py",
+        # Step 5b: the runner (the app adapter, a partial shim), outcomes, cache version.
+        "modules/extraction/cache_version.py",
+        "modules/extraction/extraction_outcomes.py",
+        "modules/extraction/pipeline.py",
+    }
+)
+
+
+def test_every_milestone_3b_old_path_is_a_marked_shim() -> None:
+    assert _MILESTONE_3B_SHIMS <= _MARKED_SHIMS, sorted(_MILESTONE_3B_SHIMS - _MARKED_SHIMS)
+    extraction = REPO_ROOT / "modules" / "extraction"
+    unmarked = []
+    for path in sorted(extraction.rglob("*.py")):
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        if "__pycache__" in path.parts or relative.startswith("modules/extraction/evaluation/"):
+            continue
+        if relative not in _EXTRACTION_ADAPTER_LAYER and relative not in _MARKED_SHIMS:
+            unmarked.append(relative)
+    assert not unmarked, unmarked
+    for relative in _EXTRACTION_ADAPTER_LAYER:
+        assert (REPO_ROOT / relative).is_file(), relative
+        assert relative not in _MARKED_SHIMS, relative
+
+
+# Library modules of the Milestone 3b packages that have no identity-shim pair, with
+# the test that covers them instead.
+_MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
+    # Docstring-only package inits: test_library_pipeline_package_init_imports_nothing
+    # and test_library_prompting_and_product_package_inits_import_nothing.
+    "policyextract.pipeline": "docstring-only package",
+    "policyextract.prompting": "docstring-only package",
+    "policyextract.products": "docstring-only package",
+    "policyextract.products.commercial_auto": "docstring-only package",
+    # test_local_cache_re_exports_the_library_cache_scope.
+    "policyextract.pipeline.cache_keys": "scope re-exported by the local cache",
+    # test_app_pipeline_is_a_partial_shim_over_the_library_runner.
+    "policyextract.pipeline.runner": "subclassed by the app adapter",
+}
+
+
+def test_every_moved_library_module_has_an_identity_test() -> None:
+    import policyextract
+
+    package_dir = Path(policyextract.__file__).resolve().parent
+    library_modules = {"policyextract.routing"}
+    for package in ("pipeline", "prompting", "validation", "products"):
+        for path in (package_dir / package).rglob("*.py"):
+            if "__pycache__" in path.parts:
+                continue
+            parts = path.relative_to(package_dir).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            library_modules.add(".".join(("policyextract", *parts)))
+
+    pairs = (
+        *_pipeline_leaf_shim_pairs(),
+        *_assembly_shim_pairs(),
+        *_prompting_and_product_shim_pairs(),
+        *_routing_and_hint_shim_pairs(),
+        *_runner_shim_pairs(),
+        *_ontology_shim_pairs(),
+    )
+    paired = {library.__name__ for _, library in pairs}
+    for shim, _ in pairs:
+        relative = Path(shim.__file__).resolve().relative_to(REPO_ROOT).as_posix()
+        assert relative in _MARKED_SHIMS, relative
+
+    covered = paired | set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR)
+    assert not sorted(library_modules - covered), sorted(library_modules - covered)
+    # No stale exemption: each one names a module that exists and has no pair.
+    assert set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR) <= library_modules
+    assert not paired & set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR)

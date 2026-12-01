@@ -44,10 +44,11 @@ On Windows, use a fresh OS temporary directory for the full suite: private-corpu
 tests intentionally reject `tmp_path` under this repository. The fixture-promotion
 symlink policy test simulates link detection, so it needs no OS symlink privilege.
 Do not weaken the production privacy checks to make an in-repository test temp
-directory work. `data/carrier_hints.json` and its packaged copy
-`policyextract/resources/carrier_hints.json` must stay byte-identical and keep LF
-endings: the pipeline reads the first, the frozen extraction fingerprint digests
-the second, and `.gitattributes` enforces LF. Edit both hints files together;
+directory work. `policyextract/resources/carrier_hints.json` and its app copy
+`data/carrier_hints.json` must stay byte-identical and keep LF endings: the
+pipeline reads the packaged file and the frozen extraction fingerprint digests it,
+and `.gitattributes` enforces LF. The `data/` copy is kept only until the
+maintainer approves its removal. Edit both hints files together;
 `tests/library/test_moved_knowledge.py` checks that they match.
 
 ## Baseline for every change

@@ -4,10 +4,14 @@
 ``UsageService``, each call in its own short accounting session, exactly as
 ``GeminiTransport`` does today. ``DatabaseRunObserver`` records runs, steps and events
 through ``ExtractionRunService`` and ``persist_event`` with the pipeline's rollback
-and warning behaviour. The pipeline and the transport do not call these yet: they
-switch over when they move into the library (Milestones 3b and 3c of the extraction
-library ExecPlan), and the equivalence tests in ``tests/test_host_hooks.py`` keep
-the two paths the same until then.
+and warning behaviour. Since Milestone 3b of the extraction library ExecPlan the
+application's pipeline (``modules.extraction.pipeline.ExtractionPipeline``, the library
+runner wired to these hooks) writes its runs, steps and events through
+``DatabaseRunObserver`` and reads prices from ``DatabaseUsageMeter``. The Gemini
+transport still reserves and settles usage through ``UsageService`` itself; it
+switches to ``DatabaseUsageMeter`` when it moves into the library (Milestone 3c), and
+the equivalence tests in ``tests/test_host_hooks.py`` keep the two paths the same
+until then.
 """
 
 from __future__ import annotations
