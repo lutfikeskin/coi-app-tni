@@ -228,9 +228,14 @@ def test_telemetry_installs_the_salt_reader_for_the_library(monkeypatch) -> None
 def test_caplog_still_sees_library_records_after_the_bridge(caplog) -> None:
     # The bridge stops propagation to the root logger; pytest's caplog must still see
     # library records, as the unchanged Milestone 2 pin in test_moved_knowledge relies on.
+    # caplog.at_level(logger=...) only sets levels. The capture works because pytest's
+    # catching_logs attaches its handler to every logger that is non-propagating when a
+    # test phase starts, so the bridge must be installed before the phase (this module
+    # imports core.logger at collection); a bridge first installed mid-phase is missed.
     from policyextract.ontology.normalization import enrich_coverage_from_registry
 
     assert len(_bridges()) == 1
+    assert caplog.handler in logging.getLogger("policyextract").handlers
     with caplog.at_level(logging.DEBUG, logger="policyextract"):
         enrich_coverage_from_registry({"coverage_code": "NOT_A_REGISTRY_CODE"})
     messages = [r.getMessage() for r in caplog.records if r.name == "policyextract"]
