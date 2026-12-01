@@ -1,8 +1,10 @@
 """The application's hook implementations match what the pipeline and transport do.
 
-Until the pipeline (Milestone 3b) and the Gemini transport (Milestone 3c) move into
-the library and call the hooks, each test runs the current code path and the hook
-on two fresh databases and compares the rows they leave behind.
+The pipeline has moved into the library (Milestone 3b) and records its run through
+``DatabaseRunObserver``, so the observer tests now pin the rows the observer leaves
+behind on two fresh databases. Until the Gemini transport moves (Milestone 3c), the
+meter tests still run ``GeminiTransport`` and ``DatabaseUsageMeter`` on two fresh
+databases and compare the rows.
 """
 
 from __future__ import annotations
