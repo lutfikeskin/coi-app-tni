@@ -321,6 +321,43 @@ _M3B_LEAF_IDENTITY_CHECK = (
     "print('ok')"
 )
 
+# Library paths (Milestone 3b, step 2): assembly, the legacy repairs and the memo and GL
+# repairs live in policyextract.pipeline, and the VIN binding in
+# policyextract.pipeline.canonical. core.extraction_canonical keeps
+# canonicalize_extraction_payload and re-exports the binding.
+_M3B_ASSEMBLY_SHIM_IMPORTS = (
+    "import core.extraction_canonical as s_canonical\n"
+    "import modules.extraction.extraction_assembly as s_extraction_assembly\n"
+    "import modules.extraction.gl_flat_limits as s_gl_flat_limits\n"
+    "import modules.extraction.legacy_repairs as s_legacy_repairs\n"
+    "import modules.extraction.memo_cargo_reefer as s_memo_cargo_reefer\n"
+    "import modules.extraction.memo_physical_damage as s_memo_physical_damage\n"
+)
+_M3B_ASSEMBLY_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.canonical as canonical\n"
+    "import policyextract.pipeline.extraction_assembly as extraction_assembly\n"
+    "import policyextract.pipeline.gl_flat_limits as gl_flat_limits\n"
+    "import policyextract.pipeline.legacy_repairs as legacy_repairs\n"
+    "import policyextract.pipeline.memo_cargo_reefer as memo_cargo_reefer\n"
+    "import policyextract.pipeline.memo_physical_damage as memo_physical_damage\n"
+)
+_M3B_ASSEMBLY_IDENTITY_CHECK = (
+    "pairs = ((s_extraction_assembly, extraction_assembly),\n"
+    "         (s_gl_flat_limits, gl_flat_limits), (s_legacy_repairs, legacy_repairs),\n"
+    "         (s_memo_cargo_reefer, memo_cargo_reefer),\n"
+    "         (s_memo_physical_damage, memo_physical_damage))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "binder = canonical.bind_single_vehicle_coverage_vins\n"
+    "assert s_canonical.bind_single_vehicle_coverage_vins is binder\n"
+    "assert extraction_assembly.bind_single_vehicle_coverage_vins is binder\n"
+    "import policyextract._util.vehicle as vehicle\n"
+    "assert extraction_assembly.refine_vehicle_type is vehicle.refine_vehicle_type\n"
+    "print('ok')"
+)
+
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
     (
@@ -539,6 +576,14 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
         ")\n"
         "assert not leaked, leaked\n" + _M3B_LEAF_SHIM_IMPORTS + _M3B_LEAF_IDENTITY_CHECK
+    ),
+    _M3B_ASSEMBLY_SHIM_IMPORTS + _M3B_ASSEMBLY_LIBRARY_IMPORTS + _M3B_ASSEMBLY_IDENTITY_CHECK,
+    (
+        _M3B_ASSEMBLY_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_ASSEMBLY_SHIM_IMPORTS + _M3B_ASSEMBLY_IDENTITY_CHECK
     ),
 )
 

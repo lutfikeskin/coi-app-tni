@@ -446,9 +446,11 @@ def test_pipeline_leaf_shims_keep_the_names_callers_reach_through_them() -> None
 
     # The old module exposed the helper it imports; callers may still read it there.
     assert shim_postprocess.is_unset_policy_type is policy_types.is_unset_policy_type
-    # Private helpers gl_flat_limits and the memo_* modules import until they move.
+    # Step 2 moved gl_flat_limits and the memo_* modules, the last outside users of these
+    # private helpers, so the shim no longer re-exports them; the library keeps them.
     for name in ("_money_display", "_money_value", "_page_lines"):
-        assert getattr(shim_candidates, name) is getattr(coverage_text_candidates, name), name
+        assert not hasattr(shim_candidates, name), name
+        assert callable(getattr(coverage_text_candidates, name)), name
 
 
 def test_validation_shim_package_shares_the_library_code_registry() -> None:
@@ -474,6 +476,121 @@ def test_library_pipeline_package_init_imports_nothing() -> None:
     assert isinstance(tree.body[0].value.value, str)
 
 
+# --- Milestone 3b, step 2: assembly, the legacy repairs and the VIN binding ---------
+
+
+def _assembly_shim_pairs():
+    import core.extraction_canonical as core_canonical
+    import modules.extraction.extraction_assembly as shim_extraction_assembly
+    import modules.extraction.gl_flat_limits as shim_gl_flat_limits
+    import modules.extraction.legacy_repairs as shim_legacy_repairs
+    import modules.extraction.memo_cargo_reefer as shim_memo_cargo_reefer
+    import modules.extraction.memo_physical_damage as shim_memo_physical_damage
+    from policyextract.pipeline import (
+        canonical,
+        extraction_assembly,
+        gl_flat_limits,
+        legacy_repairs,
+        memo_cargo_reefer,
+        memo_physical_damage,
+    )
+
+    return (
+        (shim_extraction_assembly, extraction_assembly),
+        (shim_gl_flat_limits, gl_flat_limits),
+        (shim_legacy_repairs, legacy_repairs),
+        (shim_memo_cargo_reefer, memo_cargo_reefer),
+        (shim_memo_physical_damage, memo_physical_damage),
+        (core_canonical, canonical),
+    )
+
+
+def test_assembly_shims_re_export_the_library_objects() -> None:
+    for shim, library in _assembly_shim_pairs():
+        if shim.__name__ == "core.extraction_canonical":
+            # Partial shim: canonicalize_extraction_payload stays in the app.
+            assert (
+                shim.bind_single_vehicle_coverage_vins is library.bind_single_vehicle_coverage_vins
+            )
+            continue
+        _assert_shim_re_exports(shim, library)
+
+
+def test_assembly_shims_cover_every_public_library_name() -> None:
+    for shim, library in _assembly_shim_pairs():
+        if hasattr(library, "__all__"):
+            public = set(library.__all__)
+        else:
+            tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
+            public = set()
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef | ast.ClassDef):
+                    public.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    public.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            public = {name for name in public if not name.startswith("_")} - {"logger"}
+        missing = sorted(public - set(shim.__all__))
+        assert not missing, (shim.__name__, missing)
+
+
+def test_assembly_shims_keep_the_entry_points_tests_and_the_runner_import() -> None:
+    import modules.extraction.extraction_assembly as shim_assembly
+    import modules.extraction.gl_flat_limits as shim_gl
+    import modules.extraction.memo_cargo_reefer as shim_cargo
+    import modules.extraction.memo_physical_damage as shim_damage
+    from policyextract.pipeline import (
+        extraction_assembly,
+        gl_flat_limits,
+        memo_cargo_reefer,
+        memo_physical_damage,
+    )
+
+    pairs = (
+        (shim_assembly, extraction_assembly, "apply_auto_liability_rules"),
+        (shim_assembly, extraction_assembly, "assemble_extraction_result"),
+        (shim_gl, gl_flat_limits, "extract_general_liability_flat_limits"),
+        (shim_gl, gl_flat_limits, "apply_gl_flat_repairs"),
+        (shim_cargo, memo_cargo_reefer, "extract_memo_cargo_reefer_limits"),
+        (shim_damage, memo_physical_damage, "extract_memo_physical_damage_schedule"),
+    )
+    for shim, library, name in pairs:
+        assert name in shim.__all__, name
+        assert getattr(shim, name) is getattr(library, name), name
+
+
+def test_assembly_uses_the_library_vehicle_refinement_and_vin_binding() -> None:
+    import utils.vehicle_utils as app_vehicle
+    from policyextract._util import vehicle
+    from policyextract.pipeline import canonical, extraction_assembly
+
+    # Assembly calls the offline library function (the call passes skip_nhtsa=True), not
+    # the app wrapper that adds the NHTSA decoder; tests patch it on the library module.
+    assert extraction_assembly.refine_vehicle_type is vehicle.refine_vehicle_type
+    assert extraction_assembly.refine_vehicle_type is not app_vehicle.refine_vehicle_type
+    assert (
+        extraction_assembly.bind_single_vehicle_coverage_vins
+        is canonical.bind_single_vehicle_coverage_vins
+    )
+
+
+def test_core_extraction_canonical_keeps_its_canonicalization() -> None:
+    import core.extraction_canonical as core_canonical
+
+    assert core_canonical.canonicalize_extraction_payload.__module__ == "core.extraction_canonical"
+    assert set(core_canonical.__all__) == {
+        "bind_single_vehicle_coverage_vins",
+        "canonicalize_extraction_payload",
+    }
+    payload = {
+        "coverages": [{"family": "physical_damage"}],
+        "vehicles": [{"vin": "1hgcm82633a004352"}],
+        "policy": {},
+    }
+    canonical = core_canonical.canonicalize_extraction_payload(payload)
+    assert canonical["coverages"][0]["vehicle_vin"] == "1HGCM82633A004352"
+    assert "vehicle_vin" not in payload["coverages"][0]
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -494,6 +611,7 @@ _MARKED_SHIMS = frozenset(
         "core/coverage_persistence.py",
         "core/display_format.py",
         "core/document_taxonomy.py",
+        "core/extraction_canonical.py",
         "core/extraction_contract.py",
         "core/platform/pdf_sandbox.py",
         "core/policy_limits.py",
@@ -503,11 +621,16 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/coverage_signal_audit.py",
         "modules/extraction/coverage_text_candidates.py",
         "modules/extraction/extraction_contract.py",
+        "modules/extraction/extraction_assembly.py",
         "modules/extraction/extraction_evidence.py",
         "modules/extraction/extraction_local_cache.py",
         "modules/extraction/extraction_postprocess.py",
         "modules/extraction/extraction_response.py",
         "modules/extraction/extraction_types.py",
+        "modules/extraction/gl_flat_limits.py",
+        "modules/extraction/legacy_repairs.py",
+        "modules/extraction/memo_cargo_reefer.py",
+        "modules/extraction/memo_physical_damage.py",
         "modules/extraction/memo_text.py",
         "modules/extraction/pdf_ops.py",
         "modules/extraction/policy_types.py",

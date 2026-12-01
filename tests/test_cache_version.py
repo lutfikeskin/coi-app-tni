@@ -67,14 +67,8 @@ def test_cache_identity_includes_personal_auto_validation_and_profiles():
 # app files still hashed at this step, and the set shrinks with every move.
 _APP_HASHED_FILES = frozenset(
     {
-        "core/extraction_canonical.py",
         "modules/extraction/coverage_registry_minify.py",
         "modules/extraction/document_routing.py",
-        "modules/extraction/extraction_assembly.py",
-        "modules/extraction/gl_flat_limits.py",
-        "modules/extraction/legacy_repairs.py",
-        "modules/extraction/memo_cargo_reefer.py",
-        "modules/extraction/memo_physical_damage.py",
         "modules/extraction/pipeline.py",
         "modules/extraction/product_profiles.py",
         "modules/extraction/products/commercial_auto/profile.py",
@@ -83,11 +77,11 @@ _APP_HASHED_FILES = frozenset(
         "modules/extraction/products/commercial_auto/schema.py",
         "modules/extraction/products/commercial_auto/validators.py",
         "modules/extraction/products/commercial_auto/verification.py",
-        "utils/vehicle_utils.py",
     }
 )
-# Partial shims hashed on purpose: they still hold code that assembly runs.
-_HASHED_PARTIAL_SHIMS = frozenset({"utils/vehicle_utils.py"})
+# Partial shims hashed on purpose because they still hold code that assembly runs.
+# None since step 2: assembly calls the library refine_vehicle_type and VIN binding.
+_HASHED_PARTIAL_SHIMS: frozenset[str] = frozenset()
 _SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
 
 
