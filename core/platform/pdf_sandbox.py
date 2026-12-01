@@ -20,6 +20,13 @@ This module keeps what belongs to the application:
   ``core.application.errors.UnsupportedMediaError``, with the same message, so
   the HTTP error handler (415), the extraction job runner (``invalid_pdf`` or
   ``unsafe_pdf``) and the pipeline's ``except`` clauses catch them as before.
+
+So this is a partial shim: :func:`read_pdf` and :class:`UnsafePdfError` are the
+application's, not the library's, and the library cannot reach them. Library code
+that calls ``policyextract.pdf.sandbox.read_pdf`` itself reads with library defaults
+and raises library errors; once the pipeline moves (Milestone 3b) the application
+must pass it this module's reader, or these limits, child environment and error
+translation.
 """
 
 from __future__ import annotations

@@ -341,6 +341,7 @@ def test_provider_contract_shim_re_exports_the_library_objects() -> None:
 def test_pdf_shims_re_export_the_library_objects() -> None:
     import core.platform.pdf_sandbox as sandbox_shim
     import modules.extraction.pdf_ops as ops_shim
+    from policyextract import errors as library_errors
     from policyextract import pdf
     from policyextract.pdf import ops, sandbox
 
@@ -353,9 +354,15 @@ def test_pdf_shims_re_export_the_library_objects() -> None:
     assert ops_shim.EXTRACTED_TEXT_CHAR_BUDGET is ops.EXTRACTED_TEXT_CHAR_BUDGET
     assert pdf.PdfProcessor is ops.PdfProcessor
     assert sandbox.SandboxedPdf.__module__ == "policyextract.pdf.sandbox"
-    # Partial shims: the application keeps its reader, limits and error classes.
+    # Partial shims, the only ones that are not identity re-exports: the application keeps
+    # its reader (PDF_SANDBOX_* limits, whitelisted child environment) and its error
+    # classes, which the library cannot import. Milestone 3b must hand the moved pipeline
+    # the application's reader instead of letting it read with the library defaults.
+    assert ops_shim.PdfProcessor is not ops.PdfProcessor
     assert issubclass(ops_shim.PdfProcessor, ops.PdfProcessor)
     assert sandbox_shim.read_pdf is not sandbox.read_pdf
+    assert sandbox_shim.UnsafePdfError is not library_errors.UnsafePdfError
+    assert issubclass(sandbox_shim.UnsafePdfError, library_errors.UnsafePdfError)
     assert not (REPO_ROOT / "core" / "platform" / "pdf_sandbox_child.py").exists()
 
 
