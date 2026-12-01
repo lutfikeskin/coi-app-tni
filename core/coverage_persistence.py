@@ -8,8 +8,8 @@ from policyextract.ontology.limits import coverage_to_dict
 from utils.vehicle_utils import normalize_vin
 
 # coverage_to_dict is database-free and lives in policyextract.ontology.limits; it is
-# re-exported here for compatibility. Remove in Milestone 9 of the extraction library
-# ExecPlan.
+# re-exported here for compatibility.
+# Remove in Milestone 9 of the extraction library ExecPlan.
 __all__ = ["append_coverage_from_dict", "clone_coverage_row", "coverage_to_dict", "norm_vin"]
 
 

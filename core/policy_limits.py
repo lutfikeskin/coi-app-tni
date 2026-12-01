@@ -1,8 +1,8 @@
 """Policy limit helpers that read or write ORM policy objects.
 
 The database-free limit resolution lives in policyextract.ontology.limits. Its
-names are re-exported here for compatibility. Remove in Milestone 9 of the
-extraction library ExecPlan.
+names are re-exported here for compatibility.
+Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
 from __future__ import annotations

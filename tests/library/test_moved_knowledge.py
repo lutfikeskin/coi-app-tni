@@ -324,3 +324,60 @@ def test_library_model_and_utils_hold_no_app_state() -> None:
     for name in ("decode_vin_nhtsa", "_decode_vin_nhtsa_cached", "vin_decode_enabled", "logger"):
         assert hasattr(app_vehicle, name), name
         assert not hasattr(vehicle, name), name
+
+
+# --- Milestone 9 marker --------------------------------------------------------------
+
+# Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
+# the full sentence must also sit on one line so a grep for it finds every shim.
+SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
+_SHIM_ROOTS = ("core", "modules", "utils")
+_MARKED_SHIMS = frozenset(
+    {
+        "core/application/policy_normalization.py",
+        "core/canonical_policy/_support.py",
+        "core/canonical_policy/adapters.py",
+        "core/canonical_policy/contract.py",
+        "core/canonical_policy/serialize.py",
+        "core/collection_compare.py",
+        "core/coverage_extraction_vocabulary.py",
+        "core/coverage_normalization.py",
+        "core/coverage_ontology.py",
+        "core/coverage_persistence.py",
+        "core/display_format.py",
+        "core/document_taxonomy.py",
+        "core/extraction_contract.py",
+        "core/policy_limits.py",
+        "core/premium_metadata.py",
+        "core/telemetry.py",
+        "modules/extraction/extraction_contract.py",
+        "modules/extraction/products/commercial_auto/ontology.py",
+        "utils/naic_utils.py",
+        "utils/policy_number_utils.py",
+        "utils/premium_audit.py",
+        "utils/text_utils.py",
+        "utils/vehicle_utils.py",
+    }
+)
+
+
+def _has_one_line_marker(source: str) -> bool:
+    return any(SHIM_MARKER in line for line in source.splitlines())
+
+
+def test_every_shim_carries_the_one_line_milestone_9_marker() -> None:
+    for relative in sorted(_MARKED_SHIMS):
+        source = (REPO_ROOT / relative).read_text(encoding="utf-8")
+        assert _has_one_line_marker(source), relative
+
+
+def test_no_app_module_wraps_the_milestone_9_marker() -> None:
+    mentions = set()
+    for root in _SHIM_ROOTS:
+        for path in (REPO_ROOT / root).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            if "Milestone 9" in source:
+                relative = path.relative_to(REPO_ROOT).as_posix()
+                mentions.add(relative)
+                assert _has_one_line_marker(source), relative
+    assert mentions >= _MARKED_SHIMS, sorted(_MARKED_SHIMS - mentions)

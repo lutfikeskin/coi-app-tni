@@ -1,8 +1,8 @@
 """Structured event logging and durable app events.
 
 The redaction helpers are a compatibility re-export; the implementation lives in
-policyextract._redaction. Remove the re-export in Milestone 9 of the extraction
-library ExecPlan.
+policyextract._redaction. The event logging stays; the re-export does not.
+Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
 from __future__ import annotations
