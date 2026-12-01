@@ -1,10 +1,15 @@
 """The application's hook implementations match what the pipeline and transport do.
 
 The pipeline has moved into the library (Milestone 3b) and records its run through
-``DatabaseRunObserver``, so the observer tests now pin the rows the observer leaves
-behind on two fresh databases. Until the Gemini transport moves (Milestone 3c), the
-meter tests still run ``GeminiTransport`` and ``DatabaseUsageMeter`` on two fresh
-databases and compare the rows.
+``DatabaseRunObserver``. The two run equivalence tests
+(``test_database_observer_records_a_finished_run_like_the_pipeline`` and
+``..._failed_run_like_the_pipeline``) therefore write both databases through the
+observer: they check that driving the observer directly and through the pipeline's
+``_record_run_step``, ``_finish_run`` and ``_fail_run`` leaves the same rows, not that
+the rows equal the pre-3b code's. The rows themselves are pinned to literal values,
+taken before the move, by ``tests/library/test_pipeline_rows.py``. Until the Gemini
+transport moves (Milestone 3c), the meter tests still run ``GeminiTransport`` and
+``DatabaseUsageMeter`` on two fresh databases and compare the rows.
 """
 
 from __future__ import annotations
