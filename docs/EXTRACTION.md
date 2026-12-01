@@ -44,7 +44,7 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ## Provider boundary and contract identity
 
-`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers` and by `modules/extraction/provider.py`). Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
 
 The current contract identity is defined in [`policyextract/contract.py`](../policyextract/contract.py) (re-exported by `core/extraction_contract.py`):
 
@@ -95,7 +95,7 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 | Pipeline composition and lifecycle | [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
 | Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`policyextract/taxonomy.py`](../policyextract/taxonomy.py) |
 | Product profiles | [`modules/extraction/product_profiles.py`](../modules/extraction/product_profiles.py), [`modules/extraction/products/commercial_auto/`](../modules/extraction/products/commercial_auto/) |
-| Provider boundary and Gemini adapter | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
+| Provider boundary and Gemini adapter | [`policyextract/providers/base.py`](../policyextract/providers/base.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
 | Contract identity and cache version | [`policyextract/contract.py`](../policyextract/contract.py), [`policyextract/resources/carrier_hints.json`](../policyextract/resources/carrier_hints.json), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
 | Coverage ontology, normalization, limits and display | [`policyextract/ontology/`](../policyextract/ontology/), [`policyextract/products/commercial_auto/ontology.py`](../policyextract/products/commercial_auto/ontology.py) |
 | Canonical content model | [`policyextract/model/`](../policyextract/model/) |
