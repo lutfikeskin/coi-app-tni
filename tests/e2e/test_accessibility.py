@@ -37,6 +37,9 @@ def _scan(page, url: str) -> None:
 
 def test_login_page_has_no_blocking_axe_violations(page, base_url):
     _scan(page, f"{base_url}/")
+    heading = page.locator("#sign-in-heading")
+    box = heading.bounding_box()
+    assert box is not None and box["width"] <= 2 and box["height"] <= 2
 
 
 @pytest.mark.parametrize(
