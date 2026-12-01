@@ -545,13 +545,13 @@ CASES: dict[str, ReplayCase] = {
 # Per-request digests. Cases that share a digest sent identical requests: the
 # extraction prompt depends on the route and on a carrier hint matched in the
 # early-page text, not on any other PDF text or on the response.
-REQ_CA_DEC_PINNED = "c2c4f953b1a09a1afaf391c9bff591c296341d87bb9a4e54a8f7baae699fea92"
-REQ_CA_DEC_PINNED_CARRIER_HINT = "84cff017c0a9a1680d04c8363c9c1ebf390a021880768a8620b79abff11e5536"
-REQ_CA_COI_PINNED = "3976b52da77441a7cb21c341d4bd2db602227faa65450fa85659d12b570cfe9a"
-REQ_PA_DEC_PINNED = "068b7a561b92b516866117983503a9ad989731326920d5763e1079c5f52048ef"
-REQ_CA_DEC_UNPINNED = "0bf51ef72aa4973569802b4bdfb0cecc4c8d0076020df9cfabf428a7430f8e9f"
-REQ_CA_COI_UNPINNED = "136f7acf552b2a8c5bf8b6df8c8f2c465d55ecbad2447b059b261f6bc6adc5b4"
-REQ_PA_DEC_UNPINNED = "1853fd0baf4ce84750e549bb508aa8dddce4c7672223ff3fa6fbeb200c808fda"
+REQ_CA_DEC_PINNED = "9929a91246979d6011a6e3ee72c7aa0cf4fb45eaea92980c9eb327156106f05f"
+REQ_CA_DEC_PINNED_CARRIER_HINT = "0b055a8165a40d24d6a32178687c2265d05685c4ec295c08aab4109a51960fb5"
+REQ_CA_COI_PINNED = "50a8236039d3b156589b102988413d282602249ba649471b062082d6b58ce888"
+REQ_PA_DEC_PINNED = "8bd291ced372f4f682e85682c58f0fe1a37667f3cc88f2d4e5ac4de48f7c4c76"
+REQ_CA_DEC_UNPINNED = "81f1f5a23a380b08127d2bfa80993c379b2b43b2f49d1f82bfc0dc0e79646e45"
+REQ_CA_COI_UNPINNED = "904acd4a629f252824ba1019eefa6775544c05fc7b5de35479ca18cff877cead"
+REQ_PA_DEC_UNPINNED = "e0d83637774798c842c09713d5090e87aec53466c6cbda1348c45918bc8bb23f"
 REQ_CLASSIFICATION = "6f85381fee7ed8413661f107ac432ac41a9b365392f8a4eb492d072613798685"
 REQ_VERIFY_INVALIDVIN = "c8850d1afaa111e9094723ca57d799d2df707d192209789d4442fdfabfb1651d"
 REQ_VERIFY_VIN_WITH_O = "1c07d3e7fe425c1ff687dd7d8514e39e829095aab4dcfdf82348c1f0d27e9c80"
@@ -616,7 +616,7 @@ USAGE_CA_DEC_VERIFIED = {
     "total_tokens": 2400,
 }
 
-RESULT_CA_DEC = "1af1d2b925b1bc7840ef22249437fe72ef74a94672e469d786afd23959923ccb"
+RESULT_CA_DEC = "8c40966b1d719f2ad371fee25ae9bb12e50b91826b49cafeb909160c243fbc32"
 _PINNED_DEC_REQUESTS = ((ONE_SHOT, REQ_CA_DEC_PINNED),)
 
 
@@ -627,38 +627,38 @@ def _pinned_dec(result_hash: str, **usage_changes) -> Frozen:
 FROZEN: dict[str, Frozen] = {
     "commercial_auto_dec": _pinned_dec(RESULT_CA_DEC),
     "commercial_auto_coi": Frozen(
-        "91dd1d7d93917614616b3774d11f040f6160d889210b23112e8cff57c60a2b3f",
+        "1b17bce487ce0669ddc49627640223a6da10386ef7d044a29bb8a137991953b2",
         ((COI, REQ_CA_COI_PINNED),),
         USAGE_CA_COI,
     ),
     "personal_auto_dec": Frozen(
-        "2b0b2d1e3310e8c9cfe31e641ae462b4d93fb712c368c295e077a16ceba306a8",
+        "5d7058288003b4bd3e2e91486574e7d5494500147771a0c25d0fb7ea774247e8",
         ((ONE_SHOT, REQ_PA_DEC_PINNED),),
         USAGE_PA_DEC,
     ),
     "invalid_vin": Frozen(
-        "18543ffc044ad4828f9fa4559a59c2fd7d20e0e53331f9264fb934176e11abf6",
+        "0a9b8521cf6ee0964d58c40a6d27bbeb28128500627d07053470a80df93b558b",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_INVALIDVIN)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "hinted_commercial_auto_dec": Frozen(
-        "a911918a524bb8a367ae0960bfeb49fdbae113b52930d413c6b3c750f8b9044f",
+        "c76161f721ceda8f094d84d0e226119a87d5ab9f62ec04d1755f094cbe207414",
         ((ONE_SHOT, REQ_CA_DEC_UNPINNED),),
         {**USAGE_CA_DEC, "extraction_mode": "auto"},
     ),
     "hinted_commercial_auto_coi": Frozen(
-        "4f781559368f95af1174a0b0c3a04e08f2b622dd2ed5d82048e504aedca17d51",
+        "0399fe547ceb52675be844f5db9a88e570f7dd9384cd40460eba69c0a612181b",
         ((COI, REQ_CA_COI_UNPINNED),),
         {**USAGE_CA_COI, "extraction_mode": "auto"},
     ),
     "hinted_personal_auto_dec": Frozen(
-        "8e3ebfa79e6f5e60647cf8a887481a45e28e643bd54e49cab1c52b55585f3243",
+        "6093786fa0bc9f1fac5249595fd00b0610760ca76b0e32af2554a1c5163c8699",
         ((ONE_SHOT, REQ_PA_DEC_UNPINNED),),
         {**USAGE_PA_DEC, "extraction_mode": "auto"},
     ),
     # Usage counts both calls; ReplayProvider reports the same usage for each.
     "classifier_commercial_auto_dec": Frozen(
-        "834176a2b4606ed8bbadbd92796ae1f2136651abf3a12fae6d8104489a1dbeb8",
+        "2f4a4213e87ec43e80c159d1aa1e551d789e2054e93a89e76cd1119641c745d4",
         (("classification", REQ_CLASSIFICATION), (ONE_SHOT, REQ_CA_DEC_UNPINNED)),
         {
             **USAGE_CA_DEC,
@@ -672,19 +672,19 @@ FROZEN: dict[str, Frozen] = {
         },
     ),
     "product_mismatch": _pinned_dec(
-        "0196e8cfc9e2323469e754044081e1cdbc7be4b217d1d7e6007cd71b2db0d9f7"
+        "099217ffa65c2e1ca0307afb295de1081dd75ccda129ceb6718a6c07f261f093"
     ),
     "duplicate_vin": _pinned_dec(
-        "5f37d9f636d075579fba0d9e0270795922cd79af7d38873fe3a64d1677dbe29b"
+        "db4c3ff59a6fbb674d2fc86efd13050837414e2d6b336fcb7e3b141a239584b1"
     ),
     "same_day_term": _pinned_dec(
-        "7ec569fa6b729f3ddeb0a0c236f96f16fe711de338c9d61799dc74bf9d6de9c4"
+        "e4f8da28eb55147ecb1fd64c861e23e517ab114f6e416a27a834adabdf1286ca"
     ),
     "descriptor_only_csl": _pinned_dec(
-        "b08c82109d164f6cb73257aa3e6f3d1084c7d2a9ae2dc1119f79c9f7f1cdc087"
+        "f06cea34713a8db728f9c331011e555708f0069c9383373c30582a6c3176e7d4"
     ),
     "um_bi_csl_only": _pinned_dec(
-        "1a2a22f893b1c0888b7c2f7160a75f19b209f67ad1cc602a6f9645bd95b3e7cd"
+        "ad75e027558c60e83329e507964ceb980476ecabf996b4110aaa886bd2055098"
     ),
     # Normalization drops the VIN from the policy-wide row, so the payload
     # equals the clean declarations case.
@@ -693,32 +693,32 @@ FROZEN: dict[str, Frozen] = {
     # clean declarations case.
     "lower_case_vin": _pinned_dec(RESULT_CA_DEC),
     "vin_with_o": Frozen(
-        "7937a7143d088743c29c6f66795e149dee6aca2ec2fd72d09c2de1f295fd90d5",
+        "87c568594b462d406833703f9895e1914a1a953e96c13231902e74ccd063854c",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_VIN_WITH_O)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "passenger_vehicle_type": _pinned_dec(
-        "b2158971992533c85f28fca4acf18e092b8e101c9899203538d7fdf048e15a96"
+        "6310373ecbe96a06e817f0799fbb0819ea32b6fd859ca6f55681dc560713bbc0"
     ),
     "text_candidate_um_csl": _pinned_dec(
-        "a5ccecd53cb67034d6962cfb67e58e59366c479c7af808b680d72e11f4a82acf",
+        "4538475575112ce8fc12c0b685394a0dbb2c00358efd503cb0bc479ea9b700d5",
         coverage_text_signal_count=2,
         file_size_bytes=1226,
         native_text_char_count=343,
     ),
     "flat_field_backfill": _pinned_dec(
-        "26aa27d1a1d1a13ebc3ee06a794fa9d9623f6e7f8e93beb6b282bcce267840cc",
+        "d4c15f2fe9c5120ca39d061e597b88851a8324f9618079bd190bd0641a098543",
         coverage_text_signal_count=0,
         file_size_bytes=1000,
         native_text_char_count=211,
     ),
     "field_evidence": _pinned_dec(
-        "bef3729587741226287d64f056990d4d81ca976391e73f32728c33ee8106cfb9",
+        "891b592a2dd45a2e17f05fb2710b43ecf2b836e94389d2897ccb4e0f8ac7896b",
         file_size_bytes=1325,
         native_text_char_count=380,
     ),
     "carrier_hint_dec": Frozen(
-        "ff5bcd2f238320473d25f19b6bec38fe327553198e73c45c526ea0962ed973bd",
+        "772839f8751af66e72f6f939475b9fc7a291cc3710ad0d6d9dbcdab3f1da4dba",
         ((ONE_SHOT, REQ_CA_DEC_PINNED_CARRIER_HINT),),
         {**USAGE_CA_DEC, "file_size_bytes": 1207, "native_text_char_count": 324},
     ),

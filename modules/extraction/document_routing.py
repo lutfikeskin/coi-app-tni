@@ -21,6 +21,11 @@ from .provider import (
 from .schemas import CLASSIFICATION_SCHEMA
 
 ENDORSEMENT_FORM_RE = re.compile(r"\b(ca|cg|cp|bp|il|gl|um|ue|ur|mp|ho)\s*\d{2}\s*\d{2}\b")
+_SUPPORTED_POLICY_TYPES = frozenset(
+    policy_type
+    for policy_type in CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
+    if policy_type != "unknown"
+)
 
 
 @dataclass(frozen=True)
@@ -50,7 +55,10 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
     text = processor.early_page_text_lower()
     if not text:
         return None
-    from .product_profiles import match_registered_policy_text
+    from .product_profiles import (
+        match_registered_fallback_policy_text,
+        match_registered_policy_text,
+    )
 
     matched = match_registered_policy_text(text)
     if matched:
@@ -59,6 +67,8 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
         return "motor_truck_cargo"
     if "personal auto" in text or "personal automobile" in text or "private passenger auto" in text:
         return "personal_auto"
+    if "commercial package policy" in text or "commercial package declarations" in text:
+        return "commercial_package"
     if (
         "general liability coverage part" in text
         or "general liability coverage form" in text
@@ -78,7 +88,7 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
         return "umbrella"
     if "your car" in text and ("automobile policy" in text or "automobile insurance" in text):
         return "personal_auto"
-    return None
+    return match_registered_fallback_policy_text(text)
 
 
 def infer_document_type_hint(processor: PdfProcessor) -> str | None:
@@ -304,10 +314,8 @@ def resolve_routing(
         scoped_policy_type = None
         if policy_type != "unknown" and confidence in {"high", "medium"}:
             scoped_policy_type = policy_type
-        elif (
-            policy_type_hint in {"personal_auto", "commercial_auto"}
-            or policy_type_hint in {"general_liability", "bop"}
-            and (policy_type == "unknown" or confidence == "low")
+        elif policy_type_hint in _SUPPORTED_POLICY_TYPES and (
+            policy_type == "unknown" or confidence == "low"
         ):
             scoped_policy_type = policy_type_hint
         skip_reason = "llm"

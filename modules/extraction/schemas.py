@@ -1,6 +1,3 @@
-from typing import Optional
-
-
 CLASSIFICATION_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -15,26 +12,32 @@ CLASSIFICATION_SCHEMA = {
                 "application",
                 "endorsement",
                 "unknown",
-            ]
+            ],
         },
         "policy_type": {
             "type": "STRING",
             "enum": [
-                "personal_auto", "commercial_auto", "general_liability", "bop",
-                "commercial_package", "umbrella", "motor_truck_cargo", "unknown"
-            ]
+                "personal_auto",
+                "commercial_auto",
+                "general_liability",
+                "bop",
+                "commercial_package",
+                "umbrella",
+                "motor_truck_cargo",
+                "unknown",
+            ],
         },
         "confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-        "signals": {"type": "ARRAY", "items": {"type": "STRING"}}
+        "signals": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
-    "required": ["document_type", "policy_type", "confidence"]
+    "required": ["document_type", "policy_type", "confidence"],
 }
 
 
 _CONF = {"type": "STRING", "enum": ["high", "medium", "low"]}
 
 
-def _nstr(description: Optional[str] = None) -> dict:
+def _nstr(description: str | None = None) -> dict:
     """Optional string field. Gemini emits real JSON null instead of the literal "null"."""
     schema = {"type": "STRING", "nullable": True}
     if description:
@@ -103,7 +106,8 @@ _COMMERCIAL_DECLARATIONS_EXTRAS = {
 DECLARATIONS_SCHEMA = {
     "type": "OBJECT",
     "properties": {**_BASE_DECLARATIONS_FIELDS, **_COMMERCIAL_DECLARATIONS_EXTRAS},
-    "required": _BASE_DECLARATIONS_REQUIRED + [
+    "required": _BASE_DECLARATIONS_REQUIRED
+    + [
         "liability_limit_confidence",
         "cargo_limit_confidence",
     ],
@@ -133,19 +137,33 @@ COMPLIANCE_SCHEMA = {
                     "named_individuals": {
                         "type": "ARRAY",
                         "items": {"type": "STRING"},
-                    }
-                }
-            }
-        }
-    }
+                    },
+                },
+            },
+        },
+    },
 }
 
 
-_LIMIT_STRUCTURE_ENUM = ["csl", "split", "per_occurrence", "aggregate", "deductible_only", "scheduled"]
+_LIMIT_STRUCTURE_ENUM = [
+    "csl",
+    "split",
+    "per_occurrence",
+    "aggregate",
+    "deductible_only",
+    "scheduled",
+]
 _FAMILY_ENUM = [
-    "auto_liability", "uninsured_motorist", "underinsured_motorist",
-    "physical_damage", "general_liability", "cargo",
-    "medical_payments", "pip", "other"
+    "auto_liability",
+    "non_trucking_liability",
+    "uninsured_motorist",
+    "underinsured_motorist",
+    "physical_damage",
+    "general_liability",
+    "cargo",
+    "medical_payments",
+    "pip",
+    "other",
 ]
 
 _BASE_COVERAGE_ITEM_PROPS = {
@@ -161,22 +179,30 @@ _BASE_COVERAGE_ITEM_PROPS = {
             "per_occurrence": _nint(),
             "combined_single_limit": _nint(),
             "aggregate": _nint(),
-        }
+        },
     },
     "deductible": _nint(),
-    "vehicle_vin": _nstr("If coverage applies to a specific vehicle/unit, provide the VIN here. Otherwise null."),
+    "vehicle_vin": _nstr(
+        "If coverage applies to a specific vehicle/unit, provide the VIN here. Otherwise null."
+    ),
 }
 
 _COMMERCIAL_COVERAGE_EXTRAS = {
-    "limit_descriptor": _nstr("If limits are Statutory/Minimum/Unlimited, set this instead of fabricating numbers."),
+    "limit_descriptor": _nstr(
+        "If limits are Statutory/Minimum/Unlimited, set this instead of fabricating numbers."
+    ),
     "is_stacked": _nbool(),
     "stacked_vehicle_count": _nint(),
     "hnoa_basis": _nstr("Hired/Non-Owned: primary or excess if stated."),
-    "hnoa_attached_to": _nstr("bap or gl if the document states which policy the endorsement attaches to."),
+    "hnoa_attached_to": _nstr(
+        "bap or gl if the document states which policy the endorsement attaches to."
+    ),
     "full_glass_waiver": _nbool(),
     "deductible_scope": _nstr("per_vehicle or per_occurrence for physical damage if stated."),
     "fl_pip_tier": _nstr("Florida PIP: basic, extended, or additional if stated."),
-    "valuation_method": _nstr("ACV, replacement cost, or stated amount for physical damage if shown."),
+    "valuation_method": _nstr(
+        "ACV, replacement cost, or stated amount for physical damage if shown."
+    ),
 }
 
 COVERAGE_SCHEMA = {
@@ -187,9 +213,9 @@ COVERAGE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {**_BASE_COVERAGE_ITEM_PROPS, **_COMMERCIAL_COVERAGE_EXTRAS},
-            }
+            },
         }
-    }
+    },
 }
 
 PERSONAL_AUTO_COVERAGE_SCHEMA = {
@@ -200,9 +226,9 @@ PERSONAL_AUTO_COVERAGE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": dict(_BASE_COVERAGE_ITEM_PROPS),
-            }
+            },
         }
-    }
+    },
 }
 
 
@@ -218,7 +244,9 @@ _BASE_VEHICLE_ITEM_PROPS = {
 }
 
 _COMMERCIAL_VEHICLE_EXTRAS = {
-    "covered_auto_symbols": _nstr("BAP: comma-separated covered auto designation symbols, e.g. 1,2,7."),
+    "covered_auto_symbols": _nstr(
+        "BAP: comma-separated covered auto designation symbols, e.g. 1,2,7."
+    ),
     "radius_of_operation": _nstr("local, intermediate, long distance, or as printed."),
     "business_use_class": _nstr(),
     "valuation_basis": _nstr("ACV, replacement cost, or stated value if shown for this unit."),
@@ -232,9 +260,9 @@ VEHICLE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {**_BASE_VEHICLE_ITEM_PROPS, **_COMMERCIAL_VEHICLE_EXTRAS},
-            }
+            },
         }
-    }
+    },
 }
 
 PERSONAL_AUTO_VEHICLE_SCHEMA = {
@@ -245,9 +273,9 @@ PERSONAL_AUTO_VEHICLE_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": dict(_BASE_VEHICLE_ITEM_PROPS),
-            }
+            },
         }
-    }
+    },
 }
 
 DRIVER_SCHEMA = {
@@ -261,10 +289,10 @@ DRIVER_SCHEMA = {
                     "full_name": _nstr(),
                     "license_number": _nstr(),
                     "is_excluded": _nbool(),
-                }
-            }
+                },
+            },
         }
-    }
+    },
 }
 
 
@@ -281,7 +309,7 @@ PERSONAL_AUTO_POLICY_SCHEMA = {
 }
 
 
-def build_complete_policy_schema(policy_type: Optional[str]) -> dict:
+def build_complete_policy_schema(policy_type: str | None) -> dict:
     """Return the response schema scoped to the given policy type.
 
     Personal auto strips commercial-only fields (compliance block, motor_carrier_id,
@@ -293,6 +321,7 @@ def build_complete_policy_schema(policy_type: Optional[str]) -> dict:
     if policy_type == "personal_auto":
         return PERSONAL_AUTO_POLICY_SCHEMA
     from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+
     return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 
 
@@ -303,28 +332,30 @@ COI_SUMMARY_SCHEMA = {
         "classification": CLASSIFICATION_SCHEMA,
         "certificate_holder": {
             "type": "OBJECT",
+            "nullable": True,
             "properties": {
-                "name": {"type": "STRING"},
-                "address": {"type": "STRING"},
+                "name": _nstr(),
+                "address": _nstr(),
             },
         },
         "insured": {
             "type": "OBJECT",
+            "nullable": True,
             "properties": {
-                "name": {"type": "STRING"},
-                "address": {"type": "STRING"},
-                "city": {"type": "STRING", "nullable": True},
-                "state_code": {"type": "STRING", "nullable": True},
-                "zip": {"type": "STRING", "nullable": True},
+                "name": _nstr(),
+                "address": _nstr(),
+                "city": _nstr(),
+                "state_code": _nstr(),
+                "zip": _nstr(),
             },
         },
         "producer": {
             "type": "OBJECT",
             "nullable": True,
             "properties": {
-                "name": {"type": "STRING", "nullable": True},
-                "address": {"type": "STRING", "nullable": True},
-                "phone": {"type": "STRING", "nullable": True},
+                "name": _nstr(),
+                "address": _nstr(),
+                "phone": _nstr(),
             },
         },
         "policies": {
@@ -332,42 +363,45 @@ COI_SUMMARY_SCHEMA = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
-                    "policy_type": {"type": "STRING"},
-                    "carrier_name": {"type": "STRING"},
-                    "carrier_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "underwriter_name": {"type": "STRING", "nullable": True},
-                    "naic_number": {"type": "STRING"},
-                    "policy_number": {"type": "STRING"},
-                    "policy_number_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "effective_date": {"type": "STRING"},
-                    "effective_date_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "expiration_date": {"type": "STRING"},
-                    "expiration_date_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "insured_name": {"type": "STRING"},
-                    "insured_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "business_name": {"type": "STRING", "nullable": True},
-                    "business_name_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                    "premium": {"type": "STRING", "nullable": True, "description": "Explicitly labeled policy premium only. Coverage limits, insured values, and deductibles are not premiums. Null when no premium is printed."},
-                    "premium_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
+                    "policy_type": _nstr(),
+                    "carrier_name": _nstr(),
+                    "carrier_name_confidence": _CONF,
+                    "underwriter_name": _nstr(),
+                    "naic_number": _nstr(),
+                    "policy_number": _nstr(),
+                    "policy_number_confidence": _CONF,
+                    "effective_date": _nstr(),
+                    "effective_date_confidence": _CONF,
+                    "expiration_date": _nstr(),
+                    "expiration_date_confidence": _CONF,
+                    "insured_name": _nstr(),
+                    "insured_name_confidence": _CONF,
+                    "business_name": _nstr(),
+                    "business_name_confidence": _CONF,
+                    "premium": _nstr(
+                        "Explicitly labeled policy premium only. Coverage limits, insured values, "
+                        "and deductibles are not premiums. Null when no premium is printed."
+                    ),
+                    "premium_confidence": _CONF,
                     "limits": {
                         "type": "OBJECT",
                         "properties": {
-                            "liability_limit": {"type": "STRING"},
-                            "liability_limit_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                            "general_liability_limit": {"type": "STRING"},
-                            "cargo_limit": {"type": "STRING"},
-                            "cargo_limit_confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
-                            "cargo_deductible": {"type": "STRING"},
-                            "reefer_limit": {"type": "STRING"},
-                            "reefer_deductible": {"type": "STRING"},
-                            "um_uim_limit": {"type": "STRING"},
-                            "med_pay_limit": {"type": "STRING"},
-                            "pip_limit": {"type": "STRING"},
-                            "comp_deductible": {"type": "STRING"},
-                            "coll_deductible": {"type": "STRING"},
-                            "gl_occurrence_limit": {"type": "STRING"},
-                            "gl_general_aggregate": {"type": "STRING"},
-                            "gl_products_completed_operations_aggregate": {"type": "STRING"},
+                            "liability_limit": _nstr(),
+                            "liability_limit_confidence": _CONF,
+                            "general_liability_limit": _nstr(),
+                            "cargo_limit": _nstr(),
+                            "cargo_limit_confidence": _CONF,
+                            "cargo_deductible": _nstr(),
+                            "reefer_limit": _nstr(),
+                            "reefer_deductible": _nstr(),
+                            "um_uim_limit": _nstr(),
+                            "med_pay_limit": _nstr(),
+                            "pip_limit": _nstr(),
+                            "comp_deductible": _nstr(),
+                            "coll_deductible": _nstr(),
+                            "gl_occurrence_limit": _nstr(),
+                            "gl_general_aggregate": _nstr(),
+                            "gl_products_completed_operations_aggregate": _nstr(),
                         },
                         "required": [
                             "liability_limit_confidence",
@@ -386,9 +420,9 @@ COI_SUMMARY_SCHEMA = {
                 ],
             },
         },
-        "additional_insured_text": {"type": "STRING", "nullable": True},
-        "cancellation_notice_days": {"type": "INTEGER", "nullable": True},
-        "description_of_operations": {"type": "STRING", "nullable": True},
+        "additional_insured_text": _nstr(),
+        "cancellation_notice_days": _nint(),
+        "description_of_operations": _nstr(),
         "vehicles": {
             "type": "ARRAY",
             "nullable": True,
@@ -400,7 +434,14 @@ COI_SUMMARY_SCHEMA = {
             "items": DRIVER_SCHEMA["properties"]["drivers"]["items"],
         },
     },
-    "required": ["classification", "certificate_holder", "insured", "producer", "policies", "coverages"],
+    "required": [
+        "classification",
+        "certificate_holder",
+        "insured",
+        "producer",
+        "policies",
+        "coverages",
+    ],
 }
 
 
@@ -432,6 +473,7 @@ ENDORSEMENT_SCHEMA = {
 def __getattr__(name: str):
     if name == "COMPLETE_POLICY_SCHEMA":
         from .products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+
         return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

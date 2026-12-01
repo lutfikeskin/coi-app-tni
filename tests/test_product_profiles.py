@@ -32,14 +32,14 @@ from modules.extraction.schemas import (
 
 # Approved coverage contract and shared COI rows; source goldens remain independently reviewed.
 EXPECTED_PARITY_HASHES = {
-    "full_prompt_unpinned": "5754ad74523e51d0923e86d401b49d1732c94136dad077cbc7d25d3b093bbb01",
-    "full_prompt_pinned_with_hint": "0428a1f25faa6684f37770d3de885d1e639e19abbe065c1b705196b5b937b2ab",
-    "coi_prompt_pinned_with_hint": "e6fb82c8d0d5855a2eb2efdecfa492fa8ca29704a8026e4df3ffb99d5606fd50",
-    "endorsement_prompt_pinned_with_hint": "579e892727f1360fb7a4a90d6d42fb27aff382de6eadac4d038bb0ac72460948",
-    "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
-    "coi_schema": "0e7519cfbf0f0a0296ed21cfa799ea5d6fa7abebeb6aaa3061bb0719d0761bcb",
+    "full_prompt_unpinned": "326edb23640745fa9ecb8f8abbe5fecba4b4fb410f34de938e0bd85700a1f195",
+    "full_prompt_pinned_with_hint": "8e2687597dd0478d3abe0d7d126ec3ce457f951f29c4179202a305e88d77b417",
+    "coi_prompt_pinned_with_hint": "5f58dbccdd6ffa2d0e0459e239a85253effe2e157acf4d9c3fe379d61d43a34b",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "1f09c63cd96ed886db4f05619cb0d4b881d6a9ad3bf8eb5425868627ff1cd8d0",
+    "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28",
+    "compact_registry": "0af72c7590480811b3dd98205647739b26840067a202c2e51f35bd534463b8f4",
 }
 
 # Freezes the Personal Auto request contract (prompts, schema, compact registry) so the
@@ -47,12 +47,12 @@ EXPECTED_PARITY_HASHES = {
 # Update a hash only when that contract changes on purpose: copy the observed value from
 # the failing dict diff and state the reason in the pull request, which keeps the history.
 EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
-    "full_prompt_unpinned": "0569ed8ae9e87881ba81d749090748ad3e4c39e34753ec4174c02514c55ca534",
-    "full_prompt_pinned_with_hint": "f487cfc50ddea2caab12f51acfefa3717f69211be5358247316cd589ffce08b6",
-    "coi_prompt_pinned_with_hint": "c9854699b959e1a82648a4c176062e03fbf55c23c68b32b120e3b477d5fabbb5",
-    "endorsement_prompt_pinned_with_hint": "72b354731b96d939608e7d4c80c0dee00ec549dfab99ea1c6ef3bf3eec764dea",
-    "full_policy_schema": "b1dbb315b4791ec366e41b7fd9ad71324a07778e4effe2586b4f4a43e6a4daae",
-    "compact_registry": "f5e904d1a08f2f1b2e77bbedf8a178cf5e15ce965988fb740878c0a5f8d560cb",
+    "full_prompt_unpinned": "49891269582d3313b1bbc28c4870a12fe8b481cd6b90a004d19e3ed437f3bdd4",
+    "full_prompt_pinned_with_hint": "21c8851d964d9a4048a1ef4a2ea48486c11ddcb200fe69feb481329ebb7ac3ff",
+    "coi_prompt_pinned_with_hint": "4e77a55f4cd9bad83c46de7b2bebfe04ff051defadac2e45fa6511f2426ba5e2",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "43f9c318c36593e08f04b148763b495e02db2e9d22a970f6b14012e2251238fb",
+    "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
 }
 
 
@@ -125,6 +125,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
     assert is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
     assert COMMERCIAL_AUTO_PROFILE.allowed_coverage_families() == [
         "auto_liability",
+        "non_trucking_liability",
         "uninsured_motorist",
         "underinsured_motorist",
         "physical_damage",
@@ -132,6 +133,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
         "pip",
         "cargo",
         "general_liability",
+        "other",
     ]
 
 

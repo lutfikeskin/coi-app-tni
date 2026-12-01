@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Any
 
 from core.coverage_ontology import COVERAGE_REGISTRY, format_liability_limit
 
@@ -17,7 +17,7 @@ def coverage_display_order(values: dict[str, str]) -> tuple[int, str]:
     return (0 if code.startswith("AUTO_LIAB") else 1 if code.startswith("UIM") else 2, "")
 
 
-def format_currency(amount: int | float | None, *, include_dollar: bool = True) -> str:
+def format_currency(amount: float | None, *, include_dollar: bool = True) -> str:
     """Format a whole-dollar amount as US currency, e.g. $1,000,000."""
     if amount is None:
         return ""
@@ -31,14 +31,14 @@ def format_currency(amount: int | float | None, *, include_dollar: bool = True) 
     return f"${text}" if include_dollar else text
 
 
-def format_deductible(amount: int | float | None) -> str:
+def format_deductible(amount: float | None) -> str:
     """Format a deductible amount with dollar sign and commas."""
     if amount is None:
         return ""
     return format_currency(amount)
 
 
-def format_limit_shorthand(amount: int | float | None) -> str:
+def format_limit_shorthand(amount: float | None) -> str:
     """Format a limit with $ and K/M suffix when cleanly divisible."""
     if amount is None:
         return ""
@@ -117,6 +117,8 @@ def format_liability_summary(structured_data: dict | None) -> str | None:
         return f"{format_currency(structured_data['value'])} CSL"
     if structured_data.get("type") == "per_occurrence":
         return f"{format_currency(structured_data['value'])} Occ"
+    if structured_data.get("type") == "aggregate":
+        return f"{format_currency(structured_data['value'])} Agg"
     if structured_data.get("type") == "split":
         parts = []
         for key in ("bi_person", "bi_accident", "pd_accident"):

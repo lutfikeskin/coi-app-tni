@@ -117,7 +117,7 @@ def test_ontology_golden_fixture_acord_and_codes():
     assert v["commercial_flags"].get("symbol1_any_auto_suggested") is True
     assert v["acord_127_vehicles"][0].get("covered_auto_symbols") == "1,7"
     codes = {c.get("coverage_code") for c in (golden.get("coverages") or [])}
-    assert "MI_PPI" in codes and "TRAILER_INTERCHANGE" in codes
+    assert "MI_PPI" in codes and "TRAILER_INTERCHANGE_COMP" in codes
     coverages = _coverage_by_code(golden.get("coverages") or [])
     um_bi = coverages["UM_BI"]
     assert _limit_value(um_bi, "per_person") == 100000

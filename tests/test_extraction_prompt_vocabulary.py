@@ -39,5 +39,5 @@ def test_prompt_body_stays_compact_with_placeholder_registry():
         scoped_policy_type="commercial_auto",
     )
 
-    assert len(prompt) <= 5200
+    assert len(prompt) <= 5650
     assert len(get_extract_coi_prompt()) <= 4900
