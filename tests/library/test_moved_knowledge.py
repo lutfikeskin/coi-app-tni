@@ -168,31 +168,13 @@ def test_policy_limits_keeps_the_orm_helpers_and_re_exports_the_library_ones() -
     assert persistence.coverage_to_dict is limits.coverage_to_dict
 
 
-class _RecordList(logging.Handler):
-    def __init__(self) -> None:
-        super().__init__(logging.DEBUG)
-        self.records: list[logging.LogRecord] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.records.append(record)
-
-
 def test_unknown_coverage_code_logs_through_the_library_logger(caplog) -> None:
     from policyextract.ontology.normalization import enrich_coverage_from_registry
 
     row = {"coverage_code": "NOT_A_REGISTRY_CODE"}
-    # Once core.logger is imported, its loguru bridge (Milestone 3a) stops the library
-    # logger from propagating to the root logger, where caplog listens; listen on the
-    # library logger itself, which sees the record once with or without the bridge.
-    library_logger = logging.getLogger("policyextract")
-    listener = _RecordList()
-    library_logger.addHandler(listener)
-    try:
-        with caplog.at_level(logging.DEBUG, logger="policyextract"):
-            assert enrich_coverage_from_registry(row) is row
-    finally:
-        library_logger.removeHandler(listener)
-    messages = [r.getMessage() for r in listener.records if r.name == "policyextract"]
+    with caplog.at_level(logging.DEBUG, logger="policyextract"):
+        assert enrich_coverage_from_registry(row) is row
+    messages = [r.getMessage() for r in caplog.records if r.name == "policyextract"]
     assert messages == ["coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE"]
 
 
