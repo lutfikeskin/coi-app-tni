@@ -366,6 +366,114 @@ def test_pdf_shims_re_export_the_library_objects() -> None:
     assert not (REPO_ROOT / "core" / "platform" / "pdf_sandbox_child.py").exists()
 
 
+# --- Milestone 3b, step 1: leaf pipeline helpers and the validation package ---------
+
+
+def _pipeline_leaf_shim_pairs():
+    import modules.extraction.coverage_backfill as shim_coverage_backfill
+    import modules.extraction.coverage_signal_audit as shim_coverage_signal_audit
+    import modules.extraction.coverage_text_candidates as shim_coverage_text_candidates
+    import modules.extraction.extraction_evidence as shim_extraction_evidence
+    import modules.extraction.extraction_postprocess as shim_extraction_postprocess
+    import modules.extraction.extraction_response as shim_extraction_response
+    import modules.extraction.extraction_types as shim_extraction_types
+    import modules.extraction.memo_text as shim_memo_text
+    import modules.extraction.policy_types as shim_policy_types
+    import modules.extraction.strategy as shim_strategy
+    import modules.extraction.validation as shim_validation
+    import modules.extraction.validation.personal_auto as shim_personal_auto
+    import modules.extraction.validation.result as shim_result
+    from policyextract import validation
+    from policyextract.pipeline import (
+        coverage_backfill,
+        coverage_signal_audit,
+        coverage_text_candidates,
+        extraction_evidence,
+        extraction_postprocess,
+        extraction_response,
+        extraction_types,
+        memo_text,
+        policy_types,
+        strategy,
+    )
+    from policyextract.validation import personal_auto, result
+
+    return (
+        (shim_coverage_backfill, coverage_backfill),
+        (shim_coverage_signal_audit, coverage_signal_audit),
+        (shim_coverage_text_candidates, coverage_text_candidates),
+        (shim_extraction_evidence, extraction_evidence),
+        (shim_extraction_postprocess, extraction_postprocess),
+        (shim_extraction_response, extraction_response),
+        (shim_extraction_types, extraction_types),
+        (shim_memo_text, memo_text),
+        (shim_policy_types, policy_types),
+        (shim_strategy, strategy),
+        (shim_validation, validation),
+        (shim_personal_auto, personal_auto),
+        (shim_result, result),
+    )
+
+
+def test_pipeline_leaf_shims_re_export_the_library_objects() -> None:
+    for shim, library in _pipeline_leaf_shim_pairs():
+        _assert_shim_re_exports(shim, library)
+
+
+def test_pipeline_leaf_shims_cover_every_public_library_name() -> None:
+    for shim, library in _pipeline_leaf_shim_pairs():
+        if hasattr(library, "__all__"):
+            public = set(library.__all__)
+        else:
+            tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
+            public = set()
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef | ast.ClassDef):
+                    public.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    public.update(t.id for t in node.targets if isinstance(t, ast.Name))
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    public.add(node.target.id)
+            public = {name for name in public if not name.startswith("_")} - {"logger"}
+        missing = sorted(public - set(shim.__all__))
+        assert not missing, (shim.__name__, missing)
+
+
+def test_pipeline_leaf_shims_keep_the_names_callers_reach_through_them() -> None:
+    import modules.extraction.coverage_text_candidates as shim_candidates
+    import modules.extraction.extraction_postprocess as shim_postprocess
+    from policyextract.pipeline import coverage_text_candidates, policy_types
+
+    # The old module exposed the helper it imports; callers may still read it there.
+    assert shim_postprocess.is_unset_policy_type is policy_types.is_unset_policy_type
+    # Private helpers gl_flat_limits and the memo_* modules import until they move.
+    for name in ("_money_display", "_money_value", "_page_lines"):
+        assert getattr(shim_candidates, name) is getattr(coverage_text_candidates, name), name
+
+
+def test_validation_shim_package_shares_the_library_code_registry() -> None:
+    import modules.extraction.validation as shim_validation
+    import modules.extraction.validation.result as shim_result
+    from policyextract import validation
+    from policyextract.validation import result
+
+    # The old package keeps its submodules, as shims of the library modules.
+    assert shim_result is not result
+    assert shim_validation.registered_validation_codes is result.registered_validation_codes
+    assert shim_result.register_validation_code is validation.register_validation_code
+    assert shim_validation.registered_validation_codes() == result.registered_validation_codes()
+
+
+def test_library_pipeline_package_init_imports_nothing() -> None:
+    import policyextract.pipeline as package
+
+    tree = ast.parse(Path(package.__file__).read_text(encoding="utf-8"))
+    assert len(tree.body) == 1
+    assert isinstance(tree.body[0], ast.Expr)
+    assert isinstance(tree.body[0].value, ast.Constant)
+    assert isinstance(tree.body[0].value.value, str)
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -391,11 +499,24 @@ _MARKED_SHIMS = frozenset(
         "core/policy_limits.py",
         "core/premium_metadata.py",
         "core/telemetry.py",
+        "modules/extraction/coverage_backfill.py",
+        "modules/extraction/coverage_signal_audit.py",
+        "modules/extraction/coverage_text_candidates.py",
         "modules/extraction/extraction_contract.py",
+        "modules/extraction/extraction_evidence.py",
         "modules/extraction/extraction_local_cache.py",
+        "modules/extraction/extraction_postprocess.py",
+        "modules/extraction/extraction_response.py",
+        "modules/extraction/extraction_types.py",
+        "modules/extraction/memo_text.py",
         "modules/extraction/pdf_ops.py",
+        "modules/extraction/policy_types.py",
         "modules/extraction/provider.py",
         "modules/extraction/products/commercial_auto/ontology.py",
+        "modules/extraction/strategy.py",
+        "modules/extraction/validation/__init__.py",
+        "modules/extraction/validation/personal_auto.py",
+        "modules/extraction/validation/result.py",
         "utils/naic_utils.py",
         "utils/policy_number_utils.py",
         "utils/premium_audit.py",

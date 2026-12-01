@@ -59,3 +59,49 @@ def test_cache_identity_includes_personal_auto_validation_and_profiles():
 
     names = {path.name for path in _VERIFICATION_HASH_FILES}
     assert {"product_profiles.py", "personal_auto.py", "result.py"} <= names
+
+
+# Milestone 3b moves hashed modules into policyextract and leaves a re-export shim at
+# the old path, so a hash-list entry that still names the old path would silently hash
+# the shim instead of the code. Each move replaces its entries in place; these are the
+# app files still hashed at this step, and the set shrinks with every move.
+_APP_HASHED_FILES = frozenset(
+    {
+        "core/extraction_canonical.py",
+        "modules/extraction/coverage_registry_minify.py",
+        "modules/extraction/document_routing.py",
+        "modules/extraction/extraction_assembly.py",
+        "modules/extraction/gl_flat_limits.py",
+        "modules/extraction/legacy_repairs.py",
+        "modules/extraction/memo_cargo_reefer.py",
+        "modules/extraction/memo_physical_damage.py",
+        "modules/extraction/pipeline.py",
+        "modules/extraction/product_profiles.py",
+        "modules/extraction/products/commercial_auto/profile.py",
+        "modules/extraction/products/commercial_auto/prompts.py",
+        "modules/extraction/products/commercial_auto/routing.py",
+        "modules/extraction/products/commercial_auto/schema.py",
+        "modules/extraction/products/commercial_auto/validators.py",
+        "modules/extraction/products/commercial_auto/verification.py",
+        "utils/vehicle_utils.py",
+    }
+)
+# Partial shims hashed on purpose: they still hold code that assembly runs.
+_HASHED_PARTIAL_SHIMS = frozenset({"utils/vehicle_utils.py"})
+_SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
+
+
+def test_cache_identity_hashes_code_not_compatibility_shims():
+    from pathlib import Path
+
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES, _VERIFICATION_HASH_FILES
+
+    repo_root = Path(__file__).resolve().parents[1]
+    hashed = [path.relative_to(repo_root).as_posix() for path in _ASSEMBLY_HASH_FILES]
+    hashed += [path.relative_to(repo_root).as_posix() for path in _VERIFICATION_HASH_FILES]
+    assert len(hashed) == len(set(hashed))
+    for relative in hashed:
+        assert relative.startswith("policyextract/") or relative in _APP_HASHED_FILES, relative
+        source = (repo_root / relative).read_text(encoding="utf-8")
+        if relative not in _HASHED_PARTIAL_SHIMS:
+            assert _SHIM_MARKER not in source, relative

@@ -20,7 +20,7 @@ def test_extraction_gemini_sdk_is_confined_to_the_adapter():
         ROOT / "modules" / "extraction" / "gemini_transport.py",
     }
     offenders: list[str] = []
-    for path in _python_files(ROOT / "modules" / "extraction"):
+    for path in _python_files(ROOT / "modules" / "extraction", ROOT / "policyextract"):
         if path in allowed:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -63,6 +63,7 @@ def test_backend_layers_do_not_import_streamlit():
         ROOT / "modules",
         ROOT / "web",
         ROOT / "worker",
+        ROOT / "policyextract",
     ]
     offenders: list[str] = []
     for path in _python_files(*checked_roots):

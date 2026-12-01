@@ -21,7 +21,7 @@ from modules.extraction.validation import (
     summarize_findings,
     system_review_from_summary,
 )
-from modules.extraction.validation import result as validation_result_module
+from policyextract.validation import result as validation_result_module
 
 VALID_VIN = "1HGCM82633A004352"
 

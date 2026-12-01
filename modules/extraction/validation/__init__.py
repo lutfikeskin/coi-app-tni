@@ -1,6 +1,9 @@
-"""Provider-free deterministic validation runtime for extraction results."""
+"""Compatibility re-export; the implementation lives in `policyextract.validation`.
 
-from .result import (
+Remove in Milestone 9 of the extraction library ExecPlan.
+"""
+
+from policyextract.validation import (
     MAX_REVIEW_REASON_CODES,
     MAX_SUMMARY_IDENTIFIERS,
     NON_EXTRACTABLE_REASON_CODE,

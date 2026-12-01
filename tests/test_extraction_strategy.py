@@ -28,7 +28,7 @@ from modules.extraction.strategy import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-STRATEGY_PATH = ROOT / "modules" / "extraction" / "strategy.py"
+STRATEGY_PATH = ROOT / "policyextract" / "pipeline" / "strategy.py"
 
 
 class _Processor:

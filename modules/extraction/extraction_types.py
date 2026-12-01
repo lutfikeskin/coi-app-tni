@@ -1,35 +1,14 @@
-"""Per-request extraction state and shared messages."""
+"""Compatibility re-export; the implementation lives in `policyextract.pipeline.extraction_types`.
 
-from dataclasses import dataclass, field
+Remove in Milestone 9 of the extraction library ExecPlan.
+"""
 
-NON_EXTRACTABLE_MESSAGES = {
-    "quote": "This document is a quote/proposal and is not extractable as bound coverage.",
-}
+from policyextract.pipeline.extraction_types import (
+    NON_EXTRACTABLE_MESSAGES,
+    ExtractionContext,
+)
 
-
-@dataclass
-class ExtractionContext:
-    """Holds the state for a single extraction request."""
-
-    file_bytes: bytes
-    file_hash: str
-    user_selected_policy_type: str | None = None
-    user_selected_document_type: str | None = None
-    correlation_id: str | None = None
-    classification_warnings: list = field(default_factory=list)
-
-    classification: dict = field(default_factory=dict)
-    extracted_data: dict = field(default_factory=dict)
-
-    usage_metadata: dict = field(default_factory=dict)
-    errors: list = field(default_factory=list)
-    carrier_hints: str = ""
-    extraction_run_id: int | None = None
-
-    @property
-    def policy_type(self) -> str:
-        return self.classification.get("policy_type", "unknown")
-
-    @property
-    def confidence(self) -> str:
-        return self.classification.get("confidence", "unknown")
+__all__ = [
+    "NON_EXTRACTABLE_MESSAGES",
+    "ExtractionContext",
+]

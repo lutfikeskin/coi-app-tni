@@ -268,6 +268,59 @@ _BATCH_C_IDENTITY_CHECK = (
     "print('ok')"
 )
 
+# Library paths (Milestone 3b, step 1): the leaf pipeline helpers live in
+# policyextract.pipeline and the validation package in policyextract.validation. The app
+# paths are re-export shims, and the validation code registry is one module state.
+_M3B_LEAF_SHIM_IMPORTS = (
+    "import modules.extraction.coverage_backfill as s_coverage_backfill\n"
+    "import modules.extraction.coverage_signal_audit as s_coverage_signal_audit\n"
+    "import modules.extraction.coverage_text_candidates as s_coverage_text_candidates\n"
+    "import modules.extraction.extraction_evidence as s_extraction_evidence\n"
+    "import modules.extraction.extraction_postprocess as s_extraction_postprocess\n"
+    "import modules.extraction.extraction_response as s_extraction_response\n"
+    "import modules.extraction.extraction_types as s_extraction_types\n"
+    "import modules.extraction.memo_text as s_memo_text\n"
+    "import modules.extraction.policy_types as s_policy_types\n"
+    "import modules.extraction.strategy as s_strategy\n"
+    "import modules.extraction.validation as s_validation\n"
+    "import modules.extraction.validation.personal_auto as s_personal_auto\n"
+    "import modules.extraction.validation.result as s_result\n"
+)
+_M3B_LEAF_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.coverage_backfill as coverage_backfill\n"
+    "import policyextract.pipeline.coverage_signal_audit as coverage_signal_audit\n"
+    "import policyextract.pipeline.coverage_text_candidates as coverage_text_candidates\n"
+    "import policyextract.pipeline.extraction_evidence as extraction_evidence\n"
+    "import policyextract.pipeline.extraction_postprocess as extraction_postprocess\n"
+    "import policyextract.pipeline.extraction_response as extraction_response\n"
+    "import policyextract.pipeline.extraction_types as extraction_types\n"
+    "import policyextract.pipeline.memo_text as memo_text\n"
+    "import policyextract.pipeline.policy_types as policy_types\n"
+    "import policyextract.pipeline.strategy as strategy\n"
+    "import policyextract.validation as validation\n"
+    "import policyextract.validation.personal_auto as personal_auto\n"
+    "import policyextract.validation.result as result\n"
+)
+_M3B_LEAF_IDENTITY_CHECK = (
+    "pairs = ((s_coverage_backfill, coverage_backfill),\n"
+    "         (s_coverage_signal_audit, coverage_signal_audit),\n"
+    "         (s_coverage_text_candidates, coverage_text_candidates),\n"
+    "         (s_extraction_evidence, extraction_evidence),\n"
+    "         (s_extraction_postprocess, extraction_postprocess),\n"
+    "         (s_extraction_response, extraction_response),\n"
+    "         (s_extraction_types, extraction_types), (s_memo_text, memo_text),\n"
+    "         (s_policy_types, policy_types), (s_strategy, strategy),\n"
+    "         (s_validation, validation), (s_personal_auto, personal_auto),\n"
+    "         (s_result, result))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "assert s_validation.registered_validation_codes is result.registered_validation_codes\n"
+    "assert s_extraction_postprocess.is_unset_policy_type is policy_types.is_unset_policy_type\n"
+    "print('ok')"
+)
+
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
     (
@@ -478,6 +531,14 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "assert sandbox_shim.SandboxedPdf is pdf.SandboxedPdf\n"
         "assert issubclass(ops_shim.PdfProcessor, pdf.PdfProcessor)\n"
         "print('ok')"
+    ),
+    _M3B_LEAF_SHIM_IMPORTS + _M3B_LEAF_LIBRARY_IMPORTS + _M3B_LEAF_IDENTITY_CHECK,
+    (
+        _M3B_LEAF_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_LEAF_SHIM_IMPORTS + _M3B_LEAF_IDENTITY_CHECK
     ),
 )
 
