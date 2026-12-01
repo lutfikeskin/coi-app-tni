@@ -23,7 +23,7 @@ PDF preflight
 
 PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata. The PDF is parsed once, in a child process with a deadline and CPU/memory limits (`core/platform/pdf_sandbox.py`, `PDF_SANDBOX_TIMEOUT_SECONDS`, `PDF_SANDBOX_MAX_MEMORY_MB`); the pipeline reads page count, sizes and text from that result, and a PDF that overruns the limits fails as `unsafe_pdf`.
 
-The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation, verification, ontology, and the Commercial Auto product module. Re-upload with `force_refresh=True` bypasses the local result cache.
+The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation and verification; the coverage ontology, vocabulary, normalization, display and limits in `policyextract/ontology/`; the document taxonomy and contract identity (`policyextract/taxonomy.py`, `policyextract/contract.py`); the vehicle, NAIC, premium-audit and currency helpers in `policyextract/_util/` and `utils/vehicle_utils.py`; and the Commercial Auto product module, including `policyextract/products/commercial_auto/ontology.py`. Re-upload with `force_refresh=True` bypasses the local result cache.
 
 ## Routing and supported goals
 
@@ -46,7 +46,7 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 `StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `modules/extraction/provider.py`. Gemini SDK objects are confined to `modules/extraction/gemini_transport.py`. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, tracks usage, enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`, and retries retryable provider failures up to two times.
 
-The current contract identity is defined in [`core/extraction_contract.py`](../core/extraction_contract.py):
+The current contract identity is defined in [`policyextract/contract.py`](../policyextract/contract.py) (re-exported by `core/extraction_contract.py`):
 
 | Field | Current value |
 | --- | --- |
@@ -54,7 +54,7 @@ The current contract identity is defined in [`core/extraction_contract.py`](../c
 | Extraction model | `gemini-3.1-flash-lite` |
 | Thinking level | `minimal` |
 | Contract version | `2026.09.30.1` |
-| Fingerprint | Derived from the values above and the carrier-hints digest |
+| Fingerprint | Derived from the values above and the digest of the packaged `policyextract/resources/carrier_hints.json`, kept byte-identical to `data/carrier_hints.json` by `tests/library/test_moved_knowledge.py` |
 
 Each durable `ExtractionRun` is created before a provider call when persistence is available. It records contract/model identity, route, goal, status, bounded step metadata, token/cost/latency totals, and optional saved entity links. It does not store raw PDFs, raw model responses, or sensitive policy values in run metadata. Provider usage is accounted in `api_usage` and grouped by correlation ID.
 
@@ -93,9 +93,13 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 | Concern | Authority |
 | --- | --- |
 | Pipeline composition and lifecycle | [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
-| Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`core/document_taxonomy.py`](../core/document_taxonomy.py) |
+| Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`policyextract/taxonomy.py`](../policyextract/taxonomy.py) |
 | Product profiles | [`modules/extraction/product_profiles.py`](../modules/extraction/product_profiles.py), [`modules/extraction/products/commercial_auto/`](../modules/extraction/products/commercial_auto/) |
 | Provider boundary and Gemini adapter | [`modules/extraction/provider.py`](../modules/extraction/provider.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
-| Contract identity and cache version | [`core/extraction_contract.py`](../core/extraction_contract.py), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
+| Contract identity and cache version | [`policyextract/contract.py`](../policyextract/contract.py), [`policyextract/resources/carrier_hints.json`](../policyextract/resources/carrier_hints.json), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
+| Coverage ontology, normalization, limits and display | [`policyextract/ontology/`](../policyextract/ontology/), [`policyextract/products/commercial_auto/ontology.py`](../policyextract/products/commercial_auto/ontology.py) |
+| Canonical content model | [`policyextract/model/`](../policyextract/model/) |
+| Redaction helpers | [`policyextract/_redaction.py`](../policyextract/_redaction.py) |
+| Library import boundary and parity oracles | [`tests/library/`](../tests/library/), [`tests/test_product_profiles.py`](../tests/test_product_profiles.py) |
 | Validation and review disposition | [`modules/extraction/validation/`](../modules/extraction/validation/), [`modules/extraction/products/commercial_auto/validators.py`](../modules/extraction/products/commercial_auto/validators.py) |
 | Evaluation harness | [`modules/extraction/evaluation/`](../modules/extraction/evaluation/), [`tests/accuracy_harness.py`](../tests/accuracy_harness.py) |
