@@ -86,6 +86,9 @@ def install_library_log_bridge() -> logging.Handler:
     # Pass every record on; the loguru sinks apply their own levels (app.log is DEBUG).
     library_logger.setLevel(logging.DEBUG)
     library_logger.propagate = False
+    # A logging.config call with disable_existing_loggers=True (its default) turns off
+    # every logger it does not name; installing the bridge again turns this one back on.
+    library_logger.disabled = False
     return bridge
 
 

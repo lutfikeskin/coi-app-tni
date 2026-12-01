@@ -9,9 +9,12 @@ from alembic import context
 config = context.config
 
 # Interpret the config file for Python logging.
-# This line sets up loggers basically.
+# This line sets up loggers basically. Keep loggers that already exist enabled: tests
+# and scripts run migrations in a process that has imported core.logger, and the
+# default would silence the bridged policyextract logger (its PDF sandbox refusal
+# lines) for the rest of that process.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # add your model's MetaData object here
 # for 'autogenerate' support

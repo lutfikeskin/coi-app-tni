@@ -242,6 +242,59 @@ def test_caplog_still_sees_library_records_after_the_bridge(caplog) -> None:
     assert messages == ["coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE"]
 
 
+def test_installing_the_bridge_again_turns_a_disabled_library_logger_back_on() -> None:
+    library_logger = logging.getLogger("policyextract")
+    library_logger.disabled = True
+    try:
+        install_library_log_bridge()
+        assert library_logger.disabled is False
+        assert len(_bridges()) == 1
+    finally:
+        library_logger.disabled = False
+
+
+# Runs Alembic's env.py (its fileConfig of alembic.ini) after core.logger, as the
+# Postgres tests do in-process, then logs a library warning. It runs in a child so the
+# logging configuration of this pytest process is left alone.
+_ALEMBIC_LOGGING_PROBE = """
+import logging
+from alembic import command
+from alembic.config import Config
+from core.logger import logger
+lines = []
+logger.add(lines.append, level="DEBUG", format="{level}|{message}", colorize=False)
+command.current(Config("alembic.ini"))
+logging.getLogger("policyextract").warning("pdf.sandbox_refused reason=probe")
+print(logging.getLogger("policyextract").disabled)
+print([line for line in lines if "pdf.sandbox_refused" in line])
+"""
+
+
+def test_library_warning_still_reaches_loguru_after_alembic_configures_logging(
+    tmp_path,
+) -> None:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = dict(os.environ)
+    env.pop("DATABASE_URL", None)
+    env["SQLITE_DB_PATH"] = str(tmp_path / "alembic_logging_probe.db")
+    result = subprocess.run(
+        [sys.executable, "-c", _ALEMBIC_LOGGING_PROBE],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    disabled, lines = result.stdout.strip().splitlines()[-2:]
+    assert disabled == "False"
+    assert lines == "['WARNING|pdf.sandbox_refused reason=probe\\n']"
+
+
 # The library's default key is empty, so a process that hashes without core.telemetry
 # would lose the deployment salt. Every app process that boots must install the reader.
 _KEY_SOURCE_PROBE = (
