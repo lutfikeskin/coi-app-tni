@@ -1,0 +1,286 @@
+"""The application's implementations of the library hooks.
+
+``AppUsageMeter`` keeps budget and usage in the ``api_usage`` table through
+``UsageService``, each call in its own short accounting session, exactly as
+``GeminiTransport`` does today. ``AppRunObserver`` records runs, steps and events
+through ``ExtractionRunService`` and ``persist_event`` with the pipeline's rollback
+and warning behaviour. The pipeline and the transport do not call these yet: they
+switch over when they move into the library (Milestones 3b and 3c of the extraction
+library ExecPlan), and the equivalence tests in ``tests/test_host_hooks.py`` keep
+the two paths the same until then.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy.engine import Engine
+
+from core import constants
+from core.application.extraction_runs import ExtractionRunService
+from core.application.usage_service import UsageService
+from core.database import get_session
+from core.logger import logger
+from core.telemetry import error_summary, persist_event
+from modules.extraction.pipeline import SoftTimeLimitExceeded
+from policyextract.hooks import RunInfo
+from policyextract.providers.base import TokenUsage
+
+__all__ = ["AppRun", "AppRunObserver", "AppUsageMeter"]
+
+
+class AppUsageMeter:
+    """``UsageMeter`` over ``UsageService`` and the ``api_usage`` table.
+
+    ``daily_limit`` and ``reserved_cost`` default to ``DEFAULT_DAILY_BUDGET`` and
+    ``GEMINI_RESERVED_COST_PER_CALL``. A reservation is the reserved row's id.
+    """
+
+    def __init__(
+        self,
+        usage_service: UsageService,
+        *,
+        session_factory: Callable[[], Any] | None = None,
+        daily_limit: float | None = None,
+        reserved_cost: float | None = None,
+    ) -> None:
+        self.usage_service = usage_service
+        self._session_factory = session_factory or self._default_session_factory()
+        self.daily_limit = constants.DEFAULT_DAILY_BUDGET if daily_limit is None else daily_limit
+        self.reserved_cost = (
+            constants.GEMINI_RESERVED_COST_PER_CALL if reserved_cost is None else reserved_cost
+        )
+
+    def _default_session_factory(self) -> Callable[[], Any] | None:
+        source_session = getattr(self.usage_service, "session", None)
+        try:
+            bind = source_session.get_bind()
+        except Exception:
+            return None
+        if not isinstance(bind, Engine):
+            return None
+        return lambda: get_session(bind)
+
+    @contextmanager
+    def _accounting_session(self) -> Iterator[Any]:
+        """Yield a short-lived accounting session and always end its transaction."""
+        source_session = getattr(self.usage_service, "session", None)
+        session = self._session_factory() if self._session_factory else source_session
+        if session is None:
+            raise RuntimeError("A database session is required for usage accounting")
+        try:
+            yield session
+        except BaseException:
+            try:
+                session.rollback()
+            finally:
+                if session is not source_session:
+                    session.close()
+            raise
+        else:
+            try:
+                session.rollback()
+            finally:
+                if session is not source_session:
+                    session.close()
+
+    def _service_for(self, session: Any) -> Any:
+        if (
+            isinstance(self.usage_service, UsageService)
+            and session is not self.usage_service.session
+        ):
+            return UsageService(session)
+        return self.usage_service
+
+    def reserve(self, *, model: str, request_type: str, correlation_id: str | None) -> int | None:
+        with self._accounting_session() as session:
+            reserved = self._service_for(session).reserve_usage(
+                model_name=model,
+                request_type=request_type,
+                correlation_id=correlation_id,
+                daily_limit=self.daily_limit,
+                reserved_cost=self.reserved_cost,
+            )
+            return None if reserved is None else int(reserved.id)
+
+    def settle(
+        self,
+        reservation: object,
+        *,
+        model: str,
+        usage: TokenUsage | None,
+        request_type: str,
+        correlation_id: str | None,
+        status: str,
+        error_message: str | None = None,
+        latency_ms: int | None = None,
+    ) -> None:
+        with self._accounting_session() as session:
+            self._service_for(session).settle_usage(
+                int(reservation),
+                model_name=model,
+                input_tokens=usage.input_tokens if usage is not None else 0,
+                output_tokens=usage.output_tokens if usage is not None else 0,
+                request_type=request_type,
+                cached_input_tokens=usage.cached_input_tokens if usage is not None else 0,
+                total_tokens=usage.total_tokens if usage is not None else None,
+                status=status,
+                correlation_id=correlation_id,
+                error_message=error_message,
+                latency_ms=latency_ms,
+            )
+
+    def release(self, reservation: object) -> None:
+        with self._accounting_session() as session:
+            self._service_for(session).release_usage(int(reservation))
+
+    def pricing(self, model: str) -> Mapping[str, float]:
+        table = self.usage_service.PRICING
+        return table.get(model, table["default"])
+
+
+@dataclass(frozen=True)
+class AppRun:
+    """The run handle: the ``extraction_runs`` row id (None when it could not be
+    written) and the correlation id every event of the run carries."""
+
+    run_id: int | None
+    correlation_id: str
+
+
+class AppRunObserver:
+    """``RunObserver`` over ``ExtractionRunService`` and ``persist_event``.
+
+    Recording a run is best effort, as in the pipeline: a failure rolls the session
+    back and logs a warning, except for the exception types in ``reraise`` (the
+    Celery soft time limit by default), which propagate. Events always reach
+    ``persist_event`` with category ``extraction``, even when the run row is missing.
+    """
+
+    def __init__(
+        self,
+        session: Any,
+        *,
+        run_service: ExtractionRunService | None = None,
+        reraise: tuple[type[BaseException], ...] = (SoftTimeLimitExceeded,),
+    ) -> None:
+        self.session = session
+        self.run_service = run_service or ExtractionRunService(session)
+        self.reraise = tuple(reraise)
+
+    def _rollback(self) -> None:
+        with contextlib.suppress(Exception):
+            self.session.rollback()
+
+    def run_started(self, info: RunInfo) -> AppRun:
+        run_id = None
+        try:
+            run = self.run_service.start_pipeline_run(
+                correlation_id=info.correlation_id,
+                document_sha256=info.file_sha256,
+                requested_policy_type=info.user_product,
+                actor_user_id=int(info.actor_ref) if info.actor_ref is not None else None,
+            )
+            run_id = run.id
+        except self.reraise:
+            raise
+        except Exception as exc:
+            self._rollback()
+            logger.warning(f"Extraction run persistence unavailable: {error_summary(exc)}")
+        return AppRun(run_id=run_id, correlation_id=info.correlation_id)
+
+    def run_reference(self, run: object) -> int | None:
+        return run.run_id if isinstance(run, AppRun) else None
+
+    def step(
+        self,
+        run: object,
+        name: str,
+        status: str,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        duration_ms: int | None = None,
+    ) -> None:
+        run_id = self.run_reference(run)
+        if not run_id:
+            return
+        try:
+            self.run_service.record_pipeline_step(
+                run_id,
+                name,
+                status,
+                duration_ms=duration_ms,
+                metadata=metadata,
+            )
+        except self.reraise:
+            raise
+        except Exception as exc:
+            self._rollback()
+            logger.warning(f"Extraction run step unavailable: {error_summary(exc)}")
+
+    def event(
+        self,
+        run: object,
+        name: str,
+        *,
+        status: str,
+        level: str = "info",
+        duration_ms: int | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        message: str | None = None,
+    ) -> None:
+        persist_event(
+            self.session,
+            name,
+            category="extraction",
+            level=level,
+            correlation_id=run.correlation_id if isinstance(run, AppRun) else None,
+            status=status,
+            message=message,
+            duration_ms=duration_ms,
+            metadata=metadata,
+        )
+
+    def run_finished(
+        self,
+        run: object,
+        outcome: str,
+        *,
+        usage: Mapping[str, Any] | None,
+        summary: Mapping[str, Any],
+    ) -> None:
+        run_id = self.run_reference(run)
+        if not run_id:
+            return
+        try:
+            self.run_service.record_pipeline_step(run_id, "completed", outcome)
+            self.run_service.finish_pipeline_run(
+                run_id,
+                outcome,
+                usage,
+                result_summary=summary,
+            )
+        except self.reraise:
+            raise
+        except Exception as exc:
+            self._rollback()
+            logger.warning(f"Extraction run finish unavailable: {error_summary(exc)}")
+
+    def run_failed(self, run: object, error_class: str, usage: Mapping[str, Any] | None) -> None:
+        run_id = self.run_reference(run)
+        if not run_id:
+            return
+        try:
+            self.run_service.record_pipeline_step(
+                run_id, "completed", "failed", metadata={"error_class": error_class}
+            )
+            self.run_service.fail_pipeline_run(run_id, error_class, usage)
+        except self.reraise:
+            raise
+        except Exception as exc:
+            self._rollback()
+            logger.warning(f"Extraction run failure persistence unavailable: {error_summary(exc)}")

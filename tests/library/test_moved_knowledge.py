@@ -326,6 +326,18 @@ def test_library_model_and_utils_hold_no_app_state() -> None:
         assert not hasattr(vehicle, name), name
 
 
+def test_provider_contract_shim_re_exports_the_library_objects() -> None:
+    import modules.extraction.provider as shim
+    from policyextract import providers
+    from policyextract.providers import base
+
+    assert shim.__all__ == base.__all__
+    for name in base.__all__:
+        assert getattr(shim, name) is getattr(base, name), name
+        assert getattr(providers, name) is getattr(base, name), name
+    assert base.TokenUsage.__module__ == "policyextract.providers.base"
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -351,6 +363,8 @@ _MARKED_SHIMS = frozenset(
         "core/premium_metadata.py",
         "core/telemetry.py",
         "modules/extraction/extraction_contract.py",
+        "modules/extraction/extraction_local_cache.py",
+        "modules/extraction/provider.py",
         "modules/extraction/products/commercial_auto/ontology.py",
         "utils/naic_utils.py",
         "utils/policy_number_utils.py",
