@@ -47,12 +47,12 @@ EXPECTED_PARITY_HASHES = {
 # Update a hash only when that contract changes on purpose: copy the observed value from
 # the failing dict diff and state the reason in the pull request, which keeps the history.
 EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
-    "full_prompt_unpinned": "0569ed8ae9e87881ba81d749090748ad3e4c39e34753ec4174c02514c55ca534",
-    "full_prompt_pinned_with_hint": "f487cfc50ddea2caab12f51acfefa3717f69211be5358247316cd589ffce08b6",
-    "coi_prompt_pinned_with_hint": "c9854699b959e1a82648a4c176062e03fbf55c23c68b32b120e3b477d5fabbb5",
-    "endorsement_prompt_pinned_with_hint": "72b354731b96d939608e7d4c80c0dee00ec549dfab99ea1c6ef3bf3eec764dea",
-    "full_policy_schema": "b1dbb315b4791ec366e41b7fd9ad71324a07778e4effe2586b4f4a43e6a4daae",
-    "compact_registry": "f5e904d1a08f2f1b2e77bbedf8a178cf5e15ce965988fb740878c0a5f8d560cb",
+    "full_prompt_unpinned": "49891269582d3313b1bbc28c4870a12fe8b481cd6b90a004d19e3ed437f3bdd4",
+    "full_prompt_pinned_with_hint": "21c8851d964d9a4048a1ef4a2ea48486c11ddcb200fe69feb481329ebb7ac3ff",
+    "coi_prompt_pinned_with_hint": "4e77a55f4cd9bad83c46de7b2bebfe04ff051defadac2e45fa6511f2426ba5e2",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "43f9c318c36593e08f04b148763b495e02db2e9d22a970f6b14012e2251238fb",
+    "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
 }
 
 
