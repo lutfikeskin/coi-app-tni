@@ -591,6 +591,164 @@ def test_core_extraction_canonical_keeps_its_canonicalization() -> None:
     assert "vehicle_vin" not in payload["coverages"][0]
 
 
+# --- Milestone 3b, step 3: prompting, schemas, the product registry and Commercial Auto
+
+
+def _prompting_and_product_shim_pairs():
+    import modules.extraction.coverage_registry_minify as shim_minify
+    import modules.extraction.product_profiles as shim_product_profiles
+    import modules.extraction.products.commercial_auto.profile as shim_profile
+    import modules.extraction.products.commercial_auto.prompts as shim_ca_prompts
+    import modules.extraction.products.commercial_auto.routing as shim_routing
+    import modules.extraction.products.commercial_auto.schema as shim_ca_schema
+    import modules.extraction.products.commercial_auto.validators as shim_validators
+    import modules.extraction.products.commercial_auto.verification as shim_verification
+    import modules.extraction.prompts as shim_prompts
+    import modules.extraction.schemas as shim_schemas
+    from policyextract.products import product_profiles
+    from policyextract.products.commercial_auto import profile, routing, validators, verification
+    from policyextract.products.commercial_auto import prompts as ca_prompts
+    from policyextract.products.commercial_auto import schema as ca_schema
+    from policyextract.prompting import coverage_registry_minify, prompts, schemas
+
+    return (
+        (shim_minify, coverage_registry_minify),
+        (shim_schemas, schemas),
+        (shim_prompts, prompts),
+        (shim_product_profiles, product_profiles),
+        (shim_ca_schema, ca_schema),
+        (shim_ca_prompts, ca_prompts),
+        (shim_routing, routing),
+        (shim_validators, validators),
+        (shim_verification, verification),
+        (shim_profile, profile),
+    )
+
+
+def test_prompting_and_product_shims_re_export_the_library_objects() -> None:
+    for shim, library in _prompting_and_product_shim_pairs():
+        _assert_shim_re_exports(shim, library)
+
+
+def test_prompting_and_product_shims_cover_every_public_library_name() -> None:
+    for shim, library in _prompting_and_product_shim_pairs():
+        if hasattr(library, "__all__"):
+            public = set(library.__all__)
+        else:
+            tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
+            public = set()
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef | ast.ClassDef):
+                    public.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    public.update(t.id for t in node.targets if isinstance(t, ast.Name))
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    public.add(node.target.id)
+            public = {name for name in public if not name.startswith("_")} - {"logger"}
+        missing = sorted(public - set(shim.__all__))
+        assert not missing, (shim.__name__, missing)
+
+
+def test_product_registry_is_one_state_on_every_path() -> None:
+    import modules.extraction.product_profiles as shim_product_profiles
+    from modules.extraction.products import commercial_auto as app_package
+    from policyextract.products import product_profiles
+    from policyextract.products.commercial_auto import profile
+    from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+
+    # The registry dictionary is module state: the shim must hand out the same dict.
+    assert shim_product_profiles._PROFILES is product_profiles._PROFILES
+    assert product_profiles._PROFILES["commercial_auto"] is profile.COMMERCIAL_AUTO_PROFILE
+    # The old registry module exposed the Commercial Auto profile it imports.
+    assert shim_product_profiles.COMMERCIAL_AUTO_PROFILE is profile.COMMERCIAL_AUTO_PROFILE
+    assert (
+        shim_product_profiles.get_product_profile("commercial_auto")
+        is profile.COMMERCIAL_AUTO_PROFILE
+    )
+    assert shim_product_profiles.registered_product_types() == (
+        product_profiles.registered_product_types()
+    )
+    # The app package keeps its lazy names, now resolved to the library objects.
+    assert app_package.COMMERCIAL_AUTO_PROFILE is profile.COMMERCIAL_AUTO_PROFILE
+    assert app_package.CommercialAutoProductProfile is profile.CommercialAutoProductProfile
+    assert app_package.COMMERCIAL_AUTO_FULL_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+
+
+def test_schemas_shim_keeps_the_lazy_complete_policy_schema() -> None:
+    import modules.extraction.schemas as shim_schemas
+    from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    from policyextract.prompting import schemas
+
+    assert shim_schemas.COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert schemas.COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert "COMPLETE_POLICY_SCHEMA" in dir(shim_schemas)
+    assert shim_schemas.build_complete_policy_schema("commercial_auto") is (
+        COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    )
+    assert shim_schemas.build_complete_policy_schema("personal_auto") is (
+        schemas.PERSONAL_AUTO_POLICY_SCHEMA
+    )
+
+
+def test_compact_registry_json_keeps_one_lru_cache() -> None:
+    import modules.extraction.coverage_registry_minify as shim_minify
+    from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
+
+    assert shim_minify.get_cached_registry_json is get_cached_registry_json
+    before = get_cached_registry_json.cache_info()
+    first = shim_minify.get_cached_registry_json("commercial_auto")
+    second = get_cached_registry_json("commercial_auto")
+    after = get_cached_registry_json.cache_info()
+    assert first is second
+    assert after.hits + after.misses == before.hits + before.misses + 2
+
+
+def test_library_prompting_and_product_package_inits_import_nothing() -> None:
+    import policyextract.products as products_package
+    import policyextract.products.commercial_auto as commercial_auto_package
+    import policyextract.prompting as prompting_package
+
+    # An eager import in the Commercial Auto package would cycle through
+    # policyextract.ontology.registry, which imports the product ontology.
+    for package in (prompting_package, products_package, commercial_auto_package):
+        tree = ast.parse(Path(package.__file__).read_text(encoding="utf-8"))
+        assert len(tree.body) == 1, package.__name__
+        assert isinstance(tree.body[0], ast.Expr), package.__name__
+        assert isinstance(tree.body[0].value, ast.Constant), package.__name__
+        assert isinstance(tree.body[0].value.value, str), package.__name__
+
+
+def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> None:
+    # Each import that broke a cycle in the app package stays inside its function and
+    # now names the library module.
+    from policyextract.products import product_profiles
+    from policyextract.products.commercial_auto import profile
+    from policyextract.prompting import prompts, schemas
+
+    expected = {
+        schemas: {"policyextract.products.commercial_auto.schema"},
+        prompts: {"policyextract.products.product_profiles"},
+        product_profiles: {"policyextract.validation", "policyextract.validation.personal_auto"},
+        profile: {"policyextract.prompting.prompts"},
+    }
+    for module, lazy_targets in expected.items():
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        top_level = {
+            node.module
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.level == 0
+        }
+        nested = {
+            node.module
+            for function in ast.walk(tree)
+            if isinstance(function, ast.FunctionDef)
+            for node in ast.walk(function)
+            if isinstance(node, ast.ImportFrom)
+        }
+        assert lazy_targets <= nested, (module.__name__, nested)
+        assert not lazy_targets & top_level, (module.__name__, top_level)
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -618,6 +776,7 @@ _MARKED_SHIMS = frozenset(
         "core/premium_metadata.py",
         "core/telemetry.py",
         "modules/extraction/coverage_backfill.py",
+        "modules/extraction/coverage_registry_minify.py",
         "modules/extraction/coverage_signal_audit.py",
         "modules/extraction/coverage_text_candidates.py",
         "modules/extraction/extraction_contract.py",
@@ -634,8 +793,17 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/memo_text.py",
         "modules/extraction/pdf_ops.py",
         "modules/extraction/policy_types.py",
-        "modules/extraction/provider.py",
+        "modules/extraction/product_profiles.py",
         "modules/extraction/products/commercial_auto/ontology.py",
+        "modules/extraction/products/commercial_auto/profile.py",
+        "modules/extraction/products/commercial_auto/prompts.py",
+        "modules/extraction/products/commercial_auto/routing.py",
+        "modules/extraction/products/commercial_auto/schema.py",
+        "modules/extraction/products/commercial_auto/validators.py",
+        "modules/extraction/products/commercial_auto/verification.py",
+        "modules/extraction/prompts.py",
+        "modules/extraction/provider.py",
+        "modules/extraction/schemas.py",
         "modules/extraction/strategy.py",
         "modules/extraction/validation/__init__.py",
         "modules/extraction/validation/personal_auto.py",

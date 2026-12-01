@@ -42,7 +42,7 @@ _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "document_routing.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "extraction_assembly.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "legacy_repairs.py",
-    Path(__file__).resolve().parent / "coverage_registry_minify.py",
+    _REPO_ROOT / "policyextract" / "prompting" / "coverage_registry_minify.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "coverage_signal_audit.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "coverage_text_candidates.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "gl_flat_limits.py",
@@ -63,19 +63,19 @@ _ASSEMBLY_HASH_FILES = (
     _REPO_ROOT / "policyextract" / "taxonomy.py",
     _REPO_ROOT / "policyextract" / "contract.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "policy_types.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "schema.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "prompts.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "schema.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "prompts.py",
     _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "ontology.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "profile.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "routing.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "profile.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "routing.py",
 )
 
 # Validation and one-pass verification are part of the cached-result contract,
 # but are kept separate from the historical assembly-file registry.
 _VERIFICATION_HASH_FILES = (
-    Path(__file__).resolve().parent / "product_profiles.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "validators.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "verification.py",
+    _REPO_ROOT / "policyextract" / "products" / "product_profiles.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "validators.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "verification.py",
     _REPO_ROOT / "policyextract" / "validation" / "personal_auto.py",
     _REPO_ROOT / "policyextract" / "validation" / "result.py",
     # normalize_naic, used by the Commercial and Personal Auto validators.

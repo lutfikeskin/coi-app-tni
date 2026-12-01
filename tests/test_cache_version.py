@@ -67,16 +67,8 @@ def test_cache_identity_includes_personal_auto_validation_and_profiles():
 # app files still hashed at this step, and the set shrinks with every move.
 _APP_HASHED_FILES = frozenset(
     {
-        "modules/extraction/coverage_registry_minify.py",
         "modules/extraction/document_routing.py",
         "modules/extraction/pipeline.py",
-        "modules/extraction/product_profiles.py",
-        "modules/extraction/products/commercial_auto/profile.py",
-        "modules/extraction/products/commercial_auto/prompts.py",
-        "modules/extraction/products/commercial_auto/routing.py",
-        "modules/extraction/products/commercial_auto/schema.py",
-        "modules/extraction/products/commercial_auto/validators.py",
-        "modules/extraction/products/commercial_auto/verification.py",
     }
 )
 # Partial shims hashed on purpose because they still hold code that assembly runs.

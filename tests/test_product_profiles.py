@@ -358,6 +358,103 @@ _M3B_ASSEMBLY_IDENTITY_CHECK = (
     "print('ok')"
 )
 
+# Library paths (Milestone 3b, step 3): prompting and schemas live in
+# policyextract.prompting, the product registry in policyextract.products.product_profiles
+# and the Commercial Auto module in policyextract.products.commercial_auto. They form two
+# import cycles (schemas and the Commercial Auto schema; prompts, the registry and the
+# Commercial Auto profile), so every entry point is also imported first on its own.
+_M3B_PRODUCT_SHIM_IMPORTS = (
+    "import modules.extraction.products.commercial_auto.profile as s_profile\n"
+    "import modules.extraction.products.commercial_auto.schema as s_ca_schema\n"
+    "import modules.extraction.products.commercial_auto.prompts as s_ca_prompts\n"
+    "import modules.extraction.products.commercial_auto.routing as s_routing\n"
+    "import modules.extraction.products.commercial_auto.validators as s_validators\n"
+    "import modules.extraction.products.commercial_auto.verification as s_verification\n"
+    "import modules.extraction.products.commercial_auto as s_package\n"
+    "import modules.extraction.product_profiles as s_product_profiles\n"
+    "import modules.extraction.prompts as s_prompts\n"
+    "import modules.extraction.schemas as s_schemas\n"
+    "import modules.extraction.coverage_registry_minify as s_minify\n"
+    "import core.coverage_ontology as s_registry\n"
+)
+_M3B_PRODUCT_LIBRARY_IMPORTS = (
+    "import policyextract.products.commercial_auto.schema as ca_schema\n"
+    "import policyextract.prompting.prompts as prompts\n"
+    "import policyextract.products.product_profiles as product_profiles\n"
+    "import policyextract.products.commercial_auto.profile as profile\n"
+    "import policyextract.products.commercial_auto.prompts as ca_prompts\n"
+    "import policyextract.products.commercial_auto.routing as routing\n"
+    "import policyextract.products.commercial_auto.validators as validators\n"
+    "import policyextract.products.commercial_auto.verification as verification\n"
+    "import policyextract.prompting.schemas as schemas\n"
+    "import policyextract.prompting.coverage_registry_minify as minify\n"
+    "import policyextract.products.commercial_auto.ontology as ca_ontology\n"
+    "import policyextract.ontology.registry as registry\n"
+)
+_M3B_PRODUCT_IDENTITY_CHECK = (
+    "pairs = ((s_minify, minify), (s_schemas, schemas), (s_prompts, prompts),\n"
+    "         (s_product_profiles, product_profiles), (s_ca_schema, ca_schema),\n"
+    "         (s_ca_prompts, ca_prompts), (s_routing, routing),\n"
+    "         (s_validators, validators), (s_verification, verification),\n"
+    "         (s_profile, profile))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "constraint = ca_ontology.COMMERCIAL_AUTO_CONSTRAINT\n"
+    "assert registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "assert s_registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "assert s_package.COMMERCIAL_AUTO_CONSTRAINT is constraint\n"
+    "assert s_package.COMMERCIAL_AUTO_PROFILE is profile.COMMERCIAL_AUTO_PROFILE\n"
+    "assert s_product_profiles.COMMERCIAL_AUTO_PROFILE is profile.COMMERCIAL_AUTO_PROFILE\n"
+    "assert s_product_profiles._PROFILES is product_profiles._PROFILES\n"
+    "full = ca_schema.COMMERCIAL_AUTO_FULL_POLICY_SCHEMA\n"
+    "assert s_package.COMMERCIAL_AUTO_FULL_POLICY_SCHEMA is full\n"
+    "assert s_schemas.COMPLETE_POLICY_SCHEMA is full\n"
+    "assert schemas.COMPLETE_POLICY_SCHEMA is full\n"
+    "print('ok')"
+)
+# Imported first on its own, each library module of the two cycles resolves the lazy
+# imports (the Commercial Auto schema, the profile's prompts, the registry's validators)
+# and loads no core, modules or utils package.
+_M3B_PRODUCT_LAZY_CHECK = (
+    "import policyextract.prompting.schemas as schemas\n"
+    "import policyextract.prompting.prompts as prompts\n"
+    "import policyextract.products.product_profiles as product_profiles\n"
+    "import policyextract.products.commercial_auto.ontology as ca_ontology\n"
+    "import policyextract.ontology.registry as registry\n"
+    "constraint = ca_ontology.COMMERCIAL_AUTO_CONSTRAINT\n"
+    "assert registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "ca = product_profiles.get_product_profile('commercial_auto')\n"
+    "assert schemas.build_complete_policy_schema('commercial_auto') is (\n"
+    "    ca.response_schema('full_policy'))\n"
+    "assert ca.build_prompt('full_policy', registry_json='R')\n"
+    "assert prompts.get_extract_all_prompt('R', scoped_policy_type='commercial_auto')\n"
+    "pa = product_profiles.get_product_profile('personal_auto')\n"
+    "assert type(pa.validate_result({})).__name__ == 'ValidationResult'\n"
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+_M3B_PRODUCT_ENTRY_SCRIPTS = tuple(
+    f"import {module}\n" + _M3B_PRODUCT_LAZY_CHECK
+    for module in (
+        "policyextract.prompting.schemas",
+        "policyextract.prompting.prompts",
+        "policyextract.prompting.coverage_registry_minify",
+        "policyextract.products.product_profiles",
+        "policyextract.products.commercial_auto.schema",
+        "policyextract.products.commercial_auto.prompts",
+        "policyextract.products.commercial_auto.profile",
+        "policyextract.products.commercial_auto.validators",
+        "policyextract.products.commercial_auto.verification",
+    )
+)
+
+
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
     (
@@ -585,6 +682,15 @@ _IMPORT_ISOLATION_SCRIPTS = (
         ")\n"
         "assert not leaked, leaked\n" + _M3B_ASSEMBLY_SHIM_IMPORTS + _M3B_ASSEMBLY_IDENTITY_CHECK
     ),
+    _M3B_PRODUCT_SHIM_IMPORTS + _M3B_PRODUCT_LIBRARY_IMPORTS + _M3B_PRODUCT_IDENTITY_CHECK,
+    (
+        _M3B_PRODUCT_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_PRODUCT_SHIM_IMPORTS + _M3B_PRODUCT_IDENTITY_CHECK
+    ),
+    *_M3B_PRODUCT_ENTRY_SCRIPTS,
 )
 
 

@@ -1,37 +1,10 @@
-"""Token-compact coverage registry JSON for prompts."""
+"""Compatibility re-export; the implementation lives in `policyextract.prompting.coverage_registry_minify`.
 
-import json
-from functools import lru_cache
+Remove in Milestone 9 of the extraction library ExecPlan.
+"""
 
-from core.coverage_ontology import COVERAGE_REGISTRY, POLICY_TYPE_CONSTRAINTS
-from core.coverage_extraction_vocabulary import prompt_aliases_for_code
+from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 
-
-@lru_cache(maxsize=16)
-def get_cached_registry_json(policy_type: str) -> str:
-    """Cached generation of the registry JSON string to save tokens/CPU."""
-    filtered_registry = {}
-    constraints = POLICY_TYPE_CONSTRAINTS.get(policy_type)
-
-    def _minify(code, entry):
-        payload = {
-            "f": entry["family"],
-            "s": entry["limit_structure"],
-            "l": entry.get("allowed_limits", []),
-        }
-        aliases = prompt_aliases_for_code(code, policy_type)
-        if aliases:
-            payload["a"] = aliases
-        return payload
-
-    if constraints:
-        allowed = set(constraints.get("allowed_families", []))
-        forbidden = set(constraints.get("forbidden_codes", []))
-        for code, entry in COVERAGE_REGISTRY.items():
-            if entry["family"] in allowed and code not in forbidden:
-                filtered_registry[code] = _minify(code, entry)
-    else:
-        for code, entry in COVERAGE_REGISTRY.items():
-            filtered_registry[code] = _minify(code, entry)
-
-    return json.dumps(filtered_registry, separators=(",", ":"))
+__all__ = [
+    "get_cached_registry_json",
+]
