@@ -11,6 +11,7 @@ from .ontology import COMMERCIAL_AUTO_CONSTRAINT
 from .prompts import commercial_auto_policy_scope_block
 from .routing import (
     COMMERCIAL_AUTO_SUPPORTED_DOCUMENT_TYPES,
+    matches_commercial_auto_fallback_policy_text,
     matches_commercial_auto_policy_text,
 )
 from .schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
@@ -47,6 +48,9 @@ class CommercialAutoProductProfile:
 
     def matches_policy_text(self, text: str) -> bool:
         return matches_commercial_auto_policy_text(text)
+
+    def matches_fallback_policy_text(self, text: str) -> bool:
+        return matches_commercial_auto_fallback_policy_text(text)
 
     def allowed_coverage_families(self) -> list[str]:
         return COMMERCIAL_AUTO_CONSTRAINT["allowed_families"]

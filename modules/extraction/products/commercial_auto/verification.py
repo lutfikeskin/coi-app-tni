@@ -319,7 +319,7 @@ def build_targeted_verification_request(
             "Do not infer statutory amounts from law or generic form examples. Choose UM_CSL for one "
             "each-accident limit covering both bodily injury and property damage, even if CSL is not printed. "
             "Do not keep UM_BI merely because the initial extraction used it. Policy-wide limits have null vehicle_vin. "
-            "Combine the same NTL benefit's occurrence and aggregate in one policy-wide row. "
+            "Combine the same NTL/Bobtail/Unladen benefit's occurrence and aggregate in one policy-wide row. "
             "RENTAL per_occurrence is the DAILY amount; preserve the daily amount and maximum in limit_descriptor. "
             "For a selected statutory UM/UIM benefit with no printed dollar limit, retain the wording and null limits. "
             "For a collision-deductible waiver the waived amount is per_occurrence, not a deductible payable. "
@@ -390,7 +390,15 @@ def _verified_coverage_rows(target: VerificationTarget, rows: Any) -> list[dict]
         if not isinstance(row, dict) or row.get("coverage_code") not in allowed:
             raise ValueError("coverage outside target")
         registry = COVERAGE_REGISTRY[row["coverage_code"]]
-        row.update(family=registry["family"], limit_structure=registry["limit_structure"])
+        allowed_structures = set(
+            registry.get("allowed_limit_structures") or [registry["limit_structure"]]
+        )
+        structure = (
+            row.get("limit_structure")
+            if row.get("limit_structure") in allowed_structures
+            else registry["limit_structure"]
+        )
+        row.update(family=registry["family"], limit_structure=structure)
         limits = row.get("limits") or {}
         row["limits"] = {key: parse_ingestion_amount(value) for key, value in limits.items()}
         row["deductible"] = parse_ingestion_amount(row.get("deductible"))

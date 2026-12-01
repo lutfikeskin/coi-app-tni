@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -13,8 +14,10 @@ SEVERITIES = ("ERROR", "WARNING")
 _SEVERITY_ORDER = {severity: index for index, severity in enumerate(SEVERITIES)}
 MAX_SUMMARY_IDENTIFIERS = 50
 
-# Product validators may add a code, but its ordering remains deterministic.
-# Unknown codes sort after the known runtime codes by their literal code.
+# Product validators may register additional structured codes via
+# ``register_validation_code`` / ``register_validation_codes``. Core codes keep
+# their canonical priority order, and registered extension codes sort
+# deterministically after them by their literal code.
 _CODE_ORDER = (
     "MISSING_POLICY_NUMBER",
     "INVALID_DATE_RANGE",
@@ -33,6 +36,7 @@ _CODE_ORDER = (
     "PRODUCT_MISMATCH",
 )
 _CODE_ORDER_INDEX = {code: index for index, code in enumerate(_CODE_ORDER)}
+_VALID_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 
 # These codes are owned by the system rather than by a product validator. They
 # are intentionally short, static, and safe to show in an operator queue.
@@ -44,11 +48,85 @@ SYSTEM_REASON_CODE_ORDER = (
     VALIDATION_METADATA_UNAVAILABLE_REASON_CODE,
     VALIDATION_METADATA_MALFORMED_REASON_CODE,
 )
+SYSTEM_REASON_CODE_SET = frozenset(SYSTEM_REASON_CODE_ORDER)
 REVIEW_REASON_CODE_ORDER = SYSTEM_REASON_CODE_ORDER + _CODE_ORDER
 REVIEW_REASON_CODE_SET = frozenset(REVIEW_REASON_CODE_ORDER)
 # Public name for the M9 registry used by downstream disposition callers.
 VALIDATION_REASON_CODE_ORDER = _CODE_ORDER
 MAX_REVIEW_REASON_CODES = 12
+
+# Explicitly registered product-module validation codes beyond core _CODE_ORDER.
+# Requiring explicit registration prevents untrusted artifacts from echoing
+# arbitrary uppercase strings into operator queues while letting product modules
+# add structured finding codes cleanly.
+_REGISTERED_PRODUCT_CODES: set[str] = set()
+
+
+def is_valid_validation_code_format(code: Any) -> bool:
+    """Return True when ``code`` is a non-empty uppercase snake_case token."""
+    return isinstance(code, str) and bool(_VALID_CODE_RE.fullmatch(code))
+
+
+def register_validation_code(code: str) -> str:
+    """Register one structured product validation finding code."""
+    if not is_valid_validation_code_format(code):
+        raise ValueError("Validation code must be an uppercase snake_case identifier")
+    if code in SYSTEM_REASON_CODE_SET:
+        raise ValueError("System reason codes cannot be registered as product finding codes")
+    if code not in _CODE_ORDER_INDEX:
+        _REGISTERED_PRODUCT_CODES.add(code)
+    return code
+
+
+def register_validation_codes(codes: Iterable[str]) -> tuple[str, ...]:
+    """Validate and register an iterable of product validation finding codes."""
+    materialized = tuple(codes)
+    for code in materialized:
+        if not is_valid_validation_code_format(code):
+            raise ValueError("Validation code must be an uppercase snake_case identifier")
+        if code in SYSTEM_REASON_CODE_SET:
+            raise ValueError("System reason codes cannot be registered as product finding codes")
+    for code in materialized:
+        if code not in _CODE_ORDER_INDEX:
+            _REGISTERED_PRODUCT_CODES.add(code)
+    return materialized
+
+
+def registered_validation_codes() -> tuple[str, ...]:
+    """Return core validation codes followed by registered extension codes."""
+    extras = sorted(code for code in _REGISTERED_PRODUCT_CODES if code not in _CODE_ORDER_INDEX)
+    return _CODE_ORDER + tuple(extras)
+
+
+def review_reason_code_order() -> tuple[str, ...]:
+    """Return deterministic priority order of all system and validation reason codes."""
+    return SYSTEM_REASON_CODE_ORDER + registered_validation_codes()
+
+
+def is_known_validation_code(code: Any) -> bool:
+    """Return True when ``code`` is a core or registered product validation code."""
+    return isinstance(code, str) and (
+        code in _CODE_ORDER_INDEX or code in _REGISTERED_PRODUCT_CODES
+    )
+
+
+def is_known_review_reason_code(code: Any) -> bool:
+    """Return True when ``code`` is a valid system or registered validation reason code."""
+    return isinstance(code, str) and (
+        code in SYSTEM_REASON_CODE_SET or is_known_validation_code(code)
+    )
+
+
+# Shared core-field validation codes used by non-legacy product validators (e.g.
+# personal_auto) and always recognized when reading persisted review summaries.
+SHARED_EXTENDED_VALIDATION_CODES = register_validation_codes(
+    (
+        "MISSING_CARRIER_NAME",
+        "MISSING_EFFECTIVE_DATE",
+        "MISSING_EXPIRATION_DATE",
+        "MISSING_INSURED_NAME",
+    )
+)
 
 # Higher numbers are more urgent.  This gives callers a single deterministic
 # sort key while keeping the public disposition spelling human-readable.
@@ -253,10 +331,10 @@ def build_validation_metadata(
 
 def _bounded_reason_codes(values: Iterable[Any]) -> tuple[str, ...]:
     """Whitelist, deduplicate, and order codes without echoing unknown input."""
-    present = {str(value) for value in values if str(value) in REVIEW_REASON_CODE_SET}
-    return tuple(code for code in REVIEW_REASON_CODE_ORDER if code in present)[
-        :MAX_REVIEW_REASON_CODES
-    ]
+    known_order = review_reason_code_order()
+    known_set = set(known_order)
+    present = {value for value in values if isinstance(value, str) and value in known_set}
+    return tuple(code for code in known_order if code in present)[:MAX_REVIEW_REASON_CODES]
 
 
 def _metadata_reason_code(code: str) -> SystemReviewResult:
@@ -303,12 +381,15 @@ def _valid_validation_metadata(metadata: Any) -> tuple[bool, int, int, tuple[str
     codes: list[str] = []
     counted_total = 0
     for raw_code, raw_count in reason_counts.items():
-        code = str(raw_code)
-        if code not in _CODE_ORDER_INDEX or not _non_negative_int(raw_count):
+        if (
+            not isinstance(raw_code, str)
+            or not is_known_validation_code(raw_code)
+            or not _non_negative_int(raw_count)
+        ):
             return False, 0, 0, ()
         counted_total += int(raw_count)
         if raw_count:
-            codes.append(code)
+            codes.append(raw_code)
     if counted_total != int(total):
         return False, 0, 0, ()
 
@@ -327,7 +408,7 @@ def _valid_validation_metadata(metadata: Any) -> tuple[bool, int, int, tuple[str
                 not isinstance(severity, str)
                 or severity not in SEVERITIES
                 or not isinstance(code, str)
-                or code not in _CODE_ORDER_INDEX
+                or not is_known_validation_code(code)
             ):
                 return False, 0, 0, ()
             observed_severity[severity] += 1
@@ -425,14 +506,18 @@ def system_review_from_summary(summary: Mapping[str, Any] | None) -> SystemRevie
         or not isinstance(raw_codes, (list, tuple))
     ):
         return None
-    codes = tuple(str(code) for code in raw_codes)
+    if any(not isinstance(code, str) for code in raw_codes):
+        return None
+    codes = tuple(raw_codes)
+    known_order = review_reason_code_order()
+    known_set = set(known_order)
     if (
         len(codes) > MAX_REVIEW_REASON_CODES
-        or any(code not in REVIEW_REASON_CODE_SET for code in codes)
+        or any(code not in known_set for code in codes)
         or len(set(codes)) != len(codes)
     ):
         return None
-    if tuple(code for code in REVIEW_REASON_CODE_ORDER if code in set(codes)) != codes:
+    if tuple(code for code in known_order if code in set(codes)) != codes:
         return None
     if disposition == "PASS" and codes:
         return None
@@ -466,6 +551,7 @@ __all__ = [
     "NON_EXTRACTABLE_REASON_CODE",
     "REVIEW_REASON_CODE_ORDER",
     "SEVERITIES",
+    "SHARED_EXTENDED_VALIDATION_CODES",
     "SYSTEM_REASON_CODE_ORDER",
     "SYSTEM_REVIEW_PRIORITIES",
     "VALIDATION_METADATA_MALFORMED_REASON_CODE",
@@ -481,7 +567,14 @@ __all__ = [
     "derive_system_review",
     "derive_system_review_disposition",
     "derive_system_review_from_payload",
+    "is_known_review_reason_code",
+    "is_known_validation_code",
+    "is_valid_validation_code_format",
     "ordered_findings",
+    "register_validation_code",
+    "register_validation_codes",
+    "registered_validation_codes",
+    "review_reason_code_order",
     "serialize_findings",
     "summarize_findings",
     "system_review_from_payload",
