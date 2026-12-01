@@ -23,7 +23,7 @@ from modules.extraction.extraction_contract import EXTRACTION_MODEL
 from modules.extraction.extraction_local_cache import ExtractionCache
 from modules.extraction.extraction_types import ExtractionContext
 from modules.extraction.gemini_transport import GeminiTransport
-from modules.extraction.host_hooks import AppRun, AppRunObserver, AppUsageMeter
+from modules.extraction.host_hooks import DatabaseRun, DatabaseRunObserver, DatabaseUsageMeter
 from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
 from modules.extraction.provider import StructuredGenerationRequest, TokenUsage
 from policyextract.hooks import (
@@ -142,8 +142,8 @@ def _request() -> StructuredGenerationRequest:
     )
 
 
-def _meter(session) -> AppUsageMeter:
-    return AppUsageMeter(
+def _meter(session) -> DatabaseUsageMeter:
+    return DatabaseUsageMeter(
         UsageService(session), session_factory=lambda: get_session(session.get_bind())
     )
 
@@ -154,11 +154,11 @@ def _reserve(meter):
     )
 
 
-def test_app_meter_implements_the_protocol(mock_db_session) -> None:
+def test_database_meter_implements_the_protocol(mock_db_session) -> None:
     assert isinstance(_meter(mock_db_session), UsageMeter)
 
 
-def test_app_meter_settles_a_success_like_the_transport(two_sessions) -> None:
+def test_database_meter_settles_a_success_like_the_transport(two_sessions) -> None:
     transport_session, meter_session = two_sessions
     _transport(transport_session, _Client(response=_response())).generate_structured(_request())
     expected = _rows(transport_session, ApiUsage)
@@ -181,7 +181,7 @@ def test_app_meter_settles_a_success_like_the_transport(two_sessions) -> None:
     assert _rows(meter_session, ApiUsage) == expected
 
 
-def test_app_meter_settles_a_failure_like_the_transport(two_sessions) -> None:
+def test_database_meter_settles_a_failure_like_the_transport(two_sessions) -> None:
     transport_session, meter_session = two_sessions
     error = ValueError("provider refused")
     with pytest.raises(ValueError):
@@ -203,7 +203,7 @@ def test_app_meter_settles_a_failure_like_the_transport(two_sessions) -> None:
     assert _rows(meter_session, ApiUsage) == expected
 
 
-def test_app_meter_release_drops_the_reservation_like_the_transport(two_sessions) -> None:
+def test_database_meter_release_drops_the_reservation_like_the_transport(two_sessions) -> None:
     transport_session, meter_session = two_sessions
     _transport(transport_session, _Client(response=_response(usage=False))).generate_structured(
         _request()
@@ -215,8 +215,8 @@ def test_app_meter_release_drops_the_reservation_like_the_transport(two_sessions
     assert _rows(meter_session, ApiUsage) == []
 
 
-def test_app_meter_refuses_when_the_daily_budget_is_spent(mock_db_session) -> None:
-    meter = AppUsageMeter(UsageService(mock_db_session), daily_limit=0.10, reserved_cost=0.05)
+def test_database_meter_refuses_when_the_daily_budget_is_spent(mock_db_session) -> None:
+    meter = DatabaseUsageMeter(UsageService(mock_db_session), daily_limit=0.10, reserved_cost=0.05)
     assert meter.daily_limit == 0.10 and meter.reserved_cost == 0.05
     first, second = _reserve(meter), _reserve(meter)
     assert first is not None and second is not None
@@ -225,15 +225,15 @@ def test_app_meter_refuses_when_the_daily_budget_is_spent(mock_db_session) -> No
     assert _reserve(meter) is not None
 
 
-def test_app_meter_defaults_to_the_app_budget_constants(mock_db_session) -> None:
+def test_database_meter_defaults_to_the_app_budget_constants(mock_db_session) -> None:
     from core.constants import DEFAULT_DAILY_BUDGET, GEMINI_RESERVED_COST_PER_CALL
 
-    meter = AppUsageMeter(UsageService(mock_db_session))
+    meter = DatabaseUsageMeter(UsageService(mock_db_session))
     assert meter.daily_limit == DEFAULT_DAILY_BUDGET
     assert meter.reserved_cost == GEMINI_RESERVED_COST_PER_CALL
 
 
-def test_app_meter_pricing_is_the_usage_service_table(mock_db_session) -> None:
+def test_database_meter_pricing_is_the_usage_service_table(mock_db_session) -> None:
     meter = _meter(mock_db_session)
     assert meter.pricing(EXTRACTION_MODEL) is UsageService.PRICING[EXTRACTION_MODEL]
     assert meter.pricing("unknown-model") is UsageService.PRICING["default"]
@@ -295,11 +295,11 @@ def _start_pipeline_run(pipeline, ctx, actor_user_id=None) -> None:
 _STEP_METADATA = {"source": "auto", "count": 3, "not_whitelisted": "dropped"}
 
 
-def test_app_observer_implements_the_protocol(mock_db_session) -> None:
-    assert isinstance(AppRunObserver(mock_db_session), RunObserver)
+def test_database_observer_implements_the_protocol(mock_db_session) -> None:
+    assert isinstance(DatabaseRunObserver(mock_db_session), RunObserver)
 
 
-def test_app_observer_records_a_finished_run_like_the_pipeline(two_sessions) -> None:
+def test_database_observer_records_a_finished_run_like_the_pipeline(two_sessions) -> None:
     pipeline_session, observer_session = two_sessions
     pipeline = _pipeline(pipeline_session)
     ctx = _ctx("extract_finish")
@@ -323,9 +323,9 @@ def test_app_observer_records_a_finished_run_like_the_pipeline(two_sessions) -> 
         final_result={"extraction_audit": {"rejected_coverages": [{}]}},
     )
 
-    observer = AppRunObserver(observer_session)
+    observer = DatabaseRunObserver(observer_session)
     run = observer.run_started(_info("extract_finish"))
-    assert isinstance(run, AppRun)
+    assert isinstance(run, DatabaseRun)
     observer.step(run, "validated", "success")
     observer.step(run, "cache_lookup", "miss", metadata=_STEP_METADATA, duration_ms=4)
     observer.run_finished(
@@ -339,14 +339,14 @@ def test_app_observer_records_a_finished_run_like_the_pipeline(two_sessions) -> 
     assert _rows(observer_session, ExtractionRun) == expected
 
 
-def test_app_observer_records_a_failed_run_like_the_pipeline(two_sessions) -> None:
+def test_database_observer_records_a_failed_run_like_the_pipeline(two_sessions) -> None:
     pipeline_session, observer_session = two_sessions
     pipeline = _pipeline(pipeline_session)
     ctx = _ctx("extract_fail")
     _start_pipeline_run(pipeline, ctx, actor_user_id=None)
     pipeline._fail_run(ctx, "parse_error", {"source": "gemini"})
 
-    observer = AppRunObserver(observer_session)
+    observer = DatabaseRunObserver(observer_session)
     run = observer.run_started(_info("extract_fail"))
     observer.run_failed(run, "parse_error", {"source": "gemini"})
 
@@ -355,18 +355,18 @@ def test_app_observer_records_a_failed_run_like_the_pipeline(two_sessions) -> No
     assert _rows(observer_session, ExtractionRun) == expected
 
 
-def test_app_observer_passes_the_actor_as_the_run_owner(mock_db_session) -> None:
+def test_database_observer_passes_the_actor_as_the_run_owner(mock_db_session) -> None:
     from core.database import AppUser
 
     user = AppUser(email="synthetic-user@example.test")
     mock_db_session.add(user)
     mock_db_session.commit()
-    observer = AppRunObserver(mock_db_session)
+    observer = DatabaseRunObserver(mock_db_session)
     run = observer.run_started(_info("extract_actor", actor_ref=str(user.id)))
     assert mock_db_session.get(ExtractionRun, run.run_id).actor_user_id == user.id
 
 
-def test_app_observer_events_match_persist_event(two_sessions) -> None:
+def test_database_observer_events_match_persist_event(two_sessions) -> None:
     pipeline_session, observer_session = two_sessions
     metadata = {"file_hash": _FILE_HASH[:12], "page_count": 2, "mode": "manual"}
     persist_event(
@@ -389,7 +389,7 @@ def test_app_observer_events_match_persist_event(two_sessions) -> None:
         metadata=metadata,
     )
 
-    observer = AppRunObserver(observer_session)
+    observer = DatabaseRunObserver(observer_session)
     run = observer.run_started(_info("extract_event"))
     observer.event(run, "extraction_started", status="started", metadata=metadata)
     observer.event(
@@ -404,14 +404,14 @@ def test_app_observer_events_match_persist_event(two_sessions) -> None:
     assert _rows(observer_session, AppEvent) == _rows(pipeline_session, AppEvent)
 
 
-def test_app_observer_survives_an_unavailable_run_store(loguru_messages) -> None:
+def test_database_observer_survives_an_unavailable_run_store(loguru_messages) -> None:
     session = MagicMock()
     service = MagicMock()
     service.start_pipeline_run.side_effect = RuntimeError("database is down")
-    observer = AppRunObserver(session, run_service=service)
+    observer = DatabaseRunObserver(session, run_service=service)
 
     run = observer.run_started(_info("extract_down"))
-    assert run == AppRun(run_id=None, correlation_id="extract_down")
+    assert run == DatabaseRun(run_id=None, correlation_id="extract_down")
     assert observer.run_reference(run) is None
     session.rollback.assert_called_once()
     assert "Extraction run persistence unavailable: RuntimeError" in loguru_messages
@@ -439,12 +439,14 @@ def test_app_observer_survives_an_unavailable_run_store(loguru_messages) -> None
         ),
     ],
 )
-def test_app_observer_write_failures_roll_back_and_warn(call, warning, loguru_messages) -> None:
+def test_database_observer_write_failures_roll_back_and_warn(
+    call, warning, loguru_messages
+) -> None:
     session = MagicMock()
     service = MagicMock()
     service.record_pipeline_step.side_effect = RuntimeError("write failed")
-    observer = AppRunObserver(session, run_service=service)
-    call(observer, AppRun(run_id=5, correlation_id="extract_write"))
+    observer = DatabaseRunObserver(session, run_service=service)
+    call(observer, DatabaseRun(run_id=5, correlation_id="extract_write"))
     session.rollback.assert_called_once()
     assert f"{warning}: RuntimeError" in loguru_messages
 
@@ -458,12 +460,12 @@ def test_app_observer_write_failures_roll_back_and_warn(call, warning, loguru_me
         lambda o, r: o.run_failed(r, "parse_error", None),
     ],
 )
-def test_app_observer_never_swallows_the_soft_time_limit(call) -> None:
+def test_database_observer_never_swallows_the_soft_time_limit(call) -> None:
     session = MagicMock()
     service = MagicMock()
     service.start_pipeline_run.side_effect = SoftTimeLimitExceeded()
     service.record_pipeline_step.side_effect = SoftTimeLimitExceeded()
-    observer = AppRunObserver(session, run_service=service)
+    observer = DatabaseRunObserver(session, run_service=service)
     with pytest.raises(SoftTimeLimitExceeded):
-        call(observer, AppRun(run_id=5, correlation_id="extract_soft"))
+        call(observer, DatabaseRun(run_id=5, correlation_id="extract_soft"))
     session.rollback.assert_not_called()

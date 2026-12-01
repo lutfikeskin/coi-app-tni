@@ -1,8 +1,8 @@
 """The application's implementations of the library hooks.
 
-``AppUsageMeter`` keeps budget and usage in the ``api_usage`` table through
+``DatabaseUsageMeter`` keeps budget and usage in the ``api_usage`` table through
 ``UsageService``, each call in its own short accounting session, exactly as
-``GeminiTransport`` does today. ``AppRunObserver`` records runs, steps and events
+``GeminiTransport`` does today. ``DatabaseRunObserver`` records runs, steps and events
 through ``ExtractionRunService`` and ``persist_event`` with the pipeline's rollback
 and warning behaviour. The pipeline and the transport do not call these yet: they
 switch over when they move into the library (Milestones 3b and 3c of the extraction
@@ -30,10 +30,10 @@ from modules.extraction.pipeline import SoftTimeLimitExceeded
 from policyextract.hooks import RunInfo
 from policyextract.providers.base import TokenUsage
 
-__all__ = ["AppRun", "AppRunObserver", "AppUsageMeter"]
+__all__ = ["DatabaseRun", "DatabaseRunObserver", "DatabaseUsageMeter"]
 
 
-class AppUsageMeter:
+class DatabaseUsageMeter:
     """``UsageMeter`` over ``UsageService`` and the ``api_usage`` table.
 
     ``daily_limit`` and ``reserved_cost`` default to ``DEFAULT_DAILY_BUDGET`` and
@@ -144,7 +144,7 @@ class AppUsageMeter:
 
 
 @dataclass(frozen=True)
-class AppRun:
+class DatabaseRun:
     """The run handle: the ``extraction_runs`` row id (None when it could not be
     written) and the correlation id every event of the run carries."""
 
@@ -152,7 +152,7 @@ class AppRun:
     correlation_id: str
 
 
-class AppRunObserver:
+class DatabaseRunObserver:
     """``RunObserver`` over ``ExtractionRunService`` and ``persist_event``.
 
     Recording a run is best effort, as in the pipeline: a failure rolls the session
@@ -176,7 +176,7 @@ class AppRunObserver:
         with contextlib.suppress(Exception):
             self.session.rollback()
 
-    def run_started(self, info: RunInfo) -> AppRun:
+    def run_started(self, info: RunInfo) -> DatabaseRun:
         run_id = None
         try:
             run = self.run_service.start_pipeline_run(
@@ -191,10 +191,10 @@ class AppRunObserver:
         except Exception as exc:
             self._rollback()
             logger.warning(f"Extraction run persistence unavailable: {error_summary(exc)}")
-        return AppRun(run_id=run_id, correlation_id=info.correlation_id)
+        return DatabaseRun(run_id=run_id, correlation_id=info.correlation_id)
 
     def run_reference(self, run: object) -> int | None:
-        return run.run_id if isinstance(run, AppRun) else None
+        return run.run_id if isinstance(run, DatabaseRun) else None
 
     def step(
         self,
@@ -238,7 +238,7 @@ class AppRunObserver:
             name,
             category="extraction",
             level=level,
-            correlation_id=run.correlation_id if isinstance(run, AppRun) else None,
+            correlation_id=run.correlation_id if isinstance(run, DatabaseRun) else None,
             status=status,
             message=message,
             duration_ms=duration_ms,
