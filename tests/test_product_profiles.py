@@ -454,6 +454,69 @@ _M3B_PRODUCT_ENTRY_SCRIPTS = tuple(
     )
 )
 
+# Library paths (Milestone 3b, step 4): routing lives in policyextract.routing, the
+# carrier knowledge base and hints in policyextract.prompting and the invocation in
+# policyextract.pipeline. Routing loads the product registry lazily, so each library
+# module is also imported first on its own.
+_M3B_ROUTING_SHIM_IMPORTS = (
+    "import modules.extraction.document_routing as s_routing\n"
+    "import modules.extraction.knowledge_base as s_knowledge_base\n"
+    "import modules.extraction.extraction_hints as s_hints\n"
+    "import modules.extraction.extraction_invoke as s_invoke\n"
+)
+_M3B_ROUTING_LIBRARY_IMPORTS = (
+    "import policyextract.routing as routing\n"
+    "import policyextract.prompting.knowledge_base as knowledge_base\n"
+    "import policyextract.prompting.extraction_hints as hints\n"
+    "import policyextract.pipeline.extraction_invoke as invoke\n"
+    "import policyextract.pipeline.policy_types as policy_types\n"
+)
+_M3B_ROUTING_IDENTITY_CHECK = (
+    "pairs = ((s_routing, routing), (s_knowledge_base, knowledge_base),\n"
+    "         (s_hints, hints), (s_invoke, invoke))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "assert s_routing.is_unset_policy_type is policy_types.is_unset_policy_type\n"
+    "assert hints.CarrierKnowledgeBase is knowledge_base.CarrierKnowledgeBase\n"
+    "print('ok')"
+)
+# Imported first on its own, each library module resolves the policy type hint through
+# the lazily loaded product registry, builds the carrier context from the packaged hints
+# and loads no core, modules or utils package.
+_M3B_ROUTING_LAZY_CHECK = (
+    "import policyextract.routing as routing\n"
+    "import policyextract.prompting.extraction_hints as hints\n"
+    "import policyextract.prompting.knowledge_base as knowledge_base\n"
+    "class Processor:\n"
+    "    def early_page_text_lower(self):\n"
+    "        return 'commercial auto declarations progressive'\n"
+    "assert routing.infer_policy_type_hint(Processor()) == 'commercial_auto'\n"
+    "kb = knowledge_base.CarrierKnowledgeBase()\n"
+    "context = hints.build_carrier_context(\n"
+    "    kb, early_text_lower=Processor().early_page_text_lower(),\n"
+    "    doc_type='declarations_page', policy_type='commercial_auto',\n"
+    "    extraction_goal='full_policy')\n"
+    "assert context.matched_carrier == 'PROGRESSIVE', context\n"
+    "assert context.carrier_hint_block, context\n"
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+_M3B_ROUTING_ENTRY_SCRIPTS = tuple(
+    f"import {module}\n" + _M3B_ROUTING_LAZY_CHECK
+    for module in (
+        "policyextract.routing",
+        "policyextract.prompting.knowledge_base",
+        "policyextract.prompting.extraction_hints",
+        "policyextract.pipeline.extraction_invoke",
+    )
+)
+
 
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
@@ -691,6 +754,15 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "assert not leaked, leaked\n" + _M3B_PRODUCT_SHIM_IMPORTS + _M3B_PRODUCT_IDENTITY_CHECK
     ),
     *_M3B_PRODUCT_ENTRY_SCRIPTS,
+    _M3B_ROUTING_SHIM_IMPORTS + _M3B_ROUTING_LIBRARY_IMPORTS + _M3B_ROUTING_IDENTITY_CHECK,
+    (
+        _M3B_ROUTING_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_ROUTING_SHIM_IMPORTS + _M3B_ROUTING_IDENTITY_CHECK
+    ),
+    *_M3B_ROUTING_ENTRY_SCRIPTS,
 )
 
 

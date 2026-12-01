@@ -67,7 +67,6 @@ def test_cache_identity_includes_personal_auto_validation_and_profiles():
 # app files still hashed at this step, and the set shrinks with every move.
 _APP_HASHED_FILES = frozenset(
     {
-        "modules/extraction/document_routing.py",
         "modules/extraction/pipeline.py",
     }
 )

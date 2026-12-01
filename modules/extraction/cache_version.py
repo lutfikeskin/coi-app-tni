@@ -39,7 +39,7 @@ _ASSEMBLY_HASH_FILES = (
     _REPO_ROOT / "policyextract" / "pipeline" / "extraction_response.py",
     Path(__file__).resolve().parent / "pipeline.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "strategy.py",
-    Path(__file__).resolve().parent / "document_routing.py",
+    _REPO_ROOT / "policyextract" / "routing.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "extraction_assembly.py",
     _REPO_ROOT / "policyextract" / "pipeline" / "legacy_repairs.py",
     _REPO_ROOT / "policyextract" / "prompting" / "coverage_registry_minify.py",

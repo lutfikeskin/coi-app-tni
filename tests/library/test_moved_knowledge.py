@@ -749,6 +749,117 @@ def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> N
         assert not lazy_targets & top_level, (module.__name__, top_level)
 
 
+# --- Milestone 3b, step 4: routing, the carrier knowledge base, hints and invocation
+
+
+def _routing_and_hint_shim_pairs():
+    import modules.extraction.document_routing as shim_routing
+    import modules.extraction.extraction_hints as shim_hints
+    import modules.extraction.extraction_invoke as shim_invoke
+    import modules.extraction.knowledge_base as shim_knowledge_base
+    from policyextract import routing
+    from policyextract.pipeline import extraction_invoke
+    from policyextract.prompting import extraction_hints, knowledge_base
+
+    return (
+        (shim_routing, routing),
+        (shim_knowledge_base, knowledge_base),
+        (shim_hints, extraction_hints),
+        (shim_invoke, extraction_invoke),
+    )
+
+
+def test_routing_and_hint_shims_re_export_the_library_objects() -> None:
+    for shim, library in _routing_and_hint_shim_pairs():
+        _assert_shim_re_exports(shim, library)
+
+
+def test_routing_and_hint_shims_cover_every_public_library_name() -> None:
+    for shim, library in _routing_and_hint_shim_pairs():
+        tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
+        public = set()
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef | ast.ClassDef):
+                public.add(node.name)
+            elif isinstance(node, ast.Assign):
+                public.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        public = {name for name in public if not name.startswith("_")}
+        missing = sorted(public - set(shim.__all__))
+        assert not missing, (shim.__name__, missing)
+
+
+def test_routing_shim_keeps_the_policy_type_helper_it_imported() -> None:
+    import modules.extraction.document_routing as shim_routing
+    from policyextract import routing
+    from policyextract.pipeline.policy_types import is_unset_policy_type
+
+    assert "is_unset_policy_type" in shim_routing.__all__
+    assert routing.is_unset_policy_type is is_unset_policy_type
+
+
+def test_moved_routing_keeps_the_product_registry_import_lazy() -> None:
+    from policyextract import routing
+
+    tree = ast.parse(Path(routing.__file__).read_text(encoding="utf-8"))
+    top_level = {
+        node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.level == 0
+    }
+    nested = {
+        node.module
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.ImportFrom)
+    }
+    assert "policyextract.products.product_profiles" in nested
+    assert "policyextract.products.product_profiles" not in top_level
+
+
+def test_carrier_knowledge_base_defaults_to_the_packaged_hints(tmp_path, monkeypatch) -> None:
+    import json
+
+    from policyextract.prompting.knowledge_base import CarrierKnowledgeBase
+
+    # A working directory without data/: the old default path created data/ there and
+    # wrote DEFAULT_HINTS into it. The packaged default reads and writes nothing.
+    monkeypatch.chdir(tmp_path)
+    kb = CarrierKnowledgeBase()
+    packaged = files("policyextract.resources").joinpath("carrier_hints.json").read_bytes()
+    assert kb.kb_path is None
+    assert kb.hints == json.loads(packaged)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_carrier_knowledge_base_loads_through_load_hints(monkeypatch) -> None:
+    from policyextract.prompting.knowledge_base import CarrierKnowledgeBase
+
+    # The replay oracle swaps the hints in memory by patching _load_hints, so the
+    # packaged default must go through it.
+    sentinel = {"EXAMPLE MUTUAL": ["Synthetic hint."]}
+    monkeypatch.setattr(CarrierKnowledgeBase, "_load_hints", lambda self: sentinel)
+    assert CarrierKnowledgeBase().hints is sentinel
+    assert CarrierKnowledgeBase("unused.json").hints is sentinel
+
+
+def test_carrier_knowledge_base_reads_an_explicit_path_without_writing(
+    tmp_path, monkeypatch
+) -> None:
+    import json
+
+    from policyextract.prompting.knowledge_base import DEFAULT_HINTS, CarrierKnowledgeBase
+
+    monkeypatch.chdir(tmp_path)
+    hints_path = tmp_path / "hints.json"
+    hints_path.write_text(json.dumps({"EXAMPLE MUTUAL": ["Synthetic hint."]}), encoding="utf-8")
+    assert CarrierKnowledgeBase(str(hints_path)).hints == {"EXAMPLE MUTUAL": ["Synthetic hint."]}
+
+    # A missing explicit file falls back to DEFAULT_HINTS, as before, but nothing is
+    # created: no data/ directory and no hints file.
+    missing = tmp_path / "data" / "carrier_hints.json"
+    assert CarrierKnowledgeBase(str(missing)).hints is DEFAULT_HINTS
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["hints.json"]
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -779,14 +890,18 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/coverage_registry_minify.py",
         "modules/extraction/coverage_signal_audit.py",
         "modules/extraction/coverage_text_candidates.py",
+        "modules/extraction/document_routing.py",
         "modules/extraction/extraction_contract.py",
         "modules/extraction/extraction_assembly.py",
         "modules/extraction/extraction_evidence.py",
+        "modules/extraction/extraction_hints.py",
+        "modules/extraction/extraction_invoke.py",
         "modules/extraction/extraction_local_cache.py",
         "modules/extraction/extraction_postprocess.py",
         "modules/extraction/extraction_response.py",
         "modules/extraction/extraction_types.py",
         "modules/extraction/gl_flat_limits.py",
+        "modules/extraction/knowledge_base.py",
         "modules/extraction/legacy_repairs.py",
         "modules/extraction/memo_cargo_reefer.py",
         "modules/extraction/memo_physical_damage.py",
