@@ -336,10 +336,13 @@ class CoiQueryService:
             getattr(policy, "has_general_liability", None),
             payload.get("general_liability_limit"),
         )
-        has_auto = coverage_include_default(
-            getattr(policy, "has_auto_liability", None),
-            payload.get("liability_limit"),
-        )
+        if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
+            has_auto = False
+        else:
+            has_auto = coverage_include_default(
+                getattr(policy, "has_auto_liability", None),
+                payload.get("liability_limit"),
+            )
         extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
         has_cargo = extracted_has_cargo and not cargo_disabled
         extracted_has_reefer = bool(
@@ -458,10 +461,13 @@ class CoiQueryService:
             getattr(policy, "has_general_liability", None),
             payload.get("general_liability_limit"),
         )
-        extracted_has_auto = coverage_include_default(
-            getattr(policy, "has_auto_liability", None),
-            payload.get("liability_limit"),
-        )
+        if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
+            extracted_has_auto = False
+        else:
+            extracted_has_auto = coverage_include_default(
+                getattr(policy, "has_auto_liability", None),
+                payload.get("liability_limit"),
+            )
         extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
         extracted_has_reefer = bool(
             payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))

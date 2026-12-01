@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from core.coverage_ontology import COVERAGE_REGISTRY, is_coverage_allowed_for_policy_type
+from modules.extraction.validation import ValidationFinding, ValidationResult
 from utils.naic_utils import normalize_naic
 from utils.vehicle_utils import normalize_vin
-
-from modules.extraction.validation import ValidationFinding, ValidationResult
-
 
 # These are deliberately static.  Finding output must explain a rule without
 # echoing policy values, document text, or provider responses.
@@ -26,7 +25,9 @@ _DISALLOWED_LIMIT_KEY = "Coverage contains a limit field disallowed by the regis
 _INVALID_LIMIT = "Coverage limit must be a non-negative integer."
 _INVALID_DEDUCTIBLE = "Coverage deductible must be a non-negative integer."
 _REQUIRED_DEDUCTIBLE = "A deductible is required for this coverage."
-_BROKEN_VEHICLE_REFERENCE = "Coverage vehicle reference does not resolve to a valid extracted vehicle VIN."
+_BROKEN_VEHICLE_REFERENCE = (
+    "Coverage vehicle reference does not resolve to a valid extracted vehicle VIN."
+)
 _DUPLICATE_VIN = "Vehicle VIN is duplicated in the extracted schedule."
 _DUPLICATE_COVERAGE = "Coverage identity is duplicated in the extracted coverages."
 _PRODUCT_MISMATCH = "User-selected and model-classified policy products disagree."
@@ -85,9 +86,10 @@ def _document_type(result: Mapping[str, Any], context: Any) -> str:
 
 def _policy_views(result: Mapping[str, Any], document_type: str) -> list[tuple[str, str, dict]]:
     """Return policy-like sections as (field path, entity key, mapping)."""
-    if document_type in {"certificate_of_insurance", "memorandum"} or result.get(
-        "policy_data_source"
-    ) == "coi_summary":
+    if (
+        document_type in {"certificate_of_insurance", "memorandum"}
+        or result.get("policy_data_source") == "coi_summary"
+    ):
         summary = _as_dict(result.get("coi_summary"))
         rows = summary.get("policies")
         if isinstance(rows, list) and rows:
@@ -217,7 +219,9 @@ def _policy_sections_for_naic(
     return _policy_views(result, document_type)
 
 
-def _validate_naic(result: Mapping[str, Any], context: Any, findings: list[ValidationFinding]) -> None:
+def _validate_naic(
+    result: Mapping[str, Any], context: Any, findings: list[ValidationFinding]
+) -> None:
     for section_path, entity_key, section in _policy_sections_for_naic(result, context):
         value = section.get("naic_number")
         if _is_present(value) and normalize_naic(value) is None:
@@ -231,9 +235,7 @@ def _validate_naic(result: Mapping[str, Any], context: Any, findings: list[Valid
             )
 
 
-def _rejected_coverage_code(
-    index: int, entry: Any, findings: list[ValidationFinding]
-) -> None:
+def _rejected_coverage_code(index: int, entry: Any, findings: list[ValidationFinding]) -> None:
     row = entry if isinstance(entry, dict) else {}
     if row.get("resolved_by_verification") is True:
         return
@@ -328,9 +330,7 @@ def _validate_limit_value(
         )
 
 
-def _validate_coverages(
-    result: Mapping[str, Any], findings: list[ValidationFinding]
-) -> None:
+def _validate_coverages(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
     audit = _as_dict(result.get("extraction_audit"))
     for index, entry in enumerate(_as_list(audit.get("rejected_coverages"))):
         _rejected_coverage_code(index, entry, findings)
@@ -397,7 +397,10 @@ def _validate_coverages(
                     _COVERAGE_FAMILY_MISMATCH,
                 )
             )
-        if row.get("limit_structure") != registry.get("limit_structure"):
+        allowed_structures = set(
+            registry.get("allowed_limit_structures") or [registry.get("limit_structure")]
+        )
+        if row.get("limit_structure") not in allowed_structures:
             findings.append(
                 _finding(
                     "LIMIT_STRUCTURE_MISMATCH",
@@ -445,10 +448,7 @@ def _validate_coverages(
                 )
 
         deductible = row.get("deductible")
-        if (
-            registry.get("limit_structure") == "deductible_only"
-            and not _is_present(deductible)
-        ):
+        if registry.get("limit_structure") == "deductible_only" and not _is_present(deductible):
             findings.append(
                 _finding(
                     "INVALID_DEDUCTIBLE",
@@ -486,9 +486,7 @@ def _validate_vehicle_references(
             )
 
 
-def _validate_duplicate_vins(
-    result: Mapping[str, Any], findings: list[ValidationFinding]
-) -> None:
+def _validate_duplicate_vins(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
     seen: dict[str, int] = {}
     for index, vehicle in enumerate(_as_list(result.get("vehicles"))):
         row = vehicle if isinstance(vehicle, dict) else {}

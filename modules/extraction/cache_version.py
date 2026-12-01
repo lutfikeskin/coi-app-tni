@@ -65,8 +65,10 @@ _ASSEMBLY_HASH_FILES = (
 # Validation and one-pass verification are part of the cached-result contract,
 # but are kept separate from the historical assembly-file registry.
 _VERIFICATION_HASH_FILES = (
+    Path(__file__).resolve().parent / "product_profiles.py",
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "validators.py",
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "verification.py",
+    Path(__file__).resolve().parent / "validation" / "personal_auto.py",
     Path(__file__).resolve().parent / "validation" / "result.py",
 )
 

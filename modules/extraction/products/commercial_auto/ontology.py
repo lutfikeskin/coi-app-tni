@@ -7,6 +7,7 @@ alias to ``COMMERCIAL_AUTO_CONSTRAINT``, not a copy.
 
 COMMERCIAL_AUTO_ALLOWED_FAMILIES = [
     "auto_liability",
+    "non_trucking_liability",
     "uninsured_motorist",
     "underinsured_motorist",
     "physical_damage",
@@ -14,6 +15,7 @@ COMMERCIAL_AUTO_ALLOWED_FAMILIES = [
     "pip",
     "cargo",
     "general_liability",
+    "other",
 ]
 
 COMMERCIAL_AUTO_CONSTRAINT = {

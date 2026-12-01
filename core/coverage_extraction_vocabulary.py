@@ -14,7 +14,60 @@ AUTO_POLICY_TYPES = ("personal_auto", "commercial_auto")
 
 COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
     "APD": {"prompt_aliases": ["auto physical damage"]},
-    "NTL": {"prompt_aliases": ["non-trucking liability", "non-truck liability"]},
+    "NTL": {
+        "prompt_aliases": [
+            "non-trucking liability",
+            "non-truck liability",
+            "ntl",
+            "non-trucking auto liability",
+        ],
+        "audit_patterns": [
+            r"\b(non[- ]?truck(?:ing)?(?:\s+auto)?\s+liability|ntl)\b",
+        ],
+        "policy_types": ("commercial_auto",),
+        "requires_limit": True,
+    },
+    "BOBTAIL_LIAB": {
+        "prompt_aliases": [
+            "bobtail liability",
+            "bobtail",
+            "bobtail insurance",
+        ],
+        "audit_patterns": [
+            r"\b(bobtail(?:\s+(?:liability|insurance))?)\b",
+        ],
+        "policy_types": ("commercial_auto",),
+        "requires_limit": True,
+    },
+    "UNLADEN_LIAB": {
+        "prompt_aliases": [
+            "unladen liability",
+            "unladen",
+            "unladen auto liability",
+            "deadhead liability",
+        ],
+        "audit_patterns": [
+            r"\b(unladen(?:\s+(?:auto\s+)?liability)?|deadhead(?:\s+liability)?)\b",
+        ],
+        "policy_types": ("commercial_auto",),
+        "requires_limit": True,
+    },
+    "MI_PPI": {
+        "prompt_aliases": ["michigan ppi", "property protection"],
+        "audit_patterns": [
+            r"\b(property\s+protection(?:\s+insurance)?|mi\s*ppi)\b",
+        ],
+        "policy_types": AUTO_POLICY_TYPES,
+        "requires_limit": True,
+    },
+    "UIM_PD": {
+        "prompt_aliases": ["underinsured motorist pd", "uim pd"],
+        "audit_patterns": [
+            r"\bunderinsured\s+motorists?\s+(?:property\s+damage|pd)\b|\buim\s*pd\b",
+        ],
+        "policy_types": AUTO_POLICY_TYPES,
+        "requires_limit": True,
+    },
     "GAP": {"prompt_aliases": ["gap coverage"]},
     "TRAILER_INTERCHANGE_COMP": {"prompt_aliases": ["trailer interchange comp"]},
     "TRAILER_INTERCHANGE_COLL": {"prompt_aliases": ["trailer interchange collision"]},
@@ -117,7 +170,7 @@ COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = {
         "audit_patterns": [
             r"\b(medical\s+payments?|med\s*pay)\b",
         ],
-        "policy_types": AUTO_POLICY_TYPES,
+        "policy_types": (*AUTO_POLICY_TYPES, "general_liability", "bop", "commercial_package"),
         "requires_limit": False,
     },
     "PIP": {
@@ -207,8 +260,4 @@ def candidate_patterns_for_code(coverage_code: str, policy_type: str) -> dict[st
     """Return deterministic extraction patterns for local text candidates."""
     entry = get_coverage_vocabulary_for_policy_type(policy_type).get(coverage_code) or {}
     patterns = entry.get("candidate_patterns") or {}
-    return {
-        str(name): str(pattern)
-        for name, pattern in patterns.items()
-        if name and pattern
-    }
+    return {str(name): str(pattern) for name, pattern in patterns.items() if name and pattern}

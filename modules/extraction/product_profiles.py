@@ -45,6 +45,11 @@ class AutoProductProfile:
         return None
 
     def validate_result(self, final_result: dict, context=None, processor=None):
+        if self.policy_type == "personal_auto":
+            from .validation.personal_auto import validate_personal_auto
+
+            return validate_personal_auto(final_result, context, processor)
+
         from .validation import ValidationResult
 
         return ValidationResult()
@@ -95,6 +100,19 @@ def match_registered_policy_text(text: str) -> str | None:
     """Return a registered policy type when its module owns the text hint."""
     for policy_type, profile in _PROFILES.items():
         matcher = getattr(profile, "matches_policy_text", None)
+        if callable(matcher) and matcher(text):
+            return policy_type
+    return None
+
+
+def match_registered_fallback_policy_text(text: str) -> str | None:
+    """Return a registered policy type whose weak text hint applies.
+
+    Called only after every line hint has declined the text, so a module's
+    weak phrase never outranks another line's own declaration wording.
+    """
+    for policy_type, profile in _PROFILES.items():
+        matcher = getattr(profile, "matches_fallback_policy_text", None)
         if callable(matcher) and matcher(text):
             return policy_type
     return None

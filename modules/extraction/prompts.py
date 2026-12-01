@@ -1,5 +1,3 @@
-from typing import Optional
-
 GLOBAL_EXTRACTION_PRINCIPLES = """
     GLOBAL EXTRACTION PRINCIPLES:
     - Extract from tables, key-value blocks, or prose.
@@ -17,7 +15,9 @@ CLASSIFICATION_SIGNAL_RULE = """
     Keep classification.signals to at most 3 short explicit cues from the document.
 """
 
-CLASSIFY_POLICY_PROMPT = GLOBAL_EXTRACTION_PRINCIPLES + """
+CLASSIFY_POLICY_PROMPT = (
+    GLOBAL_EXTRACTION_PRINCIPLES
+    + """
     You are an insurance document taxonomy and policy classification system.
     Determine BOTH the document_type and the primary policy_type of the provided PDF.
 
@@ -69,6 +69,7 @@ CLASSIFY_POLICY_PROMPT = GLOBAL_EXTRACTION_PRINCIPLES + """
     - bop: Businessowners Policy / BOP as the base form; do not use commercial_package unless CP wording and multi-line package (see package rule).
     - motor_truck_cargo: dedicated motor truck cargo hauler policy as primary; if primary form is commercial auto with a cargo endorsement, use commercial_auto (dominance).
     """
+)
 
 AUTO_POLICY_SCOPE_BLOCK = """
     --- AUTO POLICY DETAILS ---
@@ -82,10 +83,10 @@ AUTO_POLICY_SCOPE_BLOCK = """
 
 def get_extract_all_prompt(
     registry_text: str,
-    user_policy_type: Optional[str] = None,
-    scoped_policy_type: Optional[str] = None,
+    user_policy_type: str | None = None,
+    scoped_policy_type: str | None = None,
     carrier_hints_suffix: str = "",
-    unreliable_fields: Optional[list[str]] = None,
+    unreliable_fields: list[str] | None = None,
 ) -> str:
     prompt_policy_type = user_policy_type or scoped_policy_type or "unknown"
     is_personal_auto = prompt_policy_type == "personal_auto"
@@ -119,6 +120,7 @@ def get_extract_all_prompt(
     - effective_date / expiration_date: use YYYY-MM-DD when the document shows a full parseable date; otherwise use the string as printed.
     - premium: copy the grand total as printed (string); do not compute or invent totals.
     - insured_name: the named insured exactly as printed (the human or entity the policy is issued to).
+    - insured_address / insured_city / insured_state_code / insured_zip: mailing address components; insured_state_code is the 2-letter US state code, when visible.
     - business_name: populate ONLY when the named insured is a business entity (LLC, Inc., Corp., Co., Ltd., Trust, or includes "DBA"/"trading as" with a company name). Capture the entity name exactly as printed. For "John Smith DBA Smith Trucking" set insured_name="John Smith" and business_name="Smith Trucking". If the named insured is one or more individuals with no business qualifier, leave business_name null.
     """
 
@@ -163,13 +165,22 @@ def get_extract_all_prompt(
 
     policy_scope_block = _get_policy_scope_block(prompt_policy_type)
 
+    ntl_guidance = (
+        ""
+        if is_personal_auto
+        else (
+            "\n    - Separate Primary Commercial Auto Liability (AUTO_LIAB_CSL/BI/PD) from "
+            "Non-Trucking/Bobtail/Unladen (NTL, BOBTAIL_LIAB, UNLADEN_LIAB; family "
+            "non_trucking_liability); never map NTL/Bobtail/Unladen to AUTO_LIAB_CSL."
+        )
+    )
     coverage_block = f"""
     --- COVERAGE MAPPING ---
     - Map visible rows to registry coverage_code values; `a` lists compact aliases.
     - Do not merge distinct benefits. For the same coverage and vehicle, put occurrence and aggregate limits in one row, and do not duplicate declarations in the vehicle schedule.
     - If a row says Included/Yes without a numeric limit, keep limits null; do not invent dollar amounts.
     - Resolve "See State Forms" from the attached schedules, including later UM/UIM endorsements; do not stop at the declarations. Keep absent amounts null. "Towing, Labor, and Storage" uses TOWING_STORAGE; roadside assistance uses TOWING. Preserve caps and call counts in limit_descriptor.
-    - On personal auto, "Uninsured/Underinsured Motorists Bodily Injury" maps to UM_BI (not UIM_BI) unless the document explicitly separates UIM as its own coverage line.
+    - On personal auto, "Uninsured/Underinsured Motorists Bodily Injury" maps to UM_BI (not UIM_BI) unless UIM is printed separately. Use UIM_PD for Underinsured Motorist PD (distinct from UM_PD/AUTO_LIAB_PD) and MI_PPI for Michigan PPI.{ntl_guidance}
     - REGISTRY: {registry_text}
     """
 
@@ -185,7 +196,9 @@ def get_extract_all_prompt(
         output_keys = "classification, policy, compliance, coverages, vehicles, drivers"
         compliance_note = '\n    Use "compliance": {} if nothing applies.'
 
-    core = GLOBAL_EXTRACTION_PRINCIPLES + f"""
+    core = (
+        GLOBAL_EXTRACTION_PRINCIPLES
+        + f"""
     You are an expert insurance underwriter and data extraction specialist.
     Extract the COMPLETE policy information from the provided document in a single pass.
     {classification_block}
@@ -200,13 +213,14 @@ def get_extract_all_prompt(
     OUTPUT: Return a single JSON object with exactly these top-level keys:
     {output_keys}{compliance_note}
     """
+    )
     suffix = (carrier_hints_suffix or "").strip()
     if suffix:
         return core + "\n" + suffix + "\n"
     return core
 
 
-def _get_policy_scope_block(policy_type: Optional[str]) -> str:
+def _get_policy_scope_block(policy_type: str | None) -> str:
     policy_type = policy_type or "unknown"
     from .product_profiles import get_product_profile
 
@@ -219,7 +233,7 @@ def _get_policy_scope_block(policy_type: Optional[str]) -> str:
     --- LIABILITY POLICY DETAILS ---
     - Focus on General Liability, BOP, package, or umbrella limits explicitly shown.
     - Extract vehicles/drivers only when a schedule is actually present; otherwise return empty arrays.
-    - For GL: capture occurrence, aggregate, products/completed operations, and medical payments when visible.
+    - For GL: capture occurrence (GL_OCCURRENCE), aggregate (GL_AGGREGATE), products/completed operations (GL_PRODUCTS_COMP_OPS), and medical payments (MED_PAY) when visible.
     """
     cargo_block = """
     --- MOTOR TRUCK CARGO DETAILS ---
@@ -251,7 +265,7 @@ def _get_policy_scope_block(policy_type: Optional[str]) -> str:
 
 
 def get_extract_coi_prompt(
-    user_policy_type: Optional[str] = None,
+    user_policy_type: str | None = None,
     carrier_hints_suffix: str = "",
     registry_text: str = "",
 ) -> str:
@@ -268,7 +282,9 @@ def get_extract_coi_prompt(
     Keep document_type from routing context and classify policy_type from explicit wording only.
     """
 
-    core = GLOBAL_EXTRACTION_PRINCIPLES + f"""
+    core = (
+        GLOBAL_EXTRACTION_PRINCIPLES
+        + f"""
     You are an expert insurance document extraction specialist.
     This is a COI or memorandum summary document for third-party evidence of coverage.
     Extract only explicitly visible information.
@@ -320,7 +336,7 @@ def get_extract_coi_prompt(
         (With Refrigeration / Reefer Breakdown; slash forms OK);
         um_uim_limit; med_pay_limit; pip_limit; comp_deductible, coll_deductible
     - When there is one policy number, also extract its coverages using this registry: {registry_text}
-      Keep separately printed UM and UIM rows separate, and distinguish NTL from auto liability.
+      Keep separately printed UM and UIM rows separate (including UM_PD vs UIM_PD), use MI_PPI for Michigan PPI, and distinguish Primary Auto Liability from NTL/Bobtail/Unladen (NTL, BOBTAIL_LIAB, UNLADEN_LIAB).
       Preserve limits, deductibles, and vehicle_vin. For multiple policy numbers, leave coverages empty.
 
     --- VEHICLES / DRIVERS ---
@@ -333,6 +349,7 @@ def get_extract_coi_prompt(
     classification, certificate_holder, insured, producer, policies,
     additional_insured_text, cancellation_notice_days, description_of_operations, vehicles, drivers, coverages
     """
+    )
     suffix = (carrier_hints_suffix or "").strip()
     if suffix:
         return core + "\n" + suffix + "\n"
@@ -340,27 +357,18 @@ def get_extract_coi_prompt(
 
 
 def get_extract_endorsement_prompt(
-    user_policy_type: Optional[str] = None,
+    user_policy_type: str | None = None,
     carrier_hints_suffix: str = "",
 ) -> str:
-    if user_policy_type:
-        classification_block = f"""
-    --- CLASSIFICATION ---
-    policy_type is FIXED to "{user_policy_type}" (user or system). Set classification.policy_type to exactly this string,
-    confidence to "high", and include "user_selected" in classification.signals. Do not output a different policy_type.
-    {CLASSIFICATION_SIGNAL_RULE}
-    """
-    else:
-        classification_block = """
-    --- CLASSIFICATION ---
-    Keep document_type from routing context and classify policy_type from explicit wording only.
-    """
+    del (
+        user_policy_type
+    )  # Retained for caller compatibility; ENDORSEMENT_SCHEMA has no classification key.
 
-    core = GLOBAL_EXTRACTION_PRINCIPLES + f"""
+    core = (
+        GLOBAL_EXTRACTION_PRINCIPLES
+        + f"""
     You are an insurance endorsement metadata extraction specialist.
     Extract only lightweight endorsement metadata that is explicitly visible.
-
-    {classification_block}
     {NULL_HANDLING_RULE}
     --- ENDORSEMENT METADATA ---
     - parent_policy_number: the policy number this endorsement modifies.
@@ -377,6 +385,7 @@ def get_extract_endorsement_prompt(
     OUTPUT: Return one JSON object with top-level keys:
     parent_policy_number, endorsement_type, endorsement_form_number, effective_date, changes_summary
     """
+    )
     suffix = (carrier_hints_suffix or "").strip()
     if suffix:
         return core + "\n" + suffix + "\n"
