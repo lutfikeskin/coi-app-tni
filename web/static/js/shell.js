@@ -8,6 +8,37 @@
   const collapseStorageKey = 'tni.nav.collapsed';
   const desktopQuery = window.matchMedia('(min-width: 821px)');
 
+  const isDesktopCollapsed = () =>
+    desktopQuery.matches && document.body.classList.contains('nav-collapsed');
+
+  const railDetails = () => (rail ? [...rail.querySelectorAll('details.nav-group, details.service-status')] : []);
+
+  const closeCollapsedFlyouts = (except = null) => {
+    railDetails().forEach((details) => {
+      if (details !== except) {
+        details.open = false;
+        details.style.removeProperty('--flyout-top');
+        details.style.removeProperty('--flyout-bottom');
+      }
+    });
+  };
+
+  const positionCollapsedFlyout = (details) => {
+    if (!isDesktopCollapsed() || !details.open) return;
+    const summary = details.querySelector(':scope > summary');
+    if (!(summary instanceof HTMLElement)) return;
+    const rect = summary.getBoundingClientRect();
+    if (details.classList.contains('service-status')) {
+      const bottom = Math.max(8, window.innerHeight - rect.bottom);
+      details.style.setProperty('--flyout-bottom', `${Math.round(bottom)}px`);
+      return;
+    }
+    const panel = details.querySelector(':scope > .nav-group-children');
+    const panelHeight = panel ? panel.getBoundingClientRect().height : 160;
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - panelHeight - 12));
+    details.style.setProperty('--flyout-top', `${Math.round(top)}px`);
+  };
+
   const setCollapsed = (collapsed, persist = true) => {
     document.documentElement.classList.toggle('nav-collapsed', collapsed);
     document.body.classList.toggle('nav-collapsed', collapsed);
@@ -24,9 +55,24 @@
       brandToggle.setAttribute('aria-expanded', String(!collapsed));
       brandToggle.setAttribute('aria-hidden', String(!collapsed));
     }
+    if (collapsed) {
+      closeCollapsedFlyouts();
+    } else if (rail) {
+      closeCollapsedFlyouts();
+      rail.querySelectorAll('details.nav-group.is-active').forEach((group) => {
+        group.open = true;
+      });
+    }
     if (persist) {
       try { window.localStorage.setItem(collapseStorageKey, String(collapsed)); } catch (_) { /* Storage may be unavailable. */ }
     }
+  };
+
+  const toggleDesktopCollapse = () => {
+    if (!desktopQuery.matches) return;
+    const nextCollapsed = !document.body.classList.contains('nav-collapsed');
+    setCollapsed(nextCollapsed);
+    (nextCollapsed ? brandToggle : collapseToggle)?.focus();
   };
 
   if (collapseToggle) {
@@ -34,12 +80,7 @@
     try { savedCollapsed = window.localStorage.getItem(collapseStorageKey) === 'true'; } catch (_) { /* Storage may be unavailable. */ }
     setCollapsed(savedCollapsed, false);
     document.documentElement.classList.add('nav-ready');
-    collapseToggle.addEventListener('click', () => {
-      if (!desktopQuery.matches) return;
-      const nextCollapsed = !document.body.classList.contains('nav-collapsed');
-      setCollapsed(nextCollapsed);
-      (nextCollapsed ? brandToggle : collapseToggle)?.focus();
-    });
+    collapseToggle.addEventListener('click', toggleDesktopCollapse);
   }
 
   if (brandToggle) {
@@ -49,6 +90,63 @@
       collapseToggle?.focus();
     });
   }
+
+  // Collapsed icon-rail flyouts (Create Documents, Service status): position
+  // beside the rail when opened, keep one open at a time, and close on Escape,
+  // outside click, or navigating via a child link.
+  railDetails().forEach((details) => {
+    details.addEventListener('toggle', () => {
+      if (!isDesktopCollapsed()) return;
+      if (details.open) {
+        closeCollapsedFlyouts(details);
+        positionCollapsedFlyout(details);
+      } else {
+        details.style.removeProperty('--flyout-top');
+        details.style.removeProperty('--flyout-bottom');
+      }
+    });
+  });
+
+  document.addEventListener('click', (event) => {
+    if (!isDesktopCollapsed()) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const flyoutLink = target.closest('#shell-nav details[open] a[href]');
+    if (flyoutLink) {
+      closeCollapsedFlyouts();
+      return;
+    }
+    const insideDetails = target.closest('#shell-nav details.nav-group, #shell-nav details.service-status');
+    if (!insideDetails) closeCollapsedFlyouts();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && isDesktopCollapsed()) {
+      const openFlyout = rail?.querySelector('details.nav-group[open], details.service-status[open]');
+      if (openFlyout instanceof HTMLDetailsElement) {
+        event.preventDefault();
+        openFlyout.open = false;
+        const summary = openFlyout.querySelector(':scope > summary');
+        if (summary instanceof HTMLElement) summary.focus();
+        return;
+      }
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+        && event.key.toLowerCase() === 'b' && desktopQuery.matches) {
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+          || target instanceof HTMLSelectElement || target?.isContentEditable) return;
+      event.preventDefault();
+      toggleDesktopCollapse();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (!isDesktopCollapsed()) return;
+    railDetails().forEach((details) => {
+      if (details.open) positionCollapsedFlyout(details);
+    });
+  });
 
   if (!toggle || !closeButton || !rail || !scrim) return;
 
@@ -92,6 +190,10 @@
     toggle.setAttribute('aria-expanded', 'true');
     rail.setAttribute('role', 'dialog');
     rail.setAttribute('aria-modal', 'true');
+    closeCollapsedFlyouts();
+    rail.querySelectorAll('details.nav-group.is-active').forEach((group) => {
+      group.open = true;
+    });
     setDrawerInert(true);
     closeButton.focus();
   };

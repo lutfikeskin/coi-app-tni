@@ -91,12 +91,11 @@
             <span class="nav-group-chevron" aria-hidden="true">{{ ui.icon('chevron-down') }}</span>
           </summary>
           <div class="nav-group-children">
+            <p class="nav-flyout-title" aria-hidden="true">{{ item.label }}</p>
             {% for child in item.children %}
             <a href="{{ child.href }}" class="nav-child-link" {% if child.href==active_path %}aria-current="page" {%
               endif %} aria-label="{{ child.label }}">
-              <span class="nav-icon" aria-hidden="true">{{ ui.icon(child.icon) }}</span>
               <span class="nav-link-label">{{ child.label }}</span>
-              <span class="rail-popover" role="tooltip" aria-hidden="true">{{ child.label }}</span>
             </a>
             {% endfor %}
           </div>
