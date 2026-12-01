@@ -302,6 +302,67 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "    assert getattr(telemetry, name) is getattr(redaction, name), name\n"
         "print('ok')"
     ),
+    # Library paths (Milestone 2, batch B): the coverage ontology package lives in
+    # policyextract.ontology and the Commercial Auto product ontology in
+    # policyextract.products.commercial_auto. The app paths are re-export shims, and
+    # the shim-first and library-first orders must both give one object per name.
+    "import policyextract.ontology.registry; print('ok')",
+    (
+        "import policyextract.products.commercial_auto.ontology as product\n"
+        "import policyextract.ontology.registry as registry\n"
+        "import policyextract.ontology.vocabulary as vocabulary\n"
+        "import policyextract.ontology.normalization as normalization\n"
+        "import policyextract.ontology.display as display\n"
+        "import policyextract.ontology.limits as limits\n"
+        "import sys\n"
+        "leaked = sorted(m for m in sys.modules if m.split('.')[0] in {'core', 'modules'})\n"
+        "assert not leaked, leaked\n"
+        "import core.coverage_ontology as core_registry\n"
+        "import core.coverage_extraction_vocabulary as core_vocabulary\n"
+        "import core.coverage_normalization as core_normalization\n"
+        "import core.display_format as core_display\n"
+        "import core.policy_limits as core_limits\n"
+        "import core.coverage_persistence as persistence\n"
+        "import modules.extraction.product_profiles\n"
+        "import modules.extraction.products.commercial_auto.ontology as module_product\n"
+        "for shim, lib in ((core_registry, registry), (core_vocabulary, vocabulary),\n"
+        "                  (core_normalization, normalization), (core_display, display),\n"
+        "                  (module_product, product)):\n"
+        "    for name in shim.__all__:\n"
+        "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+        "constraints = registry.POLICY_TYPE_CONSTRAINTS\n"
+        "assert constraints['commercial_auto'] is product.COMMERCIAL_AUTO_CONSTRAINT\n"
+        "assert core_limits.resolve_policy_limits is limits.resolve_policy_limits\n"
+        "assert persistence.coverage_to_dict is limits.coverage_to_dict\n"
+        "print('ok')"
+    ),
+    (
+        "import core.policy_limits as core_limits\n"
+        "import core.coverage_persistence as persistence\n"
+        "import core.display_format as core_display\n"
+        "import core.coverage_normalization as core_normalization\n"
+        "import core.coverage_extraction_vocabulary as core_vocabulary\n"
+        "import modules.extraction\n"
+        "import modules.extraction.product_profiles\n"
+        "import modules.extraction.products.commercial_auto.ontology as module_product\n"
+        "import core.coverage_ontology as core_registry\n"
+        "import policyextract.ontology.registry as registry\n"
+        "import policyextract.ontology.vocabulary as vocabulary\n"
+        "import policyextract.ontology.normalization as normalization\n"
+        "import policyextract.ontology.display as display\n"
+        "import policyextract.ontology.limits as limits\n"
+        "import policyextract.products.commercial_auto.ontology as product\n"
+        "for shim, lib in ((core_registry, registry), (core_vocabulary, vocabulary),\n"
+        "                  (core_normalization, normalization), (core_display, display),\n"
+        "                  (module_product, product)):\n"
+        "    for name in shim.__all__:\n"
+        "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+        "constraints = core_registry.POLICY_TYPE_CONSTRAINTS\n"
+        "assert constraints['commercial_auto'] is product.COMMERCIAL_AUTO_CONSTRAINT\n"
+        "assert core_limits.apply_derived_limit_display is limits.apply_derived_limit_display\n"
+        "assert persistence.coverage_to_dict is limits.coverage_to_dict\n"
+        "print('ok')"
+    ),
 )
 
 
