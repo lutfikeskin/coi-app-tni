@@ -1,20 +1,16 @@
 import contextlib
 import time
 
-try:
-    from celery.exceptions import SoftTimeLimitExceeded
-except ImportError:  # pragma: no cover - celery is a runtime dependency of the worker only
-
-    class SoftTimeLimitExceeded(Exception):  # type: ignore[no-redef]
-        """Placeholder so the pipeline imports without Celery."""
-
-
 from core.application.errors import UnsupportedMediaError
 from core.application.extraction_runs import ExtractionRunService
 from core.application.pdf_upload import validate_pdf_page_count
 from core.application.usage_service import UsageService
 from core.logger import logger
 from core.platform.pdf_sandbox import SandboxedPdf
+from policyextract._util.ids import new_correlation_id
+from policyextract.pipeline.cache_keys import extraction_result_cache_scope
+
+from .host_config import SoftTimeLimitExceeded
 
 
 @contextlib.contextmanager
@@ -28,7 +24,7 @@ def _best_effort():
         logger.debug(f"best-effort step skipped: {type(exc).__name__}")
 
 
-from core.telemetry import error_summary, new_correlation_id, persist_event, short_hash
+from core.telemetry import error_summary, persist_event, short_hash
 
 from .cache_version import POLICY_TYPE_ENUM
 from .coverage_registry_minify import get_cached_registry_json
@@ -49,10 +45,7 @@ from .extraction_contract import EXTRACTION_MODEL, extraction_contract_fingerpri
 from .extraction_evidence import build_field_evidence
 from .extraction_hints import build_carrier_context
 from .extraction_invoke import invoke_extraction
-from .extraction_local_cache import (
-    ExtractionCache,
-    extraction_result_cache_scope,
-)
+from .extraction_local_cache import ExtractionCache
 from .extraction_outcomes import (
     cache_hit_outcome,
     exception_outcome,

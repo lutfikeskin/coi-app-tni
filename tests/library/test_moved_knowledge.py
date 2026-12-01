@@ -860,6 +860,102 @@ def test_carrier_knowledge_base_reads_an_explicit_path_without_writing(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["hints.json"]
 
 
+# --- Milestone 3b, step 5a: the runner's app-side helpers ------------------------
+
+
+def test_telemetry_re_exports_the_library_correlation_id() -> None:
+    from core import telemetry
+    from core.application import extraction_runs
+    from modules.extraction import gemini_transport, pipeline
+    from policyextract._util import ids
+
+    assert "new_correlation_id" in telemetry.__all__
+    assert telemetry.new_correlation_id is ids.new_correlation_id
+    assert extraction_runs.new_correlation_id is ids.new_correlation_id
+    assert gemini_transport.new_correlation_id is ids.new_correlation_id
+    assert pipeline.new_correlation_id is ids.new_correlation_id
+
+
+def test_library_correlation_id_keeps_its_format() -> None:
+    import re
+
+    from policyextract._util.ids import new_correlation_id
+
+    assert re.fullmatch(r"extract_[0-9a-f]{12}", new_correlation_id("extract"))
+    assert re.fullmatch(r"evt_[0-9a-f]{12}", new_correlation_id())
+    assert new_correlation_id("llm") != new_correlation_id("llm")
+
+
+def test_local_cache_re_exports_the_library_cache_scope() -> None:
+    from modules.extraction import extraction_local_cache, pipeline
+    from policyextract.pipeline import cache_keys
+
+    assert "extraction_result_cache_scope" in extraction_local_cache.__all__
+    scope = cache_keys.extraction_result_cache_scope
+    assert extraction_local_cache.extraction_result_cache_scope is scope
+    assert pipeline.extraction_result_cache_scope is scope
+    assert scope(None) == "auto"
+    assert scope(None, None) == "auto"
+    assert scope("commercial_auto") == "manual_commercial_auto"
+    assert scope(None, "declarations_page") == "manual_auto_declarations_page"
+    assert scope("personal_auto", "coi") == "manual_personal_auto_coi"
+
+
+def test_library_result_cache_key_matches_the_app_cache_key() -> None:
+    from modules.extraction.cache_version import CACHE_VERSION
+    from modules.extraction.extraction_local_cache import ExtractionCache
+    from policyextract.pipeline.cache_keys import extraction_result_cache_scope, result_cache_key
+
+    file_hash = "a" * 64
+    for policy_type, document_type in (
+        (None, None),
+        ("commercial_auto", None),
+        (None, "declarations_page"),
+        ("personal_auto", "coi"),
+    ):
+        scope = extraction_result_cache_scope(policy_type, document_type)
+        expected = ExtractionCache._result_storage_key(file_hash, scope)
+        assert result_cache_key(CACHE_VERSION, scope, file_hash) == expected
+
+
+def test_soft_time_limit_is_one_object_across_the_app_extraction_modules() -> None:
+    import inspect
+
+    from modules.extraction import host_config, host_hooks, pipeline
+
+    soft_limit = host_config.SoftTimeLimitExceeded
+    assert soft_limit.__name__ == "SoftTimeLimitExceeded"
+    assert "SoftTimeLimitExceeded" in host_config.__all__
+    assert pipeline.SoftTimeLimitExceeded is soft_limit
+    assert host_hooks.SoftTimeLimitExceeded is soft_limit
+    reraise = inspect.signature(host_hooks.DatabaseRunObserver).parameters["reraise"]
+    assert reraise.default == (soft_limit,)
+    assert host_config.app_extractor_config({}).reraise == (soft_limit,)
+
+
+def test_host_config_and_host_hooks_do_not_import_the_pipeline() -> None:
+    from modules.extraction import host_config, host_hooks
+
+    for module in (host_config, host_hooks):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)} | {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        assert "modules.extraction.pipeline" not in imported, module.__name__
+
+
+def test_extraction_context_carries_an_optional_run_handle() -> None:
+    from modules.extraction.extraction_types import ExtractionContext
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="h")
+    assert ctx.run_handle is None
+    handle = object()
+    assert ExtractionContext(file_bytes=b"", file_hash="h", run_handle=handle).run_handle is handle
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;

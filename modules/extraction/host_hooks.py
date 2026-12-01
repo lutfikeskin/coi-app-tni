@@ -26,7 +26,7 @@ from core.application.usage_service import UsageService
 from core.database import get_session
 from core.logger import logger
 from core.telemetry import error_summary, persist_event
-from modules.extraction.pipeline import SoftTimeLimitExceeded
+from modules.extraction.host_config import SoftTimeLimitExceeded
 from policyextract.hooks import RunInfo
 from policyextract.providers.base import TokenUsage
 

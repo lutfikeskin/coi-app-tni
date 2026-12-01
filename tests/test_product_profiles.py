@@ -517,6 +517,34 @@ _M3B_ROUTING_ENTRY_SCRIPTS = tuple(
     )
 )
 
+# Library paths (Milestone 3b, step 5a): new_correlation_id lives in
+# policyextract._util.ids and the result-cache scope in policyextract.pipeline.cache_keys;
+# core.telemetry and the local cache re-export them. SoftTimeLimitExceeded lives in
+# modules.extraction.host_config, so host_hooks no longer imports the pipeline.
+_M3B_RUNNER_PREP_SHIM_IMPORTS = (
+    "import core.telemetry as s_telemetry\n"
+    "import modules.extraction.extraction_local_cache as s_local_cache\n"
+)
+_M3B_RUNNER_PREP_LIBRARY_IMPORTS = (
+    "import policyextract._util.ids as ids\n"
+    "import policyextract.pipeline.cache_keys as cache_keys\n"
+)
+_M3B_RUNNER_PREP_IDENTITY_CHECK = (
+    "assert s_telemetry.new_correlation_id is ids.new_correlation_id\n"
+    "assert s_local_cache.extraction_result_cache_scope is (\n"
+    "    cache_keys.extraction_result_cache_scope)\n"
+    "key = s_local_cache.ExtractionCache._result_storage_key('f' * 64, 'auto')\n"
+    "from modules.extraction.cache_version import CACHE_VERSION\n"
+    "assert cache_keys.result_cache_key(CACHE_VERSION, 'auto', 'f' * 64) == key\n"
+    "print('ok')"
+)
+_M3B_SOFT_LIMIT_CHECK = (
+    "from modules.extraction import host_config, host_hooks, pipeline\n"
+    "assert host_hooks.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
+    "assert pipeline.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
+    "print('ok')"
+)
+
 
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
@@ -763,6 +791,26 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "assert not leaked, leaked\n" + _M3B_ROUTING_SHIM_IMPORTS + _M3B_ROUTING_IDENTITY_CHECK
     ),
     *_M3B_ROUTING_ENTRY_SCRIPTS,
+    _M3B_RUNNER_PREP_SHIM_IMPORTS
+    + _M3B_RUNNER_PREP_LIBRARY_IMPORTS
+    + _M3B_RUNNER_PREP_IDENTITY_CHECK,
+    (
+        _M3B_RUNNER_PREP_LIBRARY_IMPORTS + "import sys\n"
+        "assert ids.new_correlation_id('extract').startswith('extract_')\n"
+        "assert cache_keys.extraction_result_cache_scope(None) == 'auto'\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n"
+        + _M3B_RUNNER_PREP_SHIM_IMPORTS
+        + _M3B_RUNNER_PREP_IDENTITY_CHECK
+    ),
+    "import modules.extraction.host_hooks\nimport modules.extraction.pipeline\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    "import modules.extraction.pipeline\nimport modules.extraction.host_hooks\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    "import modules.extraction.host_config\nimport modules.extraction.host_hooks\n"
+    + _M3B_SOFT_LIMIT_CHECK,
 )
 
 

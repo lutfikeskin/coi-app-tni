@@ -25,6 +25,8 @@ class ExtractionContext:
     errors: list = field(default_factory=list)
     carrier_hints: str = ""
     extraction_run_id: int | None = None
+    # The run observer's handle for this request (Milestone 3b).
+    run_handle: object | None = None
 
     @property
     def policy_type(self) -> str:
