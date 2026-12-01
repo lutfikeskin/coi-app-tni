@@ -3,10 +3,14 @@
 The replay oracle in ``test_pipeline_replay.py`` cannot guard code outside the
 pipeline: the canonical content model (``content_from_normalized_payload``,
 called by the policy factory and query code), the NAIC carrier lookup behind it,
-and ``coverage_display_order`` (called by a web presenter). Milestone 2 moves
-them into ``policyextract``, so these tests freeze their behavior on synthetic
-input first. They import the application paths, which stay as re-export shims
-until Milestone 9, so the same test runs unchanged before and after the move.
+and ``coverage_display_order`` (called by a web presenter). Nor can it reach
+inputs the pipeline replaces before a function sees them, such as a string
+coverage flag on the policy dict passed to ``apply_derived_limit_display``
+(``compute_summaries`` in extraction assembly recomputes the flags as bools
+first). Milestone 2 moves them into ``policyextract``, so these tests freeze
+their behavior on synthetic input first. They import the application paths,
+which stay as re-export shims until Milestone 9, so the same test runs
+unchanged before and after the move.
 
 The contract fingerprint and the carrier hints digest are cache-key inputs; they
 are frozen here as literals so a change in how they are built cannot pass by
@@ -21,6 +25,7 @@ from __future__ import annotations
 from core.canonical_policy import content_to_dict
 from core.canonical_policy.adapters import content_from_normalized_payload
 from core.display_format import coverage_display_order
+from core.policy_limits import apply_derived_limit_display
 from policyextract.contract import extraction_contract_fingerprint, static_carrier_hints_digest
 from utils.naic_utils import resolve_naic_number
 
@@ -203,3 +208,40 @@ def test_contract_fingerprint_and_carrier_hints_digest_are_frozen():
     # the Milestone 2 oracles that every move commit runs.
     assert extraction_contract_fingerprint() == "75db43f33b818935"
     assert static_carrier_hints_digest() == "bff43b78d526"
+
+
+def test_derived_limit_display_overwrites_and_keeps_string_flags():
+    # Flags a caller set as strings: a truthy one the coverages confirm is
+    # replaced with the derived bool; a truthy one they do not explain is kept.
+    policy = {"has_auto_liability": "Yes", "has_cargo": "Yes"}
+    coverages = [
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "family": "auto_liability",
+            "limits": {"combined_single_limit": 1_000_000},
+        }
+    ]
+    apply_derived_limit_display(policy, coverages)
+    assert policy == {
+        "has_auto_liability": True,
+        "has_cargo": "Yes",
+        "liability_limit": "$1,000,000 CSL",
+        "non_trucking_liability_limit": "",
+        "general_liability_limit": "",
+        "gl_occurrence_limit": "",
+        "gl_general_aggregate": "",
+        "gl_products_completed_operations_aggregate": "",
+        "cargo_limit": "",
+        "cargo_deductible": "",
+        "reefer_limit": "",
+        "reefer_deductible": "",
+        "um_uim_limit": "",
+        "med_pay_limit": "",
+        "pip_limit": "",
+        "comp_deductible": "",
+        "coll_deductible": "",
+        "has_non_trucking_liability": False,
+        "has_general_liability": False,
+        "has_reefer": False,
+        "has_full_collision": False,
+    }

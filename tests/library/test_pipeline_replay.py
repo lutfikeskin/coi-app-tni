@@ -585,6 +585,35 @@ def _set_deadhead_alias(payload: dict) -> None:
     )
 
 
+def _set_bobtail_legacy_family(payload: dict) -> None:
+    # Like ntl_only, but a bobtail code: every non-trucking code under the
+    # legacy auto_liability label is realigned, not only NTL.
+    row = _coverage(payload, "AUTO_LIAB_CSL")
+    row.update(
+        {
+            "coverage_code": "BOBTAIL_LIAB",
+            "display_name": "Bobtail Liability",
+            "family": "auto_liability",
+        }
+    )
+
+
+def _set_bare_deadhead_alias(payload: dict) -> None:
+    # The bare "deadhead" alias key, which "Deadhead Liability" never reaches.
+    payload["coverages"].append(
+        _extra_row("Deadhead", "non_trucking_liability", "per_occurrence", per_occurrence=500_000)
+    )
+
+
+def _set_two_ntl_csl(payload: dict) -> None:
+    # Two non-trucking rows on the same limit key, the smaller one last, so
+    # "largest wins" and "smallest wins" give different display limits.
+    _set_ntl_only(payload)
+    payload["coverages"].append(
+        _extra_row("UNLADEN_LIAB", "non_trucking_liability", "csl", combined_single_limit=300_000)
+    )
+
+
 _UNRESOLVED_VERIFICATION = (VERIFY, _fixture_text(INVALID_VIN_VERIFICATION_FIXTURE))
 # A coverage source check needs the coverage_rows key; null means no correction.
 _UNRESOLVED_COVERAGE_VERIFICATION = (
@@ -671,6 +700,9 @@ CASES: dict[str, ReplayCase] = {
     # Non-trucking coverages stay out of primary auto liability.
     "ntl_only": _pinned_ca_dec(_edited(CA_DEC, _set_ntl_only)),
     "deadhead_alias": _pinned_ca_dec(_edited(CA_DEC, _set_deadhead_alias)),
+    "bobtail_legacy_family": _pinned_ca_dec(_edited(CA_DEC, _set_bobtail_legacy_family)),
+    "bare_deadhead_alias": _pinned_ca_dec(_edited(CA_DEC, _set_bare_deadhead_alias)),
+    "two_ntl_csl": _pinned_ca_dec(_edited(CA_DEC, _set_two_ntl_csl)),
 }
 
 
@@ -899,6 +931,15 @@ FROZEN: dict[str, Frozen] = {
     "deadhead_alias": _pinned_dec(
         "fc78a5fee614ad80c1a903afdb368ae1b44956ef99b18d9c17a96651a05caed6"
     ),
+    "bobtail_legacy_family": _pinned_dec(
+        "61283b55d65aa6e8fb9a30f09c2146ff4dd9e0b81fa4e0a915cc0365ecf11cc3"
+    ),
+    # The bare alias resolves to the same code as "Deadhead Liability", and the
+    # payload keeps the resolved code, so the result equals deadhead_alias.
+    "bare_deadhead_alias": _pinned_dec(
+        "fc78a5fee614ad80c1a903afdb368ae1b44956ef99b18d9c17a96651a05caed6"
+    ),
+    "two_ntl_csl": _pinned_dec("7a701c7f8203c88cace463e5e46e2b10e17e02bbbde58cba47eff82c8f493e41"),
 }
 
 
@@ -1831,6 +1872,41 @@ def test_deadhead_alias_replay_resolves_to_unladen(mock_db_session, replay_env):
     assert data["policy"]["non_trucking_liability_limit"] == "$500,000 Occ"
     assert data["policy"]["non_trucking_liability_label"] == "Unladen Liability"
     _assert_frozen(run, "deadhead_alias", replay_env)
+
+
+def test_bobtail_legacy_family_replay_is_realigned(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "bobtail_legacy_family")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _request_types(run) == [ONE_SHOT]
+    # Realigned like NTL, not rejected for the family mismatch (which would
+    # let flat-field backfill restore AUTO_LIAB_CSL).
+    assert _codes(data) == ["BOBTAIL_LIAB", "UM_BI", "COMP"]
+    assert data["coverages"][0]["family"] == "non_trucking_liability"
+    assert data["policy"]["liability_limit"] == ""
+    assert data["policy"]["has_auto_liability"] is False
+    assert data["policy"]["non_trucking_liability_limit"] == "$1,000,000 CSL"
+    _assert_frozen(run, "bobtail_legacy_family", replay_env)
+
+
+def test_bare_deadhead_alias_replay_resolves_to_unladen(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "bare_deadhead_alias")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _codes(data) == ["AUTO_LIAB_CSL", "UM_BI", "COMP", "UNLADEN_LIAB"]
+    assert data["policy"]["non_trucking_liability_label"] == "Unladen Liability"
+    _assert_frozen(run, "bare_deadhead_alias", replay_env)
+
+
+def test_two_ntl_csl_replay_shows_the_largest_limit(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "two_ntl_csl")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _request_types(run) == [ONE_SHOT]
+    assert _codes(data) == ["NTL", "UM_BI", "COMP", "UNLADEN_LIAB"]
+    assert data["policy"]["non_trucking_liability_limit"] == "$1,000,000 CSL"
+    assert data["policy"]["non_trucking_liability_label"] == "Non-Trucking Liability"
+    _assert_frozen(run, "two_ntl_csl", replay_env)
 
 
 # --- repair and backfill oracles -------------------------------------------
