@@ -249,6 +249,101 @@ def test_database_meter_pricing_is_the_usage_service_table(mock_db_session) -> N
         assert token_cost_usd(meter.pricing(EXTRACTION_MODEL), usage) == pytest.approx(expected)
 
 
+class _SpySession:
+    """Records how the meter ends each accounting session."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def get_bind(self):
+        raise RuntimeError("no bind")
+
+    def rollback(self) -> None:
+        self.calls.append("rollback")
+
+    def close(self) -> None:
+        self.calls.append("close")
+
+
+def _spy_service(source_session, *, error: Exception | None = None):
+    def call(**_kwargs):
+        if error is not None:
+            raise error
+        return SimpleNamespace(id=7)
+
+    def call_with_id(_reservation_id, **kwargs):
+        return call(**kwargs)
+
+    return SimpleNamespace(
+        session=source_session,
+        reserve_usage=call,
+        settle_usage=call_with_id,
+        release_usage=call_with_id,
+    )
+
+
+_METER_CALLS = {
+    "reserve": lambda meter: _reserve(meter),
+    "settle": lambda meter: meter.settle(
+        7,
+        model=EXTRACTION_MODEL,
+        usage=None,
+        request_type="extraction",
+        correlation_id="extract_meter",
+        status="success",
+    ),
+    "release": lambda meter: meter.release(7),
+}
+
+
+@pytest.mark.parametrize("call", sorted(_METER_CALLS))
+def test_database_meter_rolls_back_and_closes_each_accounting_session(call) -> None:
+    source = _SpySession()
+    opened: list[_SpySession] = []
+
+    def factory() -> _SpySession:
+        opened.append(_SpySession())
+        return opened[-1]
+
+    meter = DatabaseUsageMeter(_spy_service(source), session_factory=factory)
+    _METER_CALLS[call](meter)
+    assert len(opened) == 1
+    assert opened[0].calls == ["rollback", "close"]
+    assert source.calls == []
+
+
+@pytest.mark.parametrize("call", sorted(_METER_CALLS))
+def test_database_meter_rolls_back_closes_and_reraises_when_accounting_fails(call) -> None:
+    source = _SpySession()
+    opened: list[_SpySession] = []
+
+    def factory() -> _SpySession:
+        opened.append(_SpySession())
+        return opened[-1]
+
+    error = RuntimeError("accounting failed")
+    meter = DatabaseUsageMeter(_spy_service(source, error=error), session_factory=factory)
+    with pytest.raises(RuntimeError) as raised:
+        _METER_CALLS[call](meter)
+    assert raised.value is error
+    assert len(opened) == 1
+    assert opened[0].calls == ["rollback", "close"]
+    assert source.calls == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_database_meter_rolls_back_but_never_closes_the_source_session(fails) -> None:
+    source = _SpySession()
+    error = RuntimeError("accounting failed") if fails else None
+    meter = DatabaseUsageMeter(_spy_service(source, error=error))
+    if fails:
+        with pytest.raises(RuntimeError):
+            _reserve(meter)
+    else:
+        assert _reserve(meter) == 7
+    assert source.calls == ["rollback"]
+
+
 # --- run observer ---------------------------------------------------------------------
 
 

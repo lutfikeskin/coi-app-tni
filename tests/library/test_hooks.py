@@ -243,3 +243,25 @@ def test_file_cache_logs_through_the_library_logger(tmp_path, caplog) -> None:
         for name, level, message in library
     )
     assert cache.get("key-3") is None
+
+
+def test_file_cache_failed_put_leaves_no_temp_file(tmp_path) -> None:
+    directory = tmp_path / "cache"
+    cache = FileResultCache(directory)
+    cache.put("key-4", {"bad": object()})
+    assert sorted(os.listdir(directory)) == ["index.json"]
+    assert not any(name.startswith(".tmp_extract_") for name in os.listdir(directory))
+
+
+def test_file_cache_corrupt_entry_is_a_logged_miss(tmp_path, caplog) -> None:
+    directory = tmp_path / "cache"
+    cache = FileResultCache(directory)
+    (directory / "key-5.json").write_text("{corrupt", encoding="utf-8")
+    with caplog.at_level(logging.DEBUG, logger="policyextract"):
+        assert cache.get("key-5") is None
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "policyextract" and record.levelname == "ERROR"
+    ]
+    assert len(errors) == 1 and errors[0].startswith("Cache Read Error: ")
