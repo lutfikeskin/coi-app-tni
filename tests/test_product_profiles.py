@@ -256,6 +256,52 @@ _IMPORT_ISOLATION_SCRIPTS = (
         ")\n"
         "print('ok')"
     ),
+    # Library paths (Milestone 2, batch A): taxonomy, contract and redaction live in
+    # policyextract, and the app paths are re-export shims of the same objects. The
+    # shim-first and library-first orders must both give one object per name.
+    (
+        "import core.document_taxonomy as core_taxonomy\n"
+        "import core.extraction_contract as core_contract\n"
+        "import modules.extraction.extraction_contract as module_contract\n"
+        "import core.telemetry as telemetry\n"
+        "import policyextract.taxonomy as taxonomy\n"
+        "import policyextract.contract as contract\n"
+        "import policyextract._redaction as redaction\n"
+        "assert core_taxonomy.DOCUMENT_TYPES is taxonomy.DOCUMENT_TYPES\n"
+        "assert core_taxonomy.EXTRACTION_GOAL_GROUPS is taxonomy.EXTRACTION_GOAL_GROUPS\n"
+        "for name in ('EXTRACTION_CONTRACT_VERSION', 'EXTRACTION_MODEL', 'ROUTING_MODEL',\n"
+        "             'THINKING_LEVEL', 'extraction_contract_fingerprint',\n"
+        "             'static_carrier_hints_digest'):\n"
+        "    assert getattr(core_contract, name) is getattr(contract, name), name\n"
+        "    assert getattr(module_contract, name) is getattr(contract, name), name\n"
+        "for name in ('SENSITIVE_KEYS', 'VIN_RE', 'error_summary', 'private_hash',\n"
+        "             'redact_payload', 'redact_value', 'short_hash'):\n"
+        "    assert getattr(telemetry, name) is getattr(redaction, name), name\n"
+        "print('ok')"
+    ),
+    (
+        "import policyextract._redaction as redaction\n"
+        "import policyextract.contract as contract\n"
+        "import policyextract.taxonomy as taxonomy\n"
+        "import sys\n"
+        "leaked = sorted(m for m in sys.modules if m.split('.')[0] in {'core', 'modules'})\n"
+        "assert not leaked, leaked\n"
+        "import core.telemetry as telemetry\n"
+        "import modules.extraction.extraction_contract as module_contract\n"
+        "import core.extraction_contract as core_contract\n"
+        "import core.document_taxonomy as core_taxonomy\n"
+        "assert core_taxonomy.DOCUMENT_TYPES is taxonomy.DOCUMENT_TYPES\n"
+        "assert core_taxonomy.EXTRACTION_GOAL_GROUPS is taxonomy.EXTRACTION_GOAL_GROUPS\n"
+        "for name in ('EXTRACTION_CONTRACT_VERSION', 'EXTRACTION_MODEL', 'ROUTING_MODEL',\n"
+        "             'THINKING_LEVEL', 'extraction_contract_fingerprint',\n"
+        "             'static_carrier_hints_digest'):\n"
+        "    assert getattr(core_contract, name) is getattr(contract, name), name\n"
+        "    assert getattr(module_contract, name) is getattr(contract, name), name\n"
+        "for name in ('SENSITIVE_KEYS', 'VIN_RE', 'error_summary', 'private_hash',\n"
+        "             'redact_payload', 'redact_value', 'short_hash'):\n"
+        "    assert getattr(telemetry, name) is getattr(redaction, name), name\n"
+        "print('ok')"
+    ),
 )
 
 

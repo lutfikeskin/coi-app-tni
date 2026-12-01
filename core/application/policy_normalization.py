@@ -18,6 +18,7 @@ from core.policy_limits import (
 from modules.extraction.coverage_backfill import apply_flat_limit_edits
 
 # Re-exported for app callers; the helper lives with the extraction routing code.
+# Remove in Milestone 9 of the extraction library ExecPlan.
 from modules.extraction.policy_types import is_unset_policy_type  # noqa: F401
 
 
