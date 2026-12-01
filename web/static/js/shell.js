@@ -36,8 +36,9 @@
     document.documentElement.classList.add('nav-ready');
     collapseToggle.addEventListener('click', () => {
       if (!desktopQuery.matches) return;
-      setCollapsed(!document.body.classList.contains('nav-collapsed'));
-      collapseToggle.focus();
+      const nextCollapsed = !document.body.classList.contains('nav-collapsed');
+      setCollapsed(nextCollapsed);
+      (nextCollapsed ? brandToggle : collapseToggle)?.focus();
     });
   }
 
@@ -52,14 +53,37 @@
   if (!toggle || !closeButton || !rail || !scrim) return;
 
   let previousFocus = null;
-  const focusableSelector = 'a[href], button:not([disabled]), summary, input:not([disabled])';
+  const focusableSelector = 'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-  const close = () => {
+  const setDrawerInert = (active) => {
+    if (active) {
+      ['.workspace', '.mobile-bar', '#agent-launcher', '#agent-panel'].forEach((sel) => {
+        const el = document.querySelector(sel);
+        if (el instanceof HTMLElement && !el.inert) {
+          el.inert = true;
+          el.dataset.drawerInert = '1';
+        }
+      });
+    } else {
+      document.querySelectorAll('[data-drawer-inert]').forEach((el) => {
+        if (el instanceof HTMLElement) {
+          el.inert = false;
+          delete el.dataset.drawerInert;
+        }
+      });
+    }
+  };
+
+  const close = ({ restoreFocus = true } = {}) => {
     document.body.classList.remove('nav-open');
     toggle.setAttribute('aria-expanded', 'false');
     rail.removeAttribute('role');
     rail.removeAttribute('aria-modal');
-    if (previousFocus) previousFocus.focus();
+    setDrawerInert(false);
+    if (restoreFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+      previousFocus.focus();
+    }
+    previousFocus = null;
   };
 
   const open = () => {
@@ -68,16 +92,19 @@
     toggle.setAttribute('aria-expanded', 'true');
     rail.setAttribute('role', 'dialog');
     rail.setAttribute('aria-modal', 'true');
+    setDrawerInert(true);
     closeButton.focus();
   };
 
   toggle.addEventListener('click', open);
-  closeButton.addEventListener('click', close);
-  scrim.addEventListener('click', close);
-  rail.querySelectorAll('a').forEach((link) => link.addEventListener('click', close));
+  closeButton.addEventListener('click', () => close({ restoreFocus: true }));
+  scrim.addEventListener('click', () => close({ restoreFocus: true }));
+  rail.querySelectorAll('a').forEach((link) => {
+    link.addEventListener('click', () => close({ restoreFocus: false }));
+  });
   document.addEventListener('keydown', (event) => {
     if (!document.body.classList.contains('nav-open')) return;
-    if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+    if (event.key === 'Escape') { event.preventDefault(); close({ restoreFocus: true }); return; }
     if (event.key !== 'Tab') return;
     const focusable = [...rail.querySelectorAll(focusableSelector)].filter(
       (element) => !element.hidden && element.offsetParent !== null

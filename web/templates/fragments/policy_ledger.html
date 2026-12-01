@@ -26,7 +26,7 @@
   </div>
 </li>
 {% endmacro %}
-<section id="policy-results" class="policy-ledger" aria-live="polite" aria-busy="false" data-ledger>
+<section id="policy-results" class="policy-ledger" aria-busy="false" data-ledger>
   {% if ledger.rows %}
   <div class="ledger-head" role="presentation">
     <span class="ledger-check">
@@ -49,9 +49,9 @@
   <section class="ledger-group" aria-labelledby="ledger-group-{{ group.key }}">
     <div class="ledger-group-head">
       <span class="ledger-group-mark ledger-group-{{ group.key }}" aria-hidden="true"></span>
-      <h3 id="ledger-group-{{ group.key }}">{{ group.label }}</h3>
+      <h2 id="ledger-group-{{ group.key }}">{{ group.label }}</h2>
       <span class="ledger-group-count">{{ group.rows | length }}</span>
-      <button type="button" class="ledger-button-link" data-ledger-select-group>Select group</button>
+      <button type="button" class="ledger-button-link" data-ledger-select-group>Select group<span class="visually-hidden"> {{ group.label }}</span></button>
     </div>
     <ul class="ledger-card">
       {% for row in group.rows %}{{ ledger_row(row) }}{% endfor %}
@@ -65,7 +65,7 @@
   {% endif %}
 
   <div class="ledger-footer">
-    <p>Showing <strong>{{ ledger.start_item }}–{{ ledger.end_item }}</strong> of <strong>{{ ledger.total_items }}</strong> policies</p>
+    <p role="status" aria-live="polite">Showing <strong>{{ ledger.start_item }}–{{ ledger.end_item }}</strong> of <strong>{{ ledger.total_items }}</strong> policies</p>
     {% if ledger.previous_href or ledger.next_href %}
     <nav class="pagination" aria-label="Policy result pages">
       {% if ledger.previous_href %}<a href="{{ ledger.previous_href }}" hx-get="{{ ledger.previous_href }}" hx-target="#policy-results" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
@@ -75,7 +75,7 @@
     {% endif %}
   </div>
   {% else %}
-  <div class="database-empty">
+  <div class="database-empty" role="status" aria-live="polite">
     <p class="page-kicker">No results</p><h2>{{ ledger.empty_title }}</h2><p>{{ ledger.empty_message }}</p>
     {% if ledger.has_filters %}<a href="/database/policies">Clear search and filters</a>{% endif %}
   </div>

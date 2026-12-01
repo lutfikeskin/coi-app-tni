@@ -106,7 +106,7 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     assert draft_info.value.status == 200
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
     expect(admin_page.locator('input[name="expected_draft_version"]')).to_have_value("1")
-    restore = admin_page.get_by_role("button", name="Restore", exact=True)
+    restore = admin_page.get_by_role("button", name="Restore Insured name", exact=True)
     expect(restore).to_be_visible()
 
     with admin_page.expect_response(re.compile(r"/review/draft$"), timeout=10_000) as restore_info:
@@ -114,7 +114,9 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     assert restore_info.value.status == 200
     expect(insured_name).to_have_value("Ada Lovelace", timeout=10_000)
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible()
-    expect(admin_page.get_by_role("button", name="Restore", exact=True)).to_have_count(0)
+    expect(admin_page.get_by_role("button", name="Restore Insured name", exact=True)).to_have_count(
+        0
+    )
     admin_page.reload()
     expect(admin_page.locator('input[name="insured_name"]')).to_have_value("Ada Lovelace")
 
@@ -126,7 +128,7 @@ def test_review_evidence_jump_and_restore_autosave(admin_page, base_url, e2e_see
     ) as keyboard_draft_info:
         insured_name.fill("Keyboard Ada")
     assert keyboard_draft_info.value.status == 200
-    restore = admin_page.get_by_role("button", name="Restore", exact=True)
+    restore = admin_page.get_by_role("button", name="Restore Insured name", exact=True)
     expect(restore).to_be_visible()
     insured_name.fill("Keyboard Pending")
     with admin_page.expect_response(

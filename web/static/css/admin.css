@@ -818,7 +818,22 @@
 }
 
 /* Hover/focus tooltip for short explanations. */
-.admin-tip { position: relative; cursor: help; }
+.admin-tip-wrap { position: relative; display: inline-flex; align-items: center; }
+
+.admin-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: help;
+}
 
 .admin-tip-pop {
   position: absolute;
@@ -828,7 +843,7 @@
   width: max-content;
   max-width: 280px;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   color: var(--ink);
   background: var(--surface);
@@ -842,9 +857,10 @@
   pointer-events: none;
 }
 
-.admin-tip:hover .admin-tip-pop,
-.admin-tip:focus .admin-tip-pop,
-.admin-tip:focus-visible .admin-tip-pop { opacity: 1; visibility: visible; }
+.admin-tip-wrap:not(.is-tip-dismissed):hover .admin-tip-pop,
+.admin-tip-wrap:not(.is-tip-dismissed):focus-within .admin-tip-pop,
+.admin-tip:not(.is-tip-dismissed):hover .admin-tip-pop,
+.admin-tip:not(.is-tip-dismissed):focus-visible .admin-tip-pop { opacity: 1; visibility: visible; pointer-events: auto; }
 
 /* Loading indicator next to a submit button (hx-indicator). */
 .admin-loading { display: inline-flex; align-items: center; gap: 8px; color: var(--brand); font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -964,7 +980,7 @@
   box-sizing: border-box;
   height: 32px;
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-md);
   color: var(--ink-strong);
   background: var(--surface);
@@ -1037,7 +1053,7 @@
   width: 100%;
   min-width: 180px;
   padding: 6px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-md);
   color: var(--ink-strong);
   background: var(--surface);

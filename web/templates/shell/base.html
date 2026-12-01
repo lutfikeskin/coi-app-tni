@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="{{ url_for('static', path='/css/admin.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/process-policies.css') }}?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/css/create-coi-alt.css') }}?v={{ asset_version }}">
   <script src="{{ url_for('static', path='/js/form-serialize.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/upload.js') }}?v={{ asset_version }}" defer></script>
   <script src="{{ url_for('static', path='/js/combobox.js') }}?v={{ asset_version }}" defer></script>
@@ -182,7 +183,7 @@
     <div class="nav-scrim" data-nav-close tabindex="-1"></div>
 
     <div class="workspace">
-      <div class="topbar">
+      <header class="topbar" aria-label="Workspace utilities">
         {% if identity_email %}{% include "fragments/notification_bell.html" %}
         <div id="notification-panel" class="notification-popover" popover role="dialog" aria-label="Notifications" tabindex="-1">
           <div id="notification-panel-body" hx-get="/notifications/panel" hx-trigger="notifications:open" hx-target="this" hx-swap="innerHTML">
@@ -191,7 +192,7 @@
         </div>{% endif %}
         {% if usage_visible %}<span class="topbar-meta" title="Usage">{{ usage_status }}{% if daily_cost is not none %} · ${{ '%.2f' |
           format(daily_cost) }}{% endif %}</span>{% endif %}
-      </div>
+      </header>
 
       <main class="content" id="main-content" hx-history-elt tabindex="-1">
         <div class="global-status" role="status" aria-live="polite"></div>
@@ -201,6 +202,18 @@
     </div>
   </div>
   {% if agent_visible %}{% include "fragments/agent_panel.html" %}{% endif %}
+  <dialog id="app-confirm-dialog" class="app-confirm-dialog" role="alertdialog" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message">
+    <form method="dialog">
+      <div class="app-confirm-head">
+        <h2 id="app-confirm-title">Confirm action</h2>
+      </div>
+      <p id="app-confirm-message" class="app-confirm-message"></p>
+      <div class="app-confirm-actions">
+        <button type="submit" value="cancel" class="secondary-button" data-confirm-cancel autofocus>Cancel</button>
+        <button type="submit" value="confirm" class="primary-button" data-confirm-accept>Confirm</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 
 </html>

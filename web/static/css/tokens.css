@@ -1,3 +1,5 @@
+@layer tokens, base, components, pages, overrides;
+
 :root {
   color-scheme: light;
 
@@ -12,10 +14,10 @@
   --ink: #24303a;
   --ink-strong: #17222b;
   --ink-secondary: #4a5963;
-  --ink-muted: #6b7782;
+  --ink-muted: #55626d;
   --border-soft: #e8ecef;
   --border: #dce2e7;
-  --border-strong: #b5c0c9;
+  --border-strong: #768491;
 
   --brand: #005aa9;
   --brand-dark: #004887;
@@ -81,10 +83,18 @@ body {
 
 :where(button, input, select, textarea) { font: inherit; }
 :where(input, select, textarea) { border-radius: var(--radius-sm); }
-:where(a, button, input, select, textarea, summary):focus-visible {
-  outline: 3px solid var(--focus);
-  outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent);
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 :where(.status-badge, .role-chip, .record-code, .page-kicker, .card-label, .refresh-label, .result-summary, .section-heading > span) {
@@ -97,4 +107,5 @@ body {
 
 @media (forced-colors: active) {
   :where(.status-badge, .role-chip, .form-notice, .alert, .metric-urgent, .primary-nav a[aria-current="page"]) { border: 1px solid CanvasText; }
+  :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 from playwright.sync_api import expect
-
 from support.assertions import (
     assert_no_console_errors,
     assert_no_csrf_json_error,
@@ -32,4 +31,6 @@ def test_dashboard_lookup_finds_seeded_policy(admin_page, base_url):
     admin_page.fill("#dashboard-query", POLICY_NUMBER)
     admin_page.get_by_role("button", name="Search").click()
     expect(admin_page.get_by_role("link", name=POLICY_NUMBER, exact=True)).to_be_visible()
-    expect(admin_page.get_by_role("link", name="Open Create COI", exact=True)).to_be_visible()
+    expect(
+        admin_page.get_by_role("link", name=f"Open Create COI for {POLICY_NUMBER}", exact=True)
+    ).to_be_visible()

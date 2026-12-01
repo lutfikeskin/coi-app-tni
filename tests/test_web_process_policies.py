@@ -1410,7 +1410,9 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert "data-dirty-leave" in review.text
         assert 'name="insured_name"' in review.text
-        assert 'id="review-pdf-viewer" data-pdf-viewer' not in review.text
+        assert 'id="review-pdf-viewer"' in review.text
+        assert "<iframe " in review.text
+        assert "data-pdf-src=" not in review.text
         assert 'data-pdf-jump="2"' in review.text
         assert 'data-pdf-jump-target="review-pdf-viewer"' in review.text
         assert 'title="Original Name"' in review.text

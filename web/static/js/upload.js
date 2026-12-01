@@ -68,14 +68,23 @@
     };
     return {
       show() {
+        const hadFocus = button && document.activeElement === button;
         if (progress) progress.hidden = false;
         if (button) button.disabled = true;
         form?.setAttribute('aria-busy', 'true');
+        if (hadFocus) {
+          const cancelBtn = progress?.querySelector('[data-upload-cancel]');
+          if (cancelBtn instanceof HTMLElement) cancelBtn.focus({ preventScroll: true });
+        }
       },
       hide() {
+        const hadCancelFocus = progress && progress.contains(document.activeElement);
         if (progress) progress.hidden = true;
         if (button) button.disabled = false;
         form?.removeAttribute('aria-busy');
+        if (hadCancelFocus && button instanceof HTMLElement) {
+          button.focus({ preventScroll: true });
+        }
       },
       preparing(fileLabel) { paint(0, 'Preparing upload…', fileLabel); },
       uploading(loaded, total, fileLabel) {
@@ -151,6 +160,10 @@
             // Target the outer section (not inflight) so empty copy, count,
             // and the OOB stepper update. Do not hx-select: that strips OOB.
             try { window.history.replaceState(history.state, '', loc); } catch (_) { /* ignore */ }
+            if (input instanceof HTMLInputElement) {
+              input.value = '';
+              describeUploadSelection(form);
+            }
             const announcement = document.querySelector('.global-status');
             if (announcement) {
               announcement.textContent = uploadCompleteAnnouncement(loc, fileLabel);
@@ -245,11 +258,13 @@
   };
 
   const replaceUploadFiles = (input, files) => {
+    const next = input.multiple ? files : files.slice(0, 1);
     const transfer = new DataTransfer();
-    files.forEach((file) => transfer.items.add(file));
+    next.forEach((file) => transfer.items.add(file));
     input.files = transfer.files;
     const form = input.closest('form[data-upload-form]');
     if (form) describeUploadSelection(form);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
   };
 
   document.body.addEventListener('change', (event) => {
@@ -276,13 +291,17 @@
     if (clear) {
       input.value = '';
       describeUploadSelection(form);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
       input.focus();
       return;
     }
     const removeIndex = Number(remove.dataset.uploadRemove);
     const files = [...(input.files || [])].filter((_, index) => index !== removeIndex);
     replaceUploadFiles(input, files);
-    input.focus();
+    const remaining = form.querySelectorAll('[data-upload-remove]');
+    const nextButton = remaining[Math.min(removeIndex, remaining.length - 1)];
+    if (nextButton instanceof HTMLElement) nextButton.focus();
+    else input.focus();
   });
 
   const wireDropzones = () => document.querySelectorAll('[data-upload-dropzone]:not([data-dropzone-wired])').forEach((zone) => {
@@ -293,17 +312,35 @@
         zone.classList.add('is-dragover');
       });
     });
-    ['dragleave', 'dragend'].forEach((type) => {
-      zone.addEventListener(type, () => zone.classList.remove('is-dragover'));
+    zone.addEventListener('dragleave', (event) => {
+      if (event.relatedTarget instanceof Node && zone.contains(event.relatedTarget)) return;
+      zone.classList.remove('is-dragover');
     });
+    zone.addEventListener('dragend', () => zone.classList.remove('is-dragover'));
     zone.addEventListener('drop', (event) => {
       event.preventDefault();
       zone.classList.remove('is-dragover');
       const input = zone.querySelector('[data-upload-input]');
       const files = event.dataTransfer?.files;
       if (!input || !files || !files.length) return;
-      replaceUploadFiles(input, [...(input.files || []), ...files]);
+      const incoming = input.multiple ? [...(input.files || []), ...files] : [files[0]];
+      replaceUploadFiles(input, incoming);
     });
+  });
+
+  document.addEventListener('paste', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.type !== 'file') return;
+    if (target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
+    const form = target instanceof Element ? target.closest('form[data-upload-form]') : null;
+    if (!form) return;
+    const files = event.clipboardData?.files;
+    if (!files || !files.length) return;
+    const input = form.querySelector('[data-upload-input]');
+    if (!input) return;
+    event.preventDefault();
+    const incoming = input.multiple ? [...(input.files || []), ...files] : [files[0]];
+    replaceUploadFiles(input, incoming);
   });
   wireDropzones();
   document.addEventListener('htmx:after:swap', wireDropzones);

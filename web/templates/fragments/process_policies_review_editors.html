@@ -9,7 +9,7 @@
     <div class="review-collection-row" data-vehicle-row>
       <div class="review-collection-row-head">
         <h4 class="review-collection-row-title">Vehicle {{ loop.index }}</h4>
-        <button type="button" class="quiet-button remove-vehicle" data-remove-vehicle>Remove</button>
+        <button type="button" class="quiet-button remove-vehicle" data-remove-vehicle>Remove<span class="visually-hidden"> vehicle {{ loop.index }}</span></button>
       </div>
       <div class="review-field-list">
         {% for field, label in [('year','Year'),('make','Make'),('model','Model'),('vin','VIN'),('gvw','GVW pounds'),('type','Vehicle type'),('chassis','Chassis'),('body','Body')] %}
@@ -23,7 +23,7 @@
             name="vehicles.{{ row.index }}.{{ field }}"
             value="{{ row.values.get(field, '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get(field) %}aria-describedby="vehicle-error-{{ row.index }}-{{ field }}"{% endif %}
+            {% if row.errors.get(field) %}aria-invalid="true" aria-describedby="vehicle-error-{{ row.index }}-{{ field }}"{% endif %}
           >
           {% if row.errors.get(field) %}<span class="field-error" id="vehicle-error-{{ row.index }}-{{ field }}" role="alert">{{ row.errors[field] }}</span>{% endif %}
         </div>
@@ -64,7 +64,7 @@
     <div class="review-collection-row" data-driver-row>
       <div class="review-collection-row-head">
         <h4 class="review-collection-row-title">Driver {{ loop.index }}</h4>
-        <button type="button" class="quiet-button remove-driver" data-remove-driver>Remove</button>
+        <button type="button" class="quiet-button remove-driver" data-remove-driver>Remove<span class="visually-hidden"> driver {{ loop.index }}</span></button>
       </div>
       <div class="review-field-list">
         <div class="review-field{% if row.errors.get('full_name') %} has-error{% endif %}">
@@ -77,7 +77,7 @@
             name="drivers.{{ row.index }}.full_name"
             value="{{ row.values.get('full_name', '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get('full_name') %}aria-describedby="driver-error-{{ row.index }}-full_name"{% endif %}
+            {% if row.errors.get('full_name') %}aria-invalid="true" aria-describedby="driver-error-{{ row.index }}-full_name"{% endif %}
           >
           {% if row.errors.get('full_name') %}<span class="field-error" id="driver-error-{{ row.index }}-full_name" role="alert">{{ row.errors['full_name'] }}</span>{% endif %}
         </div>
@@ -91,7 +91,7 @@
             name="drivers.{{ row.index }}.license_number"
             value="{{ row.values.get('license_number', '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get('license_number') %}aria-describedby="driver-error-{{ row.index }}-license_number"{% endif %}
+            {% if row.errors.get('license_number') %}aria-invalid="true" aria-describedby="driver-error-{{ row.index }}-license_number"{% endif %}
           >
           {% if row.errors.get('license_number') %}<span class="field-error" id="driver-error-{{ row.index }}-license_number" role="alert">{{ row.errors['license_number'] }}</span>{% endif %}
         </div>
@@ -177,7 +177,7 @@
             id="coverage-{{ row.index }}-coverage_code"
             class="review-field-input"
             name="coverages.{{ row.index }}.coverage_code"
-            {% if row.errors.get('coverage_code') %}aria-invalid="true"{% endif %}
+            {% if row.errors.get('coverage_code') %}aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-coverage_code"{% endif %}
           >
             <option value="">Select…</option>
             {% if row.values.get('coverage_code') and row.values.coverage_code not in editor.code_options | map(attribute=0) | list %}
@@ -187,14 +187,14 @@
             <option value="{{ code }}" {% if row.values.get('coverage_code') == code %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
           </select>
-          {% if row.errors.get('coverage_code') %}<span class="field-error">{{ row.errors['coverage_code'] }}</span>{% endif %}
+          {% if row.errors.get('coverage_code') %}<span class="field-error" id="coverage-error-{{ row.index }}-coverage_code" role="alert">{{ row.errors['coverage_code'] }}</span>{% endif %}
         </div>
         <div class="review-field{% if row.errors.get('vehicle_vin') %} has-error{% endif %}">
           <div class="review-field-head">
             <label class="review-field-label" for="coverage-{{ row.index }}-vehicle_vin">VIN</label>
           </div>
           {% if saved_policy %}
-          <select id="coverage-{{ row.index }}-vehicle_vin" class="review-field-input" name="coverages.{{ row.index }}.vehicle_vin"{% if row.errors.get('vehicle_vin') %} aria-invalid="true"{% endif %}>
+          <select id="coverage-{{ row.index }}-vehicle_vin" class="review-field-input" name="coverages.{{ row.index }}.vehicle_vin"{% if row.errors.get('vehicle_vin') %} aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-vehicle_vin"{% endif %}>
             <option value="">No vehicle assigned</option>
             {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}" {% if row.values.get('vehicle_vin') == vin %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
@@ -205,10 +205,10 @@
             name="coverages.{{ row.index }}.vehicle_vin"
             value="{{ row.values.get('vehicle_vin', '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get('vehicle_vin') %}aria-invalid="true"{% endif %}
+            {% if row.errors.get('vehicle_vin') %}aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-vehicle_vin"{% endif %}
           >
           {% endif %}
-          {% if row.errors.get('vehicle_vin') %}<span class="field-error">{{ row.errors['vehicle_vin'] }}</span>{% endif %}
+          {% if row.errors.get('vehicle_vin') %}<span class="field-error" id="coverage-error-{{ row.index }}-vehicle_vin" role="alert">{{ row.errors['vehicle_vin'] }}</span>{% endif %}
         </div>
         {% for field, label in limit_fields %}
         <div class="review-field{% if row.errors.get(field) %} has-error{% endif %}">
@@ -221,9 +221,9 @@
             name="coverages.{{ row.index }}.{{ field }}"
             value="{{ row.values.get(field, '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get(field) %}aria-invalid="true"{% endif %}
+            {% if row.errors.get(field) %}aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-{{ field }}"{% endif %}
           >
-          {% if row.errors.get(field) %}<span class="field-error">{{ row.errors[field] }}</span>{% endif %}
+          {% if row.errors.get(field) %}<span class="field-error" id="coverage-error-{{ row.index }}-{{ field }}" role="alert">{{ row.errors[field] }}</span>{% endif %}
         </div>
         {% endfor %}
       </div>
@@ -285,7 +285,7 @@
     <div class="review-collection-row" data-interest-row>
       <div class="review-collection-row-head">
         <h4 class="review-collection-row-title">Interest {{ loop.index }}</h4>
-        <button type="button" class="quiet-button remove-interest" data-remove-interest>Remove</button>
+        <button type="button" class="quiet-button remove-interest" data-remove-interest>Remove<span class="visually-hidden"> interest {{ loop.index }}</span></button>
       </div>
       <div class="review-field-list">
         <div class="review-field{% if row.errors.get('name') %} has-error{% endif %}">
@@ -298,7 +298,7 @@
             name="interests.{{ row.index }}.name"
             value="{{ row.values.get('name', '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get('name') %}aria-describedby="interest-error-{{ row.index }}-name"{% endif %}
+            {% if row.errors.get('name') %}aria-invalid="true" aria-describedby="interest-error-{{ row.index }}-name"{% endif %}
           >
           {% if row.errors.get('name') %}<span class="field-error" id="interest-error-{{ row.index }}-name" role="alert">{{ row.errors['name'] }}</span>{% endif %}
         </div>
@@ -312,7 +312,7 @@
             name="interests.{{ row.index }}.address"
             value="{{ row.values.get('address', '') }}"
             placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get('address') %}aria-describedby="interest-error-{{ row.index }}-address"{% endif %}
+            {% if row.errors.get('address') %}aria-invalid="true" aria-describedby="interest-error-{{ row.index }}-address"{% endif %}
           >
           {% if row.errors.get('address') %}<span class="field-error" id="interest-error-{{ row.index }}-address" role="alert">{{ row.errors['address'] }}</span>{% endif %}
         </div>
@@ -324,7 +324,7 @@
             id="interest-{{ row.index }}-interest_type"
             class="review-field-input"
             name="interests.{{ row.index }}.interest_type"
-            {% if row.errors.get('interest_type') %}aria-describedby="interest-error-{{ row.index }}-interest_type"{% endif %}
+            {% if row.errors.get('interest_type') %}aria-invalid="true" aria-describedby="interest-error-{{ row.index }}-interest_type"{% endif %}
           >
             <option value="">Select…</option>
             {% for opt in editor.type_options %}
