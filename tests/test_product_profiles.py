@@ -219,6 +219,55 @@ def test_personal_auto_request_contract_hashes_remain_frozen():
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
+_BATCH_C_SHIM_IMPORTS = (
+    "import core.canonical_policy as package\n"
+    "import core.canonical_policy._support as support_shim\n"
+    "import core.canonical_policy.adapters as adapters\n"
+    "import core.canonical_policy.contract as contract\n"
+    "import core.canonical_policy.serialize as serialize\n"
+    "import core.collection_compare as collection_compare\n"
+    "import core.premium_metadata as premium_metadata\n"
+    "import utils.naic_utils as app_naic\n"
+    "import utils.policy_number_utils as app_policy_number\n"
+    "import utils.premium_audit as app_premium_audit\n"
+    "import utils.text_utils as app_text\n"
+    "import utils.vehicle_utils as app_vehicle\n"
+)
+_BATCH_C_LIBRARY_IMPORTS = (
+    "import policyextract._util.naic as naic\n"
+    "import policyextract._util.nullish as nullish\n"
+    "import policyextract._util.policy_number as policy_number\n"
+    "import policyextract._util.premium as premium\n"
+    "import policyextract._util.premium_audit as premium_audit\n"
+    "import policyextract._util.text as text\n"
+    "import policyextract._util.vehicle as vehicle\n"
+    "import policyextract.model._support as support\n"
+    "import policyextract.model.content as content\n"
+    "import policyextract.model.from_payload as from_payload\n"
+)
+# utils.vehicle_utils.refine_vehicle_type is the one app name that is not a
+# re-export: it wraps the library function to add the NHTSA decoder.
+_BATCH_C_IDENTITY_CHECK = (
+    "pairs = ((contract, content), (support_shim, support), (adapters, from_payload),\n"
+    "         (serialize, from_payload), (collection_compare, nullish),\n"
+    "         (premium_metadata, premium), (app_vehicle, vehicle), (app_naic, naic),\n"
+    "         (app_policy_number, policy_number), (app_premium_audit, premium_audit),\n"
+    "         (app_text, text))\n"
+    "shared = 0\n"
+    "for shim, lib in pairs:\n"
+    "    for name in shim.__all__:\n"
+    "        if not hasattr(lib, name):\n"
+    "            continue\n"
+    "        if shim is app_vehicle and name == 'refine_vehicle_type':\n"
+    "            continue\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "        shared += 1\n"
+    "assert shared >= 50, shared\n"
+    "assert package.CanonicalPolicyContent is content.CanonicalPolicyContent\n"
+    "assert package.CanonicalPolicyError is support.CanonicalPolicyError\n"
+    "print('ok')"
+)
+
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
     (
@@ -362,6 +411,18 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "assert core_limits.apply_derived_limit_display is limits.apply_derived_limit_display\n"
         "assert persistence.coverage_to_dict is limits.coverage_to_dict\n"
         "print('ok')"
+    ),
+    # Library paths (Milestone 2, batch C): the canonical content model lives in
+    # policyextract.model and the small helpers in policyextract._util. The app paths
+    # re-export the same objects in shim-first and library-first order, and the
+    # library modules load no core, modules or utils package.
+    _BATCH_C_SHIM_IMPORTS + _BATCH_C_LIBRARY_IMPORTS + _BATCH_C_IDENTITY_CHECK,
+    (
+        _BATCH_C_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _BATCH_C_SHIM_IMPORTS + _BATCH_C_IDENTITY_CHECK
     ),
 )
 

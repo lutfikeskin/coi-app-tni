@@ -176,3 +176,151 @@ def test_unknown_coverage_code_logs_through_the_library_logger(caplog) -> None:
         assert enrich_coverage_from_registry(row) is row
     messages = [r.getMessage() for r in caplog.records if r.name == "policyextract"]
     assert messages == ["coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE"]
+
+
+# --- Milestone 2, batch C: canonical content model and small utilities -------------
+
+
+def _model_and_util_shim_pairs():
+    import core.canonical_policy._support as core_support
+    import core.canonical_policy.adapters as core_adapters
+    import core.canonical_policy.contract as core_contract
+    import core.canonical_policy.serialize as core_serialize
+    import core.collection_compare as core_collection_compare
+    import core.premium_metadata as core_premium_metadata
+    import utils.naic_utils as app_naic
+    import utils.policy_number_utils as app_policy_number
+    import utils.premium_audit as app_premium_audit
+    import utils.text_utils as app_text
+    import utils.vehicle_utils as app_vehicle
+    from policyextract._util import (
+        naic,
+        nullish,
+        policy_number,
+        premium,
+        premium_audit,
+        text,
+        vehicle,
+    )
+    from policyextract.model import _support, content, from_payload
+
+    return (
+        (core_contract, content),
+        (core_support, _support),
+        (core_adapters, from_payload),
+        (core_serialize, from_payload),
+        (core_collection_compare, nullish),
+        (core_premium_metadata, premium),
+        (app_vehicle, vehicle),
+        (app_naic, naic),
+        (app_policy_number, policy_number),
+        (app_premium_audit, premium_audit),
+        (app_text, text),
+    )
+
+
+# The one app name that is not a re-export: it wraps the library function to add
+# the NHTSA decoder, which may not live in the library.
+_APP_WRAPPERS = {("utils.vehicle_utils", "refine_vehicle_type")}
+
+
+def test_model_and_util_shims_re_export_the_library_objects() -> None:
+    shared = 0
+    for shim, library in _model_and_util_shim_pairs():
+        assert shim.__all__
+        for name in shim.__all__:
+            if not hasattr(library, name) or (shim.__name__, name) in _APP_WRAPPERS:
+                continue
+            assert getattr(shim, name) is getattr(library, name), (shim.__name__, name)
+            shared += 1
+    assert shared >= 50, shared
+
+
+def test_model_and_util_shims_cover_every_public_library_name() -> None:
+    for shim, library in _model_and_util_shim_pairs():
+        tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
+        public = {
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.ClassDef) and not node.name.startswith("_")
+        }
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                public.update(
+                    t.id for t in node.targets if isinstance(t, ast.Name) and t.id[0] != "_"
+                )
+        if library.__name__ == "policyextract.model.from_payload":
+            # The record builders are private; only the adapter is public.
+            assert public == {"content_from_normalized_payload"}
+        missing = sorted(public - set(shim.__all__) - {"__all__"})
+        if shim.__name__ == "core.canonical_policy.serialize":
+            missing = [name for name in missing if name != "content_from_normalized_payload"]
+        assert not missing, (shim.__name__, missing)
+
+
+def test_content_types_are_one_object_on_every_path() -> None:
+    import core.canonical_policy as package
+    from policyextract.model import _support, content
+
+    for name in (
+        "CanonicalAdditionalInterest",
+        "CanonicalCoverage",
+        "CanonicalDriver",
+        "CanonicalNamedInsured",
+        "CanonicalPolicyContent",
+        "CanonicalPolicyIdentity",
+        "CanonicalPolicyTerm",
+        "CanonicalPremium",
+        "CanonicalVehicle",
+    ):
+        assert getattr(package, name) is getattr(content, name), name
+    assert package.CanonicalPolicyError is _support.CanonicalPolicyError
+
+
+def test_app_refine_vehicle_type_passes_the_patchable_nhtsa_decoder(monkeypatch) -> None:
+    import utils.vehicle_utils as app_vehicle
+    from policyextract._util import vehicle
+
+    calls: list[str] = []
+
+    def fake_decode(vin):
+        calls.append(vin)
+        return {"Make": "FORD", "Model": "TRANSIT", "Body Class": "Van"}
+
+    monkeypatch.setattr(app_vehicle, "decode_vin_nhtsa", fake_decode)
+    vin = "1HGCM82633A004352"
+
+    refined = app_vehicle.refine_vehicle_type(2020, None, None, vin.lower())
+    assert calls == [vin]
+    assert (refined["make"], refined["model"], refined["final_type"]) == (
+        "FORD",
+        "TRANSIT",
+        "Cargo Van",
+    )
+
+    # skip_nhtsa, an invalid VIN and the library default never decode.
+    app_vehicle.refine_vehicle_type(2020, None, None, vin, skip_nhtsa=True)
+    app_vehicle.refine_vehicle_type(2020, None, None, "not-a-vin")
+    # Synthetic VIN with a WMI-mapped prefix: the make comes from the WMI table.
+    offline = vehicle.refine_vehicle_type(2020, None, None, "1FT0000000A000001")
+    assert calls == [vin]
+    assert offline["make"] == "FORD"
+
+    # As before the move, a GVW that cannot be parsed fails before any decode.
+    try:
+        app_vehicle.refine_vehicle_type(2020, None, None, vin, gvw=float("inf"))
+    except OverflowError:
+        pass
+    else:  # pragma: no cover - the pre-move code raised here too
+        raise AssertionError("expected OverflowError")
+    assert calls == [vin]
+
+
+def test_library_model_and_utils_hold_no_app_state() -> None:
+    import utils.vehicle_utils as app_vehicle
+    from policyextract._util import vehicle
+
+    # NHTSA decoding, its cache and the VIN_DECODE_ENABLED switch stay in the app.
+    for name in ("decode_vin_nhtsa", "_decode_vin_nhtsa_cached", "vin_decode_enabled", "logger"):
+        assert hasattr(app_vehicle, name), name
+        assert not hasattr(vehicle, name), name

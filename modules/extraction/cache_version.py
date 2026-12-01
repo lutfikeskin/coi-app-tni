@@ -56,7 +56,12 @@ _ASSEMBLY_HASH_FILES = (
     _REPO_ROOT / "policyextract" / "ontology" / "display.py",
     _REPO_ROOT / "policyextract" / "ontology" / "limits.py",
     _REPO_ROOT / "core" / "extraction_canonical.py",
+    # Assembly calls the app wrapper of refine_vehicle_type (skip_nhtsa=True), which
+    # hands off to the library function, and audit_premium_vs_fleet.
     _REPO_ROOT / "utils" / "vehicle_utils.py",
+    _REPO_ROOT / "policyextract" / "_util" / "vehicle.py",
+    _REPO_ROOT / "policyextract" / "_util" / "premium_audit.py",
+    _REPO_ROOT / "policyextract" / "_util" / "text.py",
     _REPO_ROOT / "policyextract" / "taxonomy.py",
     _REPO_ROOT / "policyextract" / "contract.py",
     Path(__file__).resolve().parent / "policy_types.py",
@@ -75,6 +80,8 @@ _VERIFICATION_HASH_FILES = (
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "verification.py",
     Path(__file__).resolve().parent / "validation" / "personal_auto.py",
     Path(__file__).resolve().parent / "validation" / "result.py",
+    # normalize_naic, used by the Commercial and Personal Auto validators.
+    _REPO_ROOT / "policyextract" / "_util" / "naic.py",
 )
 
 
