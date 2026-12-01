@@ -223,3 +223,65 @@ def test_telemetry_installs_the_salt_reader_for_the_library(monkeypatch) -> None
     monkeypatch.delenv("TELEMETRY_HASH_SALT")
     expected = hmac.new(b"", b"POL-12345", hashlib.sha256).hexdigest()[:16]
     assert _redaction.private_hash("POL-12345") == expected
+
+
+def test_caplog_still_sees_library_records_after_the_bridge(caplog) -> None:
+    # The bridge stops propagation to the root logger; pytest's caplog must still see
+    # library records, as the unchanged Milestone 2 pin in test_moved_knowledge relies on.
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
+
+    assert len(_bridges()) == 1
+    with caplog.at_level(logging.DEBUG, logger="policyextract"):
+        enrich_coverage_from_registry({"coverage_code": "NOT_A_REGISTRY_CODE"})
+    messages = [r.getMessage() for r in caplog.records if r.name == "policyextract"]
+    assert messages == ["coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE"]
+
+
+# The library's default key is empty, so a process that hashes without core.telemetry
+# would lose the deployment salt. Every app process that boots must install the reader.
+_KEY_SOURCE_PROBE = (
+    "import importlib, sys; importlib.import_module(sys.argv[1]); "
+    "from policyextract import _redaction; source = _redaction._hash_key_source; "
+    "print(source.__module__, source.__qualname__)"
+)
+
+
+@pytest.mark.parametrize("entry_point", ["web.app", "worker.celery_app", "worker.tasks"])
+def test_app_entry_points_install_the_salt_reader(entry_point: str) -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    result = subprocess.run(
+        [sys.executable, "-c", _KEY_SOURCE_PROBE, entry_point],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    assert result.stdout.strip().splitlines()[-1] == "core.telemetry telemetry_hash_key"
+
+
+def test_only_core_telemetry_imports_the_library_redaction_directly() -> None:
+    # App code reaches private_hash through core.telemetry, whose import installs the
+    # salt reader before any hash is taken.
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    importers = []
+    for package in ("core", "modules", "web", "worker", "integrations", "utils", "scripts"):
+        for path in sorted((root / package).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    names = {f"{node.module}.{alias.name}" for alias in node.names}
+                    modules = {node.module} | names
+                elif isinstance(node, ast.Import):
+                    modules = {alias.name for alias in node.names}
+                else:
+                    continue
+                if "policyextract._redaction" in modules:
+                    importers.append(path.relative_to(root).as_posix())
+    assert sorted(set(importers)) == ["core/telemetry.py"]
