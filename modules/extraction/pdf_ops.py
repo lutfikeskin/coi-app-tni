@@ -1,165 +1,23 @@
-import hashlib
-import io
-import json
-import re
+"""The application's PdfProcessor: the library's, reading through the app's PDF sandbox.
 
-import pypdf
+The implementation lives in policyextract.pdf.ops; EXTRACTED_TEXT_CHAR_BUDGET is re-exported.
+Remove in Milestone 9 of the extraction library ExecPlan.
 
-from core.logger import logger
-from core.platform.pdf_sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, read_pdf
+``PdfProcessor`` here subclasses the library class only to make its first read through
+``core.platform.pdf_sandbox.read_pdf``, which applies the ``PDF_SANDBOX_*`` limits and
+raises the application's errors, the ones the pipeline catches. ``read_pdf`` is looked
+up in this module on every read, so tests can patch ``modules.extraction.pdf_ops.read_pdf``.
+"""
 
-# Stop decoding page text past this many characters. Real policy pages are a
-# few thousand characters each; a crafted stream cannot grow the string
-# without bound.
-EXTRACTED_TEXT_CHAR_BUDGET = PAGE_TEXT_CHAR_BUDGET
+from core.platform.pdf_sandbox import SandboxedPdf, read_pdf
+from policyextract.pdf import ops as _library_ops
+from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
+
+__all__ = ["EXTRACTED_TEXT_CHAR_BUDGET", "PdfProcessor"]
 
 
-class PdfProcessor:
-    """
-    Handles all PDF manipulation logic: hashing, dimension reading, and slicing.
-    Isolates pypdf dependency from the main pipeline.
+class PdfProcessor(_library_ops.PdfProcessor):
+    __doc__ = _library_ops.PdfProcessor.__doc__
 
-    Page count, page sizes and page text come from one read in the PDF sandbox
-    (``core.platform.pdf_sandbox``): handed in by a caller that already
-    validated the upload there, or made on first use. Only ``create_slice``
-    still parses in this process.
-    """
-
-    def __init__(self, file_bytes: bytes, *, document: SandboxedPdf | None = None):
-        self.file_bytes = file_bytes
-        self._document = document
-        self._reader = None
-        self._early_page_text: str | None = None
-
-    @property
-    def document(self) -> SandboxedPdf:
-        """The sandbox read. Raises ``UnsupportedMediaError`` for a refused PDF."""
-        if self._document is None:
-            self._document = read_pdf(self.file_bytes, page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET)
-        return self._document
-
-    @property
-    def reader(self):
-        if self._reader is None:
-            self._reader = pypdf.PdfReader(io.BytesIO(self.file_bytes))
-        return self._reader
-
-    def get_hash(self) -> str:
-        """Returns SHA256 hash of the file bytes."""
-        return hashlib.sha256(self.file_bytes).hexdigest()
-
-    def layout_fingerprint(self) -> str:
-        """Hash a PDF's early-page text shape without using customer content.
-
-        This deliberately retains page and line structure but maps words and
-        identifiers to token classes, so two documents on the same carrier
-        layout can be recognized as one variant.
-        """
-        try:
-            pages = []
-            for index, page in enumerate(self.document.pages[:2]):
-                text = page.text
-                lines = []
-                for line in text.splitlines()[:120]:
-                    tokens = re.findall(r"[A-Za-z]+|\d+|[^\w\s]", line)
-                    shape = []
-                    for token in tokens[:80]:
-                        if token.isdigit():
-                            shape.append("N")
-                        elif token.isalpha() and token.isupper():
-                            shape.append("U")
-                        elif token.isalpha():
-                            shape.append("W")
-                        else:
-                            shape.append("P")
-                    if shape:
-                        lines.append("".join(shape))
-                pages.append(
-                    {
-                        "page": index,
-                        "width": round(page.width, 1),
-                        "height": round(page.height, 1),
-                        "lines": lines,
-                    }
-                )
-            payload = {"page_count": self.get_page_count(), "pages": pages}
-            return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
-        except Exception as exc:
-            logger.warning(f"Layout fingerprint fallback: {exc}")
-            return hashlib.sha256(b"unreadable-layout").hexdigest()
-
-    def get_dimensions(self) -> list[dict]:
-        """Returns list of {width, height} for each page."""
-        try:
-            return [{"width": page.width, "height": page.height} for page in self.document.pages]
-        except Exception as e:
-            logger.error(f"Error getting dimensions: {e}")
-            return []
-
-    def create_slice(self, page_indices: list[int]) -> bytes:
-        """
-        Creates a new PDF bytes object containing only the specified pages.
-        Pages are 0-indexed.
-        """
-        try:
-            writer = pypdf.PdfWriter()
-            total_pages = len(self.reader.pages)
-
-            valid_pages = [p for p in page_indices if 0 <= p < total_pages]
-
-            if not valid_pages:
-                # Fallback: if no valid pages, return the first page to avoid empty PDF error
-                # or maybe just return self.file_bytes?
-                # For safety in extraction, a single page is better than a full doc crash
-                logger.warning(
-                    f"PdfProcessor found no valid pages to slice for indices {page_indices}. Fallback to page 0."
-                )
-                valid_pages = [0]
-
-            for p in valid_pages:
-                writer.add_page(self.reader.pages[p])
-
-            out_buffer = io.BytesIO()
-            writer.write(out_buffer)
-            return out_buffer.getvalue()
-
-        except Exception as e:
-            logger.error(f"PdfProcessor Error: {e}")
-            # Fallback to full document on critical slicing error
-            return self.file_bytes
-
-    def get_page_count(self) -> int:
-        return self.document.page_count
-
-    def early_page_text(self) -> str:
-        """Cached text from pages 0-1 for routing hints and carrier matching."""
-        if self._early_page_text is None:
-            self._early_page_text = self.extract_text([0, 1])
-        return self._early_page_text
-
-    def early_page_text_lower(self) -> str:
-        return self.early_page_text().lower()
-
-    def extract_text(self, page_indices: list[int]) -> str:
-        """
-        Extracts raw text from specific pages.
-        Returns empty string if no text found (scanned).
-        """
-        try:
-            full_text = []
-            remaining = EXTRACTED_TEXT_CHAR_BUDGET
-            pages = self.document.pages
-            valid_pages = [p for p in page_indices if 0 <= p < len(pages)]
-
-            for p_idx in valid_pages:
-                if remaining <= 0:
-                    break
-                text = pages[p_idx].text
-                if text:
-                    full_text.append(text[:remaining])
-                    remaining -= len(text) + 2
-
-            return "\n\n".join(full_text)
-        except Exception as e:
-            logger.error(f"Text Extraction Error: {e}")
-            return ""
+    def _read_document(self) -> SandboxedPdf:
+        return read_pdf(self.file_bytes, page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET)

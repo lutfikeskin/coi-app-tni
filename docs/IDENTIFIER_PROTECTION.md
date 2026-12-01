@@ -19,5 +19,5 @@ Current extraction and privacy authorities:
 
 - [`docs/EXTRACTION.md`](EXTRACTION.md) describes the active pipeline and its provider boundary.
 - [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) performs the current upload and model calls.
-- [`modules/extraction/pdf_ops.py`](../modules/extraction/pdf_ops.py) provides PDF processing and does not redact identifiers.
+- [`policyextract/pdf/ops.py`](../policyextract/pdf/ops.py) (used through [`modules/extraction/pdf_ops.py`](../modules/extraction/pdf_ops.py)) provides PDF processing and does not redact identifiers.
 - [`core/logger.py`](../core/logger.py), [`core/telemetry.py`](../core/telemetry.py) (redaction helpers in [`policyextract/_redaction.py`](../policyextract/_redaction.py)), and [`docs/SECURITY.md`](SECURITY.md) define logging and telemetry boundaries.

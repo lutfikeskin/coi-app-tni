@@ -1,8 +1,11 @@
-"""Child process of ``core.platform.pdf_sandbox``: read one PDF under OS limits.
+"""Child process of ``policyextract.pdf.sandbox``: read one PDF under OS limits.
 
-Run as ``python -I -B pdf_sandbox_child.py '<json options>'`` with the PDF on
-stdin. It writes one JSON object to stdout and imports only the standard
-library and pypdf: never application code, settings or secrets.
+Run as ``python -I -B _sandbox_child.py '<json options>'`` with the PDF on stdin,
+started by file path so it runs the same from a source checkout and from an
+installed wheel (``-I`` ignores ``PYTHONPATH`` and the working directory, so
+``-m`` would only work once the package is installed). It writes one JSON
+object to stdout and imports only the standard library and pypdf: never
+library or application code, settings or secrets.
 
 Statuses: ``ok`` (page count, and page text and size unless the page cap was
 exceeded), ``encrypted``, ``unparseable``, and ``resource_limit`` (memory or

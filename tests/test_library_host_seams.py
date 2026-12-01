@@ -290,3 +290,171 @@ def test_only_core_telemetry_imports_the_library_redaction_directly() -> None:
                 if "policyextract._redaction" in modules:
                     importers.append(path.relative_to(root).as_posix())
     assert sorted(set(importers)) == ["core/telemetry.py"]
+
+
+# --- PDF sandbox ---------------------------------------------------------------------
+
+
+def _sandbox_test_pdf() -> bytes:
+    from tests.library.support.synthetic_pdf import build_text_pdf
+
+    return build_text_pdf(["DECLARATIONS PAGE", "Auto Liability 1,000,000"])
+
+
+def test_app_sandbox_passes_the_environment_limits_child_env_and_child_script(
+    monkeypatch, tmp_path
+) -> None:
+    from core.platform import pdf_sandbox
+    from policyextract.pdf import sandbox as library_sandbox
+
+    monkeypatch.setenv("PDF_SANDBOX_TIMEOUT_SECONDS", "7")
+    monkeypatch.setenv("PDF_SANDBOX_MAX_MEMORY_MB", "300")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-secret")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    replacement = tmp_path / "child.py"
+    monkeypatch.setattr(pdf_sandbox, "_CHILD_SCRIPT", replacement)
+    calls = []
+    document = library_sandbox.SandboxedPdf(page_count=1, pages=(), metadata={})
+
+    def fake_read(content, **kwargs):
+        calls.append((content, kwargs))
+        return document
+
+    monkeypatch.setattr(library_sandbox, "read_pdf", fake_read)
+
+    assert pdf_sandbox.read_pdf(b"%PDF-1") is document
+    pdf_sandbox.read_pdf(
+        b"%PDF-2",
+        max_pages=None,
+        text_pages=0,
+        page_char_budget=9,
+        limits=pdf_sandbox.PdfSandboxLimits(timeout_seconds=11, max_memory_mb=512),
+    )
+
+    (first_content, first), (_, second) = calls
+    assert first_content == b"%PDF-1"
+    assert first["max_pages"] == 10
+    assert first["text_pages"] is None
+    assert first["page_char_budget"] == 200_000
+    assert (first["timeout_seconds"], first["max_memory_mb"]) == (7, 300)
+    assert first["_child_script"] is replacement
+    assert first["child_env"]["PATH"] == "/usr/bin"
+    assert first["child_env"]["LANG"] == "C.UTF-8"
+    assert set(first["child_env"]) <= {"LANG", *library_sandbox.CHILD_ENV_KEYS}
+    assert (second["max_pages"], second["text_pages"], second["page_char_budget"]) == (None, 0, 9)
+    assert (second["timeout_seconds"], second["max_memory_mb"]) == (11, 512)
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected_class", "error_code"),
+    [
+        (library_errors.UnsafePdfError("unsafe message"), UnsafePdfError, "upload.unsafe_pdf"),
+        (
+            library_errors.PageLimitExceeded("page message"),
+            UnsupportedMediaError,
+            "upload.unsupported_media",
+        ),
+        (
+            library_errors.UnsupportedMediaError("media message"),
+            UnsupportedMediaError,
+            "upload.unsupported_media",
+        ),
+    ],
+)
+def test_app_sandbox_raises_application_errors_with_the_same_message(
+    monkeypatch, raised, expected_class, error_code
+) -> None:
+    from core.platform import pdf_sandbox
+    from policyextract.pdf import sandbox as library_sandbox
+    from web.errors import _application_status
+
+    def refuse(content, **kwargs):
+        raise raised
+
+    monkeypatch.setattr(library_sandbox, "read_pdf", refuse)
+
+    with pytest.raises(UnsupportedMediaError) as caught:
+        pdf_sandbox.read_pdf(b"%PDF-1")
+
+    assert type(caught.value) is expected_class
+    assert str(caught.value) == str(raised)
+    assert caught.value.detail == str(raised)
+    assert caught.value.error_code == error_code
+    assert _application_status(caught.value) == 415
+    # Nothing chained, as when the sandbox raised these directly.
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+def test_app_sandbox_lets_application_errors_and_os_errors_through(monkeypatch) -> None:
+    from core.platform import pdf_sandbox
+    from policyextract.pdf import sandbox as library_sandbox
+
+    already = UnsafePdfError("already the application's")
+    raised = iter([already, OSError("cannot start the child")])
+
+    def refuse(content, **kwargs):
+        raise next(raised)
+
+    monkeypatch.setattr(library_sandbox, "read_pdf", refuse)
+
+    with pytest.raises(UnsafePdfError) as caught:
+        pdf_sandbox.read_pdf(b"%PDF-1")
+    assert caught.value is already
+    with pytest.raises(OSError, match="cannot start the child"):
+        pdf_sandbox.read_pdf(b"%PDF-1")
+
+
+@pytest.mark.parametrize(("page_count", "max_pages"), [(0, 10), (-1, 10), (11, 10), (3, 2)])
+def test_library_page_count_messages_match_the_application_check(page_count, max_pages):
+    from core.application.pdf_upload import validate_pdf_page_count
+    from policyextract.pdf.sandbox import validate_page_count
+
+    with pytest.raises(UnsupportedMediaError) as app_error:
+        validate_pdf_page_count(page_count, max_pages=max_pages)
+    with pytest.raises(library_errors.UnsupportedMediaError) as library_error:
+        validate_page_count(page_count, max_pages=max_pages)
+    assert str(library_error.value) == str(app_error.value)
+    if page_count > max_pages:
+        assert isinstance(library_error.value, library_errors.PageLimitExceeded)
+
+
+def test_app_sandbox_refusal_line_reaches_loguru_with_the_same_text(
+    monkeypatch, tmp_path, loguru_lines
+) -> None:
+    from core.platform import pdf_sandbox
+
+    script = tmp_path / "child.py"
+    script.write_text("import sys\nsys.stdin.buffer.read()\nsys.stdout.write('not json')\n")
+    monkeypatch.setattr(pdf_sandbox, "_CHILD_SCRIPT", script)
+    pdf = _sandbox_test_pdf()
+
+    with pytest.raises(UnsafePdfError):
+        pdf_sandbox.read_pdf(pdf)
+
+    refusals = [line for line in loguru_lines if "pdf.sandbox_refused" in line]
+    assert len(refusals) == 1
+    level, name, function, message = refusals[0].split("|", 3)
+    assert (level, name, function) == ("WARNING", "policyextract.pdf.sandbox", "_refuse")
+    assert message.startswith(f"pdf.sandbox_refused reason=bad_output byte_count={len(pdf)} ")
+    assert message.split()[-1].startswith("elapsed_ms=")
+
+
+def test_app_pdf_processor_reads_through_the_app_sandbox(monkeypatch) -> None:
+    from modules.extraction import pdf_ops
+    from policyextract.pdf import ops as library_ops
+
+    assert issubclass(pdf_ops.PdfProcessor, library_ops.PdfProcessor)
+    assert pdf_ops.PdfProcessor.__module__ == "modules.extraction.pdf_ops"
+    document = library_ops.SandboxedPdf(page_count=2, pages=(), metadata={})
+    calls = []
+
+    def fake_read(content, **kwargs):
+        calls.append((content, kwargs))
+        return document
+
+    monkeypatch.setattr("modules.extraction.pdf_ops.read_pdf", fake_read)
+    processor = pdf_ops.PdfProcessor(b"%PDF-app")
+    assert processor.get_page_count() == 2
+    assert processor.get_page_count() == 2
+    assert calls == [(b"%PDF-app", {"page_char_budget": 200_000})]

@@ -338,6 +338,27 @@ def test_provider_contract_shim_re_exports_the_library_objects() -> None:
     assert base.TokenUsage.__module__ == "policyextract.providers.base"
 
 
+def test_pdf_shims_re_export_the_library_objects() -> None:
+    import core.platform.pdf_sandbox as sandbox_shim
+    import modules.extraction.pdf_ops as ops_shim
+    from policyextract import pdf
+    from policyextract.pdf import ops, sandbox
+
+    for name in ("PAGE_TEXT_CHAR_BUDGET", "UNSAFE_PDF_MESSAGE", "PdfPage", "SandboxedPdf"):
+        assert getattr(sandbox_shim, name) is getattr(sandbox, name), name
+        assert getattr(pdf, name) is getattr(sandbox, name), name
+    assert sandbox_shim._CHILD_SCRIPT is sandbox._CHILD_SCRIPT
+    assert sandbox._CHILD_SCRIPT.name == "_sandbox_child.py"
+    assert sandbox._CHILD_SCRIPT.parent == Path(sandbox.__file__).parent
+    assert ops_shim.EXTRACTED_TEXT_CHAR_BUDGET is ops.EXTRACTED_TEXT_CHAR_BUDGET
+    assert pdf.PdfProcessor is ops.PdfProcessor
+    assert sandbox.SandboxedPdf.__module__ == "policyextract.pdf.sandbox"
+    # Partial shims: the application keeps its reader, limits and error classes.
+    assert issubclass(ops_shim.PdfProcessor, ops.PdfProcessor)
+    assert sandbox_shim.read_pdf is not sandbox.read_pdf
+    assert not (REPO_ROOT / "core" / "platform" / "pdf_sandbox_child.py").exists()
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -359,11 +380,13 @@ _MARKED_SHIMS = frozenset(
         "core/display_format.py",
         "core/document_taxonomy.py",
         "core/extraction_contract.py",
+        "core/platform/pdf_sandbox.py",
         "core/policy_limits.py",
         "core/premium_metadata.py",
         "core/telemetry.py",
         "modules/extraction/extraction_contract.py",
         "modules/extraction/extraction_local_cache.py",
+        "modules/extraction/pdf_ops.py",
         "modules/extraction/provider.py",
         "modules/extraction/products/commercial_auto/ontology.py",
         "utils/naic_utils.py",
