@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 import tempfile
@@ -42,4 +43,52 @@ logger.add(
     format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
 )
 
-__all__ = ["logger"]
+
+# The extraction library (policyextract) logs through the standard logging module
+# under one logger and configures no handlers. Forward its records to loguru so they
+# reach the sinks above with the same format. The logger stops propagating, or the
+# root handlers Celery and the Bitrix bot install would print every line twice.
+LIBRARY_LOGGER_NAME = "policyextract"
+_LIBRARY_BRIDGE_NAME = "core.logger.policyextract_bridge"
+
+
+class LibraryLogHandler(logging.Handler):
+    """Forward a stdlib log record to loguru, keeping its level and calling site."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            try:
+                level: str | int = logger.level(record.levelname).name
+            except ValueError:
+                level = record.levelno
+            # Report the library function that logged, not the logging module or this
+            # handler: skip this frame and every frame inside the logging package.
+            frame = sys._getframe(1)
+            depth = 1
+            while frame is not None and frame.f_code.co_filename == logging.__file__:
+                frame = frame.f_back
+                depth += 1
+            # No format arguments, so braces in the message are printed as they are.
+            logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+        except Exception:
+            self.handleError(record)
+
+
+def install_library_log_bridge() -> logging.Handler:
+    """Attach the forwarding handler to the library logger, once per process."""
+    library_logger = logging.getLogger(LIBRARY_LOGGER_NAME)
+    for handler in list(library_logger.handlers):
+        if handler.get_name() == _LIBRARY_BRIDGE_NAME:
+            library_logger.removeHandler(handler)
+    bridge = LibraryLogHandler()
+    bridge.set_name(_LIBRARY_BRIDGE_NAME)
+    library_logger.addHandler(bridge)
+    # Pass every record on; the loguru sinks apply their own levels (app.log is DEBUG).
+    library_logger.setLevel(logging.DEBUG)
+    library_logger.propagate = False
+    return bridge
+
+
+install_library_log_bridge()
+
+__all__ = ["install_library_log_bridge", "logger"]

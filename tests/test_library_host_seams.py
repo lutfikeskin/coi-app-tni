@@ -1,0 +1,225 @@
+"""The application's side of the Milestone 3a library seams.
+
+The app's ``UnsupportedMediaError`` is also the library's, the app builds an
+``ExtractorConfig`` from its environment, the ``policyextract`` logger reaches the
+loguru sinks, and the telemetry key reader feeds the library's ``private_hash``.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import pytest
+
+from core.application.errors import ApplicationError, FieldError, UnsupportedMediaError
+from core.logger import install_library_log_bridge, logger
+from core.platform.pdf_sandbox import UnsafePdfError
+from policyextract import errors as library_errors
+from policyextract._redaction import error_summary
+from policyextract.config import ExtractorConfig
+
+# --- errors -------------------------------------------------------------------------
+
+
+def test_app_unsupported_media_error_is_the_library_error() -> None:
+    assert UnsupportedMediaError.__mro__ == (
+        UnsupportedMediaError,
+        ApplicationError,
+        library_errors.UnsupportedMediaError,
+        library_errors.ExtractionError,
+        Exception,
+        BaseException,
+        object,
+    )
+    assert issubclass(UnsafePdfError, library_errors.UnsupportedMediaError)
+
+
+def test_app_unsupported_media_error_keeps_its_application_fields() -> None:
+    plain = UnsupportedMediaError("Encrypted PDFs are not accepted.")
+    assert str(plain) == "Encrypted PDFs are not accepted."
+    assert plain.args == ("Encrypted PDFs are not accepted.",)
+    assert plain.detail == "Encrypted PDFs are not accepted."
+    assert plain.error_code == "upload.unsupported_media"
+    assert plain.field_errors == ()
+
+    field = FieldError("file", "Upload a PDF.")
+    detailed = UnsupportedMediaError("x", error_code="custom.code", field_errors=[field])
+    assert detailed.error_code == "custom.code"
+    assert detailed.field_errors == (field,)
+
+    unsafe = UnsafePdfError("unsafe")
+    assert unsafe.error_code == "upload.unsafe_pdf"
+    assert type(unsafe).__name__ == "UnsafePdfError"
+
+
+@pytest.mark.parametrize("raised", [UnsupportedMediaError("bad"), UnsafePdfError("unsafe")])
+def test_library_except_clauses_catch_application_errors(raised: Exception) -> None:
+    with pytest.raises(library_errors.UnsupportedMediaError) as caught:
+        raise raised
+    assert caught.value is raised
+    with pytest.raises(library_errors.ExtractionError):
+        raise raised
+
+
+def test_library_errors_are_not_application_errors() -> None:
+    # The HTTP handler and the job runner catch the application classes only, so a
+    # library error must be translated before it reaches them (Milestone 3a, PDF step).
+    assert not issubclass(library_errors.UnsupportedMediaError, ApplicationError)
+    assert not issubclass(library_errors.UnsafePdfError, UnsupportedMediaError)
+
+
+def test_error_summary_and_http_status_are_unchanged() -> None:
+    from web.errors import _application_status
+
+    assert error_summary(UnsupportedMediaError("bad")) == "UnsupportedMediaError"
+    assert error_summary(UnsafePdfError("unsafe")) == "UnsafePdfError"
+    assert _application_status(UnsupportedMediaError("bad")) == 415
+    assert _application_status(UnsafePdfError("unsafe")) == 415
+
+
+# --- configuration -----------------------------------------------------------------
+
+
+def test_library_config_defaults_match_the_application_constants() -> None:
+    from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES, DEFAULT_MAX_PDF_PAGES
+    from core.constants import GEMINI_MAX_OUTPUT_TOKENS
+    from core.platform.config import DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS
+    from core.platform.pdf_sandbox import DEFAULT_MAX_MEMORY_MB, DEFAULT_TIMEOUT_SECONDS
+
+    defaults = ExtractorConfig()
+    assert defaults.max_pages == DEFAULT_MAX_PDF_PAGES
+    assert defaults.max_file_bytes == DEFAULT_MAX_PDF_BYTES
+    assert defaults.pdf_sandbox_timeout_seconds == DEFAULT_TIMEOUT_SECONDS
+    assert defaults.pdf_sandbox_max_memory_mb == DEFAULT_MAX_MEMORY_MB
+    assert defaults.request_timeout_seconds == DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS
+    assert defaults.max_output_tokens == GEMINI_MAX_OUTPUT_TOKENS
+
+
+def test_app_config_without_settings_is_the_default_plus_the_soft_time_limit() -> None:
+    from modules.extraction import pipeline
+    from modules.extraction.host_config import app_extractor_config
+
+    config = app_extractor_config({})
+    assert config == ExtractorConfig(reraise=(pipeline.SoftTimeLimitExceeded,))
+    assert config.reraise[0] is pipeline.SoftTimeLimitExceeded
+
+
+def test_app_config_reads_the_environment_with_the_existing_bounds() -> None:
+    from modules.extraction.host_config import app_extractor_config
+
+    config = app_extractor_config(
+        {
+            "PDF_SANDBOX_TIMEOUT_SECONDS": "90",
+            "PDF_SANDBOX_MAX_MEMORY_MB": "2048",
+            "GEMINI_REQUEST_TIMEOUT_SECONDS": "45",
+        }
+    )
+    assert config.pdf_sandbox_timeout_seconds == 90
+    assert config.pdf_sandbox_max_memory_mb == 2048
+    assert config.request_timeout_seconds == 45
+
+    clamped = app_extractor_config(
+        {
+            "PDF_SANDBOX_TIMEOUT_SECONDS": "1",
+            "PDF_SANDBOX_MAX_MEMORY_MB": "999999",
+            "GEMINI_REQUEST_TIMEOUT_SECONDS": "100000",
+        }
+    )
+    assert clamped.pdf_sandbox_timeout_seconds == 5
+    assert clamped.pdf_sandbox_max_memory_mb == 16_384
+    assert clamped.request_timeout_seconds == 600
+
+
+def test_app_config_reads_the_process_environment_by_default(monkeypatch) -> None:
+    from modules.extraction.host_config import app_extractor_config
+
+    monkeypatch.setenv("PDF_SANDBOX_TIMEOUT_SECONDS", "30")
+    monkeypatch.setenv("GEMINI_REQUEST_TIMEOUT_SECONDS", "15")
+    config = app_extractor_config()
+    assert config.pdf_sandbox_timeout_seconds == 30
+    assert config.request_timeout_seconds == 15
+
+
+# --- logging bridge ----------------------------------------------------------------
+
+
+@pytest.fixture
+def loguru_lines():
+    lines: list[str] = []
+    sink_id = logger.add(
+        lines.append,
+        level="DEBUG",
+        format="{level}|{name}|{function}|{message}",
+        colorize=False,
+    )
+    try:
+        yield lines
+    finally:
+        logger.remove(sink_id)
+
+
+def _bridges() -> list[logging.Handler]:
+    return [
+        handler
+        for handler in logging.getLogger("policyextract").handlers
+        if handler.get_name() == "core.logger.policyextract_bridge"
+    ]
+
+
+def test_library_logger_is_bridged_once_without_propagation() -> None:
+    library_logger = logging.getLogger("policyextract")
+    assert len(_bridges()) == 1
+    assert library_logger.level == logging.DEBUG
+    assert library_logger.propagate is False
+
+    install_library_log_bridge()
+    install_library_log_bridge()
+    assert len(_bridges()) == 1
+
+
+def test_library_debug_line_reaches_loguru_with_the_library_caller(loguru_lines) -> None:
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
+
+    enrich_coverage_from_registry({"coverage_code": "NOT_A_REGISTRY_CODE"})
+
+    assert loguru_lines == [
+        "DEBUG|policyextract.ontology.normalization|enrich_coverage_from_registry|"
+        "coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE\n"
+    ]
+
+
+def test_bridge_keeps_levels_arguments_braces_and_exceptions(loguru_lines) -> None:
+    library_logger = logging.getLogger("policyextract.probe")
+
+    library_logger.info("value %s {kept}", 7)
+    library_logger.log(25, "custom level")
+    try:
+        raise ValueError("synthetic")
+    except ValueError:
+        library_logger.exception("failed")
+
+    function = "test_bridge_keeps_levels_arguments_braces_and_exceptions"
+    assert loguru_lines[0] == f"INFO|{__name__}|{function}|value 7 {{kept}}\n"
+    assert loguru_lines[1] == f"Level 25|{__name__}|{function}|custom level\n"
+    assert loguru_lines[2].startswith(f"ERROR|{__name__}|{function}|failed\n")
+    assert "ValueError: synthetic" in loguru_lines[2]
+    assert len(loguru_lines) == 3
+
+
+# --- redaction key ------------------------------------------------------------------
+
+
+def test_telemetry_installs_the_salt_reader_for_the_library(monkeypatch) -> None:
+    import hashlib
+    import hmac
+
+    from core import telemetry
+    from policyextract import _redaction
+
+    assert _redaction._hash_key_source is telemetry.telemetry_hash_key
+    monkeypatch.setenv("TELEMETRY_HASH_SALT", "salt-one")
+    expected = hmac.new(b"salt-one", b"POL-12345", hashlib.sha256).hexdigest()[:16]
+    assert _redaction.private_hash("POL-12345") == expected
+    monkeypatch.delenv("TELEMETRY_HASH_SALT")
+    expected = hmac.new(b"", b"POL-12345", hashlib.sha256).hexdigest()[:16]
+    assert _redaction.private_hash("POL-12345") == expected
