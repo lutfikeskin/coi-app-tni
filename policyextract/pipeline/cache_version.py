@@ -1,7 +1,24 @@
-"""Auto-derived extraction cache version (prompt, schema, assembly, validation)."""
+"""Auto-derived extraction cache version (prompt, schema, assembly, validation).
+
+``CACHE_VERSION`` is the shared identity in every result cache key. Each
+registered product module also has its own identity, ``product_module_identity``:
+the product id, the module's semver ``VERSION`` and a digest of what the product
+owns (its package files, its full-policy prompt, schema and coverage views). The
+runner records it with each result as ``product_module`` and treats a cached
+result whose identity is not the current one as a miss, so changing one product
+module, its ``VERSION`` included, invalidates only that product's cached results.
+The key format is unchanged.
+
+The product files stay in the shared file lists too, as before (the cache-version
+tests pin those lists). Until they move out, an edit to a product file still
+rotates ``CACHE_VERSION`` for every product; what invalidates only one product's
+entries today is a change the shared identity does not see, such as its
+``VERSION`` or manifest fields outside the coverage views.
+"""
 
 import hashlib
 import json
+from functools import cache
 from pathlib import Path
 
 from policyextract._logging import logger
@@ -14,11 +31,16 @@ from policyextract.contract import (
 )
 from policyextract.ontology.normalization import COVERAGE_ALIAS_MAP
 from policyextract.ontology.registry import COVERAGE_REGISTRY, POLICY_TYPE_CONSTRAINTS
-from policyextract.ontology.vocabulary import AUTO_POLICY_TYPES, COVERAGE_EXTRACTION_VOCABULARY
+from policyextract.ontology.vocabulary import (
+    AUTO_POLICY_TYPES,
+    COVERAGE_EXTRACTION_VOCABULARY,
+    get_coverage_vocabulary_for_policy_type,
+)
 from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
 from policyextract.products.commercial_auto.prompts import commercial_auto_policy_scope_block
 from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 from policyextract.products.personal_auto.schema import PERSONAL_AUTO_POLICY_SCHEMA
+from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 from policyextract.prompting.prompts import (
     CLASSIFY_POLICY_PROMPT,
     get_extract_all_prompt,
@@ -30,7 +52,9 @@ from policyextract.prompting.schemas import (
     COI_SUMMARY_SCHEMA,
     COMPLETE_POLICY_SCHEMA,
     ENDORSEMENT_SCHEMA,
+    build_complete_policy_schema,
 )
+from policyextract.registry import default_registry
 
 POLICY_TYPE_ENUM: tuple[str, ...] = tuple(
     CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
@@ -155,3 +179,74 @@ def _compute_cache_version() -> str:
 
 CACHE_VERSION = f"v_auto_{_compute_cache_version()}"
 logger.info(f"Extraction cache version: {CACHE_VERSION}")
+
+
+# --- product module identity -----------------------------------------------------
+
+# The payload key under which the runner records the product module identity.
+PRODUCT_MODULE_KEY = "product_module"
+
+_PRODUCTS_ROOT = _PACKAGE_ROOT / "products"
+# Code a product module runs that lives outside its package: Personal Auto's
+# validator stayed in policyextract/validation, referenced from its package.
+_PRODUCT_EXTERNAL_HASH_FILES: dict[str, tuple[Path, ...]] = {
+    "personal_auto": (_PACKAGE_ROOT / "validation" / "personal_auto.py",),
+}
+
+
+def _product_hash_files(product_id: str) -> tuple[Path, ...]:
+    """The product package's source files and VERSION, by name, then its external code."""
+    package = _PRODUCTS_ROOT / product_id
+    # Sorted by the name as a string, so the order is the same on every OS.
+    own = sorted(
+        (
+            path
+            for path in package.iterdir()
+            if path.is_file() and (path.suffix == ".py" or path.name == "VERSION")
+        ),
+        key=lambda path: path.name,
+    )
+    return (*own, *_PRODUCT_EXTERNAL_HASH_FILES.get(product_id, ()))
+
+
+@cache
+def _product_cache_digest(product_id: str, version: str) -> str:
+    """Digest of what one product module owns; the version is part of it."""
+    content = (
+        product_id
+        + version
+        + _content_hash(_product_hash_files(product_id))
+        + get_extract_all_prompt(
+            "__REGISTRY_PLACEHOLDER__",
+            scoped_policy_type=product_id,
+            unreliable_fields=["__UNRELIABLE_FIELD__"],
+        )
+        + json.dumps(build_complete_policy_schema(product_id), sort_keys=True)
+        + get_cached_registry_json(product_id)
+        + json.dumps(POLICY_TYPE_CONSTRAINTS.get(product_id), sort_keys=False)
+        + json.dumps(
+            get_coverage_vocabulary_for_policy_type(product_id),
+            sort_keys=False,
+            ensure_ascii=False,
+        )
+    )
+    return f"v_{hashlib.md5(content.encode()).hexdigest()[:8]}"
+
+
+def product_module_identity(product_id: str | None) -> dict[str, str] | None:
+    """``{product, version, cache_version}`` of an enabled product module, else None.
+
+    Legacy stubs and unknown policy types have no product module, so no identity.
+    ``cache_version`` is the product digest; replay oracles drop keys of that name
+    as volatile, like the shared ``CACHE_VERSION``.
+    """
+    if not isinstance(product_id, str) or not product_id:
+        return None
+    manifest = default_registry().manifest(product_id)
+    if manifest is None or manifest.status != "enabled":
+        return None
+    return {
+        "product": product_id,
+        "version": manifest.version,
+        "cache_version": _product_cache_digest(product_id, manifest.version),
+    }

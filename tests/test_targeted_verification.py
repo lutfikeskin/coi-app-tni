@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from modules.extraction.cache_version import product_module_identity
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.products.commercial_auto.verification import (
     MAX_VERIFICATION_TARGETS,
@@ -516,6 +517,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     cached["policy"]["policy_number"] = "POL-1"
     cached["policy"]["naic_number"] = "12345"
     cached["vehicles"][0]["vin"] = VALID_VIN
+    # A cached result carries the identity of the product module that wrote it
+    # (Milestone 3d); without it the runner treats the entry as a miss.
+    cached["product_module"] = product_module_identity("commercial_auto")
     cached["verification"] = {
         "used_in_current_run": True,
         "status": "corrected",

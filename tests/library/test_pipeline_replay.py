@@ -791,7 +791,12 @@ USAGE_CA_DEC_VERIFIED = {
     "total_tokens": 2400,
 }
 
-RESULT_CA_DEC = "8c40966b1d719f2ad371fee25ae9bb12e50b91826b49cafeb909160c243fbc32"
+# Milestone 3d (Phase 2, step 4) refroze every result hash, this shared one included,
+# for one added payload key only: ``product_module``, the product module identity
+# ({product, version, cache_version}) the runner now records with each result of a
+# registered product. Its ``cache_version`` digest is volatile; ``product`` and
+# ``version`` ("1.0.0") are hashed. Request digests and usage did not move.
+RESULT_CA_DEC = "673e2aeab05702ab6b12b9d705d9498c1ea730a164ee249656df4a034b0850c4"
 _PINNED_DEC_REQUESTS = ((ONE_SHOT, REQ_CA_DEC_PINNED),)
 
 
@@ -802,38 +807,38 @@ def _pinned_dec(result_hash: str, **usage_changes) -> Frozen:
 FROZEN: dict[str, Frozen] = {
     "commercial_auto_dec": _pinned_dec(RESULT_CA_DEC),
     "commercial_auto_coi": Frozen(
-        "1b17bce487ce0669ddc49627640223a6da10386ef7d044a29bb8a137991953b2",
+        "472a1c98410c9079e26e194dd7a9b1cf924e880794525842a61af0115996970a",
         ((COI, REQ_CA_COI_PINNED),),
         USAGE_CA_COI,
     ),
     "personal_auto_dec": Frozen(
-        "5d7058288003b4bd3e2e91486574e7d5494500147771a0c25d0fb7ea774247e8",
+        "740fd90eb9dc723b8c0b76c684b4df1fcc660af76bf1cab9dd62852036bfa509",
         ((ONE_SHOT, REQ_PA_DEC_PINNED),),
         USAGE_PA_DEC,
     ),
     "invalid_vin": Frozen(
-        "0a9b8521cf6ee0964d58c40a6d27bbeb28128500627d07053470a80df93b558b",
+        "ba7a0e7706d8110fadbb5d8fafbb0b9c0ed7d3a99082815c4461e32030e95c49",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_INVALIDVIN)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "hinted_commercial_auto_dec": Frozen(
-        "c76161f721ceda8f094d84d0e226119a87d5ab9f62ec04d1755f094cbe207414",
+        "d9a90d7ae4ebca4446da8ee72d1b7c9b39978a71cfa5b330eb2a311ec6e949f5",
         ((ONE_SHOT, REQ_CA_DEC_UNPINNED),),
         {**USAGE_CA_DEC, "extraction_mode": "auto"},
     ),
     "hinted_commercial_auto_coi": Frozen(
-        "0399fe547ceb52675be844f5db9a88e570f7dd9384cd40460eba69c0a612181b",
+        "752c234c6564f2b9d15756ddfb5f5c4d39c04a1a27fdb2c1f79e1ba0cce41948",
         ((COI, REQ_CA_COI_UNPINNED),),
         {**USAGE_CA_COI, "extraction_mode": "auto"},
     ),
     "hinted_personal_auto_dec": Frozen(
-        "6093786fa0bc9f1fac5249595fd00b0610760ca76b0e32af2554a1c5163c8699",
+        "c2bbbacb52d5ac87247b96304bb84720812ac8b580b6368c5248eb888de82cbf",
         ((ONE_SHOT, REQ_PA_DEC_UNPINNED),),
         {**USAGE_PA_DEC, "extraction_mode": "auto"},
     ),
     # Usage counts both calls; ReplayProvider reports the same usage for each.
     "classifier_commercial_auto_dec": Frozen(
-        "2f4a4213e87ec43e80c159d1aa1e551d789e2054e93a89e76cd1119641c745d4",
+        "8a3bc3b8e12063ba146c0492df4e1d580aaf6c71c444b6dc5a392127be0401b2",
         (("classification", REQ_CLASSIFICATION), (ONE_SHOT, REQ_CA_DEC_UNPINNED)),
         {
             **USAGE_CA_DEC,
@@ -847,19 +852,19 @@ FROZEN: dict[str, Frozen] = {
         },
     ),
     "product_mismatch": _pinned_dec(
-        "099217ffa65c2e1ca0307afb295de1081dd75ccda129ceb6718a6c07f261f093"
+        "d0be49ae56ad3bd6fad0bcabf0b7dd77b78dec62c7a0a852200582c05092ff02"
     ),
     "duplicate_vin": _pinned_dec(
-        "db4c3ff59a6fbb674d2fc86efd13050837414e2d6b336fcb7e3b141a239584b1"
+        "d8f54c5e4e8c6b6c766a752208fc514ec5c2b93c4ea0623ed540f3984c663d9e"
     ),
     "same_day_term": _pinned_dec(
-        "e4f8da28eb55147ecb1fd64c861e23e517ab114f6e416a27a834adabdf1286ca"
+        "bb058c58994b11238d0d50a404e44823eae5b4b0e0fd5789126118ee3aa7773a"
     ),
     "descriptor_only_csl": _pinned_dec(
-        "f06cea34713a8db728f9c331011e555708f0069c9383373c30582a6c3176e7d4"
+        "44f728f3896b4c2ad0dd94874dc9103bf600abb91d37d579935e6b373f780114"
     ),
     "um_bi_csl_only": _pinned_dec(
-        "ad75e027558c60e83329e507964ceb980476ecabf996b4110aaa886bd2055098"
+        "ece0c214b4cadff0f960c8f4f0cacfaaeb610e7e699a135e392a4aab48c1828d"
     ),
     # Normalization drops the VIN from the policy-wide row, so the payload
     # equals the clean declarations case.
@@ -868,81 +873,81 @@ FROZEN: dict[str, Frozen] = {
     # clean declarations case.
     "lower_case_vin": _pinned_dec(RESULT_CA_DEC),
     "vin_with_o": Frozen(
-        "87c568594b462d406833703f9895e1914a1a953e96c13231902e74ccd063854c",
+        "45333704ea1bbe886c347aed1ca9aefb08b3bb6e64d1eb9c64521dd871fd9281",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_VIN_WITH_O)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "passenger_vehicle_type": _pinned_dec(
-        "6310373ecbe96a06e817f0799fbb0819ea32b6fd859ca6f55681dc560713bbc0"
+        "e312abcd24e5fdfb1e1ff8b1eaf378bffad2964408659379a1f105f4122d8b46"
     ),
     "text_candidate_um_csl": _pinned_dec(
-        "4538475575112ce8fc12c0b685394a0dbb2c00358efd503cb0bc479ea9b700d5",
+        "6c227e118cee3e259a4e10d2dd2560fd75023fe0ae44e987403c7d09e1a33984",
         coverage_text_signal_count=2,
         file_size_bytes=1226,
         native_text_char_count=343,
     ),
     "flat_field_backfill": _pinned_dec(
-        "d4c15f2fe9c5120ca39d061e597b88851a8324f9618079bd190bd0641a098543",
+        "c55b367c8c75952f85e4d3c8436719384a965aa041e263601b11ee58503f24cf",
         coverage_text_signal_count=0,
         file_size_bytes=1000,
         native_text_char_count=211,
     ),
     "field_evidence": _pinned_dec(
-        "891b592a2dd45a2e17f05fb2710b43ecf2b836e94389d2897ccb4e0f8ac7896b",
+        "a79a8a58c08247f526b0970ab829d6a5c698740aa155c92e1abb3685019d32da",
         file_size_bytes=1325,
         native_text_char_count=380,
     ),
     "carrier_hint_dec": Frozen(
-        "772839f8751af66e72f6f939475b9fc7a291cc3710ad0d6d9dbcdab3f1da4dba",
+        "43dc8e791b5a5ece674bad88db1a06dde49f9fb80da09fea1817330adbe47bd8",
         ((ONE_SHOT, REQ_CA_DEC_PINNED_CARRIER_HINT),),
         {**USAGE_CA_DEC, "file_size_bytes": 1207, "native_text_char_count": 324},
     ),
     # A forbidden limit key rejects the provider row; flat-field backfill then
     # restores AUTO_LIAB_CSL, and the rejected row is sent to the one verifier pass.
     "forbidden_limit_key": Frozen(
-        "118e066cbb4531cd5ebe87a36f0be749fa7b97d781dfa2af4158ab9f9823d200",
+        "9a9555905d3ee3418f4651b2465b915fb0e7fa8f92f4f35eabfa168fc53b1017",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_COVERAGE_AUTO_LIAB_CSL)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "um_bi_descriptor_only": _pinned_dec(
-        "360ad3b9cf4a6bb21fd26c38f82f8e48e59b3847a15fe0b06ce40b9455d5611f"
+        "671ed61991c94c4b0ae642afab5b35b4f50117de2dd97adfee8d92f2bd1d7b51"
     ),
     # Normalization drops the VIN from the policy-wide UM_BI row, so the payload
     # equals the clean declarations case.
     "um_bi_vehicle_vin": _pinned_dec(RESULT_CA_DEC),
     "alias_and_unknown_codes": _pinned_dec(
-        "96f593287b6e43d8511932bcee600fb9d6347f1f2c8596f081c4e2ad9b310428"
+        "8601b03ecbe84818b8011ce841adf83efc9fa122deb2327e2673b1714b8b13bc"
     ),
     "two_gl_aggregates": _pinned_dec(
-        "db5c7003064af844cd32f1d276e9eacb4523a14855d673eb5708c4fe112f964c"
+        "db49833979ce3691309d0d2c0aeba211c4f68c0af7da157be20071aa5bef30ce"
     ),
     "wmi_vin_null_make": _pinned_dec(
-        "a00fe3ee87f122679e84e29d6ed12c9aa924bd78ac36bf34b9a5f7d33daa212b"
+        "c8ee5c0fb62b9bc8bd74a523412ee0283e12a0f6abb7f4aa43d2628332b0fd83"
     ),
     "gvw_with_comma": _pinned_dec(
-        "274774ca1b046278c000b682315253fb273e2db9a418b93d8fd8c7251075a1a2"
+        "afe228f93391ac5f037d0ebfd309381144915eaf1f0716fd8e7ea7e2299b5c5a"
     ),
     "dump_vehicle_type": _pinned_dec(
-        "be99713dbbcb2756a3477ae30de87598996c33b7d4f4bba48d3daef4ced27c8f"
+        "ae762a3725bcabba50c919fd073a90b40742075427b4e963241247d4e6a1bf3c"
     ),
     "short_naic": Frozen(
-        "bd00255b492a79a53424387a2f59ede7ca1d5b994a64cda2aeca9830b9c8f7d0",
+        "1840325b677d17d7e88bdfb6cd5a410803653ee6f1671eb37b1fe2c2f679855a",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_SHORT_NAIC)),
         USAGE_CA_DEC_VERIFIED,
     ),
-    "ntl_only": _pinned_dec("2fbad18428b883995dc370b600170ce097b123119c65f695e46ed54789f3fc08"),
+    "ntl_only": _pinned_dec("dd8a05a27b719011695afe9417fb2eb1d5ff47e242bca5b6fcb5517174bd4804"),
     "deadhead_alias": _pinned_dec(
-        "fc78a5fee614ad80c1a903afdb368ae1b44956ef99b18d9c17a96651a05caed6"
+        "cdf72b5eac1bfec6843b2f963cfb7d65294cabb89c3963dd82e536ec4f7db361"
     ),
     "bobtail_legacy_family": _pinned_dec(
-        "61283b55d65aa6e8fb9a30f09c2146ff4dd9e0b81fa4e0a915cc0365ecf11cc3"
+        "a69d7c4d2fb20b91e122b6cb71d4c7f0c34932133d8d1bd7586f3f94d6ce6156"
     ),
     # The bare alias resolves to the same code as "Deadhead Liability", and the
     # payload keeps the resolved code, so the result equals deadhead_alias.
     "bare_deadhead_alias": _pinned_dec(
-        "fc78a5fee614ad80c1a903afdb368ae1b44956ef99b18d9c17a96651a05caed6"
+        "cdf72b5eac1bfec6843b2f963cfb7d65294cabb89c3963dd82e536ec4f7db361"
     ),
-    "two_ntl_csl": _pinned_dec("7a701c7f8203c88cace463e5e46e2b10e17e02bbbde58cba47eff82c8f493e41"),
+    "two_ntl_csl": _pinned_dec("120bf304ac28609062e216008510be7cf2155e1bd06fd618f34bed3cebbfac42"),
 }
 
 

@@ -37,7 +37,12 @@ from policyextract.validation import (
     derive_system_review_from_payload,
 )
 
-from .cache_version import CACHE_VERSION, POLICY_TYPE_ENUM
+from .cache_version import (
+    CACHE_VERSION,
+    POLICY_TYPE_ENUM,
+    PRODUCT_MODULE_KEY,
+    product_module_identity,
+)
 from .coverage_signal_audit import (
     audit_coverage_signal_gaps,
     collect_coverage_text_signals,
@@ -204,15 +209,21 @@ class ExtractionPipeline:
         cache_system = self._open_result_cache()
         lookup_started = time.perf_counter()
         cached_result = self._cache_get(cache_system, ctx.file_hash, cache_scope)
+        cache_hit = False
+        cached_profile = None
+        if cached_result and not force_refresh:
+            cached_profile = self._profile_for_result(cached_result, ctx)
+            cache_hit = self._cached_product_module_is_current(cached_result, cached_profile)
+            if not cache_hit:
+                logger.info("Cached result is from another product module version; extracting")
         self._record_run_step(
             ctx,
             "cache_lookup",
-            "hit" if cached_result and not force_refresh else "miss",
+            "hit" if cache_hit else "miss",
             metadata={"source": cache_scope},
             duration_ms=_elapsed_ms(lookup_started),
         )
-        if cached_result and not force_refresh:
-            cached_profile = self._profile_for_result(cached_result, ctx)
+        if cache_hit:
             if isinstance(cached_result, dict):
                 self._apply_cached_classification(cached_result, ctx)
                 self._mark_cached_verification(cached_result, cached_profile)
@@ -434,6 +445,8 @@ class ExtractionPipeline:
                 uploaded_file=uploaded_file,
             )
 
+            self._record_product_module(final_result, profile)
+
             save_started = time.perf_counter()
             try:
                 self._cache_put(cache_system, ctx.file_hash, cache_scope, final_result)
@@ -579,6 +592,39 @@ class ExtractionPipeline:
         metadata_fn = getattr(profile, "cached_verification_metadata", None)
         if callable(metadata_fn):
             cached_result["verification"] = metadata_fn(cached_result.get("verification"))
+
+    @staticmethod
+    def _record_product_module(final_result: dict, profile) -> None:
+        """Record the identity of the product module that validated this result.
+
+        Set after validation and verification, before the cache save. Results of
+        policy types without a product module (legacy stubs, unknown) carry none.
+        """
+        identity = product_module_identity(getattr(profile, "policy_type", None))
+        if identity is not None and isinstance(final_result, dict):
+            final_result[PRODUCT_MODULE_KEY] = identity
+
+    @staticmethod
+    def _cached_product_module_is_current(cached_result, cached_profile) -> bool:
+        """Whether a cached result may be served for the product that would read it.
+
+        A result read with a product module's validators must carry that module's
+        current identity (product, VERSION and product digest); a missing or other
+        identity is a miss. A result no product module reads must carry none, or
+        one that is still current.
+        """
+        recorded = (
+            cached_result.get(PRODUCT_MODULE_KEY) if isinstance(cached_result, dict) else None
+        )
+        if recorded is None:
+            return cached_profile is None
+        if not isinstance(recorded, dict):
+            return False
+        product = recorded.get("product")
+        if cached_profile is not None and product != cached_profile.policy_type:
+            return False
+        current = product_module_identity(product)
+        return current is not None and recorded == current
 
     def _profile_for_result(self, result: dict, ctx: ExtractionContext):
         """Resolve a product profile for a cached result."""

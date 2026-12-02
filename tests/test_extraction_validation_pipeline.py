@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.database import ExtractionRun
+from modules.extraction.cache_version import product_module_identity
 from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
@@ -158,6 +159,9 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
         "coverages": [],
         "vehicles": [],
         "extraction_audit": {},
+        # A cached result carries the identity of the product module that wrote it
+        # (Milestone 3d); without it the runner treats the entry as a miss.
+        "product_module": product_module_identity("commercial_auto"),
     }
     cache = MagicMock()
     cache.get.return_value = cached
@@ -207,6 +211,9 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
         "coverages": [],
         "vehicles": [],
         "extraction_audit": {},
+        # A cached result carries the identity of the product module that wrote it
+        # (Milestone 3d); without it the runner treats the entry as a miss.
+        "product_module": product_module_identity("commercial_auto"),
     }
     cache = MagicMock()
     cache.get.return_value = cached
