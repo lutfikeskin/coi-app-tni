@@ -254,6 +254,30 @@ def test_library_log_event_matches_the_application_log_event(case) -> None:
     assert lines[0] == lines[1]
 
 
+def test_library_log_event_redacts_identifiers_in_the_message_like_the_application() -> None:
+    # The cases above carry identifiers only in metadata; this message carries a
+    # synthetic policy number and VIN, which both copies must mask the same way.
+    from core.telemetry import log_event as app_log_event
+    from policyextract._logging import log_event as library_log_event
+
+    message = "policy number SYN-12345 for VIN 1HGCM82633A004352 failed"
+    lines: list[str] = []
+    sink_id = logger.add(lines.append, level="DEBUG", format="{level}|{message}", colorize=False)
+    try:
+        install_library_log_bridge()
+        app_payload = app_log_event("llm_failed", level="error", message=message)
+        library_payload = library_log_event("llm_failed", level="error", message=message)
+    finally:
+        logger.remove(sink_id)
+
+    assert library_payload == app_payload
+    assert library_payload["message"] == "policy number [ID] for VIN [VIN] failed"
+    assert len(lines) == 2
+    assert lines[0] == lines[1]
+    for raw in ("SYN-12345", "1HGCM82633A004352"):
+        assert raw not in lines[1]
+
+
 # --- redaction key ------------------------------------------------------------------
 
 
