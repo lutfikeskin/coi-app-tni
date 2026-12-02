@@ -1,0 +1,257 @@
+{
+  "accounting_scopes": {
+    "in_transaction_after": 0,
+    "opened": 4
+  },
+  "api_usage": [
+    {
+      "cached_input_tokens": 0,
+      "correlation_id": "corr-rows-retry",
+      "cost": 0.00026,
+      "error_message": null,
+      "id": 1,
+      "input_tokens": 800,
+      "latency_ms": "<int>",
+      "model_name": "gemini-3.1-flash-lite",
+      "output_tokens": 40,
+      "request_type": "extraction",
+      "status": "success",
+      "timestamp": "<datetime>",
+      "total_tokens": 840
+    }
+  ],
+  "app_events": [
+    {
+      "category": "llm",
+      "correlation_id": "corr-rows-retry",
+      "count_value": 1,
+      "duration_ms": null,
+      "event_name": "llm_retry",
+      "id": 1,
+      "message": null,
+      "metadata_json": {
+        "attempt": 1,
+        "error_class": "SyntheticProviderError",
+        "model": "gemini-3.1-flash-lite",
+        "request_type": "extraction"
+      },
+      "object_id": null,
+      "object_type": null,
+      "status": "retrying",
+      "timestamp": "<datetime>",
+      "value_float": null
+    },
+    {
+      "category": "llm",
+      "correlation_id": "corr-rows-retry",
+      "count_value": 1,
+      "duration_ms": null,
+      "event_name": "llm_retry",
+      "id": 2,
+      "message": null,
+      "metadata_json": {
+        "attempt": 2,
+        "error_class": "RuntimeError",
+        "model": "gemini-3.1-flash-lite",
+        "request_type": "extraction"
+      },
+      "object_id": null,
+      "object_type": null,
+      "status": "retrying",
+      "timestamp": "<datetime>",
+      "value_float": null
+    }
+  ],
+  "caller_session_in_transaction_after": false,
+  "calls": [
+    {
+      "returned": {
+        "latency_ms": "<int>",
+        "model": "gemini-3.1-flash-lite",
+        "provider_request_id": "r-retry",
+        "text": "{}",
+        "usage": {
+          "cached_input_tokens": 0,
+          "input_tokens": 800,
+          "output_tokens": 40,
+          "total_tokens": 840
+        }
+      }
+    }
+  ],
+  "log_lines": [
+    {
+      "level": "WARNING",
+      "payload": {
+        "correlation_id": "corr-rows-retry",
+        "event": "llm_retry",
+        "metadata": {
+          "attempt": 1,
+          "error_class": "SyntheticProviderError",
+          "model": "gemini-3.1-flash-lite",
+          "request_type": "extraction"
+        },
+        "status": "retrying"
+      }
+    },
+    {
+      "level": "WARNING",
+      "payload": {
+        "correlation_id": "corr-rows-retry",
+        "event": "llm_retry",
+        "metadata": {
+          "attempt": 2,
+          "error_class": "RuntimeError",
+          "model": "gemini-3.1-flash-lite",
+          "request_type": "extraction"
+        },
+        "status": "retrying"
+      }
+    },
+    {
+      "level": "INFO",
+      "payload": {
+        "correlation_id": "corr-rows-retry",
+        "duration_ms": "<int>",
+        "event": "llm_usage",
+        "metadata": {
+          "cached_tokens": 0,
+          "input_tokens": 800,
+          "model": "gemini-3.1-flash-lite",
+          "output_tokens": 40,
+          "request_type": "extraction",
+          "retries": 2
+        },
+        "status": "success"
+      }
+    }
+  ],
+  "other_warnings": [],
+  "retries": {
+    "by_correlation": {
+      "corr-rows-retry": 2
+    },
+    "last_call": 2
+  },
+  "sdk": {
+    "client_constructions": [
+      {
+        "api_key": "synthetic-gemini-key",
+        "http_options": {
+          "timeout": 120000
+        },
+        "kwargs": [
+          "api_key",
+          "http_options"
+        ]
+      }
+    ],
+    "deletes": [],
+    "generate_calls": [
+      {
+        "config": {
+          "max_output_tokens": 32768,
+          "response_mime_type": "application/json",
+          "response_schema": {
+            "properties": {
+              "policy_number": {
+                "type": "STRING"
+              },
+              "vehicles": {
+                "items": {
+                  "type": "STRING"
+                },
+                "type": "ARRAY"
+              }
+            },
+            "required": [
+              "policy_number"
+            ],
+            "type": "OBJECT"
+          },
+          "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
+          "temperature": 0.0,
+          "thinking_config": {
+            "thinking_level": "MINIMAL"
+          }
+        },
+        "contents": [
+          "synthetic extraction prompt"
+        ],
+        "model": "gemini-3.1-flash-lite",
+        "open_accounting_transactions": 0
+      },
+      {
+        "config": {
+          "max_output_tokens": 32768,
+          "response_mime_type": "application/json",
+          "response_schema": {
+            "properties": {
+              "policy_number": {
+                "type": "STRING"
+              },
+              "vehicles": {
+                "items": {
+                  "type": "STRING"
+                },
+                "type": "ARRAY"
+              }
+            },
+            "required": [
+              "policy_number"
+            ],
+            "type": "OBJECT"
+          },
+          "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
+          "temperature": 0.0,
+          "thinking_config": {
+            "thinking_level": "MINIMAL"
+          }
+        },
+        "contents": [
+          "synthetic extraction prompt"
+        ],
+        "model": "gemini-3.1-flash-lite",
+        "open_accounting_transactions": 0
+      },
+      {
+        "config": {
+          "max_output_tokens": 32768,
+          "response_mime_type": "application/json",
+          "response_schema": {
+            "properties": {
+              "policy_number": {
+                "type": "STRING"
+              },
+              "vehicles": {
+                "items": {
+                  "type": "STRING"
+                },
+                "type": "ARRAY"
+              }
+            },
+            "required": [
+              "policy_number"
+            ],
+            "type": "OBJECT"
+          },
+          "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
+          "temperature": 0.0,
+          "thinking_config": {
+            "thinking_level": "MINIMAL"
+          }
+        },
+        "contents": [
+          "synthetic extraction prompt"
+        ],
+        "model": "gemini-3.1-flash-lite",
+        "open_accounting_transactions": 0
+      }
+    ],
+    "uploads": []
+  },
+  "sleeps": [
+    1.0,
+    1.5
+  ]
+}
