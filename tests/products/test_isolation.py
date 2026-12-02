@@ -14,10 +14,20 @@ that imported a view sees it, the way a re-import of the edited manifest would.
 The prompt registry JSON is cached, so the cache is cleared around every test.
 
 Every edit has a positive control: the edited product's own frozen values change,
-so an edit that never reached a request cannot pass as isolation. Personal Auto
-edits also leave the legacy stub policy types unchanged; Commercial Auto edits may
-reach them, because every policy type without a product module still uses the
-Commercial Auto schema (a Phase 3 capability flag).
+so an edit that never reached a request cannot pass as isolation. The Personal
+Auto edits in ``EDITS`` also leave the legacy stub policy types unchanged;
+Commercial Auto edits may reach them, because every policy type without a product
+module still uses the Commercial Auto schema (a Phase 3 capability flag).
+
+Not every manifest edit stays out of the stubs. Listing a vocabulary code that no
+product listed before, in either product's manifest, drops that code's aliases
+from the prompt registry of every policy type without a constraint (the legacy
+stubs and the unscoped ``unknown`` registry that auto-scope extractions use),
+because ``_allowed_for_policy_type`` allows a code there only while no product
+lists it. That default-allow rule is transcribed verbatim and is known
+cross-product coupling for Phase 3; the registered products stay isolated from
+it, and ``test_listing_an_unlisted_code_reaches_the_policy_types_without_a_constraint``
+pins it so a change to it is visible.
 """
 
 from __future__ import annotations
@@ -338,3 +348,43 @@ def test_editing_one_product_leaves_every_frozen_value_of_the_other_unchanged(
 def test_the_edits_are_undone_after_each_test():
     for product in registered_product_types():
         assert observed_parity_hashes(product) == PARITY_HASHES_BY_PRODUCT[product]
+
+
+# --- known coupling: the default-allow rule ------------------------------------------
+
+# Policy types without a constraint whose prompt registry drops a newly listed code.
+_UNCONSTRAINED_STUBS = {"bop", "commercial_package", "motor_truck_cargo", "umbrella", "unknown"}
+
+
+@pytest.mark.parametrize("product", sorted(OTHER_PRODUCT))
+def test_listing_an_unlisted_code_reaches_the_policy_types_without_a_constraint(
+    monkeypatch, product
+):
+    """Known cross-product coupling, kept verbatim (see the module docstring)."""
+    assert "policy_types" not in vocabulary.COVERAGE_EXTRACTION_VOCABULARY["GAP"]
+    assert '"GAP"' in get_cached_registry_json("unknown")
+    stubs_before = _stub_request_values()
+
+    _edit_manifest(
+        monkeypatch,
+        product,
+        lambda m: dataclasses.replace(
+            m, legacy_vocabulary_codes=(*m.legacy_vocabulary_codes, "GAP")
+        ),
+    )
+
+    assert vocabulary.COVERAGE_EXTRACTION_VOCABULARY["GAP"]["policy_types"] == (product,)
+    # Both registered products' request contracts are unchanged ...
+    for registered in registered_product_types():
+        assert observed_parity_hashes(registered) == PARITY_HASHES_BY_PRODUCT[registered]
+    # ... while every policy type without a constraint loses GAP's aliases, the
+    # unscoped registry included.
+    stubs_after = _stub_request_values()
+    changed = {
+        policy_type
+        for policy_type in stubs_before
+        if stubs_after[policy_type] != stubs_before[policy_type]
+    }
+    assert changed == _UNCONSTRAINED_STUBS
+    assert "gap coverage" in stubs_before["unknown"][3]
+    assert "gap coverage" not in stubs_after["unknown"][3]
