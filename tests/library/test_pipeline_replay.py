@@ -132,6 +132,7 @@ from modules.extraction.extraction_contract import EXTRACTION_MODEL
 from modules.extraction.knowledge_base import CarrierKnowledgeBase
 from modules.extraction.pdf_ops import PdfProcessor
 from modules.extraction.pipeline import ExtractionPipeline
+from modules.extraction.product_profiles import registered_product_types
 from modules.extraction.products.commercial_auto.verification import (
     TARGETED_VERIFICATION_REQUEST_TYPE,
     TARGETED_VERIFICATION_RESPONSE_SCHEMA,
@@ -949,6 +950,65 @@ def test_every_case_is_frozen():
     assert set(FROZEN) == set(CASES)
 
 
+# --- cases by product ------------------------------------------------------
+# Milestone 3d groups the cases by product module, values unchanged, so one
+# product's cases can be replayed against FROZEN while another product's module
+# is edited. Every case resolves to the product it is listed under
+# (``test_each_product_replays_its_own_frozen_values`` checks the run row).
+CASES_BY_PRODUCT: dict[str, tuple[str, ...]] = {
+    "personal_auto": ("personal_auto_dec", "hinted_personal_auto_dec"),
+    "commercial_auto": (
+        "commercial_auto_dec",
+        "commercial_auto_coi",
+        "invalid_vin",
+        "hinted_commercial_auto_dec",
+        "hinted_commercial_auto_coi",
+        "classifier_commercial_auto_dec",
+        "product_mismatch",
+        "duplicate_vin",
+        "same_day_term",
+        "descriptor_only_csl",
+        "um_bi_csl_only",
+        "policy_wide_vin",
+        "lower_case_vin",
+        "vin_with_o",
+        "passenger_vehicle_type",
+        "text_candidate_um_csl",
+        "flat_field_backfill",
+        "field_evidence",
+        "carrier_hint_dec",
+        "forbidden_limit_key",
+        "um_bi_descriptor_only",
+        "um_bi_vehicle_vin",
+        "alias_and_unknown_codes",
+        "two_gl_aggregates",
+        "wmi_vin_null_make",
+        "gvw_with_comma",
+        "dump_vehicle_type",
+        "short_naic",
+        "ntl_only",
+        "deadhead_alias",
+        "bobtail_legacy_family",
+        "bare_deadhead_alias",
+        "two_ntl_csl",
+    ),
+}
+
+
+def test_cases_by_product_partition_the_cases_exactly():
+    listed = [case_id for case_ids in CASES_BY_PRODUCT.values() for case_id in case_ids]
+    assert len(listed) == len(set(listed)), "a case is listed under two products"
+    assert set(listed) == set(CASES)
+    assert {product: len(case_ids) for product, case_ids in CASES_BY_PRODUCT.items()} == {
+        "personal_auto": 2,
+        "commercial_auto": 33,
+    }
+
+
+def test_cases_by_product_names_the_registered_products():
+    assert set(CASES_BY_PRODUCT) == set(registered_product_types())
+
+
 # --- runner ----------------------------------------------------------------
 
 
@@ -1268,6 +1328,22 @@ def _assert_frozen(run: ReplayRun, case_id: str, diagnostics_dir: Path) -> None:
     assert observed == FROZEN[case_id], _frozen_mismatch_message(
         run, case_id, observed, paths, diagnostics_dir
     )
+
+
+def replay_product_cases(session, product: str, diagnostics_dir: Path) -> tuple[str, ...]:
+    """Replay every case of one product against FROZEN and return the case ids.
+
+    Each run must resolve to ``product`` (the run row's ``resolved_policy_type``),
+    so a case listed under the wrong product, or a routing change that moves a
+    case to another product, fails here. Product isolation tests call this for
+    the product they did not edit.
+    """
+    case_ids = CASES_BY_PRODUCT[product]
+    for case_id in case_ids:
+        run = _replay(session, case_id)
+        assert run.run_row.resolved_policy_type == product, case_id
+        _assert_frozen(run, case_id, diagnostics_dir)
+    return case_ids
 
 
 def _review(data: dict) -> tuple[str, tuple[str, ...]]:
@@ -2030,6 +2106,14 @@ def test_carrier_hint_request_digest_sees_the_hint_text(mock_db_session, replay_
     assert past_cap_hint not in request.prompt
     assert _request_digests(run.provider) != FROZEN["carrier_hint_dec"].requests
     assert _request_digest(request) != REQ_CA_DEC_PINNED
+
+
+# --- every case of one product --------------------------------------------
+
+
+@pytest.mark.parametrize("product", sorted(CASES_BY_PRODUCT))
+def test_each_product_replays_its_own_frozen_values(mock_db_session, replay_env, product):
+    assert replay_product_cases(mock_db_session, product, replay_env) == (CASES_BY_PRODUCT[product])
 
 
 # --- every case -----------------------------------------------------------
