@@ -87,3 +87,60 @@ def test_cache_identity_hashes_code_not_compatibility_shims():
         source = (repo_root / relative).read_text(encoding="utf-8")
         if relative not in _HASHED_PARTIAL_SHIMS:
             assert _SHIM_MARKER not in source, relative
+
+
+# Step 2 of Milestone 3d generates the coverage views from the catalog and the
+# product manifests, which are not in the hashed file lists, so the cache identity
+# hashes the generated views. Each test changes one view in the namespace the cache
+# version reads, never the shared objects, and expects the identity to rotate.
+def _patched_view_rotates(monkeypatch, name: str, changed) -> None:
+    from policyextract.pipeline import cache_version
+
+    before_views = cache_version._coverage_views_json()
+    before = cache_version._compute_cache_version()
+    assert before == CACHE_VERSION.removeprefix("v_auto_")
+    monkeypatch.setattr(cache_version, name, changed)
+    assert cache_version._coverage_views_json() != before_views
+    assert cache_version._compute_cache_version() != before
+
+
+def test_cache_identity_rotates_when_a_registry_display_name_changes(monkeypatch):
+    import copy
+
+    from policyextract.pipeline import cache_version
+
+    changed = copy.deepcopy(cache_version.COVERAGE_REGISTRY)
+    code = next(iter(changed))
+    changed[code]["display_name"] = changed[code]["display_name"] + " (probe)"
+    _patched_view_rotates(monkeypatch, "COVERAGE_REGISTRY", changed)
+
+
+def test_cache_identity_rotates_when_a_coverage_alias_changes(monkeypatch):
+    from policyextract.pipeline import cache_version
+
+    changed = dict(cache_version.COVERAGE_ALIAS_MAP)
+    assert "probe alias only in this test" not in changed
+    changed["probe alias only in this test"] = next(iter(cache_version.COVERAGE_REGISTRY))
+    _patched_view_rotates(monkeypatch, "COVERAGE_ALIAS_MAP", changed)
+
+
+def test_cache_identity_rotates_when_a_catalog_definition_changes(monkeypatch):
+    import dataclasses
+
+    from policyextract.catalog import CATALOG_VERSION, iter_families
+    from policyextract.pipeline import cache_version
+    from policyextract.registry import build_registry, default_manifest_sources
+    from policyextract.registry.legacy_views import build_coverage_registry
+
+    families = list(iter_families())
+    module, definitions = families[0]
+    first = definitions[0]
+    families[0] = (
+        module,
+        (dataclasses.replace(first, display_name=first.display_name + " (probe)"),)
+        + tuple(definitions[1:]),
+    )
+    registry = build_registry(families, default_manifest_sources(), catalog_version=CATALOG_VERSION)
+    changed = build_coverage_registry(registry)
+    assert changed != cache_version.COVERAGE_REGISTRY
+    _patched_view_rotates(monkeypatch, "COVERAGE_REGISTRY", changed)
