@@ -20,6 +20,7 @@ from policyextract.catalog.types import (
     CoverageDefinition,
     CoverageUsage,
     LegacyConstraint,
+    LimitStructure,
     LineUsage,
     ProductManifest,
     parse_semver,
@@ -251,6 +252,60 @@ def test_shape_widening_reasons():
     required = dataclasses.replace(shapes.CSL, required=shapes.CSL.optional, optional=())
     assert shape_widening(required, shapes.CSL)
     assert shape_widening(shapes.CSL, required) == []
+
+
+# Overrides that widen OCCURRENCE in exactly one way each, with the one reason.
+_OCCURRENCE_NO_DESCRIPTOR = dataclasses.replace(shapes.OCCURRENCE, descriptor_allowed=False)
+_SINGLE_WIDENINGS = {
+    "adds a structure": (
+        shapes.OCCURRENCE,
+        dataclasses.replace(
+            shapes.OCCURRENCE,
+            legacy_allowed_structures=(LimitStructure.PER_OCCURRENCE, LimitStructure.CSL),
+        ),
+        "adds structures ['csl']",
+    ),
+    "allows a descriptor": (
+        _OCCURRENCE_NO_DESCRIPTOR,
+        shapes.OCCURRENCE,
+        "allows a limit descriptor",
+    ),
+}
+
+
+@pytest.mark.parametrize("widening", sorted(_SINGLE_WIDENINGS))
+def test_each_single_widening_is_refused_on_its_own(widening):
+    base, override, reason = _SINGLE_WIDENINGS[widening]
+    assert shape_widening(base, override) == [reason]
+    assert shape_widening(override, base) == []
+    line = LineUsage(
+        line_id="auto",
+        lines_kind="commercial",
+        risk_units=(),
+        coverages=(CoverageUsage(code="ALPHA", shape_override=override),),
+    )
+    families = [(FAMILY_A, (_definition("ALPHA", 0, shape=base),))]
+    error = _conflict(families, [(PRODUCT_MODULE, (_manifest(lines=(line,)),))])
+    assert reason in str(error)
+    _assert_names(error, PRODUCT_MODULE, FAMILY_A)
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        LegacyConstraint(allowed_families=("alpha_family", "gamma_family")),
+        LegacyConstraint(allowed_families=("alpha_family",), forbidden_codes=("GAMMA",)),
+    ],
+    ids=["unknown family", "unknown forbidden code"],
+)
+def test_a_legacy_constraint_naming_an_unknown_family_or_code_is_refused(constraint):
+    # The constraint still admits exactly the manifest's usages (ALPHA), so only the
+    # unknown name can refuse it.
+    error = _conflict(
+        _alpha_family(), [(PRODUCT_MODULE, (_manifest(legacy_constraint=constraint),))]
+    )
+    assert "legacy constraint names unknown" in str(error)
+    _assert_names(error, PRODUCT_MODULE)
 
 
 def test_usage_level_outside_the_definition_names_both_modules():
