@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +17,10 @@ from core.extraction_contract import (
 ROOT = Path(__file__).resolve().parents[3]
 COHORT_PATH = "tests/accuracy_manifest.json"
 DEFAULT_BASELINE_REPORT = ROOT / "tests" / "accuracy_baseline.json"
+# One tracked baseline per product module, named ``<product>.json``. A product run
+# compares only against its own file; DEFAULT_BASELINE_REPORT stays the baseline
+# of runs without a product.
+PRODUCT_BASELINE_DIR = ROOT / "tests" / "accuracy_baselines"
 
 REPORT_SCHEMA_VERSION = 4
 COHORT_AUTHORITY = "accuracy_manifest"
@@ -36,7 +39,13 @@ M07_DIAGNOSTIC_STAGES: tuple[str, ...] = (
     "assembly",
     "local_cache_save",
 )
-_TRACKED_COHORT_KEYS = ("authority", "tier", "manifest_fingerprint")
+_PRODUCT_COHORT_KEYS = ("product", "product_version", "catalog_version")
+_TRACKED_COHORT_KEYS = (
+    "authority",
+    "tier",
+    "manifest_fingerprint",
+    *_PRODUCT_COHORT_KEYS,
+)
 _TRACKED_READINESS_KEYS = (
     "schema_version",
     "sanitized_count",
@@ -110,8 +119,7 @@ _FROZEN_METRIC_PATHS = (
     "correction_burden.mismatches_per_document",
 )
 _FROZEN_QUALITY_PATHS = tuple(
-    path for path in _FROZEN_METRIC_PATHS
-    if path not in {"estimated_cost", "p95_duration_ms"}
+    path for path in _FROZEN_METRIC_PATHS if path not in {"estimated_cost", "p95_duration_ms"}
 )
 _HIGHER_IS_BETTER_PATHS = {
     "passed",
@@ -131,6 +139,7 @@ _SEMANTIC_CONTRACT_KEYS = (
     "thinking_level",
     "config_fingerprint",
 )
+
 
 def _safe_fingerprint(*values: Any) -> str:
     payload = "|".join("" if value is None else str(value) for value in values)
@@ -165,8 +174,7 @@ def _semantic_contract_changed(
     baseline_contract = baseline_contract or {}
     current_contract = current_contract or {}
     return any(
-        baseline_contract.get(key) != current_contract.get(key)
-        for key in _SEMANTIC_CONTRACT_KEYS
+        baseline_contract.get(key) != current_contract.get(key) for key in _SEMANTIC_CONTRACT_KEYS
     )
 
 
@@ -176,9 +184,7 @@ def _cache_identity_changed(
 ) -> bool:
     baseline_contract = baseline_contract or {}
     current_contract = current_contract or {}
-    return baseline_contract.get("cache_version") != current_contract.get(
-        "cache_version"
-    )
+    return baseline_contract.get("cache_version") != current_contract.get("cache_version")
 
 
 def _manifest_fingerprint() -> str:
@@ -188,3 +194,29 @@ def _manifest_fingerprint() -> str:
     except OSError:
         content = b""
     return hashlib.sha256(content).hexdigest()[:16]
+
+
+def evaluable_products() -> tuple[str, ...]:
+    """Product ids ``--product`` accepts: the registered (enabled) product modules."""
+    from modules.extraction.product_profiles import registered_product_types
+
+    return tuple(registered_product_types())
+
+
+def _product_identity(product: str) -> dict[str, str]:
+    """``(product, product_version, catalog_version)`` that keys a product baseline."""
+    from policyextract.registry import default_registry
+
+    registry = default_registry()
+    manifest = registry.manifest(product)
+    if manifest is None or manifest.status != "enabled":
+        raise ValueError(f"{product!r} is not a registered product module")
+    return {
+        "product": product,
+        "product_version": manifest.version,
+        "catalog_version": registry.catalog_version,
+    }
+
+
+def product_baseline_report(product: str) -> Path:
+    return PRODUCT_BASELINE_DIR / f"{product}.json"

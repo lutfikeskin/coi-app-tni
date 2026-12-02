@@ -1,8 +1,12 @@
+import functools
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import accuracy_harness
 import pytest
 from accuracy_harness import fixture_inventory
 
@@ -37,8 +41,12 @@ from modules.extraction.evaluation import (
     _tracked_baseline_payload,
 )
 from modules.extraction.evaluation import cli as evaluation_script
+from modules.extraction.evaluation import contract as evaluation_contract
 from modules.extraction.evaluation import live_runner as evaluation_live
 from modules.extraction.evaluation import report as evaluation_report
+from modules.extraction.product_profiles import registered_product_types
+from policyextract.catalog import CATALOG_VERSION
+from policyextract.registry import default_registry
 
 
 def test_evaluation_usage_includes_routing_and_extraction_run_totals():
@@ -2295,3 +2303,406 @@ def test_m07_gate_authorization_and_cost_cap_remain_provider_free(tmp_path, monk
         assert expected in reasons
     assert report["m07_live_gate"]["samples"] == []
     assert report["live_execution"] is False
+
+
+# --- Per-product evaluation (extraction library Milestone 3d, Phase 2) ---
+
+
+def _write_fixture_pair(directory: Path, name: str, policy_type: str | None) -> tuple[Path, Path]:
+    golden_path = directory / f"{name}.json"
+    pdf_path = directory / f"{name}.pdf"
+    meta = {
+        "carrier": "default",
+        "document_type": "declarations_page",
+        "compare_mode": "flat",
+    }
+    if policy_type is not None:
+        meta["policy_type"] = policy_type
+    golden_path.write_text(json.dumps({"_meta": meta}), encoding="utf-8")
+    pdf_path.write_bytes(b"%PDF-1.7")
+    return golden_path, pdf_path
+
+
+def _use_two_product_corpus(monkeypatch, tmp_path) -> None:
+    """Synthetic corpus: 2 Commercial Auto and 1 Personal Auto sanitized fixtures;
+    private goldens: 1 Commercial Auto, 2 Personal Auto, 1 without a product."""
+    sanitized_dir = tmp_path / "sanitized"
+    sanitized_dir.mkdir()
+    fixtures = []
+    for name, policy_type in (
+        ("ca-one", "commercial_auto"),
+        ("ca-two", "commercial_auto"),
+        ("pa-one", "personal_auto"),
+    ):
+        golden_path, pdf_path = _write_fixture_pair(sanitized_dir, name, policy_type)
+        fixtures.append(
+            {
+                "id": name,
+                "tier": "sanitized",
+                "carrier": "default",
+                "document_type": "declarations_page",
+                "policy_type": policy_type,
+                "scanned": False,
+                "compare_mode": "flat",
+                "pdf_path": str(pdf_path),
+                "golden_path": str(golden_path),
+            }
+        )
+    manifest = {
+        "schema_version": 2,
+        "required_release_fixture_count": 1,
+        "required_private_holdout_count": 1,
+        "fixtures": fixtures,
+    }
+    monkeypatch.setattr(accuracy_harness, "load_accuracy_manifest", lambda: manifest)
+    private_root = tmp_path / "private"
+    private_root.mkdir()
+    for name, policy_type in (
+        ("held-ca", "commercial_auto"),
+        ("held-pa-one", "personal_auto"),
+        ("held-pa-two", "personal_auto"),
+        ("held-unlabelled", None),
+    ):
+        _write_fixture_pair(private_root, name, policy_type)
+    monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(private_root))
+
+
+def _readiness_env(monkeypatch, output_dir: Path) -> None:
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(output_dir))
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    for name in (
+        "ACCURACY_ALLOW_LIVE",
+        "ACCURACY_M07_LIVE_GATE",
+        "ACCURACY_BASELINE_REPORT",
+        "GEMINI_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_main_without_argv_parses_no_process_arguments(tmp_path, monkeypatch):
+    # Fails if main() reads sys.argv itself: callers such as these tests run
+    # under pytest's own argv.
+    _readiness_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys, "argv", ["pytest", "--product", "no_such_product"])
+
+    assert evaluation_script.main() == 0
+
+    report = json.loads(
+        (tmp_path / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
+    )
+    assert "product" not in report["cohort"]
+    assert "baseline_status" not in report
+
+
+def test_evaluation_script_passes_its_command_line_to_main(tmp_path):
+    # Fails if the script calls main() without its arguments: the unknown
+    # product would then be ignored and a readiness report written.
+    repo_root = Path(__file__).resolve().parents[1]
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"GEMINI_API_KEY", "ACCURACY_ALLOW_LIVE", "ACCURACY_M07_LIVE_GATE"}
+    }
+    env["ACCURACY_OUTPUT_DIR"] = str(tmp_path)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(repo_root / "scripts" / "run_extraction_evaluation.py"),
+            "--product",
+            "no_such_product",
+        ],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert completed.returncode == 2
+    assert "unknown product 'no_such_product'" in completed.stderr
+    assert not (tmp_path / "extraction_accuracy_readiness.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("product", "sanitized", "private", "baseline_report"),
+    [
+        ("commercial_auto", 2, 1, "commercial_auto.json"),
+        ("personal_auto", 1, 2, None),
+    ],
+)
+def test_product_run_reports_only_its_fixtures_and_its_own_baseline(
+    tmp_path, monkeypatch, product, sanitized, private, baseline_report
+):
+    # Uses the tracked tests/accuracy_baselines directory: Commercial Auto has
+    # the split Milestone 1 baseline, Personal Auto has no measured baseline.
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    _readiness_env(monkeypatch, output_dir)
+    _use_two_product_corpus(monkeypatch, tmp_path)
+
+    assert evaluation_script.main(["--product", product]) == 0
+
+    report = json.loads(
+        (output_dir / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
+    )
+    readiness = report["readiness"]
+    assert readiness["sanitized_count"] == sanitized
+    assert readiness["available_sanitized_count"] == sanitized
+    assert readiness["private_holdout_count"] == private
+    assert report["live_execution"] is False
+    assert "metrics" not in report
+    assert report["cohort"]["product"] == product
+    assert report["cohort"]["product_version"] == default_registry().manifest(product).version
+    assert report["cohort"]["catalog_version"] == CATALOG_VERSION
+    markdown = (output_dir / "extraction_accuracy_readiness.md").read_text(encoding="utf-8")
+    assert f"Product: `{product}`" in markdown
+    if baseline_report is None:
+        assert "baseline_comparison" not in report
+        assert report["baseline_status"] == "baseline_unavailable"
+        assert "Baseline: unavailable for this product" in markdown
+    else:
+        assert report["baseline_comparison"]["report"] == baseline_report
+        assert report["baseline_status"] == "compared"
+
+
+def test_run_without_product_keeps_the_whole_corpus_and_shared_baseline(tmp_path, monkeypatch):
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    _readiness_env(monkeypatch, output_dir)
+    _use_two_product_corpus(monkeypatch, tmp_path)
+
+    assert evaluation_script.main([]) == 0
+
+    report = json.loads(
+        (output_dir / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
+    )
+    assert report["readiness"]["sanitized_count"] == 3
+    assert report["readiness"]["private_holdout_count"] == 4
+    assert set(report["cohort"]) == {"authority", "path", "tier", "manifest_fingerprint"}
+    assert report["baseline_comparison"]["report"] == DEFAULT_BASELINE_REPORT.name
+    assert "baseline_status" not in report
+
+
+@pytest.mark.parametrize("product", ["bop", "general_liability", "unknown", "no_such_product"])
+def test_product_option_refuses_unregistered_products(tmp_path, monkeypatch, capsys, product):
+    # Legacy stubs (bop, general_liability, unknown) are not product modules.
+    _readiness_env(monkeypatch, tmp_path)
+
+    with pytest.raises(SystemExit) as exited:
+        evaluation_script.main(["--product", product])
+
+    assert exited.value.code not in (0, None)
+    error = capsys.readouterr().err
+    assert f"unknown product {product!r}" in error
+    assert "registered products: " + ", ".join(registered_product_types()) in error
+    assert not (tmp_path / "extraction_accuracy_readiness.json").exists()
+
+
+def test_product_live_cases_keep_only_that_products_sanitized_and_private_cases(
+    tmp_path, monkeypatch
+):
+    _use_two_product_corpus(monkeypatch, tmp_path)
+
+    assert [case["id"] for case in _live_cases("sanitized", "commercial_auto")] == [
+        "ca-one",
+        "ca-two",
+    ]
+    release_pa = _live_cases("release", "personal_auto")
+    assert [case["tier"] for case in release_pa] == ["sanitized", "private", "private"]
+    assert release_pa[0]["id"] == "pa-one"
+    assert len(_live_cases("release")) == 7
+    assert _default_max_cases("sanitized", "personal_auto") == 1
+    assert _default_max_cases("sanitized") == 3
+
+
+def test_product_live_run_forwards_the_product_to_the_runner(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACCURACY_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("ACCURACY_ALLOW_LIVE", "true")
+    monkeypatch.delenv("ACCURACY_M07_LIVE_GATE", raising=False)
+    monkeypatch.setenv("ACCURACY_TIER", "sanitized")
+    monkeypatch.setenv("ACCURACY_MAX_PROVIDER_COST_USD", "1.25")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-only-key")
+    monkeypatch.delenv("ACCURACY_MAX_CASES", raising=False)
+    _use_two_product_corpus(monkeypatch, tmp_path)
+    captured = {}
+
+    def runner(api_key, max_cases, **kwargs):
+        captured.update(api_key=api_key, max_cases=max_cases, **kwargs)
+        return _gate_metrics(critical_error_count=0)
+
+    monkeypatch.setattr(evaluation_script, "_run_live_cases", runner)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_persist_report",
+        lambda report, _output_dir: report.get("artifacts", {}),
+    )
+
+    assert evaluation_script.main(["--product", "personal_auto"]) == 0
+    assert captured == {
+        "api_key": "environment-only-key",
+        "max_cases": 1,
+        "tier": "sanitized",
+        "max_provider_cost_usd": 1.25,
+        "product": "personal_auto",
+    }
+
+
+def test_product_gate_counts_and_runs_only_that_products_cohort(tmp_path, monkeypatch):
+    _configure_authorized_m07_main(monkeypatch, tmp_path)
+    calls = []
+
+    def live_cases(tier, product=None):
+        calls.append((tier, product))
+        count = 5 if product == "commercial_auto" else 7
+        return [{"tier": "sanitized"} for _ in range(count)]
+
+    monkeypatch.setattr(evaluation_script, "_live_cases", live_cases)
+    captured = {}
+
+    def fake_gate(**kwargs):
+        captured.update(kwargs)
+        return {"decision": {"passed": True, "reasons": []}}, _gate_metrics()
+
+    monkeypatch.setattr(evaluation_script, "_run_m07_gate", fake_gate)
+
+    assert evaluation_script.main(["--product", "commercial_auto"]) == 0
+    assert calls == [("sanitized", "commercial_auto")]
+    assert captured["max_cases"] == 5
+    runner = captured["runner"]
+    assert isinstance(runner, functools.partial)
+    assert runner.func is evaluation_script._run_live_cases
+    assert runner.keywords == {"product": "commercial_auto"}
+
+
+def test_product_gate_without_its_baseline_blocks_before_provider(tmp_path, monkeypatch):
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    _readiness_env(monkeypatch, output_dir)
+    _use_two_product_corpus(monkeypatch, tmp_path)
+    monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("provider gate must not run"),
+    )
+
+    assert evaluation_script.main(["--product", "personal_auto"]) == 1
+
+    report = json.loads(
+        (output_dir / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
+    )
+    gate = report["m07_live_gate"]
+    assert gate["cohort"]["case_count"] == 1
+    assert "baseline_unavailable" in gate["decision"]["reasons"]
+    assert report["baseline_status"] == "baseline_unavailable"
+
+
+def test_product_baseline_lookup_refuses_another_products_baseline(tmp_path, monkeypatch):
+    monkeypatch.delenv("ACCURACY_BASELINE_REPORT", raising=False)
+    monkeypatch.setattr(
+        evaluation_report,
+        "product_baseline_report",
+        lambda product: tmp_path / f"{product}.json",
+    )
+    report = _sample_report("2026-07-19T09:00:00+00:00", 0.5)
+    report["cohort"] = {
+        "authority": COHORT_AUTHORITY,
+        "tier": "sanitized",
+        "manifest_fingerprint": "abcd1234abcd1234",
+        "product": "personal_auto",
+        "product_version": "1.0.0",
+        "catalog_version": "1.0.0",
+    }
+    payload = _tracked_baseline_payload(report)
+    # A Personal Auto baseline saved under the Commercial Auto name.
+    (tmp_path / "commercial_auto.json").write_text(json.dumps(payload), encoding="utf-8")
+    (tmp_path / "personal_auto.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    assert evaluation_report._find_baseline(tmp_path, "sanitized", "commercial_auto") is None
+    assert (
+        evaluation_report._find_baseline(tmp_path, "sanitized", "personal_auto")
+        == tmp_path / "personal_auto.json"
+    )
+    monkeypatch.setenv("ACCURACY_BASELINE_REPORT", str(tmp_path / "commercial_auto.json"))
+    assert evaluation_report._find_baseline(tmp_path, "sanitized", "commercial_auto") is None
+
+
+def test_tracked_baseline_payload_keeps_the_product_baseline_key():
+    report = _sample_report("2026-07-19T10:00:00+00:00", 0.8)
+    report["cohort"] = {
+        "authority": COHORT_AUTHORITY,
+        "path": "tests/accuracy_manifest.json",
+        "tier": "sanitized",
+        "manifest_fingerprint": "abcd1234abcd1234",
+    }
+    assert set(_tracked_baseline_payload(report)["cohort"]) == {
+        "authority",
+        "tier",
+        "manifest_fingerprint",
+    }
+
+    report["cohort"].update(
+        product="commercial_auto", product_version="1.0.0", catalog_version="1.0.0"
+    )
+    cohort = _tracked_baseline_payload(report)["cohort"]
+    assert cohort["product"] == "commercial_auto"
+    assert cohort["product_version"] == "1.0.0"
+    assert cohort["catalog_version"] == "1.0.0"
+    assert "path" not in cohort
+
+
+def _product_baseline_files() -> list[Path]:
+    return sorted(evaluation_contract.PRODUCT_BASELINE_DIR.glob("*.json"))
+
+
+def test_every_product_baseline_file_names_a_registered_product():
+    files = _product_baseline_files()
+    assert files, "tests/accuracy_baselines holds no product baseline"
+    for path in files:
+        assert path.stem in registered_product_types(), path.name
+
+
+def test_commercial_auto_baseline_is_the_split_milestone_1_baseline():
+    # The Milestone 1 baseline measured 5 sanitized Commercial Auto fixtures
+    # (manifest fingerprint 67178f5926b73a80); the split copies it byte for byte
+    # and keeps tests/accuracy_baseline.json as the baseline of runs without
+    # --product.
+    split = evaluation_contract.product_baseline_report("commercial_auto")
+    assert split.read_bytes() == DEFAULT_BASELINE_REPORT.read_bytes()
+
+
+@pytest.mark.parametrize("path", _product_baseline_files(), ids=lambda path: path.stem)
+def test_product_baseline_files_are_schema4_compatible_and_privacy_safe(path):
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    serialized = json.dumps(payload)
+    metrics = payload.get("metrics") or {}
+    readiness = payload.get("readiness") or {}
+    cohort = payload.get("cohort") or {}
+
+    assert payload.get("schema_version") == REPORT_SCHEMA_VERSION
+    assert payload.get("live_execution") is True
+    assert metrics.get("complete_case_set") is True
+    assert metrics.get("case_count") == readiness.get("available_sanitized_count")
+    assert cohort.get("product") in {None, path.stem}
+    assert "cases" not in metrics
+    assert "failures" not in metrics
+    assert "by_field" not in metrics
+    assert "cohorts" not in metrics
+    assert "artifacts" not in payload
+    assert "path" not in cohort
+    assert "fixture_id" not in serialized
+    assert "pdf_path" not in serialized
+    assert "golden_path" not in serialized
+    assert "expected" not in serialized
+    assert "actual" not in serialized
+    for row in fixture_inventory():
+        fixture_id = str(row.get("id") or "")
+        if fixture_id:
+            assert fixture_id not in serialized
+        for key in ("pdf_path", "golden_path"):
+            value = str(row.get(key) or "")
+            if not value:
+                continue
+            assert value not in serialized
+            assert Path(value).name not in serialized
