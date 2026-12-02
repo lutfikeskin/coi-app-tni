@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Mapping
@@ -70,6 +71,10 @@ class GeminiProvider:
     ``usage_meter`` reserves budget before each call and settles or releases it
     after; it defaults to ``UnlimitedUsageMeter``. ``daily_budget_usd`` is only
     the amount the budget-refusal message and event report.
+
+    One provider may be shared across threads: the per-correlation retry totals
+    are guarded by a lock, and ``last_call_retries`` reports the most recent call
+    made by the calling thread.
     """
 
     def __init__(
@@ -97,16 +102,18 @@ class GeminiProvider:
         self._max_output_tokens = max_output_tokens
         self._daily_budget_usd = daily_budget_usd
         self._documents: dict[str, Any] = {}
-        self._last_call_retries = 0
+        self._call_state = threading.local()
+        self._retries_lock = threading.Lock()
         self._retries_by_correlation: dict[str, int] = {}
 
     def retries_for(self, correlation_id: str) -> int:
         """Return retries across every provider call belonging to one run."""
-        return self._retries_by_correlation.get(correlation_id, 0)
+        with self._retries_lock:
+            return self._retries_by_correlation.get(correlation_id, 0)
 
     def last_call_retries(self) -> int:
-        """Return the retry count for the most recent provider call."""
-        return self._last_call_retries
+        """Return the retry count for this thread's most recent provider call."""
+        return getattr(self._call_state, "retries", 0)
 
     def _budget_refusal_message(self) -> str:
         if self._daily_budget_usd is None:
@@ -326,9 +333,10 @@ class GeminiProvider:
                 attempt += 1
 
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
-        self._retries_by_correlation[correlation_id] = (
-            self._retries_by_correlation.get(correlation_id, 0) + attempt
-        )
+        with self._retries_lock:
+            self._retries_by_correlation[correlation_id] = (
+                self._retries_by_correlation.get(correlation_id, 0) + attempt
+            )
 
         if response is None:
             error_message = self._error_summary(last_error) if last_error else "LLM call failed"
@@ -355,7 +363,7 @@ class GeminiProvider:
                     "error": error_message,
                 },
             )
-            self._last_call_retries = attempt
+            self._call_state.retries = attempt
             if last_error is not None:
                 raise last_error
             raise GeminiTransportError(error_message)
@@ -389,7 +397,7 @@ class GeminiProvider:
             # No usage metadata means no cost can be attributed; the baseline
             # recorded nothing for such calls, so the reservation is released.
             self._usage_meter.release(reservation_id)
-        self._last_call_retries = attempt
+        self._call_state.retries = attempt
 
         provider_request_id = getattr(response, "response_id", None)
         if not isinstance(provider_request_id, str):

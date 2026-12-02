@@ -739,6 +739,62 @@ def test_library_imports_without_google_genai(tmp_path: Path) -> None:
     assert len(imported) == 1 and int(imported[0].removeprefix("imported ")) > 1, _output(result)
 
 
+# With google-genai installed, importing the providers package and the runner must still
+# leave the adapter and the SDK unloaded: only an explicit import of the adapter loads it.
+PROVIDERS_WITHOUT_ADAPTER_SCRIPT = textwrap.dedent(
+    """
+    import importlib
+    import sys
+
+    package_name = sys.argv[1]
+    for extra_path in reversed(sys.argv[2:]):
+        sys.path.insert(0, extra_path)
+
+    for name in ("", ".providers", ".providers.base", ".pipeline.runner"):
+        importlib.import_module(package_name + name)
+    print("adapter loaded: " + str((package_name + ".providers.gemini") in sys.modules))
+    print("sdk loaded: " + str("google.genai" in sys.modules))
+    importlib.import_module(package_name + ".providers.gemini")
+    print("adapter loaded after import: " + str((package_name + ".providers.gemini") in sys.modules))
+    """
+)
+
+
+def test_importing_providers_does_not_load_the_gemini_adapter(tmp_path: Path) -> None:
+    try:
+        sdk_spec = importlib.util.find_spec(GEMINI_SDK)
+    except ModuleNotFoundError:
+        sdk_spec = None
+    if sdk_spec is None:
+        pytest.skip("google-genai (the 'gemini' extra) is not installed")
+    _, search_path = _library_location()
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-P",
+            "-c",
+            PROVIDERS_WITHOUT_ADAPTER_SCRIPT,
+            LIBRARY_PACKAGE,
+            str(search_path),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, _output(result)
+    lines = result.stdout.splitlines()
+    assert "adapter loaded: False" in lines, _output(result)
+    assert "sdk loaded: False" in lines, _output(result)
+    # The probe itself works: an explicit import does load the adapter.
+    assert "adapter loaded after import: True" in lines, _output(result)
+
+
 def test_library_source_has_no_forbidden_or_dynamic_imports() -> None:
     init_file, _ = _library_location()
     package_dir = init_file.parent
