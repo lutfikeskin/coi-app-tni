@@ -551,3 +551,64 @@ def test_a_missing_or_other_identity_is_a_miss_for_a_product_module():
 @pytest.mark.parametrize("policy_type", ("general_liability", "bop", "unknown", None))
 def test_a_result_no_product_module_reads_needs_no_identity(policy_type):
     assert _validity({"classification": {"policy_type": policy_type}}, policy_type) is True
+
+
+# --- the policy type both cache sides resolve ------------------------------------
+
+
+def _contexts(user_policy_type=None):
+    """A run's context at the cache write (classified) and at a later read (not yet)."""
+    from policyextract.pipeline.extraction_types import ExtractionContext
+
+    write = ExtractionContext(
+        file_bytes=b"", file_hash="0" * 64, user_selected_policy_type=user_policy_type
+    )
+    write.classification = {
+        "policy_type": "commercial_auto",
+        "document_type": "declarations_page",
+        "confidence": "high",
+    }
+    read = ExtractionContext(
+        file_bytes=b"", file_hash="0" * 64, user_selected_policy_type=user_policy_type
+    )
+    return write, read
+
+
+def _resolved(result, ctx):
+    profile = ExtractionPipeline._profile_for_result(
+        ExtractionPipeline.__new__(ExtractionPipeline), result, ctx
+    )
+    return getattr(profile, "policy_type", None)
+
+
+@pytest.mark.parametrize(
+    ("result", "user_policy_type", "expected"),
+    (
+        # No classified policy type in the result: both sides fall back to
+        # "unknown" (no product module), never to the run's classification.
+        ({"classification": {"document_type": "declarations_page"}}, None, None),
+        ({}, None, None),
+        ({"classification": "not a mapping"}, None, None),
+        # The result's own classification, then the user's selection, win.
+        ({"classification": {"policy_type": "personal_auto"}}, None, "personal_auto"),
+        ({}, "personal_auto", "personal_auto"),
+    ),
+)
+def test_write_and_read_resolve_the_same_product(result, user_policy_type, expected):
+    """Maintainer decision Q4 (2026-12-02): the read side's fallback is explicit."""
+    write_ctx, read_ctx = _contexts(user_policy_type)
+    assert _resolved(result, write_ctx) == _resolved(result, read_ctx) == expected
+
+
+def test_a_result_without_a_classified_policy_type_records_what_a_read_checks():
+    write_ctx, read_ctx = _contexts()
+    result = {"classification": {"document_type": "declarations_page"}}
+    pipeline = ExtractionPipeline.__new__(ExtractionPipeline)
+    ExtractionPipeline._record_product_module(
+        result, pipeline._profile_for_result(result, write_ctx)
+    )
+    # No product module reads it, so it records no product's identity.
+    assert PRODUCT_MODULE_KEY not in result
+    read_profile = pipeline._profile_for_result(result, read_ctx)
+    assert read_profile is None
+    assert ExtractionPipeline._cached_product_module_is_current(result, read_profile) is True

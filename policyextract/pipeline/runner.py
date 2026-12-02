@@ -632,13 +632,25 @@ class ExtractionPipeline:
         current = product_module_identity(product)
         return current is not None and recorded == current
 
-    def _profile_for_result(self, result: dict, ctx: ExtractionContext):
-        """Resolve a product profile for a cached result."""
+    @staticmethod
+    def _cached_result_policy_type(result: dict, user_selected_policy_type: str | None) -> str:
+        """The policy type whose product module reads a cached result.
+
+        Both cache sides resolve it from the same inputs: the user's selection,
+        which is part of the cache scope, then the result's own classification,
+        then "unknown". Never the run's routing classification, which the write
+        side has and a later read does not, so a result without a classified
+        policy type records no other product than the one a read resolves.
+        """
         classification = result.get("classification") if isinstance(result, dict) else {}
         classification = classification if isinstance(classification, dict) else {}
-        policy_type = (
-            ctx.user_selected_policy_type or classification.get("policy_type") or ctx.policy_type
-        )
+        return user_selected_policy_type or classification.get("policy_type") or "unknown"
+
+    def _profile_for_result(self, result: dict, ctx: ExtractionContext):
+        """Resolve the product profile that reads a result, on both cache sides."""
+        classification = result.get("classification") if isinstance(result, dict) else {}
+        classification = classification if isinstance(classification, dict) else {}
+        policy_type = self._cached_result_policy_type(result, ctx.user_selected_policy_type)
         document_type = classification.get("document_type") or None
         profile = get_product_profile(policy_type, document_type)
         if profile is None and policy_type:
