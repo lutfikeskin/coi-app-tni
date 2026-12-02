@@ -30,7 +30,16 @@ from policyextract.prompting.coverage_registry_minify import get_cached_registry
 from policyextract.registry import build_registry, default_manifest_sources, default_registry
 from tests.library.support.replay_provider import ReplayProvider
 from tests.library.support.synthetic_pdf import build_text_pdf
-from tests.library.test_pipeline_replay import CASES
+from tests.library.test_pipeline_replay import (
+    CA_DEC,
+    CASES,
+    CLASSIFICATION,
+    NEUTRAL_CA_LINES,
+    ONE_SHOT,
+    ReplayCase,
+    _edited,
+    _fixture_text,
+)
 
 # One pinned (manual scope) and one text-hinted (auto scope) case per product. In
 # the auto scope the product is not known when the cache is read, so only the
@@ -60,8 +69,12 @@ def _fresh_product_digests():
     get_cached_registry_json.cache_clear()
 
 
-def _run(session, case_id: str, *, provider: ReplayProvider):
-    case = CASES[case_id]
+def _case(case_id: str | ReplayCase) -> ReplayCase:
+    return case_id if isinstance(case_id, ReplayCase) else CASES[case_id]
+
+
+def _run(session, case_id: str | ReplayCase, *, provider: ReplayProvider):
+    case = _case(case_id)
     pipeline = ExtractionPipeline(
         session=session, provider=provider, usage_service=UsageService(session)
     )
@@ -73,10 +86,10 @@ def _run(session, case_id: str, *, provider: ReplayProvider):
     )
 
 
-def _extract(session, case_id: str):
+def _extract(session, case_id: str | ReplayCase):
     """A run that must reach the provider, with the case's own responses."""
     responses: dict[str, list[str]] = {}
-    for request_type, text in CASES[case_id].responses:
+    for request_type, text in _case(case_id).responses:
         responses.setdefault(request_type, []).append(text)
     provider = ReplayProvider(responses)
     data, usage, error = _run(session, case_id, provider=provider)
@@ -87,7 +100,7 @@ def _extract(session, case_id: str):
     return data
 
 
-def _served_from_cache(session, case_id: str) -> bool:
+def _served_from_cache(session, case_id: str | ReplayCase) -> bool:
     """Run with no provider responses; True when the cache served the result.
 
     On a miss the run reaches the provider, which has nothing to answer, so the
@@ -178,6 +191,44 @@ def test_a_product_digest_moves_with_its_own_module_only(monkeypatch, product):
     assert after[other] == before[other]
 
 
+def test_a_product_digest_hashes_its_package_files_and_external_code():
+    root = cache_version._PACKAGE_ROOT
+    for product in _CASES_OF:
+        names = {path.name for path in cache_version._product_hash_files(product)}
+        assert {"VERSION", "manifest.py", "validators.py", "prompts.py"} <= names, product
+    assert root / "validation" / "personal_auto.py" in cache_version._product_hash_files(
+        "personal_auto"
+    )
+    assert root / "validation" / "personal_auto.py" not in (
+        cache_version._product_hash_files("commercial_auto")
+    )
+
+
+@pytest.mark.parametrize("product", sorted(_CASES_OF))
+def test_editing_a_product_file_moves_only_that_product_digest(monkeypatch, tmp_path, product):
+    """An edit to one of the product's hashed files, seen through a copy."""
+    other = OTHER_PRODUCT[product]
+    before = {name: product_module_identity(name) for name in _CASES_OF}
+    original = cache_version._product_hash_files
+    (validators,) = [path for path in original(product) if path.name == "validators.py"]
+    edited = tmp_path / "validators.py"
+    probe = "\n# probe\n"
+    edited.write_text(validators.read_text(encoding="utf-8") + probe, encoding="utf-8")
+
+    def hash_files(product_id):
+        files = original(product_id)
+        if product_id != product:
+            return files
+        return tuple(edited if path == validators else path for path in files)
+
+    monkeypatch.setattr(cache_version, "_product_hash_files", hash_files)
+    cache_version._product_cache_digest.cache_clear()
+    after = {name: product_module_identity(name) for name in _CASES_OF}
+    assert after[product]["cache_version"] != before[product]["cache_version"]
+    assert after[product]["version"] == before[product]["version"]
+    assert after[other] == before[other]
+
+
 @pytest.mark.parametrize("product", sorted(_CASES_OF))
 def test_a_version_bump_changes_only_that_product_identity(monkeypatch, product):
     before = {name: product_module_identity(name) for name in _CASES_OF}
@@ -227,6 +278,36 @@ def test_bumping_one_product_version_invalidates_only_its_cached_results(
         data = _extract(mock_db_session, case_id)
         assert data[PRODUCT_MODULE_KEY]["version"] == bumped
         assert _served_from_cache(mock_db_session, case_id), case_id
+
+
+def _set_low_confidence(payload: dict) -> None:
+    payload["confidence"] = "low"
+
+
+# The classifier names Commercial Auto with low confidence and the text carries
+# no hint, so routing leaves the extraction unscoped. A cache read still resolves
+# Commercial Auto from the classification and validates the hit with it, so the
+# entry must record that product's identity to be served again.
+_UNSCOPED_CLASSIFIED_CA = ReplayCase(
+    NEUTRAL_CA_LINES,
+    (
+        ("classification", _edited(CLASSIFICATION, _set_low_confidence)),
+        (ONE_SHOT, _fixture_text(CA_DEC)),
+    ),
+)
+
+
+def test_an_unscoped_result_of_a_classified_product_is_served_again(mock_db_session, replay_env):
+    data = _extract(mock_db_session, _UNSCOPED_CLASSIFIED_CA)
+    assert data["classification"]["policy_type"] == "commercial_auto"
+    assert data[PRODUCT_MODULE_KEY] == product_module_identity("commercial_auto")
+
+    provider = ReplayProvider({})
+    cached, usage, error = _run(mock_db_session, _UNSCOPED_CLASSIFIED_CA, provider=provider)
+    assert error is None and usage["source"] == "cache"
+    assert provider.uploaded == [] and provider.requests == []
+    # The hit is validated with the Commercial Auto validators, as before.
+    assert set(cached["validation"]) >= {"findings", "summary"}
 
 
 def _validity(cached, policy_type):

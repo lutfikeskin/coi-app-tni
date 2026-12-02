@@ -445,7 +445,11 @@ class ExtractionPipeline:
                 uploaded_file=uploaded_file,
             )
 
-            self._record_product_module(final_result, profile)
+            # Record the product a later cache read resolves (the same
+            # resolution as the hit path), not the routing profile: an
+            # unscoped run of a classified product is still read, and
+            # validated on a hit, by that product's module.
+            self._record_product_module(final_result, self._profile_for_result(final_result, ctx))
 
             save_started = time.perf_counter()
             try:
@@ -595,10 +599,12 @@ class ExtractionPipeline:
 
     @staticmethod
     def _record_product_module(final_result: dict, profile) -> None:
-        """Record the identity of the product module that validated this result.
+        """Record the identity of the product module that reads this result.
 
-        Set after validation and verification, before the cache save. Results of
-        policy types without a product module (legacy stubs, unknown) carry none.
+        ``profile`` is the one a cache read of this result resolves, so the write
+        and the hit check agree. Set after validation and verification, before
+        the cache save. Results of policy types without a product module (legacy
+        stubs, unknown) carry none.
         """
         identity = product_module_identity(getattr(profile, "policy_type", None))
         if identity is not None and isinstance(final_result, dict):
