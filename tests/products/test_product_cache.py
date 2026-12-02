@@ -270,6 +270,33 @@ def test_editing_a_product_file_moves_only_that_product_digest(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("product", sorted(_CASES_OF))
+def test_a_product_prompt_edit_still_rotates_the_shared_cache_version(monkeypatch, product):
+    """Known scope of per-product invalidation in Phase 2 (see cache_version.py).
+
+    The shared identity still hashes every product's prompts, schemas and files,
+    which tests/test_cache_version.py pins. So a product prompt edit rotates the
+    shared ``CACHE_VERSION`` and invalidates every product's entries; only a
+    ``VERSION`` bump or a manifest change outside the views is one product's
+    alone. Moving the product inputs out of the shared identity has to change this
+    test.
+    """
+    before = cache_version._compute_cache_version()
+    if product == "personal_auto":
+        monkeypatch.setattr(
+            personal_auto_prompts,
+            "PERSONAL_AUTO_OUTPUT_KEYS",
+            personal_auto_prompts.PERSONAL_AUTO_OUTPUT_KEYS + ", probe",
+        )
+    else:
+        monkeypatch.setattr(
+            commercial_auto_prompts,
+            "COMMERCIAL_AUTO_SCOPE_EXTRAS",
+            commercial_auto_prompts.COMMERCIAL_AUTO_SCOPE_EXTRAS + "\nProbe line.",
+        )
+    assert cache_version._compute_cache_version() != before
+
+
+@pytest.mark.parametrize("product", sorted(_CASES_OF))
 def test_a_version_bump_changes_only_that_product_identity(monkeypatch, product):
     before = {name: product_module_identity(name) for name in _CASES_OF}
     bumped = _bump_version(monkeypatch, product)
