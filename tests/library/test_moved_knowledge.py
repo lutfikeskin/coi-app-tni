@@ -1223,6 +1223,59 @@ def test_gemini_transport_is_a_partial_shim_over_the_library_provider() -> None:
     assert transport._max_output_tokens == GEMINI_MAX_OUTPUT_TOKENS
 
 
+# The older guards (tests/test_architecture_boundaries.py, tests/test_extraction_strategy.py
+# and test_app_pipeline_imports_no_gemini_adapter_or_redaction above) match the old module
+# name ``gemini_transport`` and the class ``GeminiTransport``. This one also names the
+# adapter's new home, so the runner, the strategy selector and the application pipeline
+# adapter stay free of the Gemini adapter after the move.
+_GEMINI_ADAPTER_FREE_FILES = (
+    "policyextract/pipeline/runner.py",
+    "policyextract/pipeline/strategy.py",
+    "modules/extraction/pipeline.py",
+)
+_GEMINI_ADAPTER_MODULES = ("policyextract.providers.gemini", "modules.extraction.gemini_transport")
+_GEMINI_ADAPTER_CLASSES = frozenset({"GeminiProvider", "GeminiTransport"})
+
+
+def _imported_and_called_names(path: Path) -> tuple[set[str], set[str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    called: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            imported.add(module)
+            # ``from policyextract.providers import gemini`` imports the adapter too.
+            imported.update(f"{module}.{alias.name}" for alias in node.names)
+            called.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                called.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                called.add(node.func.attr)
+    return imported, called
+
+
+def test_runner_strategy_and_app_pipeline_neither_import_nor_build_the_gemini_adapter() -> None:
+    for relative in _GEMINI_ADAPTER_FREE_FILES:
+        path = REPO_ROOT / relative
+        assert path.is_file(), relative
+        imported, called = _imported_and_called_names(path)
+        adapter_imports = sorted(
+            name
+            for name in imported
+            if any(
+                name == module or name.startswith(f"{module}.")
+                for module in _GEMINI_ADAPTER_MODULES
+            )
+            or name.endswith(("gemini", "gemini_transport"))
+        )
+        assert not adapter_imports, (relative, adapter_imports)
+        assert not sorted(called & _GEMINI_ADAPTER_CLASSES), relative
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
