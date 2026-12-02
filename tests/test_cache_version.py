@@ -37,28 +37,82 @@ def test_cache_identity_includes_extraction_strategy_contract():
     assert any(path.name == "strategy.py" for path in _ASSEMBLY_HASH_FILES)
 
 
-def test_cache_identity_includes_commercial_auto_module_inputs():
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES, _compute_cache_version
+# Milestone 3d Phase 3 (maintainer decision G1, 2026-12-02) moved every product
+# module input out of the shared file lists into that product's digest, so these
+# two tests pin the split instead of the Phase 2 lists: before, the Commercial Auto
+# schema, prompts, ontology, profile and routing modules and the Personal Auto
+# validator (personal_auto.py) were listed in the shared files.
+def test_commercial_auto_module_inputs_are_in_its_product_digest():
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+        _compute_cache_version,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
 
-    module_files = {
-        path.name for path in _ASSEMBLY_HASH_FILES if path.parent.name == "commercial_auto"
-    }
+    shared = (*_ASSEMBLY_HASH_FILES, *_VERIFICATION_HASH_FILES)
+    assert {path.name for path in shared if path.parent.name == "commercial_auto"} == set()
+    module_files = {path.name for path in _product_hash_files("commercial_auto")}
     assert module_files == {
+        "VERSION",
+        "__init__.py",
+        "manifest.py",
         "schema.py",
         "prompts.py",
         "ontology.py",
         "profile.py",
         "routing.py",
+        "validators.py",
+        "verification.py",
     }
     assert _compute_cache_version()
     assert CACHE_VERSION == f"v_auto_{_compute_cache_version()}"
 
 
-def test_cache_identity_includes_personal_auto_validation_and_profiles():
+def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_shared():
     from modules.extraction.cache_version import _VERIFICATION_HASH_FILES
+    from policyextract.pipeline.cache_version import _product_hash_files
 
     names = {path.name for path in _VERIFICATION_HASH_FILES}
-    assert {"product_profiles.py", "personal_auto.py", "result.py"} <= names
+    assert {"product_profiles.py", "result.py"} <= names
+    assert "personal_auto.py" not in names
+    personal_auto = {path.name for path in _product_hash_files("personal_auto")}
+    assert {"personal_auto.py", "validators.py", "profile.py"} <= personal_auto
+
+
+def test_no_product_module_file_is_in_the_shared_file_lists():
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.products.product_profiles import registered_product_types
+
+    shared = set(_ASSEMBLY_HASH_FILES) | set(_VERIFICATION_HASH_FILES)
+    for product in registered_product_types():
+        assert shared.isdisjoint(_product_hash_files(product)), product
+
+
+def test_routing_inputs_of_every_product_stay_in_the_shared_identity():
+    import json
+
+    from policyextract.pipeline import cache_version
+
+    entries = json.loads(cache_version._routing_inputs_json())
+    by_product = {entry["product"]: entry for entry in entries}
+    commercial_auto = by_product["commercial_auto"]
+    assert set(commercial_auto["hooks"]) == {
+        "matches_policy_text",
+        "matches_fallback_policy_text",
+    }
+    assert commercial_auto["routing_module"]
+    assert commercial_auto["supported_document_types"]
+    assert by_product["personal_auto"] == {
+        "product": "personal_auto",
+        "hooks": {},
+        "supported_document_types": None,
+        "routing_module": None,
+    }
 
 
 # Milestone 3b moves hashed modules into policyextract and leaves a re-export shim at
@@ -76,12 +130,20 @@ _SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
 def test_cache_identity_hashes_code_not_compatibility_shims():
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES, _VERIFICATION_HASH_FILES
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.products.product_profiles import registered_product_types
 
     repo_root = Path(__file__).resolve().parents[1]
     hashed = [path.relative_to(repo_root).as_posix() for path in _ASSEMBLY_HASH_FILES]
     hashed += [path.relative_to(repo_root).as_posix() for path in _VERIFICATION_HASH_FILES]
     assert len(hashed) == len(set(hashed))
+    # The product digests hash files too (Milestone 3d Phase 3).
+    for product in registered_product_types():
+        hashed += [path.relative_to(repo_root).as_posix() for path in _product_hash_files(product)]
     for relative in hashed:
         assert relative.startswith("policyextract/") or relative in _APP_HASHED_FILES, relative
         source = (repo_root / relative).read_text(encoding="utf-8")

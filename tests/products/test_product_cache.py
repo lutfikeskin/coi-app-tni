@@ -41,7 +41,8 @@ from tests.library.test_pipeline_replay import (
     _edited,
     _fixture_text,
 )
-from tests.products.test_isolation import _edit_manifest, _forbid_code
+from tests.products.test_isolation import EDITS as ISOLATION_EDITS
+from tests.products.test_isolation import _edit_manifest, _forbid_code, _stub_request_values
 
 # One pinned (manual scope) and one text-hinted (auto scope) case per product. In
 # the auto scope the product is not known when the cache is read, so only the
@@ -269,18 +270,7 @@ def test_editing_a_product_file_moves_only_that_product_digest(monkeypatch, tmp_
     assert after[other] == before[other]
 
 
-@pytest.mark.parametrize("product", sorted(_CASES_OF))
-def test_a_product_prompt_edit_still_rotates_the_shared_cache_version(monkeypatch, product):
-    """Known scope of per-product invalidation in Phase 2 (see cache_version.py).
-
-    The shared identity still hashes every product's prompts, schemas and files,
-    which tests/test_cache_version.py pins. So a product prompt edit rotates the
-    shared ``CACHE_VERSION`` and invalidates every product's entries; only a
-    ``VERSION`` bump or a manifest change outside the views is one product's
-    alone. Moving the product inputs out of the shared identity has to change this
-    test.
-    """
-    before = cache_version._compute_cache_version()
+def _apply_prompt_edit(monkeypatch, product: str) -> None:
     if product == "personal_auto":
         monkeypatch.setattr(
             personal_auto_prompts,
@@ -293,7 +283,164 @@ def test_a_product_prompt_edit_still_rotates_the_shared_cache_version(monkeypatc
             "COMMERCIAL_AUTO_SCOPE_EXTRAS",
             commercial_auto_prompts.COMMERCIAL_AUTO_SCOPE_EXTRAS + "\nProbe line.",
         )
-    assert cache_version._compute_cache_version() != before
+
+
+@pytest.mark.parametrize("product", sorted(_CASES_OF))
+def test_a_product_prompt_edit_leaves_the_shared_cache_version(monkeypatch, product):
+    """Milestone 3d Phase 3 (maintainer decision G1, 2026-12-02).
+
+    A product's prompt is in its own digest only, so a prompt edit leaves the
+    shared ``CACHE_VERSION`` and the other product's identity unchanged and
+    invalidates only that product's entries. This replaces the Phase 2 pin
+    ``test_a_product_prompt_edit_still_rotates_the_shared_cache_version``.
+    """
+    other = OTHER_PRODUCT[product]
+    before_shared = cache_version._compute_cache_version()
+    assert before_shared == cache_version.CACHE_VERSION.removeprefix("v_auto_")
+    before = {name: product_module_identity(name) for name in _CASES_OF}
+    _apply_prompt_edit(monkeypatch, product)
+    cache_version._product_cache_digest.cache_clear()
+    after = {name: product_module_identity(name) for name in _CASES_OF}
+    assert after[product]["cache_version"] != before[product]["cache_version"]
+    assert after[other] == before[other]
+    assert cache_version._compute_cache_version() == before_shared
+
+
+# The product edits whose effect reaches what a policy type without a product
+# module is sent. Every policy type without a profile, and every unscoped run, is
+# sent the Commercial Auto full-policy schema (the schema_family coupling), so a
+# Commercial Auto schema edit must still rotate the shared CACHE_VERSION.
+_EDITS_THE_SHARED_REQUESTS_SEE = frozenset({"commercial_auto schema"})
+
+
+@pytest.mark.parametrize("edit", sorted(ISOLATION_EDITS))
+def test_a_product_edit_rotates_the_shared_version_only_with_the_shared_requests(monkeypatch, edit):
+    """Each isolation edit moves only its product's digest, never the other's.
+
+    The shared ``CACHE_VERSION`` moves exactly when the edit changes what the
+    legacy stubs and unscoped runs are sent (their prompts, schema or prompt
+    registry), in both directions.
+    """
+    product, apply_edit, _keys = ISOLATION_EDITS[edit]
+    other = OTHER_PRODUCT[product]
+    before_shared = cache_version._compute_cache_version()
+    before_stubs = _stub_request_values()
+    before = {name: product_module_identity(name) for name in _CASES_OF}
+
+    apply_edit(monkeypatch)
+    cache_version._product_cache_digest.cache_clear()
+    get_cached_registry_json.cache_clear()
+
+    after = {name: product_module_identity(name) for name in _CASES_OF}
+    assert after[product]["cache_version"] != before[product]["cache_version"]
+    assert after[product]["version"] == before[product]["version"]
+    assert after[other] == before[other]
+    stubs_moved = _stub_request_values() != before_stubs
+    assert stubs_moved is (edit in _EDITS_THE_SHARED_REQUESTS_SEE)
+    assert (cache_version._compute_cache_version() != before_shared) is stubs_moved
+
+
+def _package_file_ids() -> list[tuple[str, str]]:
+    root = cache_version._PACKAGE_ROOT
+    return [
+        (product, path.relative_to(root).as_posix())
+        for product in sorted(_CASES_OF)
+        for path in cache_version._product_hash_files(product)
+    ]
+
+
+# Routing hints decide which product module reads a document, so a product's
+# routing module stays in the shared identity as well as in its own digest.
+_SHARED_PACKAGE_FILES = frozenset({"products/commercial_auto/routing.py"})
+
+
+@pytest.mark.parametrize(("product", "relative"), _package_file_ids())
+def test_editing_any_product_file_moves_its_digest_and_not_the_other_product(
+    monkeypatch, product, relative
+):
+    """Every file the product digest hashes, edited through ``Path.read_text``.
+
+    The edit moves that product's digest only. It leaves the shared
+    ``CACHE_VERSION`` unchanged, except for a routing module, which every
+    product's results depend on.
+    """
+    from pathlib import Path
+
+    other = OTHER_PRODUCT[product]
+    target = cache_version._PACKAGE_ROOT / relative
+    before_shared = cache_version._compute_cache_version()
+    before = {name: product_module_identity(name) for name in _CASES_OF}
+    original_read_text = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        text = original_read_text(self, *args, **kwargs)
+        return text + "\n# probe edit\n" if self == target else text
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    cache_version._product_cache_digest.cache_clear()
+
+    after = {name: product_module_identity(name) for name in _CASES_OF}
+    assert after[product]["cache_version"] != before[product]["cache_version"]
+    assert after[other] == before[other]
+    shared_moved = cache_version._compute_cache_version() != before_shared
+    assert shared_moved is (relative in _SHARED_PACKAGE_FILES)
+
+
+def test_a_routing_hook_edit_rotates_the_shared_cache_version(monkeypatch):
+    """The profile's routing hooks and supported document types are shared inputs."""
+    import dataclasses
+
+    from policyextract.products import product_profiles
+    from policyextract.products.commercial_auto.profile import CommercialAutoProductProfile
+
+    before_shared = cache_version._compute_cache_version()
+
+    def matches_policy_text(self, text: str) -> bool:
+        return "probe declaration wording" in text
+
+    monkeypatch.setattr(CommercialAutoProductProfile, "matches_policy_text", matches_policy_text)
+    hook_edit = cache_version._compute_cache_version()
+    assert hook_edit != before_shared
+    monkeypatch.undo()
+    assert cache_version._compute_cache_version() == before_shared
+
+    profile = product_profiles.get_product_profile("commercial_auto")
+    narrowed = dataclasses.replace(
+        profile,
+        supported_document_types=frozenset(sorted(profile.supported_document_types)[1:]),
+    )
+    monkeypatch.setitem(product_profiles._PROFILES, "commercial_auto", narrowed)
+    assert cache_version._compute_cache_version() not in {before_shared, hook_edit}
+
+
+def test_the_product_file_list_is_derived_from_the_package_directory(monkeypatch, tmp_path):
+    """Subpackages and data files are hashed; bytecode, caches and hidden files are not."""
+    package = tmp_path / "probe_product"
+    for relative in (
+        "VERSION",
+        "__init__.py",
+        "manifest.py",
+        "rules/__init__.py",
+        "rules/limits.py",
+        "rules/data/codes.json",
+        "__pycache__/manifest.cpython-312.pyc",
+        "rules/__pycache__/limits.cpython-312.pyc",
+        ".editor/state",
+        "stray.pyc",
+    ):
+        path = package / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("probe\n", encoding="utf-8")
+    monkeypatch.setattr(cache_version, "_PRODUCTS_ROOT", tmp_path)
+    files = cache_version._product_hash_files("probe_product")
+    assert [path.relative_to(package).as_posix() for path in files] == [
+        "VERSION",
+        "__init__.py",
+        "manifest.py",
+        "rules/__init__.py",
+        "rules/data/codes.json",
+        "rules/limits.py",
+    ]
 
 
 @pytest.mark.parametrize("product", sorted(_CASES_OF))

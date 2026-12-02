@@ -3,20 +3,30 @@
 ``CACHE_VERSION`` is the shared identity in every result cache key. Each
 registered product module also has its own identity, ``product_module_identity``:
 the product id, the module's semver ``VERSION`` and a digest of what the product
-owns (its package files, its full-policy prompt, schema and coverage views). The
-runner records it with each result as ``product_module`` and treats a cached
-result whose identity is not the current one as a miss, so changing one product
-module, its ``VERSION`` included, invalidates only that product's cached results.
-The key format is unchanged.
+owns. The runner records it with each result as ``product_module`` and treats a
+cached result whose identity is not the current one as a miss. The key format is
+unchanged.
 
-The product files stay in the shared file lists too, as before (the cache-version
-tests pin those lists). Until they move out, an edit to a product file still
-rotates ``CACHE_VERSION`` for every product; what invalidates only one product's
-entries today is a change the shared identity does not see, such as its
-``VERSION`` or manifest fields outside the coverage views.
+The two identities split the inputs (Milestone 3d, Phase 3):
+
+- A product's digest hashes every file of its package (found from the package
+  directory, subpackages included), code it runs from outside its package, its
+  full-policy prompt, its response schema and its slice of the generated coverage
+  views. Editing any of them invalidates only that product's cached results.
+- ``CACHE_VERSION`` hashes the shared code and data, and what the policy types
+  without a product module (the legacy stubs and "unknown", which unscoped runs
+  use) are sent: their prompts, schemas, prompt registries, constraints and
+  vocabulary. It also hashes the routing inputs every product module carries
+  (its ``routing.py`` and its profile's routing hooks), because they decide which
+  product reads a document.
+
+So a product input the shared requests also use still rotates ``CACHE_VERSION``:
+today that is the Commercial Auto full-policy schema, which the legacy stubs and
+unscoped runs are sent, and Commercial Auto's routing hints.
 """
 
 import hashlib
+import inspect
 import json
 from functools import cache
 from pathlib import Path
@@ -36,10 +46,7 @@ from policyextract.ontology.vocabulary import (
     COVERAGE_EXTRACTION_VOCABULARY,
     get_coverage_vocabulary_for_policy_type,
 )
-from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
-from policyextract.products.commercial_auto.prompts import commercial_auto_policy_scope_block
-from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
-from policyextract.products.personal_auto.schema import PERSONAL_AUTO_POLICY_SCHEMA
+from policyextract.products.product_profiles import get_product_profile
 from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 from policyextract.prompting.prompts import (
     CLASSIFY_POLICY_PROMPT,
@@ -50,7 +57,6 @@ from policyextract.prompting.prompts import (
 from policyextract.prompting.schemas import (
     CLASSIFICATION_SCHEMA,
     COI_SUMMARY_SCHEMA,
-    COMPLETE_POLICY_SCHEMA,
     ENDORSEMENT_SCHEMA,
     build_complete_policy_schema,
 )
@@ -89,26 +95,13 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "taxonomy.py",
     _PACKAGE_ROOT / "contract.py",
     _PACKAGE_ROOT / "pipeline" / "policy_types.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "schema.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "prompts.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "ontology.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "profile.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "routing.py",
-    # Personal Auto's prompt spec, schema and profile, moved out of the shared
-    # prompt and schema builders and product_profiles.py in Milestone 3d.
-    _PACKAGE_ROOT / "products" / "personal_auto" / "schema.py",
-    _PACKAGE_ROOT / "products" / "personal_auto" / "prompts.py",
-    _PACKAGE_ROOT / "products" / "personal_auto" / "profile.py",
 )
 
 # Validation and one-pass verification are part of the cached-result contract,
-# but are kept separate from the historical assembly-file registry.
+# but are kept separate from the historical assembly-file registry. The product
+# validators and verification moved to the product digests in Milestone 3d.
 _VERIFICATION_HASH_FILES = (
     _PACKAGE_ROOT / "products" / "product_profiles.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "validators.py",
-    _PACKAGE_ROOT / "products" / "commercial_auto" / "verification.py",
-    _PACKAGE_ROOT / "validation" / "personal_auto.py",
-    _PACKAGE_ROOT / "products" / "personal_auto" / "validators.py",
     _PACKAGE_ROOT / "validation" / "result.py",
     # normalize_naic, used by the Commercial and Personal Auto validators.
     _PACKAGE_ROOT / "_util" / "naic.py",
@@ -128,45 +121,139 @@ def _verification_content_hash() -> str:
     return _content_hash(_VERIFICATION_HASH_FILES)
 
 
+def _has_product_module(policy_type: str) -> bool:
+    """Whether an enabled product module owns (and has an identity for) the type."""
+    manifest = default_registry().manifest(policy_type)
+    return manifest is not None and manifest.status == "enabled"
+
+
+def _shared_policy_types() -> tuple[str, ...]:
+    """The classifier's policy types without a product module, in enum order.
+
+    The legacy stubs and "unknown" (the type of an unscoped run) are read by no
+    product module, so the shared identity hashes what they are sent.
+    """
+    return tuple(
+        policy_type for policy_type in POLICY_TYPE_ENUM if not _has_product_module(policy_type)
+    )
+
+
+def _policy_type_vocabulary_projection(policy_type: str) -> dict[str, dict]:
+    """One policy type's vocabulary slice without the names of the products.
+
+    A vocabulary entry's ``policy_types`` names every product that lists the code,
+    so the raw slice moves when another product's manifest lists or drops a shared
+    code. For this policy type, only whether it is listed matters (the vocabulary
+    filter reads nothing else of ``policy_types``), so that is all that is kept.
+    """
+    projection: dict[str, dict] = {}
+    for code, entry in get_coverage_vocabulary_for_policy_type(policy_type).items():
+        projected = {key: value for key, value in entry.items() if key != "policy_types"}
+        projected["listed"] = policy_type in (entry.get("policy_types") or ())
+        projection[code] = projected
+    return projection
+
+
 def _coverage_views_json() -> str:
-    """The generated coverage views as data, order kept.
+    """The shared part of the generated coverage views as data, order kept.
 
     Their source is the catalog and the product manifests, which are not hashed
-    as files, so the views themselves are part of the cache identity.
+    as shared files, so the views themselves are part of the cache identity. The
+    catalog-wide views are hashed whole (the vocabulary without the product names
+    in ``policy_types``); the per-policy-type views only for the policy types
+    without a product module. Each product's own slice is in its digest.
     """
+    shared_types = _shared_policy_types()
     views = (
         COVERAGE_REGISTRY,
-        POLICY_TYPE_CONSTRAINTS,
-        COVERAGE_EXTRACTION_VOCABULARY,
-        AUTO_POLICY_TYPES,
+        {
+            policy_type: constraint
+            for policy_type, constraint in POLICY_TYPE_CONSTRAINTS.items()
+            if not _has_product_module(policy_type)
+        },
+        {
+            code: {key: value for key, value in entry.items() if key != "policy_types"}
+            for code, entry in COVERAGE_EXTRACTION_VOCABULARY.items()
+        },
+        tuple(
+            policy_type for policy_type in AUTO_POLICY_TYPES if not _has_product_module(policy_type)
+        ),
         COVERAGE_ALIAS_MAP,
+        {
+            policy_type: _policy_type_vocabulary_projection(policy_type)
+            for policy_type in shared_types
+        },
+        {policy_type: get_cached_registry_json(policy_type) for policy_type in shared_types},
     )
     return json.dumps(views, sort_keys=False, separators=(",", ":"), ensure_ascii=False)
 
 
+_PRODUCTS_ROOT = _PACKAGE_ROOT / "products"
+# The profile hooks that decide which product a document's text belongs to.
+_ROUTING_HOOKS = ("matches_policy_text", "matches_fallback_policy_text")
+
+
+def _routing_inputs_json() -> str:
+    """Every product module's routing inputs, in the registry's product order.
+
+    Routing hints decide which product module reads a document, so an edit to one
+    product's hints can move another product's, a legacy stub's or an unscoped
+    run's results: they stay in the shared identity, as well as in the product's
+    own digest. A product's hints live in its ``routing.py``; its profile's hooks
+    delegate to them, and ``supported_document_types`` narrows the documents it
+    reads.
+    """
+    entries = []
+    for product_id in default_registry().enabled_product_ids():
+        profile = get_product_profile(product_id)
+        profile_type = type(profile)
+        hooks = {
+            name: inspect.getsource(getattr(profile_type, name))
+            for name in _ROUTING_HOOKS
+            if callable(getattr(profile_type, name, None))
+        }
+        supported = getattr(profile, "supported_document_types", None)
+        routing_module = _PRODUCTS_ROOT / product_id / "routing.py"
+        entries.append(
+            {
+                "product": product_id,
+                "hooks": hooks,
+                "supported_document_types": None if supported is None else sorted(supported),
+                "routing_module": (
+                    routing_module.read_text(encoding="utf-8") if routing_module.is_file() else None
+                ),
+            }
+        )
+    return json.dumps(entries, sort_keys=False, ensure_ascii=False)
+
+
 def _compute_cache_version() -> str:
+    shared_types = _shared_policy_types()
+    # What the policy types without a product module are sent; each product's own
+    # prompt and schema are in its digest.
     full_prompt_variants = "".join(
         get_extract_all_prompt(
             "__REGISTRY_PLACEHOLDER__",
             scoped_policy_type=policy_type,
             unreliable_fields=["__UNRELIABLE_FIELD__"],
         )
-        for policy_type in POLICY_TYPE_ENUM
+        for policy_type in shared_types
+    )
+    full_policy_schemas = json.dumps(
+        [build_complete_policy_schema(policy_type) for policy_type in shared_types],
+        sort_keys=True,
     )
     content = (
         CLASSIFY_POLICY_PROMPT
         + get_extract_coi_prompt()
         + get_extract_endorsement_prompt()
         + full_prompt_variants
-        + json.dumps(COMPLETE_POLICY_SCHEMA, sort_keys=True)
-        + json.dumps(COMMERCIAL_AUTO_FULL_POLICY_SCHEMA, sort_keys=True)
-        + json.dumps(COMMERCIAL_AUTO_CONSTRAINT, sort_keys=True)
-        + commercial_auto_policy_scope_block()
-        + json.dumps(PERSONAL_AUTO_POLICY_SCHEMA, sort_keys=True)
+        + full_policy_schemas
         + json.dumps(COI_SUMMARY_SCHEMA, sort_keys=True)
         + json.dumps(ENDORSEMENT_SCHEMA, sort_keys=True)
         + _assembly_content_hash()
         + _verification_content_hash()
+        + _routing_inputs_json()
         + _coverage_views_json()
         + EXTRACTION_CONTRACT_VERSION
         + EXTRACTION_MODEL
@@ -186,7 +273,6 @@ logger.info(f"Extraction cache version: {CACHE_VERSION}")
 # The payload key under which the runner records the product module identity.
 PRODUCT_MODULE_KEY = "product_module"
 
-_PRODUCTS_ROOT = _PACKAGE_ROOT / "products"
 # Code a product module runs that lives outside its package: Personal Auto's
 # validator stayed in policyextract/validation, referenced from its package.
 _PRODUCT_EXTERNAL_HASH_FILES: dict[str, tuple[Path, ...]] = {
@@ -194,35 +280,24 @@ _PRODUCT_EXTERNAL_HASH_FILES: dict[str, tuple[Path, ...]] = {
 }
 
 
+def _is_package_file(package: Path, path: Path) -> bool:
+    """A source or data file of the package: no bytecode, caches or hidden files."""
+    if not path.is_file() or path.suffix in {".pyc", ".pyo"}:
+        return False
+    parts = path.relative_to(package).parts
+    return not any(part == "__pycache__" or part.startswith(".") for part in parts)
+
+
 def _product_hash_files(product_id: str) -> tuple[Path, ...]:
-    """The product package's source files and VERSION, by name, then its external code."""
+    """Every file of the product package, subpackages included, then its external code."""
     package = _PRODUCTS_ROOT / product_id
-    # Sorted by the name as a string, so the order is the same on every OS.
+    # Sorted by the path inside the package as a string, so the order is the same
+    # on every OS.
     own = sorted(
-        (
-            path
-            for path in package.iterdir()
-            if path.is_file() and (path.suffix == ".py" or path.name == "VERSION")
-        ),
-        key=lambda path: path.name,
+        (path for path in package.rglob("*") if _is_package_file(package, path)),
+        key=lambda path: path.relative_to(package).as_posix(),
     )
     return (*own, *_PRODUCT_EXTERNAL_HASH_FILES.get(product_id, ()))
-
-
-def _product_vocabulary_projection(product_id: str) -> dict[str, dict]:
-    """The product's vocabulary slice without other products' names.
-
-    A vocabulary entry's ``policy_types`` names every product that lists the code,
-    so the raw slice moves when another product's manifest lists or drops a shared
-    code. For this product, only whether it is listed matters (the vocabulary
-    filter reads nothing else of ``policy_types``), so that is all that is kept.
-    """
-    projection: dict[str, dict] = {}
-    for code, entry in get_coverage_vocabulary_for_policy_type(product_id).items():
-        projected = {key: value for key, value in entry.items() if key != "policy_types"}
-        projected["listed"] = product_id in (entry.get("policy_types") or ())
-        projection[code] = projected
-    return projection
 
 
 @cache
@@ -241,7 +316,7 @@ def _product_cache_digest(product_id: str, version: str) -> str:
         + get_cached_registry_json(product_id)
         + json.dumps(POLICY_TYPE_CONSTRAINTS.get(product_id), sort_keys=False)
         + json.dumps(
-            _product_vocabulary_projection(product_id),
+            _policy_type_vocabulary_projection(product_id),
             sort_keys=False,
             ensure_ascii=False,
         )
