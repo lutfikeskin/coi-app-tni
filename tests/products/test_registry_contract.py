@@ -413,10 +413,15 @@ def test_a_validator_reference_that_does_not_resolve_is_refused():
 
 def test_a_version_that_differs_from_the_manifest_is_refused():
     registry = default_registry()
+    # The next major of the current version, so it differs whatever VERSION holds.
+    major, _, _ = parse_semver(registry.manifest("commercial_auto").version)
+    other_version = f"{major + 1}.0.0"
     probe_registry = dataclasses.replace(
         registry,
         manifests=tuple(
-            dataclasses.replace(m, version="1.0.1") if m.product_id == "commercial_auto" else m
+            dataclasses.replace(m, version=other_version)
+            if m.product_id == "commercial_auto"
+            else m
             for m in registry.manifests
         ),
     )
