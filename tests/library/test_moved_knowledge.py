@@ -1480,6 +1480,15 @@ _MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
     "policyextract.pipeline.cache_keys": "scope re-exported by the local cache",
     # test_app_pipeline_is_a_partial_shim_over_the_library_runner.
     "policyextract.pipeline.runner": "subclassed by the app adapter",
+    # New in Milestone 3d, with no old app path to pair: the product manifests and the
+    # docstring-only product package inits. tests/catalog/test_registry_builder.py
+    # covers them (test_manifests_import_only_the_catalog_types,
+    # test_new_product_package_inits_import_nothing, and the registry built from them).
+    "policyextract.products.commercial_auto.manifest": "new data-only manifest",
+    "policyextract.products.personal_auto": "docstring-only package",
+    "policyextract.products.personal_auto.manifest": "new data-only manifest",
+    "policyextract.products.legacy_stubs": "docstring-only package",
+    "policyextract.products.legacy_stubs.manifest": "new data-only manifest",
 }
 
 

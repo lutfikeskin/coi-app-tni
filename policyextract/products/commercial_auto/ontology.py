@@ -2,22 +2,12 @@
 
 This module is the authority for which coverage families Commercial Auto
 may emit. ``POLICY_TYPE_CONSTRAINTS['commercial_auto']`` is a compatibility
-alias to ``COMMERCIAL_AUTO_CONSTRAINT``, not a copy.
+alias to ``COMMERCIAL_AUTO_CONSTRAINT``, not a copy. Both are built from the
+family constraint in the Commercial Auto manifest.
 """
 
-COMMERCIAL_AUTO_ALLOWED_FAMILIES = [
-    "auto_liability",
-    "non_trucking_liability",
-    "uninsured_motorist",
-    "underinsured_motorist",
-    "physical_damage",
-    "medical_payments",
-    "pip",
-    "cargo",
-    "general_liability",
-    "other",
-]
+from .manifest import MANIFEST
 
-COMMERCIAL_AUTO_CONSTRAINT = {
-    "allowed_families": COMMERCIAL_AUTO_ALLOWED_FAMILIES,
-}
+COMMERCIAL_AUTO_CONSTRAINT = MANIFEST.legacy_constraint.as_legacy_dict()
+
+COMMERCIAL_AUTO_ALLOWED_FAMILIES = COMMERCIAL_AUTO_CONSTRAINT["allowed_families"]

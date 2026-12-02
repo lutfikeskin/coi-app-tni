@@ -12,6 +12,9 @@ from policyextract.contract import (
     THINKING_LEVEL,
     static_carrier_hints_digest,
 )
+from policyextract.ontology.normalization import COVERAGE_ALIAS_MAP
+from policyextract.ontology.registry import COVERAGE_REGISTRY, POLICY_TYPE_CONSTRAINTS
+from policyextract.ontology.vocabulary import AUTO_POLICY_TYPES, COVERAGE_EXTRACTION_VOCABULARY
 from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
 from policyextract.products.commercial_auto.prompts import commercial_auto_policy_scope_block
 from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
@@ -95,6 +98,22 @@ def _verification_content_hash() -> str:
     return _content_hash(_VERIFICATION_HASH_FILES)
 
 
+def _coverage_views_json() -> str:
+    """The generated coverage views as data, order kept.
+
+    Their source is the catalog and the product manifests, which are not hashed
+    as files, so the views themselves are part of the cache identity.
+    """
+    views = (
+        COVERAGE_REGISTRY,
+        POLICY_TYPE_CONSTRAINTS,
+        COVERAGE_EXTRACTION_VOCABULARY,
+        AUTO_POLICY_TYPES,
+        COVERAGE_ALIAS_MAP,
+    )
+    return json.dumps(views, sort_keys=False, separators=(",", ":"), ensure_ascii=False)
+
+
 def _compute_cache_version() -> str:
     full_prompt_variants = "".join(
         get_extract_all_prompt(
@@ -118,6 +137,7 @@ def _compute_cache_version() -> str:
         + json.dumps(ENDORSEMENT_SCHEMA, sort_keys=True)
         + _assembly_content_hash()
         + _verification_content_hash()
+        + _coverage_views_json()
         + EXTRACTION_CONTRACT_VERSION
         + EXTRACTION_MODEL
         + ROUTING_MODEL
