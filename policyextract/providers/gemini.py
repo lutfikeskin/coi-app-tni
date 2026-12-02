@@ -13,6 +13,7 @@ and ``policyextract.providers`` never imports this module.
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 import threading
@@ -119,6 +120,10 @@ class GeminiProvider:
         client=None,
         daily_budget_usd: float | None = None,
     ):
+        # The SDK reads a zero timeout as "no deadline", so a value that rounds to
+        # 0 ms (or is negative, NaN or infinite) is refused rather than sent.
+        if not math.isfinite(request_timeout_seconds) or int(request_timeout_seconds * 1000) < 1:
+            raise ValueError("request_timeout_seconds must be finite and at least 0.001")
         _build_sdk_types()
         if client is None:
             if api_key is None:

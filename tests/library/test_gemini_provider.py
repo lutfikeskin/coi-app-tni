@@ -475,6 +475,35 @@ def test_request_timeout_reaches_the_sdk_client_http_options(monkeypatch) -> Non
     assert [kwargs["http_options"].timeout for kwargs in created] == [7_000, 500, 120_000]
 
 
+@pytest.mark.parametrize("seconds", [0, 0.0, 0.0004, -5, float("nan"), float("inf")])
+@pytest.mark.parametrize("injected", [False, True], ids=["sdk-client", "injected-client"])
+def test_a_request_timeout_without_a_deadline_is_refused(monkeypatch, seconds, injected) -> None:
+    # google-genai treats a timeout of 0 ms as "no timeout", so 0 or anything that
+    # rounds to 0 ms would send calls with no deadline at all.
+    def fail(**kwargs):
+        raise AssertionError("no SDK client may be built for a refused timeout")
+
+    monkeypatch.setattr(gemini.genai, "Client", fail)
+    client = FakeClient() if injected else None
+
+    with pytest.raises(ValueError, match="request_timeout_seconds must be finite and at least"):
+        gemini.GeminiProvider("synthetic-key", request_timeout_seconds=seconds, client=client)
+
+
+def test_a_one_millisecond_request_timeout_is_kept(monkeypatch) -> None:
+    created: list[dict] = []
+
+    def fake_client(**kwargs):
+        created.append(kwargs)
+        return FakeClient()
+
+    monkeypatch.setattr(gemini.genai, "Client", fake_client)
+
+    gemini.GeminiProvider("synthetic-key", request_timeout_seconds=0.001)
+
+    assert [kwargs["http_options"].timeout for kwargs in created] == [1]
+
+
 def test_an_injected_client_is_used_as_is_and_no_client_needs_a_key(monkeypatch) -> None:
     def fail(**kwargs):
         raise AssertionError("an injected client must not be replaced")
