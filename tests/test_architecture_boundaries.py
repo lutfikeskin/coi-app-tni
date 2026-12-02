@@ -17,7 +17,7 @@ def _python_files(*roots: Path):
 
 def test_extraction_gemini_sdk_is_confined_to_the_adapter():
     allowed = {
-        ROOT / "modules" / "extraction" / "gemini_transport.py",
+        ROOT / "policyextract" / "providers" / "gemini.py",
     }
     offenders: list[str] = []
     for path in _python_files(ROOT / "modules" / "extraction", ROOT / "policyextract"):

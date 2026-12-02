@@ -1191,6 +1191,38 @@ def test_moved_runner_modules_hold_no_app_persistence() -> None:
             assert word not in source, (module.__name__, word)
 
 
+# --- Milestone 3c: the Gemini adapter --------------------------------------------------
+
+
+def test_gemini_transport_is_a_partial_shim_over_the_library_provider() -> None:
+    from unittest.mock import MagicMock
+
+    from core.constants import GEMINI_MAX_OUTPUT_TOKENS
+    from modules.extraction import gemini_transport
+    from modules.extraction.host_hooks import DatabaseUsageMeter
+    from policyextract import errors
+    from policyextract.providers import gemini
+
+    assert issubclass(gemini_transport.GeminiTransport, gemini.GeminiProvider)
+    assert gemini_transport.GeminiTransport is not gemini.GeminiProvider
+    assert gemini_transport.GeminiTransportError is gemini.GeminiTransportError
+    assert gemini_transport.SYSTEM_INSTRUCTION is gemini.SYSTEM_INSTRUCTION
+    assert gemini_transport.__all__ == ["GeminiTransport"]
+    # Run records and job logs store the class name; a budget refusal is still
+    # recorded as GeminiTransportError.
+    assert gemini.GeminiTransportError.__name__ == "GeminiTransportError"
+    assert issubclass(gemini.GeminiTransportError, errors.ProviderBudgetExceeded)
+    assert not issubclass(gemini.GeminiTransportError, errors.UnsupportedMediaError)
+
+    usage_service = MagicMock()
+    transport = gemini_transport.GeminiTransport(client=object(), usage_service=usage_service)
+    assert transport.usage_service is usage_service
+    assert isinstance(transport._usage_meter, DatabaseUsageMeter)
+    assert transport._usage_meter.usage_service is usage_service
+    assert transport._daily_budget_usd == transport._usage_meter.daily_limit
+    assert transport._max_output_tokens == GEMINI_MAX_OUTPUT_TOKENS
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -1233,6 +1265,7 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/extraction_postprocess.py",
         "modules/extraction/extraction_response.py",
         "modules/extraction/extraction_types.py",
+        "modules/extraction/gemini_transport.py",
         "modules/extraction/gl_flat_limits.py",
         "modules/extraction/knowledge_base.py",
         "modules/extraction/legacy_repairs.py",
@@ -1299,15 +1332,14 @@ def test_marked_shim_list_is_exactly_the_app_files_carrying_the_marker() -> None
     assert marked == _MARKED_SHIMS, (sorted(marked - _MARKED_SHIMS), sorted(_MARKED_SHIMS - marked))
 
 
-# The application's extraction adapter layer after Milestone 3b: the composition root,
-# the Gemini adapter (until Milestone 3c), the host hooks and configuration, the
-# evaluation harness (until Milestone 5) and the package inits that keep lazy names.
-# Every other module under modules/extraction/ is a compatibility shim.
+# The application's extraction adapter layer after Milestone 3c: the composition root,
+# the host hooks and configuration, the evaluation harness (until Milestone 5) and the
+# package inits that keep lazy names. Every other module under modules/extraction/ is a
+# compatibility shim; the Gemini adapter became one in Milestone 3c.
 _EXTRACTION_ADAPTER_LAYER = frozenset(
     {
         "modules/extraction/__init__.py",
         "modules/extraction/entry.py",
-        "modules/extraction/gemini_transport.py",
         "modules/extraction/host_config.py",
         "modules/extraction/host_hooks.py",
         "modules/extraction/products/__init__.py",

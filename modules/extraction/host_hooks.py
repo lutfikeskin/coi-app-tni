@@ -1,17 +1,18 @@
 """The application's implementations of the library hooks.
 
 ``DatabaseUsageMeter`` keeps budget and usage in the ``api_usage`` table through
-``UsageService``, each call in its own short accounting session, exactly as
-``GeminiTransport`` does today. ``DatabaseRunObserver`` records runs, steps and events
-through ``ExtractionRunService`` and ``persist_event`` with the pipeline's rollback
-and warning behaviour. Since Milestone 3b of the extraction library ExecPlan the
-application's pipeline (``modules.extraction.pipeline.ExtractionPipeline``, the library
-runner wired to these hooks) writes its runs, steps and events through
-``DatabaseRunObserver`` and reads prices from ``DatabaseUsageMeter``. The Gemini
-transport still reserves and settles usage through ``UsageService`` itself; it
-switches to ``DatabaseUsageMeter`` when it moves into the library (Milestone 3c), and
-the equivalence tests in ``tests/test_host_hooks.py`` keep the two paths the same
-until then.
+``UsageService``, each call in its own short accounting session, as the Gemini
+adapter did before it moved into the library. ``DatabaseRunObserver`` records runs,
+steps and events through ``ExtractionRunService`` and ``persist_event`` with the
+pipeline's rollback and warning behaviour. Since Milestone 3b of the extraction
+library ExecPlan the application's pipeline
+(``modules.extraction.pipeline.ExtractionPipeline``, the library runner wired to these
+hooks) writes its runs, steps and events through ``DatabaseRunObserver`` and reads
+prices from ``DatabaseUsageMeter``. Since Milestone 3c the Gemini provider
+(``policyextract.providers.gemini``, built by the ``GeminiTransport`` shim in
+``modules/extraction/gemini_transport.py``) reserves, settles, releases and records
+budget refusals through ``DatabaseUsageMeter``; ``tests/library/test_gemini_rows.py``
+pins the rows it writes to literal values taken before the move.
 """
 
 from __future__ import annotations
@@ -141,6 +142,23 @@ class DatabaseUsageMeter:
     def release(self, reservation: object) -> None:
         with self._accounting_session() as session:
             self._service_for(session).release_usage(int(reservation))
+
+    def refused(
+        self, *, model: str, request_type: str, correlation_id: str | None, message: str
+    ) -> None:
+        """Write the ``budget_blocked`` row: no tokens, no latency, the refusal message."""
+        with self._accounting_session() as session:
+            self._service_for(session).log_usage(
+                model_name=model,
+                input_tokens=0,
+                output_tokens=0,
+                request_type=request_type,
+                cached_input_tokens=0,
+                status="budget_blocked",
+                correlation_id=correlation_id,
+                error_message=message,
+                latency_ms=0,
+            )
 
     def pricing(self, model: str) -> Mapping[str, float]:
         table = self.usage_service.PRICING
