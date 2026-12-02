@@ -94,6 +94,7 @@ mode. Production topology and service-role rules: `docs/OPERATIONS.md`.
 
 ```bash
 python scripts/run_extraction_evaluation.py                           # no-provider readiness + fixture inventory
+python scripts/run_extraction_evaluation.py --product commercial_auto  # one product's fixtures vs tests/accuracy_baselines/<product>.json
 ACCURACY_ALLOW_LIVE=1 python scripts/run_extraction_evaluation.py     # live metrics, needs GEMINI_API_KEY
 pytest tests/test_accuracy.py -v                                      # live accuracy suite
 ```

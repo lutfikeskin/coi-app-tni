@@ -74,6 +74,8 @@ The evaluation entry point is:
 .\.venv\Scripts\python.exe scripts\run_extraction_evaluation.py
 ```
 
+Add `--product <name>` (a registered product module such as `commercial_auto` or `personal_auto`) to evaluate only that product's fixtures against its own baseline, `tests/accuracy_baselines/<product>.json`; a product without one reports `baseline_unavailable`.
+
 Without `ACCURACY_ALLOW_LIVE=1`, the command performs provider-free fixture inventory and readiness checks. Provider-backed runs require `GEMINI_API_KEY`, an explicit positive `ACCURACY_MAX_PROVIDER_COST_USD`, and a selected tier. `ACCURACY_TIER` is `sanitized`, `private`, or `release`; `ACCURACY_MAX_CASES` bounds the run. Release readiness requires the manifest's required sanitized fixtures and the configured private holdout corpus. The private corpus path is supplied by `EXTRACTION_PRIVATE_ACCURACY_ROOT` and stays outside the repository.
 
 The committed manifest is [`tests/accuracy_manifest.json`](../tests/accuracy_manifest.json), and the tracked reference is [`tests/accuracy_baseline.json`](../tests/accuracy_baseline.json). Reports are written under the ignored `artifacts/` directory. Reports contain aggregate metrics, contract identity, and bounded diagnostics; they must not contain document text, expected or extracted values, or customer identifiers. A finite fixture corpus describes measured behavior for that cohort and does not establish universal accuracy.
