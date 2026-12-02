@@ -1039,6 +1039,101 @@ def test_run_live_cases_never_starts_a_case_the_remaining_budget_cannot_cover(
     assert report["case_count"] == 1
 
 
+def test_run_live_cases_with_a_product_sends_only_that_products_cases(tmp_path, monkeypatch):
+    def write_pair(directory, name, policy_type):
+        golden_path = directory / f"{name}.json"
+        pdf_path = directory / f"{name}.pdf"
+        golden_path.write_text(
+            json.dumps(
+                {
+                    "_meta": {
+                        "carrier": "default",
+                        "document_type": "declarations_page",
+                        "policy_type": policy_type,
+                        "compare_mode": "flat",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        pdf_path.write_bytes(f"%PDF-{name}".encode())
+        return {
+            "id": name,
+            "tier": "sanitized",
+            "carrier": "default",
+            "document_type": "declarations_page",
+            "policy_type": policy_type,
+            "scanned": False,
+            "compare_mode": "flat",
+            "pdf_path": str(pdf_path),
+            "golden_path": str(golden_path),
+        }
+
+    sanitized = tmp_path / "sanitized"
+    sanitized.mkdir()
+    manifest = {
+        "schema_version": 2,
+        "required_release_fixture_count": 3,
+        "required_private_holdout_count": 0,
+        "fixtures": [
+            write_pair(sanitized, "ca-one", "commercial_auto"),
+            write_pair(sanitized, "pa-one", "personal_auto"),
+            write_pair(sanitized, "ca-two", "commercial_auto"),
+            write_pair(sanitized, "pa-two", "personal_auto"),
+        ],
+    }
+    private = tmp_path / "private"
+    private.mkdir()
+    write_pair(private, "held-ca", "commercial_auto")
+    write_pair(private, "held-pa", "personal_auto")
+    monkeypatch.setattr(accuracy_harness, "load_accuracy_manifest", lambda: manifest)
+    monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(private))
+
+    sent = []
+
+    def process_pdf(pdf_bytes, *, api_key, force_refresh):
+        sent.append(pdf_bytes.decode().removeprefix("%PDF-"))
+        return ({"fake": "extraction-result"}, {"duration_ms": 100, "cost": 0.01}, None)
+
+    class FakeComparison:
+        def safe_dict(self):
+            return {"compare_mode": "flat", "checks": []}
+
+    from core import extraction_canonical, extraction_compare
+    from modules import extraction
+
+    monkeypatch.setattr(
+        extraction_canonical,
+        "canonicalize_extraction_payload",
+        lambda payload: payload,
+    )
+    monkeypatch.setattr(
+        extraction_compare,
+        "compare_extraction_details",
+        lambda *args, **kwargs: FakeComparison(),
+    )
+    monkeypatch.setattr(extraction, "process_pdf", process_pdf)
+
+    personal = evaluation_live._run_live_cases(
+        "environment-only-key", max_cases=10, tier="release", product="personal_auto"
+    )
+    assert sent == ["pa-one", "pa-two", "held-pa"]
+    assert personal["available_case_count"] == 3
+    assert personal["case_count"] == 3
+
+    sent.clear()
+    commercial = evaluation_live._run_live_cases(
+        "environment-only-key", max_cases=10, tier="sanitized", product="commercial_auto"
+    )
+    assert sent == ["ca-one", "ca-two"]
+    assert commercial["available_case_count"] == 2
+
+    sent.clear()
+    everything = evaluation_live._run_live_cases("environment-only-key", max_cases=10)
+    assert sent == ["ca-one", "pa-one", "ca-two", "pa-two"]
+    assert everything["available_case_count"] == 4
+
+
 @pytest.mark.parametrize(
     ("tier", "max_cases", "repeat_count", "cost_cap", "expected_reason"),
     [
