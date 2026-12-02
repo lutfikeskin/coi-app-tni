@@ -30,7 +30,7 @@ except ImportError as exc:
         name=exc.name or "google.genai",
     ) from exc
 
-from policyextract._logging import log_event
+from policyextract._logging import log_event, logger
 from policyextract._redaction import error_summary
 from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
@@ -50,6 +50,37 @@ _DEFAULT_CONFIG = ExtractorConfig()
 
 _DELETE_MAX_RETRIES = 2
 _DELETE_RETRY_BACKOFF_SECONDS = 0.5
+
+_SDK_TYPES_LOCK = threading.Lock()
+_sdk_types_built = False
+
+
+def _build_sdk_types() -> None:
+    """Build the schema of every google-genai type once per process, under a lock.
+
+    The SDK defers each pydantic type's schema to its first use, and two threads that
+    build the same one at once can fail with ``AttributeError`` (no
+    ``__pydantic_core_schema__``). Building them all before the first client or request
+    lets threads share a provider from its first call. It is best effort: a type that
+    cannot be built now is left to build on first use, as before.
+    """
+    global _sdk_types_built
+    if _sdk_types_built:
+        return
+    with _SDK_TYPES_LOCK:
+        if _sdk_types_built:
+            return
+        for value in list(vars(types).values()):
+            if isinstance(value, type) and getattr(value, "__pydantic_complete__", True) is False:
+                try:
+                    value.model_rebuild(raise_errors=False)
+                except Exception as exc:
+                    logger.debug(
+                        "gemini.sdk_type_build_deferred type=%s error_class=%s",
+                        value.__name__,
+                        type(exc).__name__,
+                    )
+        _sdk_types_built = True
 
 
 class GeminiTransportError(ProviderBudgetExceeded):
@@ -72,9 +103,10 @@ class GeminiProvider:
     after; it defaults to ``UnlimitedUsageMeter``. ``daily_budget_usd`` is only
     the amount the budget-refusal message and event report.
 
-    One provider may be shared across threads: the per-correlation retry totals
-    are guarded by a lock, and ``last_call_retries`` reports the most recent call
-    made by the calling thread.
+    One provider may be shared across threads: the SDK's types are built once before
+    the first client or request, the per-correlation retry totals are guarded by a
+    lock, and ``last_call_retries`` reports the most recent call made by the calling
+    thread.
     """
 
     def __init__(
@@ -87,6 +119,7 @@ class GeminiProvider:
         client=None,
         daily_budget_usd: float | None = None,
     ):
+        _build_sdk_types()
         if client is None:
             if api_key is None:
                 raise TypeError("api_key is required when client is not injected")

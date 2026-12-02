@@ -9,8 +9,12 @@ without touching the process-wide ``time.sleep``. All data is synthetic.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+import textwrap
 import threading
 import time as real_time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -294,6 +298,96 @@ def test_last_call_retries_is_the_calling_threads_most_recent_call(sleeps) -> No
     provider.generate_structured(_request(correlation_id="corr-a"))
     assert provider.last_call_retries() == 0
     assert provider.retries_for("corr-a") == 1
+
+
+_FRESH_PROCESS_SHARING_SCRIPT = textwrap.dedent(
+    """
+    import sys
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    # A tiny switch interval makes the threads interleave inside the SDK's first
+    # schema builds, where the race lives.
+    sys.setswitchinterval(1e-6)
+
+    from google.genai import types
+
+    from policyextract.providers import gemini
+    from policyextract.providers.base import StructuredGenerationRequest
+
+    sdk_types = (types.HttpOptions, types.ThinkingConfig, types.GenerateContentConfig)
+    print("fresh", [t.__pydantic_complete__ for t in sdk_types])
+    class Models:
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.calls = 0
+
+        def generate_content(self, *, model, contents, config):
+            with self.lock:
+                self.calls += 1
+            return SimpleNamespace(text="{}", usage_metadata=None, response_id="resp-1")
+
+    client = SimpleNamespace(files=MagicMock(), models=Models())
+    provider = gemini.GeminiProvider(client=client)
+    print("built", [t.__pydantic_complete__ for t in sdk_types])
+
+    threads_count = 8
+    start = threading.Barrier(threads_count)
+    errors = []
+
+    def worker():
+        start.wait(timeout=30)
+        for _ in range(3):
+            try:
+                provider.generate_structured(
+                    StructuredGenerationRequest(
+                        model="synthetic-model",
+                        prompt="extract this",
+                        response_schema={"type": "OBJECT"},
+                    )
+                )
+            except Exception as exc:
+                errors.append(type(exc).__name__ + ": " + str(exc)[:200])
+
+    threads = [threading.Thread(target=worker) for _ in range(threads_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    print("alive", sum(thread.is_alive() for thread in threads))
+    print("calls", client.models.calls)
+    print("errors", errors)
+    """
+)
+
+
+def test_threads_share_a_new_provider_from_its_first_call_in_a_fresh_process() -> None:
+    # google-genai builds each request type's schema on first use, and threads that
+    # build one at the same time fail with AttributeError. The provider builds them
+    # before its first request, so a fresh process with eight threads on one new
+    # provider gets no error. Each run is a new interpreter, so the types start unbuilt.
+    repo_root = Path(__file__).resolve().parents[2]
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(repo_root)
+    for _ in range(3):
+        result = subprocess.run(
+            [sys.executable, "-c", _FRESH_PROCESS_SHARING_SCRIPT],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+        output = result.stdout + result.stderr
+        assert result.returncode == 0, output
+        lines = dict(line.split(" ", 1) for line in result.stdout.splitlines())
+        assert lines["built"] == "[True, True, True]", output
+        assert lines["alive"] == "0", output
+        assert lines["calls"] == "24", output
+        assert lines["errors"] == "[]", output
 
 
 # --- budget refusal -----------------------------------------------------------------------
