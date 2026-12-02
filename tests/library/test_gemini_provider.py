@@ -453,6 +453,41 @@ def test_budget_refusal_is_reported_to_the_meter_once() -> None:
     client.models.generate_content.assert_not_called()
 
 
+def test_budget_refusal_works_with_a_meter_that_has_no_refused_method(sleeps) -> None:
+    # A host meter written to the four-method protocol of Milestones 3a and 3b.
+    class FourMethodMeter:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def reserve(self, *, model, request_type, correlation_id) -> object | None:
+            self.calls.append("reserve")  # no reservation: the budget is spent
+            return None
+
+        def settle(self, reservation, **kwargs) -> None:
+            self.calls.append("settle")
+
+        def release(self, reservation) -> None:
+            self.calls.append("release")
+
+        def pricing(self, model):
+            raise AssertionError("the provider must never ask the meter for pricing")
+
+    client = FakeClient()
+    meter = FourMethodMeter()
+    provider = gemini.GeminiProvider(client=client, usage_meter=meter, daily_budget_usd=1.25)
+
+    with pytest.raises(ProviderBudgetExceeded) as raised:
+        provider.generate_structured(_request(correlation_id="corr-refused"))
+
+    assert type(raised.value) is gemini.GeminiTransportError
+    assert str(raised.value) == (
+        "STOPS: API Daily Quota Exceeded ($1.25). Processing halted to prevent billing."
+    )
+    assert meter.calls == ["reserve"]
+    client.models.generate_content.assert_not_called()
+    assert sleeps == []
+
+
 # --- client construction and request configuration ----------------------------------------
 
 

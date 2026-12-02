@@ -70,6 +70,10 @@ class UsageMeter(Protocol):
     be sent, and the provider then reports the refused call through ``refused``.
     Every reservation is either settled with the call's outcome or released when no
     billable work happened.
+
+    ``refused`` was added in Milestone 3c and is optional: a provider calls it only
+    when the meter has it, so a meter with the first four methods still refuses
+    (and is then not an instance of this protocol at runtime).
     """
 
     def reserve(

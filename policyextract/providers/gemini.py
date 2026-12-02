@@ -101,8 +101,9 @@ class GeminiProvider:
     opaque references everywhere else in the extraction runtime.
 
     ``usage_meter`` reserves budget before each call and settles or releases it
-    after; it defaults to ``UnlimitedUsageMeter``. ``daily_budget_usd`` is only
-    the amount the budget-refusal message and event report.
+    after; it defaults to ``UnlimitedUsageMeter``. A refused call is reported to the
+    meter's ``refused`` when it has one. ``daily_budget_usd`` is only the amount the
+    budget-refusal message and event report.
 
     One provider may be shared across threads: the SDK's types are built once before
     the first client or request, the per-correlation retry totals are guarded by a
@@ -302,12 +303,16 @@ class GeminiProvider:
         )
         if reservation_id is None:
             message = self._budget_refusal_message()
-            self._usage_meter.refused(
-                model=request.model,
-                request_type=request.request_type,
-                correlation_id=correlation_id,
-                message=message,
-            )
+            # ``refused`` arrived with Milestone 3c; a meter written to the earlier
+            # four-method protocol still refuses, it just gets no report.
+            refused = getattr(self._usage_meter, "refused", None)
+            if refused is not None:
+                refused(
+                    model=request.model,
+                    request_type=request.request_type,
+                    correlation_id=correlation_id,
+                    message=message,
+                )
             log_event(
                 "llm_budget_blocked",
                 level="warning",
