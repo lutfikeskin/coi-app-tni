@@ -18,6 +18,7 @@ from policyextract.ontology.vocabulary import AUTO_POLICY_TYPES, COVERAGE_EXTRAC
 from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
 from policyextract.products.commercial_auto.prompts import commercial_auto_policy_scope_block
 from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+from policyextract.products.personal_auto.schema import PERSONAL_AUTO_POLICY_SCHEMA
 from policyextract.prompting.prompts import (
     CLASSIFY_POLICY_PROMPT,
     get_extract_all_prompt,
@@ -29,7 +30,6 @@ from policyextract.prompting.schemas import (
     COI_SUMMARY_SCHEMA,
     COMPLETE_POLICY_SCHEMA,
     ENDORSEMENT_SCHEMA,
-    PERSONAL_AUTO_POLICY_SCHEMA,
 )
 
 POLICY_TYPE_ENUM: tuple[str, ...] = tuple(
@@ -70,6 +70,11 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "products" / "commercial_auto" / "ontology.py",
     _PACKAGE_ROOT / "products" / "commercial_auto" / "profile.py",
     _PACKAGE_ROOT / "products" / "commercial_auto" / "routing.py",
+    # Personal Auto's prompt spec, schema and profile, moved out of the shared
+    # prompt and schema builders and product_profiles.py in Milestone 3d.
+    _PACKAGE_ROOT / "products" / "personal_auto" / "schema.py",
+    _PACKAGE_ROOT / "products" / "personal_auto" / "prompts.py",
+    _PACKAGE_ROOT / "products" / "personal_auto" / "profile.py",
 )
 
 # Validation and one-pass verification are part of the cached-result contract,
@@ -79,6 +84,7 @@ _VERIFICATION_HASH_FILES = (
     _PACKAGE_ROOT / "products" / "commercial_auto" / "validators.py",
     _PACKAGE_ROOT / "products" / "commercial_auto" / "verification.py",
     _PACKAGE_ROOT / "validation" / "personal_auto.py",
+    _PACKAGE_ROOT / "products" / "personal_auto" / "validators.py",
     _PACKAGE_ROOT / "validation" / "result.py",
     # normalize_naic, used by the Commercial and Personal Auto validators.
     _PACKAGE_ROOT / "_util" / "naic.py",

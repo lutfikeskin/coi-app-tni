@@ -722,14 +722,18 @@ def test_library_prompting_and_product_package_inits_import_nothing() -> None:
 def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> None:
     # Each import that broke a cycle in the app package stays inside its function and
     # now names the library module.
-    from policyextract.products import product_profiles
     from policyextract.products.commercial_auto import profile
+    from policyextract.products.personal_auto import profile as personal_auto_profile
     from policyextract.prompting import prompts, schemas
 
+    # Milestone 3d step 3 moved Personal Auto's profile, and its lazy validator
+    # import, from product_profiles to the Personal Auto package. The generic
+    # fallback that imported policyextract.validation for other policy types went
+    # with it: only personal_auto ever constructed that profile.
     expected = {
         schemas: {"policyextract.products.commercial_auto.schema"},
         prompts: {"policyextract.products.product_profiles"},
-        product_profiles: {"policyextract.validation", "policyextract.validation.personal_auto"},
+        personal_auto_profile: {"policyextract.validation.personal_auto"},
         profile: {"policyextract.prompting.prompts"},
     }
     for module, lazy_targets in expected.items():
@@ -1489,6 +1493,14 @@ _MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
     "policyextract.products.personal_auto.manifest": "new data-only manifest",
     "policyextract.products.legacy_stubs": "docstring-only package",
     "policyextract.products.legacy_stubs.manifest": "new data-only manifest",
+    # Step 3 of Milestone 3d: the Personal Auto package. Its pieces were cut out of
+    # paired modules (prompting.prompts, prompting.schemas, product_profiles), which
+    # keep re-exporting them; the old app path of the profile is the product_profiles
+    # shim. tests/products/test_registry_contract.py and test_isolation.py cover them.
+    "policyextract.products.personal_auto.schema": "moved out of prompting.schemas",
+    "policyextract.products.personal_auto.prompts": "moved out of prompting.prompts",
+    "policyextract.products.personal_auto.profile": "moved out of product_profiles",
+    "policyextract.products.personal_auto.validators": "reference to validation",
 }
 
 

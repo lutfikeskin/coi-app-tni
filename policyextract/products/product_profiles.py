@@ -1,14 +1,20 @@
-"""Small product extension contract; auto behavior remains the current default."""
+"""Small product extension contract; auto behavior remains the current default.
+
+``_PROFILES`` holds one profile per product the registry enables, in the
+registry's product order (Personal Auto, then Commercial Auto). Legacy stubs are
+never profiles. The registry refuses to build when an enabled manifest has no
+profile here, or a profile has no enabled manifest.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterable
 from typing import Protocol
 
-from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
-from policyextract.prompting.schemas import build_complete_policy_schema
+from policyextract.registry import RegistryConflictError, default_registry
 
 from .commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from .personal_auto.profile import PERSONAL_AUTO_PROFILE, PersonalAutoProductProfile
 
 
 class ExtractionProductProfile(Protocol):
@@ -17,6 +23,7 @@ class ExtractionProductProfile(Protocol):
     def response_schema(self, extraction_goal: str) -> dict: ...
     def compact_registry_json(self) -> str: ...
     def prompt_scope(self) -> str: ...
+    def full_policy_prompt_spec(self): ...
     def validate_and_enrich(self, final_result: dict, context, processor) -> None: ...
     def validate_result(self, final_result: dict, context=None, processor=None): ...
     def verification_targets(self, final_result: dict, validation): ...
@@ -27,51 +34,36 @@ class ExtractionProductProfile(Protocol):
     def evaluation_requirements(self) -> dict: ...
 
 
-@dataclass(frozen=True)
-class AutoProductProfile:
-    policy_type: str
-
-    def response_schema(self, extraction_goal: str) -> dict:
-        return build_complete_policy_schema(self.policy_type)
-
-    def compact_registry_json(self) -> str:
-        return get_cached_registry_json(self.policy_type)
-
-    def prompt_scope(self) -> str:
-        return self.policy_type
-
-    def validate_and_enrich(self, final_result: dict, context, processor) -> None:
-        # Existing shared assembly remains authoritative; this hook is reserved
-        # for new products so adding a product does not grow global conditionals.
-        return None
-
-    def validate_result(self, final_result: dict, context=None, processor=None):
-        if self.policy_type == "personal_auto":
-            from policyextract.validation.personal_auto import validate_personal_auto
-
-            return validate_personal_auto(final_result, context, processor)
-
-        from policyextract.validation import ValidationResult
-
-        return ValidationResult()
-
-    def verification_targets(self, final_result: dict, validation):
-        return ()
-
-    def build_targeted_verification_request(self, targets, **kwargs):
-        return None
-
-    def apply_targeted_verification(self, text, final_result: dict, targets, *, page_count):
-        return None
-
-    def evaluation_requirements(self) -> dict:
-        return {"requires_live_fixture": True, "product": self.policy_type}
+# The name Personal Auto's profile had before it had a package.
+AutoProductProfile = PersonalAutoProductProfile
 
 
-_PROFILES: dict[str, ExtractionProductProfile] = {
-    "personal_auto": AutoProductProfile("personal_auto"),
-    "commercial_auto": COMMERCIAL_AUTO_PROFILE,
-}
+def _profiles_for_enabled_products(
+    registry,
+    profiles: Iterable[ExtractionProductProfile],
+) -> dict[str, ExtractionProductProfile]:
+    """Map each enabled product id to its profile, in the registry's product order."""
+    by_product: dict[str, ExtractionProductProfile] = {}
+    for profile in profiles:
+        if profile.policy_type in by_product:
+            raise RegistryConflictError(f"two profiles for product {profile.policy_type}", __name__)
+        by_product[profile.policy_type] = profile
+    enabled = registry.enabled_product_ids()
+    without_profile = [product for product in enabled if product not in by_product]
+    without_manifest = [product for product in by_product if product not in enabled]
+    if without_profile or without_manifest:
+        raise RegistryConflictError(
+            f"enabled products without a profile {without_profile}; profiles without "
+            f"an enabled manifest {without_manifest}",
+            __name__,
+        )
+    return {product: by_product[product] for product in enabled}
+
+
+_PROFILES: dict[str, ExtractionProductProfile] = _profiles_for_enabled_products(
+    default_registry(),
+    (PERSONAL_AUTO_PROFILE, COMMERCIAL_AUTO_PROFILE),
+)
 
 
 def get_product_profile(

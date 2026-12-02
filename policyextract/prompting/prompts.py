@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 GLOBAL_EXTRACTION_PRINCIPLES = """
     GLOBAL EXTRACTION PRINCIPLES:
     - Extract from tables, key-value blocks, or prose.
@@ -81,6 +83,70 @@ AUTO_POLICY_SCOPE_BLOCK = """
     """
 
 
+@dataclass(frozen=True, kw_only=True)
+class FullPolicyPromptSpec:
+    """The product-owned pieces of the full-policy extraction prompt.
+
+    A registered product returns one from ``full_policy_prompt_spec()``; every
+    other policy type gets the default spec below. ``confidence_fields`` are the
+    critical fields that need a sibling ``<field>_confidence``; an empty
+    ``compliance_block`` and ``compliance_note`` mean the product has no
+    compliance output.
+    """
+
+    scope_block: str
+    confidence_fields: tuple[str, ...]
+    ntl_guidance: str
+    compliance_block: str
+    output_keys: str
+    compliance_note: str
+
+
+# The default spec, for policy types without a registered product module. Its
+# literals are the ones every non-Personal-Auto prompt used before the product
+# modules owned their prompt pieces.
+_DEFAULT_CONFIDENCE_FIELDS = (
+    "policy_number",
+    "effective_date",
+    "expiration_date",
+    "liability_limit",
+    "cargo_limit",
+    "premium",
+    "insured_name",
+    "carrier_name",
+    "underwriter_name",
+)
+_DEFAULT_NTL_GUIDANCE = (
+    "\n    - Separate Primary Commercial Auto Liability (AUTO_LIAB_CSL/BI/PD) from "
+    "Non-Trucking/Bobtail/Unladen (NTL, BOBTAIL_LIAB, UNLADEN_LIAB; family "
+    "non_trucking_liability); never map NTL/Bobtail/Unladen to AUTO_LIAB_CSL."
+)
+_DEFAULT_COMPLIANCE_BLOCK = """
+    --- COMPLIANCE (optional) ---
+    - If MCS-90, MC #, USDOT, or Drive Other Car (e.g. CA 99 10) is visible, set compliance and/or policy motor_carrier_id / mcs90_noted / drive_other_car_note. For multiple DOC individuals/forms, set compliance.doc_endorsements as a list of { "form_id", "named_individuals" }.
+    """
+_DEFAULT_OUTPUT_KEYS = "classification, policy, compliance, coverages, vehicles, drivers"
+_DEFAULT_COMPLIANCE_NOTE = '\n    Use "compliance": {} if nothing applies.'
+
+
+def _full_policy_prompt_spec(policy_type: str) -> FullPolicyPromptSpec:
+    """The registered product's prompt spec, or the default one, read at call time."""
+    from policyextract.products.product_profiles import get_product_profile
+
+    profile = get_product_profile(policy_type)
+    spec_fn = getattr(profile, "full_policy_prompt_spec", None) if profile else None
+    if callable(spec_fn):
+        return spec_fn()
+    return FullPolicyPromptSpec(
+        scope_block=_get_policy_scope_block(policy_type),
+        confidence_fields=_DEFAULT_CONFIDENCE_FIELDS,
+        ntl_guidance=_DEFAULT_NTL_GUIDANCE,
+        compliance_block=_DEFAULT_COMPLIANCE_BLOCK,
+        output_keys=_DEFAULT_OUTPUT_KEYS,
+        compliance_note=_DEFAULT_COMPLIANCE_NOTE,
+    )
+
+
 def get_extract_all_prompt(
     registry_text: str,
     user_policy_type: str | None = None,
@@ -89,7 +155,7 @@ def get_extract_all_prompt(
     unreliable_fields: list[str] | None = None,
 ) -> str:
     prompt_policy_type = user_policy_type or scoped_policy_type or "unknown"
-    is_personal_auto = prompt_policy_type == "personal_auto"
+    spec = _full_policy_prompt_spec(prompt_policy_type)
 
     if user_policy_type:
         classification_block = f"""
@@ -124,28 +190,7 @@ def get_extract_all_prompt(
     - business_name: populate ONLY when the named insured is a business entity (LLC, Inc., Corp., Co., Ltd., Trust, or includes "DBA"/"trading as" with a company name). Capture the entity name exactly as printed. For "John Smith DBA Smith Trucking" set insured_name="John Smith" and business_name="Smith Trucking". If the named insured is one or more individuals with no business qualifier, leave business_name null.
     """
 
-    if is_personal_auto:
-        confidence_fields = (
-            "    - policy_number\n"
-            "    - effective_date\n"
-            "    - expiration_date\n"
-            "    - premium\n"
-            "    - insured_name\n"
-            "    - carrier_name\n"
-            "    - underwriter_name"
-        )
-    else:
-        confidence_fields = (
-            "    - policy_number\n"
-            "    - effective_date\n"
-            "    - expiration_date\n"
-            "    - liability_limit\n"
-            "    - cargo_limit\n"
-            "    - premium\n"
-            "    - insured_name\n"
-            "    - carrier_name\n"
-            "    - underwriter_name"
-        )
+    confidence_fields = "\n".join(f"    - {field}" for field in spec.confidence_fields)
     confidence_block = f"""
     --- FIELD CONFIDENCE ---
     For each critical field below, also return a sibling <fieldname>_confidence value:
@@ -163,17 +208,9 @@ def get_extract_all_prompt(
     Pay special attention: {formatted}.
     """
 
-    policy_scope_block = _get_policy_scope_block(prompt_policy_type)
+    policy_scope_block = spec.scope_block
 
-    ntl_guidance = (
-        ""
-        if is_personal_auto
-        else (
-            "\n    - Separate Primary Commercial Auto Liability (AUTO_LIAB_CSL/BI/PD) from "
-            "Non-Trucking/Bobtail/Unladen (NTL, BOBTAIL_LIAB, UNLADEN_LIAB; family "
-            "non_trucking_liability); never map NTL/Bobtail/Unladen to AUTO_LIAB_CSL."
-        )
-    )
+    ntl_guidance = spec.ntl_guidance
     coverage_block = f"""
     --- COVERAGE MAPPING ---
     - Map visible rows to registry coverage_code values; `a` lists compact aliases.
@@ -184,17 +221,9 @@ def get_extract_all_prompt(
     - REGISTRY: {registry_text}
     """
 
-    if is_personal_auto:
-        compliance_block = ""
-        output_keys = "classification, policy, coverages, vehicles, drivers"
-        compliance_note = ""
-    else:
-        compliance_block = """
-    --- COMPLIANCE (optional) ---
-    - If MCS-90, MC #, USDOT, or Drive Other Car (e.g. CA 99 10) is visible, set compliance and/or policy motor_carrier_id / mcs90_noted / drive_other_car_note. For multiple DOC individuals/forms, set compliance.doc_endorsements as a list of { "form_id", "named_individuals" }.
-    """
-        output_keys = "classification, policy, compliance, coverages, vehicles, drivers"
-        compliance_note = '\n    Use "compliance": {} if nothing applies.'
+    compliance_block = spec.compliance_block
+    output_keys = spec.output_keys
+    compliance_note = spec.compliance_note
 
     core = (
         GLOBAL_EXTRACTION_PRINCIPLES
@@ -253,8 +282,6 @@ def _get_policy_scope_block(policy_type: str | None) -> str:
     - Extract visible coverages, limits, deductibles, and vehicle links when explicitly present.
     """
 
-    if policy_type == "personal_auto":
-        return AUTO_POLICY_SCOPE_BLOCK
     if policy_type in {"general_liability", "bop", "commercial_package"}:
         return gl_block
     if policy_type == "motor_truck_cargo":

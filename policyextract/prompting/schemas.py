@@ -113,13 +113,6 @@ DECLARATIONS_SCHEMA = {
     ],
 }
 
-PERSONAL_AUTO_DECLARATIONS_SCHEMA = {
-    "type": "OBJECT",
-    "properties": dict(_BASE_DECLARATIONS_FIELDS),
-    "required": list(_BASE_DECLARATIONS_REQUIRED),
-}
-
-
 COMPLIANCE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -218,20 +211,6 @@ COVERAGE_SCHEMA = {
     },
 }
 
-PERSONAL_AUTO_COVERAGE_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "coverages": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": dict(_BASE_COVERAGE_ITEM_PROPS),
-            },
-        }
-    },
-}
-
-
 _BASE_VEHICLE_ITEM_PROPS = {
     "year": _nint(),
     "make": _nstr(),
@@ -265,19 +244,6 @@ VEHICLE_SCHEMA = {
     },
 }
 
-PERSONAL_AUTO_VEHICLE_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "vehicles": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": dict(_BASE_VEHICLE_ITEM_PROPS),
-            },
-        }
-    },
-}
-
 DRIVER_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -296,30 +262,20 @@ DRIVER_SCHEMA = {
 }
 
 
-PERSONAL_AUTO_POLICY_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "classification": CLASSIFICATION_SCHEMA,
-        "policy": PERSONAL_AUTO_DECLARATIONS_SCHEMA,
-        "coverages": PERSONAL_AUTO_COVERAGE_SCHEMA["properties"]["coverages"],
-        "vehicles": PERSONAL_AUTO_VEHICLE_SCHEMA["properties"]["vehicles"],
-        "drivers": DRIVER_SCHEMA["properties"]["drivers"],
-    },
-    "required": ["classification", "policy", "coverages", "vehicles", "drivers"],
-}
-
-
 def build_complete_policy_schema(policy_type: str | None) -> dict:
     """Return the response schema scoped to the given policy type.
 
-    Personal auto strips commercial-only fields (compliance block, motor_carrier_id,
-    hnoa, fl_pip_tier, covered_auto_symbols, etc.) so Gemini doesn't waste output
-    tokens emitting null placeholders for fields that never apply.
-    Commercial Auto's composed schema is owned by the product module; this builder
-    aliases that object for compatibility.
+    A registered product owns its full-policy schema: Personal Auto strips
+    commercial-only fields (compliance block, motor_carrier_id, hnoa, fl_pip_tier,
+    covered_auto_symbols, etc.) so Gemini doesn't waste output tokens emitting null
+    placeholders for fields that never apply. Every other policy type gets the
+    Commercial Auto schema, as before the product modules existed.
     """
-    if policy_type == "personal_auto":
-        return PERSONAL_AUTO_POLICY_SCHEMA
+    from policyextract.products.product_profiles import get_product_profile
+
+    profile = get_product_profile(policy_type)
+    if profile is not None:
+        return profile.response_schema("full_policy")
     from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 
     return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
@@ -470,13 +426,30 @@ ENDORSEMENT_SCHEMA = {
 }
 
 
+# The Personal Auto compositions live in their product module and are re-exported
+# here lazily, as the same objects; an eager import would cycle, because the product
+# module builds them from the shared pieces above.
+_PERSONAL_AUTO_SCHEMA_NAMES = frozenset(
+    {
+        "PERSONAL_AUTO_COVERAGE_SCHEMA",
+        "PERSONAL_AUTO_DECLARATIONS_SCHEMA",
+        "PERSONAL_AUTO_POLICY_SCHEMA",
+        "PERSONAL_AUTO_VEHICLE_SCHEMA",
+    }
+)
+
+
 def __getattr__(name: str):
     if name == "COMPLETE_POLICY_SCHEMA":
         from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 
         return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    if name in _PERSONAL_AUTO_SCHEMA_NAMES:
+        from policyextract.products.personal_auto import schema as personal_auto_schema
+
+        return getattr(personal_auto_schema, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__():
-    return sorted(set(globals()) | {"COMPLETE_POLICY_SCHEMA"})
+    return sorted(set(globals()) | {"COMPLETE_POLICY_SCHEMA"} | _PERSONAL_AUTO_SCHEMA_NAMES)

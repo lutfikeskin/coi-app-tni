@@ -4,7 +4,8 @@ Transcribed from today's structures without a change in meaning: the family
 constraint and its forbidden cargo codes (redundant today, since cargo is not an
 allowed family, but kept verbatim), the vocabulary listing (codes whose
 ``policy_types`` named personal_auto) and one auto line holding every code the
-constraint admits. The validator is today's, in ``policyextract.validation``.
+constraint admits. The validator is today's, which stays in
+``policyextract.validation`` and is referenced from this package's ``validators``.
 Hooks are references, resolved by the product profile and the contract tests.
 """
 
@@ -62,7 +63,7 @@ MANIFEST = ProductManifest(
             coverages=tuple(CoverageUsage(code=code) for code in _CODES),
         ),
     ),
-    validators=("policyextract.validation.personal_auto:validate_personal_auto",),
+    validators=("policyextract.products.personal_auto.validators:validate_personal_auto",),
     legacy_constraint=LegacyConstraint(
         allowed_families=(
             CoverageFamily.AUTO_LIABILITY,
