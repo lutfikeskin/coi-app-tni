@@ -282,6 +282,36 @@ def test_product_alias_to_another_code_names_both_modules():
     _assert_names(error, PRODUCT_MODULE, FAMILY_A)
 
 
+def _product_alias_manifest(product_id: str, alias_code: str, alias: str) -> ProductManifest:
+    line = LineUsage(
+        line_id="auto",
+        lines_kind="commercial",
+        risk_units=(),
+        coverages=tuple(
+            CoverageUsage(code=code, product_aliases=(alias,) if code == alias_code else ())
+            for code in ("ALPHA", "BETA")
+        ),
+    )
+    return _manifest(product_id, lines=(line,))
+
+
+def test_two_products_sending_one_product_alias_to_different_codes_names_both():
+    families = [
+        (FAMILY_A, (_definition("ALPHA", 0),)),
+        (FAMILY_B, (_definition("BETA", 1),)),
+    ]
+    widget = _product_alias_manifest("widget", "ALPHA", "Probe Alias")
+    gadget_same = _product_alias_manifest("gadget", "ALPHA", "probe  alias")
+    gadget_other = _product_alias_manifest("gadget", "BETA", "probe alias")
+    # One alias sent to the same code by two products is allowed.
+    _build(families, [(PRODUCT_MODULE, (widget,)), (OTHER_PRODUCT_MODULE, (gadget_same,))])
+    error = _conflict(
+        families, [(PRODUCT_MODULE, (widget,)), (OTHER_PRODUCT_MODULE, (gadget_other,))]
+    )
+    assert "BETA" in str(error) and "ALPHA" in str(error)
+    _assert_names(error, PRODUCT_MODULE, OTHER_PRODUCT_MODULE)
+
+
 def test_product_declared_in_two_modules_names_both():
     error = _conflict(
         _alpha_family(),

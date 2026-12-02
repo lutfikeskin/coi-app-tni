@@ -168,7 +168,15 @@ def _check_manifest(
     definitions: dict[str, CoverageDefinition],
     definition_modules: dict[str, str],
     families: frozenset[str],
+    alias_targets: dict[str, tuple[str, str]],
 ) -> None:
+    """Check one manifest against the catalog.
+
+    ``alias_targets`` maps each normalized alias to its (code, module): the
+    catalog's aliases, then every product alias of the manifests checked before
+    this one. This manifest's product aliases are added to it, so a product alias
+    that another product already sends to a different code is refused.
+    """
     product = manifest.product_id
     try:
         parse_semver(manifest.version)
@@ -187,13 +195,6 @@ def _check_manifest(
             )
 
     seen: set[str] = set()
-    alias_targets: dict[str, tuple[str, str]] = {}
-    for definition in definitions.values():
-        for alias in (*definition.prompt_aliases, *definition.normalization_aliases):
-            alias_targets[_normalized_alias(alias)] = (
-                definition.code,
-                definition_modules[definition.code],
-            )
     for usage in manifest.usages():
         definition = definitions.get(usage.code)
         if definition is None:
@@ -289,6 +290,15 @@ def build_registry(
         raise RegistryConflictError(f"catalog version: {error}", "policyextract.catalog") from None
     definitions, definition_modules = _check_definitions(families)
     family_values = frozenset(definition.family for definition in definitions.values())
+    # Catalog aliases first; product aliases are added manifest by manifest and
+    # stay, so two products cannot send one alias to different codes.
+    alias_targets: dict[str, tuple[str, str]] = {}
+    for definition in definitions.values():
+        for alias in (*definition.prompt_aliases, *definition.normalization_aliases):
+            alias_targets[_normalized_alias(alias)] = (
+                definition.code,
+                definition_modules[definition.code],
+            )
 
     ordered_manifests: list[ProductManifest] = []
     manifest_modules: dict[str, str] = {}
@@ -301,7 +311,9 @@ def build_registry(
                     other,
                     module,
                 )
-            _check_manifest(manifest, module, definitions, definition_modules, family_values)
+            _check_manifest(
+                manifest, module, definitions, definition_modules, family_values, alias_targets
+            )
             manifest_modules[manifest.product_id] = module
             ordered_manifests.append(manifest)
 
