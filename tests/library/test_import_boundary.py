@@ -604,6 +604,141 @@ def test_library_walk_imports_the_moved_pipeline_packages(tmp_path: Path) -> Non
     assert not missing, f"not imported by the guarded walk: {missing}\n{_output(result)}"
 
 
+# Milestone 3c moved the Gemini adapter into the library. The guarded walk skips a
+# providers.* module whose optional dependency is missing, so these tests make sure the
+# walk really imported the adapter, that google.genai is its only third-party import,
+# and that the rest of the library imports without google-genai.
+GEMINI_PROVIDER_MODULE = "policyextract.providers.gemini"
+GEMINI_PROVIDER_FILE = "providers/gemini.py"
+GEMINI_SDK = "google.genai"
+
+
+def test_library_walk_imports_the_gemini_provider(tmp_path: Path) -> None:
+    try:
+        sdk_spec = importlib.util.find_spec(GEMINI_SDK)
+    except ModuleNotFoundError:
+        sdk_spec = None
+    if sdk_spec is None:
+        pytest.skip("google-genai (the 'gemini' extra) is not installed")
+    _, search_path = _library_location()
+
+    result = _run_import_guard(LIBRARY_PACKAGE, search_path, cwd=tmp_path)
+
+    assert result.returncode == 0, _output(result)
+    assert "skipped " not in result.stdout, _output(result)
+    assert GEMINI_PROVIDER_MODULE in _walk_imported_modules(result), _output(result)
+
+
+def _third_party_imports(path: Path) -> set[str]:
+    """Return the most specific name of each non-stdlib, non-library import in ``path``."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            candidates = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"relative import in {path}: line {node.lineno}"
+            module = node.module or ""
+            candidates = [f"{module}.{alias.name}" for alias in node.names]
+        else:
+            continue
+        for name in candidates:
+            top_level = name.partition(".")[0]
+            if top_level in sys.stdlib_module_names or top_level in {
+                "__future__",
+                LIBRARY_PACKAGE,
+            }:
+                continue
+            names.add(name)
+    return names
+
+
+def test_gemini_provider_imports_only_google_genai_from_third_party() -> None:
+    init_file, _ = _library_location()
+    path = init_file.parent / GEMINI_PROVIDER_FILE
+    assert path.is_file(), path
+
+    third_party = _third_party_imports(path)
+
+    assert third_party, f"{path} imports no third-party module; expected {GEMINI_SDK}"
+    stray = sorted(
+        name for name in third_party if name != GEMINI_SDK and not name.startswith(f"{GEMINI_SDK}.")
+    )
+    assert not stray, stray
+
+
+# Blocks every ``google`` module the way a missing distribution would, then imports the
+# library and every submodule. Prints one line per module that failed to import.
+WITHOUT_GOOGLE_SCRIPT = textwrap.dedent(
+    """
+    import importlib
+    import importlib.abc
+    import pkgutil
+    import sys
+
+    package_name = sys.argv[1]
+    for extra_path in reversed(sys.argv[2:]):
+        sys.path.insert(0, extra_path)
+
+
+    class NoGoogle(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname.partition(".")[0] == "google":
+                raise ModuleNotFoundError("No module named " + repr(fullname), name=fullname)
+            return None
+
+
+    sys.meta_path.insert(0, NoGoogle())
+    package = importlib.import_module(package_name)
+    importlib.import_module(package_name + ".providers")
+    adapter_loaded = (package_name + ".providers.gemini") in sys.modules
+    print("providers imports gemini: " + str(adapter_loaded))
+    walker = pkgutil.walk_packages(
+        package.__path__, prefix=package_name + ".", onerror=lambda name: None
+    )
+    count = 1
+    for module_info in walker:
+        try:
+            importlib.import_module(module_info.name)
+        except ImportError as error:
+            print(
+                "failed " + module_info.name + " " + type(error).__name__ + " " + str(error.name)
+            )
+            print("message " + str(error))
+            continue
+        count += 1
+    print("imported " + str(count))
+    """
+)
+
+
+def test_library_imports_without_google_genai(tmp_path: Path) -> None:
+    _, search_path = _library_location()
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+    result = subprocess.run(
+        [sys.executable, "-P", "-c", WITHOUT_GOOGLE_SCRIPT, LIBRARY_PACKAGE, str(search_path)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, _output(result)
+    failed = [line for line in result.stdout.splitlines() if line.startswith("failed ")]
+    # Only the adapter fails, for want of the SDK (the name is the first missing
+    # module, "google" when the whole namespace is absent).
+    assert len(failed) == 1, _output(result)
+    module_name, error_type, missing = failed[0].removeprefix("failed ").split(" ")
+    assert (module_name, error_type) == (GEMINI_PROVIDER_MODULE, "ModuleNotFoundError")
+    assert missing.partition(".")[0] == "google", _output(result)
+    assert "the 'gemini' extra" in result.stdout, _output(result)
+    assert "providers imports gemini: False" in result.stdout, _output(result)
+    imported = [line for line in result.stdout.splitlines() if line.startswith("imported ")]
+    assert len(imported) == 1 and int(imported[0].removeprefix("imported ")) > 1, _output(result)
+
+
 def test_library_source_has_no_forbidden_or_dynamic_imports() -> None:
     init_file, _ = _library_location()
     package_dir = init_file.parent
