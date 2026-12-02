@@ -209,6 +209,22 @@ def _product_hash_files(product_id: str) -> tuple[Path, ...]:
     return (*own, *_PRODUCT_EXTERNAL_HASH_FILES.get(product_id, ()))
 
 
+def _product_vocabulary_projection(product_id: str) -> dict[str, dict]:
+    """The product's vocabulary slice without other products' names.
+
+    A vocabulary entry's ``policy_types`` names every product that lists the code,
+    so the raw slice moves when another product's manifest lists or drops a shared
+    code. For this product, only whether it is listed matters (the vocabulary
+    filter reads nothing else of ``policy_types``), so that is all that is kept.
+    """
+    projection: dict[str, dict] = {}
+    for code, entry in get_coverage_vocabulary_for_policy_type(product_id).items():
+        projected = {key: value for key, value in entry.items() if key != "policy_types"}
+        projected["listed"] = product_id in (entry.get("policy_types") or ())
+        projection[code] = projected
+    return projection
+
+
 @cache
 def _product_cache_digest(product_id: str, version: str) -> str:
     """Digest of what one product module owns; the version is part of it."""
@@ -225,7 +241,7 @@ def _product_cache_digest(product_id: str, version: str) -> str:
         + get_cached_registry_json(product_id)
         + json.dumps(POLICY_TYPE_CONSTRAINTS.get(product_id), sort_keys=False)
         + json.dumps(
-            get_coverage_vocabulary_for_policy_type(product_id),
+            _product_vocabulary_projection(product_id),
             sort_keys=False,
             ensure_ascii=False,
         )

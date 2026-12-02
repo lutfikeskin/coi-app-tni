@@ -21,6 +21,7 @@ import pytest
 from core.application.usage_service import UsageService
 from modules.extraction.pipeline import ExtractionPipeline
 from policyextract.catalog import CATALOG_VERSION, iter_families
+from policyextract.ontology import vocabulary
 from policyextract.pipeline import cache_version
 from policyextract.pipeline.cache_version import PRODUCT_MODULE_KEY, product_module_identity
 from policyextract.products.commercial_auto import prompts as commercial_auto_prompts
@@ -40,6 +41,7 @@ from tests.library.test_pipeline_replay import (
     _edited,
     _fixture_text,
 )
+from tests.products.test_isolation import _edit_manifest, _forbid_code
 
 # One pinned (manual scope) and one text-hinted (auto scope) case per product. In
 # the auto scope the product is not known when the cache is read, so only the
@@ -188,6 +190,44 @@ def test_a_product_digest_moves_with_its_own_module_only(monkeypatch, product):
     after = {name: product_module_identity(name) for name in _CASES_OF}
     assert after[product]["cache_version"] != before[product]["cache_version"]
     assert after[product]["version"] == before[product]["version"]
+    assert after[other] == before[other]
+
+
+def _unlist_code(manifest, code: str):
+    """The manifest with ``code`` dropped from its vocabulary listing only."""
+    return dataclasses.replace(
+        manifest,
+        legacy_vocabulary_codes=tuple(c for c in manifest.legacy_vocabulary_codes if c != code),
+    )
+
+
+# Manifest edits on MI_PPI, a vocabulary code both products list, so the shared
+# vocabulary entry's ``policy_types`` names both products before the edit.
+_SHARED_CODE_EDITS = {
+    "forbid": lambda manifest: _forbid_code(manifest, "MI_PPI"),
+    "unlist": lambda manifest: _unlist_code(manifest, "MI_PPI"),
+}
+
+
+@pytest.mark.parametrize("edit", sorted(_SHARED_CODE_EDITS))
+@pytest.mark.parametrize("product", sorted(_CASES_OF))
+def test_a_manifest_edit_on_a_shared_code_moves_only_that_product_digest(
+    monkeypatch, product, edit
+):
+    other = OTHER_PRODUCT[product]
+    assert set(vocabulary.COVERAGE_EXTRACTION_VOCABULARY["MI_PPI"]["policy_types"]) == {
+        product,
+        other,
+    }
+    before = {name: product_module_identity(name) for name in _CASES_OF}
+
+    _edit_manifest(monkeypatch, product, _SHARED_CODE_EDITS[edit])
+    cache_version._product_cache_digest.cache_clear()
+
+    # The edit reached the shared vocabulary entry and the edited product's digest.
+    assert vocabulary.COVERAGE_EXTRACTION_VOCABULARY["MI_PPI"]["policy_types"] == (other,)
+    after = {name: product_module_identity(name) for name in _CASES_OF}
+    assert after[product]["cache_version"] != before[product]["cache_version"]
     assert after[other] == before[other]
 
 
