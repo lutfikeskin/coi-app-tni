@@ -23,7 +23,10 @@ the frozen legacy views (``build_legacy_snapshot`` of
   and ruff;
 * the output names the pinned tests that fail as soon as the package exists;
 * an id that shared string literals already use is noted as failing the
-  shared-code-name check now, while the package is disabled;
+  shared-code-name check now, while the package is disabled, and a dry run notes
+  it too; a catalog line-of-business value (``workers_comp``) is noted with the
+  allowlist entry that makes the check pass, instead of "choose another id";
+* the next steps say the classifier enum must list the product before it is enabled;
 * the one placeholder test fails, with its message;
 * ``--dry-run`` writes nothing; bad ids, ids the library already uses and
   existing paths are refused without writing anything.
@@ -54,6 +57,7 @@ from tests.products.package_contract import discover_product_packages, run_packa
 from tests.products.test_product_boundaries import cross_product_imports
 from tests.products.test_registry_contract import schema_problems
 from tests.products.test_shared_code_names import (
+    ALLOWED,
     disabled_package_ids,
     product_ids,
     unexpected_names,
@@ -516,6 +520,63 @@ def test_an_id_shared_code_already_uses_is_noted_as_failing_now(tmp_path):
     library = root / "policyextract"
     assert "auto" in disabled_package_ids(library / "products")
     assert unexpected_names(library) != []
+
+
+def _note(result: subprocess.CompletedProcess[str]) -> str:
+    notes = [line for line in result.stdout.splitlines() if line.startswith("Note: ")]
+    assert len(notes) == 1, _output(result)
+    return notes[0]
+
+
+def test_a_dry_run_notes_an_id_shared_code_already_uses(scaffolded):
+    # The check runs before anything is written, so the dry run the docs say to run
+    # first warns too.
+    tree = _tree(scaffolded.root)
+    result = _run_script(scaffolded.root, "auto", "--dry-run")
+    assert result.returncode == 0, _output(result)
+    note = _note(result)
+    assert "tests/products/test_shared_code_names.py would fail" in note, note
+    assert "choose another id" in note, note
+    assert _tree(scaffolded.root) == tree
+
+
+def test_a_line_of_business_id_is_noted_with_the_allowlist_entry_it_needs(tmp_path):
+    # workers_comp is free as a product id, but LineOfBusiness defines it as a string
+    # literal, which the shared-code-name check reads as a product name. Like
+    # general_liability, the place needs an ALLOWED entry; the id can stay.
+    root = _copy_library(tmp_path / "repo")
+    place = ("catalog/types.py", "LineOfBusiness")
+    entry = f"ALLOWED[{place!r}] gains 'workers_comp': 1"
+
+    dry = _note(_run_script(root, "workers_comp", "--dry-run"))
+    assert entry in dry, dry
+    assert "choose another id" not in dry, dry
+
+    result = _run_script(root, "workers_comp")
+    assert result.returncode == 0, _output(result)
+    note = _note(result)
+    assert entry in note, note
+    assert "tests/products/test_shared_code_names.py fails now" in note, note
+    assert "_FAMILY" in note, note
+    assert "choose another id" not in note, note
+
+    library = root / "policyextract"
+    assert unexpected_names(library) == ["catalog/types.py:LineOfBusiness: workers_comp x1"]
+    ids, reason = ALLOWED[place]
+    allowed = {**ALLOWED, place: ({**ids, "workers_comp": 1}, reason)}
+    assert unexpected_names(library, allowed=allowed) == []
+
+
+def test_the_next_steps_put_the_classifier_enum_before_enabling(scaffolded):
+    lines = scaffolded.stdout.splitlines()
+    enum = next(i for i, line in enumerate(lines) if "classifier policy_type enum" in line)
+    listing = next(i for i, line in enumerate(lines) if "default_manifest_sources()" in line)
+    assert enum < listing
+    text = lines[enum]
+    assert "runner refuses a user selection outside it" in text, text
+    assert "overrides a text hint" in text, text
+    assert "maintainer's decision, before enabling" in text, text
+    assert "docs/EXTRACTION.md, step 7 lists them" in scaffolded.stdout
 
 
 def test_every_package_of_the_scaffolded_tree_meets_the_package_contract(scaffolded):

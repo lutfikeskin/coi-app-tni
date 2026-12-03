@@ -163,20 +163,22 @@ def product_id_problems(
     return problems
 
 
-def shared_literal_hits(library_dir: Path, product_id: str) -> list[str]:
-    """``file:line`` of string literals in shared library code naming ``product_id``.
+# Shared definitions whose string literal is a catalog value an id may also be, as
+# (file relative to policyextract/, enclosing definition). A hit there only means the
+# id is that value; tests/products/test_shared_code_names.py lists such a place in
+# ALLOWED with a reason saying so, as its _FAMILY reason does for general_liability.
+CATALOG_VALUE_OWNERS = frozenset({("catalog/types.py", "LineOfBusiness")})
 
-    The rule of tests/products/test_shared_code_names.py: a whole word in a string
-    literal that is not a docstring, in a ``.py`` file outside ``products/``. That
-    check reads disabled packages too, so each hit fails it as soon as the package
-    exists.
-    """
+
+def _literal_hits(library_dir: Path, product_id: str) -> list[tuple[str, int, str]]:
+    """``(file, line, enclosing definition)`` of each shared literal naming the id."""
     word = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(product_id)}(?![A-Za-z0-9_])")
     products_dir = library_dir / "products"
     hits = []
     for path in sorted(library_dir.rglob("*.py")):
         if "__pycache__" in path.parts or path.is_relative_to(products_dir):
             continue
+        relative = path.relative_to(library_dir).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docstrings = {
             id(node.value)
@@ -185,15 +187,72 @@ def shared_literal_hits(library_dir: Path, product_id: str) -> list[str]:
             and isinstance(node.value, ast.Constant)
             and isinstance(node.value.value, str)
         }
-        for node in ast.walk(tree):
+        # (node, its enclosing class or function, dotted; "<module>" at the top)
+        pending: list[tuple[ast.AST, str]] = [(tree, "<module>")]
+        while pending:
+            node, owner = pending.pop()
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                owner = node.name if owner == "<module>" else f"{owner}.{node.name}"
             if (
                 isinstance(node, ast.Constant)
                 and isinstance(node.value, str)
                 and id(node) not in docstrings
                 and word.search(node.value)
             ):
-                hits.append(f"{path.relative_to(library_dir).as_posix()}:{node.lineno}")
-    return hits
+                hits.append((relative, node.lineno, owner))
+            pending.extend((child, owner) for child in ast.iter_child_nodes(node))
+    return sorted(hits)
+
+
+def shared_literal_hits(library_dir: Path, product_id: str) -> list[str]:
+    """``file:line`` of string literals in shared library code naming ``product_id``.
+
+    The rule of tests/products/test_shared_code_names.py: a whole word in a string
+    literal that is not a docstring, in a ``.py`` file outside ``products/``. That
+    check reads disabled packages too, so each hit fails it as soon as the package
+    exists.
+    """
+    return [f"{path}:{line}" for path, line, _owner in _literal_hits(library_dir, product_id)]
+
+
+def shared_name_note(library_dir: Path, product_id: str, *, dry_run: bool) -> str | None:
+    """The ``Note:`` line for an id shared library code already names, or None.
+
+    Checked before anything is written, so ``--dry-run`` shows it too. When every hit
+    is the definition of a catalog value (``CATALOG_VALUE_OWNERS``, for example
+    ``LineOfBusiness.WORKERS_COMP``), the id can stay: the shared-code-name check
+    needs an ALLOWED entry for that place, as general_liability has. Any other hit
+    means the id is a word shared code uses, so another id is needed.
+    """
+    hits = _literal_hits(library_dir, product_id)
+    if not hits:
+        return None
+    where = ", ".join(f"{path}:{line}" for path, line, _owner in hits)
+    check = "tests/products/test_shared_code_names.py"
+    fails = (
+        f"{check} would fail as soon as the package exists, while it is still disabled,"
+        if dry_run
+        else f"{check} fails now, while the package is disabled,"
+    )
+    if all((path, owner) in CATALOG_VALUE_OWNERS for path, _line, owner in hits):
+        counts: dict[tuple[str, str], int] = {}
+        for path, _line, owner in hits:
+            counts[(path, owner)] = counts.get((path, owner), 0) + 1
+        entries = "; ".join(
+            f"ALLOWED[{place!r}] gains {product_id!r}: {count}"
+            for place, count in sorted(counts.items())
+        )
+        return (
+            f"Note: {product_id!r} is a catalog value that shared library code defines as a "
+            f"string literal ({where}); {fails} until its allowlist lists that place with "
+            "a reason saying the hit is the catalog value, not a policy type, as the _FAMILY "
+            f"reason does for general_liability ({entries}). Add that entry in the change "
+            "that adds the package; the id itself can stay."
+        )
+    return (
+        f"Note: shared library code already uses {product_id!r} as a word in string "
+        f"literals ({where}); {fails} and keeps failing: choose another id."
+    )
 
 
 # --- templates ---------------------------------------------------------------------
@@ -241,8 +300,11 @@ _SCHEMA = '''"""{{title}} full-policy response schema.
 
 Scaffolded by scripts/new_product.py from the shared schema pieces in
 ``policyextract.prompting.schemas``: the classification, the base declarations and
-the base coverage rows. Add the product's own sections here. Key order is part of
-the request contract, so an edit here changes the product's request digests.
+the base coverage rows. Add the product's own fields here. Only the shared result
+sections (policy, compliance, coverages, vehicles, drivers) reach the result today:
+the pipeline drops any other top-level section the provider returns (docs/EXTRACTION.md,
+"Adding a product module", step 4). Key order is part of the request contract, so an
+edit here changes the product's request digests.
 """
 
 from policyextract.prompting.schemas import (
@@ -598,10 +660,20 @@ def next_steps(product_id: str, known: KnownNames, *, replace_legacy_stub: bool)
             "(manifest, prompts, routing hints);"
         )
     elif product_id not in known.classifier_policy_types:
-        enable.append(
-            f'   - add "{product_id}" to the classifier policy_type enum (CLASSIFICATION_SCHEMA); '
-            "this changes every request digest and needs the maintainer's decision;"
+        enable.insert(
+            0,
+            "   - first, the classifier policy_type enum (CLASSIFICATION_SCHEMA) must list "
+            f'"{product_id}": the runner refuses a user selection outside it, the provider\'s '
+            "classification cannot name the product and overrides a text hint unless it "
+            "returns unknown or nothing, and tests pin the enabled products to it. Adding it "
+            "changes every product's request digests and needs the maintainer's decision, "
+            "before enabling;",
         )
+    enable.append(
+        "   - update every test that pins the registered products, the classifier enum, "
+        "the line hints or the shared-code-name allowlist (docs/EXTRACTION.md, step 7 "
+        "lists them);"
+    )
     enable[-1] = enable[-1].removesuffix(";") + "."
     return [
         "These tests fail now, while the product is still disabled, besides the "
@@ -617,7 +689,8 @@ def next_steps(product_id: str, known: KnownNames, *, replace_legacy_stub: bool)
         f"placeholder test in tests/products/{product_id}/test_validators.py, which fails "
         "until then.",
         f" 3. Schema, prompts and routing: fill in {package}/schema.py, prompts.py (in our "
-        "own words, never form text) and routing.py.",
+        "own words, never form text) and routing.py. Only the shared result sections reach "
+        "the result today; a new top-level schema section is dropped (docs step 4).",
         " 4. Enable it, as one reviewed change (it moves the shared CACHE_VERSION and the "
         "generated views; record why):",
         *enable,
@@ -672,10 +745,18 @@ def scaffold(
     if taken:
         raise ScaffoldError(f"refusing to overwrite what exists: {', '.join(taken)}")
     files = planned_files(product_id)
+    # Before anything is written, so a dry run shows it too. A legacy stub's id is
+    # already in the shared-code-name allowlist.
+    note = (
+        None
+        if replace_legacy_stub
+        else shared_name_note(root / "policyextract", product_id, dry_run=dry_run)
+    )
     if dry_run:
         return [
             f"Dry run: would create {len(files)} files under {root}; nothing was written.",
             *(f"  {relative}" for relative in files),
+            *([note] if note else []),
         ]
     write_files(root, product_id, files)
     lines = [
@@ -683,13 +764,8 @@ def scaffold(
         "view, routing hint, capability or cache identity sees it until it is enabled.",
         *(f"  {relative}" for relative in files),
     ]
-    hits = [] if replace_legacy_stub else shared_literal_hits(root / "policyextract", product_id)
-    if hits:
-        lines.append(
-            f"Note: shared library code already uses {product_id!r} as a word in string "
-            f"literals ({', '.join(hits)}); tests/products/test_shared_code_names.py fails "
-            "now, while the package is disabled, and keeps failing: choose another id."
-        )
+    if note:
+        lines.append(note)
     lines.extend(next_steps(product_id, known, replace_legacy_stub=replace_legacy_stub))
     return lines
 
