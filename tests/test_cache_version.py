@@ -50,6 +50,36 @@ def test_cache_identity_includes_capability_lookup():
     assert lookup in {path.resolve() for path in _ASSEMBLY_HASH_FILES}
 
 
+# Milestone 3d Phase 3 moved the policy-text hints into the product packages and
+# kept the matcher (padding, every group must match, any phrase of a group) in
+# registry/text_hints.py. The hints are hashed as data; the matcher only through
+# this file list, so an edit to it that changes routing must rotate CACHE_VERSION.
+# Every policyextract.registry module the hint path in product_profiles.py imports
+# is pinned the same way.
+def test_cache_identity_includes_the_policy_text_hint_matcher():
+    import ast
+    from pathlib import Path
+
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.products import product_profiles
+    from policyextract.registry import text_hints
+
+    hashed = {path.resolve() for path in _ASSEMBLY_HASH_FILES}
+    assert Path(text_hints.__file__).resolve() in hashed
+    tree = ast.parse(Path(product_profiles.__file__).read_text(encoding="utf-8"))
+    registry_modules = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith("policyextract.registry.")
+    }
+    assert "policyextract.registry.text_hints" in registry_modules
+    library_root = Path(text_hints.__file__).resolve().parents[1]
+    for module in registry_modules:
+        path = library_root.joinpath(*module.split(".")[1:]).with_suffix(".py")
+        assert path in hashed, module
+
+
 # Milestone 3d Phase 3 (maintainer decision G1, 2026-12-02) moved every product
 # module input out of the shared file lists into that product's digest, so these
 # two tests pin the split instead of the Phase 2 lists: before, the Commercial Auto
