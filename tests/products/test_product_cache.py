@@ -29,8 +29,8 @@ from policyextract.products.personal_auto import prompts as personal_auto_prompt
 from policyextract.products.product_profiles import registered_product_types
 from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 from policyextract.registry import build_registry, default_manifest_sources, default_registry
-from tests.library.support.replay_provider import ReplayProvider
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.replay_provider import ReplayProvider
+from policyextract.testing.synthetic_pdf import build_text_pdf
 from tests.library.test_pipeline_replay import (
     CA_DEC,
     CA_DEC_LINES,

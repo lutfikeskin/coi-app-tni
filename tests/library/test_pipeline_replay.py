@@ -141,15 +141,23 @@ from modules.extraction.prompts import CLASSIFY_POLICY_PROMPT
 from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationRequest
 from modules.extraction.schemas import CLASSIFICATION_SCHEMA
 from modules.extraction.validation import derive_system_review_from_payload
-from tests.library.support.replay_provider import (
+from policyextract.testing.replay_fixtures import (
+    REPLAY_FIXTURE_NAMES,
+    replay_fixture,
+    replay_fixture_text,
+)
+from policyextract.testing.replay_provider import (
     REPLAY_DOCUMENT_TOKEN,
     REPLAY_LATENCY_MS,
     REPLAY_TOKEN_USAGE,
     ReplayProvider,
 )
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.synthetic_pdf import build_text_pdf
 
+# The fixtures only these tests use. The three the library ships (Milestone 4) are
+# read from policyextract/testing/fixtures/ through replay_fixture_text.
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "replay"
+_SHIPPED_FIXTURE_FILES = frozenset(f"{name}.json" for name in REPLAY_FIXTURE_NAMES)
 # Opt-in: when set, every ``_assert_frozen`` call writes its diagnostics there.
 REPLAY_DIAGNOSTICS_ENV = "REPLAY_DIAGNOSTICS_DIR"
 # Prefixes of the module constants that hold frozen values shared by cases.
@@ -316,6 +324,8 @@ def _request_field_digests(request: StructuredGenerationRequest) -> dict[str, st
 
 
 def _fixture_text(name: str) -> str:
+    if name in _SHIPPED_FIXTURE_FILES:
+        return replay_fixture_text(name)
     return (FIXTURE_DIR / name).read_text(encoding="utf-8")
 
 
@@ -346,34 +356,10 @@ class Frozen:
     usage: dict
 
 
-CA_DEC_LINES = (
-    "COMMERCIAL AUTO POLICY DECLARATIONS",
-    "Example Mutual Insurance Company",
-    "Policy Number CA-0000001",
-    "Named Insured Example Trucking LLC",
-    "100 Example Street, Springfield, IL 62701",
-    "Policy Period 2026-01-01 to 2027-01-01",
-    "Combined Single Limit 1,000,000",
-    "Uninsured Motorist Bodily Injury 100,000 / 300,000",
-    "Comprehensive Deductible 1,000",
-    f"VIN {SYNTHETIC_VIN}",
-)
-CA_COI_LINES = (
-    "CERTIFICATE OF LIABILITY INSURANCE",
-    "Commercial Auto",
-    "Example Mutual Insurance Company",
-    "Policy Number CA-0000001",
-    "Insured Example Trucking LLC",
-    "Certificate Holder Example Holder Inc",
-)
-PA_DEC_LINES = (
-    "PERSONAL AUTO POLICY DECLARATIONS",
-    "Example Mutual Insurance Company",
-    "Policy Number PA-0000001",
-    "Named Insured Pat Example",
-    "Bodily Injury 100,000 / 300,000",
-    "Collision Deductible 500",
-)
+# The PDF lines of the three shipped fixtures come from the library.
+CA_DEC_LINES = replay_fixture("commercial_auto_dec").pdf_lines
+CA_COI_LINES = replay_fixture("commercial_auto_coi").pdf_lines
+PA_DEC_LINES = replay_fixture("personal_auto_dec").pdf_lines
 # No product or document-type marker, so routing must ask the classifier.
 NEUTRAL_CA_LINES = (
     "Example Mutual Insurance Company",

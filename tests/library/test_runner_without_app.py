@@ -31,8 +31,8 @@ from policyextract.pdf import ops, sandbox
 from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
 from policyextract.pipeline.runner import ExtractionPipeline
 from policyextract.providers.base import OpaqueDocumentReference
-from tests.library.support.replay_provider import REPLAY_DOCUMENT_TOKEN, ReplayProvider
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.replay_provider import REPLAY_DOCUMENT_TOKEN, ReplayProvider
+from policyextract.testing.synthetic_pdf import build_text_pdf
 from tests.library.test_pipeline_replay import (
     CASES,
     FROZEN,

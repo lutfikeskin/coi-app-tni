@@ -34,7 +34,7 @@ from policyextract.pdf.sandbox import (
     read_pdf,
     validate_page_count,
 )
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.synthetic_pdf import build_text_pdf
 
 CHILD = Path(sandbox.__file__).with_name("_sandbox_child.py")
 LINES = ["DECLARATIONS PAGE", "Named Insured: Example Freight LLC", "Auto Liability 1,000,000"]

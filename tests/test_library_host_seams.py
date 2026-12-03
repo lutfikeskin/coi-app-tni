@@ -421,7 +421,7 @@ def test_only_core_telemetry_imports_the_library_redaction_directly() -> None:
 
 
 def _sandbox_test_pdf() -> bytes:
-    from tests.library.support.synthetic_pdf import build_text_pdf
+    from policyextract.testing.synthetic_pdf import build_text_pdf
 
     return build_text_pdf(["DECLARATIONS PAGE", "Auto Liability 1,000,000"])
 

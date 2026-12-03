@@ -32,16 +32,16 @@ from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationResult,
 )
-from policyextract.validation import (
-    NON_EXTRACTABLE_REASON_CODE as VALIDATION_NON_EXTRACTABLE,
-)
-from policyextract.validation import derive_system_review_from_payload
-from tests.library.support.replay_provider import (
+from policyextract.testing.replay_provider import (
     REPLAY_LATENCY_MS,
     REPLAY_TOKEN_USAGE,
     ReplayProvider,
 )
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.synthetic_pdf import build_text_pdf
+from policyextract.validation import (
+    NON_EXTRACTABLE_REASON_CODE as VALIDATION_NON_EXTRACTABLE,
+)
+from policyextract.validation import derive_system_review_from_payload
 from tests.library.test_pipeline_replay import CA_DEC_LINES, CASES, FROZEN, ONE_SHOT, _replay_hash
 
 LIBRARY_ROOT = Path(policyextract.__file__).resolve().parent
