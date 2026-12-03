@@ -232,37 +232,17 @@ def _get_policy_scope_block(policy_type: str | None) -> str:
     if callable(scope_fn):
         return scope_fn()
 
-    gl_block = """
-    --- LIABILITY POLICY DETAILS ---
-    - Focus on General Liability, BOP, package, or umbrella limits explicitly shown.
-    - Extract vehicles/drivers only when a schedule is actually present; otherwise return empty arrays.
-    - For GL: capture occurrence (GL_OCCURRENCE), aggregate (GL_AGGREGATE), products/completed operations (GL_PRODUCTS_COMP_OPS), and medical payments (MED_PAY) when visible.
-    """
-    cargo_block = """
-    --- MOTOR TRUCK CARGO DETAILS ---
-    - Focus on cargo limit, cargo deductible, covered commodities, radius/territory, and scheduled vehicles when visible.
-    - Capture DOT/MC/MCS-90 details only if explicitly shown.
-    - Do not convert cargo endorsements into a separate auto liability policy.
-    """
-    umbrella_block = """
-    --- UMBRELLA / EXCESS DETAILS ---
-    - Focus on umbrella/excess liability limits and underlying policy references.
-    - Do not treat following-form endorsements as standalone umbrella policies unless declarations clearly say so.
-    - Extract vehicles/drivers only when a schedule is actually present; otherwise return empty arrays.
-    """
     default_block = """
     --- SCHEDULE DETAILS ---
     - Extract visible vehicles and drivers only when shown; otherwise return empty arrays.
     - Extract visible coverages, limits, deductibles, and vehicle links when explicitly present.
     """
 
-    if policy_type in {"general_liability", "bop", "commercial_package"}:
-        return gl_block
-    if policy_type == "motor_truck_cargo":
-        return cargo_block
-    if policy_type == "umbrella":
-        return umbrella_block
-    return default_block
+    # A legacy stub's scope block lives in its package; every other policy type
+    # gets the schedule block.
+    from policyextract.products.legacy_stubs.prompts import SCOPE_BLOCKS
+
+    return SCOPE_BLOCKS.get(policy_type, default_block)
 
 
 def get_extract_coi_prompt(

@@ -1513,6 +1513,9 @@ _MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
     # them, and test_document_routing.py the routing they feed.
     "policyextract.products.personal_auto.routing_hints": "moved out of routing",
     "policyextract.products.legacy_stubs.routing": "moved out of routing",
+    # The legacy stubs' scope blocks, cut out of the paired prompting.prompts;
+    # tests/products/test_legacy_stub_prompts.py covers them.
+    "policyextract.products.legacy_stubs.prompts": "moved out of prompting.prompts",
 }
 
 
