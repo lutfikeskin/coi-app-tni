@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +195,36 @@ def _manifest_fingerprint() -> str:
     except OSError:
         content = b""
     return hashlib.sha256(content).hexdigest()[:16]
+
+
+def _product_manifest_fingerprint(product: str) -> str:
+    """Fingerprint of one product's cohort: its subset of the manifest.
+
+    The subset is the manifest's settings (schema version and required counts,
+    which apply to every product) and the fixtures declaring ``product`` as their
+    ``policy_type``, the rows a ``--product`` run evaluates, in manifest order. A
+    fixture of another product does not change it, so it cannot trip this
+    product's M07 cohort check. Runs without a product keep the whole-file
+    ``_manifest_fingerprint``. A manifest that cannot be read or parsed falls back
+    to the whole-file fingerprint.
+    """
+    import accuracy_harness  # pyright: ignore[reportMissingImports]
+
+    try:
+        manifest = accuracy_harness.load_accuracy_manifest()
+    except (OSError, ValueError):
+        return _manifest_fingerprint()
+    subset = {key: value for key, value in manifest.items() if key != "fixtures"}
+    subset["fixtures"] = accuracy_harness.fixtures_for_product(
+        list(manifest.get("fixtures") or []), product
+    )
+    content = json.dumps(
+        {"product": product, "manifest": subset},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
 
 
 def evaluable_products() -> tuple[str, ...]:

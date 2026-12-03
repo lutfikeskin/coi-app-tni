@@ -27,6 +27,7 @@ from .contract import (
     _contract_identity,
     _manifest_fingerprint,
     _product_identity,
+    _product_manifest_fingerprint,
     _semantic_contract_changed,
     evaluable_products,
 )
@@ -96,7 +97,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "authority": COHORT_AUTHORITY,
             "path": COHORT_PATH,
             "tier": tier,
-            "manifest_fingerprint": _manifest_fingerprint(),
+            # Without a product the whole manifest; with one, that product's subset.
+            "manifest_fingerprint": (
+                _manifest_fingerprint()
+                if product is None
+                else _product_manifest_fingerprint(product)
+            ),
         },
         "readiness": _public_readiness(
             manifest_readiness(private_root)

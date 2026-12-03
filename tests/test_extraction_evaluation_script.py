@@ -1,4 +1,5 @@
 import functools
+import hashlib
 import json
 import os
 import subprocess
@@ -1212,6 +1213,12 @@ def _configure_authorized_m07_main(monkeypatch, tmp_path):
         evaluation_script,
         "_manifest_fingerprint",
         lambda: "cohort-fingerprint",
+    )
+    # A --product run fingerprints that product's subset of the manifest.
+    monkeypatch.setattr(
+        evaluation_script,
+        "_product_manifest_fingerprint",
+        lambda _product: "cohort-fingerprint",
     )
     baseline = _gate_report(_gate_metrics())
     baseline["metrics"]["case_count"] = 5
@@ -2668,6 +2675,99 @@ def test_product_gate_counts_and_runs_only_that_products_cohort(tmp_path, monkey
     assert isinstance(runner, functools.partial)
     assert runner.func is evaluation_script._run_live_cases
     assert runner.keywords == {"product": "commercial_auto"}
+
+
+def _add_sanitized_fixture(tmp_path, name: str, policy_type: str) -> None:
+    """Add one sanitized fixture to the synthetic manifest of ``_use_two_product_corpus``."""
+    golden_path, pdf_path = _write_fixture_pair(tmp_path / "sanitized", name, policy_type)
+    accuracy_harness.load_accuracy_manifest()["fixtures"].append(
+        {
+            "id": name,
+            "tier": "sanitized",
+            "carrier": "default",
+            "document_type": "declarations_page",
+            "policy_type": policy_type,
+            "scanned": False,
+            "compare_mode": "flat",
+            "pdf_path": str(pdf_path),
+            "golden_path": str(golden_path),
+        }
+    )
+
+
+def test_a_personal_auto_fixture_does_not_change_the_commercial_auto_cohort_fingerprint(
+    tmp_path, monkeypatch
+):
+    _use_two_product_corpus(monkeypatch, tmp_path)
+    fingerprint = evaluation_contract._product_manifest_fingerprint
+    commercial_before = fingerprint("commercial_auto")
+    personal_before = fingerprint("personal_auto")
+    assert commercial_before != personal_before
+
+    _add_sanitized_fixture(tmp_path, "pa-two", "personal_auto")
+
+    assert fingerprint("commercial_auto") == commercial_before
+    # Positive controls: the product's own subset moves with its fixtures.
+    assert fingerprint("personal_auto") != personal_before
+    _add_sanitized_fixture(tmp_path, "ca-three", "commercial_auto")
+    assert fingerprint("commercial_auto") != commercial_before
+
+
+def test_a_personal_auto_fixture_does_not_trip_the_commercial_auto_cohort_check(
+    tmp_path, monkeypatch
+):
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    _readiness_env(monkeypatch, output_dir)
+    monkeypatch.setenv("ACCURACY_M07_LIVE_GATE", "true")
+    _use_two_product_corpus(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        evaluation_script,
+        "_run_m07_gate",
+        lambda **_kwargs: pytest.fail("provider gate must not run"),
+    )
+    # A Commercial Auto baseline measured on the corpus before the new fixture.
+    baseline = _gate_report(_gate_metrics())
+    baseline["cohort"] = {
+        "manifest_fingerprint": evaluation_contract._product_manifest_fingerprint("commercial_auto")
+    }
+    baseline_path = tmp_path / "commercial_auto.json"
+    baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(evaluation_script, "_find_baseline", lambda *_args: baseline_path)
+
+    def gate_reasons() -> list[str]:
+        assert evaluation_script.main(["--product", "commercial_auto"]) == 1
+        report = json.loads(
+            (output_dir / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
+        )
+        assert report["cohort"]["manifest_fingerprint"] == (
+            evaluation_contract._product_manifest_fingerprint("commercial_auto")
+        )
+        return report["m07_live_gate"]["decision"]["reasons"]
+
+    assert "cohort_fingerprint_mismatch" not in gate_reasons()
+    _add_sanitized_fixture(tmp_path, "pa-two", "personal_auto")
+    assert "cohort_fingerprint_mismatch" not in gate_reasons()
+    # Positive control: a new Commercial Auto fixture changes its cohort.
+    _add_sanitized_fixture(tmp_path, "ca-three", "commercial_auto")
+    assert "cohort_fingerprint_mismatch" in gate_reasons()
+
+
+def test_a_run_without_product_fingerprints_the_whole_manifest_file(tmp_path, monkeypatch):
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    _readiness_env(monkeypatch, output_dir)
+
+    assert evaluation_script.main([]) == 0
+
+    report = json.loads(
+        (output_dir / "extraction_accuracy_readiness.json").read_text(encoding="utf-8")
+    )
+    manifest_bytes = (evaluation_contract.ROOT / evaluation_contract.COHORT_PATH).read_bytes()
+    assert (
+        report["cohort"]["manifest_fingerprint"]
+        == (hashlib.sha256(manifest_bytes).hexdigest()[:16])
+    )
 
 
 def test_product_gate_without_its_baseline_blocks_before_provider(tmp_path, monkeypatch):
