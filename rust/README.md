@@ -37,4 +37,6 @@ Routes currently on Rust:
 
 Production startup uses `validate_web_settings` (fail closed). Sessions are **DB-backed** (`web_sessions` / `app_users`, Alembic schema). Local SQLite creates those tables on boot; Postgres expects Alembic-applied schema. In-memory sessions remain only when no DB pool is configured (test helpers).
 
+Security middleware also enforces TrustedHost (`WEB_ALLOWED_HOSTS`), request body caps (`WEB_MAX_REQUEST_BYTES` + upload path overrides), and CSRF via `X-CSRF-Token` / urlencoded / multipart `_csrf`. Mutation/auth **rate limiting** remains on Python for now.
+
 Keep Python uvicorn on `:8080` during coexistence.

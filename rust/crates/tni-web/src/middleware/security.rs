@@ -2,10 +2,8 @@
 //! Mirrors Python `web.middleware.security` for the contracts HTMX/forms need.
 //!
 //! Deferred vs Python (still served by FastAPI until ported):
-//! - TrustedHostMiddleware
-//! - BodyLimitMiddleware / upload path caps
-//! - Redis-backed rate limiting
-//! - multipart CSRF form fallback (urlencoded + `X-CSRF-Token` are covered)
+//! - Redis-backed / in-process mutation+auth rate limiting (needs limiter state +
+//!   Redis wiring; settings already load the numeric caps)
 
 use std::collections::HashMap;
 use std::task::{Context, Poll};
@@ -18,6 +16,8 @@ use http_body_util::BodyExt;
 use tower::{Layer, Service};
 use uuid::Uuid;
 
+use crate::middleware::body_limit::{payload_too_large_response, BodyLimitCap};
+use crate::middleware::multipart_csrf::multipart_csrf_token;
 use crate::security::cookies::{clear_session_cookie, cookie_value};
 use crate::security::origins::csrf_origin_allowed;
 use crate::AppState;
@@ -239,7 +239,17 @@ async fn enforce_mutation(
         );
     }
 
-    if content_type == "application/x-www-form-urlencoded" {
+    if content_type == "application/x-www-form-urlencoded"
+        || content_type == "multipart/form-data"
+    {
+        let max_bytes = request
+            .extensions()
+            .get::<BodyLimitCap>()
+            .map(|cap| cap.0)
+            .unwrap_or(settings.max_request_bytes);
+        let content_type_full = header_str(request.headers(), "content-type")
+            .unwrap_or("")
+            .to_string();
         let (parts, body) = request.into_parts();
         let bytes = match body.collect().await {
             Ok(collected) => collected.to_bytes(),
@@ -256,8 +266,16 @@ async fn enforce_mutation(
                 );
             }
         };
-        let form_token = form_field(&bytes, "_csrf");
-        let request = Request::from_parts(parts, Body::from(bytes.clone()));
+        if bytes.len() as u64 > max_bytes {
+            let request = Request::from_parts(parts, Body::from(bytes));
+            return (request, Some(payload_too_large_response(correlation_id)));
+        }
+        let form_token = if content_type == "multipart/form-data" {
+            multipart_csrf_token(&bytes, &content_type_full)
+        } else {
+            form_field(&bytes, "_csrf")
+        };
+        let request = Request::from_parts(parts, Body::from(bytes));
         if crate::sessions::SessionStore::validate_csrf(session, form_token.as_deref()) {
             return (request, None);
         }
@@ -272,7 +290,6 @@ async fn enforce_mutation(
         );
     }
 
-    // Multipart CSRF fallback is deferred; require the header for those posts.
     (
         request,
         Some(safe_error(

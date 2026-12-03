@@ -1,5 +1,5 @@
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use tni_core::{AppRuntime, WebSettings};
 use tni_web::app;
@@ -12,6 +12,7 @@ async fn live_returns_ok() {
         .oneshot(
             Request::builder()
                 .uri("/health/live")
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -29,6 +30,7 @@ async fn ready_without_db_is_unavailable() {
         .oneshot(
             Request::builder()
                 .uri("/health/ready")
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -51,6 +53,7 @@ async fn ready_with_sqlite_is_ok() {
         .oneshot(
             Request::builder()
                 .uri("/health/ready")
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap(),
         )

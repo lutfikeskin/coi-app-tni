@@ -1,6 +1,6 @@
 # ExecPlan: Rust Backend Migration
 
-Status: phase 1 in progress (DB-backed sessions + AppUser local login)  
+Status: phase 1 in progress (TrustedHost + body limits + multipart CSRF)  
 Worktree: `C:\Users\Lutfy\.cursor\worktrees\coi-app-tni\rust-backend-migration`  
 Branch: `feat/rust-backend-migration`  
 Last updated: 2026-04-03
@@ -125,7 +125,8 @@ Module layout inside crates should keep Python names discoverable (`platform`, `
 - [ ] Artifact store (FS + S3), malware scanner **runtime** (URL validation only today)
 - [x] Security middleware MVP: request IDs, CSP/COOP/CORP/Referrer/Permissions-Policy, CSRF (header + urlencoded `_csrf`), cookie names
 - [x] DB-backed `web_sessions` + `app_users` local-login persistence (Alembic-aligned; SQLite `CREATE IF NOT EXISTS` for local only)
-- [ ] TrustedHost, body limits, Redis rate limit, multipart CSRF fallback
+- [x] TrustedHost (`WEB_ALLOWED_HOSTS`), body limits (`WEB_MAX_REQUEST_BYTES` + upload path caps), multipart CSRF `_csrf` fallback
+- [ ] Redis/memory mutation+auth rate limiting (settings caps loaded; limiter not wired — needs Redis client + process-local store)
 - [ ] Plugin boundary for optional agent (feature flag / dynamic load policy mirroring `plugins.py`)
 
 ### Phase 2 — Domain
@@ -163,7 +164,8 @@ Mark each: `todo` → `rust-stub` → `implemented` → `parity-tested`.
 
 - [x] Health live/ready (scaffold + tests; expand production validation later)
 - [x] Security headers / CSP / COOP / CORP (MVP; HSTS in production) — `parity-tested` for header presence via `cargo test -p tni-web`
-- [x] CSRF + origin checks (header + urlencoded; multipart fallback deferred)
+- [x] CSRF + origin checks (header + urlencoded + multipart `_csrf`)
+- [x] TrustedHost + body size limits (Content-Length reject + CSRF buffer cap; upload path map ready)
 - [x] Sessions (cookie names, idle/absolute timeouts, token hash, revoke; DB `web_sessions` — memory only if no pool)
 - [~] Auth local (DB AppUser upsert + session row) — Google OIDC deferred
 - [~] Shell stub (`/dashboard` minijinja) — full nav/static assets deferred
@@ -223,13 +225,13 @@ If a Python behavior will not be ported in the current slice:
 - Rust `WebSettings::from_map` / `validate_production_environment` cover the critical Python fail-closed matrix (SERVICE_ROLE, Postgres TLS, Redis, S3, telemetry salt, malware URL or allow-all, forwarded IPs, APP_PASSWORD ban in prod, inline jobs forced off in prod).
 - DB sessions: `tni_core::WebSessionService` + `AppUserService` persist to existing `web_sessions` / `app_users` (no new Alembic migration). Local SQLite ensures those tables via `platform::schema::ensure_sqlite_auth_tables`. Postgres remains Alembic-authoritative.
 - Smoke path: `GET /` → `POST /auth/local-login` (upserts AppUser, inserts hashed session) → `GET /dashboard` → logout revokes row. CSRF still bound to session `csrf_token`.
-- Intentional gaps vs Python: agent plugin env checks, malware **client** runtime, TrustedHost/body limits/rate limits, multipart CSRF body parse, Google OIDC, auth audit events, `revoke_all_for_user` / rotation helpers unused by HTTP yet, full shell/static/HTMX.
+- Intentional gaps vs Python: agent plugin env checks, malware **client** runtime, **rate limiting** (Redis/memory; not a small isolated port), streaming body byte counting without Content-Length (Content-Length + buffered CSRF paths covered), Google OIDC, auth audit events, full shell/static/HTMX.
 - Verify: `cargo test --workspace` from `rust/`.
 
 ## Recommended next implementation slices (ordered)
 
-1. TrustedHost + body limits + multipart CSRF fallback + rate-limit port (or documented temporary Python ownership).
-2. Serve shared `web/static` + expand shell toward real `shell/base.html` / nav contracts.
+1. Serve shared `web/static` + expand shell toward real `shell/base.html` / nav contracts (enough for Playwright smoke).
+2. Optional: in-memory mutation/auth rate limiter (Redis later) if HTTP cutover needs it before shell work.
 3. Durable job execute path stub calling into `tni-core`.
 4. Extraction preflight + ONE_SHOT scaffolding with fake provider for tests.
 
