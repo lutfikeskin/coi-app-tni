@@ -328,11 +328,16 @@ logger.info(f"Extraction cache version: {CACHE_VERSION}")
 # The payload key under which the runner records the product module identity.
 PRODUCT_MODULE_KEY = "product_module"
 
-# Code a product module runs that lives outside its package: Personal Auto's
-# validator stayed in policyextract/validation, referenced from its package.
-_PRODUCT_EXTERNAL_HASH_FILES: dict[str, tuple[Path, ...]] = {
-    "personal_auto": (_PACKAGE_ROOT / "validation" / "personal_auto.py",),
-}
+# The profile attribute that names code a product module runs from outside its
+# package, as paths relative to the library root.
+_EXTERNAL_HASH_FILES_ATTRIBUTE = "external_hash_files"
+
+
+def _product_external_hash_files(product_id: str) -> tuple[Path, ...]:
+    """Code the product's profile says it runs from outside its package."""
+    profile = get_product_profile(product_id)
+    relative_paths = getattr(profile, _EXTERNAL_HASH_FILES_ATTRIBUTE, ())
+    return tuple(_PACKAGE_ROOT.joinpath(*Path(path).parts) for path in relative_paths)
 
 
 def _is_package_file(package: Path, path: Path) -> bool:
@@ -352,7 +357,7 @@ def _product_hash_files(product_id: str) -> tuple[Path, ...]:
         (path for path in package.rglob("*") if _is_package_file(package, path)),
         key=lambda path: path.relative_to(package).as_posix(),
     )
-    return (*own, *_PRODUCT_EXTERNAL_HASH_FILES.get(product_id, ()))
+    return (*own, *_product_external_hash_files(product_id))
 
 
 @cache
