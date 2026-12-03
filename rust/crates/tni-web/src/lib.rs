@@ -1,12 +1,13 @@
 //! Axum HTTP layer mirroring Python `web/`.
 //!
-//! Strangler phase: health, security middleware MVP, local auth, and a shell stub.
-//! Preserve FastAPI path contracts as routes are ported.
+//! Strangler phase: health, security, local auth, shared static assets, shell smoke.
 
 pub mod middleware;
+pub mod presenters;
 pub mod routes;
 pub mod security;
 pub mod sessions;
+pub mod static_files;
 pub mod templates;
 
 use axum::Router;
@@ -17,6 +18,7 @@ use crate::middleware::body_limit::BodyLimitLayer;
 use crate::middleware::security::SecurityLayer;
 use crate::middleware::trusted_host::TrustedHostLayer;
 use crate::sessions::SessionStore;
+use crate::static_files::{resolve_static_dir, static_router};
 use crate::templates::Templates;
 
 #[derive(Clone)]
@@ -37,12 +39,21 @@ pub fn app(runtime: AppRuntime) -> Router {
         templates,
     };
     let security = SecurityLayer::new(state.clone());
-    // Outermost last: Trace → TrustedHost → BodyLimit → Security → routes
-    // BodyLimit must wrap Security so CSRF buffering respects the byte cap.
-    Router::new()
+
+    let mut router = Router::new()
         .merge(routes::health::router())
         .merge(routes::auth::router())
-        .merge(routes::shell::router())
+        .merge(routes::shell::router());
+
+    if let Some(static_dir) = resolve_static_dir() {
+        tracing::info!(path = %static_dir.display(), "serving shared web/static");
+        router = router.nest("/static", static_router(&static_dir));
+    } else {
+        tracing::warn!("web/static not found; set TNI_STATIC_DIR to the Python asset tree");
+    }
+
+    // Outermost last: Trace → TrustedHost → BodyLimit → Security → routes
+    router
         .layer(security)
         .layer(body_limit)
         .layer(TrustedHostLayer::new(allowed_hosts))

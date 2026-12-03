@@ -1,9 +1,9 @@
 # ExecPlan: Rust Backend Migration
 
-Status: phase 1 in progress (TrustedHost + body limits + multipart CSRF)  
+Status: phase 1 largely complete for config/security MVP; rate-limit + Google OIDC still Python
 Worktree: `C:\Users\Lutfy\.cursor\worktrees\coi-app-tni\rust-backend-migration`  
 Branch: `feat/rust-backend-migration`  
-Last updated: 2026-04-03
+Last updated: 2026-12-03
 
 ## Goals
 
@@ -230,10 +230,29 @@ If a Python behavior will not be ported in the current slice:
 
 ## Recommended next implementation slices (ordered)
 
-1. Serve shared `web/static` + expand shell toward real `shell/base.html` / nav contracts (enough for Playwright smoke).
-2. Optional: in-memory mutation/auth rate limiter (Redis later) if HTTP cutover needs it before shell work.
-3. Durable job execute path stub calling into `tni-core`.
-4. Extraction preflight + ONE_SHOT scaffolding with fake provider for tests.
+1. Redis-backed rate limiting + auth attempt throttling (Python web/security/rate_limit.py).
+2. Google OIDC login/callback parity (keep local login for Rust smoke).
+3. Port shell navigation fragment/full-page contracts enough for one Playwright smoke against :8081.
+4. Durable job execute stub in 	ni-worker calling 	ni-core.
+5. Extraction preflight + ONE_SHOT with a fake provider for unit tests.
+
+## Slice progress log
+
+| Date | Slice | Result |
+|------|-------|--------|
+| 2026-12-03 | Config + production validation | WebSettings expanded toward Python env keys; alidate_production_environment / alidate_web_settings with unit matrix (cargo test -p tni-core) |
+| 2026-12-03 | Security middleware MVP | CSP/COOP/CORP/Referrer/Permissions-Policy (+ HSTS prod); CSRF header + urlencoded + multipart fallback; in-memory→DB sessions (pp_users/web_sessions); TrustedHost + BodyLimit; local login + dashboard stub |
+| 2026-12-03 | Verification | cargo test --workspace green (core config/production + web auth_security + middleware_guards + health) |
+
+## Explicit gaps vs Python (still Python-owned / deferred)
+
+- Redis rate limiting and WEB_FORWARDED_ALLOW_IPS enforcement beyond production validation.
+- Google OIDC (/auth/login, /auth/callback) and Gmail OAuth.
+- Full Starlette session resolve/audit touch commits against Postgres in production topology (SQLite auth tables are local-dev only; Postgres path exists in WebSessionService but needs live PG verification).
+- Upload malware scanner wiring at request edge.
+- Passive agent plugin alidate_environment beyond fail-closed bitrix-bot role.
+- Full shell/nav/templates parity with web/templates (only auth + dashboard stubs via minijinja).
+
 
 ## References
 
