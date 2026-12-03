@@ -68,8 +68,10 @@ Python E2E (`pytest -m e2e`) still boots **uvicorn** on a free port. For Rust co
 
 ```powershell
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
-# Project venv (main clone or worktree):
-& "C:\Users\Lutfy\Projects\coi-app-tni\.venv\Scripts\python.exe" -m pytest tests/e2e/test_rust_strangler_smoke.py -m e2e_rust -v
+# Prefer bundled Chromium when Edge channel is unavailable:
+$env:PLAYWRIGHT_BROWSER_CHANNEL = "none"
+# Project venv (adjust path if your venv lives in this worktree):
+& "C:\Users\Lutfy\Projects\coi-app-tni\.venv\Scripts\python.exe" -m pytest tests/e2e/test_rust_strangler_smoke.py -m "e2e and e2e_rust" -v
 ```
 
 Env the helper sets: `APP_PASSWORD` (= e2e `LOCAL_PASSWORD` / `development-secret`), `TNI_HTTP_PORT` (8081 preferred), `SQLITE_DB_PATH` (temp), `TNI_STATIC_DIR` → `web/static`, high rate-limit caps for smoke. Override port with `E2E_RUST_PORT`.
