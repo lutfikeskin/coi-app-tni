@@ -1,6 +1,6 @@
 # ExecPlan: Rust Backend Migration
 
-Status: phase 1 in progress (config + security MVP + local auth smoke)  
+Status: phase 1 in progress (DB-backed sessions + AppUser local login)  
 Worktree: `C:\Users\Lutfy\.cursor\worktrees\coi-app-tni\rust-backend-migration`  
 Branch: `feat/rust-backend-migration`  
 Last updated: 2026-04-03
@@ -121,10 +121,11 @@ Module layout inside crates should keep Python names discoverable (`platform`, `
 
 - [x] Config parity with `WebSettings` critical env keys + production validation matrix (`tni-core::platform::{config,production}`)
 - [ ] Full `RuntimeSettings` surface (retention, Bitrix interval, COI holders path, …) beyond keys already on `WebSettings`
-- [~] DB pool (Postgres + SQLite local for ready probe); unit-of-work pattern still deferred
+- [~] DB pool (Postgres + SQLite local for ready probe + auth tables); unit-of-work pattern still deferred
 - [ ] Artifact store (FS + S3), malware scanner **runtime** (URL validation only today)
-- [x] Security middleware MVP: request IDs, CSP/COOP/CORP/Referrer/Permissions-Policy, CSRF (header + urlencoded `_csrf`), in-memory sessions + cookie names
-- [ ] TrustedHost, body limits, Redis rate limit, multipart CSRF fallback, DB-backed sessions
+- [x] Security middleware MVP: request IDs, CSP/COOP/CORP/Referrer/Permissions-Policy, CSRF (header + urlencoded `_csrf`), cookie names
+- [x] DB-backed `web_sessions` + `app_users` local-login persistence (Alembic-aligned; SQLite `CREATE IF NOT EXISTS` for local only)
+- [ ] TrustedHost, body limits, Redis rate limit, multipart CSRF fallback
 - [ ] Plugin boundary for optional agent (feature flag / dynamic load policy mirroring `plugins.py`)
 
 ### Phase 2 — Domain
@@ -163,8 +164,8 @@ Mark each: `todo` → `rust-stub` → `implemented` → `parity-tested`.
 - [x] Health live/ready (scaffold + tests; expand production validation later)
 - [x] Security headers / CSP / COOP / CORP (MVP; HSTS in production) — `parity-tested` for header presence via `cargo test -p tni-web`
 - [x] CSRF + origin checks (header + urlencoded; multipart fallback deferred)
-- [~] Sessions (cookie names, idle/absolute timeouts; **in-memory** store, not DB `web_sessions`)
-- [~] Auth local (smoke path) — Google OIDC deferred
+- [x] Sessions (cookie names, idle/absolute timeouts, token hash, revoke; DB `web_sessions` — memory only if no pool)
+- [~] Auth local (DB AppUser upsert + session row) — Google OIDC deferred
 - [~] Shell stub (`/dashboard` minijinja) — full nav/static assets deferred
 - [ ] Process policies (upload, review, save)
 - [ ] Database / customers / reports
@@ -220,17 +221,17 @@ If a Python behavior will not be ported in the current slice:
 ## Phase progress notes (2026-04-03)
 
 - Rust `WebSettings::from_map` / `validate_production_environment` cover the critical Python fail-closed matrix (SERVICE_ROLE, Postgres TLS, Redis, S3, telemetry salt, malware URL or allow-all, forwarded IPs, APP_PASSWORD ban in prod, inline jobs forced off in prod).
-- Intentional gaps vs Python: agent plugin env checks (bitrix-bot fails closed), malware **client** runtime, TrustedHost/body limits/rate limits, multipart CSRF body parse, DB sessions + AppUser persistence, Google OIDC, full shell/static/HTMX.
-- Smoke path: `GET /` → `POST /auth/local-login` → `GET /dashboard` with `coi_session` + CSRF contracts.
+- DB sessions: `tni_core::WebSessionService` + `AppUserService` persist to existing `web_sessions` / `app_users` (no new Alembic migration). Local SQLite ensures those tables via `platform::schema::ensure_sqlite_auth_tables`. Postgres remains Alembic-authoritative.
+- Smoke path: `GET /` → `POST /auth/local-login` (upserts AppUser, inserts hashed session) → `GET /dashboard` → logout revokes row. CSRF still bound to session `csrf_token`.
+- Intentional gaps vs Python: agent plugin env checks, malware **client** runtime, TrustedHost/body limits/rate limits, multipart CSRF body parse, Google OIDC, auth audit events, `revoke_all_for_user` / rotation helpers unused by HTTP yet, full shell/static/HTMX.
 - Verify: `cargo test --workspace` from `rust/`.
 
 ## Recommended next implementation slices (ordered)
 
-1. DB-backed sessions + AppUser local-login persistence (match Python `web_sessions` / CSRF validate).
-2. TrustedHost + body limits + multipart CSRF fallback + rate-limit port (or documented temporary Python ownership).
-3. Serve shared `web/static` + expand shell toward real `shell/base.html` / nav contracts.
-4. Durable job execute path stub calling into `tni-core`.
-5. Extraction preflight + ONE_SHOT scaffolding with fake provider for tests.
+1. TrustedHost + body limits + multipart CSRF fallback + rate-limit port (or documented temporary Python ownership).
+2. Serve shared `web/static` + expand shell toward real `shell/base.html` / nav contracts.
+3. Durable job execute path stub calling into `tni-core`.
+4. Extraction preflight + ONE_SHOT scaffolding with fake provider for tests.
 
 ## References
 

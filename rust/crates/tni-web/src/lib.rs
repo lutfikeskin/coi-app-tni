@@ -26,9 +26,10 @@ pub struct AppState {
 
 pub fn app(runtime: AppRuntime) -> Router {
     let templates = Templates::new().expect("embedded templates must compile");
+    let sessions = SessionStore::from_runtime(&runtime);
     let state = AppState {
         runtime,
-        sessions: SessionStore::new(),
+        sessions,
         templates,
     };
     let security = SecurityLayer::new(state.clone());

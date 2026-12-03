@@ -121,7 +121,7 @@ impl WebSettings {
             !is_production && parse_bool(get("WEB_REPORT_JOBS_INLINE").as_deref());
 
         Ok(Self {
-            environment,
+            environment: environment.clone(),
             service_role: get("SERVICE_ROLE").unwrap_or_default().trim().to_string(),
             http_bind: SocketAddr::new(ip, port),
             database_url: get("DATABASE_URL")

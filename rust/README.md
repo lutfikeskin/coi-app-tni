@@ -35,6 +35,6 @@ Routes currently on Rust:
 - `GET /dashboard` → authenticated shell stub
 - `POST /auth/logout`
 
-Production startup uses `validate_web_settings` (fail closed). Sessions are **in-memory** in this phase; Python remains the durable auth authority.
+Production startup uses `validate_web_settings` (fail closed). Sessions are **DB-backed** (`web_sessions` / `app_users`, Alembic schema). Local SQLite creates those tables on boot; Postgres expects Alembic-applied schema. In-memory sessions remain only when no DB pool is configured (test helpers).
 
 Keep Python uvicorn on `:8080` during coexistence.

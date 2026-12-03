@@ -39,7 +39,12 @@ async fn sign_in(
 ) -> Response {
     let settings = &state.runtime.settings;
     if let Some(session_token) = cookie_value(&headers, settings.session_cookie_name()) {
-        if state.sessions.resolve(session_token, true).is_some() {
+        if state
+            .sessions
+            .resolve(&state.runtime, session_token, true)
+            .await
+            .is_some()
+        {
             return Redirect::to(&safe_return_target(params.next.as_deref(), "/dashboard"))
                 .into_response();
         }
@@ -93,13 +98,14 @@ async fn local_login(
         return Redirect::to("/?error=invalid_login").into_response();
     }
 
-    let created = state.sessions.create(
-        settings.local_admin_email.clone(),
-        "admin".into(),
-        1,
-        settings.session_absolute_hours,
-        settings.session_idle_minutes,
-    );
+    let created = match state
+        .sessions
+        .create_for_local_login(&state.runtime, &settings.local_admin_email)
+        .await
+    {
+        Ok(created) => created,
+        Err(_) => return Redirect::to("/?error=invalid_login").into_response(),
+    };
 
     let mut response = Redirect::to(&next_target).into_response();
     *response.status_mut() = StatusCode::SEE_OTHER;
@@ -111,7 +117,7 @@ async fn local_login(
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let settings = &state.runtime.settings;
     if let Some(token) = cookie_value(&headers, settings.session_cookie_name()) {
-        state.sessions.revoke(token);
+        state.sessions.revoke(&state.runtime, token).await;
     }
     let mut response = Redirect::to("/").into_response();
     *response.status_mut() = StatusCode::SEE_OTHER;
@@ -123,7 +129,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     response
 }
 
-pub fn require_session(headers: &HeaderMap, state: &AppState) -> Option<ResolvedSession> {
+pub async fn require_session(headers: &HeaderMap, state: &AppState) -> Option<ResolvedSession> {
     let token = cookie_value(headers, state.runtime.settings.session_cookie_name())?;
-    state.sessions.resolve(token, true)
+    state.sessions.resolve(&state.runtime, token, true).await
 }

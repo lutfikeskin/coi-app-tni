@@ -2,7 +2,9 @@
 //!
 //! Must not depend on `tni-web` (no Axum/HTTP types).
 
+pub mod application;
 pub mod canonical_policy;
+pub mod crypto;
 pub mod platform;
 
 use sqlx::postgres::PgPoolOptions;
@@ -10,25 +12,30 @@ use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Pool, Postgres, Sqlite};
 use thiserror::Error;
 
+pub use application::app_users::AppUserService;
+pub use application::web_sessions::{CreatedWebSession, ResolvedWebSession, WebSessionService};
 pub use canonical_policy::CanonicalPolicyDraft;
 pub use platform::config::{ConfigError, WebSettings};
 pub use platform::production::{ProductionError, ProductionIssue};
+// `DbPool` is public for integration tests that inspect dialect-specific state.
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
     #[error("database is not configured")]
     DatabaseNotConfigured,
+    #[error("invalid role")]
+    InvalidRole,
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
 }
 
 #[derive(Clone)]
-enum DbPool {
+pub enum DbPool {
     Postgres(Pool<Postgres>),
     Sqlite(Pool<Sqlite>),
 }
 
-/// Minimal stand-in for Python `AppRuntime` during the scaffold phase.
+/// Minimal stand-in for Python `AppRuntime` during the strangler phase.
 #[derive(Clone)]
 pub struct AppRuntime {
     pub settings: WebSettings,
@@ -50,23 +57,53 @@ impl AppRuntime {
                 }
                 let path = settings.sqlite_db_path.display().to_string().replace('\\', "/");
                 let url = format!("sqlite://{path}?mode=rwc");
-                Some(DbPool::Sqlite(
-                    SqlitePoolOptions::new()
-                        .max_connections(1)
-                        .connect(&url)
-                        .await?,
-                ))
+                let pool = SqlitePoolOptions::new()
+                    .max_connections(1)
+                    .connect(&url)
+                    .await?;
+                platform::schema::ensure_sqlite_auth_tables(&pool).await?;
+                Some(DbPool::Sqlite(pool))
             }
             None => None,
         };
         Ok(Self { settings, pool })
     }
 
+    /// Test helper with no database (health-only paths).
     pub fn for_tests(settings: WebSettings) -> Self {
         Self {
             settings,
             pool: None,
         }
+    }
+
+    /// Open a temporary SQLite database with auth tables for integration tests.
+    pub async fn for_sqlite_tests(
+        settings: WebSettings,
+        db_path: &std::path::Path,
+    ) -> Result<Self, RuntimeError> {
+        let mut settings = settings;
+        settings.sqlite_db_path = db_path.to_path_buf();
+        settings.database_url = None;
+        Self::from_settings(settings).await
+    }
+
+    pub fn pool(&self) -> Option<&DbPool> {
+        self.pool.as_ref()
+    }
+
+    pub fn web_sessions(&self) -> Result<WebSessionService<'_>, RuntimeError> {
+        let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
+        Ok(WebSessionService::new(
+            pool,
+            self.settings.session_absolute_hours,
+            self.settings.session_idle_minutes,
+        ))
+    }
+
+    pub fn app_users(&self) -> Result<AppUserService<'_>, RuntimeError> {
+        let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
+        Ok(AppUserService::new(pool))
     }
 
     /// Mirrors Python `GET /health/ready` DB probe.

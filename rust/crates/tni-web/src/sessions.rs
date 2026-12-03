@@ -1,20 +1,21 @@
-//! In-memory web sessions for the strangler MVP.
+//! Session facade for HTTP handlers.
 //!
-//! Cookie names, CSRF token shape, and idle/absolute timeouts mirror Python
-//! `core.application.web_sessions`. Durable DB-backed sessions remain deferred.
+//! Default path is DB-backed via `tni_core::WebSessionService`. An in-memory
+//! backend remains only for tests that construct `AppRuntime::for_tests`
+//! without a database.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine;
-use rand::RngCore;
-use subtle::ConstantTimeEq;
+use chrono::Utc;
+use tni_core::{AppRuntime, CreatedWebSession, ResolvedWebSession};
+
+pub use tni_core::crypto::{constant_time_eq, token_urlsafe};
 
 #[derive(Debug, Clone)]
 pub struct ResolvedSession {
-    pub id: String,
+    pub id: i64,
     pub raw_token: String,
     pub csrf_token: String,
     pub email: String,
@@ -22,8 +23,28 @@ pub struct ResolvedSession {
     pub user_id: i64,
 }
 
+impl From<ResolvedWebSession> for ResolvedSession {
+    fn from(value: ResolvedWebSession) -> Self {
+        Self {
+            id: value.id,
+            raw_token: String::new(),
+            csrf_token: value.csrf_token,
+            email: value.email,
+            role: value.role,
+            user_id: value.app_user_id,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Backend {
+    Database,
+    Memory(Arc<Mutex<HashMap<String, MemorySession>>>),
+}
+
 #[derive(Debug, Clone)]
-struct StoredSession {
+struct MemorySession {
+    id: i64,
     csrf_token: String,
     email: String,
     role: String,
@@ -34,82 +55,127 @@ struct StoredSession {
     idle: Duration,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SessionStore {
-    inner: Arc<Mutex<HashMap<String, StoredSession>>>,
+    backend: Backend,
+    absolute_hours: u32,
+    idle_minutes: u32,
 }
 
 impl SessionStore {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn from_runtime(runtime: &AppRuntime) -> Self {
+        let backend = if runtime.pool().is_some() {
+            Backend::Database
+        } else {
+            Backend::Memory(Arc::new(Mutex::new(HashMap::new())))
+        };
+        Self {
+            backend,
+            absolute_hours: runtime.settings.session_absolute_hours,
+            idle_minutes: runtime.settings.session_idle_minutes,
+        }
     }
 
-    pub fn create(
+    pub async fn create_for_local_login(
         &self,
-        email: String,
-        role: String,
-        user_id: i64,
-        absolute_hours: u32,
-        idle_minutes: u32,
-    ) -> ResolvedSession {
-        let raw_token = token_urlsafe();
-        let csrf_token = token_urlsafe();
-        let id = token_urlsafe();
-        let now = Instant::now();
-        let stored = StoredSession {
-            csrf_token: csrf_token.clone(),
-            email: email.clone(),
-            role: role.clone(),
-            user_id,
-            created_at: now,
-            last_seen_at: now,
-            absolute: Duration::from_secs(u64::from(absolute_hours) * 3600),
-            idle: Duration::from_secs(u64::from(idle_minutes) * 60),
-        };
-        self.inner
-            .lock()
-            .expect("session store lock")
-            .insert(raw_token.clone(), stored);
-        ResolvedSession {
-            id,
-            raw_token,
-            csrf_token,
-            email,
-            role,
-            user_id,
+        runtime: &AppRuntime,
+        email: &str,
+    ) -> Result<CreatedWebSession, tni_core::RuntimeError> {
+        match &self.backend {
+            Backend::Database => {
+                let user_id = runtime.app_users()?.upsert_local_admin(email).await?;
+                runtime
+                    .web_sessions()?
+                    .create(user_id, None, None, None)
+                    .await
+            }
+            Backend::Memory(store) => {
+                let raw_token = token_urlsafe();
+                let csrf_token = token_urlsafe();
+                let id = store.lock().expect("session lock").len() as i64 + 1;
+                let now = Instant::now();
+                store.lock().expect("session lock").insert(
+                    raw_token.clone(),
+                    MemorySession {
+                        id,
+                        csrf_token: csrf_token.clone(),
+                        email: email.to_string(),
+                        role: "admin".into(),
+                        user_id: 1,
+                        created_at: now,
+                        last_seen_at: now,
+                        absolute: Duration::from_secs(u64::from(self.absolute_hours) * 3600),
+                        idle: Duration::from_secs(u64::from(self.idle_minutes) * 60),
+                    },
+                );
+                Ok(CreatedWebSession {
+                    id,
+                    raw_token,
+                    csrf_token,
+                    absolute_expires_at: Utc::now().naive_utc(),
+                })
+            }
         }
     }
 
-    pub fn resolve(&self, raw_token: &str, touch: bool) -> Option<ResolvedSession> {
-        let mut guard = self.inner.lock().expect("session store lock");
-        let Some(session) = guard.get_mut(raw_token) else {
-            return None;
-        };
-        let now = Instant::now();
-        if now.duration_since(session.created_at) > session.absolute
-            || now.duration_since(session.last_seen_at) > session.idle
-        {
-            guard.remove(raw_token);
-            return None;
+    pub async fn resolve(
+        &self,
+        runtime: &AppRuntime,
+        raw_token: &str,
+        touch: bool,
+    ) -> Option<ResolvedSession> {
+        match &self.backend {
+            Backend::Database => {
+                let Ok(service) = runtime.web_sessions() else {
+                    return None;
+                };
+                match service.resolve(raw_token, None, touch).await {
+                    Ok(Some(resolved)) => {
+                        let mut session = ResolvedSession::from(resolved);
+                        session.raw_token = raw_token.to_string();
+                        Some(session)
+                    }
+                    _ => None,
+                }
+            }
+            Backend::Memory(store) => {
+                let mut guard = store.lock().expect("session lock");
+                let Some(session) = guard.get_mut(raw_token) else {
+                    return None;
+                };
+                let now = Instant::now();
+                if now.duration_since(session.created_at) > session.absolute
+                    || now.duration_since(session.last_seen_at) > session.idle
+                {
+                    guard.remove(raw_token);
+                    return None;
+                }
+                if touch {
+                    session.last_seen_at = now;
+                }
+                Some(ResolvedSession {
+                    id: session.id,
+                    raw_token: raw_token.to_string(),
+                    csrf_token: session.csrf_token.clone(),
+                    email: session.email.clone(),
+                    role: session.role.clone(),
+                    user_id: session.user_id,
+                })
+            }
         }
-        if touch {
-            session.last_seen_at = now;
-        }
-        Some(ResolvedSession {
-            id: String::new(),
-            raw_token: raw_token.to_string(),
-            csrf_token: session.csrf_token.clone(),
-            email: session.email.clone(),
-            role: session.role.clone(),
-            user_id: session.user_id,
-        })
     }
 
-    pub fn revoke(&self, raw_token: &str) {
-        self.inner
-            .lock()
-            .expect("session store lock")
-            .remove(raw_token);
+    pub async fn revoke(&self, runtime: &AppRuntime, raw_token: &str) {
+        match &self.backend {
+            Backend::Database => {
+                if let Ok(service) = runtime.web_sessions() {
+                    let _ = service.revoke_by_token(raw_token, "logout", None).await;
+                }
+            }
+            Backend::Memory(store) => {
+                store.lock().expect("session lock").remove(raw_token);
+            }
+        }
     }
 
     pub fn validate_csrf(session: &ResolvedSession, supplied: Option<&str>) -> bool {
@@ -118,33 +184,9 @@ impl SessionStore {
         };
         constant_time_eq(session.csrf_token.as_bytes(), supplied.as_bytes())
     }
-}
 
-pub fn token_urlsafe() -> String {
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    URL_SAFE_NO_PAD.encode(bytes)
-}
-
-pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    bool::from(left.ct_eq(right))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn create_resolve_and_csrf() {
-        let store = SessionStore::new();
-        let created = store.create("local-admin@localhost".into(), "admin".into(), 1, 8, 60);
-        let resolved = store.resolve(&created.raw_token, true).unwrap();
-        assert!(SessionStore::validate_csrf(&resolved, Some(&created.csrf_token)));
-        assert!(!SessionStore::validate_csrf(&resolved, Some("wrong")));
-        store.revoke(&created.raw_token);
-        assert!(store.resolve(&created.raw_token, true).is_none());
+    pub fn is_database_backed(&self) -> bool {
+        matches!(self.backend, Backend::Database)
     }
 }
+

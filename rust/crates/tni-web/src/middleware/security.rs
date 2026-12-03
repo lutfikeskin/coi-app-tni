@@ -5,7 +5,6 @@
 //! - TrustedHostMiddleware
 //! - BodyLimitMiddleware / upload path caps
 //! - Redis-backed rate limiting
-//! - DB-backed session resolve / audit touch commits
 //! - multipart CSRF form fallback (urlencoded + `X-CSRF-Token` are covered)
 
 use std::collections::HashMap;
@@ -21,7 +20,6 @@ use uuid::Uuid;
 
 use crate::security::cookies::{clear_session_cookie, cookie_value};
 use crate::security::origins::csrf_origin_allowed;
-use crate::sessions::SessionStore;
 use crate::AppState;
 
 const SECURITY_CSP: &str = "default-src 'self'; script-src 'self'; \
@@ -103,11 +101,18 @@ where
                 cookie_value(request.headers(), settings.session_cookie_name())
                     .map(str::to_string)
             };
-            let session = raw_token.as_deref().and_then(|token| {
+            let session = if let Some(token) = raw_token.as_deref() {
                 state
                     .sessions
-                    .resolve(token, !PASSIVE_PATHS.contains(&path.as_str()))
-            });
+                    .resolve(
+                        &state.runtime,
+                        token,
+                        !PASSIVE_PATHS.contains(&path.as_str()),
+                    )
+                    .await
+            } else {
+                None
+            };
 
             let (request, reject) = if method_is_unsafe(&method) {
                 enforce_mutation(request, &path, session.as_ref(), &settings, &correlation_id)
@@ -220,7 +225,7 @@ async fn enforce_mutation(
         .to_ascii_lowercase();
 
     if let Some(token) = header_token {
-        if SessionStore::validate_csrf(session, Some(&token)) {
+        if crate::sessions::SessionStore::validate_csrf(session, Some(&token)) {
             return (request, None);
         }
         return (
@@ -253,7 +258,7 @@ async fn enforce_mutation(
         };
         let form_token = form_field(&bytes, "_csrf");
         let request = Request::from_parts(parts, Body::from(bytes.clone()));
-        if SessionStore::validate_csrf(session, form_token.as_deref()) {
+        if crate::sessions::SessionStore::validate_csrf(session, form_token.as_deref()) {
             return (request, None);
         }
         return (

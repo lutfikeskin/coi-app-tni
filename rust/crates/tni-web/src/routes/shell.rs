@@ -15,7 +15,7 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn dashboard(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let Some(session) = require_session(&headers, &state) else {
+    let Some(session) = require_session(&headers, &state).await else {
         return Redirect::to("/?next=%2Fdashboard").into_response();
     };
 
