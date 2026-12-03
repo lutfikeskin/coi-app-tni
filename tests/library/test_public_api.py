@@ -703,6 +703,11 @@ def test_a_quote_is_a_non_extractable_review_result() -> None:
     assert extracted.extractable is False
     assert extracted.disposition is result.Disposition.REVIEW
     assert [finding.code for finding in extracted.findings] == ["NON_EXTRACTABLE"]
+    # A known divergence, kept on purpose until the maintainer decides: the public
+    # result follows the ExecPlan (REVIEW), while the validation runtime, and so the
+    # app's system review, blocks the same payload.
+    app_review = derive_system_review_from_payload(extracted.payload)
+    assert (app_review.disposition, app_review.reason_codes) == ("BLOCK", ("NON_EXTRACTABLE",))
     # The payload is the runner's non-extractable data, unchanged.
     assert extracted.payload["extractable"] is False
     assert extracted.payload["document_type"] == "quote"
