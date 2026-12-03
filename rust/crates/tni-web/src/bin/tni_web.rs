@@ -12,16 +12,10 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let settings = WebSettings::from_env();
-    let issues = validate_web_settings(&settings);
-    if settings.is_production() && !issues.is_empty() {
-        for issue in &issues {
-            tracing::error!(code = issue.code, message = %issue.message, "production validation");
-        }
+    let settings = WebSettings::from_env()?;
+    if let Err(err) = validate_web_settings(&settings) {
+        tracing::error!(code = err.code, message = %err.message, "production validation");
         bail!("production validation failed; refusing to start");
-    }
-    for issue in &issues {
-        tracing::warn!(code = issue.code, message = %issue.message, "production validation");
     }
 
     let bind = settings.http_bind;

@@ -11,7 +11,8 @@ use sqlx::{Pool, Postgres, Sqlite};
 use thiserror::Error;
 
 pub use canonical_policy::CanonicalPolicyDraft;
-pub use platform::config::WebSettings;
+pub use platform::config::{ConfigError, WebSettings};
+pub use platform::production::{ProductionError, ProductionIssue};
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {

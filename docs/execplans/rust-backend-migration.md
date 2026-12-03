@@ -1,6 +1,6 @@
 # ExecPlan: Rust Backend Migration
 
-Status: kickoff / scaffolding  
+Status: phase 1 in progress (config + security MVP + local auth smoke)  
 Worktree: `C:\Users\Lutfy\.cursor\worktrees\coi-app-tni\rust-backend-migration`  
 Branch: `feat/rust-backend-migration`  
 Last updated: 2026-04-03
@@ -119,11 +119,13 @@ Module layout inside crates should keep Python names discoverable (`platform`, `
 
 ### Phase 1 — Platform
 
-- Config parity with `WebSettings` / `RuntimeSettings` / production validation
-- DB pool (Postgres + SQLite local), unit-of-work pattern
-- Artifact store (FS + S3), malware scanner hook
-- Security middleware skeleton: request IDs, CSP headers, CSRF, sessions, rate limit
-- Plugin boundary for optional agent (feature flag / dynamic load policy mirroring `plugins.py`)
+- [x] Config parity with `WebSettings` critical env keys + production validation matrix (`tni-core::platform::{config,production}`)
+- [ ] Full `RuntimeSettings` surface (retention, Bitrix interval, COI holders path, …) beyond keys already on `WebSettings`
+- [~] DB pool (Postgres + SQLite local for ready probe); unit-of-work pattern still deferred
+- [ ] Artifact store (FS + S3), malware scanner **runtime** (URL validation only today)
+- [x] Security middleware MVP: request IDs, CSP/COOP/CORP/Referrer/Permissions-Policy, CSRF (header + urlencoded `_csrf`), in-memory sessions + cookie names
+- [ ] TrustedHost, body limits, Redis rate limit, multipart CSRF fallback, DB-backed sessions
+- [ ] Plugin boundary for optional agent (feature flag / dynamic load policy mirroring `plugins.py`)
 
 ### Phase 2 — Domain
 
@@ -159,11 +161,11 @@ Module layout inside crates should keep Python names discoverable (`platform`, `
 Mark each: `todo` → `rust-stub` → `implemented` → `parity-tested`.
 
 - [x] Health live/ready (scaffold + tests; expand production validation later)
-- [ ] Security headers / CSP / COOP / CORP
-- [ ] CSRF + origin checks
-- [ ] Sessions (cookie names, idle/absolute timeouts)
-- [ ] Auth local + Google
-- [ ] Shell / navigation / static assets
+- [x] Security headers / CSP / COOP / CORP (MVP; HSTS in production) — `parity-tested` for header presence via `cargo test -p tni-web`
+- [x] CSRF + origin checks (header + urlencoded; multipart fallback deferred)
+- [~] Sessions (cookie names, idle/absolute timeouts; **in-memory** store, not DB `web_sessions`)
+- [~] Auth local (smoke path) — Google OIDC deferred
+- [~] Shell stub (`/dashboard` minijinja) — full nav/static assets deferred
 - [ ] Process policies (upload, review, save)
 - [ ] Database / customers / reports
 - [ ] COI compose / preview / delivery / Gmail
@@ -215,11 +217,18 @@ If a Python behavior will not be ported in the current slice:
 2. State temporary owner (Python still serves it).
 3. Do not delete the Python path until a replacement is `parity-tested` **or** an explicit product decision retires it.
 
+## Phase progress notes (2026-04-03)
+
+- Rust `WebSettings::from_map` / `validate_production_environment` cover the critical Python fail-closed matrix (SERVICE_ROLE, Postgres TLS, Redis, S3, telemetry salt, malware URL or allow-all, forwarded IPs, APP_PASSWORD ban in prod, inline jobs forced off in prod).
+- Intentional gaps vs Python: agent plugin env checks (bitrix-bot fails closed), malware **client** runtime, TrustedHost/body limits/rate limits, multipart CSRF body parse, DB sessions + AppUser persistence, Google OIDC, full shell/static/HTMX.
+- Smoke path: `GET /` → `POST /auth/local-login` → `GET /dashboard` with `coi_session` + CSRF contracts.
+- Verify: `cargo test --workspace` from `rust/`.
+
 ## Recommended next implementation slices (ordered)
 
-1. Expand config + production validation parity; SQLite/Postgres ready probe matching Python.
-2. Security middleware MVP (CSP headers, CSRF, session cookie plumbing).
-3. Auth local-login + shell page render (minijinja) enough to run one Playwright smoke.
+1. DB-backed sessions + AppUser local-login persistence (match Python `web_sessions` / CSRF validate).
+2. TrustedHost + body limits + multipart CSRF fallback + rate-limit port (or documented temporary Python ownership).
+3. Serve shared `web/static` + expand shell toward real `shell/base.html` / nav contracts.
 4. Durable job execute path stub calling into `tni-core`.
 5. Extraction preflight + ONE_SHOT scaffolding with fake provider for tests.
 

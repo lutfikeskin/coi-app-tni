@@ -17,16 +17,22 @@ version = "0.1.0"
 
 [workspace.dependencies]
 anyhow = "1"
-axum = { version = "0.8", features = ["macros"] }
+axum = { version = "0.8", features = ["macros", "form"] }
+base64 = "0.22"
+minijinja = { version = "2", features = ["loader"] }
+rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "sqlite", "macros"] }
+subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["trace", "set-header"] }
+tower-http = { version = "0.6", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
 tni-core = { path = "crates/tni-core" }
 tni-modules = { path = "crates/tni-modules" }
 tni-integrations = { path = "crates/tni-integrations" }

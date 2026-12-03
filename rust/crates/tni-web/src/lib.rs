@@ -1,23 +1,42 @@
 //! Axum HTTP layer mirroring Python `web/`.
 //!
-//! Strangler phase: only health routes are implemented. Preserve FastAPI path
-//! contracts as routes are ported.
+//! Strangler phase: health, security middleware MVP, local auth, and a shell stub.
+//! Preserve FastAPI path contracts as routes are ported.
 
+pub mod middleware;
 pub mod routes;
+pub mod security;
+pub mod sessions;
+pub mod templates;
 
 use axum::Router;
 use tni_core::AppRuntime;
 use tower_http::trace::TraceLayer;
 
+use crate::middleware::security::SecurityLayer;
+use crate::sessions::SessionStore;
+use crate::templates::Templates;
+
 #[derive(Clone)]
 pub struct AppState {
     pub runtime: AppRuntime,
+    pub sessions: SessionStore,
+    pub templates: Templates,
 }
 
 pub fn app(runtime: AppRuntime) -> Router {
-    let state = AppState { runtime };
+    let templates = Templates::new().expect("embedded templates must compile");
+    let state = AppState {
+        runtime,
+        sessions: SessionStore::new(),
+        templates,
+    };
+    let security = SecurityLayer::new(state.clone());
     Router::new()
         .merge(routes::health::router())
+        .merge(routes::auth::router())
+        .merge(routes::shell::router())
+        .layer(security)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

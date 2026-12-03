@@ -1,0 +1,33 @@
+{% extends "auth/base.html" %}
+{% block title %}Sign in · Truckers National{% endblock %}
+{% block content %}
+<section class="auth-panel" aria-label="Sign in">
+  {% if error %}
+  <div class="alert" role="alert">
+    <strong>Sign-in was not completed.</strong>
+    <span>Check your credentials and try again.</span>
+  </div>
+  {% endif %}
+
+  <div class="action-stack">
+    {% if local_login_enabled %}
+    <div class="local-divider"><span>Local development access</span></div>
+    <form method="post" action="/auth/local-login" class="local-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ next_target }}">
+      <label for="password">Development password</label>
+      <div class="field-action">
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button" type="submit">Sign in locally</button>
+      </div>
+    </form>
+    {% else %}
+    <p>Local password login is not enabled. Configure <code>APP_PASSWORD</code> for development.</p>
+    {% endif %}
+  </div>
+
+  <div class="access-note">
+    <p>Rust strangler auth shell. Google OIDC remains on the Python process until ported.</p>
+  </div>
+</section>
+{% endblock %}

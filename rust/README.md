@@ -24,9 +24,17 @@ cargo test
 cargo run -p tni-web
 ```
 
-Default bind: `127.0.0.1:8081` (`TNI_HTTP_HOST` / `TNI_HTTP_PORT`, or `WEB_HOST` / `WEB_PORT`). Health:
+Default bind: `127.0.0.1:8081` (`TNI_HTTP_HOST` / `TNI_HTTP_PORT`, or `WEB_HOST` / `WEB_PORT`).
+
+Routes currently on Rust:
 
 - `GET /health/live` → `{"status":"ok"}`
 - `GET /health/ready` → DB probe (`DATABASE_URL` or local `SQLITE_DB_PATH`)
+- `GET /` → local sign-in (requires `APP_PASSWORD` in non-production)
+- `POST /auth/local-login` → sets `coi_session` (dev) / `__Host-coi_session` (prod cookie name)
+- `GET /dashboard` → authenticated shell stub
+- `POST /auth/logout`
+
+Production startup uses `validate_web_settings` (fail closed). Sessions are **in-memory** in this phase; Python remains the durable auth authority.
 
 Keep Python uvicorn on `:8080` during coexistence.
