@@ -100,6 +100,31 @@ The commands below are starting points—adjust them after inspecting the affect
 | PostgreSQL bootstrap | `pytest tests/test_stamp_alembic_head.py tests/test_postgres_integration.py tests/test_postgres_lifecycle.py -v` |
 | Documentation contracts | `pytest tests/test_documentation_contracts.py -v` |
 
+## Extraction library wheel
+
+The library `policyextract/` ships as a wheel built from `packaging/policyextract/` (its `pyproject.toml`, `README.md` and `LICENSE`); how callers use it is in [`EXTRACTION.md`](EXTRACTION.md#using-the-library). Both scripts need `build` from `requirements-dev.txt` and the package index, because `build` installs the hatchling backend into an isolated environment. They write only under the ignored `artifacts/` and recreate their folders on each run.
+
+Build the wheel and the sdist into `artifacts/library-build/dist/` (the script prints the wheel's path):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_library.py
+```
+
+Check the wheel outside the repository:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_library_isolated.py
+```
+
+It builds both, checks the wheel's file list (every file of `policyextract/`, nothing else, no bytecode, neither the scaffold nor the package contract), installs the wheel with the `gemini` extra and pytest into a fresh `artifacts/library-venv/` constrained by `requirements.lock`, and compares the installed copy's `CACHE_VERSION`, product digests, contract fingerprint and carrier hints digest with the source tree's. It then runs a copy of `tests/library/` from `artifacts/library-tests/` with `-P` and no repository on the import path (tests that need the application are skipped; `tests/library/_isolation.py` lists them) and the no-key demo with sockets disabled. A passing run ends with:
+
+```text
+disposition=PASS product=commercial_auto document_type=declarations_page coverages=3 provider_calls=1
+library isolated check: OK
+```
+
+Arguments after the script name go to the isolated pytest run, for example `--basetemp=<a folder outside the repository>`. The `library` job in `.github/workflows/extraction-quality.yml` runs the same script on Python 3.11, 3.12 and 3.13, on Linux and Windows; `scripts/run_ci_locally.sh library` runs it on the CI venv's Python only. macOS is not covered, because the PDF reader's resource limits have not been checked there. When a change touches `packaging/`, the build scripts or what the wheel must ship, also run `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`.
+
 ## Extraction accuracy
 
 The live accuracy suite calls Gemini and requires `GEMINI_API_KEY`:
