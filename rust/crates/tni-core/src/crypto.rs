@@ -26,3 +26,8 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     }
     out
 }
+
+pub fn sha256_hex(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex_encode(&Sha256::digest(value.as_bytes()))
+}

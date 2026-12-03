@@ -86,6 +86,44 @@ pub async fn ensure_sqlite_auth_tables(pool: &SqlitePool) -> Result<(), RuntimeE
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS web_auth_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            state_hash TEXT NOT NULL UNIQUE,
+            binding_hash TEXT NOT NULL,
+            code_verifier TEXT NOT NULL,
+            nonce TEXT NOT NULL,
+            return_to TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            consumed_at TEXT
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_web_auth_attempts_state_hash ON web_auth_attempts (state_hash)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS ix_web_auth_attempts_binding_hash ON web_auth_attempts (binding_hash)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS ix_web_auth_attempts_expires_at ON web_auth_attempts (expires_at)",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS ix_web_auth_attempts_consumed_at ON web_auth_attempts (consumed_at)",
+    )
+    .execute(pool)
+    .await?;
+
     ensure_sqlite_job_tables(pool).await?;
     Ok(())
 }

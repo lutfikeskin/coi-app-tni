@@ -96,9 +96,17 @@ async fn google_login(State(state): State<AppState>, Query(params): Query<Google
     let Some(config) = GoogleOidcConfig::from_settings(settings) else {
         return Redirect::to("/?error=google_unavailable").into_response();
     };
-    let attempt = state
+    let attempt = match state
         .auth_attempts
-        .create(safe_return_target(params.next.as_deref(), "/dashboard"));
+        .create(
+            &state.runtime,
+            safe_return_target(params.next.as_deref(), "/dashboard"),
+        )
+        .await
+    {
+        Ok(attempt) => attempt,
+        Err(_) => return Redirect::to("/?error=google_unavailable").into_response(),
+    };
     let url = build_google_authorization_url(
         &config,
         &attempt.state,
@@ -142,16 +150,20 @@ async fn google_callback(
             settings,
         );
     };
-    let Some(attempt) = state
+    let attempt = match state
         .auth_attempts
-        .consume(state_value, binding.as_deref())
-    else {
-        return auth_error(
-            &state,
-            StatusCode::BAD_REQUEST,
-            "This sign-in attempt is invalid or expired. Start again.",
-            settings,
-        );
+        .consume(&state.runtime, state_value, binding.as_deref())
+        .await
+    {
+        Ok(Some(attempt)) => attempt,
+        Ok(None) | Err(_) => {
+            return auth_error(
+                &state,
+                StatusCode::BAD_REQUEST,
+                "This sign-in attempt is invalid or expired. Start again.",
+                settings,
+            );
+        }
     };
     let Some(config) = GoogleOidcConfig::from_settings(settings) else {
         return auth_error(

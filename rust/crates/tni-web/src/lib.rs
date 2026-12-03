@@ -59,6 +59,7 @@ fn build_app(runtime: AppRuntime, google_exchanger: GoogleTokenExchanger) -> Rou
     let rate_limiter = RateLimiter::from_settings(&runtime.settings)
         .expect("rate limiter configuration");
     let forwarded_allow = ForwardedAllowList::parse(&runtime.settings.forwarded_allow_ips);
+    let auth_attempts = AuthAttemptStore::from_runtime(&runtime);
     let allowed_hosts = runtime.settings.allowed_hosts.clone();
     let body_limit = BodyLimitLayer::from_settings(&runtime.settings);
     let state = AppState {
@@ -66,7 +67,7 @@ fn build_app(runtime: AppRuntime, google_exchanger: GoogleTokenExchanger) -> Rou
         sessions,
         templates,
         rate_limiter,
-        auth_attempts: AuthAttemptStore::new(),
+        auth_attempts,
         google_exchanger,
         forwarded_allow,
     };
