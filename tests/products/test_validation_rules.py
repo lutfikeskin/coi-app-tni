@@ -55,8 +55,8 @@ LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_l
 # sha256 of the serialized findings of every _matrix() payload, frozen at 0e296716
 # (before this step) on Python 3.12 and 3.14.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "3ca74e0841e45e192628b214349c0fd815dc8772f6e05275d4a5058cda211e58",
-    "personal_auto": "a124b7ab721d3e04de8a8c0aac2d9844b33ee1fe6c0ada5c0d814c01dd341d41",
+    "commercial_auto": "bbc2460ab3418e5c4ed4df25c0fed075640d405862f03b49cb236242cd32bd85",
+    "personal_auto": "6bfe99f15238208ec6542cef58f03150d178b229a608b1bf5ea73973ca72b736",
 }
 
 
@@ -103,7 +103,7 @@ def _policy_payloads():
         payload = _base(document_type)
         yield payload
         for field in fields:
-            for null in (None, "", " n/a "):
+            for null in (None, "", " n/a ", "-", " NULL "):
                 changed = copy.deepcopy(payload)
                 changed["policy"][field] = null
                 yield changed
@@ -260,6 +260,8 @@ def _coverage_payloads():
         {**hired, "hnoa_basis": "if_any"},
         {**hired, "hnoa_basis": "symbol"},
         {**hired, "hnoa_basis": "if_any"},
+        # Same basis, attached elsewhere: a different identity for Commercial Auto.
+        {**hired, "hnoa_basis": "if_any", "hnoa_attached_to": "GL"},
         {**collision, "vehicle_vin": VIN_A},
         {**collision, "vehicle_vin": VIN_A.lower()},
         {**collision, "vehicle_vin": SHORT_VIN},
@@ -320,6 +322,12 @@ _CONTEXTS = (
         classification={"document_type": "endorsement", "policy_type": "personal_auto"},
         classification_warnings=["context warning"],
         user_selected_policy_type="commercial_auto",
+    ),
+    # A context warning with no policy-type disagreement anywhere.
+    SimpleNamespace(
+        classification={"document_type": "declarations_page", "policy_type": "commercial_auto"},
+        classification_warnings=["context warning"],
+        user_selected_policy_type=None,
     ),
 )
 
