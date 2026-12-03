@@ -37,6 +37,19 @@ def test_cache_identity_includes_extraction_strategy_contract():
     assert any(path.name == "strategy.py" for path in _ASSEMBLY_HASH_FILES)
 
 
+# Milestone 3d Phase 3: has_capability and schema_family decide which shared
+# repairs, prompt sections and schema builders each policy type gets, so an
+# edit to the flag lookup must rotate the shared CACHE_VERSION.
+def test_cache_identity_includes_capability_lookup():
+    from pathlib import Path
+
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.registry import capabilities
+
+    lookup = Path(capabilities.__file__).resolve()
+    assert lookup in {path.resolve() for path in _ASSEMBLY_HASH_FILES}
+
+
 # Milestone 3d Phase 3 (maintainer decision G1, 2026-12-02) moved every product
 # module input out of the shared file lists into that product's digest, so these
 # two tests pin the split instead of the Phase 2 lists: before, the Commercial Auto
