@@ -129,7 +129,7 @@ The second command still prints only the enabled products. The third prints the 
 - `tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types`
 - `tests/library/test_moved_knowledge.py::test_every_moved_library_module_has_an_identity_test`
 
-Update those three in the change that adds the package. Any other failure means the scaffold moved something. To throw a trial scaffold away, delete both directories:
+Update those three in the change that adds the package. If the script also printed a `Note:` line, the id occurs as a whole word in a string literal of shared library code, and `tests/products/test_shared_code_names.py` fails at once, while the package is still disabled: choose another id (rewording a shared literal is a deliberate shared change, not part of adding a product). Any other failure means the scaffold moved something. To throw a trial scaffold away, delete both directories:
 
 ```powershell
 Remove-Item -Recurse -Force policyextract\products\<product>, tests\products\<product>
@@ -139,7 +139,7 @@ Remove-Item -Recurse -Force policyextract\products\<product>, tests\products\<pr
 
 Each coverage code is defined once, as a `CoverageDefinition` in a family module under `policyextract/catalog/families/`; `iter_families()` in `policyextract/catalog/__init__.py` lists those modules. A product never copies a definition. It selects codes in its manifest:
 
-- **Reuse a shared code.** This is the normal case. Add a `LineUsage` (`line_id`, `lines_kind` `"personal"` or `"commercial"`, `risk_units`) with one `CoverageUsage(code=...)` per code, and allow the codes' families in `legacy_constraint` (`LegacyConstraint(allowed_families=..., forbidden_codes=...)`). The usages must be exactly the codes the constraint admits: every code of an allowed family that is not forbidden. A usage may narrow the catalog shape (`shape_override`) but never widen it, attaches only at the definition's levels, and may add `product_aliases` that no other product sends to a different code.
+- **Reuse a shared code.** This is the normal case. Add a `LineUsage` (`line_id`, `lines_kind` `"personal"` or `"commercial"`, `risk_units`) with one `CoverageUsage(code=...)` per code, and allow the codes' families in `legacy_constraint` (`LegacyConstraint(allowed_families=..., forbidden_codes=...)`). Once the manifest declares lines, the usages must be exactly the codes the constraint admits: every code of an allowed family that is not forbidden. A manifest without lines is not checked against its constraint. That is the scaffold's starting state, so widening `allowed_families` before adding lines reports nothing; the mismatch fails only when the first line is added. Add the lines and the families in the same edit. A usage may narrow the catalog shape (`shape_override`) but never widen it, attaches only at the definition's levels, and may add `product_aliases` that no other product sends to a different code.
 - **A code no family defines.** There are no product-owned definitions yet: the registry reads definitions only from the catalog family modules. Add the definition to the family module that fits, or to a new family module listed in `iter_families()`, with the next free `legacy_registry_index`, and select it only in this product's manifest. This is a shared change. Every policy type without a constraint (most legacy stubs and unscoped runs) is sent the whole registry, so it rotates `CACHE_VERSION` and changes the legacy snapshot. A product whose constraint allows that family must then add a usage for the code or forbid it. A new family value is also missing from the response schemas' family enum (`_FAMILY_ENUM` in `policyextract/prompting/schemas.py`), and adding it there changes every product's request contract. Both need the maintainer's decision.
 - **Vocabulary listings.** A code's vocabulary entry (prompt aliases, audit and candidate patterns) reaches a product through its constraint. `legacy_vocabulary_codes` additionally lists codes whose vocabulary entry names the product, even if the constraint forbids them; a new product normally needs none. A listing changes only this product's vocabulary slice. The legacy stubs and unscoped runs carry their own explicit listing (`unconstrained_vocabulary_codes` in `policyextract/products/legacy_stubs/manifest.py`).
 
@@ -149,7 +149,7 @@ Each coverage code is defined once, as a `CoverageDefinition` in a family module
 - vocabulary data without a vocabulary index;
 - an alias that resolves to two codes;
 - a usage of an unknown code, a usage listed twice, a usage outside the definition's levels, or one that widens the shape;
-- usages that differ from what the constraint admits;
+- usages that differ from what the constraint admits (checked only when the manifest declares lines);
 - unknown families or codes in the constraint, or a bad vocabulary listing;
 - an unknown capability flag;
 - an enabled product without validators;
