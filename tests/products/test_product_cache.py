@@ -340,6 +340,83 @@ def test_a_product_edit_rotates_the_shared_version_only_with_the_shared_requests
     assert (cache_version._compute_cache_version() != before_shared) is stubs_moved
 
 
+def test_a_product_edit_that_drops_a_code_shared_normalization_reads_rotates_the_shared_version(
+    monkeypatch,
+):
+    """Normalization reads Commercial Auto's RENTAL patterns for every result.
+
+    So a Commercial Auto manifest edit that drops RENTAL changes how Personal Auto,
+    legacy stub and unscoped results are normalized: it must rotate the shared
+    ``CACHE_VERSION``, not only the Commercial Auto digest.
+    """
+    before_shared = cache_version._compute_cache_version()
+    before = {name: product_module_identity(name) for name in _CASES_OF}
+    assert vocabulary.candidate_patterns_for_code("RENTAL", "commercial_auto")
+
+    _edit_manifest(
+        monkeypatch, "commercial_auto", lambda manifest: _forbid_code(manifest, "RENTAL")
+    )
+    cache_version._product_cache_digest.cache_clear()
+
+    assert vocabulary.candidate_patterns_for_code("RENTAL", "commercial_auto") == {}
+    after = {name: product_module_identity(name) for name in _CASES_OF}
+    assert after["commercial_auto"]["cache_version"] != before["commercial_auto"]["cache_version"]
+    assert after["personal_auto"] == before["personal_auto"]
+    assert cache_version._compute_cache_version() != before_shared
+
+
+def _product_literal_calls_in_shared_code() -> list[tuple[str, str, tuple]]:
+    """Calls in shared library code that name a registered product as a literal.
+
+    Shared code is everything outside the product packages and the code a product
+    digest hashes from outside its package.
+    """
+    import ast
+
+    root = cache_version._PACKAGE_ROOT
+    products = set(registered_product_types())
+    product_files = {
+        path for product in products for path in cache_version._product_hash_files(product)
+    }
+    calls = []
+    for path in sorted(root.rglob("*.py")):
+        if path in product_files or path.is_relative_to(root / "products"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if not any(
+                isinstance(argument, ast.Constant) and argument.value in products
+                for argument in arguments
+            ):
+                continue
+            literals = tuple(
+                argument.value if isinstance(argument, ast.Constant) else None
+                for argument in arguments
+            )
+            calls.append(
+                (
+                    root.name + "/" + path.relative_to(root).as_posix(),
+                    ast.unparse(node.func),
+                    literals,
+                )
+            )
+    return calls
+
+
+def test_every_cross_product_lookup_in_shared_code_is_in_the_shared_identity():
+    """A shared call that names one product reads that product's view for all results."""
+    calls = _product_literal_calls_in_shared_code()
+    assert calls, "the RENTAL lookup in normalization is expected"
+    for location, function, literals in calls:
+        assert function == "candidate_patterns_for_code", (location, function)
+        assert literals in cache_version._SHARED_CROSS_PRODUCT_LOOKUPS, (location, literals)
+    assert {literals for _, _, literals in calls} == set(
+        cache_version._SHARED_CROSS_PRODUCT_LOOKUPS
+    )
+
+
 def _package_file_ids() -> list[tuple[str, str]]:
     root = cache_version._PACKAGE_ROOT
     return [

@@ -22,7 +22,9 @@ The two identities split the inputs (Milestone 3d, Phase 3):
 
 So a product input the shared requests also use still rotates ``CACHE_VERSION``:
 today that is the Commercial Auto full-policy schema, which the legacy stubs and
-unscoped runs are sent, and Commercial Auto's routing hints.
+unscoped runs are sent, Commercial Auto's routing hints, and the Commercial Auto
+RENTAL patterns that shared normalization reads for every policy type's results
+(``_SHARED_CROSS_PRODUCT_LOOKUPS``).
 """
 
 import hashlib
@@ -44,6 +46,7 @@ from policyextract.ontology.registry import COVERAGE_REGISTRY, POLICY_TYPE_CONST
 from policyextract.ontology.vocabulary import (
     AUTO_POLICY_TYPES,
     COVERAGE_EXTRACTION_VOCABULARY,
+    candidate_patterns_for_code,
     get_coverage_vocabulary_for_policy_type,
 )
 from policyextract.products.product_profiles import get_product_profile
@@ -154,6 +157,23 @@ def _policy_type_vocabulary_projection(policy_type: str) -> dict[str, dict]:
     return projection
 
 
+# Lookups of one product's coverage view that shared code makes for every policy
+# type's results: (coverage code, product) passed to ``candidate_patterns_for_code``.
+# Normalization reads the RENTAL daily and maximum patterns through Commercial
+# Auto's view, so whether Commercial Auto lists or allows RENTAL changes how
+# Personal Auto, legacy stub and unscoped results are normalized. The product
+# digests do not cover the other products' results, so the shared identity hashes
+# what each lookup returns.
+_SHARED_CROSS_PRODUCT_LOOKUPS: tuple[tuple[str, str], ...] = (("RENTAL", "commercial_auto"),)
+
+
+def _cross_product_lookups() -> dict[str, dict[str, str]]:
+    return {
+        f"{code}@{product_id}": candidate_patterns_for_code(code, product_id)
+        for code, product_id in _SHARED_CROSS_PRODUCT_LOOKUPS
+    }
+
+
 def _coverage_views_json() -> str:
     """The shared part of the generated coverage views as data, order kept.
 
@@ -161,7 +181,8 @@ def _coverage_views_json() -> str:
     as shared files, so the views themselves are part of the cache identity. The
     catalog-wide views are hashed whole (the vocabulary without the product names
     in ``policy_types``); the per-policy-type views only for the policy types
-    without a product module. Each product's own slice is in its digest.
+    without a product module, and what the shared code's cross-product lookups
+    return. Each product's own slice is in its digest.
     """
     shared_types = _shared_policy_types()
     views = (
@@ -184,6 +205,7 @@ def _coverage_views_json() -> str:
             for policy_type in shared_types
         },
         {policy_type: get_cached_registry_json(policy_type) for policy_type in shared_types},
+        _cross_product_lookups(),
     )
     return json.dumps(views, sort_keys=False, separators=(",", ":"), ensure_ascii=False)
 
