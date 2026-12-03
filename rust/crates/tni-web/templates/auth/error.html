@@ -1,0 +1,10 @@
+{% extends "auth/base.html" %}
+{% block title %}Sign-in problem · Truckers National{% endblock %}
+{% block content %}
+<section class="auth-panel status-panel" aria-labelledby="status-title">
+  <p class="section-label">Sign-in problem</p>
+  <h1 id="status-title" tabindex="-1">Sign-in could not be completed</h1>
+  <div class="alert" role="alert"><span>{{ message }}</span></div>
+  <a class="button button-primary" href="/">Start a new sign-in attempt</a>
+</section>
+{% endblock %}

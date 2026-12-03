@@ -86,5 +86,115 @@ pub async fn ensure_sqlite_auth_tables(pool: &SqlitePool) -> Result<(), RuntimeE
     .execute(pool)
     .await?;
 
+    ensure_sqlite_job_tables(pool).await?;
+    Ok(())
+}
+
+/// Ensure `jobs` / `job_outbox` / `artifacts` for local SQLite (Alembic-aligned names).
+/// Skips the `artifacts.policy_id → policies` FK so local smoke DBs need no policy tables.
+pub async fn ensure_sqlite_job_tables(pool: &SqlitePool) -> Result<(), RuntimeError> {
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_uuid TEXT NOT NULL UNIQUE,
+            job_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            request_json TEXT NOT NULL,
+            request_fingerprint TEXT NOT NULL,
+            idempotency_key TEXT,
+            actor_user_id INTEGER REFERENCES app_users(id) ON DELETE SET NULL,
+            progress_current INTEGER NOT NULL DEFAULT 0,
+            progress_total INTEGER,
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 3,
+            available_at TEXT NOT NULL,
+            lease_owner TEXT,
+            lease_token TEXT,
+            lease_expires_at TEXT,
+            heartbeat_at TEXT,
+            started_at TEXT,
+            finished_at TEXT,
+            cancellation_requested INTEGER NOT NULL DEFAULT 0,
+            result_summary_json TEXT NOT NULL DEFAULT '{}',
+            error_code TEXT,
+            error_detail TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (actor_user_id, idempotency_key)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS job_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message_uuid TEXT NOT NULL UNIQUE,
+            job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            topic TEXT NOT NULL DEFAULT 'job.execute',
+            payload_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            available_at TEXT NOT NULL,
+            lease_owner TEXT,
+            lease_token TEXT,
+            lease_expires_at TEXT,
+            last_error_code TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            dispatched_at TEXT,
+            UNIQUE (job_id, topic)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS artifacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            artifact_uuid TEXT NOT NULL UNIQUE,
+            job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+            result_slot TEXT NOT NULL DEFAULT 'result',
+            kind TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ready',
+            storage_backend TEXT NOT NULL,
+            storage_key TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            filename TEXT NOT NULL,
+            byte_count INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            policy_id INTEGER,
+            created_at TEXT NOT NULL,
+            ready_at TEXT,
+            expires_at TEXT,
+            deleted_at TEXT,
+            delete_error_code TEXT,
+            UNIQUE (job_id, result_slot),
+            UNIQUE (storage_backend, storage_key)
+        )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query("CREATE INDEX IF NOT EXISTS ix_jobs_status ON jobs (status)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS ix_jobs_actor_created ON jobs (actor_user_id, created_at)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS ix_job_outbox_job_id ON job_outbox (job_id)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS ix_artifacts_job_status ON artifacts (job_id, status)")
+        .execute(pool)
+        .await?;
+
     Ok(())
 }

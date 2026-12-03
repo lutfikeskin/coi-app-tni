@@ -1,9 +1,6 @@
-//! Process Policies page + queue poll (empty/degraded strangler slice).
-//!
-//! Upload/job/review/manual-save pipelines remain Python-owned.
+//! Process Policies page + queue + durable upload create (no Gemini).
 
-use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{Multipart, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -11,9 +8,11 @@ use axum::Router;
 use minijinja::context;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use tni_core::{crypto, ExtractionJobError, ExtractionJobRow};
 
 use crate::presenters::process_policies::{
-    present_empty_queue, present_empty_runs, present_upload,
+    present_empty_runs, present_queue_from_jobs, present_upload,
 };
 use crate::presenters::shell::{admin_nav_items, identity_initials};
 use crate::routes::auth::require_session;
@@ -23,9 +22,12 @@ use crate::AppState;
 const HTMX_VARY: &str =
     "HX-Request, HX-Request-Type, HX-Target, HX-Boosted, HX-History-Restore-Request";
 
-const MIGRATION_NOTICE: &str = "Rust Process Policies is a shell/queue smoke surface. \
-Durable extraction jobs, Gemini, S3 artifacts, review, and manual save remain on the \
-Python process (:8080) until those slices are ported.";
+const MIGRATION_NOTICE: &str = "Rust queues durable extraction jobs and stores quarantined PDFs when \
+WEB_ARTIFACT_DIR is set. Gemini extraction, review/save, and S3 remain on the Python process \
+(:8080) until those slices are ported.";
+
+const QUEUE_LIMIT: i64 = 25;
+const EXTRACTION_UPLOAD_MAX_FILES: usize = 10;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -44,6 +46,7 @@ struct ProcessQuery {
     manual_saved: Option<String>,
     saved: Option<String>,
     uploaded: Option<String>,
+    upload_errors: Option<String>,
 }
 
 fn role_label(session: &ResolvedSession) -> &'static str {
@@ -51,6 +54,16 @@ fn role_label(session: &ResolvedSession) -> &'static str {
         "Admin"
     } else {
         "Operator"
+    }
+}
+
+async fn load_jobs(state: &AppState, user_id: i64) -> Vec<ExtractionJobRow> {
+    match state.runtime.extraction_jobs() {
+        Ok(service) => service
+            .list_recent_operational(user_id, QUEUE_LIMIT)
+            .await
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
     }
 }
 
@@ -67,7 +80,8 @@ async fn process_policies_page(
         params.saved.as_deref() == Some("1") || params.manual_saved.as_deref() == Some("1");
     let upload = present_upload(&state.runtime.settings);
     let runs = present_empty_runs(upload);
-    let queue = present_empty_queue(saved);
+    let jobs = load_jobs(&state, session.user_id).await;
+    let queue = present_queue_from_jobs(&jobs, saved);
 
     if wants_partial_page(&headers) {
         let html = state
@@ -99,6 +113,7 @@ async fn process_policies_page(
                 notice_manual_saved => params.manual_saved.as_deref() == Some("1"),
                 notice_saved => params.saved.as_deref() == Some("1"),
                 notice_uploaded => params.uploaded.clone().unwrap_or_default(),
+                notice_upload_errors => params.upload_errors.clone().unwrap_or_default(),
                 migration_notice => MIGRATION_NOTICE,
             },
         )
@@ -121,7 +136,8 @@ async fn process_policies_queue_status(
 
     let saved =
         params.saved.as_deref() == Some("1") || params.manual_saved.as_deref() == Some("1");
-    let queue = present_empty_queue(saved);
+    let jobs = load_jobs(&state, session.user_id).await;
+    let queue = present_queue_from_jobs(&jobs, saved);
     let poll_partial = hx_target_id(&headers) != "process-policies-queue";
     let template = if poll_partial {
         "fragments/process_policies_queue_poll.html"
@@ -143,30 +159,163 @@ async fn process_policies_queue_status(
     with_htmx_vary(Html(html).into_response())
 }
 
-/// Honest reject: do not enqueue or fake extraction success.
 async fn process_policies_upload(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     headers: HeaderMap,
+    mut multipart: Multipart,
 ) -> Response {
-    // CSRF + session already enforced by SecurityLayer for POST.
+    let Some(session) = require_session(&headers, &state).await else {
+        return Redirect::to("/?next=%2Fpolicies%2Fprocess").into_response();
+    };
+
     let correlation = headers
         .get("x-correlation-id")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("local");
-    (
-        StatusCode::NOT_FOUND,
-        [(header::CONTENT_TYPE, "application/json")],
-        Body::from(
-            json!({
-                "message": "Durable extraction upload is not enabled on the Rust server yet.",
-                "error_code": "extraction.not_ported",
-                "correlation_id": correlation,
-                "field_errors": [],
-            })
-            .to_string(),
-        ),
-    )
-        .into_response()
+        .unwrap_or("local")
+        .to_string();
+
+    let Ok(service) = state.runtime.extraction_jobs() else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Database is not configured.",
+            "database.unavailable",
+            &correlation,
+        );
+    };
+
+    let mut idempotency_key = String::new();
+    let mut requested_policy_type = String::new();
+    let mut force_refresh = false;
+    let mut files: Vec<(String, Option<String>, Vec<u8>)> = Vec::new();
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "_csrf" => {
+                let _ = field.bytes().await;
+            }
+            "idempotency_key" => {
+                idempotency_key = field.text().await.unwrap_or_default();
+            }
+            "requested_policy_type" => {
+                requested_policy_type = field.text().await.unwrap_or_default();
+            }
+            "force_refresh" => {
+                let raw = field.text().await.unwrap_or_default();
+                force_refresh = matches!(
+                    raw.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                );
+            }
+            "file" => {
+                let filename = field.file_name().map(str::to_string).unwrap_or_default();
+                let content_type = field.content_type().map(str::to_string);
+                let bytes = match field.bytes().await {
+                    Ok(b) => b.to_vec(),
+                    Err(_) => continue,
+                };
+                if filename.is_empty() && bytes.is_empty() {
+                    continue;
+                }
+                files.push((filename, content_type, bytes));
+            }
+            _ => {
+                let _ = field.bytes().await;
+            }
+        }
+    }
+
+    if files.is_empty() {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "At least one PDF file is required.",
+            "validation.file",
+            &correlation,
+        );
+    }
+    if files.len() > EXTRACTION_UPLOAD_MAX_FILES {
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &format!("Upload up to {EXTRACTION_UPLOAD_MAX_FILES} PDFs at a time."),
+            "validation.file",
+            &correlation,
+        );
+    }
+
+    let mut succeeded = 0usize;
+    let mut errors = 0usize;
+    let mut first_storage_error: Option<(StatusCode, &'static str, String)> = None;
+
+    for (filename, content_type, content) in files {
+        let label = if filename.is_empty() {
+            "document.pdf".into()
+        } else {
+            filename.clone()
+        };
+        let sha256 = crypto::hex_encode(&Sha256::digest(&content));
+        let per_file_key = per_file_idempotency_key(&idempotency_key, &sha256);
+        match service
+            .create_process_pdf_job(
+                session.user_id,
+                &content,
+                Some(&label),
+                content_type.as_deref(),
+                &sha256,
+                &per_file_key,
+                Some(requested_policy_type.as_str()).filter(|s| !s.is_empty()),
+                force_refresh,
+            )
+            .await
+        {
+            Ok(_) => succeeded += 1,
+            Err(ExtractionJobError::StorageUnavailable { code, message }) => {
+                errors += 1;
+                if first_storage_error.is_none() {
+                    let status = StatusCode::SERVICE_UNAVAILABLE;
+                    first_storage_error = Some((status, code, message));
+                }
+            }
+            Err(ExtractionJobError::NotEnabled) => {
+                return json_error(
+                    StatusCode::NOT_FOUND,
+                    "Durable extraction upload is not enabled.",
+                    "extraction.not_enabled",
+                    &correlation,
+                );
+            }
+            Err(ExtractionJobError::Validation { code, message }) => {
+                errors += 1;
+                tracing::info!(%code, %label, "{message}");
+            }
+            Err(ExtractionJobError::IdempotencyConflict) => {
+                errors += 1;
+            }
+            Err(err) => {
+                errors += 1;
+                tracing::warn!(error = %err, %label, "extraction job create failed");
+            }
+        }
+    }
+
+    if succeeded == 0 {
+        if let Some((status, code, message)) = first_storage_error {
+            return json_error(status, &message, code, &correlation);
+        }
+        return json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No PDFs were accepted for extraction.",
+            "validation.upload",
+            &correlation,
+        );
+    }
+
+    let mut location = format!("/policies/process?uploaded={succeeded}");
+    if errors > 0 {
+        location.push_str(&format!("&upload_errors={errors}"));
+    }
+    let mut response = Redirect::to(&location).into_response();
+    *response.status_mut() = StatusCode::SEE_OTHER;
+    response
 }
 
 async fn process_policies_manual_stub(
@@ -193,6 +342,26 @@ async fn process_policies_manual_stub(
         )
         .unwrap_or_else(|err| format!("template error: {err}"));
     with_htmx_vary(Html(html).into_response())
+}
+
+fn per_file_idempotency_key(request_key: &str, file_sha256: &str) -> String {
+    let combined = format!("{}:{}", request_key, file_sha256.to_ascii_lowercase());
+    crypto::hex_encode(&Sha256::digest(combined.as_bytes()))
+}
+
+fn json_error(status: StatusCode, message: &str, error_code: &str, correlation: &str) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        json!({
+            "message": message,
+            "error_code": error_code,
+            "correlation_id": correlation,
+            "field_errors": [],
+        })
+        .to_string(),
+    )
+        .into_response()
 }
 
 fn with_htmx_vary(mut response: Response) -> Response {

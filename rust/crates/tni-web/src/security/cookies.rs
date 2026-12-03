@@ -95,3 +95,31 @@ pub fn cookie_value<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Optio
     }
     None
 }
+
+
+pub const AUTH_ATTEMPT_COOKIE: &str = "coi_auth_attempt";
+
+pub fn set_auth_attempt_cookie(response: &mut Response, binding: &str, settings: &WebSettings) {
+    let value = format_named_cookie(
+        AUTH_ATTEMPT_COOKIE,
+        binding,
+        Some(600),
+        settings.session_cookie_secure(),
+        false,
+    );
+    // Path limited to callback like Python.
+    let value = value.replace("Path=/", "Path=/auth/callback");
+    append_set_cookie(response, &value);
+}
+
+pub fn clear_auth_attempt_cookie(response: &mut Response, settings: &WebSettings) {
+    let value = format_named_cookie(
+        AUTH_ATTEMPT_COOKIE,
+        "",
+        Some(0),
+        settings.session_cookie_secure(),
+        true,
+    );
+    let value = value.replace("Path=/", "Path=/auth/callback");
+    append_set_cookie(response, &value);
+}

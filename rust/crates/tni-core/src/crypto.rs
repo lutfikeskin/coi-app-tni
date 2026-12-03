@@ -17,3 +17,12 @@ pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     }
     bool::from(left.ct_eq(right))
 }
+
+pub fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}

@@ -1,0 +1,13 @@
+{% extends "auth/base.html" %}
+{% block title %}Access pending · Truckers National{% endblock %}
+{% block content %}
+<section class="auth-panel status-panel" aria-labelledby="status-title">
+  <p class="section-label">Account review</p>
+  <h1 id="status-title" tabindex="-1">Your access is pending</h1>
+  <p class="lede">You signed in as <strong>{{ email }}</strong>. A TNI administrator must approve your account before product data becomes available.</p>
+  <div class="access-note">
+    <p>No policy, customer, certificate, or operational information is available while approval is pending.</p>
+    <p><a href="/">Return to sign in</a></p>
+  </div>
+</section>
+{% endblock %}

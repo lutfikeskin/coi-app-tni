@@ -1,0 +1,13 @@
+{% extends "auth/base.html" %}
+{% block title %}Access denied · Truckers National{% endblock %}
+{% block content %}
+<section class="auth-panel status-panel" aria-labelledby="status-title">
+  <p class="section-label">Access decision</p>
+  <h1 id="status-title" tabindex="-1">Access is not authorized</h1>
+  <p class="lede">The account <strong>{{ email }}</strong> is not approved to use this platform.</p>
+  <div class="access-note">
+    <p>Contact your TNI administrator if you believe this decision should be reviewed.</p>
+    <p><a href="/">Use a different account</a></p>
+  </div>
+</section>
+{% endblock %}

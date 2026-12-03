@@ -5,11 +5,21 @@
   {% if error %}
   <div class="alert" role="alert">
     <strong>Sign-in was not completed.</strong>
-    <span>Check your credentials and try again.</span>
+    <span>{% if error == 'google_unavailable' %}Google sign-in is not configured for this environment.{% else %}Check your credentials and try again.{% endif %}</span>
   </div>
   {% endif %}
 
   <div class="action-stack">
+    {% if google_enabled %}
+    <a hx-boost="false" class="btn-google" href="/auth/login?next={{ next_target }}{% if reauth %}&reauth=1{% endif %}">
+      Login with Google
+    </a>
+    {% else %}
+    <button class="btn-google btn-google-disabled" type="button" disabled>
+      Google sign-in unavailable
+    </button>
+    {% endif %}
+
     {% if local_login_enabled %}
     <div class="local-divider"><span>Local development access</span></div>
     <form method="post" action="/auth/local-login" class="local-form" hx-boost="false">
@@ -21,13 +31,11 @@
         <button class="button button-secondary" type="submit">Sign in locally</button>
       </div>
     </form>
-    {% else %}
-    <p>Local password login is not enabled. Configure <code>APP_PASSWORD</code> for development.</p>
     {% endif %}
   </div>
 
   <div class="access-note">
-    <p>Rust strangler auth. Google OIDC remains on the Python process until ported.</p>
+    <p>Rust strangler auth. Gmail consent-on-login remains Python-owned until ported.</p>
   </div>
 </section>
 {% endblock %}

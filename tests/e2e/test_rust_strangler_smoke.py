@@ -63,3 +63,17 @@ def test_rust_local_login_dashboard_and_static(page, base_url: str):
     shell_css = page.request.get(f"{base_url}/static/css/shell.css")
     assert shell_css.status == 200, shell_css.status
     assert_no_console_errors(errors)
+
+
+def test_rust_process_policies_empty_shell(page, base_url: str):
+    """High-value ported page: Process Policies empty/degraded shell on Rust :8081."""
+
+    errors = attach_console_collector(page)
+    page.set_default_timeout(30_000)
+    login_with_password(page, base_url, password=LOCAL_PASSWORD)
+    page.goto(f"{base_url}/policies/process")
+    expect(page.get_by_role("heading", name="Process Policies")).to_be_visible()
+    expect(page.get_by_text("Waiting for uploads", exact=False)).to_be_visible()
+    css = page.request.get(f"{base_url}/static/css/process-policies.css")
+    assert css.status == 200, css.status
+    assert_no_console_errors(errors)

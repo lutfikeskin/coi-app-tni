@@ -21,7 +21,10 @@
 <p class="form-notice notice-success" role="status">Policy saved. Find it in the Database once that surface is ported.</p>
 {% endif %}
 {% if notice_uploaded %}
-<p class="form-notice" role="status">{{ notice_uploaded }} PDF(s) queued for extraction.</p>
+<p class="form-notice" role="status">
+  {{ notice_uploaded }} PDF(s) queued for extraction.
+  {% if notice_upload_errors %}{{ notice_upload_errors }} file(s) were rejected. The accepted files are shown below.{% endif %}
+</p>
 {% endif %}
 {% if migration_notice %}
 <p class="form-notice notice-warning" role="status">{{ migration_notice }}</p>

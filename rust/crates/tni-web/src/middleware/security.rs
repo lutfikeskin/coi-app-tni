@@ -114,12 +114,15 @@ where
                 None
             };
 
-            let client_host = request
+            let peer = request
                 .extensions()
                 .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-                .map(|info| info.0.ip().to_string());
-            let client_host = client_host
-                .or_else(|| header_str(request.headers(), "x-forwarded-for").map(|v| v.split(',').next().unwrap_or(v).trim().to_string()));
+                .map(|info| info.0.ip());
+            let client_host = crate::security::client_ip::resolve_client_ip(
+                peer,
+                request.headers(),
+                &state.forwarded_allow,
+            );
 
             let mut rate_result: Option<RateLimitResult> = None;
             let (request, reject) = if method == Method::GET

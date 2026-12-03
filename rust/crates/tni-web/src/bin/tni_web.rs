@@ -1,4 +1,5 @@
 use anyhow::{bail, Result};
+use std::net::SocketAddr;
 use tni_core::platform::production::validate_web_settings;
 use tni_core::WebSettings;
 use tni_web::app;
@@ -19,11 +20,20 @@ async fn main() -> Result<()> {
     }
 
     let bind = settings.http_bind;
+    let forwarded = settings.forwarded_allow_ips.clone();
     let runtime = tni_core::AppRuntime::from_settings(settings).await?;
     let app = app(runtime);
 
-    tracing::info!(%bind, "tni-web listening (Rust strangler; Python remains on :8080 by default)");
+    tracing::info!(
+        %bind,
+        forwarded_allow_ips = %forwarded,
+        "tni-web listening (Rust strangler; Python remains on :8080 by default)"
+    );
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

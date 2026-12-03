@@ -76,7 +76,45 @@ impl SessionStore {
         }
     }
 
-    pub async fn create_for_local_login(
+    pub async fn create_for_user(
+        &self,
+        runtime: &AppRuntime,
+        user_id: i64,
+        email: String,
+        role: String,
+    ) -> Result<CreatedWebSession, tni_core::RuntimeError> {
+        match &self.backend {
+            Backend::Database => runtime.web_sessions()?.create(user_id, None, None, None).await,
+            Backend::Memory(store) => {
+                let raw_token = token_urlsafe();
+                let csrf_token = token_urlsafe();
+                let id = store.lock().expect("session lock").len() as i64 + 1;
+                let now = Instant::now();
+                store.lock().expect("session lock").insert(
+                    raw_token.clone(),
+                    MemorySession {
+                        id,
+                        csrf_token: csrf_token.clone(),
+                        email,
+                        role,
+                        user_id,
+                        created_at: now,
+                        last_seen_at: now,
+                        absolute: Duration::from_secs(u64::from(self.absolute_hours) * 3600),
+                        idle: Duration::from_secs(u64::from(self.idle_minutes) * 60),
+                    },
+                );
+                Ok(CreatedWebSession {
+                    id,
+                    raw_token,
+                    csrf_token,
+                    absolute_expires_at: Utc::now().naive_utc(),
+                })
+            }
+        }
+    }
+
+        pub async fn create_for_local_login(
         &self,
         runtime: &AppRuntime,
         email: &str,

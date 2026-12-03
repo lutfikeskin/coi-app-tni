@@ -26,6 +26,8 @@ pub struct WebSettings {
     pub redis_url: String,
     pub local_password: String,
     pub local_admin_email: String,
+    pub admin_emails: Vec<String>,
+    pub auto_approved_domains: Vec<String>,
     pub session_absolute_hours: u32,
     pub session_idle_minutes: u32,
     pub recent_auth_minutes: u32,
@@ -138,6 +140,8 @@ impl WebSettings {
                 .unwrap_or_else(|| "local-admin@localhost".to_string())
                 .trim()
                 .to_ascii_lowercase(),
+            admin_emails: parse_csv(get("ADMIN_EMAILS").as_deref()),
+            auto_approved_domains: parse_csv(get("AUTO_APPROVED_DOMAINS").as_deref()),
             session_absolute_hours: bounded_duration(
                 get("WEB_SESSION_ABSOLUTE_HOURS").as_deref(),
                 8,
@@ -269,6 +273,12 @@ impl WebSettings {
         !self.local_password.is_empty() && !self.is_production()
     }
 
+    pub fn google_login_enabled(&self) -> bool {
+        !self.google_client_id.is_empty()
+            && !self.google_client_secret.is_empty()
+            && !self.google_redirect_uri.is_empty()
+    }
+
     pub fn session_cookie_name(&self) -> &'static str {
         if self.is_production() {
             "__Host-coi_session"
@@ -307,6 +317,8 @@ impl Default for WebSettings {
             redis_url: String::new(),
             local_password: String::new(),
             local_admin_email: "local-admin@localhost".to_string(),
+            admin_emails: Vec::new(),
+            auto_approved_domains: Vec::new(),
             session_absolute_hours: 8,
             session_idle_minutes: 60,
             recent_auth_minutes: 15,

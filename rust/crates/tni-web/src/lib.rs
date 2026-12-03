@@ -2,6 +2,7 @@
 //!
 //! Strangler phase: health, security, local auth, shared static assets, shell smoke.
 
+pub mod auth_attempts;
 pub mod middleware;
 pub mod presenters;
 pub mod routes;
@@ -21,6 +22,9 @@ use tower_http::trace::TraceLayer;
 use crate::middleware::body_limit::BodyLimitLayer;
 use crate::middleware::security::SecurityLayer;
 use crate::middleware::trusted_host::TrustedHostLayer;
+use crate::auth_attempts::AuthAttemptStore;
+use crate::security::client_ip::ForwardedAllowList;
+use crate::security::google_oidc::GoogleTokenExchanger;
 use crate::security::rate_limit::RateLimiter;
 use crate::sessions::SessionStore;
 use crate::static_files::resolve_static_dir;
@@ -32,13 +36,29 @@ pub struct AppState {
     pub sessions: SessionStore,
     pub templates: Templates,
     pub rate_limiter: RateLimiter,
+    pub auth_attempts: AuthAttemptStore,
+    pub google_exchanger: GoogleTokenExchanger,
+    pub forwarded_allow: ForwardedAllowList,
 }
 
 pub fn app(runtime: AppRuntime) -> Router {
+    build_app(runtime, GoogleTokenExchanger::http())
+}
+
+/// Same as [`app`] but with an injectable Google token exchanger (tests).
+pub fn app_with_google_exchanger(
+    runtime: AppRuntime,
+    google_exchanger: GoogleTokenExchanger,
+) -> Router {
+    build_app(runtime, google_exchanger)
+}
+
+fn build_app(runtime: AppRuntime, google_exchanger: GoogleTokenExchanger) -> Router {
     let templates = Templates::new().expect("embedded templates must compile");
     let sessions = SessionStore::from_runtime(&runtime);
     let rate_limiter = RateLimiter::from_settings(&runtime.settings)
         .expect("rate limiter configuration");
+    let forwarded_allow = ForwardedAllowList::parse(&runtime.settings.forwarded_allow_ips);
     let allowed_hosts = runtime.settings.allowed_hosts.clone();
     let body_limit = BodyLimitLayer::from_settings(&runtime.settings);
     let state = AppState {
@@ -46,6 +66,9 @@ pub fn app(runtime: AppRuntime) -> Router {
         sessions,
         templates,
         rate_limiter,
+        auth_attempts: AuthAttemptStore::new(),
+        google_exchanger,
+        forwarded_allow,
     };
     let security = SecurityLayer::new(state.clone());
 

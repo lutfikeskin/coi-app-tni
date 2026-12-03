@@ -12,7 +12,10 @@ use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Pool, Postgres, Sqlite};
 use thiserror::Error;
 
-pub use application::app_users::AppUserService;
+pub use application::app_users::{AppUserService, GoogleLoginError, GoogleLoginResolution};
+pub use application::extraction_jobs::{
+    CreatedExtractionJob, ExtractionJobError, ExtractionJobRow, ExtractionJobService,
+};
 pub use application::web_sessions::{CreatedWebSession, ResolvedWebSession, WebSessionService};
 pub use canonical_policy::CanonicalPolicyDraft;
 pub use platform::config::{ConfigError, WebSettings};
@@ -104,6 +107,11 @@ impl AppRuntime {
     pub fn app_users(&self) -> Result<AppUserService<'_>, RuntimeError> {
         let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
         Ok(AppUserService::new(pool))
+    }
+
+    pub fn extraction_jobs(&self) -> Result<ExtractionJobService<'_>, RuntimeError> {
+        let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
+        Ok(ExtractionJobService::new(pool, &self.settings))
     }
 
     /// Mirrors Python `GET /health/ready` DB probe.

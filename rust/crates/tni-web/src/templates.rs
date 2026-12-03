@@ -25,6 +25,18 @@ impl Templates {
             include_str!("../templates/auth/sign_in.html"),
         )?;
         env.add_template(
+            "auth/error.html",
+            include_str!("../templates/auth/error.html"),
+        )?;
+        env.add_template(
+            "auth/pending.html",
+            include_str!("../templates/auth/pending.html"),
+        )?;
+        env.add_template(
+            "auth/denied.html",
+            include_str!("../templates/auth/denied.html"),
+        )?;
+        env.add_template(
             "shell/base.html",
             include_str!("../templates/shell/base.html"),
         )?;

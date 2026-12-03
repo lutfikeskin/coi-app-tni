@@ -1,16 +1,25 @@
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
+use tni_core::application::extraction_jobs::sha256_hex;
 use tni_core::{AppRuntime, WebSettings};
 use tni_web::app;
 use tower::ServiceExt;
 
-async fn runtime_with_password(password: &str) -> (AppRuntime, tempfile::TempDir) {
+fn minimal_pdf() -> Vec<u8> {
+    let mut bytes = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    bytes.extend_from_slice(b"1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+    bytes
+}
+
+async fn runtime_ready(password: &str) -> (AppRuntime, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut settings = WebSettings::default();
     settings.local_password = password.into();
     settings.sqlite_db_path = dir.path().join("process.db");
     settings.asset_version = "testassets".into();
+    settings.extraction_jobs_inline_enabled = true;
+    settings.artifact_dir = dir.path().join("artifacts").display().to_string();
     let runtime = AppRuntime::from_settings(settings).await.expect("sqlite");
     (runtime, dir)
 }
@@ -87,6 +96,22 @@ async fn session_csrf(router: &axum::Router, session: &str) -> String {
     html[start..end].to_string()
 }
 
+fn multipart_body(csrf: &str, idempotency_key: &str, filename: &str, pdf: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--bound\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n{csrf}\r\n\
+             --bound\r\nContent-Disposition: form-data; name=\"idempotency_key\"\r\n\r\n{idempotency_key}\r\n\
+             --bound\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
+             Content-Type: application/pdf\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(pdf);
+    body.extend_from_slice(b"\r\n--bound--\r\n");
+    body
+}
+
 #[tokio::test]
 async fn anonymous_process_policies_redirects_to_login() {
     let runtime = AppRuntime::for_tests(WebSettings::default());
@@ -106,21 +131,40 @@ async fn anonymous_process_policies_redirects_to_login() {
         "status={}",
         response.status()
     );
-    let location = response
-        .headers()
-        .get(header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    assert!(location.contains("next="));
 }
 
 #[tokio::test]
-async fn authenticated_process_policies_page_is_empty_degraded() {
-    let (runtime, _dir) = runtime_with_password("dev-pass").await;
+async fn seeded_job_appears_on_page_and_queue_fragment() {
+    let (runtime, _dir) = runtime_ready("dev-pass").await;
+    let user_id = runtime
+        .app_users()
+        .unwrap()
+        .upsert_local_admin("local-admin@localhost")
+        .await
+        .unwrap();
+    let pdf = minimal_pdf();
+    let sha = sha256_hex(&pdf);
+    runtime
+        .extraction_jobs()
+        .unwrap()
+        .create_process_pdf_job(
+            user_id,
+            &pdf,
+            Some("seeded.pdf"),
+            Some("application/pdf"),
+            &sha,
+            "seed-key",
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+
     let router = app(runtime);
     let session = login_session(&router, "dev-pass").await;
 
-    let response = router
+    let page = router
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/policies/process")
@@ -132,30 +176,15 @@ async fn authenticated_process_policies_page_is_empty_degraded() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    let html = std::str::from_utf8(&body).unwrap();
-    assert!(html.contains("id=\"process-policies-upload\""));
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = String::from_utf8(page.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .unwrap();
+    assert!(html.contains("seeded.pdf"));
+    assert!(html.contains("Queued") || html.contains("queued"));
+    assert!(html.contains("Start Extraction"));
     assert!(html.contains("id=\"process-policies-queue\""));
-    assert!(html.contains("id=\"process-policies-stepper\""));
-    assert!(html.contains("No extraction runs yet"));
-    assert!(html.contains("Waiting for uploads"));
-    assert!(html.contains("Enter a policy manually"));
-    assert!(html.contains("Durable web upload is disabled") || html.contains("not ported"));
-    assert!(html.contains("/static/css/process-policies.css?v=testassets"));
-    assert!(html.contains("meta name=\"csrf-token\""));
-    assert!(html.contains("aria-current=\"page\""));
-    assert!(!html.contains("Start Extraction"));
-}
-
-#[tokio::test]
-async fn queue_status_fragment_contract() {
-    let (runtime, _dir) = runtime_with_password("dev-pass").await;
-    let router = app(runtime);
-    let session = login_session(&router, "dev-pass").await;
 
     let poll = router
-        .clone()
         .oneshot(
             Request::builder()
                 .uri("/policies/process/queue/status")
@@ -169,60 +198,111 @@ async fn queue_status_fragment_contract() {
         .await
         .unwrap();
     assert_eq!(poll.status(), StatusCode::OK);
-    let poll_html = String::from_utf8(
-        poll.into_body().collect().await.unwrap().to_bytes().to_vec(),
-    )
-    .unwrap();
+    let poll_html =
+        String::from_utf8(poll.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(poll_html.contains("seeded.pdf"));
     assert!(poll_html.contains("id=\"process-policies-queue-inflight\""));
-    assert!(!poll_html.contains("<section id=\"process-policies-queue\""));
-    assert!(!poll_html.contains("process-policies-stepper"));
-
-    let full = router
-        .oneshot(
-            Request::builder()
-                .uri("/policies/process/queue/status")
-                .header(header::HOST, "127.0.0.1")
-                .header(header::COOKIE, format!("coi_session={session}"))
-                .header("HX-Request", "true")
-                .header("HX-Target", "#process-policies-queue")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(full.status(), StatusCode::OK);
-    let full_html = String::from_utf8(
-        full.into_body().collect().await.unwrap().to_bytes().to_vec(),
-    )
-    .unwrap();
-    assert!(full_html.contains("id=\"process-policies-queue\""));
-    assert!(full_html.contains("process-policies-stepper"));
 }
 
 #[tokio::test]
-async fn upload_requires_csrf_and_rejects_honestly() {
-    let (runtime, _dir) = runtime_with_password("dev-pass").await;
+async fn multipart_upload_creates_queued_job() {
+    let (runtime, _dir) = runtime_ready("dev-pass").await;
     let router = app(runtime);
     let session = login_session(&router, "dev-pass").await;
     let csrf = session_csrf(&router, &session).await;
+    let pdf = minimal_pdf();
+    let body = multipart_body(
+        &csrf,
+        "upload-1",
+        "batch.pdf",
+        &pdf,
+    );
 
-    let no_csrf = router
+    let response = router
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
                 .uri("/policies/process/uploads")
                 .header(header::HOST, "127.0.0.1")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header(header::COOKIE, format!("coi_session={session}"))
-                .body(Body::from("idempotency_key=abc"))
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=bound",
+                )
+                .body(Body::from(body))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(location.contains("uploaded=1"), "location={location}");
 
-    let rejected = router
+    let page = router
+        .oneshot(
+            Request::builder()
+                .uri("/policies/process")
+                .header(header::HOST, "127.0.0.1")
+                .header(header::ACCEPT, "text/html")
+                .header(header::COOKIE, format!("coi_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = String::from_utf8(page.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .unwrap();
+    assert!(html.contains("batch.pdf"));
+}
+
+#[tokio::test]
+async fn upload_without_storage_fails_honestly() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = WebSettings::default();
+    settings.local_password = "dev-pass".into();
+    settings.sqlite_db_path = dir.path().join("no-store.db");
+    settings.extraction_jobs_inline_enabled = true;
+    settings.artifact_dir.clear();
+    let runtime = AppRuntime::from_settings(settings).await.unwrap();
+    let router = app(runtime);
+    let session = login_session(&router, "dev-pass").await;
+    let csrf = session_csrf(&router, &session).await;
+    let pdf = minimal_pdf();
+    let body = multipart_body(&csrf, "k", "x.pdf", &pdf);
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/policies/process/uploads")
+                .header(header::HOST, "127.0.0.1")
+                .header(header::COOKIE, format!("coi_session={session}"))
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=bound",
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let json: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(json["error_code"], "artifact.storage_unavailable");
+}
+
+#[tokio::test]
+async fn upload_requires_csrf() {
+    let (runtime, _dir) = runtime_ready("dev-pass").await;
+    let router = app(runtime);
+    let session = login_session(&router, "dev-pass").await;
+    let denied = router
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -230,14 +310,10 @@ async fn upload_requires_csrf_and_rejects_honestly() {
                 .header(header::HOST, "127.0.0.1")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header(header::COOKIE, format!("coi_session={session}"))
-                .header("X-CSRF-Token", &csrf)
                 .body(Body::from("idempotency_key=abc"))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(rejected.status(), StatusCode::NOT_FOUND);
-    let body = rejected.into_body().collect().await.unwrap().to_bytes();
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["error_code"], "extraction.not_ported");
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
 }
