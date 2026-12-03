@@ -37,6 +37,18 @@ def test_cache_identity_includes_extraction_strategy_contract():
     assert any(path.name == "strategy.py" for path in _ASSEMBLY_HASH_FILES)
 
 
+# Milestone 4 (maintainer answer 5, bundled with the runner's config fix): the PDF
+# reader's page text feeds routing hints, carrier matching and assembly's text
+# repairs, so an edit to it rotates the shared CACHE_VERSION.
+def test_cache_identity_includes_the_pdf_reader():
+    from pathlib import Path
+
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pdf import ops
+
+    assert Path(ops.__file__).resolve() in {path.resolve() for path in _ASSEMBLY_HASH_FILES}
+
+
 # Milestone 3d Phase 3: has_capability and schema_family decide which shared
 # repairs, prompt sections and schema builders each policy type gets, so an
 # edit to the flag lookup must rotate the shared CACHE_VERSION.
@@ -112,6 +124,11 @@ def test_commercial_auto_module_inputs_are_in_its_product_digest():
     assert CACHE_VERSION == f"v_auto_{_compute_cache_version()}"
 
 
+# Milestone 4 (maintainer answer 2): the Personal Auto profile imports its validator
+# from its package, so the old library path, policyextract/validation/personal_auto.py,
+# left the product digest (it was the profile's external_hash_files) and became a
+# removable Milestone 9 shim. Before, the last assertion was
+# {"personal_auto.py", "validators.py", "profile.py"} <= personal_auto.
 def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_shared():
     from modules.extraction.cache_version import _VERIFICATION_HASH_FILES
     from policyextract.pipeline.cache_version import _product_hash_files
@@ -120,7 +137,56 @@ def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_sha
     assert {"product_profiles.py", "result.py"} <= names
     assert "personal_auto.py" not in names
     personal_auto = {path.name for path in _product_hash_files("personal_auto")}
-    assert {"personal_auto.py", "validators.py", "profile.py"} <= personal_auto
+    assert personal_auto == {
+        "VERSION",
+        "__init__.py",
+        "manifest.py",
+        "profile.py",
+        "prompts.py",
+        "routing_hints.py",
+        "schema.py",
+        "validators.py",
+    }
+
+
+def test_the_old_personal_auto_validator_path_is_an_unhashed_removable_shim():
+    from pathlib import Path
+
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.products.personal_auto import validators
+    from policyextract.products.personal_auto.profile import PERSONAL_AUTO_PROFILE
+    from policyextract.products.product_profiles import registered_product_types
+    from policyextract.validation import personal_auto
+
+    shim = Path(personal_auto.__file__).resolve()
+    source = shim.read_text(encoding="utf-8")
+    assert any(_SHIM_MARKER in line for line in source.splitlines())
+    assert personal_auto.validate_personal_auto is validators.validate_personal_auto
+    assert not hasattr(PERSONAL_AUTO_PROFILE, "external_hash_files")
+    hashed = {path.resolve() for path in (*_ASSEMBLY_HASH_FILES, *_VERIFICATION_HASH_FILES)}
+    for product in registered_product_types():
+        hashed |= {path.resolve() for path in _product_hash_files(product)}
+    assert shim not in hashed
+
+
+def test_a_profile_can_still_name_code_outside_its_package(monkeypatch):
+    # No product uses external_hash_files since Milestone 4; the hook stays for code a
+    # product runs from outside its package, so it keeps a test of its own.
+    from policyextract.pipeline import cache_version
+
+    class _Profile:
+        external_hash_files = ("validation/rules.py",)
+
+    own = cache_version._product_hash_files("personal_auto")
+    monkeypatch.setattr(cache_version, "get_product_profile", lambda _product: _Profile())
+    assert cache_version._product_hash_files("personal_auto") == (
+        *own,
+        cache_version._PACKAGE_ROOT / "validation" / "rules.py",
+    )
 
 
 def test_no_product_module_file_is_in_the_shared_file_lists():

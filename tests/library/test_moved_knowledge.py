@@ -732,7 +732,9 @@ def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> N
     # with it: only personal_auto ever constructed that profile. The same step gave
     # schemas.py two more lazy imports: the product profiles, which own each
     # registered product's schema, and the Personal Auto schema module behind the
-    # PERSONAL_AUTO_* names.
+    # PERSONAL_AUTO_* names. Milestone 4 (maintainer answer 2) points the profile's
+    # lazy validator import at the package's validators module instead of the old
+    # library path, policyextract.validation.personal_auto, now a removable shim.
     expected = {
         schemas: {
             "policyextract.products.commercial_auto.schema",
@@ -740,7 +742,7 @@ def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> N
             "policyextract.products.personal_auto",
         },
         prompts: {"policyextract.products.product_profiles"},
-        personal_auto_profile: {"policyextract.validation.personal_auto"},
+        personal_auto_profile: {"policyextract.products.personal_auto.validators"},
         profile: {"policyextract.prompting.prompts"},
     }
     for module, lazy_targets in expected.items():
@@ -1511,7 +1513,7 @@ _LIBRARY_MODULES_WITHOUT_A_PAIR = {
     "policyextract.products.personal_auto.profile": "moved out of product_profiles",
     # Step 5 of Milestone 3d Phase 3 moved the Personal Auto validator here from
     # policyextract.validation.personal_auto (still paired with its app shim, and
-    # now a re-export of this module) and added the shared rules both product
+    # now a re-export of this module, a removable shim since Milestone 4) and added the shared rules both product
     # validators compose. tests/products/test_validation_rules.py covers them.
     "policyextract.products.personal_auto.validators": "moved out of validation",
     "policyextract.validation.rules": "new shared validation rules",

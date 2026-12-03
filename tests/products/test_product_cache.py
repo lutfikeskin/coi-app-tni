@@ -238,7 +238,12 @@ def test_a_product_digest_hashes_its_package_files_and_external_code():
     for product in _CASES_OF:
         names = {path.name for path in cache_version._product_hash_files(product)}
         assert {"VERSION", "manifest.py", "validators.py", "prompts.py"} <= names, product
-    assert root / "validation" / "personal_auto.py" in cache_version._product_hash_files(
+    # Milestone 4 (maintainer answer 2): the Personal Auto profile imports its
+    # validator from its package and names no external code, so the old library path
+    # left its digest; it was `in _product_hash_files("personal_auto")` before.
+    # tests/test_cache_version.py::test_a_profile_can_still_name_code_outside_its_package
+    # keeps the external_hash_files hook tested.
+    assert root / "validation" / "personal_auto.py" not in cache_version._product_hash_files(
         "personal_auto"
     )
     assert root / "validation" / "personal_auto.py" not in (
