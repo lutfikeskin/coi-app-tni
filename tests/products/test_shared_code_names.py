@@ -20,8 +20,10 @@ not read either: shared function and field names such as
 code computes, not which product gets it.
 
 ``ALLOWED`` lists the names that remain, each with the reason it is not a
-product decision, and how many hits it may have (``None`` for prose, where the
-count is not meaningful). A new hit, in a listed place or not, fails.
+product decision, and exactly how many hits it has. The classifier prose is
+frozen, so its counts are pinned too: a product-name branch added inside
+``get_extract_all_prompt`` changes a count and fails. A new hit, in a listed
+place or not, fails.
 """
 
 from __future__ import annotations
@@ -73,28 +75,28 @@ _MESSAGE = (
 )
 
 # (file relative to policyextract/, enclosing definition) -> (product id -> count, reason)
-ALLOWED: dict[tuple[str, str], tuple[dict[str, int | None], str]] = {
+ALLOWED: dict[tuple[str, str], tuple[dict[str, int], str]] = {
     ("prompting/prompts.py", "CLASSIFY_POLICY_PROMPT"): (
         {
-            "personal_auto": None,
-            "commercial_auto": None,
-            "general_liability": None,
-            "bop": None,
-            "commercial_package": None,
-            "umbrella": None,
-            "motor_truck_cargo": None,
+            "personal_auto": 1,
+            "commercial_auto": 4,
+            "general_liability": 1,
+            "bop": 2,
+            "commercial_package": 3,
+            "umbrella": 4,
+            "motor_truck_cargo": 2,
         },
         _CLASSIFIER,
     ),
     ("prompting/prompts.py", "get_extract_all_prompt"): (
         {
-            "personal_auto": None,
-            "commercial_auto": None,
-            "general_liability": None,
-            "bop": None,
-            "commercial_package": None,
-            "umbrella": None,
-            "motor_truck_cargo": None,
+            "personal_auto": 1,
+            "commercial_auto": 2,
+            "general_liability": 1,
+            "bop": 1,
+            "commercial_package": 2,
+            "umbrella": 1,
+            "motor_truck_cargo": 1,
         },
         _CLASSIFIER,
     ),
@@ -270,7 +272,7 @@ def unexpected_names(
                 problems.append(f"{relative}:{owner}: {product_id} x{count}")
                 continue
             limit = allowed_ids[product_id]
-            if limit is not None and count != limit:
+            if count != limit:
                 problems.append(f"{relative}:{owner}: {product_id} x{count}, allowed {limit}")
     return problems
 
@@ -380,3 +382,26 @@ def test_a_count_beyond_the_allowlist_is_reported(tmp_path):
     assert unexpected_names(tmp_path, _PROBE_IDS, allowed=allowed) == [
         "shared.py:OTHER: beta x2, allowed 1"
     ]
+
+
+def test_a_product_branch_added_to_the_prompt_builder_is_reported(tmp_path):
+    """The classifier prose owners are pinned, so a branch inside them still fails."""
+    source = (LIBRARY_ROOT / "prompting" / "prompts.py").read_text(encoding="utf-8")
+    anchor = '    prompt_policy_type = user_policy_type or scoped_policy_type or "unknown"\n'
+    assert source.count(anchor) == 1
+    branch = (
+        '    if scoped_policy_type == "umbrella":\n        registry_text = registry_text + ""\n'
+    )
+    (tmp_path / "prompting").mkdir()
+    (tmp_path / "prompting" / "prompts.py").write_text(
+        source.replace(anchor, anchor + branch), encoding="utf-8"
+    )
+    assert unexpected_names(tmp_path) == [
+        "prompting/prompts.py:get_extract_all_prompt: umbrella x2, allowed 1"
+    ]
+
+
+def test_every_allowlist_entry_pins_its_count():
+    for place, (allowed_ids, _reason) in ALLOWED.items():
+        for product_id, count in allowed_ids.items():
+            assert isinstance(count, int) and count > 0, (place, product_id, count)
