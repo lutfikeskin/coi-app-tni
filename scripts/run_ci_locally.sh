@@ -5,7 +5,7 @@
 #   scripts/run_ci_locally.sh ruff provider-free
 #   scripts/run_ci_locally.sh --sync           # first bring the venv to requirements.lock
 #
-# Jobs: ruff, provider-free, chromium-e2e, postgresql, image-smoke.
+# Jobs: ruff, provider-free, chromium-e2e, postgresql, library, image-smoke.
 #
 # Needs, like CI: Python 3.12 with requirements.lock installed (CI_VENV,
 # default <main checkout>/.venv-ci; create it with --sync), Playwright's
@@ -29,7 +29,7 @@ fi
 BASE_REF="${BASE_REF:-main}"
 PG_ADMIN_URL="${PG_ADMIN_URL:-postgresql+psycopg2://$(whoami)@localhost/postgres}"
 PG_TEST_DB="coi_ci_local"
-ALL_JOBS=(ruff provider-free chromium-e2e postgresql image-smoke)
+ALL_JOBS=(ruff provider-free chromium-e2e postgresql library image-smoke)
 
 SYNC=0
 JOBS=()
@@ -105,6 +105,13 @@ run_postgresql() {
       tests/test_postgres_lifecycle.py || status=1
   "$psql" "$admin" -qc "DROP DATABASE IF EXISTS $PG_TEST_DB WITH (FORCE)" >/dev/null
   return $status
+}
+
+# CI runs this on Python 3.11, 3.12 and 3.13, on Linux and Windows; here only on
+# the venv's 3.12. It needs the package index (hatchling and the wheel's
+# dependencies).
+run_library() {
+  "$PY" scripts/check_library_isolated.py
 }
 
 run_image_smoke() {

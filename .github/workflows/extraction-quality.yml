@@ -99,6 +99,26 @@ jobs:
           tests/test_extraction_jobs.py::test_postgres_failure_before_disposition_rolls_back_entire_job_save
           tests/test_postgres_lifecycle.py
 
+  # Builds the policyextract wheel, installs it into a fresh virtual environment
+  # and runs the library tests and the demo there, away from the application.
+  # macOS is left out: the PDF reader's resource limits are not checked there.
+  library:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -c requirements.lock build
+      - run: python scripts/check_library_isolated.py
+
   live-readiness:
     # The daily schedule runs only this check.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

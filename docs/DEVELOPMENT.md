@@ -69,9 +69,9 @@ Also run the smallest affected-domain tests while iterating; the full determinis
 
 ## Running the CI jobs locally
 
-`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`). On Windows, run it from Git Bash.
+`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, `library`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`). On Windows, run it from Git Bash.
 
-It uses a Python 3.12 venv with `requirements.lock` installed, `.venv-ci` in the main checkout by default (`CI_VENV` to change it); `--sync` creates or updates it and installs Playwright's Chromium. `postgresql` needs a local PostgreSQL reachable as your user (`PG_ADMIN_URL`) and uses a throwaway `coi_ci_local` database; `image-smoke` needs Docker running. A job whose tool is missing is reported as SKIPPED, never as passed.
+It uses a Python 3.12 venv with `requirements.lock` installed, `.venv-ci` in the main checkout by default (`CI_VENV` to change it); `--sync` creates or updates it and installs Playwright's Chromium. `postgresql` needs a local PostgreSQL reachable as your user (`PG_ADMIN_URL`) and uses a throwaway `coi_ci_local` database; `image-smoke` needs Docker running. `library` runs `scripts/check_library_isolated.py` on the venv's Python only (CI runs it on 3.11, 3.12 and 3.13, on Linux and Windows) and needs the package index. A job whose tool is missing is reported as SKIPPED, never as passed.
 
 ## Focused checks by change area
 
@@ -84,6 +84,7 @@ The commands below are starting points—adjust them after inspecting the affect
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
 | Extraction library move and parity oracles | `pytest tests/library tests/catalog tests/test_product_profiles.py tests/test_cache_version.py -v` |
 | Extraction product modules (scaffold, package contract, isolation); recipe in [`EXTRACTION.md`](EXTRACTION.md#adding-a-product-module) | `pytest tests/products tests/catalog -v`; boundary with `python -P -m pytest tests/library/test_import_boundary.py tests/products/test_product_boundaries.py -v` |
+| Extraction library wheel (packaging, isolated install) | `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`; then `python scripts/check_library_isolated.py`, which builds the wheel with `scripts/build_library.py` under `artifacts/`, installs it into a fresh venv, runs `tests/library` there (tests that need the app are skipped) and the no-key demo |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
 | Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_persistence_finalize.py -v` |
 | COI workflow and delivery | `pytest tests/test_application_services.py tests/test_bulk_logic.py tests/test_web_coi_gmail.py -v` |
