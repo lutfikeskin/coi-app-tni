@@ -11,7 +11,8 @@ The check is static. In each ``.py`` file under ``policyextract/`` outside
 * a string literal that contains a product id as a whole word (letters, digits
   and ``_`` do not continue it; so ``general_liability_limit`` is not a hit,
   while ``"bop"``, ``"umbrella/excess"`` and the dotted ``commercial_auto.x`` are);
-* an import of a product package, ``policyextract.products.<id>...``.
+* an import of a product package, ``policyextract.products.<id>...``, absolute
+  or relative (``from ..products.<id> import x``, ``from ..products import <id>``).
 
 Docstrings are not read; comments are not in the syntax tree. Identifiers are
 not read either: shared function and field names such as
@@ -176,16 +177,33 @@ def _owner_of(stack: list[str], statement: ast.stmt | None) -> str:
     return "<module>"
 
 
-def _imported_modules(node: ast.AST) -> list[str]:
+def _imported_modules(node: ast.AST, package: str) -> list[str]:
+    """Absolute names a node imports; ``package`` resolves relative imports."""
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
-    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-        return [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
-    return []
+    if not isinstance(node, ast.ImportFrom):
+        return []
+    if node.level == 0:
+        module = node.module
+    else:
+        parts = package.split(".")
+        if node.level > len(parts):
+            return []
+        base = parts[: len(parts) - node.level + 1]
+        module = ".".join([*base, node.module] if node.module else base)
+    if not module:
+        return []
+    return [module, *(f"{module}.{alias.name}" for alias in node.names)]
 
 
-def names_in_source(source: str, ids: frozenset[str]) -> Counter[tuple[str, str]]:
-    """``(owner, product id) -> hits`` in one module's source."""
+def names_in_source(
+    source: str, ids: frozenset[str], package: str = "policyextract"
+) -> Counter[tuple[str, str]]:
+    """``(owner, product id) -> hits`` in one module's source.
+
+    ``package`` is the module's package (``policyextract.pipeline`` for
+    ``policyextract/pipeline/x.py``); relative imports resolve against it.
+    """
     tree = ast.parse(source)
     docstrings = _docstring_constants(tree)
     words = re.compile(
@@ -208,7 +226,7 @@ def names_in_source(source: str, ids: frozenset[str]) -> Counter[tuple[str, str]
         ):
             for match in words.finditer(node.value):
                 hits[(owner, match.group(1))] += 1
-        for module in _imported_modules(node):
+        for module in _imported_modules(node, package):
             parts = module.split(".")
             if module.startswith(PRODUCTS_PACKAGE + ".") and len(parts) > 2 and parts[2] in ids:
                 hits[(owner, parts[2])] += 1
@@ -229,6 +247,11 @@ def shared_files(root: Path = LIBRARY_ROOT) -> list[Path]:
     )
 
 
+def package_of(path: Path, root: Path) -> str:
+    """The package of a module under ``root``, which stands for ``policyextract``."""
+    return ".".join(["policyextract", *path.parent.relative_to(root).parts])
+
+
 def unexpected_names(
     root: Path = LIBRARY_ROOT,
     ids: frozenset[str] | None = None,
@@ -240,7 +263,7 @@ def unexpected_names(
     for path in shared_files(root):
         relative = path.relative_to(root).as_posix()
         for (owner, product_id), count in sorted(
-            names_in_source(path.read_text(encoding="utf-8"), ids).items()
+            names_in_source(path.read_text(encoding="utf-8"), ids, package_of(path, root)).items()
         ):
             allowed_ids, _reason = allowed.get((relative, owner), ({}, ""))
             if product_id not in allowed_ids:
@@ -262,7 +285,7 @@ def test_every_allowlist_entry_is_still_needed():
     for path in shared_files():
         relative = path.relative_to(LIBRARY_ROOT).as_posix()
         for (owner, product_id), count in names_in_source(
-            path.read_text(encoding="utf-8"), ids
+            path.read_text(encoding="utf-8"), ids, package_of(path, LIBRARY_ROOT)
         ).items():
             found.setdefault((relative, owner), Counter())[product_id] += count
     for place, (allowed_ids, reason) in ALLOWED.items():
@@ -303,6 +326,32 @@ def test_the_check_reports_each_spelling(tmp_path, source):
     )
     problems = unexpected_names(tmp_path, _PROBE_IDS, allowed={})
     assert problems and all(problem.startswith("shared.py:") for problem in problems)
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "source"),
+    [
+        ("pipeline/shared.py", "from ..products.alpha_line import x\n"),
+        ("pipeline/shared.py", "def hook():\n    from ..products import beta\n"),
+        ("pipeline/shared.py", "from ..products.beta.schema import S\n"),
+        ("shared.py", "from .products.alpha_line import x\n"),
+        ("shared.py", "from .products import beta\n"),
+    ],
+)
+def test_the_check_reports_a_relative_import_of_a_product_package(tmp_path, relative_path, source):
+    target = tmp_path / relative_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(source, encoding="utf-8")
+    problems = unexpected_names(tmp_path, _PROBE_IDS, allowed={})
+    assert problems and all(problem.startswith(relative_path + ":") for problem in problems)
+
+
+def test_a_relative_import_of_a_shared_module_is_not_a_hit(tmp_path):
+    (tmp_path / "pipeline").mkdir()
+    (tmp_path / "pipeline" / "shared.py").write_text(
+        "from ..registry import capabilities\nfrom . import beta_tools\n", encoding="utf-8"
+    )
+    assert unexpected_names(tmp_path, _PROBE_IDS, allowed={}) == []
 
 
 @pytest.mark.parametrize(
