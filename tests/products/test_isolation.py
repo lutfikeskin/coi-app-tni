@@ -17,7 +17,9 @@ Every edit has a positive control: the edited product's own frozen values change
 so an edit that never reached a request cannot pass as isolation. The Personal
 Auto edits in ``EDITS`` also leave the legacy stub policy types unchanged;
 Commercial Auto edits may reach them, because every policy type without a product
-module still uses the Commercial Auto schema (a Phase 3 capability flag).
+module names Commercial Auto as its schema family (its manifest's
+``schema_family``), so it is sent the Commercial Auto schema and prompt output
+contract.
 
 Listing a vocabulary code in either product's manifest leaves the policy types
 without a constraint (the legacy stubs and the unscoped ``unknown`` registry that

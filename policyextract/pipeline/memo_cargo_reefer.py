@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from policyextract.ontology.normalization import coerce_limit_int, parse_slash_limits
+from policyextract.registry.capabilities import MEMO_CARGO_REEFER, has_capability
 
 from .coverage_text_candidates import _money_display, _page_lines
 from .memo_text import normalize_memo_collapsed_text
@@ -187,7 +188,7 @@ def apply_memo_cargo_reefer_repairs(
     target_rows: list[dict] | None = None,
 ) -> None:
     """Fill memo cargo/reefer fields only on the bounded memo COI route."""
-    if policy_type not in {"commercial_auto", "commercial_package"} or (
+    if not has_capability(policy_type, MEMO_CARGO_REEFER) or (
         document_type,
         policy_data_source,
     ) != ("memorandum", "coi_summary"):

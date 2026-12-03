@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 GLOBAL_EXTRACTION_PRINCIPLES = """
     GLOBAL EXTRACTION PRINCIPLES:
@@ -87,8 +87,10 @@ AUTO_POLICY_SCOPE_BLOCK = """
 class FullPolicyPromptSpec:
     """The product-owned pieces of the full-policy extraction prompt.
 
-    A registered product returns one from ``full_policy_prompt_spec()``; every
-    other policy type gets the default spec below. ``confidence_fields`` are the
+    A registered product returns one from ``full_policy_prompt_spec()``. Every
+    other policy type gets its schema family's spec (``policyextract.registry.
+    capabilities.schema_family``) with its own scope block, so the output it is
+    asked for matches the schema it is sent. ``confidence_fields`` are the
     critical fields that need a sibling ``<field>_confidence``; an empty
     ``compliance_block`` and ``compliance_note`` mean the product has no
     compliance output.
@@ -102,49 +104,21 @@ class FullPolicyPromptSpec:
     compliance_note: str
 
 
-# The default spec, for policy types without a registered product module. Its
-# literals are the ones every non-Personal-Auto prompt used before the product
-# modules owned their prompt pieces.
-_DEFAULT_CONFIDENCE_FIELDS = (
-    "policy_number",
-    "effective_date",
-    "expiration_date",
-    "liability_limit",
-    "cargo_limit",
-    "premium",
-    "insured_name",
-    "carrier_name",
-    "underwriter_name",
-)
-_DEFAULT_NTL_GUIDANCE = (
-    "\n    - Separate Primary Commercial Auto Liability (AUTO_LIAB_CSL/BI/PD) from "
-    "Non-Trucking/Bobtail/Unladen (NTL, BOBTAIL_LIAB, UNLADEN_LIAB; family "
-    "non_trucking_liability); never map NTL/Bobtail/Unladen to AUTO_LIAB_CSL."
-)
-_DEFAULT_COMPLIANCE_BLOCK = """
-    --- COMPLIANCE (optional) ---
-    - If MCS-90, MC #, USDOT, or Drive Other Car (e.g. CA 99 10) is visible, set compliance and/or policy motor_carrier_id / mcs90_noted / drive_other_car_note. For multiple DOC individuals/forms, set compliance.doc_endorsements as a list of { "form_id", "named_individuals" }.
-    """
-_DEFAULT_OUTPUT_KEYS = "classification, policy, compliance, coverages, vehicles, drivers"
-_DEFAULT_COMPLIANCE_NOTE = '\n    Use "compliance": {} if nothing applies.'
-
-
 def _full_policy_prompt_spec(policy_type: str) -> FullPolicyPromptSpec:
-    """The registered product's prompt spec, or the default one, read at call time."""
+    """The registered product's prompt spec, read at call time.
+
+    A policy type without one gets its schema family's spec with the scope block
+    of its own policy type.
+    """
     from policyextract.products.product_profiles import get_product_profile
+    from policyextract.registry.capabilities import schema_family
 
     profile = get_product_profile(policy_type)
     spec_fn = getattr(profile, "full_policy_prompt_spec", None) if profile else None
     if callable(spec_fn):
         return spec_fn()
-    return FullPolicyPromptSpec(
-        scope_block=_get_policy_scope_block(policy_type),
-        confidence_fields=_DEFAULT_CONFIDENCE_FIELDS,
-        ntl_guidance=_DEFAULT_NTL_GUIDANCE,
-        compliance_block=_DEFAULT_COMPLIANCE_BLOCK,
-        output_keys=_DEFAULT_OUTPUT_KEYS,
-        compliance_note=_DEFAULT_COMPLIANCE_NOTE,
-    )
+    family_spec = get_product_profile(schema_family(policy_type)).full_policy_prompt_spec()
+    return replace(family_spec, scope_block=_get_policy_scope_block(policy_type))
 
 
 def get_extract_all_prompt(

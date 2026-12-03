@@ -7,7 +7,6 @@ plain dicts equal to the hand-written ones they replace, order included.
 """
 
 from policyextract.catalog.types import CoverageFamily, LimitStructure, LineOfBusiness
-from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
 from policyextract.registry import default_registry
 from policyextract.registry.legacy_views import (
     build_coverage_registry,
@@ -17,12 +16,10 @@ from policyextract.registry.legacy_views import (
 NON_TRUCKING_CODES = frozenset({"NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"})
 
 # Constraints on what families/codes are valid for specific policy classifications.
-# commercial_auto is a compatibility alias to the product-module constraint, which
-# is built from the same Commercial Auto manifest; the view checks they are equal.
-POLICY_TYPE_CONSTRAINTS = build_policy_type_constraints(
-    default_registry(),
-    reuse={"commercial_auto": COMMERCIAL_AUTO_CONSTRAINT},
-)
+# This module names no product: a product module that keeps a name for its own
+# constraint (Commercial Auto's COMMERCIAL_AUTO_CONSTRAINT) binds the entry of this
+# view, so both names are one object whichever module is imported first.
+POLICY_TYPE_CONSTRAINTS = build_policy_type_constraints(default_registry())
 
 # The Canonical Registry
 COVERAGE_REGISTRY = build_coverage_registry(default_registry())

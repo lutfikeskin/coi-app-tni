@@ -8,8 +8,9 @@ from both and generates the legacy structures (``COVERAGE_REGISTRY``,
 
 Fields named ``legacy_*`` carry today's values exactly, quirks included, so the
 generated structures equal the hand-written ones they replace. The typed fields
-(limit terms, attach levels, concept, kind, presentation key, capabilities) are
-recorded but not wired into extraction yet.
+(limit terms, attach levels, concept, kind, presentation key) are recorded but
+not wired into extraction yet; the manifests' capability flags and schema family
+are read through ``policyextract.registry.capabilities``.
 
 This module imports only the standard library.
 """
@@ -235,6 +236,12 @@ class ProductManifest:
     slice (and so its prompt registry and candidate patterns) carries, listed
     explicitly instead of following what the other manifests list. None on a
     manifest with a constraint, whose family constraint decides instead.
+
+    ``capabilities`` are flag names from ``policyextract.registry.capabilities``
+    that shared code tests instead of product ids. ``schema_family`` is set only
+    on a legacy stub: the enabled product whose full-policy schema and prompt
+    output contract the stub's policy type is sent (an enabled product is its
+    own family).
     """
 
     product_id: str
@@ -249,6 +256,7 @@ class ProductManifest:
     legacy_constraint: LegacyConstraint | None = None
     legacy_vocabulary_codes: tuple[str, ...] = ()
     unconstrained_vocabulary_codes: tuple[str, ...] | None = None
+    schema_family: str | None = None
 
     def usages(self) -> tuple[CoverageUsage, ...]:
         return tuple(usage for line in self.lines for usage in line.coverages)

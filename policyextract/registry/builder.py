@@ -17,6 +17,7 @@ from policyextract.catalog.types import (
     ProductManifest,
     parse_semver,
 )
+from policyextract.registry.capabilities import CAPABILITY_FLAGS
 
 _HOOK_REF_RE = re.compile(r"^policyextract(?:\.[A-Za-z_][A-Za-z0-9_]*)+:[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -193,6 +194,19 @@ def _check_manifest(
                 "'policyextract.module:attribute'",
                 module,
             )
+    unknown_flags = sorted(set(manifest.capabilities) - CAPABILITY_FLAGS)
+    if unknown_flags:
+        raise RegistryConflictError(
+            f"{product} in {module} lists capability flags {unknown_flags}, which "
+            "policyextract.registry.capabilities does not define",
+            module,
+        )
+    if manifest.status == "enabled" and manifest.schema_family is not None:
+        raise RegistryConflictError(
+            f"{product} in {module} is enabled and names schema family "
+            f"{manifest.schema_family!r}; an enabled product owns its schema",
+            module,
+        )
 
     seen: set[str] = set()
     for usage in manifest.usages():
@@ -346,6 +360,17 @@ def build_registry(
             manifest_modules[manifest.product_id] = module
             ordered_manifests.append(manifest)
 
+    enabled = {m.product_id for m in ordered_manifests if m.status == "enabled"}
+    for manifest in ordered_manifests:
+        family = manifest.schema_family
+        if family is not None and family not in enabled:
+            module = manifest_modules[manifest.product_id]
+            raise RegistryConflictError(
+                f"{manifest.product_id} in {module} names schema family {family!r}, "
+                "which is not an enabled product",
+                module,
+            )
+
     ordered = tuple(sorted(definitions.values(), key=lambda d: d.legacy_registry_index))
     return ProductRegistry(
         catalog_version=catalog_version,
@@ -354,3 +379,28 @@ def build_registry(
         manifests=tuple(ordered_manifests),
         manifest_modules=manifest_modules,
     )
+
+
+def require_schema_families(registry: ProductRegistry) -> ProductRegistry:
+    """Refuse a legacy stub without a schema family, or no unscoped manifest.
+
+    Every legacy stub's policy type is sent a full-policy schema, and a policy type
+    no manifest names is sent the unscoped one's, so the default registry needs
+    both. Run on the default registry only: a registry built for a test may hold
+    stubs that are never sent a schema.
+    """
+    from policyextract.registry.capabilities import UNSCOPED_POLICY_TYPE
+
+    for manifest in registry.manifests:
+        if manifest.status != "enabled" and manifest.schema_family is None:
+            module = registry.manifest_modules[manifest.product_id]
+            raise RegistryConflictError(
+                f"{manifest.product_id} in {module} is a legacy stub without a schema family",
+                module,
+            )
+    if registry.manifest(UNSCOPED_POLICY_TYPE) is None:
+        raise RegistryConflictError(
+            f"no manifest declares the unscoped policy type {UNSCOPED_POLICY_TYPE!r}",
+            "policyextract.registry",
+        )
+    return registry

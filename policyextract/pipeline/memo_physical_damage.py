@@ -8,6 +8,7 @@ from typing import Any
 
 from policyextract._util.vehicle import normalize_vin
 from policyextract.ontology.normalization import coerce_limit_int
+from policyextract.registry.capabilities import MEMO_PHYSICAL_DAMAGE, has_capability
 
 from .coverage_text_candidates import _money_display, _page_lines
 from .memo_text import normalize_memo_collapsed_text
@@ -203,7 +204,7 @@ def apply_memo_physical_damage_repairs(
     target_rows: list[dict] | None = None,
 ) -> None:
     """Attach memo rows only on the bounded auto/package COI route."""
-    if policy_type not in {"commercial_auto", "commercial_package"} or (
+    if not has_capability(policy_type, MEMO_PHYSICAL_DAMAGE) or (
         document_type,
         policy_data_source,
     ) != ("memorandum", "coi_summary"):

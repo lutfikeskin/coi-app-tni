@@ -269,16 +269,17 @@ def build_complete_policy_schema(policy_type: str | None) -> dict:
     commercial-only fields (compliance block, motor_carrier_id, hnoa, fl_pip_tier,
     covered_auto_symbols, etc.) so Gemini doesn't waste output tokens emitting null
     placeholders for fields that never apply. Every other policy type gets the
-    Commercial Auto schema, as before the product modules existed.
+    schema of its schema family, which its manifest names
+    (``policyextract.registry.capabilities.schema_family``); a policy type no
+    manifest names gets the unscoped policy type's.
     """
     from policyextract.products.product_profiles import get_product_profile
+    from policyextract.registry.capabilities import schema_family
 
     profile = get_product_profile(policy_type)
-    if profile is not None:
-        return profile.response_schema("full_policy")
-    from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
-
-    return COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    if profile is None:
+        profile = get_product_profile(schema_family(policy_type))
+    return profile.response_schema("full_policy")
 
 
 COI_SUMMARY_SCHEMA = {

@@ -13,6 +13,7 @@ from policyextract.registry.builder import (
     ProductRegistry,
     RegistryConflictError,
     build_registry,
+    require_schema_families,
 )
 
 __all__ = [
@@ -38,8 +39,10 @@ def default_manifest_sources():
 def default_registry() -> ProductRegistry:
     from policyextract.catalog import CATALOG_VERSION, iter_families
 
-    return build_registry(
-        iter_families(),
-        default_manifest_sources(),
-        catalog_version=CATALOG_VERSION,
+    return require_schema_families(
+        build_registry(
+            iter_families(),
+            default_manifest_sources(),
+            catalog_version=CATALOG_VERSION,
+        )
     )

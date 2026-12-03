@@ -610,3 +610,56 @@ def test_new_product_package_inits_import_nothing():
         assert isinstance(body[0], ast.Expr), package
         assert isinstance(body[0].value, ast.Constant), package
         assert isinstance(body[0].value.value, str), package
+
+
+# --- capability flags and schema family (Milestone 3d Phase 3) --------------------
+
+
+def test_an_unknown_capability_flag_is_refused():
+    manifest = _manifest(capabilities=frozenset({"gl_backfill", "no_such_flag"}))
+    error = _conflict(_alpha_family(), [(PRODUCT_MODULE, (manifest,))])
+    assert "no_such_flag" in str(error)
+    assert "gl_backfill" not in str(error)
+    _assert_names(error, PRODUCT_MODULE)
+
+
+def test_an_enabled_product_cannot_name_a_schema_family():
+    manifest = _manifest(schema_family="widget")
+    error = _conflict(_alpha_family(), [(PRODUCT_MODULE, (manifest,))])
+    assert "owns its schema" in str(error)
+    _assert_names(error, PRODUCT_MODULE)
+
+
+def test_a_schema_family_must_be_an_enabled_product():
+    widget = _manifest()
+    for family in ("gadget", "other_stub"):
+        stub = _unconstrained_stub(product_id="gadget", schema_family=family)
+        other = _unconstrained_stub(product_id="other_stub")
+        error = _conflict(
+            _alpha_family(),
+            [(PRODUCT_MODULE, (widget,)), (OTHER_PRODUCT_MODULE, (stub, other))],
+        )
+        assert "not an enabled product" in str(error)
+        _assert_names(error, OTHER_PRODUCT_MODULE)
+    stub = _unconstrained_stub(product_id="gadget", schema_family="widget")
+    built = _build(_alpha_family(), [(PRODUCT_MODULE, (widget,)), (OTHER_PRODUCT_MODULE, (stub,))])
+    assert built.manifest("gadget").schema_family == "widget"
+
+
+def test_the_default_registry_needs_a_schema_family_on_every_stub_and_an_unscoped_type():
+    from policyextract.registry.builder import require_schema_families
+
+    assert require_schema_families(default_registry()) is default_registry()
+    widget = _manifest()
+    unknown = _unconstrained_stub(product_id="unknown", schema_family="widget")
+    bare = _unconstrained_stub(product_id="gadget")
+    registry = _build(
+        _alpha_family(), [(PRODUCT_MODULE, (widget,)), (OTHER_PRODUCT_MODULE, (unknown, bare))]
+    )
+    with pytest.raises(RegistryConflictError) as caught:
+        require_schema_families(registry)
+    assert "gadget" in str(caught.value)
+    _assert_names(caught.value, OTHER_PRODUCT_MODULE)
+    registry = _build(_alpha_family(), [(PRODUCT_MODULE, (widget,))])
+    with pytest.raises(RegistryConflictError, match="unscoped policy type 'unknown'"):
+        require_schema_families(registry)

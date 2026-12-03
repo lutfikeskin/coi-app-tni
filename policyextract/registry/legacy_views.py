@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from policyextract.registry.builder import ProductRegistry, RegistryConflictError
+from policyextract.registry.capabilities import UNSCOPED_POLICY_TYPE
 
 AUTO_LINE_ID = "auto"
 
@@ -115,9 +116,6 @@ def build_alias_map(registry: ProductRegistry) -> dict[str, str]:
         key=lambda d: d.legacy_alias_index,
     )
     return {alias: d.code for d in entries for alias in d.normalization_aliases}
-
-
-UNSCOPED_POLICY_TYPE = "unknown"
 
 
 def build_unconstrained_vocabulary_codes(registry: ProductRegistry) -> dict[str, frozenset[str]]:

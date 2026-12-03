@@ -63,6 +63,9 @@ MANIFEST = ProductManifest(
             coverages=tuple(CoverageUsage(code=code) for code in _CODES),
         ),
     ),
+    # Capability flags (policyextract.registry.capabilities): the product-id sets
+    # shared code tested before Milestone 3d Phase 3 that named personal_auto.
+    capabilities=frozenset({"auto_liability_rules", "vehicle_schedule", "coi_auto_line"}),
     validators=("policyextract.products.personal_auto.validators:validate_personal_auto",),
     legacy_constraint=LegacyConstraint(
         allowed_families=(

@@ -8,6 +8,7 @@ from typing import Any
 
 from policyextract.ontology.registry import COVERAGE_REGISTRY, NON_TRUCKING_CODES
 from policyextract.registry import default_registry
+from policyextract.registry.capabilities import COVERED_AUTO_SYMBOLS, has_capability
 from policyextract.registry.legacy_views import build_alias_map
 
 logger = logging.getLogger("policyextract")
@@ -471,7 +472,7 @@ def apply_commercial_auto_audits(
     if symbol1:
         flags["symbol1_any_auto_suggested"] = True
         notes.append("Covered auto symbol 1 detected in vehicle schedule.")
-        if policy_type != "commercial_auto":
+        if not has_capability(policy_type, COVERED_AUTO_SYMBOLS):
             notes.append(
                 "Symbol 1 is typically commercial auto context; verify policy_type classification."
             )

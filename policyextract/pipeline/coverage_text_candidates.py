@@ -21,6 +21,7 @@ from policyextract.ontology.registry import (
     validate_coverage,
 )
 from policyextract.ontology.vocabulary import candidate_patterns_for_code
+from policyextract.registry.capabilities import VEHICLE_SCHEDULE, has_capability
 
 _MONEY_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d{2})?)")
 
@@ -240,7 +241,7 @@ def extract_coverage_text_candidates(
     vehicles: list[dict],
 ) -> list[dict[str, Any]]:
     """Extract conservative coverage repair candidates from local PDF text."""
-    if policy_type not in {"commercial_auto", "personal_auto"}:
+    if not has_capability(policy_type, VEHICLE_SCHEDULE):
         return []
     sole_vin = _sole_vehicle_vin(vehicles)
     patterns = _patterns_for_policy_type(policy_type)

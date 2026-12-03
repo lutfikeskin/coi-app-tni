@@ -1,6 +1,7 @@
 """Plausibility check of a commercial auto premium against the fleet size."""
 
 from policyextract._util.text import parse_currency
+from policyextract.registry.capabilities import PREMIUM_FLEET_AUDIT, has_capability
 
 PREMIUM_PER_VEHICLE_FLOOR = 800
 PREMIUM_PER_VEHICLE_CEILING = 25000
@@ -11,7 +12,7 @@ def audit_premium_vs_fleet(
     vehicle_count: int | None,
     policy_type: str,
 ) -> dict:
-    if policy_type not in ("commercial_auto", "commercial_package"):
+    if not has_capability(policy_type, PREMIUM_FLEET_AUDIT):
         return {"flag": "SKIP", "confidence": "high", "reason": "not commercial auto"}
 
     premium = parse_currency(premium_str) if premium_str else None

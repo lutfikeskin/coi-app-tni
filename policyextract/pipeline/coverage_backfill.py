@@ -3,6 +3,11 @@
 import re
 
 from policyextract.ontology.normalization import coerce_limit_int, parse_slash_limits
+from policyextract.registry.capabilities import (
+    GL_BACKFILL,
+    GL_BACKFILL_FROM_FLAT_LIMITS,
+    has_capability,
+)
 
 _NON_TRUCKING_CODES = frozenset({"NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"})
 _AUTO_LIAB_CODES = (
@@ -201,9 +206,9 @@ def _derive_flat_targets(
     raw_gl_aggregate = flat.get("gl_general_aggregate") or flat.get("general_liability_aggregate")
     raw_gl_products = flat.get("gl_products_completed_operations_aggregate")
     gl_eligible = (
-        policy_type in ("general_liability", "commercial_package", "bop")
+        has_capability(policy_type, GL_BACKFILL)
         or (
-            policy_type == "commercial_auto"
+            has_capability(policy_type, GL_BACKFILL_FROM_FLAT_LIMITS)
             and bool(raw_gl_occ or raw_gl_aggregate or raw_gl_products)
         )
         or bool(_GL_CODES.intersection(have_codes))

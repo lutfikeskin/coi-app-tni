@@ -16,13 +16,15 @@ The two identities split the inputs (Milestone 3d, Phase 3):
 - ``CACHE_VERSION`` hashes the shared code and data, and what the policy types
   without a product module (the legacy stubs and "unknown", which unscoped runs
   use) are sent: their prompts, schemas, prompt registries, constraints and
-  vocabulary. It also hashes the routing inputs every product module carries
+  vocabulary, and their capability flags and schema family. It also hashes the
+  routing inputs every product module carries
   (its ``routing.py`` and its profile's routing hooks), because they decide which
   product reads a document.
 
 So a product input the shared requests also use still rotates ``CACHE_VERSION``:
-today that is the Commercial Auto full-policy schema, which the legacy stubs and
-unscoped runs are sent, Commercial Auto's routing hints, and the Commercial Auto
+today that is the Commercial Auto full-policy schema and prompt output contract,
+which the legacy stubs and unscoped runs are sent (their schema family),
+Commercial Auto's routing hints, and the Commercial Auto
 RENTAL patterns that shared normalization reads for every policy type's results
 (``_SHARED_CROSS_PRODUCT_LOOKUPS``).
 """
@@ -64,6 +66,7 @@ from policyextract.prompting.schemas import (
     build_complete_policy_schema,
 )
 from policyextract.registry import default_registry
+from policyextract.registry.capabilities import capabilities_of, schema_family
 
 POLICY_TYPE_ENUM: tuple[str, ...] = tuple(
     CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
@@ -98,6 +101,9 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "taxonomy.py",
     _PACKAGE_ROOT / "contract.py",
     _PACKAGE_ROOT / "pipeline" / "policy_types.py",
+    # has_capability and schema_family, which the gates above and the prompt and
+    # schema builders call (Milestone 3d Phase 3).
+    _PACKAGE_ROOT / "registry" / "capabilities.py",
 )
 
 # Validation and one-pass verification are part of the cached-result contract,
@@ -210,6 +216,27 @@ def _coverage_views_json() -> str:
     return json.dumps(views, sort_keys=False, separators=(",", ":"), ensure_ascii=False)
 
 
+def _shared_capabilities_json() -> str:
+    """The capability flags and schema family of each policy type without a module.
+
+    Shared code tests the flags instead of product ids, so a legacy stub's flags
+    decide which repairs its results get. Its manifest is not a hashed file, so the
+    flags are hashed as data. A product's own flags are in its manifest, a file of
+    its digest.
+    """
+    return json.dumps(
+        {
+            policy_type: {
+                "capabilities": sorted(capabilities_of(policy_type)),
+                "schema_family": schema_family(policy_type),
+            }
+            for policy_type in _shared_policy_types()
+        },
+        sort_keys=False,
+        separators=(",", ":"),
+    )
+
+
 _PRODUCTS_ROOT = _PACKAGE_ROOT / "products"
 # The profile hooks that decide which product a document's text belongs to.
 _ROUTING_HOOKS = ("matches_policy_text", "matches_fallback_policy_text")
@@ -277,6 +304,7 @@ def _compute_cache_version() -> str:
         + _verification_content_hash()
         + _routing_inputs_json()
         + _coverage_views_json()
+        + _shared_capabilities_json()
         + EXTRACTION_CONTRACT_VERSION
         + EXTRACTION_MODEL
         + ROUTING_MODEL

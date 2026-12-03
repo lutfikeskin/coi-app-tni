@@ -4,7 +4,6 @@ Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
 from policyextract.ontology.registry import (
-    COMMERCIAL_AUTO_CONSTRAINT,
     COVERAGE_REGISTRY,
     NON_TRUCKING_CODES,
     POLICY_TYPE_CONSTRAINTS,
@@ -25,8 +24,12 @@ from policyextract.ontology.registry import (
     validate_coverage,
 )
 
+# Milestone 3d Phase 3: the library ontology no longer imports the Commercial Auto
+# module, so this name comes from that module and is kept for callers of this path;
+# it is not in __all__, which lists the names of policyextract.ontology.registry.
+from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT  # noqa: F401
+
 __all__ = [
-    "COMMERCIAL_AUTO_CONSTRAINT",
     "COVERAGE_REGISTRY",
     "NON_TRUCKING_CODES",
     "POLICY_TYPE_CONSTRAINTS",

@@ -70,6 +70,21 @@ MANIFEST = ProductManifest(
             coverages=tuple(CoverageUsage(code=code) for code in _CODES),
         ),
     ),
+    # Capability flags (policyextract.registry.capabilities): the product-id sets
+    # shared code tested before Milestone 3d Phase 3 that named commercial_auto.
+    capabilities=frozenset(
+        {
+            "auto_liability_rules",
+            "vehicle_schedule",
+            "coi_auto_line",
+            "covered_auto_symbols",
+            "gl_backfill_from_flat_limits",
+            "gl_flat_limit_repair",
+            "memo_cargo_reefer",
+            "memo_physical_damage",
+            "premium_fleet_audit",
+        }
+    ),
     validators=("policyextract.products.commercial_auto.validators:validate_commercial_auto",),
     verifier=(
         "policyextract.products.commercial_auto.verification:build_targeted_verification_request"
