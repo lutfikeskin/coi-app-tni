@@ -33,18 +33,18 @@ Routes currently on Rust:
 - `GET /static/*` → shared Python `web/static` (set `TNI_STATIC_DIR` to override discovery)
 - `GET /` → sign-in (Google when `GOOGLE_OAUTH_*` set; local when `APP_PASSWORD` in non-production)
 - `GET /auth/login` → Google OIDC authorize redirect (PKCE S256 + nonce; `coi_auth_attempt` cookie)
-- `GET /auth/callback` → Google OIDC callback → session / pending / denied
+- `GET /auth/callback` → Google OIDC callback (RS256 ID-token verify vs Google JWKS) → session / pending / denied
 - `POST /auth/local-login` → sets `coi_session` (dev) / `__Host-coi_session` (prod cookie name)
 - `GET /dashboard` → authenticated shell (CSS/JS/HTMX from `/static`)
 - `GET /policies/process` → Process Policies (queue from DB jobs; upload when FS store configured)
 - `GET /policies/process/queue/status` → HTMX queue fragments from DB state
-- `POST /policies/process/uploads` → multipart PDF → durable `queued` job + quarantined artifact (CSRF); fails closed without storage (`artifact.storage_unavailable` / `artifact.s3_not_ported`)
+- `POST /policies/process/uploads` → multipart PDF → durable job + quarantined artifact (CSRF); with `WEB_EXTRACTION_JOBS_INLINE` immediately executes stub (default fail `provider.not_ported`; optional `TNI_EXTRACTION_FAKE_PROVIDER=1` synthetic success). Fails closed without storage (`artifact.storage_unavailable` / `artifact.s3_not_ported`)
 - `GET /policies/process/manual` → honest stub (manual entry not ported)
 - `POST /auth/logout`
 
 Production startup uses `validate_web_settings` (fail closed). Sessions are **DB-backed** (`web_sessions` / `app_users`, Alembic schema). Local SQLite creates those tables on boot; Postgres expects Alembic-applied schema. In-memory sessions remain only when no DB pool is configured (test helpers).
 
-Security middleware also enforces TrustedHost (`WEB_ALLOWED_HOSTS`), request body caps (`WEB_MAX_REQUEST_BYTES` + upload path overrides), CSRF via `X-CSRF-Token` / urlencoded / multipart `_csrf`, and in-process rate limiting (Redis when `REDIS_URL` is set). Client IP for rate-limit keys uses `ConnectInfo` plus `WEB_FORWARDED_ALLOW_IPS` (X-Forwarded-For trusted only from allowlisted peers).
+Security middleware also enforces TrustedHost (`WEB_ALLOWED_HOSTS`), request body caps (`WEB_MAX_REQUEST_BYTES` + upload path overrides), CSRF via `X-CSRF-Token` / urlencoded / multipart `_csrf`, and in-process rate limiting (Redis when `REDIS_URL` is set). Client IP for rate-limit keys uses `ConnectInfo` plus `WEB_FORWARDED_ALLOW_IPS` (X-Forwarded-For trusted only from allowlisted peers). Google auth attempts persist to `web_auth_attempts` when a DB pool is present.
 
 ### Browser smoke (manual)
 
@@ -61,9 +61,9 @@ cargo run -p tni-web --manifest-path rust\Cargo.toml
 
 1. Open http://127.0.0.1:8081/ → sign in locally.
 2. `/dashboard` should show the rail/nav and load `/static/css/shell.css` + HTMX.
-3. **Process Policies**: with the env above, upload is enabled. Drop a PDF → redirect with `uploaded=1` and a **Queued** row (job stays queued; Gemini is not run).
+3. **Process Policies**: with the env above, upload is enabled. Drop a PDF → redirect with `uploaded=1` and a **Failed** row (`provider.not_ported`; Gemini is not run). Set `TNI_EXTRACTION_FAKE_PROVIDER=1` for a synthetic **Ready to review** row (dev/test only; forced off in production).
 4. Without `WEB_ARTIFACT_DIR`, upload stays disabled / create returns `artifact.storage_unavailable`. S3-only → `artifact.s3_not_ported`.
-5. Review/save and extraction execution still require Python on `:8080` (or a later Rust worker slice).
+5. Real Gemini extraction + review/save still require Python on `:8080` (or a later Rust provider slice). `cargo run -p tni-worker` drains pending execute outbox once with the same stub.
 
 Keep Python uvicorn on `:8080` during coexistence.
 

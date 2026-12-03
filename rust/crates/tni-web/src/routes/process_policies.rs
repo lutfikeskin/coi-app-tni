@@ -245,6 +245,8 @@ async fn process_policies_upload(
     let mut succeeded = 0usize;
     let mut errors = 0usize;
     let mut first_storage_error: Option<(StatusCode, &'static str, String)> = None;
+    let mut created_job_uuids: Vec<String> = Vec::new();
+    let inline = state.runtime.settings.extraction_jobs_inline_enabled;
 
     for (filename, content_type, content) in files {
         let label = if filename.is_empty() {
@@ -267,7 +269,12 @@ async fn process_policies_upload(
             )
             .await
         {
-            Ok(_) => succeeded += 1,
+            Ok(created) => {
+                succeeded += 1;
+                if inline && created.created {
+                    created_job_uuids.push(created.job_uuid);
+                }
+            }
             Err(ExtractionJobError::StorageUnavailable { code, message }) => {
                 errors += 1;
                 if first_storage_error.is_none() {
@@ -293,6 +300,27 @@ async fn process_policies_upload(
             Err(err) => {
                 errors += 1;
                 tracing::warn!(error = %err, %label, "extraction job create failed");
+            }
+        }
+    }
+
+    for job_uuid in &created_job_uuids {
+        match state
+            .runtime
+            .dispatch_job(job_uuid, Some(session.user_id))
+            .await
+        {
+            Ok(outcome) => {
+                tracing::info!(
+                    %job_uuid,
+                    status = %outcome.status,
+                    error_code = ?outcome.error_code,
+                    fake = outcome.used_fake_provider,
+                    "inline extraction execute finished"
+                );
+            }
+            Err(err) => {
+                tracing::warn!(%job_uuid, error = %err, "inline extraction execute failed to claim");
             }
         }
     }

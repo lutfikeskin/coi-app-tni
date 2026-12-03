@@ -12,6 +12,8 @@ path = "src/bin/worker.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 tni-core = { workspace = true }
 tracing = { workspace = true }

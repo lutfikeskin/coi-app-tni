@@ -36,6 +36,8 @@ pub struct WebSettings {
     pub auth_rate_limit: u32,
     pub extraction_jobs_inline_enabled: bool,
     pub extraction_jobs_celery_enabled: bool,
+    /// Test-only synthetic provider. Forced off in production (`from_map` + validation).
+    pub extraction_fake_provider_enabled: bool,
     pub report_jobs_inline_enabled: bool,
     pub report_jobs_celery_enabled: bool,
     pub extraction_upload_max_bytes: u64,
@@ -121,6 +123,8 @@ impl WebSettings {
             !is_production && parse_bool(get("WEB_EXTRACTION_JOBS_INLINE").as_deref());
         let report_jobs_inline_enabled =
             !is_production && parse_bool(get("WEB_REPORT_JOBS_INLINE").as_deref());
+        let extraction_fake_provider_enabled = !is_production
+            && parse_bool(get("TNI_EXTRACTION_FAKE_PROVIDER").as_deref());
 
         Ok(Self {
             environment: environment.clone(),
@@ -170,6 +174,7 @@ impl WebSettings {
             extraction_jobs_celery_enabled: parse_bool(
                 get("WEB_EXTRACTION_JOBS_CELERY").as_deref(),
             ),
+            extraction_fake_provider_enabled,
             report_jobs_inline_enabled,
             report_jobs_celery_enabled: parse_bool(get("WEB_REPORT_JOBS_CELERY").as_deref()),
             extraction_upload_max_bytes: bounded_setting(
@@ -327,6 +332,7 @@ impl Default for WebSettings {
             auth_rate_limit: 20,
             extraction_jobs_inline_enabled: false,
             extraction_jobs_celery_enabled: false,
+            extraction_fake_provider_enabled: false,
             report_jobs_inline_enabled: false,
             report_jobs_celery_enabled: false,
             extraction_upload_max_bytes: 25 * 1024 * 1024,
@@ -523,11 +529,23 @@ mod tests {
             ("WEB_PUBLIC_ORIGIN", "https://coi.example.test"),
             ("WEB_EXTRACTION_JOBS_INLINE", "true"),
             ("WEB_REPORT_JOBS_INLINE", "true"),
+            ("TNI_EXTRACTION_FAKE_PROVIDER", "1"),
         ])
         .unwrap();
         assert!(!settings.extraction_jobs_inline_enabled);
+        assert!(!settings.extraction_fake_provider_enabled);
         assert!(!settings.report_jobs_inline_enabled);
         assert_eq!(settings.session_cookie_name(), "__Host-coi_session");
+    }
+
+    #[test]
+    fn fake_provider_enabled_only_outside_production() {
+        let settings = from_pairs(&[
+            ("APP_ENV", "development"),
+            ("TNI_EXTRACTION_FAKE_PROVIDER", "true"),
+        ])
+        .unwrap();
+        assert!(settings.extraction_fake_provider_enabled);
     }
 
     #[test]

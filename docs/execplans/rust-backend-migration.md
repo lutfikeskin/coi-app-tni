@@ -1,6 +1,6 @@
 # ExecPlan: Rust Backend Migration
 
-Status: phase 3 Google OIDC + trusted client IP; Process Policies durable job list/create (no Gemini)  
+Status: phase 3 Google OIDC JWS/JWKS + DB web_auth_attempts; Process Policies execute stub (no Gemini)  
 Worktree: `C:\Users\Lutfy\.cursor\worktrees\coi-app-tni\rust-backend-migration`  
 Branch: `feat/rust-backend-migration`  
 Last updated: 2026-12-03
@@ -148,11 +148,12 @@ Module layout inside crates should keep Python names discoverable (`platform`, `
 
 ### Phase 4 — Extraction + jobs
 
-- [~] Durable job create + outbox row (queued only; no worker claim/Gemini yet)
+- [x] Durable job create + outbox row + claim/execute stub (honest `provider.not_ported`; optional `TNI_EXTRACTION_FAKE_PROVIDER`)
+- [~] Inline dispatch when `WEB_EXTRACTION_JOBS_INLINE` (web upload → execute); worker one-shot outbox drain
 - Pipeline port with same reason codes and verifier cap
 - Gemini adapter isolation (SDK types do not leak)
-- Durable jobs / outbox / leases; inline dispatch flags for local dev
-- Worker binary + scheduled reconcile/cleanup/Bitrix sync
+- Durable jobs / outbox / leases; cancel/retry/discard HTTP still deferred
+- Worker binary + scheduled reconcile/cleanup/Bitrix sync (loop/beat still deferred)
 
 ### Phase 5 — Cutover
 
@@ -170,9 +171,9 @@ Mark each: `todo` → `rust-stub` → `implemented` → `parity-tested`.
 - [x] CSRF + origin checks (header + urlencoded + multipart `_csrf`)
 - [x] TrustedHost + body size limits (Content-Length reject + CSRF buffer cap; upload path map ready)
 - [x] Sessions (cookie names, idle/absolute timeouts, token hash, revoke; DB `web_sessions` — memory only if no pool)
-- [~] Auth local + Google OIDC (PKCE/S256, nonce, admin/auto-approve/pending/denied; ID-token **claims** validated, full JWS/JWKS verify deferred) — Gmail OAuth deferred
+- [~] Auth local + Google OIDC (PKCE/S256, nonce, RS256 JWS vs JWKS, admin/auto-approve/pending/denied; DB `web_auth_attempts`) — Gmail OAuth deferred
 - [~] Shell smoke (`/dashboard` + shared `web/static` + HTMX/CSS/JS) — full page/fragment parity + icon macros + notification bell deferred
-- [~] Process policies (`GET /policies/process`, queue HTMX, `POST /uploads` → queued job + quarantined FS artifact) — Gemini execute, S3, review/save, cancel/retry/discard, manual entry deferred
+- [~] Process policies (`GET /policies/process`, queue HTMX, `POST /uploads` → create + inline execute stub) — Gemini, S3, review/save, cancel/retry/discard, manual entry deferred
 - [ ] Database / customers / reports
 - [ ] COI compose / preview / delivery / Gmail
 - [ ] Cancellation + no-loss letters
@@ -230,17 +231,19 @@ If a Python behavior will not be ported in the current slice:
 - Smoke path: `GET /` → `POST /auth/local-login` (upserts AppUser, inserts hashed session) → `GET /dashboard` → logout revokes row. CSRF still bound to session `csrf_token`.
 - Shared static: `ServeDir` mounts the Python `web/static` tree (override with `TNI_STATIC_DIR`). Auth + dashboard templates load tokens/shell CSS, app/shell/navigation JS, HTMX 4, csrf meta (`public, max-age=3600`).
 - Shell smoke template is a thin minijinja port (literal `/static/...` paths; no Jinja `url_for` / `macros/ui.html` yet). Notification bell / gmail / agent panels omitted to avoid unported HTMX targets. Admin nav subset only.
-- Process Policies (Rust): lists actor `extraction.process_pdf` jobs from DB; upload enabled when `WEB_EXTRACTION_JOBS_*` + `WEB_ARTIFACT_DIR`; create writes `jobs` + `job_outbox` + quarantined `artifacts` (status stays `queued`). No Gemini. S3-only configs fail closed (`artifact.s3_not_ported`). Missing storage → `artifact.storage_unavailable`.
-- Intentional gaps vs Python: worker claim/execute, Gemini, S3 adapter, review/save/skip, cancel/retry/discard HTTP, manual persist, run detail, malware scan, Gmail OAuth, Google ID-token JWS verify, capability-filtered POLICY_WRITE.
-- Verify: `cargo test --workspace` from `rust/`. Smoke: `APP_PASSWORD` + `WEB_EXTRACTION_JOBS_INLINE=1` + `WEB_ARTIFACT_DIR` → login → Process Policies → upload PDF → queued row (see `rust/README.md`).
+- Process Policies (Rust): lists actor `extraction.process_pdf` jobs from DB; upload enabled when `WEB_EXTRACTION_JOBS_*` + `WEB_ARTIFACT_DIR`; create writes `jobs` + `job_outbox` + quarantined `artifacts`. With inline flag, upload then `dispatch_job` (actor-scoped claim → running → failed/`provider.not_ported` or fake succeeded). No Gemini. S3-only configs fail closed (`artifact.s3_not_ported`). Missing storage → `artifact.storage_unavailable`.
+- Fake provider: `TNI_EXTRACTION_FAKE_PROVIDER` forced off in production `from_map`; `validate_web_settings` rejects if somehow still set. Synthetic summary only (no PASS/canonical invent).
+- `tni-worker`: one-shot drain of pending `job.execute` outbox via same executor (system claim, no actor filter).
+- Intentional gaps vs Python: Gemini/real provider, continuous worker loop/beat, S3 adapter, review/save/skip, cancel/retry/discard HTTP, manual persist, run detail, malware scan, Gmail OAuth, capability-filtered POLICY_WRITE.
+- Verify: `cargo test --workspace` from `rust/`. Smoke: `APP_PASSWORD` + `WEB_EXTRACTION_JOBS_INLINE=1` + `WEB_ARTIFACT_DIR` → upload → Failed/`provider.not_ported` (or Ready to review with `TNI_EXTRACTION_FAKE_PROVIDER=1`).
 
 ## Recommended next implementation slices (ordered)
 
-1. Google ID-token JWS verify against Google JWKS (fail closed; keep Fake exchanger for tests) + optional DB-backed `web_auth_attempts` for multi-worker web.
-2. Durable job execute stub in `tni-worker` / inline dispatch (still fake or no-op provider; mark failed honestly rather than PASS).
-3. Extraction preflight + ONE_SHOT with a fake provider for unit tests.
-4. Gmail OAuth / consent-on-login parity (still Python-owned).
-5. Job cancel/retry/discard + job status page fragments; S3 artifact store adapter (or keep FS-only until self-host cutover).
+1. Durable job execute / provider path toward extraction parity (fake/stub already may exist — land Gemini adapter or expand fake ONE_SHOT preflight with measured contracts).
+2. Gmail OAuth / consent-on-login parity (still Python-owned).
+3. Job cancel/retry/discard + review/save fragments; S3 artifact adapter.
+4. Live Redis CI + Postgres session/auth-attempt verification.
+5. Broader Playwright page contracts on `:8081`.
 
 ## Slice progress log
 
@@ -254,19 +257,19 @@ If a Python behavior will not be ported in the current slice:
 | 2026-12-03 | Redis/memory rate limiting | `security/rate_limit.rs` wired into middleware; memory unit + HTTP 429 tests; Redis when `REDIS_URL` set |
 | 2026-12-03 | Process Policies page/queue | `GET /policies/process` + queue status HTMX empty/degraded; upload POST honest 404; `tests/process_policies.rs`; cargo test --workspace green |
 | 2026-12-03 | Google OIDC + client IP | `/auth/login`+`/auth/callback` PKCE/nonce; Fake exchanger HTTP tests; `WEB_FORWARDED_ALLOW_IPS` + ConnectInfo; spoof-rejection rate-limit tests; cargo test --workspace green |
+| 2026-12-03 | Google ID-token JWS + DB auth attempts | RS256 verify vs JWKS (local keypair fixture); `WebAuthAttemptService` + SQLite `web_auth_attempts`; Fake exchanger retained; cargo test --workspace green |
 | 2026-12-03 | Durable job list/create | `ExtractionJobService` list+create; FS `WEB_ARTIFACT_DIR`; SQLite job tables helper; queue renders DB rows; multipart upload → queued; `artifact.storage_unavailable` / `artifact.s3_not_ported`; cargo test --workspace green |
+| 2026-12-03 | Inline/worker execute stub | `ExtractionJobExecutor` claim+fail/`provider.not_ported` or `TNI_EXTRACTION_FAKE_PROVIDER` synthetic success; upload inline dispatch; worker outbox drain; prod rejects fake; cargo test --workspace |
 
 ## Explicit gaps vs Python (still Python-owned / deferred)
 
-- Google ID-token **JWS/JWKS** cryptographic verify (claims/nonce/aud/iss/email_verified checked; signature verify deferred).
-- Gmail OAuth / consent-on-login during Google sign-in.
-- Auth attempts stored in-process only (Python `web_auth_attempts` multi-worker DB parity deferred).
+- Gmail OAuth / consent-on-login during Google sign-in (access/refresh token persistence).
 - Live Redis integration test in CI (unit/memory + optional REDIS_URL path implemented; CI may not run Redis).
-- Full Starlette session resolve/audit touch commits against Postgres in production topology (SQLite auth tables are local-dev only; Postgres path exists in WebSessionService but needs live PG verification).
+- Full Starlette session resolve/audit touch commits against Postgres in production topology (SQLite auth tables are local-dev only; Postgres path exists in WebSessionService / WebAuthAttemptService but needs live PG verification).
 - Upload malware scanner wiring at request edge.
 - Optional agent plugin validate_environment beyond fail-closed bitrix-bot role.
 - Full shell/nav/templates parity with `web/templates` (auth + shell base + dashboard + Process Policies smoke via minijinja; no `url_for`/`macros/ui.html`, no notification bell/gmail/agent panels).
-- Gemini extraction execute, S3 artifact IO, review editors/save/skip, manual entry persist, run detail, job cancel/retry/discard HTTP (Python-owned). Rust can queue jobs + FS quarantine only.
+- Gemini extraction execute, S3 artifact IO, review editors/save/skip, manual entry persist, run detail, job cancel/retry/discard HTTP (Python-owned). Rust can queue jobs + FS quarantine; fake/stub execute may land separately.
 
 
 ## References

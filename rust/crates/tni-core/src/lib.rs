@@ -13,9 +13,13 @@ use sqlx::{Pool, Postgres, Sqlite};
 use thiserror::Error;
 
 pub use application::app_users::{AppUserService, GoogleLoginError, GoogleLoginResolution};
+pub use application::extraction_executor::{
+    ExecuteError, ExecuteOutcome, ExtractionJobExecutor,
+};
 pub use application::extraction_jobs::{
     CreatedExtractionJob, ExtractionJobError, ExtractionJobRow, ExtractionJobService,
 };
+pub use application::web_auth_attempts::{ConsumedAuthAttempt, CreatedAuthAttempt, WebAuthAttemptService};
 pub use application::web_sessions::{CreatedWebSession, ResolvedWebSession, WebSessionService};
 pub use canonical_policy::CanonicalPolicyDraft;
 pub use platform::config::{ConfigError, WebSettings};
@@ -109,9 +113,33 @@ impl AppRuntime {
         Ok(AppUserService::new(pool))
     }
 
+    pub fn web_auth_attempts(&self) -> Result<WebAuthAttemptService<'_>, RuntimeError> {
+        let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
+        Ok(WebAuthAttemptService::new(pool))
+    }
+
+
     pub fn extraction_jobs(&self) -> Result<ExtractionJobService<'_>, RuntimeError> {
         let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
         Ok(ExtractionJobService::new(pool, &self.settings))
+    }
+
+    pub fn extraction_executor(&self) -> Result<ExtractionJobExecutor<'_>, RuntimeError> {
+        let pool = self.pool.as_ref().ok_or(RuntimeError::DatabaseNotConfigured)?;
+        Ok(ExtractionJobExecutor::new(pool, &self.settings))
+    }
+
+    /// Inline/Celery-equivalent dispatch: claim + stub/fake execute (no Gemini).
+    ///
+    /// Pass `actor_user_id` for web/inline calls so claim stays actor-scoped.
+    pub async fn dispatch_job(
+        &self,
+        job_uuid: &str,
+        actor_user_id: Option<i64>,
+    ) -> Result<ExecuteOutcome, ExecuteError> {
+        self.extraction_executor()?
+            .execute(job_uuid, actor_user_id)
+            .await
     }
 
     /// Mirrors Python `GET /health/ready` DB probe.

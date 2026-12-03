@@ -205,8 +205,9 @@ async fn seeded_job_appears_on_page_and_queue_fragment() {
 }
 
 #[tokio::test]
-async fn multipart_upload_creates_queued_job() {
+async fn multipart_upload_inline_fail_closed_without_fake_provider() {
     let (runtime, _dir) = runtime_ready("dev-pass").await;
+    assert!(!runtime.settings.extraction_fake_provider_enabled);
     let router = app(runtime);
     let session = login_session(&router, "dev-pass").await;
     let csrf = session_csrf(&router, &session).await;
@@ -244,6 +245,7 @@ async fn multipart_upload_creates_queued_job() {
     assert!(location.contains("uploaded=1"), "location={location}");
 
     let page = router
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/policies/process")
@@ -258,6 +260,92 @@ async fn multipart_upload_creates_queued_job() {
     let html = String::from_utf8(page.into_body().collect().await.unwrap().to_bytes().to_vec())
         .unwrap();
     assert!(html.contains("batch.pdf"));
+    assert!(
+        html.contains("Failed") || html.contains("failed"),
+        "expected failed status in queue, got: {html}"
+    );
+    assert!(
+        html.contains("provider.not_ported")
+            || html.contains("Extraction provider is not available"),
+        "expected honest provider.not_ported detail"
+    );
+
+    let poll = router
+        .oneshot(
+            Request::builder()
+                .uri("/policies/process/queue/status")
+                .header(header::HOST, "127.0.0.1")
+                .header(header::ACCEPT, "text/html")
+                .header("HX-Request", "true")
+                .header(header::COOKIE, format!("coi_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(poll.status(), StatusCode::OK);
+    let poll_html =
+        String::from_utf8(poll.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(poll_html.contains("batch.pdf"));
+    assert!(poll_html.contains("Failed") || poll_html.contains("failed"));
+}
+
+#[tokio::test]
+async fn multipart_upload_fake_provider_reaches_ready_to_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = WebSettings::default();
+    settings.local_password = "dev-pass".into();
+    settings.sqlite_db_path = dir.path().join("fake.db");
+    settings.asset_version = "testassets".into();
+    settings.extraction_jobs_inline_enabled = true;
+    settings.extraction_fake_provider_enabled = true;
+    settings.artifact_dir = dir.path().join("artifacts").display().to_string();
+    let runtime = AppRuntime::from_settings(settings).await.unwrap();
+    let router = app(runtime);
+    let session = login_session(&router, "dev-pass").await;
+    let csrf = session_csrf(&router, &session).await;
+    let pdf = minimal_pdf();
+    let body = multipart_body(&csrf, "upload-fake", "fake.pdf", &pdf);
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/policies/process/uploads")
+                .header(header::HOST, "127.0.0.1")
+                .header(header::COOKIE, format!("coi_session={session}"))
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=bound",
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+
+    let page = router
+        .oneshot(
+            Request::builder()
+                .uri("/policies/process")
+                .header(header::HOST, "127.0.0.1")
+                .header(header::ACCEPT, "text/html")
+                .header(header::COOKIE, format!("coi_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = String::from_utf8(page.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .unwrap();
+    assert!(html.contains("fake.pdf"));
+    assert!(
+        html.contains("Ready to review"),
+        "fake provider should leave reviewing/succeeded without inventing PASS"
+    );
+    assert!(!html.contains("provider.not_ported"));
 }
 
 #[tokio::test]

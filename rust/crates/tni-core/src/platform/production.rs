@@ -363,6 +363,12 @@ pub fn validate_production_environment(
 
 /// Validate already-loaded web settings for the web process entry point.
 pub fn validate_web_settings(settings: &WebSettings) -> Result<(), ProductionError> {
+    if settings.is_production() && settings.extraction_fake_provider_enabled {
+        return Err(ProductionError::new(
+            "extraction.fake_provider_forbidden",
+            "TNI_EXTRACTION_FAKE_PROVIDER cannot be enabled in production.",
+        ));
+    }
     if !settings.is_production() {
         return Ok(());
     }
@@ -577,5 +583,25 @@ mod tests {
         validate_web_settings(&settings).unwrap();
         settings.forwarded_allow_ips.clear();
         assert!(validate_web_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn production_rejects_fake_extraction_provider() {
+        let mut settings = WebSettings::default();
+        settings.environment = "production".into();
+        settings.service_role = "web".into();
+        settings.public_origin = "https://coi.example.test".into();
+        settings.database_url = Some(
+            "postgresql+psycopg2://app:secret@database/app?sslmode=require".into(),
+        );
+        settings.redis_url = "rediss://redis:6379/0".into();
+        settings.s3_bucket = "private-artifacts".into();
+        settings.s3_endpoint_url = "https://storage.example.test".into();
+        settings.forwarded_allow_ips = "127.0.0.1".into();
+        settings.telemetry_hash_salt = "unit-test-salt-0123456789abcdef0123456789".into();
+        settings.malware_scanner_url = "tcp://clamd.internal:3310".into();
+        settings.extraction_fake_provider_enabled = true;
+        let err = validate_web_settings(&settings).unwrap_err();
+        assert_eq!(err.code, "extraction.fake_provider_forbidden");
     }
 }

@@ -19,6 +19,7 @@
       <div class="process-job-document">
         <a class="process-decision-file" href="{{ row.job_href }}">{{ row.filename }}</a>
         <span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span>
+        {% if row.error_message %}<p class="inline-error">{{ row.error_message }}</p>{% endif %}
       </div>
     </li>
     {% endfor %}
