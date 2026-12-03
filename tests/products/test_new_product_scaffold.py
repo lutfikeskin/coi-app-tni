@@ -28,8 +28,9 @@ the frozen legacy views (``build_legacy_snapshot`` of
   allowlist entry that makes the check pass, instead of "choose another id";
 * the next steps say the classifier enum must list the product before it is enabled;
 * the one placeholder test fails, with its message;
-* ``--dry-run`` writes nothing; bad ids, ids the library already uses and
-  existing paths are refused without writing anything.
+* ``--dry-run`` writes nothing; bad ids, reserved ids (the Windows device names
+  and ``products``), ids the library already uses and existing paths are refused
+  without writing anything.
 """
 
 from __future__ import annotations
@@ -692,6 +693,51 @@ def test_a_root_without_the_library_is_refused(tmp_path, capsys):
 )
 def test_ids_that_cannot_name_a_package_are_refused(product_id):
     assert new_product.product_id_syntax_problems(product_id)
+
+
+# The Windows reserved device names, and the products directory itself.
+_DEVICE_NAME_IDS = (
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{digit}" for digit in range(10)),
+    *(f"lpt{digit}" for digit in range(10)),
+)
+_RESERVED_IDS = (*_DEVICE_NAME_IDS, "products")
+
+
+def _reserved_reason(product_id: str) -> str:
+    if product_id == "products":
+        return "it would make policyextract/products/products"
+    return "a Windows device name"
+
+
+def test_the_reserved_ids_are_the_device_names_and_products():
+    assert frozenset(_RESERVED_IDS) == new_product.RESERVED_PRODUCT_IDS
+
+
+@pytest.mark.parametrize("product_id", _RESERVED_IDS)
+def test_a_reserved_id_is_refused_by_its_syntax_check(product_id):
+    problems = new_product.product_id_syntax_problems(product_id)
+    assert len(problems) == 1, problems
+    assert f"{product_id!r} is a reserved id" in problems[0], problems
+    assert _reserved_reason(product_id) in problems[0], problems
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry_run", "real_run"])
+@pytest.mark.parametrize("product_id", _RESERVED_IDS)
+def test_a_reserved_id_is_refused_and_nothing_is_written(scaffolded, product_id, dry_run):
+    # Against the full library copy, so the refusal is the reserved-id rule and not a
+    # later check (for "nul", the path that exists on Windows).
+    tree = _tree(scaffolded.root)
+    result = _run_script(scaffolded.root, product_id, *(["--dry-run"] if dry_run else []))
+    assert result.returncode == 1, _output(result)
+    assert result.stdout == "", _output(result)
+    assert f"{product_id!r} is a reserved id" in result.stderr, _output(result)
+    assert _reserved_reason(product_id) in result.stderr, _output(result)
+    assert "refusing to overwrite" not in result.stderr, _output(result)
+    assert _tree(scaffolded.root) == tree
 
 
 @pytest.mark.parametrize("product_id", ["example_product", "motor_home2", "x" * 40])

@@ -102,7 +102,7 @@ Two limits of today's pipeline decide whether a product can be finished with thi
 .\.venv\Scripts\python.exe scripts\new_product.py <product>
 ```
 
-The id is lowercase snake_case, at most 40 characters. The script refuses an id the library already gives a meaning to (an enabled product, `unknown`, a classifier policy type, a coverage family value) and refuses to overwrite anything. A legacy stub's id (for example `umbrella`) is allowed only with `--replace-legacy-stub`. Before it writes anything, the dry run included, it checks whether shared library code already names the id in a string literal and prints a `Note:` line if so (see below). It prints the files it wrote and the next steps.
+The id is lowercase snake_case, at most 40 characters, and not a Python keyword (`class`, `match`, `type`). It is not a reserved id either: a Windows device name (`con`, `prn`, `aux`, `nul`, `com0` to `com9`, `lpt0` to `lpt9`), which cannot name a directory that Windows creates or removes normally, or `products`, which would make `policyextract/products/products`. The script checks these before it imports the library, the dry run included. The script refuses an id the library already gives a meaning to (an enabled product, `unknown`, a classifier policy type, a coverage family value) and refuses to overwrite anything. A legacy stub's id (for example `umbrella`) is allowed only with `--replace-legacy-stub`. Before it writes anything, the dry run included, it checks whether shared library code already names the id in a string literal and prints a `Note:` line if so (see below). It prints the files it wrote and the next steps.
 
 | File | What it is for |
 | --- | --- |
@@ -114,6 +114,7 @@ The id is lowercase snake_case, at most 40 characters. The script refuses an id 
 | `routing.py` | `POLICY_TEXT_HINTS`, the product's policy-text hints as data (none yet). |
 | `profile.py` | `<PRODUCT>_PROFILE`, the hooks the pipeline calls: schema, prompt, validation, and no targeted verification. |
 | `validators.py` | A skeleton validator that gives every result one WARNING finding, `VALIDATORS_NOT_WRITTEN`, so no result can PASS. |
+| `tests/products/<product>/__init__.py` | A docstring only; makes the test directory a package. |
 | `tests/products/<product>/test_validators.py` | One placeholder test that fails until the validators are written. |
 | `tests/products/<product>/replay_cases.py` | `REPLAY_CASE_IDS = ()`, the product's replay case ids once it has some. |
 

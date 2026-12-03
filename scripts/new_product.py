@@ -43,6 +43,20 @@ INITIAL_VERSION = "0.1.0"
 MAX_PRODUCT_ID_LENGTH = 40
 # Lowercase snake_case: a letter first, single underscores between parts.
 _PRODUCT_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
+# Ids that cannot name a package directory. The Windows reserved device names: a
+# directory named like a device cannot be created or removed normally on Windows.
+# And "products", which would make policyextract/products/products.
+RESERVED_PRODUCT_IDS = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{digit}" for digit in range(10)),
+        *(f"lpt{digit}" for digit in range(10)),
+        "products",
+    }
+)
 # The reason code of the skeleton validator's one finding.
 PLACEHOLDER_REASON_CODE = "VALIDATORS_NOT_WRITTEN"
 _PLACEHOLDER_MARK = re.compile(r"\{\{[a-z_]+\}\}")
@@ -88,6 +102,15 @@ def product_id_syntax_problems(product_id: str) -> list[str]:
         problems.append(f"{product_id!r} is not a valid Python identifier")
     if keyword.iskeyword(product_id) or keyword.issoftkeyword(product_id):
         problems.append(f"{product_id!r} is a Python keyword")
+    if product_id == "products":
+        problems.append(
+            f"{product_id!r} is a reserved id: it would make policyextract/products/products"
+        )
+    elif product_id in RESERVED_PRODUCT_IDS:
+        problems.append(
+            f"{product_id!r} is a reserved id: a Windows device name, which cannot name "
+            "a directory that Windows creates or removes normally"
+        )
     if len(product_id) > MAX_PRODUCT_ID_LENGTH:
         problems.append(f"{product_id!r} is longer than {MAX_PRODUCT_ID_LENGTH} characters")
     return problems
