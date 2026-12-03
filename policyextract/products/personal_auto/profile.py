@@ -25,8 +25,10 @@ from .prompts import personal_auto_full_policy_prompt_spec
 class PersonalAutoProductProfile:
     policy_type: str = "personal_auto"
     # Code this product runs from outside its package, relative to the library
-    # root: its validator stayed in policyextract/validation. The product digest
-    # (policyextract.pipeline.cache_version) hashes it with the package files.
+    # root: validate_result imports the validator through its old library path,
+    # policyextract/validation/personal_auto.py, now a re-export of this package's
+    # validators module. The product digest (policyextract.pipeline.cache_version)
+    # hashes it with the package files.
     external_hash_files: ClassVar[tuple[str, ...]] = ("validation/personal_auto.py",)
 
     def response_schema(self, extraction_goal: str) -> dict:
@@ -48,8 +50,9 @@ class PersonalAutoProductProfile:
         return None
 
     def validate_result(self, final_result: dict, context=None, processor=None):
-        # Imported on first use, as before the package existed. The manifest names
-        # the same function through this package's validators module.
+        # Imported on first use, through the old library path, as before the
+        # validator moved into this package's validators module, which the
+        # manifest names.
         from policyextract.validation.personal_auto import validate_personal_auto
 
         return validate_personal_auto(final_result, context, processor)

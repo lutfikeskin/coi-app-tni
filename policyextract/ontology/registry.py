@@ -25,25 +25,100 @@ POLICY_TYPE_CONSTRAINTS = build_policy_type_constraints(default_registry())
 COVERAGE_REGISTRY = build_coverage_registry(default_registry())
 
 
+# --- coverage rejection reasons ---------------------------------------------------
+#
+# Why a coverage row was rejected, as a code. ``validate_coverage`` returns the code
+# with its message; the product gate in assembly writes the two gate reasons. A
+# rejected row keeps only the message text in ``extraction_audit.rejected_coverages``
+# (the result payload does not change), so ``coverage_rejection_reason_code`` reads
+# the code back from that text, here next to the messages it reads.
+COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE = "NOT_ALLOWED_FOR_POLICY_TYPE"
+COVERAGE_REASON_MISSING_CODE = "MISSING_COVERAGE_CODE"
+COVERAGE_REASON_UNKNOWN_CODE = "UNKNOWN_COVERAGE_CODE"
+COVERAGE_REASON_FAMILY_MISMATCH = "FAMILY_MISMATCH"
+COVERAGE_REASON_STRUCTURE_MISMATCH = "STRUCTURE_MISMATCH"
+COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS = "FORBIDDEN_LIMIT_KEYS"
+COVERAGE_REASON_DEDUCTIBLE_REQUIRED = "DEDUCTIBLE_REQUIRED"
+
+# (lower-case text the reason contains, code), first match wins. The order and the
+# whole-text search are the legacy reading of a stored reason, kept as they are: a
+# reason also carries the coverage code, and "Forbidden limit keys" the extracted
+# key names, so text from the document can match an earlier entry.
+COVERAGE_REJECTION_REASON_MARKERS: tuple[tuple[str, str], ...] = (
+    ("not_allowed_for_policy_type", COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE),
+    ("missing_coverage_code", COVERAGE_REASON_MISSING_CODE),
+    ("unknown code", COVERAGE_REASON_UNKNOWN_CODE),
+    ("family mismatch", COVERAGE_REASON_FAMILY_MISMATCH),
+    ("structure mismatch", COVERAGE_REASON_STRUCTURE_MISMATCH),
+    ("forbidden limit keys", COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS),
+    ("deductible is required", COVERAGE_REASON_DEDUCTIBLE_REQUIRED),
+)
+
+
+def coverage_rejection_reason_code(reason) -> str | None:
+    """The reason code of a stored rejection reason, or None for any other reason."""
+    text = str(reason or "").lower()
+    for marker, reason_code in COVERAGE_REJECTION_REASON_MARKERS:
+        if marker in text:
+            return reason_code
+    return None
+
+
+class CoverageCheck(tuple):
+    """``validate_coverage``'s ``(is_valid, message)`` pair, with its reason code.
+
+    It unpacks, compares, hashes and prints as the plain pair, so callers that
+    read ``(is_valid, message)`` see no change; ``reason_code`` is None when the
+    row is valid.
+    """
+
+    reason_code: str | None
+
+    def __new__(cls, is_valid: bool, message: str | None, reason_code: str | None = None):
+        check = super().__new__(cls, (is_valid, message))
+        check.reason_code = reason_code
+        return check
+
+    def __getnewargs__(self):
+        return (self[0], self[1], self.reason_code)
+
+    @property
+    def is_valid(self) -> bool:
+        return self[0]
+
+    @property
+    def message(self) -> str | None:
+        return self[1]
+
+
 def validate_coverage(cov_data):
     """
     STRICT VALIDATION: Enforces Registry Parity.
-    Returns (True, None) or (False, ErrorMessage).
+    Returns (True, None) or (False, ErrorMessage), as a ``CoverageCheck`` whose
+    ``reason_code`` says which rule failed.
     """
     code = cov_data.get("coverage_code")
     if not code or code not in COVERAGE_REGISTRY:
-        return False, f"Unknown Code: {code}"
+        return CoverageCheck(False, f"Unknown Code: {code}", COVERAGE_REASON_UNKNOWN_CODE)
 
     reg = COVERAGE_REGISTRY[code]
 
     # 1. Enforce Family Parity
     if cov_data.get("family") != reg["family"]:
-        return False, f"{code}: Family mismatch. Registry requires {reg['family']}"
+        return CoverageCheck(
+            False,
+            f"{code}: Family mismatch. Registry requires {reg['family']}",
+            COVERAGE_REASON_FAMILY_MISMATCH,
+        )
 
     # 2. Enforce Limit Structure Parity
     allowed_structures = set(reg.get("allowed_limit_structures") or [reg["limit_structure"]])
     if cov_data.get("limit_structure") not in allowed_structures:
-        return False, f"{code}: Structure mismatch. Registry requires {reg['limit_structure']}"
+        return CoverageCheck(
+            False,
+            f"{code}: Structure mismatch. Registry requires {reg['limit_structure']}",
+            COVERAGE_REASON_STRUCTURE_MISMATCH,
+        )
 
     # 3. Enforce Allowed Keys (Limits ⊆ Registry.allowed)
     limits = cov_data.get("limits", {}) or {}
@@ -52,16 +127,24 @@ def validate_coverage(cov_data):
 
     forbidden = present_keys - allowed
     if forbidden:
-        return False, f"{code}: Forbidden limit keys {forbidden}. Allowed: {allowed}"
+        return CoverageCheck(
+            False,
+            f"{code}: Forbidden limit keys {forbidden}. Allowed: {allowed}",
+            COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS,
+        )
 
     # 4. Strict Deductible Enforcement for Physical Damage
     if reg["limit_structure"] == LimitStructure.DEDUCTIBLE_ONLY:
         ded = cov_data.get("deductible")
         if ded is None:
             # Missing and an explicit zero deductible have different meanings.
-            return False, f"{code}: Deductible is required for {LimitStructure.DEDUCTIBLE_ONLY}"
+            return CoverageCheck(
+                False,
+                f"{code}: Deductible is required for {LimitStructure.DEDUCTIBLE_ONLY}",
+                COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
+            )
 
-    return True, None
+    return CoverageCheck(True, None)
 
 
 def is_coverage_allowed_for_policy_type(coverage_code, policy_type):

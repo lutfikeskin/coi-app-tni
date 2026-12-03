@@ -66,9 +66,10 @@ _DISCOVERY = (
     "manifest discovery: the registry imports every manifest module in the registry's product order"
 )
 _PA_VALIDATOR = (
-    "Personal Auto's own validator, which stayed in policyextract/validation; its "
-    "path is pinned by the import-boundary, moved-knowledge and profile tests, and "
-    "its product digest hashes it through the profile's external_hash_files"
+    "the old library path of Personal Auto's validator, which moved into its package "
+    "in Milestone 3d Phase 3 and is re-exported here; the path is pinned by the "
+    "import-boundary, moved-knowledge and profile tests, the profile imports through "
+    "it, and its product digest hashes it through the profile's external_hash_files"
 )
 _MESSAGE = (
     "an example of a namespaced product-extension key in an error message; messages do not change"
@@ -139,7 +140,7 @@ ALLOWED: dict[tuple[str, str], tuple[dict[str, int], str]] = {
         {"commercial_auto": 1, "personal_auto": 1},
         _DISCOVERY,
     ),
-    ("validation/personal_auto.py", "_validate_coverages"): (
+    ("validation/personal_auto.py", "<module>"): (
         {"personal_auto": 1},
         _PA_VALIDATOR,
     ),

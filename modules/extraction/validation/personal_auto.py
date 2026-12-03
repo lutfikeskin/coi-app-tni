@@ -1,4 +1,4 @@
-"""Compatibility re-export; the implementation lives in `policyextract.validation.personal_auto`.
+"""Compatibility re-export of `policyextract.validation.personal_auto`; the implementation lives in `policyextract.products.personal_auto.validators`.
 
 Remove in Milestone 9 of the extraction library ExecPlan.
 """

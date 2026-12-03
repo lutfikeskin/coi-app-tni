@@ -116,7 +116,9 @@ _ASSEMBLY_HASH_FILES = (
 _VERIFICATION_HASH_FILES = (
     _PACKAGE_ROOT / "products" / "product_profiles.py",
     _PACKAGE_ROOT / "validation" / "result.py",
-    # normalize_naic, used by the Commercial and Personal Auto validators.
+    # The shared rules the product validators compose (Milestone 3d Phase 3).
+    _PACKAGE_ROOT / "validation" / "rules.py",
+    # normalize_naic, used by the shared validation rules.
     _PACKAGE_ROOT / "_util" / "naic.py",
 )
 
