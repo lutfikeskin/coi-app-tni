@@ -46,6 +46,25 @@ _PRODUCT_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 # The reason code of the skeleton validator's one finding.
 PLACEHOLDER_REASON_CODE = "VALIDATORS_NOT_WRITTEN"
 _PLACEHOLDER_MARK = re.compile(r"\{\{[a-z_]+\}\}")
+# Tests that pin the product packages or the library's module inventory. They fail
+# as soon as the scaffolded package exists, enabled or not, until the change that
+# adds the package updates them: (test node id, what to update).
+PINNED_TESTS = (
+    (
+        "tests/products/test_product_boundaries.py::"
+        "test_the_product_packages_are_the_registered_products_and_the_legacy_stubs",
+        "add the package to the pinned product packages",
+    ),
+    (
+        "tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types",
+        "add the package to the pinned manifest packages",
+    ),
+    (
+        "tests/library/test_moved_knowledge.py::"
+        "test_every_moved_library_module_has_an_identity_test",
+        "list the package's modules in _MILESTONE_3B_MODULES_WITHOUT_A_PAIR",
+    ),
+)
 
 
 class ScaffoldError(Exception):
@@ -582,12 +601,11 @@ def next_steps(product_id: str, known: KnownNames, *, replace_legacy_stub: bool)
             f'   - add "{product_id}" to the classifier policy_type enum (CLASSIFICATION_SCHEMA); '
             "this changes every request digest and needs the maintainer's decision;"
         )
-    enable.append(
-        "   - update the package lists pinned in tests/products/test_product_boundaries.py "
-        "and tests/catalog/test_registry_builder.py, and the module inventory in "
-        "tests/library/test_moved_knowledge.py."
-    )
+    enable[-1] = enable[-1].removesuffix(";") + "."
     return [
+        "These tests fail now, while the product is still disabled, besides the "
+        "placeholder test; update them in the same change that adds the package:",
+        *(f"  - {node_id}: {update}" for node_id, update in PINNED_TESTS),
         "Next steps (docs/EXTRACTION.md, 'Adding a product module'):",
         f" 1. Coverages: in {package}/manifest.py add one LineUsage per line with a "
         "CoverageUsage for each catalog code the product uses (a new shared code goes "

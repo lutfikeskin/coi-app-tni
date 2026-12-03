@@ -19,6 +19,7 @@ the frozen legacy views (``build_legacy_snapshot`` of
 * the package imports under the library's import guard and passes the static
   import, network, environment-read, product-boundary and shared-code-name checks,
   and ruff;
+* the output names the pinned tests that fail as soon as the package exists;
 * the one placeholder test fails, with its message;
 * ``--dry-run`` writes nothing; bad ids, ids the library already uses and
   existing paths are refused without writing anything.
@@ -308,6 +309,38 @@ def test_the_output_names_the_next_steps(scaffolded):
         "classifier policy_type enum",
     ):
         assert step in scaffolded.stdout, step
+
+
+# The tests that fail as soon as a package is scaffolded, before it is enabled (a gate
+# run in a scratch tree with a scaffolded example_product showed these and the
+# placeholder test, on Python 3.12 and 3.14).
+_PINNED_NODE_IDS = (
+    "tests/products/test_product_boundaries.py::"
+    "test_the_product_packages_are_the_registered_products_and_the_legacy_stubs",
+    "tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types",
+    "tests/library/test_moved_knowledge.py::test_every_moved_library_module_has_an_identity_test",
+)
+
+
+def test_the_output_names_the_pins_that_fail_right_away(scaffolded):
+    lines = scaffolded.stdout.splitlines()
+    first_step = next(i for i, line in enumerate(lines) if line.startswith(" 1. "))
+    before_the_steps = "\n".join(lines[:first_step])
+    after_the_steps = "\n".join(lines[first_step:])
+    assert "fail now" in before_the_steps
+    for node_id in _PINNED_NODE_IDS:
+        assert node_id in before_the_steps, node_id
+        file_name = node_id.split("::")[0]
+        # Not repeated as a step of enabling: they fail before that.
+        assert file_name not in after_the_steps, file_name
+    assert tuple(node_id for node_id, _update in new_product.PINNED_TESTS) == _PINNED_NODE_IDS
+
+
+@pytest.mark.parametrize("node_id", _PINNED_NODE_IDS)
+def test_the_named_pins_exist(node_id):
+    relative, name = node_id.split("::")
+    source = (REPO_ROOT / relative).read_text(encoding="utf-8")
+    assert f"\ndef {name}(" in source, node_id
 
 
 # --- nothing else moves --------------------------------------------------------------
