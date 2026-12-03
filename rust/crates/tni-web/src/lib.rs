@@ -10,15 +10,19 @@ pub mod sessions;
 pub mod static_files;
 pub mod templates;
 
+use axum::http::{header, HeaderValue};
 use axum::Router;
 use tni_core::AppRuntime;
+use tower::ServiceBuilder;
+use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::middleware::body_limit::BodyLimitLayer;
 use crate::middleware::security::SecurityLayer;
 use crate::middleware::trusted_host::TrustedHostLayer;
 use crate::sessions::SessionStore;
-use crate::static_files::{resolve_static_dir, static_router};
+use crate::static_files::resolve_static_dir;
 use crate::templates::Templates;
 
 #[derive(Clone)]
@@ -47,7 +51,14 @@ pub fn app(runtime: AppRuntime) -> Router {
 
     if let Some(static_dir) = resolve_static_dir() {
         tracing::info!(path = %static_dir.display(), "serving shared web/static");
-        router = router.nest("/static", static_router(&static_dir));
+        let cache = HeaderValue::from_static("public, max-age=3600");
+        let serve = ServeDir::new(static_dir).append_index_html_on_directories(false);
+        router = router.nest_service(
+            "/static",
+            ServiceBuilder::new()
+                .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, cache))
+                .service(serve),
+        );
     } else {
         tracing::warn!("web/static not found; set TNI_STATIC_DIR to the Python asset tree");
     }

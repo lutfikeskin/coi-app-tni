@@ -62,6 +62,7 @@ async fn sign_in(
                 next_target => safe_return_target(params.next.as_deref(), "/dashboard"),
                 local_login_enabled => settings.local_login_enabled(),
                 error => params.error.clone().unwrap_or_default(),
+                asset_version => settings.asset_version.clone(),
             },
         )
         .unwrap_or_else(|err| format!("template error: {err}"));

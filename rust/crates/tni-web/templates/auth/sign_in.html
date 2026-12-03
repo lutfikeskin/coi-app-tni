@@ -12,13 +12,13 @@
   <div class="action-stack">
     {% if local_login_enabled %}
     <div class="local-divider"><span>Local development access</span></div>
-    <form method="post" action="/auth/local-login" class="local-form">
+    <form method="post" action="/auth/local-login" class="local-form" hx-boost="false">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="next" value="{{ next_target }}">
       <label for="password">Development password</label>
       <div class="field-action">
         <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button class="button" type="submit">Sign in locally</button>
+        <button class="button button-secondary" type="submit">Sign in locally</button>
       </div>
     </form>
     {% else %}
@@ -27,7 +27,7 @@
   </div>
 
   <div class="access-note">
-    <p>Rust strangler auth shell. Google OIDC remains on the Python process until ported.</p>
+    <p>Rust strangler auth. Google OIDC remains on the Python process until ported.</p>
   </div>
 </section>
 {% endblock %}

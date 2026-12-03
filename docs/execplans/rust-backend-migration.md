@@ -1,6 +1,6 @@
 # ExecPlan: Rust Backend Migration
 
-Status: phase 1 largely complete for config/security MVP; rate-limit + Google OIDC still Python
+Status: phase 1 + shell smoke (shared static); rate-limit + Google OIDC still Python  
 Worktree: `C:\Users\Lutfy\.cursor\worktrees\coi-app-tni\rust-backend-migration`  
 Branch: `feat/rust-backend-migration`  
 Last updated: 2026-12-03
@@ -139,9 +139,10 @@ Module layout inside crates should keep Python names discoverable (`platform`, `
 
 ### Phase 3 — HTTP parity
 
+- [~] Shared `web/static` + shell/auth smoke templates (local login → dashboard with CSS/JS/HTMX)
 - Route inventory checklist → implement full page vs HTMX fragment responses
-- Presenter view-models + minijinja templates (reuse `web/templates` where possible)
-- Auth (local + Google OIDC), Gmail OAuth flows
+- Presenter view-models + minijinja templates (reuse `web/templates` where possible; `url_for`/macros still Python)
+- Auth (local done; Google OIDC deferred), Gmail OAuth flows
 - Preserve draft versions, generation idempotency, error envelopes
 
 ### Phase 4 — Extraction + jobs
@@ -168,7 +169,7 @@ Mark each: `todo` → `rust-stub` → `implemented` → `parity-tested`.
 - [x] TrustedHost + body size limits (Content-Length reject + CSRF buffer cap; upload path map ready)
 - [x] Sessions (cookie names, idle/absolute timeouts, token hash, revoke; DB `web_sessions` — memory only if no pool)
 - [~] Auth local (DB AppUser upsert + session row) — Google OIDC deferred
-- [~] Shell stub (`/dashboard` minijinja) — full nav/static assets deferred
+- [~] Shell smoke (`/dashboard` + shared `web/static` + HTMX/CSS/JS) — full page/fragment parity + icon macros + notification bell deferred
 - [ ] Process policies (upload, review, save)
 - [ ] Database / customers / reports
 - [ ] COI compose / preview / delivery / Gmail
@@ -220,29 +221,32 @@ If a Python behavior will not be ported in the current slice:
 2. State temporary owner (Python still serves it).
 3. Do not delete the Python path until a replacement is `parity-tested` **or** an explicit product decision retires it.
 
-## Phase progress notes (2026-04-03)
+## Phase progress notes (2026-12-03)
 
 - Rust `WebSettings::from_map` / `validate_production_environment` cover the critical Python fail-closed matrix (SERVICE_ROLE, Postgres TLS, Redis, S3, telemetry salt, malware URL or allow-all, forwarded IPs, APP_PASSWORD ban in prod, inline jobs forced off in prod).
 - DB sessions: `tni_core::WebSessionService` + `AppUserService` persist to existing `web_sessions` / `app_users` (no new Alembic migration). Local SQLite ensures those tables via `platform::schema::ensure_sqlite_auth_tables`. Postgres remains Alembic-authoritative.
 - Smoke path: `GET /` → `POST /auth/local-login` (upserts AppUser, inserts hashed session) → `GET /dashboard` → logout revokes row. CSRF still bound to session `csrf_token`.
-- Intentional gaps vs Python: agent plugin env checks, malware **client** runtime, **rate limiting** (Redis/memory; not a small isolated port), streaming body byte counting without Content-Length (Content-Length + buffered CSRF paths covered), Google OIDC, auth audit events, full shell/static/HTMX.
-- Verify: `cargo test --workspace` from `rust/`.
+- Shared static: `ServeDir` mounts the Python `web/static` tree (override with `TNI_STATIC_DIR`). Auth + dashboard templates load tokens/shell CSS, app/shell/navigation JS, HTMX 4, csrf meta (`public, max-age=3600`).
+- Shell smoke template is a thin minijinja port (literal `/static/...` paths; no Jinja `url_for` / `macros/ui.html` yet). Notification bell / gmail / agent panels omitted to avoid unported HTMX targets. Admin nav subset only.
+- Intentional gaps vs Python: agent plugin env checks, malware **client** runtime, **rate limiting** (Redis/memory), streaming body byte counting without Content-Length, Google OIDC, auth audit events, full template/macro parity, icon SVGs, operator capability-filtered nav, page fragment routes.
+- Verify: `cargo test --workspace` from `rust/`. Browser smoke: `cargo run -p tni-web` on `:8081` with `APP_PASSWORD` (see `rust/README.md`).
 
 ## Recommended next implementation slices (ordered)
 
-1. Redis-backed rate limiting + auth attempt throttling (Python web/security/rate_limit.py).
+1. Redis-backed rate limiting + auth attempt throttling (Python `web/security/rate_limit.py`) if HTTP cutover needs it soon.
 2. Google OIDC login/callback parity (keep local login for Rust smoke).
-3. Port shell navigation fragment/full-page contracts enough for one Playwright smoke against :8081.
-4. Durable job execute stub in 	ni-worker calling 	ni-core.
+3. Port one high-value page fragment (e.g. process-policies stub) behind the shell; then aim Playwright `BASE_URL=http://127.0.0.1:8081`.
+4. Durable job execute stub in `tni-worker` calling `tni-core`.
 5. Extraction preflight + ONE_SHOT with a fake provider for unit tests.
 
 ## Slice progress log
 
 | Date | Slice | Result |
 |------|-------|--------|
-| 2026-12-03 | Config + production validation | WebSettings expanded toward Python env keys; alidate_production_environment / alidate_web_settings with unit matrix (cargo test -p tni-core) |
-| 2026-12-03 | Security middleware MVP | CSP/COOP/CORP/Referrer/Permissions-Policy (+ HSTS prod); CSRF header + urlencoded + multipart fallback; in-memory→DB sessions (pp_users/web_sessions); TrustedHost + BodyLimit; local login + dashboard stub |
-| 2026-12-03 | Verification | cargo test --workspace green (core config/production + web auth_security + middleware_guards + health) |
+| 2026-12-03 | Config + production validation | WebSettings expanded toward Python env keys; validate_production_environment / validate_web_settings with unit matrix (cargo test -p tni-core) |
+| 2026-12-03 | Security middleware MVP | CSP/COOP/CORP/Referrer/Permissions-Policy (+ HSTS prod); CSRF header + urlencoded + multipart fallback; in-memory→DB sessions (app_users/web_sessions); TrustedHost + BodyLimit; local login + dashboard stub |
+| 2026-12-03 | Shared static + shell smoke | ServeDir on `web/static`; auth/shell templates load CSS/JS/HTMX; csrf meta; `tests/static_shell.rs`; cargo test --workspace green |
+| 2026-12-03 | Verification | cargo test --workspace green (core config/production + web auth_security + middleware_guards + static_shell + health) |
 
 ## Explicit gaps vs Python (still Python-owned / deferred)
 
@@ -251,7 +255,7 @@ If a Python behavior will not be ported in the current slice:
 - Full Starlette session resolve/audit touch commits against Postgres in production topology (SQLite auth tables are local-dev only; Postgres path exists in WebSessionService but needs live PG verification).
 - Upload malware scanner wiring at request edge.
 - Passive agent plugin alidate_environment beyond fail-closed bitrix-bot role.
-- Full shell/nav/templates parity with web/templates (only auth + dashboard stubs via minijinja).
+- Full shell/nav/templates parity with `web/templates` (auth + shell base + dashboard smoke via minijinja; no `url_for`/`macros/ui.html`, no notification bell/gmail/agent panels).
 
 
 ## References

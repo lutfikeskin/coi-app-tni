@@ -1,4 +1,4 @@
-//! Minijinja environment for strangler-phase HTML (auth + shell stubs).
+//! Minijinja environment for strangler-phase HTML (auth + shell).
 
 use std::sync::Arc;
 
@@ -25,8 +25,12 @@ impl Templates {
             include_str!("../templates/auth/sign_in.html"),
         )?;
         env.add_template(
-            "shell/stub.html",
-            include_str!("../templates/shell/stub.html"),
+            "shell/base.html",
+            include_str!("../templates/shell/base.html"),
+        )?;
+        env.add_template(
+            "pages/dashboard.html",
+            include_str!("../templates/pages/dashboard.html"),
         )?;
         Ok(Self {
             env: Arc::new(env),

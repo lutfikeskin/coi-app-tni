@@ -3,22 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Sign in · TNI COI Platform{% endblock %}</title>
-  <style>
-    body { font-family: Georgia, "Times New Roman", serif; margin: 0; background: #f7f4ef; color: #1b1b1b; }
-    .auth-shell { max-width: 28rem; margin: 4rem auto; padding: 1.5rem; }
-    .auth-panel { background: #fff; border: 1px solid #d9d2c5; padding: 1.5rem; }
-    .alert { border: 1px solid #c9b89a; background: #fff8ea; padding: 0.75rem 1rem; margin-bottom: 1rem; }
-    .local-form label { display: block; margin-bottom: 0.35rem; }
-    .field-action { display: flex; gap: 0.5rem; }
-    .field-action input { flex: 1; padding: 0.5rem; }
-    button, .button { padding: 0.5rem 0.9rem; cursor: pointer; }
-    .access-note { margin-top: 1.25rem; font-size: 0.95rem; color: #555; }
-  </style>
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}Truckers National{% endblock %}</title>
+  <link rel="icon" href="/static/brand/logo.png" type="image/png">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_version }}">
+  <link rel="stylesheet" href="/static/css/auth.css?v={{ asset_version }}">
 </head>
 <body>
-  <main class="auth-shell">
-    {% block content %}{% endblock %}
-  </main>
+  <div class="auth-frame">
+    <aside class="folio-edge" aria-hidden="true">
+      <span>TNI</span>
+      <span>ACCESS</span>
+      <span>01</span>
+    </aside>
+    <main class="auth-main" id="main-content">
+      <header class="brand-lockup">
+        <img class="brand-logo" src="/static/brand/logo.png" alt="Truckers National">
+        <div>
+          <p class="eyebrow">Truckers National</p>
+          <p class="product-name">Customer Account Hub</p>
+        </div>
+      </header>
+      {% block content %}{% endblock %}
+    </main>
+  </div>
 </body>
 </html>

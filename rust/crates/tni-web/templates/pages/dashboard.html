@@ -1,0 +1,8 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<section class="page-header" aria-label="Dashboard">
+  <h1>{{ page_title }}</h1>
+  <p>{{ supporting_copy }}</p>
+  <p class="muted">Static assets and HTMX 4 load from the shared <code>web/static</code> tree. Unported destinations still belong to the Python process on :8080.</p>
+</section>
+{% endblock %}
