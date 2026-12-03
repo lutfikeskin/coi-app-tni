@@ -178,17 +178,19 @@ class SkillService:
         return [*builtin_skills().values(), *agency]
 
     def get(self, key: str) -> Skill:
-        builtin = builtin_skills().get(key)
-        if builtin is not None:
-            return builtin
-        row = (
-            self.session.query(AgentSkill)
-            .filter_by(tenant_id=self.tenant_id, key=key, status="active")
-            .one_or_none()
-        )
-        if row is None:
+        skill = builtin_skills().get(key)
+        if skill is None:
+            row = (
+                self.session.query(AgentSkill)
+                .filter_by(tenant_id=self.tenant_id, key=key, status="active")
+                .one_or_none()
+            )
+            if row is None:
+                raise ResourceNotFoundError("That skill is not available.")
+            skill = _from_row(row)
+        if _names(skill) & _tools_hidden_from(self.context):
             raise ResourceNotFoundError("That skill is not available.")
-        return _from_row(row)
+        return skill
 
     def _require_manage(self) -> None:
         require_capability(self.context, Capability.AGENT_SKILLS_MANAGE)

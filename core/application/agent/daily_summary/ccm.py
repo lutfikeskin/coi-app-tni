@@ -24,6 +24,7 @@ from typing import Any
 from core import business_time
 from core.application.agent.contracts import RemoteStep, ToolCall
 from core.application.agent.features.bitrix import (
+    PORTAL_ZONE,
     DealCountsInput,
     OpenActivitiesInput,
     _batch_all,
@@ -161,11 +162,23 @@ def _items(found: dict[str, Any], key: str) -> list[dict[str, Any]]:
     return list(items) if isinstance(items, list) else []
 
 
+def person_label(names: dict[str, str], raw: Any) -> str | None:
+    """Display name for a Bitrix user id, ``User #<id>`` when lookup failed, None if unassigned."""
+
+    uid = str(raw or "").strip()
+    if not uid.isdigit() or uid == "0":
+        return None
+    return names.get(uid) or f"User #{uid}"
+
+
 def _changed_on(value: Any) -> date | None:
     try:
-        return business_time.eastern_date(datetime.fromisoformat(str(value)))
+        moment = datetime.fromisoformat(str(value))
     except ValueError:
         return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=PORTAL_ZONE)
+    return business_time.eastern_date(moment)
 
 
 def ccm_pipeline(client: BitrixClient, today: date) -> dict[str, Any]:
@@ -201,7 +214,7 @@ def ccm_pipeline(client: BitrixClient, today: date) -> dict[str, Any]:
     by_person: dict[str, Counter] = defaultdict(Counter)
     idle: Counter = Counter()
     for item in items:
-        name = names.get(str(item.get(SALES_MANAGER_FIELD) or "")) or "Unassigned"
+        name = person_label(names, item.get(SALES_MANAGER_FIELD)) or "Unassigned"
         stage = stage_names.get(str(item.get("stageId")), str(item.get("stageId")))
         by_stage[stage] += 1
         by_person[name][stage] += 1

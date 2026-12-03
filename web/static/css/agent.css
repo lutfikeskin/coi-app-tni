@@ -217,6 +217,12 @@
   text-decoration: none;
 }
 .agent-source:hover { background: var(--brand-soft); }
+.agent-source.is-unavailable {
+  color: var(--ink-muted);
+  background: var(--surface-sunken);
+  border-style: dashed;
+}
+.agent-source.is-unavailable:hover { background: var(--surface-sunken); }
 
 .agent-action {
   margin-top: 10px;

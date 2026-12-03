@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Literal
@@ -89,10 +90,13 @@ def agent_context(
     return context
 
 
-def _service(request: Request, context: RequestContext) -> AgentService:
+async def _service(request: Request, context: RequestContext) -> AgentService:
     web_session = request.state.web_session
-    return request.app.state.runtime.agent.service(
-        context, web_session_id=web_session.id if web_session is not None else None
+    web_session_id = web_session.id if web_session is not None else None
+    return await asyncio.to_thread(
+        request.app.state.runtime.agent.service,
+        context,
+        web_session_id=web_session_id,
     )
 
 
@@ -150,20 +154,23 @@ def _check_id(value: str) -> str:
 
 @router.get("/sessions")
 async def list_sessions(request: Request, context: RequestContext = Depends(agent_context)):
-    return _json({"sessions": await _service(request, context).list_sessions()})
+    service = await _service(request, context)
+    return _json({"sessions": await service.list_sessions()})
 
 
 @router.post("/sessions")
 async def create_session(request: Request, context: RequestContext = Depends(agent_context)):
     await _body(request, EmptyInput)
-    return _json(await _service(request, context).create_session(), status_code=201)
+    service = await _service(request, context)
+    return _json(await service.create_session(), status_code=201)
 
 
 @router.get("/sessions/{session_id}")
 async def load_session(
     session_id: str, request: Request, context: RequestContext = Depends(agent_context)
 ):
-    return _json(await _service(request, context).load_session(_check_id(session_id)))
+    service = await _service(request, context)
+    return _json(await service.load_session(_check_id(session_id)))
 
 
 @router.post("/sessions/{session_id}/title")
@@ -171,14 +178,16 @@ async def rename_session(
     session_id: str, request: Request, context: RequestContext = Depends(agent_context)
 ):
     body = await _body(request, RenameInput)
-    return _json(await _service(request, context).rename_session(_check_id(session_id), body.title))
+    service = await _service(request, context)
+    return _json(await service.rename_session(_check_id(session_id), body.title))
 
 
 @router.delete("/sessions/{session_id}")
 async def delete_session(
     session_id: str, request: Request, context: RequestContext = Depends(agent_context)
 ):
-    await _service(request, context).delete_session(_check_id(session_id))
+    service = await _service(request, context)
+    await service.delete_session(_check_id(session_id))
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
@@ -189,9 +198,8 @@ async def run_status(
     request: Request,
     context: RequestContext = Depends(agent_context),
 ):
-    return _json(
-        await _service(request, context).run_status(_check_id(session_id), _check_id(run_id))
-    )
+    service = await _service(request, context)
+    return _json(await service.run_status(_check_id(session_id), _check_id(run_id)))
 
 
 @router.post("/sessions/{session_id}/runs/{run_id}/cancel")
@@ -202,9 +210,8 @@ async def cancel_run(
     context: RequestContext = Depends(agent_context),
 ):
     await _body(request, EmptyInput)
-    return _json(
-        await _service(request, context).cancel_run(_check_id(session_id), _check_id(run_id))
-    )
+    service = await _service(request, context)
+    return _json(await service.cancel_run(_check_id(session_id), _check_id(run_id)))
 
 
 @router.get("/hints/{resource_type}/{resource_id}")
@@ -214,7 +221,8 @@ async def hints(
     request: Request,
     context: RequestContext = Depends(agent_context),
 ):
-    return _json({"hints": await _service(request, context).page_hints(resource_type, resource_id)})
+    service = await _service(request, context)
+    return _json({"hints": await service.page_hints(resource_type, resource_id)})
 
 
 @router.get("/crm/deals/{deal_id}")
@@ -245,8 +253,9 @@ async def run_feedback(
     context: RequestContext = Depends(agent_context),
 ):
     body = await _body(request, FeedbackInput)
+    service = await _service(request, context)
     return _json(
-        await _service(request, context).set_feedback(
+        await service.set_feedback(
             _check_id(session_id), _check_id(run_id), body.rating, body.comment
         )
     )
@@ -260,7 +269,8 @@ async def confirm_action(
     context: RequestContext = Depends(agent_context),
 ):
     body = await _body(request, ConfirmInput)
-    result = await _service(request, context).confirm_action(
+    service = await _service(request, context)
+    result = await service.confirm_action(
         _check_id(session_id), _check_id(action_id), body.idempotency_key
     )
     return _json(result)
@@ -284,7 +294,7 @@ async def create_turn(
     session_id: str, request: Request, context: RequestContext = Depends(agent_context)
 ):
     body = await _body(request, TurnInput)
-    service = _service(request, context)
+    service = await _service(request, context)
     command = TurnCommand(
         message=body.message,
         expected_version=body.expected_version,

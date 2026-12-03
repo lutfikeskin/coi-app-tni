@@ -42,13 +42,15 @@ class ReplyLink:
 def inert(text: str) -> str:
     """Model or record text with no Bitrix tags, quote markers or live web addresses."""
 
-    text = text.replace("[", "(").replace("]", ")")
+    text = text.replace("\x00", "").replace("[", "(").replace("]", ")")
     for pattern, replacement in _SCHEMES:
         text = pattern.sub(replacement, text)
     return "\n".join(_QUOTE.sub(r"\1", line) for line in text.split("\n"))
 
 
 def _inline(text: str) -> str:
+    # NUL is the inline-code placeholder delimiter; it never belongs in a message.
+    text = text.replace("\x00", "")
     codes: list[str] = []
 
     def keep(match: re.Match[str]) -> str:

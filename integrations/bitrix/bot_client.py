@@ -22,39 +22,41 @@ import requests
 
 from integrations.bitrix.client import BitrixApiError, BitrixClient
 
-MAX_BOT_TOKEN_LENGTH = 40
-MAX_EVENT_TEXT = 20_000
-REQUEST_TIMEOUT_SECONDS = 15
+MAX_BOT_TOKEN_LENGTH, MAX_EVENT_TEXT, REQUEST_TIMEOUT_SECONDS = 40, 20_000, 15
 THINKING_STATUS = "IMBOT_AGENT_ACTION_THINKING"
-
+_STATUS_NAMES = [
+    "THINKING",
+    "SEARCHING",
+    "GENERATING",
+    "ANALYZING",
+    "PROCESSING",
+    "TRANSLATING",
+    "CONNECTING",
+    "CHECKING",
+    "CALCULATING",
+    "READING_DOCS",
+    "COMPOSING",
+]
+INPUT_ACTION_STATUS_CODES = tuple(f"IMBOT_AGENT_ACTION_{c}" for c in _STATUS_NAMES)
 EventKind = Literal["message", "join", "other"]
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024
-# Bitrix states only a 5000x5000 pixel limit for the avatar; a profile picture
-# never needs more than this.
-MAX_AVATAR_BYTES = 5 * 1024 * 1024
-# Leading bytes of the image types Bitrix shows as an avatar.
+MAX_UPLOAD_BYTES, MAX_AVATAR_BYTES = 100 * 1024 * 1024, 5 * 1024 * 1024
 AVATAR_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
+# Docs list "employee"; production portal sends "user" for staff.
+STAFF_USER_TYPES = frozenset({"employee", "user"})
 
 
 @dataclass(frozen=True)
 class BotEvent:
-    """One bot event, reduced to what the application uses."""
-
     event_id: str
     kind: EventKind
-    # Where a reply goes: the person's user id in a one-on-one chat, "chat<id>" in a group.
     dialog_id: str
-    # The message author, for "join" the person who added the bot.
     author_id: str
     message_id: str | None
     text: str
     is_system: bool
     is_private: bool
-    # From an active employee, not a bot, extranet, email or Open Channels user.
     accepted: bool
-    # When Bitrix says it happened, as naive UTC; None if Bitrix sent no readable date.
     sent_at: datetime | None = None
-    # The Bitrix event type and why the sender was refused, for logging skipped events.
     bitrix_type: str = ""
     refusals: tuple[str, ...] = ()
 
@@ -62,45 +64,36 @@ class BotEvent:
 @dataclass(frozen=True)
 class EventBatch:
     events: list[BotEvent]
-    # None when Bitrix answered 0, which it does for an empty queue.
     next_offset: int | None
     has_more: bool
 
 
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
+def _as_dict(v: Any) -> dict[str, Any]:
+    return v if isinstance(v, dict) else {}
 
 
-def _flag(value: Any) -> bool:
-    """Bitrix booleans arrive as JSON booleans in fetch mode, "Y"/"N" elsewhere."""
-
-    if isinstance(value, str):
-        return value.strip().upper() in {"Y", "TRUE", "1"}
-    return bool(value)
+def _text(v: Any) -> str:
+    return "" if v is None else str(v).strip()
 
 
-def _utc(value: Any) -> datetime | None:
-    """An ISO 8601 time with an offset, as naive UTC (the application's clock)."""
+def _flag(v: Any) -> bool:
+    return v.strip().upper() in {"Y", "TRUE", "1"} if isinstance(v, str) else bool(v)
 
+
+def _utc(v: Any) -> datetime | None:
     try:
-        parsed = datetime.fromisoformat(_text(value))
+        dt = datetime.fromisoformat(_text(v))
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(UTC).replace(tzinfo=None)
+    return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo else None
 
 
-def _int_or_none(value: Any) -> int | None:
+def _pos_int(v: Any) -> int | None:
     try:
-        number = int(value)
+        n = int(v)
     except (TypeError, ValueError):
         return None
-    return number if number > 0 else None
-
-
-# The docs list "employee"; the production portal sends "user" for staff (2026-10-20).
-STAFF_USER_TYPES = frozenset({"employee", "user"})
+    return n if n > 0 else None
 
 
 def refusal_reasons(user: dict[str, Any], chat: dict[str, Any]) -> list[str]:
@@ -109,91 +102,67 @@ def refusal_reasons(user: dict[str, Any], chat: dict[str, Any]) -> list[str]:
     Staff are recognized by ``intranetUser`` (not in the docs, but sent by the
     production portal), so if Bitrix stops sending it everyone is refused.
     """
-
     if not user:
         return ["no user"]
-    reasons = []
-    if _text(user.get("type")).lower() not in STAFF_USER_TYPES:
-        reasons.append("user type is not a staff type")
-    if not _flag(user.get("intranetUser")):
-        reasons.append("user is not an intranet user")
-    reasons.extend(
-        f"user is {key}" for key in ("extranet", "bot", "connector") if _flag(user.get(key))
+    checks = (
+        (_text(user.get("type")).lower() not in STAFF_USER_TYPES, "user type is not a staff type"),
+        (not _flag(user.get("intranetUser")), "user is not an intranet user"),
+        *((_flag(user.get(k)), f"user is {k}") for k in ("extranet", "bot", "connector")),
+        ("active" in user and not _flag(user.get("active")), "user is inactive"),
+        (_text(chat.get("entityType")).upper() == "LINES", "Open Channels chat"),
+        (_flag(chat.get("extranet")), "extranet chat"),
     )
-    if "active" in user and not _flag(user.get("active")):
-        reasons.append("user is inactive")
-    if _text(chat.get("entityType")).upper() == "LINES":
-        reasons.append("Open Channels chat")
-    if _flag(chat.get("extranet")):
-        reasons.append("extranet chat")
-    return reasons
+    return [r for bad, r in checks if bad]
 
 
 def parse_event(raw: dict[str, Any]) -> BotEvent | None:
     """Parse one ``Event.get`` item; None when it has no usable id."""
-
-    event_id = _text(raw.get("eventId"))
-    if not event_id:
+    if not (eid := _text(raw.get("eventId"))):
         return None
-    event_type = _text(raw.get("type")).upper()
-    data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
-    chat = data.get("chat") if isinstance(data.get("chat"), dict) else {}
-    user = data.get("user") if isinstance(data.get("user"), dict) else {}
-    message = data.get("message") if isinstance(data.get("message"), dict) else {}
-    is_private = (
-        _text(chat.get("messageType")).upper() == "P" or _text(chat.get("type")) == "private"
-    )
-    text = _text(message.get("text"))
-    if event_type == "ONIMBOTV2MESSAGEADD":
+    etype, data = _text(raw.get("type")).upper(), _as_dict(raw.get("data"))
+    chat, user, msg = (_as_dict(data.get(k)) for k in ("chat", "user", "message"))
+    priv = _text(chat.get("messageType")).upper() == "P" or _text(chat.get("type")) == "private"
+    text, aid = _text(msg.get("text")), _text(user.get("id"))
+    if etype in {"ONIMBOTV2MESSAGEADD", "ONIMBOTV2COMMANDADD"}:
         kind: EventKind = "message"
-        author_id = _text(message.get("authorId")) or _text(user.get("id"))
-    elif event_type == "ONIMBOTV2COMMANDADD":
-        # A command registered for the "/" list arrives only as this event, not as a
-        # message (seen on the portal 2026-10-26). It reads as the command typed; one
-        # message with two commands is two events, each its own command.
-        kind = "message"
-        author_id = _text(message.get("authorId")) or _text(user.get("id"))
-        command = data.get("command") if isinstance(data.get("command"), dict) else {}
-        name = _text(command.get("command"))
-        if name:
-            name = "/" + name.lstrip("/")
-            text = f"{name} {_text(command.get('params'))}".strip()
-    elif event_type == "ONIMBOTV2JOINCHAT":
-        kind = "join"
-        author_id = _text(user.get("id"))
+        aid = _text(msg.get("authorId")) or aid
+        cmd = _as_dict(data.get("command"))
+        if etype == "ONIMBOTV2COMMANDADD" and (name := _text(cmd.get("command"))):
+            # Registered "/" commands arrive only as COMMANDADD, not MESSAGEADD.
+            text = f"/{name.lstrip('/')} {_text(cmd.get('params'))}".strip()
     else:
-        kind = "other"
-        author_id = _text(user.get("id"))
-    if is_private:
-        # A one-on-one reply goes to the person, whatever the event calls the dialog.
-        dialog_id = author_id
-    else:
-        dialog_id = _text(data.get("dialogId")) or _text(chat.get("dialogId"))
-        if not dialog_id and _text(chat.get("id")):
-            dialog_id = f"chat{_text(chat.get('id'))}"
-    refusals = refusal_reasons(user, chat)
+        kind = "join" if etype == "ONIMBOTV2JOINCHAT" else "other"
+    cid = _text(chat.get("id"))
+    did = (
+        aid
+        if priv
+        else (
+            _text(data.get("dialogId"))
+            or _text(chat.get("dialogId"))
+            or (f"chat{cid}" if cid else "")
+        )
+    )
+    ref = refusal_reasons(user, chat)
+    is_sys = _flag(msg.get("isSystem")) or aid in {"", "0"}
+    sent = _utc(msg.get("date")) or _utc(raw.get("date"))
     return BotEvent(
-        event_id=event_id,
+        event_id=eid,
         kind=kind,
-        dialog_id=dialog_id,
-        author_id=author_id,
-        message_id=_text(message.get("id")) or None,
+        dialog_id=did,
+        author_id=aid,
+        message_id=_text(msg.get("id")) or None,
         text=text[:MAX_EVENT_TEXT],
-        is_system=_flag(message.get("isSystem")) or author_id in {"", "0"},
-        is_private=is_private,
-        accepted=not refusals,
-        sent_at=_utc(message.get("date")) or _utc(raw.get("date")),
-        bitrix_type=event_type,
-        refusals=tuple(refusals),
+        is_system=is_sys,
+        is_private=priv,
+        accepted=not ref,
+        sent_at=sent,
+        bitrix_type=etype,
+        refusals=tuple(ref),
     )
 
 
 class BitrixBotClient:
-    """The bot's REST calls over its own inbound webhook.
-
-    Calls are serialized: the underlying client spaces requests to stay under
-    Bitrix's two requests a second, and the bot process calls from threads.
-    """
+    """Serialized ``imbot.v2`` REST calls (rate-limited to Bitrix's 2 req/s across threads)."""
 
     def __init__(
         self,
@@ -206,83 +175,112 @@ class BitrixBotClient:
         sleep=None,
     ) -> None:
         token = (bot_token or "").strip()
-        if not token:
-            raise ValueError("BITRIX_BOT_TOKEN is required.")
-        if len(token) > MAX_BOT_TOKEN_LENGTH:
-            raise ValueError(f"BITRIX_BOT_TOKEN must be at most {MAX_BOT_TOKEN_LENGTH} characters.")
-        options: dict[str, Any] = {
+        if not token or len(token) > MAX_BOT_TOKEN_LENGTH:
+            msg = (
+                "BITRIX_BOT_TOKEN is required."
+                if not token
+                else f"BITRIX_BOT_TOKEN must be at most {MAX_BOT_TOKEN_LENGTH} characters."
+            )
+            raise ValueError(msg)
+        kw = {
             "http_session": http_session,
             "timeout": REQUEST_TIMEOUT_SECONDS,
             "retry_delays": retry_delays,
         }
         if sleep is not None:
-            options["sleep"] = sleep
-        self._client = BitrixClient(webhook_url, **options)
-        self._token = token
-        self.bot_id = bot_id
-        self._lock = threading.Lock()
+            kw["sleep"] = sleep
+        self._client = BitrixClient(webhook_url, **kw)
+        self._token, self.bot_id, self._lock = token, bot_id, threading.Lock()
 
     def _bot(self) -> dict[str, Any]:
         if self.bot_id is None:
             raise ValueError("BITRIX_BOT_ID is required; register the bot first.")
         return {"botId": self.bot_id, "botToken": self._token}
 
-    def _call(self, method: str, payload: dict[str, Any], **options) -> dict[str, Any]:
+    def _call(
+        self, method: str, payload: dict[str, Any] | None = None, *, with_bot: bool = True, **opts
+    ) -> dict[str, Any]:
+        body = {**(self._bot() if with_bot else {}), **(payload or {})}
         with self._lock:
-            return self._client.call(method, payload, **options)
+            return self._client.call(method, body, **opts)
 
-    def register(self, *, code: str, name: str, work_position: str) -> int:
-        """Register the bot, or return the existing one registered with this code and token."""
+    def _res(self, method: str, payload: dict[str, Any] | None = None, **opts) -> dict[str, Any]:
+        return _as_dict(self._call(method, payload, **opts).get("result"))
 
-        data = self._call(
-            "imbot.v2.Bot.register",
-            {
-                "fields": {
-                    "code": code,
-                    "botToken": self._token,
-                    "type": "bot",
-                    "eventMode": "fetch",
-                    "properties": {"name": name, "workPosition": work_position},
-                }
-            },
+    def _req_id(self, res: dict[str, Any], key: str, what: str) -> int:
+        if (val := _pos_int(_as_dict(res.get(key)).get("id"))) is None:
+            raise BitrixApiError(f"Bitrix did not return a {what} id.")
+        return val
+
+    def _kb(self, kb: list[dict[str, Any]]) -> dict[str, Any]:
+        bot = self._bot()["botId"]
+        return {"BOT_ID": bot, "BUTTONS": [{**b, "BOT_ID": bot} for b in kb]}
+
+    def _send(self, dialog_id: str, text: str, **extra: Any) -> int:
+        # Retried only when Bitrix refused it, so a message is never posted twice.
+        fields = {"message": text, "urlPreview": False, **{k: v for k, v in extra.items() if v}}
+        res = self._res(
+            "imbot.v2.Chat.Message.send",
+            {"dialogId": dialog_id, "fields": fields},
+            retry_refused_only=True,
         )
-        result = data.get("result") if isinstance(data.get("result"), dict) else {}
-        bot = result.get("bot") if isinstance(result.get("bot"), dict) else {}
-        bot_id = _int_or_none(bot.get("id"))
-        if bot_id is None:
-            raise BitrixApiError("Bitrix did not return a bot id.")
-        self.bot_id = bot_id
-        return bot_id
+        return _pos_int(res.get("id")) or 0
+
+    def register(
+        self,
+        *,
+        code: str,
+        name: str,
+        work_position: str,
+        hidden: bool = False,
+        reactions_enabled: bool = False,
+    ) -> int:
+        fields: dict[str, Any] = {
+            "code": code,
+            "botToken": self._token,
+            "type": "bot",
+            "eventMode": "fetch",
+            "properties": {"name": name, "workPosition": work_position},
+        }
+        if hidden:
+            fields["isHidden"] = True
+        if reactions_enabled:
+            fields["isReactionsEnabled"] = True
+        self.bot_id = self._req_id(
+            self._res("imbot.v2.Bot.register", {"fields": fields}, with_bot=False), "bot", "bot"
+        )
+        return self.bot_id
+
+    def bot_code(self) -> str | None:
+        res = self._res("imbot.v2.Bot.get")
+        bot = res.get("bot") if isinstance(res.get("bot"), dict) else res
+        return _text(bot.get("code")) or None
+
+    def update_bot(
+        self, *, hidden: bool | None = None, reactions_enabled: bool | None = None
+    ) -> None:
+        pairs = (("isHidden", hidden), ("isReactionsEnabled", reactions_enabled))
+        fields = {k: bool(v) for k, v in pairs if v is not None}
+        if not fields:
+            raise ValueError("At least one bot field must be specified.")
+        self._call("imbot.v2.Bot.update", {"fields": fields})
+
+    def unregister(self) -> None:
+        self._call("imbot.v2.Bot.unregister")
 
     def set_avatar(self, image: bytes) -> None:
-        """Replace the bot's profile picture with a PNG, JPEG or GIF image."""
-
         if not image.startswith(AVATAR_SIGNATURES):
             raise ValueError("The avatar must be a PNG, JPEG or GIF image.")
         if len(image) > MAX_AVATAR_BYTES:
             raise ValueError("The avatar must be at most 5 MB.")
-        avatar = base64.b64encode(image).decode("ascii")
-        self._call(
-            "imbot.v2.Bot.update",
-            {**self._bot(), "fields": {"properties": {"avatar": avatar}}},
-        )
+        b64 = base64.b64encode(image).decode("ascii")
+        self._call("imbot.v2.Bot.update", {"fields": {"properties": {"avatar": b64}}})
 
     def commands(self) -> list[dict[str, Any]]:
-        """The bot's registered chat commands, as Bitrix lists them (``id``, ``command``...)."""
-
-        data = self._call("imbot.v2.Command.list", self._bot())
-        result = data.get("result") if isinstance(data.get("result"), dict) else {}
-        rows = result.get("commands")
-        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        rows = self._res("imbot.v2.Command.list").get("commands")
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
     def register_command(self, command: str, *, title: str, params: str = "") -> int:
-        """List ``/command`` when someone types "/" in a chat with the bot; returns its id.
-
-        Only in the bot's own chats (not common), for staff (not extranet). A typed
-        registered command reaches the bot as ``ONIMBOTV2COMMANDADD``, not as a message;
-        ``parse_event`` reads it as the command typed.
-        """
-
         fields: dict[str, Any] = {
             "command": command,
             "title": {"en": title},
@@ -292,58 +290,27 @@ class BitrixBotClient:
         }
         if params:
             fields["params"] = {"en": params}
-        data = self._call("imbot.v2.Command.register", {**self._bot(), "fields": fields})
-        result = data.get("result") if isinstance(data.get("result"), dict) else {}
-        registered = result.get("command") if isinstance(result.get("command"), dict) else {}
-        command_id = _int_or_none(registered.get("id"))
-        if command_id is None:
-            raise BitrixApiError("Bitrix did not return a command id.")
-        return command_id
+        return self._req_id(
+            self._res("imbot.v2.Command.register", {"fields": fields}), "command", "command"
+        )
 
     def unregister_command(self, command_id: int) -> None:
-        self._call("imbot.v2.Command.unregister", {**self._bot(), "commandId": int(command_id)})
+        self._call("imbot.v2.Command.unregister", {"commandId": int(command_id)})
 
     def raw_events(self, offset: int | None, *, limit: int = 50) -> dict[str, Any]:
-        """The ``Event.get`` result as Bitrix sent it. Passing ``offset`` acknowledges below it."""
-
-        payload = {**self._bot(), "limit": max(1, min(int(limit), 1000))}
+        payload = {"limit": max(1, min(int(limit), 1000))}
         if offset is not None:
             payload["offset"] = int(offset)
-        data = self._call("imbot.v2.Event.get", payload)
-        return data.get("result") if isinstance(data.get("result"), dict) else {}
+        return self._res("imbot.v2.Event.get", payload)
 
     def events(self, offset: int | None, *, limit: int = 50) -> EventBatch:
-        """Fetch events. Passing ``offset`` acknowledges every event below it."""
-
-        result = self.raw_events(offset, limit=limit)
-        raw_events = result.get("events") if isinstance(result.get("events"), list) else []
-        events = [
-            event
-            for event in (parse_event(item) for item in raw_events if isinstance(item, dict))
-            if event is not None
-        ]
-        return EventBatch(
-            events=events,
-            next_offset=_int_or_none(result.get("nextOffset")),
-            has_more=_flag(result.get("hasMore")),
-        )
+        res = self.raw_events(offset, limit=limit)
+        raw = res.get("events") if isinstance(res.get("events"), list) else []
+        evs = [ev for r in raw if isinstance(r, dict) and (ev := parse_event(r)) is not None]
+        return EventBatch(evs, _pos_int(res.get("nextOffset")), _flag(res.get("hasMore")))
 
     def send(self, dialog_id: str, text: str, *, reply_to: int | None = None) -> int:
-        """Post a message, as a reply to message ``reply_to`` when given.
-
-        Retried only when Bitrix refused it, so it is never posted twice.
-        """
-
-        fields: dict[str, Any] = {"message": text, "urlPreview": False}
-        if reply_to:
-            fields["replyId"] = reply_to
-        data = self._call(
-            "imbot.v2.Chat.Message.send",
-            {**self._bot(), "dialogId": dialog_id, "fields": fields},
-            retry_refused_only=True,
-        )
-        result = data.get("result") if isinstance(data.get("result"), dict) else {}
-        return _int_or_none(result.get("id")) or 0
+        return self._send(dialog_id, text, replyId=reply_to)
 
     def send_card(
         self,
@@ -353,59 +320,60 @@ class BitrixBotClient:
         attach: dict[str, Any] | None = None,
         keyboard: list[dict[str, Any]] | None = None,
     ) -> int:
-        """Post a message with a card and buttons. Callers build both from server data."""
-
-        fields: dict[str, Any] = {"message": text, "urlPreview": False}
-        if attach:
-            fields["attach"] = attach
-        if keyboard:
-            # The buttons carry the bot id, as in the payload tested on the portal.
-            bot = self._bot()["botId"]
-            fields["keyboard"] = {
-                "BOT_ID": bot,
-                "BUTTONS": [{**button, "BOT_ID": bot} for button in keyboard],
-            }
-        data = self._call(
-            "imbot.v2.Chat.Message.send",
-            {**self._bot(), "dialogId": dialog_id, "fields": fields},
-            retry_refused_only=True,
+        return self._send(
+            dialog_id, text, attach=attach, keyboard=self._kb(keyboard) if keyboard else None
         )
-        result = data.get("result") if isinstance(data.get("result"), dict) else {}
-        return _int_or_none(result.get("id")) or 0
+
+    def update_message(
+        self,
+        message_id: int,
+        *,
+        text: str | None = None,
+        attach: dict[str, Any] | str | None = None,
+        keyboard: list[dict[str, Any]] | Literal["N"] | None = None,
+        url_preview: bool | None = None,
+    ) -> None:
+        kb = keyboard if keyboard in (None, "N") else self._kb(keyboard)
+        up = None if url_preview is None else bool(url_preview)
+        fields = {
+            k: v
+            for k, v in (
+                ("message", text),
+                ("attach", attach),
+                ("urlPreview", up),
+                ("keyboard", kb),
+            )
+            if v is not None
+        }
+        if not fields:
+            raise ValueError("At least one message field must be specified.")
+        self._call("imbot.v2.Chat.Message.update", {"messageId": int(message_id), "fields": fields})
 
     def upload_file(self, dialog_id: str, name: str, content: bytes, *, message: str = "") -> int:
-        """Upload a file into the chat with an optional message; returns the message id."""
-
         if len(content) > MAX_UPLOAD_BYTES:
             raise ValueError("The file is larger than Bitrix accepts.")
-        fields: dict[str, Any] = {
-            "name": name,
-            "content": base64.b64encode(content).decode("ascii"),
-        }
+        fields = {"name": name, "content": base64.b64encode(content).decode("ascii")}
         if message:
             fields["message"] = message
-        data = self._call(
+        res = self._res(
             "imbot.v2.File.upload",
-            {**self._bot(), "dialogId": dialog_id, "fields": fields},
+            {"dialogId": dialog_id, "fields": fields},
             retry_refused_only=True,
         )
-        result = data.get("result") if isinstance(data.get("result"), dict) else {}
-        return _int_or_none(result.get("messageId")) or 0
+        return _pos_int(res.get("messageId")) or 0
+
+    def notify_action(
+        self, dialog_id: str, *, status_code: str = THINKING_STATUS, seconds: int = 30
+    ) -> None:
+        body = {
+            "dialogId": dialog_id,
+            "statusMessageCode": status_code,
+            "duration": max(1, min(int(seconds), 600)),
+        }
+        self._call("imbot.v2.Chat.InputAction.notify", body, retry=False)
 
     def thinking(self, dialog_id: str, *, seconds: int = 30) -> None:
-        """Show the bot as thinking in ``dialog_id`` for up to ``seconds``."""
-
-        self._call(
-            "imbot.v2.Chat.InputAction.notify",
-            {
-                **self._bot(),
-                "dialogId": dialog_id,
-                "statusMessageCode": THINKING_STATUS,
-                "duration": max(1, min(int(seconds), 600)),
-            },
-        )
+        self.notify_action(dialog_id, status_code=THINKING_STATUS, seconds=seconds)
 
     def leave(self, dialog_id: str) -> None:
-        """Leave a group chat."""
-
-        self._call("imbot.v2.Chat.leave", {**self._bot(), "dialogId": dialog_id})
+        self._call("imbot.v2.Chat.leave", {"dialogId": dialog_id})

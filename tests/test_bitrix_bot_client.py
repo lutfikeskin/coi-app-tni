@@ -435,6 +435,21 @@ def test_thinking_and_leave():
     )
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        requests.Timeout(),
+        (502, {"error": "BAD_GATEWAY"}),
+        (429, {"error": "OPERATION_TIME_LIMIT"}),
+    ],
+)
+def test_thinking_is_never_retried(failure):
+    fake = FakeBitrix({"imbot.v2.Chat.InputAction.notify": [failure, {"result": True}]})
+    with pytest.raises(BitrixApiError):
+        _client(fake).thinking("1295")
+    assert fake.methods() == ["imbot.v2.Chat.InputAction.notify"]
+
+
 def test_token_rules_and_bot_id_requirement():
     with pytest.raises(ValueError):
         BitrixBotClient(WEBHOOK, bot_id=1, bot_token="")
@@ -584,3 +599,335 @@ def test_files_are_uploaded_as_base64_once():
     with pytest.raises(BitrixApiError):
         _client(timeout).upload_file("chat9", "coi.pdf", b"x")
     assert len(timeout.calls) == 1
+
+
+# Dev bot client extensions and registration flags ----------------------------
+
+
+def test_register_optional_hidden_and_reactions_flags():
+    fake = FakeBitrix({"imbot.v2.Bot.register": [{"result": {"bot": {"id": 99}}}]})
+    client = _client(fake, bot_id=None)
+    assert (
+        client.register(
+            code="tni_assistant_dev",
+            name="TNI Assistant (dev)",
+            work_position="Assistant",
+            hidden=True,
+            reactions_enabled=True,
+        )
+        == 99
+    )
+    method, payload = fake.calls[0]
+    assert method == "imbot.v2.Bot.register"
+    assert payload["fields"] == {
+        "code": "tni_assistant_dev",
+        "botToken": TOKEN,
+        "type": "bot",
+        "eventMode": "fetch",
+        "properties": {"name": "TNI Assistant (dev)", "workPosition": "Assistant"},
+        "isHidden": True,
+        "isReactionsEnabled": True,
+    }
+
+
+def test_bot_code_update_bot_and_unregister_payloads():
+    fake = FakeBitrix(
+        {
+            "imbot.v2.Bot.get": [
+                {"result": {"bot": {"id": 42, "code": "tni_assistant_dev"}}},
+                {"result": {"code": "alt_dev"}},
+                {"result": True},
+            ]
+        }
+    )
+    client = _client(fake)
+    assert client.bot_code() == "tni_assistant_dev"
+    assert client.bot_code() == "alt_dev"
+    assert client.bot_code() is None
+    client.update_bot(hidden=True, reactions_enabled=True)
+    client.unregister()
+
+    assert fake.calls[0] == ("imbot.v2.Bot.get", {"botId": 42, "botToken": TOKEN})
+    assert fake.calls[3] == (
+        "imbot.v2.Bot.update",
+        {
+            "botId": 42,
+            "botToken": TOKEN,
+            "fields": {"isHidden": True, "isReactionsEnabled": True},
+        },
+    )
+    assert fake.calls[4] == ("imbot.v2.Bot.unregister", {"botId": 42, "botToken": TOKEN})
+
+    with pytest.raises(ValueError):
+        client.update_bot()
+
+
+def test_notify_action_and_update_message_payloads():
+    fake = FakeBitrix()
+    client = _client(fake)
+    client.notify_action("1295", status_code="IMBOT_AGENT_ACTION_SEARCHING", seconds=0)
+    client.update_message(77, text="Updated", url_preview=False)
+    client.update_message(78, keyboard="N")
+    button = {"TEXT": "Ok", "ACTION": "SEND", "ACTION_VALUE": "ok"}
+    client.update_message(79, keyboard=[button])
+
+    assert fake.calls[0] == (
+        "imbot.v2.Chat.InputAction.notify",
+        {
+            "botId": 42,
+            "botToken": TOKEN,
+            "dialogId": "1295",
+            "statusMessageCode": "IMBOT_AGENT_ACTION_SEARCHING",
+            "duration": 1,
+        },
+    )
+    assert fake.calls[1] == (
+        "imbot.v2.Chat.Message.update",
+        {
+            "botId": 42,
+            "botToken": TOKEN,
+            "messageId": 77,
+            "fields": {"message": "Updated", "urlPreview": False},
+        },
+    )
+    assert fake.calls[2] == (
+        "imbot.v2.Chat.Message.update",
+        {
+            "botId": 42,
+            "botToken": TOKEN,
+            "messageId": 78,
+            "fields": {"keyboard": "N"},
+        },
+    )
+    assert fake.calls[3] == (
+        "imbot.v2.Chat.Message.update",
+        {
+            "botId": 42,
+            "botToken": TOKEN,
+            "messageId": 79,
+            "fields": {"keyboard": {"BOT_ID": 42, "BUTTONS": [{**button, "BOT_ID": 42}]}},
+        },
+    )
+    with pytest.raises(ValueError):
+        client.update_message(80)
+
+
+def test_script_defaults_unchanged_for_production(monkeypatch, capsys):
+    parsed = register_bitrix_bot.build_parser().parse_args([])
+    assert parsed.code is None
+    assert parsed.name == "TNI Assistant"
+    assert parsed.hidden is False
+    assert parsed.reactions is False
+    assert parsed.unregister is False
+
+    fake = FakeBitrix({"imbot.v2.Bot.register": [{"result": {"bot": {"id": 42}}}]})
+    monkeypatch.setattr(
+        register_bitrix_bot, "build_client", lambda source, need_id: _client(fake, bot_id=None)
+    )
+    assert register_bitrix_bot.main(["--apply"]) == register_bitrix_bot.EXIT_COMPLETED
+    method, payload = fake.calls[0]
+    assert method == "imbot.v2.Bot.register"
+    assert payload["fields"] == {
+        "code": "tni_assistant",
+        "botToken": TOKEN,
+        "type": "bot",
+        "eventMode": "fetch",
+        "properties": {"name": "TNI Assistant", "workPosition": "Assistant"},
+    }
+    output = capsys.readouterr().out
+    assert "42" in output
+    assert TOKEN not in output
+    assert "bot-webhook-secret" not in output
+
+
+def test_script_register_dev_bot_flags_and_dry_run(monkeypatch, capsys):
+    fake = FakeBitrix({"imbot.v2.Bot.register": [{"result": {"bot": {"id": 77}}}]})
+    monkeypatch.setattr(
+        register_bitrix_bot, "build_client", lambda source, need_id: _client(fake, bot_id=None)
+    )
+    argv = [
+        "--code",
+        "tni_assistant_dev",
+        "--name",
+        "TNI Assistant (dev)",
+        "--hidden",
+        "--reactions",
+    ]
+    assert register_bitrix_bot.main(argv) == register_bitrix_bot.EXIT_COMPLETED
+    dry_out = capsys.readouterr().out
+    assert "tni_assistant_dev" in dry_out
+    assert "TNI Assistant (dev)" in dry_out
+    assert "hidden" in dry_out
+    assert "reactions enabled" in dry_out
+    assert fake.calls == []
+
+    assert register_bitrix_bot.main([*argv, "--apply"]) == register_bitrix_bot.EXIT_COMPLETED
+    method, payload = fake.calls[0]
+    assert method == "imbot.v2.Bot.register"
+    assert payload["fields"]["code"] == "tni_assistant_dev"
+    assert payload["fields"]["properties"]["name"] == "TNI Assistant (dev)"
+    assert payload["fields"]["isHidden"] is True
+    assert payload["fields"]["isReactionsEnabled"] is True
+    out = capsys.readouterr().out
+    assert TOKEN not in out
+    assert "bot-webhook-secret" not in out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--unregister"],
+        ["--unregister", "--code", "", "--bot-id", "77"],
+        ["--unregister", "--code", "   ", "--bot-id", "77"],
+        ["--unregister", "--code", "tni_assistant", "--bot-id", "77"],
+        ["--unregister", "--code", "TNI_ASSISTANT", "--bot-id", "77"],
+        ["--unregister", "--code", "tni_assistant_dev"],
+        ["--unregister", "--code", "tni_assistant_dev", "--bot-id", "0"],
+    ],
+)
+def test_script_unregister_refuses_missing_or_production_code_or_missing_bot_id(
+    argv, monkeypatch, capsys
+):
+    called = False
+
+    def fail_build(source, need_id):
+        nonlocal called
+        called = True
+        return _client(FakeBitrix())
+
+    monkeypatch.setattr(register_bitrix_bot, "build_client", fail_build)
+    assert register_bitrix_bot.main(argv) == register_bitrix_bot.EXIT_ENVIRONMENT
+    assert called is False
+    err = capsys.readouterr().err
+    assert "Refusing to unregister" in err
+
+
+def test_script_unregister_refuses_mismatched_bot_id(monkeypatch, capsys):
+    fake = FakeBitrix(
+        {
+            "imbot.v2.Bot.get": [{"result": {"bot": {"id": 42, "code": "tni_assistant_dev"}}}],
+            "imbot.v2.Bot.unregister": [{"result": True}],
+        }
+    )
+    monkeypatch.setattr(
+        register_bitrix_bot, "build_client", lambda source, need_id: _client(fake, bot_id=42)
+    )
+    assert (
+        register_bitrix_bot.main(
+            [
+                "--unregister",
+                "--code",
+                "tni_assistant_dev",
+                "--bot-id",
+                "77",
+                "--i-am-not-production",
+            ]
+        )
+        == register_bitrix_bot.EXIT_ENVIRONMENT
+    )
+    assert fake.calls == []
+    err = capsys.readouterr().err
+    assert "Refusing to unregister" in err
+    assert "does not match BITRIX_BOT_ID" in err
+    assert TOKEN not in err
+    assert "bot-webhook-secret" not in err
+
+
+def test_script_unregister_refuses_if_api_reports_production_or_mismatch(monkeypatch, capsys):
+    for remote_code in ("tni_assistant", "some_other_dev"):
+        fake = FakeBitrix(
+            {"imbot.v2.Bot.get": [{"result": {"bot": {"id": 42, "code": remote_code}}}]}
+        )
+        monkeypatch.setattr(
+            register_bitrix_bot, "build_client", lambda source, need_id, f=fake: _client(f)
+        )
+        assert (
+            register_bitrix_bot.main(
+                [
+                    "--unregister",
+                    "--code",
+                    "tni_assistant_dev",
+                    "--bot-id",
+                    "42",
+                    "--i-am-not-production",
+                ]
+            )
+            == register_bitrix_bot.EXIT_ENVIRONMENT
+        )
+        assert fake.methods() == ["imbot.v2.Bot.get"]
+        err = capsys.readouterr().err
+        assert "Refusing to unregister" in err
+        assert TOKEN not in err
+        assert "bot-webhook-secret" not in err
+
+
+def test_script_unregister_dev_bot_succeeds_and_never_prints_secrets(monkeypatch, capsys):
+    fake = FakeBitrix(
+        {
+            "imbot.v2.Bot.get": [{"result": {"bot": {"id": 77, "code": "tni_assistant_dev"}}}],
+            "imbot.v2.Bot.unregister": [{"result": True}],
+        }
+    )
+    monkeypatch.setattr(
+        register_bitrix_bot, "build_client", lambda source, need_id: _client(fake, bot_id=77)
+    )
+    assert (
+        register_bitrix_bot.main(["--unregister", "--code", "tni_assistant_dev", "--bot-id", "77"])
+        == register_bitrix_bot.EXIT_COMPLETED
+    )
+    assert fake.methods() == ["imbot.v2.Bot.get", "imbot.v2.Bot.unregister"]
+    assert fake.calls[1][1] == {"botId": 77, "botToken": TOKEN}
+    captured = capsys.readouterr()
+    assert "unregistered" in captured.out
+    for secret in (TOKEN, WEBHOOK, "bot-webhook-secret"):
+        assert secret not in captured.out
+        assert secret not in captured.err
+
+
+@pytest.mark.parametrize(
+    "bot_get_response",
+    [
+        {"error": "ERROR_METHOD_NOT_FOUND", "error_description": "no"},
+        {"result": True},
+    ],
+)
+def test_script_unregister_when_bot_get_cannot_confirm_requires_confirmation_flag(
+    bot_get_response, monkeypatch, capsys
+):
+    fake = FakeBitrix(
+        {
+            "imbot.v2.Bot.get": [bot_get_response],
+            "imbot.v2.Bot.unregister": [{"result": True}],
+        }
+    )
+    monkeypatch.setattr(
+        register_bitrix_bot, "build_client", lambda source, need_id: _client(fake, bot_id=77)
+    )
+    assert (
+        register_bitrix_bot.main(["--unregister", "--code", "tni_assistant_dev", "--bot-id", "77"])
+        == register_bitrix_bot.EXIT_ENVIRONMENT
+    )
+    assert fake.methods() == ["imbot.v2.Bot.get"]
+    err = capsys.readouterr().err
+    assert "Refusing to unregister" in err
+    assert "--i-am-not-production" in err
+    assert TOKEN not in err
+    assert "bot-webhook-secret" not in err
+
+    assert (
+        register_bitrix_bot.main(
+            [
+                "--unregister",
+                "--code",
+                "tni_assistant_dev",
+                "--bot-id",
+                "77",
+                "--i-am-not-production",
+            ]
+        )
+        == register_bitrix_bot.EXIT_COMPLETED
+    )
+    assert fake.methods() == ["imbot.v2.Bot.get", "imbot.v2.Bot.get", "imbot.v2.Bot.unregister"]
+    captured = capsys.readouterr()
+    assert TOKEN not in captured.out
+    assert "bot-webhook-secret" not in captured.out

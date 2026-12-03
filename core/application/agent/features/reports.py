@@ -23,6 +23,7 @@ from core.application.agent.contracts import (
     ToolResult,
     ToolSpec,
 )
+from core.application.agent.features.policy import SEARCH_FIELDS as POLICY_SEARCH_FIELDS
 from core.application.authorization import Capability
 from core.application.database_reports import (
     AdditionalInterestReportFilters,
@@ -32,6 +33,7 @@ from core.application.dto.reports import (
     EXPIRING_REPORT_WINDOWS,
     CertificateIssuancesReportRequest,
 )
+from core.application.errors import ConflictError
 from core.application.policy_query import PolicyQueryService
 from core.platform.unit_of_work import register_post_commit_callback
 
@@ -57,11 +59,8 @@ EXPIRING_WINDOWS = tuple(sorted(EXPIRING_REPORT_WINDOWS))
 CERTIFICATE_DEFAULT_DAYS = 30
 # What the Database page search (and so search_results) matches the whole term against.
 SEARCH_FIELDS = (
-    "For search_results. Matched as one piece of text, as on the Database page, against the "
-    "policy number (also without dashes or spaces), insured and business name, VIN, "
-    "additional interest name and type, carrier, underwriter, customer name and email, "
-    "contact email, sales manager and responsible agent, and an exact customer phone or "
-    "email."
+    "For search_results. Matched as one piece of text, as on the Database page, against "
+    f"{POLICY_SEARCH_FIELDS}."
 )
 
 
@@ -235,7 +234,7 @@ def report_prepare(call: ToolCall, args: ReportPrepareInput) -> ToolResult:
 def generate_report(call: ToolCall, request: ActionRequest) -> ActionResult:
     payload = request.payload
     if fingerprint(payload) != request.fingerprint:
-        raise ValueError("Stored report proposal does not match its fingerprint.")
+        raise ConflictError("The stored proposal is invalid.", error_code="agent.action_invalid")
     reports = call.runtime.report_jobs(call.session, actor=call.context.actor)
     key = f"agent-action-{request.action_id}"
     kind = payload["kind"]

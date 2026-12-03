@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from core.application.agent.host import AgentHost
+from core.application.agent.logs import log_failure
 from core.application.agent.settings import AgentSettings
 from core.application.bitrix_bot.settings import BitrixBotSettings
 
@@ -95,8 +96,8 @@ def _purge_bitrix_inbox(runtime: Any) -> dict[str, int]:
         with runtime.unit_of_work() as uow:
             counts = purge(uow.session)
             uow.commit()
-    except Exception:
-        logger.exception("jobs.cleanup_artifacts Bitrix inbox retention failed")
+    except Exception as exc:
+        log_failure(logger, "jobs.cleanup_artifacts Bitrix inbox retention failed", exc)
         return {"bitrix_inbox_purge_errors": 1}
     return counts | {"bitrix_inbox_purge_errors": 0}
 
@@ -108,8 +109,8 @@ def _purge_assistant_data(runtime: Any) -> dict[str, int]:
         with runtime.unit_of_work() as uow:
             counts = purge_agent_data(uow.session, runtime.agent.settings)
             uow.commit()
-    except Exception:
-        logger.exception("jobs.cleanup_artifacts assistant retention failed")
+    except Exception as exc:
+        log_failure(logger, "jobs.cleanup_artifacts assistant retention failed", exc)
         return {"agent_purge_errors": 1}
     return {
         "agent_runs_interrupted": counts["runs_interrupted"],

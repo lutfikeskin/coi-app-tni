@@ -184,6 +184,7 @@ Size PostgreSQL `max_connections` for
 | `LEAD_FUNNEL_BIGQUERY_LOCATION` | `EU` | The dataset's location. |
 | `LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON` | empty | **Secret.** The whole JSON text of a service account key, or of a person's own Google login: the `application_default_credentials.json` that `gcloud auth application-default login` writes (on Windows in `%APPDATA%\gcloud`). The account needs BigQuery Data Viewer on the dataset and BigQuery Job User on the project, and no Google Drive access, because the summary reads the native copies, not the sheets. A person's login stops working when it is revoked (`gcloud auth application-default revoke`) or the account is suspended, and it carries that person's whole Google Cloud access, not only this dataset. Other kinds of credential file are refused. Empty: Google's application default credentials (local development after `gcloud auth application-default login`). |
 | `COI_HOLDERS_PATH` | empty | Optional path to a private certificate-holder library file merged with the `coi_holders` table. Holders normally live in the table only. |
+| `FMCSA_SOCRATA_APP_TOKEN` | empty | **Secret (optional).** Socrata app token for FMCSA open-data queries (`data.transportation.gov`, used by the assistant's `fmcsa_carrier` tool). Empty still works unauthenticated with stricter Socrata rate limits. Read by `web` and `bitrix-bot`. |
 
 ## In-app assistant
 

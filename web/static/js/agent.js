@@ -42,7 +42,8 @@
     'agent.disabled': 'The assistant is turned off.',
     'agent.access_revoked': 'Your access to the assistant ended. Sign in again.',
     'agent.deadline': 'The reply took too long and was stopped. Try a narrower question.',
-    'agent.budget_exceeded': 'The question needed too many steps. Try a narrower question.',
+    'agent.budget_exceeded': 'That needed more lookup steps than one answer allows; try asking for fewer items at a time.',
+    'agent.output_truncated': 'The reply reached the length limit before it could finish. Try asking for fewer items at a time.',
     'agent.provider_unavailable': 'The AI service is unavailable right now. Try again shortly.',
     'agent.provider_timeout': 'The AI service did not answer in time. Try again.',
     'agent.provider_refusal': 'The AI service declined to answer this request.',
@@ -185,6 +186,12 @@
     if (!sources || !sources.length) return;
     const wrap = el('div', 'agent-sources');
     for (const source of sources) {
+      if (source.available === false) {
+        const badge = el('span', 'agent-source is-unavailable', `${source.label} (unavailable)`);
+        badge.title = 'This link is no longer available.';
+        wrap.appendChild(badge);
+        continue;
+      }
       // Internal paths only: reject protocol-relative and scheme URLs.
       if (!source.href || !source.href.startsWith('/') || source.href.startsWith('//')) continue;
       const link = el('a', 'agent-source', source.label);
@@ -257,6 +264,15 @@
       card.querySelector('.agent-row')?.remove();
       card.classList.add('is-settled');
       card.appendChild(el('p', 'agent-action-status', 'Replaced by a newer proposal.'));
+    }
+  }
+
+  function expirePendingCards(turn) {
+    for (const card of turn.querySelectorAll('.agent-action:not(.is-settled)')) {
+      card.querySelector('.agent-row')?.remove();
+      card.classList.add('is-settled');
+      card.appendChild(el('p', 'agent-action-status', 'This proposal expired. Ask again to prepare it.'));
+      card.appendChild(prepareAgainButton());
     }
   }
 
@@ -618,12 +634,14 @@
           case 'run.cancelled':
             finished = true;
             if (!answer.textContent) answer.remove();
+            expirePendingCards(turn);
             turn.appendChild(el('div', 'agent-error-line', 'Stopped.'));
             break;
           case 'run.failed':
             finished = true;
             // Text streamed before a refusal is not an answer; it is not saved either.
             if (!answer.textContent || data.code === 'agent.provider_refusal') answer.remove();
+            expirePendingCards(turn);
             turn.appendChild(el('div', 'agent-error-line', friendly(data.code)));
             break;
           default:
@@ -633,8 +651,12 @@
         turn.querySelectorAll('.agent-action').forEach((card) => turn.appendChild(card));
         scrollDown();
       }
-      if (!finished) turn.appendChild(el('div', 'agent-error-line', friendly('agent.interrupted')));
+      if (!finished) {
+        expirePendingCards(turn);
+        turn.appendChild(el('div', 'agent-error-line', friendly('agent.interrupted')));
+      }
     } catch (error) {
+      expirePendingCards(turn);
       if (error.name === 'AbortError') {
         turn.appendChild(el('div', 'agent-error-line', 'Stopped.'));
       } else {

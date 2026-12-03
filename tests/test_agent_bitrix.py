@@ -363,7 +363,8 @@ class FakeBitrix:
             select = payload.get("select")
             if select and "*" not in select:
                 items = [{k: v for k, v in d.items() if k in select} for d in items]
-            start = int(payload.get("start") or 0)
+            # Bitrix list methods quantize start into fixed 50-row pages.
+            start = (int(payload.get("start") or 0) // 50) * 50
             page = {"result": {"items": items[start : start + 50]}, "total": len(items)}
             if start + 50 < len(items):
                 page["next"] = start + 50
@@ -375,7 +376,7 @@ class FakeBitrix:
                 rows.sort(key=lambda a: (a.get("DEADLINE") is not None, a.get("DEADLINE") or ""))
             else:
                 rows.sort(key=lambda a: -int(a["ID"]))
-            start = int(payload.get("start") or 0)
+            start = (int(payload.get("start") or 0) // 50) * 50
             page = {"result": rows[start : start + 50], "total": len(rows)}
             if start + 50 < len(rows):
                 page["next"] = start + 50
@@ -713,8 +714,9 @@ def test_service_requests_page_with_the_total(world):
     last = execute(world, "crm_service_requests", {"policy_id": ids["auto"], "limit": 5, "page": 3})
     envelope = last.envelope
     assert envelope["data"]["page"] == 3 and envelope["data"]["returned"] == 1
+    assert envelope["data"]["requests"][0]["request_id"] == 71008
     assert envelope["has_more"] is False and envelope["next_page"] is None
-    assert [p for m, p in fake.calls if m == "crm.item.list"][-1]["start"] == 10
+    assert [p for m, p in fake.calls if m == "crm.item.list"][-1]["start"] == 0
 
 
 def test_service_requests_fall_back_to_contacts_when_no_request_has_the_number(world, monkeypatch):
@@ -1329,24 +1331,92 @@ def test_service_request_summary_keeps_counts_bitrix_returned_when_part_is_refus
 
 def test_service_request_summary_caps_its_batches(busy, monkeypatch):
     fake = busy[4]
+    subject_count = [120]
 
     def answer(self, method, payload):
         if method == "crm.item.fields":
-            options = [{"ID": n, "VALUE": f"Subject {n}"} for n in range(1, 121)]
+            options = [{"ID": n, "VALUE": f"Subject {n}"} for n in range(1, subject_count[0] + 1)]
             return {"result": {"fields": {SUBJECT: {"items": options}}}}
         return _ORIGINAL_ANSWER(self, method, payload)
 
     monkeypatch.setattr(FakeBitrix, "answer", answer)
+    # 120 subjects (123 commands) now fit in 3 sequential batches instead of dropping at 100.
     outcome = execute(busy, "crm_service_request_summary", {})
     assert outcome.status == "ok", outcome.envelope
-    # 1 total + 2 stages + 120 subjects, cut to 100 commands in two batch requests.
-    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50]
+    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50, 23]
     data = outcome.envelope["data"]
+    assert "truncated" not in data
     assert data["by_subject"] == [
         {"subject": "Subject 1", "count": 2},
         {"subject": "Subject 2", "count": 1},
+        {"subject": None, "count": 1},
     ]
-    assert any("some are left out" in item for item in outcome.envelope["limitations"])
+
+    # Past 200 commands (220 subjects -> 223 commands), cap at 4 batches and report exact counts.
+    clear_option_cache()
+    fake.calls.clear()
+    subject_count[0] = 220
+    capped = execute(busy, "crm_service_request_summary", {})
+    assert capped.status == "ok", capped.envelope
+    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50, 50, 50]
+    cdata = capped.envelope["data"]
+    assert cdata["by_subject"] == [
+        {"subject": "Subject 1", "count": 2},
+        {"subject": "Subject 2", "count": 1},
+    ]
+    assert cdata["truncated"] == {"by_subject": {"counted": 197, "total": 220, "omitted": 23}}
+    assert any(
+        "Only 197 of 220 subject options were counted (23 omitted)" in item
+        for item in capped.envelope["limitations"]
+    )
+
+
+def test_service_request_summary_does_not_drop_csrs_when_many_subjects_exist(busy, monkeypatch):
+    """54 subjects + 50 CSRs (107 cmds) must count every CSR instead of slicing them at 100."""
+
+    from core.application.agent.features import bitrix
+
+    fake = busy[4]
+    staff = [
+        {"ID": str(1000 + n), "NAME": f"Agent{n:02d}", "LAST_NAME": "CSR", "WORK_POSITION": "CSR"}
+        for n in range(50)
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "STAFF", staff)
+    # Assign one open request to the alphabetically last CSR (#49) and leave another unassigned.
+    fake.extra_deals.append(
+        _request(70050, "C6:EXECUTING", 1, "2026-10-08T09:00:00") | {"assignedById": 1049}
+    )
+
+    def answer(self, method, payload):
+        if method == "crm.item.fields":
+            options = [{"ID": n, "VALUE": f"Subject {n}"} for n in range(1, 55)]
+            return {"result": {"fields": {SUBJECT: {"items": options}}}}
+        return _ORIGINAL_ANSWER(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    outcome = execute(busy, "crm_service_request_summary", {"by_responsible": True})
+    assert outcome.status == "ok", outcome.envelope
+    # 1 total + 2 stages + 54 subjects + 50 CSRs = 107 commands in 3 batches.
+    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50, 7]
+    data = outcome.envelope["data"]
+    assert "truncated" not in data
+    assert data["by_responsible"] == [
+        {"responsible": "Agent49 CSR", "bitrix_user_id": 1049, "count": 1},
+        {"responsible": None, "count": 4},
+    ]
+
+    # When people exceed PEOPLE_GROUP_LIMIT, report exact omitted count and omit responsible null.
+    monkeypatch.setattr(bitrix, "PEOPLE_GROUP_LIMIT", 2)
+    fake.calls.clear()
+    cut = execute(busy, "crm_service_request_summary", {"by_responsible": True})
+    assert cut.status == "ok", cut.envelope
+    cut_data = cut.envelope["data"]
+    assert cut_data["truncated"] == {"by_responsible": {"counted": 2, "total": 50, "omitted": 48}}
+    assert all(row["responsible"] is not None for row in cut_data["by_responsible"])
+    assert any(
+        "Only 2 of the 50 people" in item and "(48 omitted)" in item
+        for item in cut.envelope["limitations"]
+    )
 
 
 def test_service_request_summary_without_service_stages_counts_nothing(world, monkeypatch):
@@ -1824,7 +1894,9 @@ def test_a_name_nobody_has_is_refused_after_searching_bitrix(book):
     for name in ("Nobody Here", "Agent"):
         outcome = execute(book, "crm_deal_list", {"responsible_agent": name})
         assert outcome.envelope["error_code"] == "crm.unknown_person"
-        assert outcome.envelope["message"].startswith("Nobody by that name is known here")
+        msg = outcome.envelope["message"]
+        assert msg.startswith("No staff member by that name is known here")
+        assert "customer_search" in msg and "crm_customer_search" in msg
     assert [method for method, _ in fake.calls] == ["user.search", "user.search"]
 
 
@@ -1858,8 +1930,52 @@ def test_deal_counts_per_person_say_when_known_people_are_left_out(book, monkeyp
     outcome = execute(book, "crm_deal_counts", {"group_by": "sales_manager"})
     # Dana Wells, first in name order, has no deals, so her row is left out.
     assert [g["sales_manager"] for g in outcome.envelope["data"]["groups"]] == ["Pat Samson", None]
+    assert outcome.envelope["data"]["truncated"] == {
+        "groups": {"counted": 2, "total": 5, "omitted": 3}
+    }
     # Bitrix's active staff Dana Wells, Roberta Nash and Robin Hale are counted by name too.
-    assert any("Only 2 of the 5 people" in x for x in outcome.envelope["limitations"])
+    assert any(
+        "Only 2 of the 5 people" in x and "(3 omitted)" in x
+        for x in outcome.envelope["limitations"]
+    )
+
+
+def test_deal_counts_fetches_over_100_carriers_and_reports_exact_truncation(book, monkeypatch):
+    fake = book[4]
+    carrier_count = [120]
+    fake.extra_deals.append(_general(80_099, "NEW", **{CARRIER: 120}))
+
+    def answer(self, method, payload):
+        if method == "crm.item.fields":
+            options = [{"ID": n, "VALUE": f"Carrier {n}"} for n in range(1, carrier_count[0] + 1)]
+            return {"result": {"fields": {CARRIER: {"items": options}}}}
+        return _ORIGINAL_ANSWER(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    # 120 carriers (121 commands) fit in 3 sequential batches without dropping carrier 120.
+    outcome = execute(book, "crm_deal_counts", {"group_by": "carrier"})
+    assert outcome.status == "ok", outcome.envelope
+    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50, 21]
+    data = outcome.envelope["data"]
+    assert "truncated" not in data
+    by_name = {row["carrier"]: row["count"] for row in data["groups"]}
+    assert by_name["Carrier 120"] == 1
+    assert None in by_name
+
+    # Past 200 commands (220 carriers -> 221 commands), cap at 4 batches and report exact omission.
+    clear_option_cache()
+    fake.calls.clear()
+    carrier_count[0] = 220
+    capped = execute(book, "crm_deal_counts", {"group_by": "carrier"})
+    assert capped.status == "ok", capped.envelope
+    assert [len(p["cmd"]) for m, p in fake.calls if m == "batch"] == [50, 50, 50, 50]
+    cdata = capped.envelope["data"]
+    assert cdata["truncated"] == {"groups": {"counted": 199, "total": 220, "omitted": 21}}
+    assert all(row["carrier"] is not None for row in cdata["groups"])
+    assert any(
+        "Only 199 of 220 carrier groups were counted (21 omitted)" in item
+        for item in capped.envelope["limitations"]
+    )
 
 
 def test_deal_counts_per_carrier_and_a_carrier_filter(book):
@@ -2021,6 +2137,54 @@ def test_no_quoted_deal_left_matches_nothing(book):
     assert _batch_queries(fake)["total"]["filter"]["@id"] == ["0"]
 
 
+def test_quoted_not_moved_keeps_same_day_portal_midnight_quotes(book, monkeypatch):
+    """Production QUOTED_AT_FIELD stores portal midnight (+03:00); compare calendar days."""
+
+    from core.application.agent.features.bitrix import clear_option_cache
+
+    stages = list(STAGES)
+    stages.insert(1, ("DEAL_STAGE", "CALLBACK", "Need to call back", "process"))
+    monkeypatch.setitem(globals(), "STAGES", stages)
+    clear_option_cache()
+    fake = book[4]
+    fake.extra_deals += [
+        # Entered stage at 14:30+03:00 and quoted the same portal day (00:00+03:00): kept.
+        _general(
+            80_058,
+            "CALLBACK",
+            created="2026-10-20T10:00:00+03:00",
+            **{
+                QUOTED_AT: "2026-10-23T00:00:00+03:00",
+                "ufCrm_1718092376": "2026-10-23T14:30:00+03:00",
+            },
+        ),
+        # Entered stage via older date-only field on the same portal day: kept.
+        _general(
+            80_059,
+            "CALLBACK",
+            created="2026-10-20T10:00:00+03:00",
+            **{
+                QUOTED_AT: "2026-10-23T00:00:00+03:00",
+                "ufCrm_1673620966": "2026-10-23T00:00:00+03:00",
+            },
+        ),
+        # Quoted the previous portal day, then moved back to CALLBACK today: excluded.
+        _general(
+            80_054,
+            "CALLBACK",
+            created="2026-10-20T10:00:00+03:00",
+            **{
+                QUOTED_AT: "2026-10-22T00:00:00+03:00",
+                "ufCrm_1718092376": "2026-10-23T09:00:00+03:00",
+            },
+        ),
+    ]
+    listed = execute(book, "crm_deal_list", {"quoted_not_moved": True}).envelope["data"]
+    assert sorted(d["deal_id"] for d in listed["deals"]) == [80_058, 80_059]
+    counts = execute(book, "crm_deal_counts", {"quoted_not_moved": True}).envelope["data"]
+    assert counts["total"] == 2
+
+
 def test_deals_by_the_current_policy_expiration(book):
     fake = book[4]
     fake.extra_deals += [
@@ -2064,12 +2228,37 @@ def test_deal_list_pages_with_the_total_and_people(book):
     assert deal["stage_status"] == "open" and deal["policy_number"] is None
     assert data["deals"][1]["sales_manager"] == "Agent 12"
     listing = next(p for m, p in fake.calls if m == "crm.item.list")
-    assert listing["start"] == 2 and listing["order"] == {"id": "DESC"}
+    # Bitrix list methods page in fixed 50-row blocks, so page 2 inside block 0 sends start=0.
+    assert listing["start"] == 0 and listing["order"] == {"id": "DESC"}
     assert listing["filter"]["@stageId"] == ["NEW"]
     assert envelope["evidence"] == [{"kind": "crm_deal", "id": d["deal_id"]} for d in data["deals"]]
 
     first = execute(book, "crm_deal_list", {"stage": "new lead", "limit": 2}).envelope
     assert first["has_more"] is True and first["next_page"] == 2
+
+
+def test_deal_list_crosses_bitrix_50_row_block_boundary(book):
+    """Slices inside a 50-row block send start=0; slices crossing 50 fetch 0 and 50."""
+
+    fake = book[4]
+    fake.extra_deals = [_general(90_000 + n, "NEW") for n in range(65)]
+    fake.calls.clear()
+    # Page 4 at limit 15 wants offsets 45..59, straddling the 50-row boundary.
+    crossing = execute(book, "crm_deal_list", {"stage": "new lead", "limit": 15, "page": 4})
+    assert crossing.status == "ok", crossing.envelope
+    env = crossing.envelope
+    assert env["data"]["total"] == 65 and env["data"]["returned"] == 15
+    assert [d["deal_id"] for d in env["data"]["deals"]] == [90_000 + n for n in range(45, 60)]
+    assert env["has_more"] is True and env["next_page"] == 5
+    starts = [p["start"] for m, p in fake.calls if m == "crm.item.list"]
+    assert starts == [0, 50]
+
+    # Page 5 wants offsets 60..64, strictly inside the second 50-row block.
+    fake.calls.clear()
+    tail = execute(book, "crm_deal_list", {"stage": "new lead", "limit": 15, "page": 5}).envelope
+    assert [d["deal_id"] for d in tail["data"]["deals"]] == [90_000 + n for n in range(60, 65)]
+    assert tail["has_more"] is False and tail["next_page"] is None
+    assert [p["start"] for m, p in fake.calls if m == "crm.item.list"] == [50]
 
 
 def test_lead_lists_are_one_filtered_read(book):
@@ -2491,6 +2680,39 @@ def test_follow_ups_due_soon_are_paged(follow_ups):
     assert on_contact[-1]["on"] == {"bitrix_contact_id": 31}
 
 
+def test_open_activities_cross_bitrix_50_row_block_boundary(follow_ups):
+    fake = follow_ups[4]
+    fake.activities = [
+        {
+            "ID": str(1000 + n),
+            "OWNER_TYPE_ID": "3",
+            "OWNER_ID": "31",
+            "SUBJECT": f"Follow up {n}",
+            "DEADLINE": f"2026-06-{(n // 24) + 1:02d}T{n % 24:02d}:00:00+00:00",
+            "COMPLETED": "N",
+            "RESPONSIBLE_ID": "7",
+        }
+        for n in range(62)
+    ]
+    fake.calls.clear()
+    # Page 4 at limit 15 wants offsets 45..59, crossing block 0 -> block 50.
+    crossing = execute(follow_ups, "crm_open_activities", {"limit": 15, "page": 4}).envelope
+    assert crossing["data"]["total"] == 62 and crossing["data"]["returned"] == 15
+    assert [a["activity_id"] for a in crossing["data"]["activities"]] == [
+        1000 + n for n in range(45, 60)
+    ]
+    assert crossing["has_more"] is True and crossing["next_page"] == 5
+    starts = [p["start"] for m, p in fake.calls if m == "crm.activity.list"]
+    assert starts == [0, 50]
+
+    # Page 5 wants offsets 60..61 from block 50 alone.
+    fake.calls.clear()
+    tail = execute(follow_ups, "crm_open_activities", {"limit": 15, "page": 5}).envelope
+    assert [a["activity_id"] for a in tail["data"]["activities"]] == [1060, 1061]
+    assert tail["has_more"] is False and tail["next_page"] is None
+    assert [p["start"] for m, p in fake.calls if m == "crm.activity.list"] == [50]
+
+
 def test_follow_ups_on_one_deal_and_bad_arguments(follow_ups):
     fake = follow_ups[4]
     outcome = execute(follow_ups, "crm_open_activities", {"deal_id": 70002})
@@ -2874,6 +3096,61 @@ def test_overdue_counts_per_person_say_when_the_staff_list_was_refused(follow_up
     assert any("staff list was unavailable" in x for x in outcome.envelope["limitations"])
 
 
+def test_open_activities_counts_up_to_100_people_and_does_not_fold_omitted_staff_into_null(
+    follow_ups, monkeypatch
+):
+    from core.application.agent.features import bitrix
+
+    fake = follow_ups[4]
+    # 75 active staff (> old limit of 60, <= new 100) fit in the same two 50-command batches.
+    staff = [
+        {"ID": str(2000 + n), "NAME": f"Staff{n:02d}", "LAST_NAME": "CCM", "WORK_POSITION": "CCM"}
+        for n in range(75)
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "STAFF", staff)
+    fake.activities.append(
+        {
+            "ID": 901,
+            "OWNER_TYPE_ID": 2,
+            "OWNER_ID": 102250,
+            "SUBJECT": "Late call for staff 74",
+            "COMPLETED": "N",
+            "DEADLINE": "2026-10-10T10:00:00-04:00",
+            "RESPONSIBLE_ID": 2074,
+            "PROVIDER_ID": "CRM_TODO",
+        }
+    )
+    outcome = execute(
+        follow_ups, "crm_open_activities", {"overdue_only": True, "by_responsible": True}
+    )
+    assert outcome.status == "ok", outcome.envelope
+    activity_batches = [
+        len(p["cmd"])
+        for m, p in fake.calls
+        if m == "batch" and any(v.startswith("crm.activity.list") for v in p["cmd"].values())
+    ]
+    assert activity_batches == [50, 25]
+    data = outcome.envelope["data"]
+    assert "truncated" not in data
+    by_name = {row["responsible"]: row["count"] for row in data["by_responsible"]}
+    assert by_name["Staff74 CCM"] == 1
+    assert None in by_name
+
+    # When people exceed PEOPLE_GROUP_LIMIT, report exact omission and never fold omitted staff
+    # into responsible: null.
+    monkeypatch.setattr(bitrix, "PEOPLE_GROUP_LIMIT", 2)
+    fake.calls.clear()
+    cut = execute(follow_ups, "crm_open_activities", {"overdue_only": True, "by_responsible": True})
+    assert cut.status == "ok", cut.envelope
+    cdata = cut.envelope["data"]
+    assert cdata["truncated"] == {"by_responsible": {"counted": 2, "total": 75, "omitted": 73}}
+    assert all(row["responsible"] is not None for row in cdata["by_responsible"])
+    assert any(
+        "Only 2 of the 75 people" in item and "(73 omitted)" in item
+        for item in cut.envelope["limitations"]
+    )
+
+
 def test_closed_since_refuses_another_status(world):
     outcome = execute(
         world, "crm_service_request_summary", {"closed_since": "2026-08-01", "status": "open"}
@@ -2914,3 +3191,1000 @@ def test_service_request_summary_lists_the_oldest_when_asked(world):
     outcome = execute(world, "crm_service_request_summary", {"oldest_first": True})
     assert outcome.status == "ok", outcome.envelope
     assert _batch_queries(fake)["total"]["order"] == {"id": "ASC"}
+
+
+def test_people_reads_more_than_50_user_ids_across_batches(world):
+    from core.application.agent.features.bitrix import _people
+
+    fake = world[4]
+    client = world[3].agent.crm_client()
+    ids = [str(1000 + n) for n in range(65)]
+    fake.calls.clear()
+    names = _people(client, ids)
+    assert len(names) == 65
+    assert names["1000"] == "Agent 1000" and names["1064"] == "Agent 1064"
+    batches = [payload["cmd"] for method, payload in fake.calls if method == "batch"]
+    assert [len(cmd) for cmd in batches] == [50, 15]
+
+
+def test_deal_search_list_looks_up_fifteen_policy_numbers_in_one_call(world):
+    from sqlalchemy import event
+
+    engine, ids, _, _, fake = world
+    # 8 indexed (including one linked local policy & one dashed in Bitrix),
+    # 4 unindexed in Bitrix, and 3 missing (one matching only a deal title).
+    numbers: list[str] = []
+    expected_deal_ids: dict[str, int] = {}
+    for n in range(1, 9):
+        deal_id = 91_000 + n
+        raw = f"SYN1000{n}"
+        bitrix_value = f"SYN-1000{n}" if n == 2 else raw
+        fake.extra_deals.append(_general(deal_id, "WON", number=bitrix_value))
+        _index(engine, deal_id, raw)
+        numbers.append(raw)
+        expected_deal_ids[raw] = deal_id
+    with UnitOfWork(engine) as uow:
+        uow.session.add(
+            Policy(customer_id=ids["rebber"], policy_number="SYN10001", bitrix_deal_id="91001")
+        )
+        uow.commit()
+    for n in range(9, 13):
+        deal_id = 91_000 + n
+        raw = f"SYN100{n:02d}"
+        fake.extra_deals.append(_general(deal_id, "PREPARATION", number=raw))
+        numbers.append(raw)
+        expected_deal_ids[raw] = deal_id
+    # A deal whose title contains SYN10013 must not match: list search skips title/contains.
+    fake.extra_deals.append(_general(91_099, "WON", number="OTHER9999", title="SYN10013 Freight"))
+    missing = ["SYN10013", "SYN10014", "SYN10015"]
+    # Interleave missing numbers to prove input order is preserved.
+    requested = [
+        numbers[0],
+        missing[0],
+        *numbers[1:8],
+        missing[1],
+        *numbers[8:],
+        missing[2],
+    ]
+    assert len(requested) == 15
+
+    sql_statements: list[str] = []
+
+    def record_sql(conn, cursor, statement, parameters, context, executemany):
+        sql_statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record_sql)
+    try:
+        outcome = execute(world, "crm_deal_search", {"policy_numbers": requested})
+    finally:
+        event.remove(engine, "before_cursor_execute", record_sql)
+
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert (data["requested"], data["returned"], data["found"], data["not_found"]) == (
+        15,
+        15,
+        12,
+        3,
+    )
+    assert data["omitted"] == 0 and outcome.envelope["has_more"] is False
+    assert [row["policy_number"] for row in data["results"]] == requested
+
+    index_queries = [s for s in sql_statements if "bitrix_deal_index" in s.lower()]
+    assert len(index_queries) == 1
+
+    list_filters = [
+        payload["filter"] for method, payload in fake.calls if method == "crm.item.list"
+    ]
+    assert len(list_filters) == 2
+    assert set(list_filters[0]["@id"]) == set(range(91_001, 91_009))
+    assert list_filters[1][f"@{NUMBER}"] == [
+        missing[0],
+        missing[1],
+        *numbers[8:],
+        missing[2],
+    ]
+    assert all("%title" not in f and f"%{NUMBER}" not in f for f in list_filters)
+
+    by_number = {row["policy_number"]: row for row in data["results"]}
+    for raw, deal_id in expected_deal_ids.items():
+        row = by_number[raw]
+        assert row["status"] == "found"
+        assert [d["deal_id"] for d in row["deals"]] == [deal_id]
+        assert row["deals"][0]["exact_policy_number_match"] is True
+    assert len(by_number["SYN10001"]["deals"][0]["linked_policy_ids"]) == 1
+    assert by_number["SYN10002"]["deals"][0]["linked_policy_ids"] == []
+    assert by_number["SYN10009"]["deals"][0]["linked_policy_ids"] is None
+    for raw in missing:
+        assert by_number[raw] == {"policy_number": raw, "status": "not_found", "deals": []}
+
+    evidence_ids = {
+        item["id"] for item in outcome.envelope["evidence"] if item["kind"] == "crm_deal"
+    }
+    assert evidence_ids == set(expected_deal_ids.values())
+
+
+def test_deal_search_list_skips_stale_index_entry_and_checks_live_field(world):
+    engine, _, _, _, fake = world
+    fake.extra_deals.extend(
+        [
+            _general(92_001, "WON", number="MOVED9999"),
+            _general(92_002, "WON", number="SYN20001"),
+        ]
+    )
+    _index(engine, 92_001, "SYN20001")
+    outcome = execute(world, "crm_deal_search", {"policy_numbers": ["SYN20001", "SYN20002"]})
+    assert outcome.status == "ok", outcome.envelope
+    rows = outcome.envelope["data"]["results"]
+    assert rows[0]["status"] == "found"
+    assert [d["deal_id"] for d in rows[0]["deals"]] == [92_002]
+    assert rows[1] == {"policy_number": "SYN20002", "status": "not_found", "deals": []}
+    list_filters = [p["filter"] for m, p in fake.calls if m == "crm.item.list"]
+    assert len(list_filters) == 2
+    assert list_filters[0]["@id"] == [92_001]
+    assert list_filters[1][f"@{NUMBER}"] == ["SYN20001", "SYN20002"]
+
+
+def test_deal_search_list_caps_oversized_results_within_byte_limit(world):
+    fake = world[4]
+    numbers: list[str] = []
+    for n in range(1, 31):
+        raw = f"SYN300{n:02d}"
+        numbers.append(raw)
+        # Multiple deals with long titles and legacy multi-number strings push past the 20 KB budget.
+        for copy in range(2):
+            deal_id = 93_000 + n * 10 + copy
+            fake.extra_deals.append(
+                _general(
+                    deal_id,
+                    "WON",
+                    number=raw,
+                    title=f"Long Carrier Logistics Group {n:02d}-{copy} " + ("Alpha " * 25),
+                )
+            )
+    outcome = execute(world, "crm_deal_search", {"policy_numbers": numbers})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["requested"] == 30
+    assert data["omitted"] > 0
+    assert data["returned"] + data["omitted"] == 30
+    assert data["found"] + data["not_found"] == data["returned"]
+    assert outcome.envelope["has_more"] is True
+    assert any(f"{data['omitted']} of 30" in note for note in outcome.envelope["limitations"])
+    kept_deal_ids = {deal["deal_id"] for row in data["results"] for deal in row["deals"]}
+    evidence_ids = {item["id"] for item in outcome.envelope["evidence"]}
+    assert evidence_ids == kept_deal_ids
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"query": "9300217157", "policy_numbers": ["9300217157"]},
+        {"policy_numbers": []},
+        {"policy_numbers": [f"SYN400{n:02d}" for n in range(31)]},
+        {"policy_numbers": ["9300217157", "  ab  "]},
+        {"policy_numbers": ["A" * 121]},
+        {"policy_numbers": [9300217157]},
+    ],
+)
+def test_deal_search_list_validation_rejects_bad_inputs(world, args):
+    fake = world[4]
+    outcome = execute(world, "crm_deal_search", args)
+    assert outcome.status == "invalid_arguments", outcome.envelope
+    assert fake.calls == []
+
+
+def test_deal_search_list_agent_turn_finishes_fifteen_numbers_in_one_tool_call(world):
+    from core.agent_models import AgentRun
+
+    engine, _, context, runtime, fake = world
+    numbers = [f"SYN500{n:02d}" for n in range(1, 16)]
+    for idx, raw in enumerate(numbers[:12], start=1):
+        deal_id = 95_000 + idx
+        fake.extra_deals.append(_general(deal_id, "WON", number=raw))
+        if idx <= 8:
+            _index(engine, deal_id, raw)
+
+    seen_tools: list[str] = []
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned:
+            seen_tools.append("crm_deal_search")
+            yield {
+                0: DeltaToolCall(
+                    name="crm_deal_search",
+                    json_args=json.dumps({"policy_numbers": numbers}),
+                )
+            }
+            return
+        data = returned[-1].content["data"]
+        lines = ["**Bitrix deal links for your 15 policies:**", ""]
+        for row in data["results"]:
+            if row["deals"]:
+                ids_text = ", ".join(f"#{d['deal_id']}" for d in row["deals"])
+                lines.append(f"- {row['policy_number']}: {ids_text}")
+            else:
+                lines.append(f"- {row['policy_number']}: not found")
+        yield "\n".join(lines)
+
+    runtime.agent.runtime_factory = lambda s: PydanticAIRuntime(
+        FunctionModel(stream_function=stream)
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+    command = TurnCommand(
+        message="Give me the deal links for these policies: " + ", ".join(numbers),
+        expected_version=1,
+        idempotency_key="p" * 20,
+    )
+
+    async def turn():
+        admission = await service.admit(session["id"], command)
+        events = [event async for event in service.stream(admission, command)]
+        return admission, events
+
+    admission, events = asyncio.run(turn())
+    tool_starts = [e for e in events if e["type"] == "tool.started"]
+    assert len(tool_starts) == 1
+    assert events[-1]["type"] == "run.completed"
+    answer = events[-1]["text"]
+    assert "#95001" in answer and "#95012" in answer and "SYN50015: not found" in answer
+    with UnitOfWork(engine) as uow:
+        run = uow.session.get(AgentRun, admission.run_id)
+        assert run.status == "completed"
+        assert run.model_requests == 2
+        assert run.model_requests <= 8
+    assert len([m for m, _ in fake.calls if m == "crm.item.list"]) == 2
+
+
+def test_unknown_carrier_lists_valid_carriers_with_close_matches_first(book):
+    for tool in ("crm_deal_counts", "crm_deal_list"):
+        outcome = execute(book, tool, {"carrier": "Progressive Commercial"})
+        assert outcome.status == "rejected", tool
+        assert outcome.envelope["error_code"] == "crm.unknown_carrier"
+        message = outcome.envelope["message"]
+        assert "Valid carriers: Progressive, Geico." in message
+
+    miss = execute(book, "crm_deal_counts", {"carrier": "Nowhere Mutual"})
+    assert miss.envelope["error_code"] == "crm.unknown_carrier"
+    assert "Geico" in miss.envelope["message"] and "Progressive" in miss.envelope["message"]
+
+
+def test_deal_stage_status_conflict_and_quoted_not_moved_messages_guide_retry(book):
+    # F02: stage + conflicting status names the matched stage's actual status.
+    clash = execute(book, "crm_deal_counts", {"stage": "Policy canceled", "status": "lost"})
+    assert clash.status == "rejected"
+    assert clash.envelope["error_code"] == "crm.unknown_stage"
+    assert "Policy canceled (status: canceled)" in clash.envelope["message"]
+    assert "status='any'" in clash.envelope["message"]
+
+    # Double-L spelling still matches single-L Bitrix stage names.
+    spelled = execute(book, "crm_deal_counts", {"stage": "Policy cancelled"})
+    assert spelled.status == "ok", spelled.envelope
+    assert spelled.envelope["data"]["total"] == 1
+    assert spelled.envelope["data"]["filters"]["stages"] == ["Policy canceled"]
+
+    # quoted_not_moved with stage="Quoted" lists the open stages before Quoted.
+    not_before = execute(book, "crm_deal_list", {"stage": "Quoted", "quoted_not_moved": True})
+    assert not_before.status == "rejected"
+    assert not_before.envelope["error_code"] == "crm.unknown_stage"
+    assert "New lead" in not_before.envelope["message"]
+    assert "Quoting" in not_before.envelope["message"]
+    assert "Omit stage/status" in not_before.envelope["message"]
+
+    # Bad dates explain the required format without echoing the raw value.
+    bad_date = execute(book, "crm_deal_counts", {"created_from": "10/01/2026"})
+    assert bad_date.status == "invalid_arguments"
+    assert "YYYY-MM-DD" in json.dumps(bad_date.envelope)
+    assert "10/01/2026" not in json.dumps(bad_date.envelope)
+
+    # Whitespace-only filter values fail fast before calling Bitrix.
+    blank_stage = execute(book, "crm_deal_counts", {"stage": "   "})
+    assert blank_stage.status == "invalid_arguments"
+
+    # Unlinked "me" refusal tells the model what to pass instead.
+    unlinked = execute(book, "crm_deal_counts", {"sales_manager": "me"})
+    assert unlinked.envelope["error_code"] == "crm.no_bitrix_user"
+    assert "Bitrix user id" in unlinked.envelope["message"]
+
+
+def test_open_activities_accepts_null_responsible_and_explains_window_conflicts(follow_ups):
+    # F03: null or blank responsible acts as "any".
+    for value in (None, "   "):
+        outcome = execute(follow_ups, "crm_open_activities", {"responsible": value})
+        assert outcome.status == "ok", outcome.envelope
+        assert outcome.envelope["data"]["total"] == 5
+        assert outcome.envelope["data"]["filters"]["responsible"] is None
+
+    # overdue_only + due_within_days rejects with guidance explaining both options.
+    conflict = execute(
+        follow_ups, "crm_open_activities", {"overdue_only": True, "due_within_days": 7}
+    )
+    assert conflict.status == "invalid_arguments"
+    problem = conflict.envelope["errors"][0]["problem"]
+    assert "due_within_days already includes overdue" in problem
+    assert "due_from/due_to" in problem
+
+    # Unlinked "me" explains how to recover.
+    unlinked = execute(follow_ups, "crm_open_activities", {"responsible": "me"})
+    assert unlinked.status == "rejected"
+    assert unlinked.envelope["error_code"] == "crm.no_bitrix_user"
+    assert (
+        "Bitrix user id" in unlinked.envelope["message"] and "'any'" in unlinked.envelope["message"]
+    )
+
+
+def test_service_requests_matches_cancelation_spelling_variants_without_broadening(
+    busy, monkeypatch
+):
+    # F04: Bitrix uses "cancelation" (1 l) on some options and "cancellation" (2 l) on others.
+    subjects = [
+        {"ID": 1, "VALUE": "Send cancelation forms for signature"},
+        {"ID": 2, "VALUE": "Policy Cancellation"},
+        {"ID": 3, "VALUE": "Cancel Policy"},
+        {"ID": 4, "VALUE": "Billing inquiry"},
+    ]
+
+    def answer(self, method, payload):
+        if method == "crm.item.fields":
+            return {"result": {"fields": {SUBJECT: {"items": subjects}, SOURCE: {"items": []}}}}
+        return _ORIGINAL_ANSWER(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", answer)
+    clear_option_cache()
+
+    for query in ("cancellation", "cancelation"):
+        outcome = execute(busy, "crm_service_requests", {"subject": query})
+        assert outcome.status == "ok", (query, outcome.envelope)
+        assert outcome.envelope["data"]["filters"]["subjects"] == [
+            "Send cancelation forms for signature",
+            "Policy Cancellation",
+        ]
+
+    # Non-cancel double-L words are not broadened.
+    miss = execute(busy, "crm_service_requests", {"subject": "biling"})
+    assert miss.status == "rejected"
+    assert miss.envelope["error_code"] == "crm.unknown_subject"
+    assert "Billing inquiry" in miss.envelope["message"]
+
+
+def test_service_requests_rejection_messages_guide_retry(busy):
+    # F04: stage="In progress" lists actual Customer Service stages with open/closed labels.
+    in_progress = execute(busy, "crm_service_requests", {"stage": "In progress"})
+    assert in_progress.status == "rejected"
+    assert in_progress.envelope["error_code"] == "crm.unknown_stage"
+    assert "Presenting updates (open)" in in_progress.envelope["message"]
+    assert "status='open'" in in_progress.envelope["message"]
+
+    # stage + conflicting status names the matched stage's status and valid stages for the status.
+    clash = execute(busy, "crm_service_requests", {"stage": "Successfully", "status": "open"})
+    assert clash.status == "rejected"
+    assert clash.envelope["error_code"] == "crm.unknown_stage"
+    assert "Successfully completed (status: closed)" in clash.envelope["message"]
+    assert "Open stages:" in clash.envelope["message"]
+
+    # Double-L / single-L cancel spelling works on Customer Service stage names too.
+    canceled_stage = execute(busy, "crm_service_requests", {"stage": "Canceled by customer"})
+    assert canceled_stage.status == "ok", canceled_stage.envelope
+    assert canceled_stage.envelope["data"]["filters"]["stages"] == ["Cancelled by customer"]
+
+    # Passing a service request id as deal_id points directly to crm_deal_get / crm_deal_timeline.
+    wrong_pipe = execute(busy, "crm_service_requests", {"deal_id": 70002})
+    assert wrong_pipe.status == "rejected"
+    assert wrong_pipe.envelope["error_code"] == "crm.wrong_pipeline"
+    assert "crm_deal_get" in wrong_pipe.envelope["message"]
+    assert "crm_deal_timeline" in wrong_pipe.envelope["message"]
+
+    # Empty {} tells the model to pass status='open' or use crm_service_request_summary.
+    empty = execute(busy, "crm_service_requests", {})
+    assert empty.status == "invalid_arguments"
+    empty_problem = empty.envelope["errors"][0]["problem"]
+    assert "status='open'" in empty_problem and "crm_service_request_summary" in empty_problem
+
+    # limit=25 reports the max cap of 20.
+    over_limit = execute(busy, "crm_service_requests", {"status": "open", "limit": 25})
+    assert over_limit.status == "invalid_arguments"
+    assert over_limit.envelope["errors"][0]["field"] == "limit"
+    assert "20" in over_limit.envelope["errors"][0]["problem"]
+
+
+def test_comment_prepare_keeps_pending_cards_for_two_deals_and_replaces_same_deal(world):
+    # F08: scope_keys=("deal_id",) keeps cards for different deals pending while superseding
+    # an earlier draft on the same deal.
+    from core.agent_models import AgentAction
+
+    engine, _, context, runtime, fake = world
+    drafts = [
+        {"deal_id": 102250, "text": "Sent pending-cancellation notice for deal one."},
+        {"deal_id": 70002, "text": "Followed up on driver change request for deal two."},
+    ]
+
+    async def two_deals_stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if len(returned) < len(drafts):
+            yield {
+                0: DeltaToolCall(
+                    name="crm_comment_prepare", json_args=json.dumps(drafts[len(returned)])
+                )
+            }
+            return
+        yield "Drafted comments for both deals."
+
+    runtime.agent.runtime_factory = lambda s: PydanticAIRuntime(
+        FunctionModel(stream_function=two_deals_stream)
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+
+    async def run_turn(message: str, version: int, key: str):
+        cmd = TurnCommand(message=message, expected_version=version, idempotency_key=key)
+        admission = await service.admit(session["id"], cmd)
+        return [event async for event in service.stream(admission, cmd)]
+
+    events = asyncio.run(run_turn("Draft comments on both deals", 1, "a" * 20))
+    cards = [e["action"] for e in events if e["type"] == "action.proposed"]
+    assert len(cards) == 2
+    assert cards[0]["replaced"] == [] and cards[1]["replaced"] == []
+
+    with UnitOfWork(engine) as uow:
+        statuses = {
+            row.id: row.status
+            for row in uow.session.query(AgentAction).filter_by(session_id=session["id"]).all()
+        }
+    assert statuses == {cards[0]["id"]: "pending", cards[1]["id"]: "pending"}
+
+    # Drafting a revised comment for deal 102250 replaces only deal 102250's card.
+    revised_called = False
+
+    async def revise_first_stream(messages, info):
+        nonlocal revised_called
+        if not revised_called:
+            revised_called = True
+            args = {"deal_id": 102250, "text": "Updated pending-cancellation note for deal one."}
+            yield {0: DeltaToolCall(name="crm_comment_prepare", json_args=json.dumps(args))}
+            return
+        yield "Updated first deal comment."
+
+    runtime.agent.runtime_factory = lambda s: PydanticAIRuntime(
+        FunctionModel(stream_function=revise_first_stream)
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    loaded = asyncio.run(service.load_session(session["id"]))
+    events2 = asyncio.run(run_turn("Update first comment", loaded["version"], "b" * 20))
+    revised = next(e["action"] for e in events2 if e["type"] == "action.proposed")
+    assert revised["replaced"] == [cards[0]["id"]]
+
+    with UnitOfWork(engine) as uow:
+        statuses = {
+            row.id: row.status
+            for row in uow.session.query(AgentAction).filter_by(session_id=session["id"]).all()
+        }
+    assert statuses == {
+        cards[0]["id"]: "cancelled",
+        cards[1]["id"]: "pending",
+        revised["id"]: "pending",
+    }
+
+    # Both remaining pending cards (deal 70002 and revised deal 102250) confirm independently.
+    r1 = asyncio.run(service.confirm_action(session["id"], cards[1]["id"], "c" * 20))
+    r2 = asyncio.run(service.confirm_action(session["id"], revised["id"], "d" * 20))
+    assert r1["action_status"] == "executed" and r2["action_status"] == "executed"
+    posted_ids = [
+        payload["fields"]["ENTITY_ID"]
+        for method, payload in fake.calls
+        if method == "crm.timeline.comment.add"
+    ]
+    assert posted_ids == [70002, 102250]
+
+
+def test_unlinked_policy_refusal_points_to_bitrix_deal_id_from_policy_get(world):
+    # F09: crm_deal_get refusal guides the model to check bitrix_deal_id from policy_get.
+    _, ids, _, _, _ = world
+    outcome = execute(world, "crm_deal_get", {"policy_id": ids["cargo"]})
+    assert outcome.status == "rejected"
+    assert outcome.envelope["error_code"] == "crm.not_linked"
+    message = outcome.envelope["message"]
+    assert "bitrix_deal_id" in message and "policy_get" in message and "deal_id" in message
+    assert "crm_deal_search" in message
+
+
+def test_deal_get_list_fetches_many_deals_in_one_list_call_keeps_order_and_reports_not_found(world):
+    from sqlalchemy import event
+
+    engine, ids, _, _, fake = world
+    for n in range(1, 9):
+        deal_id = 96_000 + n
+        fake.extra_deals.append(
+            _general(deal_id, "WON" if n % 2 else "PREPARATION", number=f"SYN600{n:02d}")
+        )
+        if n <= 4:
+            _index(engine, deal_id, f"SYN600{n:02d}")
+
+    requested = [
+        102250,  # seeded linked General deal
+        999_001,  # missing
+        70001,  # Customer Service request
+        96_001,
+        96_002,
+        999_002,  # missing
+        96_003,
+        96_004,
+        96_005,
+        96_006,
+        96_007,
+        96_008,
+    ]
+    assert len(requested) == 12
+
+    sql_statements: list[str] = []
+
+    def record_sql(conn, cursor, statement, parameters, context, executemany):
+        sql_statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record_sql)
+    try:
+        outcome = execute(world, "crm_deal_get", {"deal_ids": requested})
+    finally:
+        event.remove(engine, "before_cursor_execute", record_sql)
+
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert (data["requested"], data["returned"], data["found"], data["not_found"]) == (
+        12,
+        12,
+        10,
+        2,
+    )
+    assert data["omitted"] == 0 and outcome.envelope["has_more"] is False
+    assert [row["deal_id"] for row in data["results"]] == requested
+
+    # Must use one crm.item.list @id call and zero crm.item.get calls.
+    assert [m for m, _ in fake.calls if m == "crm.item.get"] == []
+    list_calls = [p for m, p in fake.calls if m == "crm.item.list"]
+    assert len(list_calls) == 1
+    assert set(list_calls[0]["filter"]["@id"]) == set(requested)
+
+    index_queries = [s for s in sql_statements if "bitrix_deal_index" in s.lower()]
+    assert len(index_queries) == 1
+
+    by_id = {row["deal_id"]: row for row in data["results"]}
+    assert by_id[102250]["status"] == "found"
+    assert by_id[102250]["deal"]["linked_policy_ids"] == [ids["auto"]]
+    assert by_id[70001]["status"] == "found"
+    assert by_id[70001]["deal"]["pipeline"] == "service_request"
+    assert by_id[70001]["deal"]["subject"] == "Request documents"
+    assert "responsible_agent" not in by_id[70001]["deal"]
+    for missing in (999_001, 999_002):
+        assert by_id[missing] == {"deal_id": missing, "status": "not_found", "deal": None}
+
+    evidence_deals = {
+        item["id"] for item in outcome.envelope["evidence"] if item["kind"] == "crm_deal"
+    }
+    assert evidence_deals == {102250, 70001, *range(96_001, 96_009)}
+    assert {"kind": "policy", "id": ids["auto"]} in outcome.envelope["evidence"]
+
+
+def test_deal_get_list_caps_oversized_results_within_byte_limit(world):
+    fake = world[4]
+    requested: list[int] = []
+    for n in range(1, 31):
+        did = 97_000 + n
+        requested.append(did)
+        fake.extra_deals.append(
+            _general(
+                did,
+                "WON",
+                number=f"SYN700{n:02d} " + ("LEGACY-NUM-" * 20),
+                title=f"Large Fleet Deal {n:02d} " + ("Transcontinental " * 10),
+            )
+        )
+    outcome = execute(world, "crm_deal_get", {"deal_ids": requested})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["requested"] == 30
+    assert data["omitted"] > 0
+    assert data["returned"] + data["omitted"] == 30
+    assert outcome.envelope["has_more"] is True
+    assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8")) <= 24_576
+    kept_deal_ids = {row["deal_id"] for row in data["results"] if row["status"] == "found"}
+    evidence_deals = {
+        item["id"] for item in outcome.envelope["evidence"] if item["kind"] == "crm_deal"
+    }
+    assert evidence_deals == kept_deal_ids
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"deal_id": 102250, "deal_ids": [102250]},
+        {"policy_id": 1, "deal_ids": [102250]},
+        {"deal_id": 102250, "policy_id": 1},
+        {"deal_ids": []},
+        {"deal_ids": list(range(1, 32))},
+        {"deal_ids": [102250, 0]},
+        {"deal_ids": [-5]},
+        {"deal_ids": ["102250"]},
+    ],
+)
+def test_deal_get_list_validation_rejects_bad_inputs(world, args):
+    fake = world[4]
+    outcome = execute(world, "crm_deal_get", args)
+    assert outcome.status == "invalid_arguments", outcome.envelope
+    assert fake.calls == []
+
+
+def test_open_activities_list_fetches_many_deals_in_one_call_keeps_order_and_reports_not_found(
+    world,
+):
+    fake = world[4]
+    fake.activities.clear()
+    requested: list[int] = []
+    for n in range(1, 13):
+        did = 98_000 + n
+        requested.append(did)
+        fake.extra_deals.append(_general(did, "PREPARATION", number=f"SYN800{n:02d}"))
+        if n in (1, 3, 5, 7, 9, 11):
+            fake.activities.append(
+                {
+                    "ID": 500 + n,
+                    "OWNER_TYPE_ID": 2,
+                    "OWNER_ID": did,
+                    "SUBJECT": f"Follow up on renewal #{did}",
+                    "DEADLINE": f"2026-11-{10 + n:02d}T10:00:00-05:00",
+                    "COMPLETED": "N",
+                    "RESPONSIBLE_ID": 172,
+                    "PROVIDER_ID": "CRM_TODO",
+                }
+            )
+        elif n == 2:
+            # Completed activity must be excluded.
+            fake.activities.append(
+                {
+                    "ID": 599,
+                    "OWNER_TYPE_ID": 2,
+                    "OWNER_ID": did,
+                    "SUBJECT": "Completed call",
+                    "DEADLINE": "2026-11-12T10:00:00-05:00",
+                    "COMPLETED": "Y",
+                    "RESPONSIBLE_ID": 172,
+                    "PROVIDER_ID": "CRM_TODO",
+                }
+            )
+
+    outcome = execute(world, "crm_open_activities", {"deal_ids": requested})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert (data["requested"], data["returned"], data["found"], data["not_found"]) == (
+        12,
+        12,
+        6,
+        6,
+    )
+    assert data["omitted"] == 0 and outcome.envelope["has_more"] is False
+    assert [row["deal_id"] for row in data["results"]] == requested
+
+    activity_calls = [p for m, p in fake.calls if m == "crm.activity.list"]
+    assert len(activity_calls) == 1
+    assert activity_calls[0]["filter"]["OWNER_TYPE_ID"] == 2
+    assert activity_calls[0]["filter"]["@OWNER_ID"] == requested
+
+    by_id = {row["deal_id"]: row for row in data["results"]}
+    assert by_id[98_001]["status"] == "found"
+    assert by_id[98_001]["deal"]["deal_id"] == 98_001
+    assert [a["activity_id"] for a in by_id[98_001]["activities"]] == [501]
+    assert by_id[98_002]["status"] == "not_found"
+    assert by_id[98_002]["activities"] == []
+    evidence_ids = {item["id"] for item in outcome.envelope["evidence"]}
+    assert evidence_ids == {98_001, 98_003, 98_005, 98_007, 98_009, 98_011}
+
+
+def test_open_activities_list_caps_oversized_results_within_byte_limit(world):
+    fake = world[4]
+    fake.activities.clear()
+    requested: list[int] = []
+    for n in range(1, 31):
+        did = 99_000 + n
+        requested.append(did)
+        fake.extra_deals.append(
+            _general(did, "PREPARATION", number=f"SYN900{n:02d}", title=f"Carrier {n:02d} " * 8)
+        )
+        for idx in range(2):
+            fake.activities.append(
+                {
+                    "ID": 7000 + n * 10 + idx,
+                    "OWNER_TYPE_ID": 2,
+                    "OWNER_ID": did,
+                    "SUBJECT": f"Urgent renewal follow-up {n:02d}-{idx} " + ("detail " * 40),
+                    "DEADLINE": "2026-11-20T10:00:00-05:00",
+                    "COMPLETED": "N",
+                    "RESPONSIBLE_ID": 172,
+                    "PROVIDER_ID": "CRM_TODO",
+                }
+            )
+    outcome = execute(world, "crm_open_activities", {"deal_ids": requested})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["requested"] == 30
+    assert data["omitted"] > 0
+    assert data["returned"] + data["omitted"] == 30
+    assert outcome.envelope["has_more"] is True
+    assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8")) <= 24_576
+    kept_found_ids = {row["deal_id"] for row in data["results"] if row["status"] == "found"}
+    assert {item["id"] for item in outcome.envelope["evidence"]} == kept_found_ids
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"deal_id": 102250, "deal_ids": [102250]},
+        {"deal_ids": []},
+        {"deal_ids": list(range(1, 32))},
+        {"deal_ids": [102250, 0]},
+        {"deal_ids": [-1]},
+        {"deal_ids": ["102250"]},
+    ],
+)
+def test_open_activities_list_validation_rejects_bad_inputs(world, args):
+    fake = world[4]
+    outcome = execute(world, "crm_open_activities", args)
+    assert outcome.status == "invalid_arguments", outcome.envelope
+    assert fake.calls == []
+
+
+def test_open_activities_list_agent_turn_finishes_twelve_deals_within_request_limit(world):
+    from core.agent_models import AgentRun
+
+    engine, _, context, runtime, fake = world
+    fake.activities.clear()
+    deal_ids = [94_000 + n for n in range(1, 13)]
+    for idx, did in enumerate(deal_ids, start=1):
+        fake.extra_deals.append(_general(did, "PREPARATION", number=f"SYNA0{idx:02d}"))
+        if idx <= 4:
+            fake.activities.append(
+                {
+                    "ID": 8000 + idx,
+                    "OWNER_TYPE_ID": 2,
+                    "OWNER_ID": did,
+                    "SUBJECT": f"Call customer for deal #{did}",
+                    "DEADLINE": "2026-11-20T10:00:00-05:00",
+                    "COMPLETED": "N",
+                    "RESPONSIBLE_ID": 172,
+                    "PROVIDER_ID": "CRM_TODO",
+                }
+            )
+
+    async def stream(messages, info):
+        returned = [p for m in messages for p in m.parts if p.part_kind == "tool-return"]
+        if not returned:
+            yield {
+                0: DeltaToolCall(
+                    name="crm_open_activities",
+                    json_args=json.dumps({"deal_ids": deal_ids}),
+                )
+            }
+            return
+        data = returned[-1].content["data"]
+        lines = [
+            f"- #{row['deal_id']}: {len(row['activities'])} open"
+            if row["status"] == "found"
+            else f"- #{row['deal_id']}: no open tasks"
+            for row in data["results"]
+        ]
+        yield "\n".join(lines)
+
+    runtime.agent.runtime_factory = lambda s: PydanticAIRuntime(
+        FunctionModel(stream_function=stream)
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+    command = TurnCommand(
+        message="Check open tasks on these 12 deals: " + ", ".join(f"#{d}" for d in deal_ids),
+        expected_version=1,
+        idempotency_key="r" * 20,
+    )
+
+    async def turn():
+        admission = await service.admit(session["id"], command)
+        events = [event async for event in service.stream(admission, command)]
+        return admission, events
+
+    admission, events = asyncio.run(turn())
+    tool_starts = [e for e in events if e["type"] == "tool.started"]
+    assert len(tool_starts) == 1
+    assert events[-1]["type"] == "run.completed"
+    answer = events[-1]["text"]
+    assert "#94001: 1 open" in answer and "#94012: no open tasks" in answer
+    with UnitOfWork(engine) as uow:
+        run_row = uow.session.get(AgentRun, admission.run_id)
+        assert run_row.status == "completed"
+        assert run_row.model_requests == 2
+        assert run_row.model_requests <= 8
+    assert len([m for m, _ in fake.calls if m == "crm.activity.list"]) == 1
+
+
+def test_unknown_stage_messages_match_pipeline_specific_wording(world):
+    """Pin General vs Customer Service unknown-stage error phrasing verbatim."""
+    gen = execute(world, "crm_deal_list", {"stage": "NoSuchStage"})
+    assert gen.status == "rejected"
+    assert gen.envelope["message"].startswith("No General pipeline stage name contains that text.")
+
+    cs = execute(world, "crm_service_requests", {"stage": "NoSuchStage"})
+    assert cs.status == "rejected"
+    assert cs.envelope["message"].startswith("No Customer Service stage contains that text.")
+
+
+def test_deal_get_list_interleaves_each_deal_with_its_linked_policies(world):
+    """Pin batch crm_deal_get evidence ordering: each deal immediately followed by its policies."""
+    engine, ids, _, _, fake = world
+    with UnitOfWork(engine) as uow:
+        uow.session.get(Policy, ids["auto"]).bitrix_deal_id = "102250"
+        uow.commit()
+    fake.extra_deals.append(
+        {
+            "id": 102251,
+            "categoryId": 0,
+            "title": "Second Deal",
+            "stageId": "WON",
+            "assignedById": 7,
+            "createdTime": "2026-09-01T10:00:00",
+        }
+    )
+    out = execute(world, "crm_deal_get", {"deal_ids": [102250, 102251]})
+    assert out.status == "ok", out.envelope
+    assert out.envelope["evidence"] == [
+        {"kind": "crm_deal", "id": 102250},
+        {"kind": "policy", "id": ids["auto"]},
+        {"kind": "crm_deal", "id": 102251},
+    ]
+
+
+def test_people_truncation_notes_and_open_activities_deal_ids_over_100_staff(world, monkeypatch):
+    """Pin crm_deal_counts truncation wording and N3 truncated.by_responsible on deal_ids >100 staff."""
+    from core.application.agent.features import bitrix as bitrix_feature
+
+    assert bitrix_feature._people_trunc_note(
+        "sales_manager", 100, 110, in_null=False, deal_counts=True
+    ) == (
+        "Only 100 of the 110 people, in name order, are counted by name (10 omitted), "
+        "so sales_manager null is left out. Pass sales_manager to count one of them."
+    )
+    assert bitrix_feature._people_trunc_note("responsible", 100, 110, in_null=False) == (
+        "Only 100 of the 110 people, in name order, are counted by name (10 omitted), "
+        "so responsible null is left out; pass responsible to count one of the others."
+    )
+
+    many_staff = [
+        {
+            "ID": str(1000 + i),
+            "NAME": f"Staff{i:03d}",
+            "LAST_NAME": "Person",
+            "ACTIVE": True,
+            "USER_TYPE": "employee",
+        }
+        for i in range(110)
+    ]
+    monkeypatch.setattr(sys.modules[__name__], "STAFF", many_staff)
+    out = execute(world, "crm_open_activities", {"deal_ids": [102250], "by_responsible": True})
+    assert out.status == "ok", out.envelope
+    assert out.envelope["data"]["truncated"] == {
+        "by_responsible": {"counted": 100, "total": 110, "omitted": 10}
+    }
+    assert any(
+        "Only 100 of the 110 people, in name order, are counted by name (10 omitted), so responsible null is left out;"
+        in note
+        for note in out.envelope["limitations"]
+    )
+
+
+def test_crm_deal_counts_person_filter_and_envelope_key_orders(world):
+    """Pin raw serialized JSON key order for crm_deal_counts person filters and other fixed envelopes."""
+    _, ids, _, _, _ = world
+
+    counts = execute(world, "crm_deal_counts", {"back_office": "Roberta Nash"})
+    assert counts.status == "ok", counts.envelope
+    raw_counts = json.dumps(counts.envelope, ensure_ascii=False, separators=(",", ":"))
+    assert '"back_office":{"bitrix_user_id":544,"name":"Roberta Nash"}' in raw_counts
+
+    reqs = execute(world, "crm_service_requests", {"responsible": "Roberta Nash"})
+    assert reqs.status == "ok", reqs.envelope
+    assert list(reqs.envelope["data"].keys()) == [
+        "matched_by",
+        "status_filter",
+        "filters",
+        "total",
+        "page",
+        "returned",
+        "requests",
+        "responsible",
+    ]
+    raw_reqs = json.dumps(reqs.envelope, ensure_ascii=False, separators=(",", ":"))
+    assert '"responsible":{"bitrix_user_id":544,"name":"Roberta Nash"}' in raw_reqs
+
+    acts = execute(world, "crm_open_activities", {"deal_ids": [102250], "by_responsible": True})
+    assert acts.status == "ok", acts.envelope
+    act_keys = list(acts.envelope["data"].keys())
+    assert act_keys.index("results") < act_keys.index("by_responsible")
+
+    pol = execute(
+        world, "policy_get", {"policy_id": ids["auto"], "sections": ["summary", "vehicles"]}
+    )
+    assert pol.status == "ok", pol.envelope
+    assert list(pol.envelope["data"]["summary"].keys())[:10] == [
+        "policy_number",
+        "insured_name",
+        "business_name",
+        "insured_street",
+        "insured_city",
+        "insured_state",
+        "insured_zip",
+        "policy_state",
+        "customer_id",
+        "customer_name",
+    ]
+    assert list(pol.envelope["data"]["vehicles"]["items"][0].keys()) == [
+        "vehicle_id",
+        "year",
+        "make",
+        "model",
+        "vin",
+        "vehicle_type",
+        "gvw",
+    ]
+
+    cust = execute(world, "customer_get", {"customer_id": ids["rebber"], "include_contacts": True})
+    assert cust.status == "ok", cust.envelope
+    assert list(cust.envelope["data"].keys()) == [
+        "customer_id",
+        "full_name",
+        "needs_real_name_entry",
+        "account",
+        "party",
+        "entities_total",
+        "entities",
+        "aliases_total",
+        "aliases",
+        "certificates",
+        "policies",
+        "contacts",
+    ]
+
+    jobs = execute(world, "coi_job_list", {})
+    assert jobs.status == "ok", jobs.envelope
+    assert list(jobs.envelope["data"].keys()) == ["total", "returned", "jobs"]
+
+
+def test_staff_first_rule_in_crm_instructions_and_bitrix_skill():
+    """Pin the staff-first, customers-second rule in CRM INSTRUCTIONS and bitrix-questions.md."""
+    from pathlib import Path
+
+    from core.application.agent.features import bitrix as bitrix_feature
+
+    for text in (
+        bitrix_feature.INSTRUCTIONS,
+        Path("core/application/agent/knowledge/bitrix-questions.md").read_text(encoding="utf-8"),
+    ):
+        assert "staff member first" in text
+        assert "sales_manager" in text and "responsible_agent" in text and "back_office" in text
+        assert "crm_deal_counts" in text and "crm_open_activities" in text
+        assert "unknown-person refusal" in text
+        assert "customer_search" in text and "crm_customer_search" in text
+        assert "one company's few" in text
+    assert (
+        "Whenever you mention a deal or service request, write its id (a request's request_id is its\n"
+        "deal id), for example #70006." in bitrix_feature.INSTRUCTIONS
+    )
+
+
+def test_unknown_person_refusal_mentions_staff_and_customer_search_fallback(world):
+    """Pin crm.unknown_person refusal wording: clarifies no staff matched and suggests customer search."""
+    out = execute(world, "crm_deal_counts", {"responsible_agent": "Harlan Brooks"})
+    assert out.status == "rejected"
+    assert out.envelope["error_code"] == "crm.unknown_person"
+    assert out.envelope["message"] == (
+        "No staff member by that name is known here or among Bitrix's active staff. "
+        "If this is a customer, search customers next (customer_search, then crm_customer_search). "
+        "Otherwise check the spelling or give part of the name; someone no longer active needs their Bitrix user id."
+    )
