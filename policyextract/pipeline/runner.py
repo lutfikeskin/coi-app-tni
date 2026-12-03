@@ -106,8 +106,11 @@ class ExtractionPipeline:
             logger.debug(f"best-effort step skipped: {type(exc).__name__}")
 
     def _open_pdf(self, file_bytes: bytes, pdf_document: SandboxedPdf | None):
-        """The PDF reader for one run; a host may read through its own sandbox."""
-        return PdfProcessor(file_bytes, document=pdf_document)
+        """The PDF reader for one run; a host may read through its own sandbox.
+
+        The library reader reads with this extractor's page cap and sandbox limits.
+        """
+        return PdfProcessor(file_bytes, document=pdf_document, config=self._config)
 
     def _open_result_cache(self):
         """The result cache for one run, or None to run without one."""

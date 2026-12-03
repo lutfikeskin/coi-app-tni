@@ -14,8 +14,10 @@ pipeline moved into the library (Milestone 3b), the application's pipeline
 ``_open_pdf`` seam, so uploads keep the ``PDF_SANDBOX_*`` limits, the whitelisted child
 environment and the application's errors, which the job runner's ``invalid_pdf`` and
 ``unsafe_pdf`` mapping and the 415 handler catch. The library runner on its own reads
-with the library's ``PdfProcessor`` and default reader, which use the library defaults,
-give the child only ``LANG`` and raise the library's errors.
+with the library's ``PdfProcessor`` and default reader, which take the runner's
+``ExtractorConfig`` limits (page cap, deadline, memory cap), give the child only
+``LANG`` and raise the library's errors. This subclass ignores that config: the
+application's reader applies the ``PDF_SANDBOX_*`` limits and ``DEFAULT_MAX_PDF_PAGES``.
 """
 
 from core.platform.pdf_sandbox import SandboxedPdf, read_pdf
