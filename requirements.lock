@@ -30,6 +30,8 @@ botocore==1.43.89
     # via
     #   boto3
     #   s3transfer
+build==1.6.1
+    # via -r requirements-dev.txt
 celery==5.6.3
     # via -r requirements.txt
 certifi==2026.7.22
@@ -56,8 +58,9 @@ click-plugins==1.1.1.2
     # via celery
 click-repl==0.3.0
     # via celery
-colorama==0.4.6 ; sys_platform == 'win32'
+colorama==0.4.6 ; os_name == 'nt' or sys_platform == 'win32'
     # via
+    #   build
     #   loguru
     #   pytest
 cryptography==50.0.1
@@ -185,6 +188,7 @@ opentelemetry-api==1.44.0
     #   pydantic-ai-slim
 packaging==26.3
     # via
+    #   build
     #   kombu
     #   pytest
 pandas==3.0.5
@@ -240,6 +244,8 @@ pyparsing==3.3.2
     # via httplib2
 pypdf==6.18.0
     # via -r requirements.txt
+pyproject-hooks==1.3.3
+    # via build
 pytest==9.1.1
     # via
     #   -r requirements-dev.txt

@@ -1,0 +1,39 @@
+# Packaging manifest of the policyextract wheel. It holds no tool configuration:
+# Ruff stays configured only by ruff.toml at the repository root.
+# scripts/build_library.py copies this file, README.md, LICENSE and policyextract/
+# into artifacts/library-build/ and builds there.
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "policyextract"
+dynamic = ["version"]
+description = "Insurance document extraction: PDF in, typed and validated policy data out."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
+classifiers = [
+    # PyPI refuses any upload that carries this classifier.
+    "Private :: Do Not Upload",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+# Lower bounds are the versions pinned in requirements.lock.
+dependencies = [
+    "filelock>=3.32.5",
+    "pypdf>=6.18.0",
+]
+
+[project.optional-dependencies]
+gemini = ["google-genai>=2.25.0"]
+# Reserved for the evaluation tooling of Milestone 5.
+eval = []
+
+# The version is the __version__ string in policyextract/__init__.py.
+[tool.hatch.version]
+path = "policyextract/__init__.py"
+

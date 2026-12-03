@@ -20,7 +20,9 @@ from policyextract import errors
 from policyextract._redaction import error_summary
 from policyextract.config import ExtractorConfig
 
-LIBRARY_ROOT = Path(__file__).resolve().parents[2] / "policyextract"
+# The imported package: the source tree in the repository, the installed wheel in
+# the isolated library check.
+LIBRARY_ROOT = Path(errors.__file__).resolve().parent
 
 
 def test_error_hierarchy() -> None:
@@ -139,7 +141,9 @@ def _environment_reads(path: Path) -> list[str]:
 
 def test_library_reads_no_environment_variables() -> None:
     problems = []
-    for path in sorted(LIBRARY_ROOT.rglob("*.py")):
+    sources = sorted(LIBRARY_ROOT.rglob("*.py"))
+    assert len(sources) > 100, LIBRARY_ROOT
+    for path in sources:
         relative = path.relative_to(LIBRARY_ROOT.parent).as_posix()
         problems.extend(f"{relative}:{problem}" for problem in _environment_reads(path))
     assert not problems, problems

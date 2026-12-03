@@ -15,9 +15,12 @@ import logging
 from importlib.resources import files
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.needs_app
 def test_packaged_carrier_hints_match_the_app_copy_byte_for_byte() -> None:
     app_copy = (REPO_ROOT / "data" / "carrier_hints.json").read_bytes()
     packaged = files("policyextract.resources").joinpath("carrier_hints.json").read_bytes()
@@ -31,6 +34,7 @@ def test_carrier_hints_digest_reads_the_packaged_resource() -> None:
     assert static_carrier_hints_digest() == hashlib.sha256(packaged).hexdigest()[:12]
 
 
+@pytest.mark.needs_app
 def test_contract_shims_re_export_the_library_objects() -> None:
     import core.extraction_contract as core_contract
     import modules.extraction.extraction_contract as module_contract
@@ -50,6 +54,7 @@ def test_contract_shims_re_export_the_library_objects() -> None:
     assert library_contract.LIBRARY_VERSION == __import__("policyextract").__version__
 
 
+@pytest.mark.needs_app
 def test_taxonomy_shim_re_exports_the_library_objects() -> None:
     import core.document_taxonomy as core_taxonomy
     import policyextract.taxonomy as library_taxonomy
@@ -58,6 +63,7 @@ def test_taxonomy_shim_re_exports_the_library_objects() -> None:
     assert core_taxonomy.EXTRACTION_GOAL_GROUPS is library_taxonomy.EXTRACTION_GOAL_GROUPS
 
 
+@pytest.mark.needs_app
 def test_telemetry_re_exports_the_library_redaction_helpers() -> None:
     import policyextract._redaction as redaction
     from core import telemetry
@@ -81,6 +87,7 @@ def test_telemetry_re_exports_the_library_redaction_helpers() -> None:
         assert getattr(telemetry, name) is getattr(redaction, name), name
 
 
+@pytest.mark.needs_app
 def test_policy_type_helper_is_one_object_for_every_caller() -> None:
     from core.application import policy_normalization
     from modules.extraction import document_routing, extraction_postprocess
@@ -115,11 +122,13 @@ def _ontology_shim_pairs():
     )
 
 
+@pytest.mark.needs_app
 def test_ontology_shims_re_export_the_library_objects() -> None:
     for shim, library in _ontology_shim_pairs():
         _assert_shim_re_exports(shim, library)
 
 
+@pytest.mark.needs_app
 def test_ontology_shims_cover_every_public_library_name() -> None:
     for shim, library in _ontology_shim_pairs():
         tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
@@ -136,6 +145,7 @@ def test_ontology_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_commercial_auto_constraint_is_one_object_on_every_path() -> None:
     import core.coverage_ontology as core_registry
     from modules.extraction.products.commercial_auto import (
@@ -150,6 +160,7 @@ def test_commercial_auto_constraint_is_one_object_on_every_path() -> None:
     assert package_constraint is COMMERCIAL_AUTO_CONSTRAINT
 
 
+@pytest.mark.needs_app
 def test_policy_limits_keeps_the_orm_helpers_and_re_exports_the_library_ones() -> None:
     import core.coverage_persistence as persistence
     import core.policy_limits as app_limits
@@ -225,6 +236,7 @@ def _model_and_util_shim_pairs():
 _APP_WRAPPERS = {("utils.vehicle_utils", "refine_vehicle_type")}
 
 
+@pytest.mark.needs_app
 def test_model_and_util_shims_re_export_the_library_objects() -> None:
     shared = 0
     for shim, library in _model_and_util_shim_pairs():
@@ -237,6 +249,7 @@ def test_model_and_util_shims_re_export_the_library_objects() -> None:
     assert shared >= 50, shared
 
 
+@pytest.mark.needs_app
 def test_model_and_util_shims_cover_every_public_library_name() -> None:
     for shim, library in _model_and_util_shim_pairs():
         tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
@@ -259,6 +272,7 @@ def test_model_and_util_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_content_types_are_one_object_on_every_path() -> None:
     import core.canonical_policy as package
     from policyextract.model import _support, content
@@ -278,6 +292,7 @@ def test_content_types_are_one_object_on_every_path() -> None:
     assert package.CanonicalPolicyError is _support.CanonicalPolicyError
 
 
+@pytest.mark.needs_app
 def test_app_refine_vehicle_type_passes_the_patchable_nhtsa_decoder(monkeypatch) -> None:
     import utils.vehicle_utils as app_vehicle
     from policyextract._util import vehicle
@@ -317,6 +332,7 @@ def test_app_refine_vehicle_type_passes_the_patchable_nhtsa_decoder(monkeypatch)
     assert calls == [vin]
 
 
+@pytest.mark.needs_app
 def test_library_model_and_utils_hold_no_app_state() -> None:
     import utils.vehicle_utils as app_vehicle
     from policyextract._util import vehicle
@@ -327,6 +343,7 @@ def test_library_model_and_utils_hold_no_app_state() -> None:
         assert not hasattr(vehicle, name), name
 
 
+@pytest.mark.needs_app
 def test_provider_contract_shim_re_exports_the_library_objects() -> None:
     import modules.extraction.provider as shim
     from policyextract import providers
@@ -339,6 +356,7 @@ def test_provider_contract_shim_re_exports_the_library_objects() -> None:
     assert base.TokenUsage.__module__ == "policyextract.providers.base"
 
 
+@pytest.mark.needs_app
 def test_pdf_shims_re_export_the_library_objects() -> None:
     import core.platform.pdf_sandbox as sandbox_shim
     import modules.extraction.pdf_ops as ops_shim
@@ -416,11 +434,13 @@ def _pipeline_leaf_shim_pairs():
     )
 
 
+@pytest.mark.needs_app
 def test_pipeline_leaf_shims_re_export_the_library_objects() -> None:
     for shim, library in _pipeline_leaf_shim_pairs():
         _assert_shim_re_exports(shim, library)
 
 
+@pytest.mark.needs_app
 def test_pipeline_leaf_shims_cover_every_public_library_name() -> None:
     for shim, library in _pipeline_leaf_shim_pairs():
         if hasattr(library, "__all__"):
@@ -440,6 +460,7 @@ def test_pipeline_leaf_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_pipeline_leaf_shims_keep_the_names_callers_reach_through_them() -> None:
     import modules.extraction.coverage_text_candidates as shim_candidates
     import modules.extraction.extraction_postprocess as shim_postprocess
@@ -454,6 +475,7 @@ def test_pipeline_leaf_shims_keep_the_names_callers_reach_through_them() -> None
         assert callable(getattr(coverage_text_candidates, name)), name
 
 
+@pytest.mark.needs_app
 def test_validation_shim_package_shares_the_library_code_registry() -> None:
     import modules.extraction.validation as shim_validation
     import modules.extraction.validation.result as shim_result
@@ -506,6 +528,7 @@ def _assembly_shim_pairs():
     )
 
 
+@pytest.mark.needs_app
 def test_assembly_shims_re_export_the_library_objects() -> None:
     for shim, library in _assembly_shim_pairs():
         if shim.__name__ == "core.extraction_canonical":
@@ -517,6 +540,7 @@ def test_assembly_shims_re_export_the_library_objects() -> None:
         _assert_shim_re_exports(shim, library)
 
 
+@pytest.mark.needs_app
 def test_assembly_shims_cover_every_public_library_name() -> None:
     for shim, library in _assembly_shim_pairs():
         if hasattr(library, "__all__"):
@@ -534,6 +558,7 @@ def test_assembly_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_assembly_shims_keep_the_entry_points_tests_and_the_runner_import() -> None:
     import modules.extraction.extraction_assembly as shim_assembly
     import modules.extraction.gl_flat_limits as shim_gl
@@ -559,6 +584,7 @@ def test_assembly_shims_keep_the_entry_points_tests_and_the_runner_import() -> N
         assert getattr(shim, name) is getattr(library, name), name
 
 
+@pytest.mark.needs_app
 def test_assembly_uses_the_library_vehicle_refinement_and_vin_binding() -> None:
     import utils.vehicle_utils as app_vehicle
     from policyextract._util import vehicle
@@ -574,6 +600,7 @@ def test_assembly_uses_the_library_vehicle_refinement_and_vin_binding() -> None:
     )
 
 
+@pytest.mark.needs_app
 def test_core_extraction_canonical_keeps_its_canonicalization() -> None:
     import core.extraction_canonical as core_canonical
 
@@ -626,11 +653,13 @@ def _prompting_and_product_shim_pairs():
     )
 
 
+@pytest.mark.needs_app
 def test_prompting_and_product_shims_re_export_the_library_objects() -> None:
     for shim, library in _prompting_and_product_shim_pairs():
         _assert_shim_re_exports(shim, library)
 
 
+@pytest.mark.needs_app
 def test_prompting_and_product_shims_cover_every_public_library_name() -> None:
     for shim, library in _prompting_and_product_shim_pairs():
         if hasattr(library, "__all__"):
@@ -650,6 +679,7 @@ def test_prompting_and_product_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_product_registry_is_one_state_on_every_path() -> None:
     import modules.extraction.product_profiles as shim_product_profiles
     from modules.extraction.products import commercial_auto as app_package
@@ -675,6 +705,7 @@ def test_product_registry_is_one_state_on_every_path() -> None:
     assert app_package.COMMERCIAL_AUTO_FULL_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
 
 
+@pytest.mark.needs_app
 def test_schemas_shim_keeps_the_lazy_complete_policy_schema() -> None:
     import modules.extraction.schemas as shim_schemas
     from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
@@ -691,6 +722,7 @@ def test_schemas_shim_keeps_the_lazy_complete_policy_schema() -> None:
     )
 
 
+@pytest.mark.needs_app
 def test_compact_registry_json_keeps_one_lru_cache() -> None:
     import modules.extraction.coverage_registry_minify as shim_minify
     from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
@@ -783,11 +815,13 @@ def _routing_and_hint_shim_pairs():
     )
 
 
+@pytest.mark.needs_app
 def test_routing_and_hint_shims_re_export_the_library_objects() -> None:
     for shim, library in _routing_and_hint_shim_pairs():
         _assert_shim_re_exports(shim, library)
 
 
+@pytest.mark.needs_app
 def test_routing_and_hint_shims_cover_every_public_library_name() -> None:
     for shim, library in _routing_and_hint_shim_pairs():
         tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
@@ -802,6 +836,7 @@ def test_routing_and_hint_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_routing_shim_keeps_the_policy_type_helper_it_imported() -> None:
     import modules.extraction.document_routing as shim_routing
     from policyextract import routing
@@ -877,6 +912,7 @@ def test_carrier_knowledge_base_reads_an_explicit_path_without_writing(
 # --- Milestone 3b, step 5a: the runner's app-side helpers ------------------------
 
 
+@pytest.mark.needs_app
 def test_telemetry_re_exports_the_library_correlation_id() -> None:
     from core import telemetry
     from core.application import extraction_runs
@@ -900,6 +936,7 @@ def test_library_correlation_id_keeps_its_format() -> None:
     assert new_correlation_id("llm") != new_correlation_id("llm")
 
 
+@pytest.mark.needs_app
 def test_local_cache_re_exports_the_library_cache_scope() -> None:
     from modules.extraction import extraction_local_cache, pipeline
     from policyextract.pipeline import cache_keys
@@ -915,6 +952,7 @@ def test_local_cache_re_exports_the_library_cache_scope() -> None:
     assert scope("personal_auto", "coi") == "manual_personal_auto_coi"
 
 
+@pytest.mark.needs_app
 def test_library_result_cache_key_matches_the_app_cache_key() -> None:
     from modules.extraction.cache_version import CACHE_VERSION
     from modules.extraction.extraction_local_cache import ExtractionCache
@@ -932,6 +970,7 @@ def test_library_result_cache_key_matches_the_app_cache_key() -> None:
         assert result_cache_key(CACHE_VERSION, scope, file_hash) == expected
 
 
+@pytest.mark.needs_app
 def test_soft_time_limit_is_one_object_across_the_app_extraction_modules() -> None:
     import inspect
 
@@ -947,6 +986,7 @@ def test_soft_time_limit_is_one_object_across_the_app_extraction_modules() -> No
     assert host_config.app_extractor_config({}).reraise == (soft_limit,)
 
 
+@pytest.mark.needs_app
 def test_host_config_and_host_hooks_do_not_import_the_pipeline() -> None:
     from modules.extraction import host_config, host_hooks
 
@@ -961,6 +1001,7 @@ def test_host_config_and_host_hooks_do_not_import_the_pipeline() -> None:
         assert "modules.extraction.pipeline" not in imported, module.__name__
 
 
+@pytest.mark.needs_app
 def test_extraction_context_carries_an_optional_run_handle() -> None:
     from modules.extraction.extraction_types import ExtractionContext
 
@@ -984,11 +1025,13 @@ def _runner_shim_pairs():
     )
 
 
+@pytest.mark.needs_app
 def test_runner_shims_re_export_the_library_objects() -> None:
     for shim, library in _runner_shim_pairs():
         _assert_shim_re_exports(shim, library)
 
 
+@pytest.mark.needs_app
 def test_runner_shims_cover_every_public_library_name() -> None:
     for shim, library in _runner_shim_pairs():
         tree = ast.parse(Path(library.__file__).read_text(encoding="utf-8"))
@@ -1005,6 +1048,7 @@ def test_runner_shims_cover_every_public_library_name() -> None:
         assert not missing, (shim.__name__, missing)
 
 
+@pytest.mark.needs_app
 def test_cache_version_shim_keeps_the_private_names_tests_read() -> None:
     import modules.extraction.cache_version as shim
     from policyextract.pipeline import cache_version
@@ -1034,6 +1078,7 @@ def test_cache_version_hashes_only_files_inside_the_package() -> None:
     assert cache_version._ASSEMBLY_HASH_FILES[1] == package_root / "pipeline" / "runner.py"
 
 
+@pytest.mark.needs_app
 def test_app_pipeline_is_a_partial_shim_over_the_library_runner() -> None:
     from modules.extraction import extraction_local_cache, host_config, pdf_ops
     from modules.extraction import pipeline as adapter
@@ -1053,6 +1098,7 @@ def test_app_pipeline_is_a_partial_shim_over_the_library_runner() -> None:
     assert callable(adapter.process_pdf)
 
 
+@pytest.mark.needs_app
 def test_app_pipeline_wires_the_application_hooks() -> None:
     from unittest.mock import MagicMock
 
@@ -1084,6 +1130,7 @@ def test_app_pipeline_wires_the_application_hooks() -> None:
     )
 
 
+@pytest.mark.needs_app
 def test_app_pipeline_reads_through_the_application_reader_and_cache(monkeypatch) -> None:
     from unittest.mock import MagicMock
 
@@ -1106,6 +1153,7 @@ def test_app_pipeline_reads_through_the_application_reader_and_cache(monkeypatch
     cache.save.assert_called_once_with("h" * 64, {"k": 1}, "auto")
 
 
+@pytest.mark.needs_app
 def test_app_pipeline_imports_no_gemini_adapter_or_redaction() -> None:
     from modules.extraction import pipeline as adapter
 
@@ -1141,6 +1189,7 @@ def test_library_runner_defaults_to_in_process_hooks() -> None:
     assert pipeline._cache_put(None, "h", "auto", {}) is None
 
 
+@pytest.mark.needs_app
 def test_library_runner_cache_key_matches_the_app_cache_key() -> None:
     from unittest.mock import MagicMock
 
@@ -1207,6 +1256,7 @@ def test_moved_runner_modules_hold_no_app_persistence() -> None:
 # --- Milestone 3c: the Gemini adapter --------------------------------------------------
 
 
+@pytest.mark.needs_app
 def test_gemini_transport_is_a_partial_shim_over_the_library_provider() -> None:
     from unittest.mock import MagicMock
 
@@ -1271,6 +1321,7 @@ def _imported_and_called_names(path: Path) -> tuple[set[str], set[str]]:
     return imported, called
 
 
+@pytest.mark.needs_app
 def test_runner_strategy_and_app_pipeline_neither_import_nor_build_the_gemini_adapter() -> None:
     for relative in _GEMINI_ADAPTER_FREE_FILES:
         path = REPO_ROOT / relative
@@ -1369,12 +1420,14 @@ def _has_one_line_marker(source: str) -> bool:
     return any(SHIM_MARKER in line for line in source.splitlines())
 
 
+@pytest.mark.needs_app
 def test_every_shim_carries_the_one_line_milestone_9_marker() -> None:
     for relative in sorted(_MARKED_SHIMS):
         source = (REPO_ROOT / relative).read_text(encoding="utf-8")
         assert _has_one_line_marker(source), relative
 
 
+@pytest.mark.needs_app
 def test_no_app_module_wraps_the_milestone_9_marker() -> None:
     mentions = set()
     for root in _SHIM_ROOTS:
@@ -1387,6 +1440,7 @@ def test_no_app_module_wraps_the_milestone_9_marker() -> None:
     assert mentions >= _MARKED_SHIMS, sorted(_MARKED_SHIMS - mentions)
 
 
+@pytest.mark.needs_app
 def test_marked_shim_list_is_exactly_the_app_files_carrying_the_marker() -> None:
     # The other direction of the check above: an app file that carries the marker but
     # is missing from _MARKED_SHIMS would escape the Milestone 9 inventory.
@@ -1464,6 +1518,7 @@ _MILESTONE_3B_SHIMS = frozenset(
 )
 
 
+@pytest.mark.needs_app
 def test_every_milestone_3b_old_path_is_a_marked_shim() -> None:
     assert _MILESTONE_3B_SHIMS <= _MARKED_SHIMS, sorted(_MILESTONE_3B_SHIMS - _MARKED_SHIMS)
     extraction = REPO_ROOT / "modules" / "extraction"
@@ -1528,6 +1583,7 @@ _LIBRARY_MODULES_WITHOUT_A_PAIR = {
 }
 
 
+@pytest.mark.needs_app
 def test_every_moved_library_module_has_an_identity_test() -> None:
     import policyextract
 
