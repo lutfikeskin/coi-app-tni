@@ -121,10 +121,10 @@ def build_alias_map(registry: ProductRegistry) -> dict[str, str]:
 def build_unconstrained_vocabulary_codes(registry: ProductRegistry) -> dict[str, frozenset[str]]:
     """The explicit vocabulary listing of every manifest without a constraint.
 
-    Maps the product id to the vocabulary codes its slice carries, in manifest
-    order. Every manifest without a legacy constraint must list them, and the
-    unscoped policy type must be among them, because a policy type no manifest
-    names carries the unscoped listing.
+    Maps each such product id, in manifest order, to the set of vocabulary codes
+    its slice carries. Every manifest without a legacy constraint must list them,
+    and the unscoped policy type must be among them, because a policy type no
+    manifest names carries the unscoped listing.
     """
     view: dict[str, frozenset[str]] = {}
     for manifest in registry.manifests:

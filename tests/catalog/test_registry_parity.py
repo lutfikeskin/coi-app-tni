@@ -56,7 +56,9 @@ SNAPSHOT_PATH = Path(__file__).parent / "fixtures" / "legacy_snapshot.json"
 SNAPSHOT_SOURCE_COMMIT = "46ea1b1c"
 
 # A product name no constraint, vocabulary listing or profile knows. It freezes
-# the default-allow path for unlisted policy types next to the eight enum values.
+# what an unlisted policy type gets, the fallback to the unknown listing (the
+# default-allow path until Milestone 3d Phase 3, with the same output), next to
+# the eight enum values.
 UNLISTED_POLICY_TYPE_PROBE = "unlisted_policy_type_probe"
 POLICY_TYPES = (*POLICY_TYPE_ENUM, UNLISTED_POLICY_TYPE_PROBE)
 

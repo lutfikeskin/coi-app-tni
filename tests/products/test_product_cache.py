@@ -521,6 +521,34 @@ def test_the_product_file_list_is_derived_from_the_package_directory(monkeypatch
     ]
 
 
+def test_no_file_under_a_bytecode_cache_directory_is_hashed(monkeypatch, tmp_path):
+    """A source or data file inside ``__pycache__`` is skipped like the bytecode.
+
+    The derived-list test above puts only ``.pyc`` files in ``__pycache__``, which
+    the suffix rule already skips; these files would be hashed without the
+    directory rule.
+    """
+    package = tmp_path / "probe_product"
+    for relative in (
+        "VERSION",
+        "manifest.py",
+        "__pycache__/stale.py",
+        "__pycache__/notes.txt",
+        "rules/__pycache__/limits.py",
+        "rules/limits.py",
+    ):
+        path = package / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("probe\n", encoding="utf-8")
+    monkeypatch.setattr(cache_version, "_PRODUCTS_ROOT", tmp_path)
+    files = cache_version._product_hash_files("probe_product")
+    assert [path.relative_to(package).as_posix() for path in files] == [
+        "VERSION",
+        "manifest.py",
+        "rules/limits.py",
+    ]
+
+
 @pytest.mark.parametrize("product", sorted(_CASES_OF))
 def test_a_version_bump_changes_only_that_product_identity(monkeypatch, product):
     before = {name: product_module_identity(name) for name in _CASES_OF}
