@@ -1,0 +1,10 @@
+[package]
+name = "tni-modules"
+description = "Product modules: extraction, COI, cancellation, no-loss, PDF (stubs)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[dependencies]
+tni-core = { workspace = true }

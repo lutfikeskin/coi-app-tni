@@ -26,6 +26,6 @@ These documents explain intent, decisions, and operating context. Current runtim
 
 The domain authorities are [`ARCHITECTURE.md`](ARCHITECTURE.md), [`DEVELOPMENT.md`](DEVELOPMENT.md), [`EXTRACTION.md`](EXTRACTION.md), [`DATABASE.md`](DATABASE.md), [`SECURITY.md`](SECURITY.md), and [`OPERATIONS.md`](OPERATIONS.md). `ARCHITECTURE.md` owns technical boundaries; page contracts own observable behavior. `OPERATIONS.md` owns executable deployment and recovery procedure, and [`CONFIGURATION.md`](CONFIGURATION.md) owns the environment variable reference. [`IN_APP_AGENT.md`](IN_APP_AGENT.md) owns the assistant; the `agent/` folder holds its checklist and security audit.
 
-Roadmaps, implementation plans, and task prompts are local-only planning material and are not included in fresh clones.
+Roadmaps, implementation plans, and task prompts are local-only planning material and are not included in fresh clones. Exception: the Rust backend migration ExecPlan is tracked at [execplans/rust-backend-migration.md](execplans/rust-backend-migration.md).
 
 Use code search and language-server references after choosing an entry point.

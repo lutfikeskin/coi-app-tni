@@ -44,5 +44,10 @@ blob-report/
 # Local-only planning docs (not committed)
 /docs/ROADMAP.local.md
 /docs/ROADMAP.md
-/docs/execplans/
+/docs/execplans/*
+!/docs/execplans/rust-backend-migration.md
 /docs/prompts/
+!/rust/Cargo.lock
+
+# Rust / Cargo
+/rust/target/

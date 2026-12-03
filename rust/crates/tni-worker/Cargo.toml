@@ -1,0 +1,18 @@
+[package]
+name = "tni-worker"
+description = "Background job worker / scheduler role (mirrors Python worker/)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "tni-worker"
+path = "src/bin/worker.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+tokio = { workspace = true }
+tni-core = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

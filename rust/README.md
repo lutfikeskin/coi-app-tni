@@ -1,0 +1,32 @@
+# Rust backend workspace (migration)
+
+Strangler-fig port of the Python FastAPI backend. Python remains production authority until ExecPlan cutover gates pass.
+
+See [`docs/execplans/rust-backend-migration.md`](../docs/execplans/rust-backend-migration.md).
+
+## Crates
+
+| Crate | Mirrors |
+|---|---|
+| `tni-web` | `web/` |
+| `tni-core` | `core/` (includes `platform::config` settings) |
+| `tni-modules` | `modules/` |
+| `tni-worker` | `worker/` |
+| `tni-integrations` | `integrations/` |
+
+## Build / run
+
+From `rust/` (ensure Cargo is on `PATH`):
+
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+cargo test
+cargo run -p tni-web
+```
+
+Default bind: `127.0.0.1:8081` (`TNI_HTTP_HOST` / `TNI_HTTP_PORT`, or `WEB_HOST` / `WEB_PORT`). Health:
+
+- `GET /health/live` → `{"status":"ok"}`
+- `GET /health/ready` → DB probe (`DATABASE_URL` or local `SQLITE_DB_PATH`)
+
+Keep Python uvicorn on `:8080` during coexistence.
