@@ -14,6 +14,10 @@ The check is static. In each ``.py`` file under ``policyextract/`` outside
 * an import of a product package, ``policyextract.products.<id>...``, absolute
   or relative (``from ..products.<id> import x``, ``from ..products import <id>``).
 
+The product ids are the registry's, plus the directory name of every product
+package the registry does not list (a disabled, scaffolded product; Milestone 3d
+Phase 4), so a new product is checked before it is enabled.
+
 Docstrings are not read; comments are not in the syntax tree. Identifiers are
 not read either: shared function and field names such as
 ``apply_commercial_auto_audits`` and ``has_general_liability`` name what the
@@ -35,8 +39,9 @@ from pathlib import Path
 
 import pytest
 
-from policyextract.registry import default_registry
+from policyextract.registry import default_manifest_sources, default_registry
 from policyextract.registry.capabilities import UNSCOPED_POLICY_TYPE
+from tests.products.package_contract import discover_product_packages
 
 LIBRARY_ROOT = Path(__file__).resolve().parents[2] / "policyextract"
 PRODUCTS_PACKAGE = "policyextract.products"
@@ -157,6 +162,19 @@ def product_ids() -> frozenset[str]:
     return frozenset(ids - {UNSCOPED_POLICY_TYPE})
 
 
+def disabled_package_ids(products_dir: Path) -> frozenset[str]:
+    """The product ids of the packages under ``products_dir`` the registry does not list.
+
+    A disabled (scaffolded, unlisted) product is in no registry manifest, so
+    ``product_ids`` misses it; the package contract requires its directory to name
+    its product. Shared code must not name it either, before or after it is enabled.
+    """
+    if not products_dir.is_dir():
+        return frozenset()
+    listed = {name.split(".")[2] for name, _manifests in default_manifest_sources()}
+    return frozenset(set(discover_product_packages(products_dir)) - listed)
+
+
 def _docstring_constants(tree: ast.AST) -> set[int]:
     """ids of string constants that are a whole expression statement (docstrings)."""
     return {
@@ -261,7 +279,8 @@ def unexpected_names(
     allowed=ALLOWED,
 ) -> list[str]:
     """``file:owner: id xN`` for every hit beyond the allowlist."""
-    ids = product_ids() if ids is None else ids
+    if ids is None:
+        ids = product_ids() | disabled_package_ids(root / "products")
     problems = []
     for path in shared_files(root):
         relative = path.relative_to(root).as_posix()
@@ -406,3 +425,15 @@ def test_every_allowlist_entry_pins_its_count():
     for place, (allowed_ids, _reason) in ALLOWED.items():
         for product_id, count in allowed_ids.items():
             assert isinstance(count, int) and count > 0, (place, product_id, count)
+
+
+def test_a_disabled_package_id_is_checked_before_it_is_enabled(tmp_path):
+    (tmp_path / "products" / "unlisted_probe").mkdir(parents=True)
+    (tmp_path / "products" / "unlisted_probe" / "manifest.py").write_text(
+        'PRODUCT_ID = "unlisted_probe"\n', encoding="utf-8"
+    )
+    (tmp_path / "shared.py").write_text(
+        'def gate(policy_type):\n    return policy_type == "unlisted_probe"\n', encoding="utf-8"
+    )
+    assert disabled_package_ids(tmp_path / "products") == {"unlisted_probe"}
+    assert unexpected_names(tmp_path, allowed={}) == ["shared.py:gate: unlisted_probe x1"]

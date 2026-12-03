@@ -44,6 +44,7 @@ from policyextract.products.commercial_auto.validators import validate_commercia
 from policyextract.products.personal_auto import validators as personal_auto_validators
 from policyextract.products.personal_auto.validators import validate_personal_auto
 from policyextract.validation import rules, serialize_findings
+from tests.products.package_contract import discover_product_packages
 
 LIBRARY_ROOT = Path(__file__).resolve().parents[2] / "policyextract"
 
@@ -576,6 +577,23 @@ def text_searches(source: str, markers: list[str]) -> list[str]:
 _MARKERS = [marker for marker, _code in COVERAGE_REJECTION_REASON_MARKERS]
 
 
+def reason_text_readers(library_root: Path = LIBRARY_ROOT) -> tuple[Path, ...]:
+    """The shared rules and the ``validators.py`` of every product package.
+
+    The packages are found from the directory (Milestone 3d Phase 4), so a new
+    product's validators are held to the rule before it is enabled.
+    """
+    products = library_root / "products"
+    return (
+        library_root / "validation" / "rules.py",
+        *(
+            products / package / "validators.py"
+            for package in discover_product_packages(products)
+            if (products / package / "validators.py").is_file()
+        ),
+    )
+
+
 def test_only_the_ontology_reads_rejection_reason_text():
     """The validators read reason codes; the marker text lives next to the messages."""
     readers = (
@@ -583,6 +601,8 @@ def test_only_the_ontology_reads_rejection_reason_text():
         LIBRARY_ROOT / "products" / "commercial_auto" / "validators.py",
         LIBRARY_ROOT / "products" / "personal_auto" / "validators.py",
     )
+    assert set(readers) <= set(reason_text_readers())
+    readers = reason_text_readers()
     for path in readers:
         assert text_searches(path.read_text(encoding="utf-8"), _MARKERS) == [], path
     ontology = " ".join(_string_constants(Path(ontology_registry.__file__)))
@@ -600,6 +620,19 @@ def test_only_the_ontology_reads_rejection_reason_text():
 )
 def test_the_text_search_check_reports_each_spelling(source):
     assert text_searches(source, _MARKERS)
+
+
+def test_a_new_product_validators_module_is_read(tmp_path):
+    (tmp_path / "validation").mkdir()
+    (tmp_path / "validation" / "rules.py").write_text("X = 1\n", encoding="utf-8")
+    package = tmp_path / "products" / "reader_probe"
+    package.mkdir(parents=True)
+    (package / "validators.py").write_text(
+        'def f(reason):\n    return "family mismatch" in reason.lower()\n', encoding="utf-8"
+    )
+    readers = reason_text_readers(tmp_path)
+    assert package / "validators.py" in readers
+    assert text_searches((package / "validators.py").read_text(encoding="utf-8"), _MARKERS)
 
 
 def test_the_text_search_check_ignores_messages_and_codes():

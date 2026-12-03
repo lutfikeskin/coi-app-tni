@@ -16,6 +16,8 @@ the frozen legacy views (``build_legacy_snapshot`` of
   capabilities and the views, which treat its id like any unlisted policy type;
 * its manifest builds together with the real catalog and manifests (the registry
   it would get once listed), and its skeleton validator never lets a result PASS;
+* every package of the copy, the new one included, meets the package contract
+  (``tests/products/package_contract.py``) for its state, the new one as disabled;
 * the package imports under the library's import guard and passes the static
   import, network, environment-read, product-boundary and shared-code-name checks,
   and ruff;
@@ -46,9 +48,14 @@ from tests.library.test_import_boundary import (
     _run_import_guard,
     _static_problems,
 )
+from tests.products.package_contract import discover_product_packages, run_package_contract
 from tests.products.test_product_boundaries import cross_product_imports
 from tests.products.test_registry_contract import schema_problems
-from tests.products.test_shared_code_names import product_ids, unexpected_names
+from tests.products.test_shared_code_names import (
+    disabled_package_ids,
+    product_ids,
+    unexpected_names,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "new_product.py"
@@ -487,6 +494,30 @@ def test_shared_code_does_not_name_the_new_product(scaffolded):
     library = scaffolded.root / "policyextract"
     assert unexpected_names(library, product_ids() | {PRODUCT}) == []
     assert new_product.shared_literal_hits(library, PRODUCT) == []
+    # The check finds the new product by its unlisted package, without being told.
+    assert PRODUCT in disabled_package_ids(library / "products")
+    assert unexpected_names(library) == []
+
+
+def test_every_package_of_the_scaffolded_tree_meets_the_package_contract(scaffolded):
+    # tests/products/package_contract.py, run on the copy's own library.
+    library = scaffolded.root / "policyextract"
+    packages = discover_product_packages(library / "products")
+    assert PRODUCT in packages
+    result = run_package_contract(scaffolded.root, packages)
+    assert Path(result["library"]) == library.resolve()
+    assert {package: r["problems"] for package, r in result["results"].items()} == {
+        package: [] for package in packages
+    }
+    states = {package: r["state"] for package, r in result["results"].items()}
+    assert states[PRODUCT] == "disabled"
+    listed = {name.split(".")[2] for name in scaffolded.after["manifest_sources"]}
+    for package, state in states.items():
+        expected = ("enabled", "legacy_stubs") if package in listed else ("disabled",)
+        assert state in expected, (package, state)
+    assert {p for p, state in states.items() if state == "enabled"} == set(
+        scaffolded.after["registered"]
+    )
 
 
 def test_the_generated_python_is_ruff_clean(scaffolded):

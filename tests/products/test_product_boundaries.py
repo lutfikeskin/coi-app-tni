@@ -16,9 +16,12 @@ package, never another product. The check is static, with the AST helpers of
 * a hook reference string (``'policyextract.products.<other>.module:attribute'``),
   which the registry resolves to an import.
 
-A product package is a directory under ``policyextract/products/`` with an
-``__init__.py``. The negative probe writes a throwaway ``products`` tree under
-``tmp_path`` and checks that each spelling is reported.
+A product package is a directory under ``policyextract/products/`` holding a file
+outside ``__pycache__`` (``package_contract.discover_product_packages``), with or
+without an ``__init__.py``: Python imports a directory without one as a namespace
+package, so it is checked too (Milestone 3d Phase 4; the package contract refuses
+the missing ``__init__.py`` itself). The negative probe writes a throwaway
+``products`` tree under ``tmp_path`` and checks that each spelling is reported.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from tests.library.test_import_boundary import (
     _package_sources,
     _write_package,
 )
+from tests.products.package_contract import discover_product_packages
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCTS_DIR = REPO_ROOT / "policyextract" / "products"
@@ -55,13 +59,7 @@ _HOOK_REFERENCE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*):[A-Za-z_][A-Za-z0-9_]*
 
 
 def product_packages(products_dir: Path) -> tuple[str, ...]:
-    return tuple(
-        sorted(
-            path.name
-            for path in products_dir.iterdir()
-            if path.is_dir() and (path / "__init__.py").is_file()
-        )
-    )
+    return discover_product_packages(products_dir)
 
 
 def _module_parts(path: Path, products_dir: Path, products_package: str) -> tuple[str, ...]:
@@ -255,3 +253,21 @@ def test_a_leak_in_a_package_init_is_detected(tmp_path: Path):
 def test_a_relative_import_that_climbs_out_of_the_tree_is_reported(tmp_path: Path):
     problems = _probe(tmp_path, {"probe_lib/products/alpha/leak.py": "from ..... import x\n"})
     assert problems and "climbs out" in problems[0], problems
+
+
+def test_a_product_directory_without_an_init_is_still_checked(tmp_path: Path):
+    # Python imports it as a namespace package, so it must not escape the check.
+    files = {
+        relative: source
+        for relative, source in _CLEAN_ALPHA.items()
+        if relative != "probe_lib/products/beta/__init__.py"
+    }
+    files["probe_lib/products/beta/leak.py"] = "from ..alpha import schema\n"
+    files["probe_lib/products/alpha/leak.py"] = "from ..beta import schema\n"
+    _write_package(tmp_path, files)
+    products = tmp_path / "probe_lib" / "products"
+    assert not (products / "beta" / "__init__.py").exists()
+    assert product_packages(products) == ("alpha", "beta")
+    problems = cross_product_imports(products, "probe_lib.products")
+    assert "beta/leak.py:1: beta imports probe_lib.products.alpha" in problems, problems
+    assert "alpha/leak.py:1: alpha imports probe_lib.products.beta" in problems, problems
