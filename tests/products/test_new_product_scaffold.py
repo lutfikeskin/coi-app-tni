@@ -22,6 +22,8 @@ the frozen legacy views (``build_legacy_snapshot`` of
   import, network, environment-read, product-boundary and shared-code-name checks,
   and ruff;
 * the output names the pinned tests that fail as soon as the package exists;
+* an id that shared string literals already use is noted as failing the
+  shared-code-name check now, while the package is disabled;
 * the one placeholder test fails, with its message;
 * ``--dry-run`` writes nothing; bad ids, ids the library already uses and
   existing paths are refused without writing anything.
@@ -497,6 +499,23 @@ def test_shared_code_does_not_name_the_new_product(scaffolded):
     # The check finds the new product by its unlisted package, without being told.
     assert PRODUCT in disabled_package_ids(library / "products")
     assert unexpected_names(library) == []
+
+
+def test_an_id_shared_code_already_uses_is_noted_as_failing_now(tmp_path):
+    # "auto" is free as a product id but occurs as a word in shared string
+    # literals, so test_shared_code_names fails as soon as the package exists,
+    # while it is still disabled; the Note must say so, not "once enabled".
+    root = _copy_library(tmp_path / "repo")
+    result = _run_script(root, "auto")
+    assert result.returncode == 0, _output(result)
+    note = next(line for line in result.stdout.splitlines() if line.startswith("Note: "))
+    assert "tests/products/test_shared_code_names.py fails now" in note, note
+    assert "while the package is disabled" in note, note
+    assert "choose another id" in note, note
+    assert "once the product is enabled" not in result.stdout
+    library = root / "policyextract"
+    assert "auto" in disabled_package_ids(library / "products")
+    assert unexpected_names(library) != []
 
 
 def test_every_package_of_the_scaffolded_tree_meets_the_package_contract(scaffolded):

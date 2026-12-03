@@ -167,8 +167,9 @@ def shared_literal_hits(library_dir: Path, product_id: str) -> list[str]:
     """``file:line`` of string literals in shared library code naming ``product_id``.
 
     The rule of tests/products/test_shared_code_names.py: a whole word in a string
-    literal that is not a docstring, in a ``.py`` file outside ``products/``. Each
-    hit is a name that check reports once the product is enabled.
+    literal that is not a docstring, in a ``.py`` file outside ``products/``. That
+    check reads disabled packages too, so each hit fails it as soon as the package
+    exists.
     """
     word = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(product_id)}(?![A-Za-z0-9_])")
     products_dir = library_dir / "products"
@@ -686,8 +687,8 @@ def scaffold(
     if hits:
         lines.append(
             f"Note: shared library code already uses {product_id!r} as a word in string "
-            f"literals ({', '.join(hits)}); tests/products/test_shared_code_names.py reports "
-            "them once the product is enabled."
+            f"literals ({', '.join(hits)}); tests/products/test_shared_code_names.py fails "
+            "now, while the package is disabled, and keeps failing: choose another id."
         )
     lines.extend(next_steps(product_id, known, replace_legacy_stub=replace_legacy_stub))
     return lines
