@@ -583,8 +583,9 @@ def next_steps(product_id: str, known: KnownNames, *, replace_legacy_stub: bool)
             "this changes every request digest and needs the maintainer's decision;"
         )
     enable.append(
-        "   - update the package list pinned in tests/products/test_product_boundaries.py "
-        "and the module inventory in tests/library/test_moved_knowledge.py."
+        "   - update the package lists pinned in tests/products/test_product_boundaries.py "
+        "and tests/catalog/test_registry_builder.py, and the module inventory in "
+        "tests/library/test_moved_knowledge.py."
     )
     return [
         "Next steps (docs/EXTRACTION.md, 'Adding a product module'):",

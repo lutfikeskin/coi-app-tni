@@ -37,6 +37,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from tests.catalog.test_registry_builder import _MANIFEST_IMPORTS, _imported_modules
 from tests.library.test_import_boundary import (
     _network_problems,
     _run_import_guard,
@@ -48,24 +49,29 @@ from tests.products.test_shared_code_names import product_ids, unexpected_names
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "new_product.py"
-PRODUCT = "example_product"
+# Not the ExecPlan's example_product, so this test also runs in a tree where that
+# example was scaffolded (and is still disabled).
+PRODUCT = "scaffold_probe"
 PLACEHOLDER_MESSAGE = (
-    "Placeholder: the example_product validators are not written yet. Write real "
-    "validators in policyextract/products/example_product/validators.py and replace "
+    f"Placeholder: the {PRODUCT} validators are not written yet. Write real "
+    f"validators in policyextract/products/{PRODUCT}/validators.py and replace "
     "this test with tests of them."
 )
-EXPECTED_FILES = (
-    "policyextract/products/example_product/__init__.py",
-    "policyextract/products/example_product/VERSION",
-    "policyextract/products/example_product/manifest.py",
-    "policyextract/products/example_product/schema.py",
-    "policyextract/products/example_product/prompts.py",
-    "policyextract/products/example_product/routing.py",
-    "policyextract/products/example_product/profile.py",
-    "policyextract/products/example_product/validators.py",
-    "tests/products/example_product/__init__.py",
-    "tests/products/example_product/test_validators.py",
-    "tests/products/example_product/replay_cases.py",
+EXPECTED_FILES = tuple(
+    path.format(product=PRODUCT)
+    for path in (
+        "policyextract/products/{product}/__init__.py",
+        "policyextract/products/{product}/VERSION",
+        "policyextract/products/{product}/manifest.py",
+        "policyextract/products/{product}/schema.py",
+        "policyextract/products/{product}/prompts.py",
+        "policyextract/products/{product}/routing.py",
+        "policyextract/products/{product}/profile.py",
+        "policyextract/products/{product}/validators.py",
+        "tests/products/{product}/__init__.py",
+        "tests/products/{product}/test_validators.py",
+        "tests/products/{product}/replay_cases.py",
+    )
 )
 _TIMEOUT = 300
 
@@ -295,7 +301,7 @@ def test_the_output_names_the_next_steps(scaffolded):
         "default_manifest_sources()",
         "product_profiles.py",
         "CASES_BY_PRODUCT",
-        "tests/accuracy_baselines/example_product.json",
+        f"tests/accuracy_baselines/{PRODUCT}.json",
         "Adding a product module",
         "classifier policy_type enum",
     ):
@@ -413,6 +419,14 @@ def test_the_package_passes_the_static_import_and_network_checks(scaffolded):
     library = scaffolded.root / "policyextract"
     assert _static_problems(library) == []
     assert _network_problems(library) == []
+
+
+def test_the_manifest_imports_only_the_catalog_types(scaffolded):
+    manifest = scaffolded.root / "policyextract" / "products" / PRODUCT / "manifest.py"
+    imported = _imported_modules(
+        manifest.read_text(encoding="utf-8"), f"policyextract.products.{PRODUCT}"
+    )
+    assert imported <= _MANIFEST_IMPORTS, imported - _MANIFEST_IMPORTS
 
 
 def test_the_package_imports_no_other_product(scaffolded):
