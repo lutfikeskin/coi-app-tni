@@ -17,7 +17,8 @@ the frozen legacy views (``build_legacy_snapshot`` of
 * its manifest builds together with the real catalog and manifests (the registry
   it would get once listed), and its skeleton validator never lets a result PASS;
 * the package imports under the library's import guard and passes the static
-  import, network, product-boundary and shared-code-name checks, and ruff;
+  import, network, environment-read, product-boundary and shared-code-name checks,
+  and ruff;
 * the one placeholder test fails, with its message;
 * ``--dry-run`` writes nothing; bad ids, ids the library already uses and
   existing paths are refused without writing anything.
@@ -38,6 +39,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from tests.catalog.test_registry_builder import _MANIFEST_IMPORTS, _imported_modules
+from tests.library.test_errors_config_logging import _environment_reads
 from tests.library.test_import_boundary import (
     _network_problems,
     _run_import_guard,
@@ -419,6 +421,19 @@ def test_the_package_passes_the_static_import_and_network_checks(scaffolded):
     library = scaffolded.root / "policyextract"
     assert _static_problems(library) == []
     assert _network_problems(library) == []
+
+
+def test_the_library_copy_reads_no_environment_variables(scaffolded):
+    # tests/library/test_errors_config_logging.py reads only this checkout's library.
+    library = scaffolded.root / "policyextract"
+    problems = [
+        f"{path.relative_to(library).as_posix()}:{problem}"
+        for path in sorted(library.rglob("*.py"))
+        for problem in _environment_reads(path)
+    ]
+    assert problems == []
+    package = library / "products" / PRODUCT
+    assert len(list(package.rglob("*.py"))) == 7
 
 
 def test_the_manifest_imports_only_the_catalog_types(scaffolded):
