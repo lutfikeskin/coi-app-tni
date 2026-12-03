@@ -729,9 +729,16 @@ def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> N
     # Milestone 3d step 3 moved Personal Auto's profile, and its lazy validator
     # import, from product_profiles to the Personal Auto package. The generic
     # fallback that imported policyextract.validation for other policy types went
-    # with it: only personal_auto ever constructed that profile.
+    # with it: only personal_auto ever constructed that profile. The same step gave
+    # schemas.py two more lazy imports: the product profiles, which own each
+    # registered product's schema, and the Personal Auto schema module behind the
+    # PERSONAL_AUTO_* names.
     expected = {
-        schemas: {"policyextract.products.commercial_auto.schema"},
+        schemas: {
+            "policyextract.products.commercial_auto.schema",
+            "policyextract.products.product_profiles",
+            "policyextract.products.personal_auto",
+        },
         prompts: {"policyextract.products.product_profiles"},
         personal_auto_profile: {"policyextract.validation.personal_auto"},
         profile: {"policyextract.prompting.prompts"},
