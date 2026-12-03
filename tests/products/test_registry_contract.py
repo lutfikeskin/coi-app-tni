@@ -207,6 +207,15 @@ def test_schema_problems_sees_each_broken_node(broken, reason):
     assert any(reason in problem for problem in schema_problems(schema)), schema
 
 
+def test_a_schema_that_is_not_an_object_at_the_top_is_refused(monkeypatch):
+    real = get_product_profile("personal_auto").response_schema("full_policy")
+    probe = _profile_copy(
+        "personal_auto", response_schema=lambda goal: {"type": "ARRAY", "items": real}
+    )
+    problems = _problems_with(monkeypatch, "personal_auto", probe)
+    assert any("the full-policy schema is not an OBJECT" in p for p in problems), problems
+
+
 def test_a_schema_that_does_not_serialize_is_refused(monkeypatch):
     real = get_product_profile("personal_auto").response_schema("full_policy")
     broken = {
@@ -644,6 +653,7 @@ _MANIFEST_VALIDATORS = (
 )
 _SCHEMA_REQUIRED = '"required": ["classification", "policy", "coverages"],'
 _NO_HINTS = "POLICY_TEXT_HINTS: tuple[PolicyTextHint, ...] = ()"
+_SCHEMA_CONSTANT = f"{PROBE.upper()}_POLICY_SCHEMA"
 
 
 _HOOK_MODULE = f"policyextract.products.{PROBE}.validators"
@@ -809,6 +819,17 @@ _BROKEN_VARIANTS = {
             )
         ],
         "required names undeclared properties ['compliance']",
+    ),
+    "the schema is not an OBJECT at the top": (
+        [
+            (
+                "schema.py",
+                f"{_SCHEMA_REQUIRED}\n}}\n",
+                f"{_SCHEMA_REQUIRED}\n}}\n{_SCHEMA_CONSTANT} = "
+                f'{{"type": "ARRAY", "items": {_SCHEMA_CONSTANT}}}\n',
+            )
+        ],
+        f"{PROBE}: the full-policy schema is not an OBJECT",
     ),
     "routing runs a statement": (
         [("routing.py", _NO_HINTS, _NO_HINTS + "\nif not POLICY_TEXT_HINTS:\n    pass")],
