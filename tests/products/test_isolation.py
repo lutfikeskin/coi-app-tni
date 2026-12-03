@@ -42,6 +42,7 @@ import pytest
 from policyextract.catalog import CATALOG_VERSION, iter_families
 from policyextract.ontology import normalization, vocabulary
 from policyextract.ontology import registry as ontology_registry
+from policyextract.pipeline import cache_version
 from policyextract.pipeline.cache_version import POLICY_TYPE_ENUM
 from policyextract.products.commercial_auto import prompts as commercial_auto_prompts
 from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
@@ -434,3 +435,28 @@ def test_the_stub_listing_decides_the_vocabulary_of_a_policy_type_without_a_cons
     assert "gap coverage" not in get_cached_registry_json(_UNLISTED_POLICY_TYPE)
     for registered in registered_product_types():
         assert observed_parity_hashes(registered) == PARITY_HASHES_BY_PRODUCT[registered]
+
+
+@pytest.mark.parametrize("stub", ("motor_truck_cargo", "unknown"))
+def test_a_stub_listing_edit_rotates_the_shared_cache_version(monkeypatch, stub):
+    """A stub's vocabulary listing reaches what it is sent, so CACHE_VERSION hashes it.
+
+    The listings live in the legacy_stubs manifest, which is not a hashed file;
+    the shared identity sees them only through the coverage views it hashes as
+    data (each policy type's prompt registry and vocabulary slice).
+    """
+    assert "RENTAL" not in vocabulary._UNCONSTRAINED_VOCABULARY_CODES[stub]
+    before = cache_version._compute_cache_version()
+    registry_before = get_cached_registry_json(stub)
+
+    _edit_manifest(
+        monkeypatch,
+        stub,
+        lambda m: dataclasses.replace(
+            m, unconstrained_vocabulary_codes=(*m.unconstrained_vocabulary_codes, "RENTAL")
+        ),
+    )
+
+    assert "RENTAL" in vocabulary._UNCONSTRAINED_VOCABULARY_CODES[stub]
+    assert get_cached_registry_json(stub) != registry_before
+    assert cache_version._compute_cache_version() != before
