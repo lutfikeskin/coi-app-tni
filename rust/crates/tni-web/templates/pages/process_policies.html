@@ -1,0 +1,43 @@
+{% extends "shell/base.html" %}
+{% block content %}
+<header class="page-header" aria-labelledby="process-page-heading">
+  <div>
+    <p class="page-kicker">Process Policies</p>
+    <h1 id="process-page-heading">Process Policies</h1>
+    <p>Drop PDFs. They extract in the background, then you can save them here or open review first.</p>
+  </div>
+  <a class="process-manual-link refresh-label" href="/policies/process/manual">Enter a policy manually</a>
+</header>
+
+{% include "fragments/process_policies_stepper.html" %}
+
+{% if notice_discarded %}
+<p class="form-notice" role="status">Review discarded without saving.</p>
+{% endif %}
+{% if notice_manual_saved %}
+<p class="form-notice notice-success" role="status">Manual policy saved.</p>
+{% endif %}
+{% if notice_saved %}
+<p class="form-notice notice-success" role="status">Policy saved. Find it in the Database once that surface is ported.</p>
+{% endif %}
+{% if notice_uploaded %}
+<p class="form-notice" role="status">{{ notice_uploaded }} PDF(s) queued for extraction.</p>
+{% endif %}
+{% if migration_notice %}
+<p class="form-notice notice-warning" role="status">{{ migration_notice }}</p>
+{% endif %}
+
+<div class="process-workspace">
+  <div class="process-workspace-upload">
+    {% include "fragments/process_policies_upload.html" %}
+  </div>
+  <div class="process-workspace-queue">
+    {% include "fragments/process_policies_queue.html" %}
+  </div>
+</div>
+
+<details class="process-extraction-history">
+  <summary>Extraction history</summary>
+  {% include "fragments/process_policies_run_list.html" %}
+</details>
+{% endblock %}

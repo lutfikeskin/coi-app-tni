@@ -1,0 +1,25 @@
+<section id="process-policies-runs" class="process-run-history" aria-live="polite">
+  {% if runs.rows %}
+  <ul>
+    {% for row in runs.rows %}
+    <li>
+      <div>
+        <a href="{{ row.detail_href }}">Run #{{ row.id }}</a>
+        <span>{{ row.document_type }} · {{ row.policy_type }} · {{ row.started_at }}</span>
+      </div>
+      <span class="status-badge">{{ row.status }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="process-queue-empty">
+    <span aria-hidden="true">LOG</span>
+    <div><h3>No extraction runs yet</h3><p>Completed extraction runs will be listed here.</p></div>
+  </div>
+  {% endif %}
+  <nav class="pagination" aria-label="Extraction run pages">
+    {% if runs.links.previous %}<a href="{{ runs.links.previous }}" hx-get="{{ runs.links.previous }}" hx-target="#process-policies-runs" hx-swap="outerHTML" hx-push-url="true">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+    <strong>{{ runs.links.label }}</strong>
+    {% if runs.links.next %}<a href="{{ runs.links.next }}" hx-get="{{ runs.links.next }}" hx-target="#process-policies-runs" hx-swap="outerHTML" hx-push-url="true">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+  </nav>
+</section>

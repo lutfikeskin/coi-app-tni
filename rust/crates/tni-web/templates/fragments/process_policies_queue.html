@@ -1,0 +1,42 @@
+<section id="process-policies-queue" class="process-queue">
+  {% include "fragments/process_policies_queue_inflight.html" %}
+  {% include "fragments/process_policies_queue_decisions.html" %}
+
+  {% if not queue.inflight_rows and not queue.decision_rows and not queue.recent_rows %}
+  <div class="process-queue-empty" role="status">
+    <p>Waiting for uploads</p>
+    <span>PDFs appear here while they extract.</span>
+  </div>
+  {% elif not queue.inflight_rows and not queue.decision_rows and queue.recent_rows %}
+  <p class="process-queue-clear" role="status">All documents handled.</p>
+  {% endif %}
+
+  {% if queue.recent_rows %}
+  <details class="process-recent-activity">
+    <summary>Recent activity <span>{{ queue.recent_rows | length }}</span></summary>
+    <div class="policy-table-wrap process-queue-table-wrap">
+      <table class="policy-table process-queue-table">
+        <caption class="visually-hidden">Recently completed extractions</caption>
+        <thead>
+          <tr>
+            <th scope="col">Document</th>
+            <th scope="col">Completed</th>
+            <th scope="col">Status</th>
+            <th scope="col"><span class="visually-hidden">Open</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in queue.recent_rows %}
+          <tr>
+            <td data-label="Document"><a href="{{ row.open_href }}">{{ row.filename }}</a></td>
+            <td data-label="Completed">{{ row.created_at }}</td>
+            <td data-label="Status"><span class="status-badge">{{ row.status_label }}</span></td>
+            <td><a class="row-action" href="{{ row.open_href }}">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+</section>

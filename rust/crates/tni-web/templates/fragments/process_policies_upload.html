@@ -1,0 +1,29 @@
+<section id="process-policies-upload" class="process-upload">
+  <div class="section-heading">
+    <div>
+      <p class="page-kicker">Upload</p>
+    </div>
+    <span class="process-upload-limit">Up to {{ runs.upload.max_files }} PDFs · {{ runs.upload.max_bytes_label }}
+      each · {{ runs.upload.max_pages }} pages per PDF</span>
+  </div>
+  {% if not runs.upload.enabled %}<p class="form-notice notice-warning">{{ runs.upload.note }}</p>{% endif %}
+  {% if runs.upload.enabled %}
+  <form hx-boost="false" class="process-upload-form" method="post" action="/policies/process/uploads" enctype="multipart/form-data"
+    data-csrf-multipart data-upload-form data-upload-max-files="{{ runs.upload.max_files }}"
+    data-upload-max-bytes="{{ runs.upload.max_bytes }}" data-extraction-loading>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="idempotency_key" value="{{ runs.upload.idempotency_key }}">
+    <div class="process-upload-files">
+      <div class="upload-dropzone" data-upload-dropzone>
+        <span class="upload-dropzone-icon" aria-hidden="true">↑</span>
+        <p><strong>Drop policy PDFs here</strong><span>or choose files from your computer</span></p>
+        <input id="process-policy-files" type="file" name="file" accept="application/pdf,.pdf" multiple required
+          aria-label="Policy PDF files" data-upload-input>
+      </div>
+    </div>
+    <div class="process-upload-actions">
+      <button type="submit" class="primary-button process-primary-action">Start Extraction</button>
+    </div>
+  </form>
+  {% endif %}
+</section>

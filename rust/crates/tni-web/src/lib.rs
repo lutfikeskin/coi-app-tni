@@ -52,7 +52,8 @@ pub fn app(runtime: AppRuntime) -> Router {
     let mut router = Router::new()
         .merge(routes::health::router())
         .merge(routes::auth::router())
-        .merge(routes::shell::router());
+        .merge(routes::shell::router())
+        .merge(routes::process_policies::router());
 
     if let Some(static_dir) = resolve_static_dir() {
         tracing::info!(path = %static_dir.display(), "serving shared web/static");

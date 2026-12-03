@@ -32,6 +32,46 @@ impl Templates {
             "pages/dashboard.html",
             include_str!("../templates/pages/dashboard.html"),
         )?;
+        env.add_template(
+            "pages/process_policies.html",
+            include_str!("../templates/pages/process_policies.html"),
+        )?;
+        env.add_template(
+            "pages/process_policies_manual_stub.html",
+            include_str!("../templates/pages/process_policies_manual_stub.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_stepper.html",
+            include_str!("../templates/fragments/process_policies_stepper.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_upload.html",
+            include_str!("../templates/fragments/process_policies_upload.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_queue.html",
+            include_str!("../templates/fragments/process_policies_queue.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_queue_inflight.html",
+            include_str!("../templates/fragments/process_policies_queue_inflight.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_queue_decisions.html",
+            include_str!("../templates/fragments/process_policies_queue_decisions.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_run_list.html",
+            include_str!("../templates/fragments/process_policies_run_list.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_queue_poll.html",
+            include_str!("../templates/fragments/process_policies_queue_poll.html"),
+        )?;
+        env.add_template(
+            "fragments/process_policies_queue_hx.html",
+            include_str!("../templates/fragments/process_policies_queue_hx.html"),
+        )?;
         Ok(Self {
             env: Arc::new(env),
         })

@@ -1,0 +1,27 @@
+<div
+  id="process-policies-queue-inflight"
+  class="process-queue-inflight"
+  {% if queue.poll %}hx-get="{{ queue.status_href }}" hx-trigger="load delay:2s" hx-swap="outerHTML"{% endif %}
+>
+  <div class="section-heading process-queue-heading">
+    <div>
+      <h2 id="process-queue-heading">Extraction queue</h2>
+      <p class="section-lede">Follow each document here. This list updates automatically.</p>
+    </div>
+  </div>
+  {% if queue.poll or queue.decision_rows %}
+  <p class="process-queue-count" role="status">{{ queue.waiting_count }} queued · {{ queue.decision_rows | length }} ready</p>
+  {% endif %}
+  {% if queue.inflight_rows %}
+  <ul class="process-decision-list" aria-label="Documents in progress">
+    {% for row in queue.inflight_rows %}
+    <li class="process-decision-item process-job-row process-job-{{ row.status }}">
+      <div class="process-job-document">
+        <a class="process-decision-file" href="{{ row.job_href }}">{{ row.filename }}</a>
+        <span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>

@@ -1,0 +1,23 @@
+<div
+  id="process-policies-queue-decisions"
+  class="process-queue-decisions"
+  {% if queue_decisions_oob %}hx-swap-oob="true"{% endif %}
+>
+  {% if queue.decision_rows %}
+  <section class="process-decisions" aria-labelledby="process-decisions-heading">
+    <div class="process-decisions-label">
+      <h3 id="process-decisions-heading">Ready to review</h3>
+      <span>{{ queue.decision_rows | length }}</span>
+    </div>
+    <ul class="process-decision-list">
+      {% for row in queue.decision_rows %}
+      <li class="process-decision-item">
+        <div class="process-decision-main">
+          <a class="process-decision-file" href="{{ row.open_href }}">{{ row.filename }}</a>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
