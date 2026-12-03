@@ -1,9 +1,7 @@
 //! Request identity, CSRF, sessions, and response security headers.
 //! Mirrors Python `web.middleware.security` for the contracts HTMX/forms need.
 //!
-//! Deferred vs Python (still served by FastAPI until ported):
-//! - Redis-backed / in-process mutation+auth rate limiting (needs limiter state +
-//!   Redis wiring; settings already load the numeric caps)
+//! Rate limiting: memory (dev) or Redis (`REDIS_URL`), matching Python scopes.
 
 use std::collections::HashMap;
 use std::task::{Context, Poll};
@@ -20,6 +18,7 @@ use crate::middleware::body_limit::{payload_too_large_response, BodyLimitCap};
 use crate::middleware::multipart_csrf::multipart_csrf_token;
 use crate::security::cookies::{clear_session_cookie, cookie_value};
 use crate::security::origins::csrf_origin_allowed;
+use crate::security::rate_limit::{rate_limit_key, RateLimitResult};
 use crate::AppState;
 
 const SECURITY_CSP: &str = "default-src 'self'; script-src 'self'; \
@@ -30,6 +29,7 @@ frame-ancestors 'self'; form-action 'self'";
 
 const UNSAFE_METHODS: &[&str] = &["POST", "PUT", "PATCH", "DELETE"];
 const PREAUTH_MUTATIONS: &[&str] = &["/auth/local-login"];
+const PREAUTH_RATE_LIMITED_GETS: &[&str] = &["/auth/login", "/auth/callback"];
 const PASSIVE_PATHS: &[&str] = &["/notifications/badge"];
 pub const LOGIN_CSRF_COOKIE: &str = "coi_login_csrf";
 
@@ -114,9 +114,59 @@ where
                 None
             };
 
-            let (request, reject) = if method_is_unsafe(&method) {
-                enforce_mutation(request, &path, session.as_ref(), &settings, &correlation_id)
-                    .await
+            let client_host = request
+                .extensions()
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|info| info.0.ip().to_string());
+            let client_host = client_host
+                .or_else(|| header_str(request.headers(), "x-forwarded-for").map(|v| v.split(',').next().unwrap_or(v).trim().to_string()));
+
+            let mut rate_result: Option<RateLimitResult> = None;
+            let (request, reject) = if method == Method::GET
+                && PREAUTH_RATE_LIMITED_GETS.contains(&path.as_str())
+            {
+                let key = rate_limit_key(None, client_host.as_deref(), "auth");
+                let result = state
+                    .rate_limiter
+                    .check(&key, settings.auth_rate_limit, 60)
+                    .await;
+                rate_result = Some(result);
+                if !result.allowed {
+                    (
+                        request,
+                        Some(rate_limited_response(
+                            "Too many sign-in attempts. Try again later.",
+                            &correlation_id,
+                            result.retry_after,
+                        )),
+                    )
+                } else {
+                    (request, None)
+                }
+            } else if method_is_unsafe(&method) {
+                let key = rate_limit_key(
+                    session.as_ref().map(|s| s.user_id),
+                    client_host.as_deref(),
+                    "mutation",
+                );
+                let result = state
+                    .rate_limiter
+                    .check(&key, settings.mutation_rate_limit, 60)
+                    .await;
+                rate_result = Some(result);
+                if !result.allowed {
+                    (
+                        request,
+                        Some(rate_limited_response(
+                            "Too many requests. Try again later.",
+                            &correlation_id,
+                            result.retry_after,
+                        )),
+                    )
+                } else {
+                    enforce_mutation(request, &path, session.as_ref(), &settings, &correlation_id)
+                        .await
+                }
             } else {
                 (request, None)
             };
@@ -124,6 +174,9 @@ where
             if let Some(mut response) = reject {
                 if raw_token.is_some() && session.is_none() {
                     clear_session_cookie(&mut response, &settings);
+                }
+                if let Some(rate) = rate_result {
+                    apply_rate_limit_headers(&mut response, rate);
                 }
                 let is_pdf = response_is_pdf(&response);
                 apply_security_headers(
@@ -149,6 +202,9 @@ where
 
             if raw_token.is_some() && session.is_none() {
                 clear_session_cookie(&mut response, &settings);
+            }
+            if let Some(rate) = rate_result {
+                apply_rate_limit_headers(&mut response, rate);
             }
             if raw_token.is_some() && !response.headers().contains_key(header::CACHE_CONTROL) {
                 response.headers_mut().insert(
@@ -410,6 +466,30 @@ fn response_is_pdf(response: &Response) -> bool {
                 .eq_ignore_ascii_case("application/pdf")
         })
         .unwrap_or(false)
+}
+
+
+fn rate_limited_response(message: &str, correlation_id: &str, retry_after: u64) -> Response {
+    let mut response = safe_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        message,
+        "rate_limit.exceeded",
+        correlation_id,
+    );
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_str(&retry_after.to_string()).unwrap_or(HeaderValue::from_static("1")),
+    );
+    response
+}
+
+fn apply_rate_limit_headers(response: &mut Response, rate: RateLimitResult) {
+    if let Ok(v) = HeaderValue::from_str(&rate.limit.to_string()) {
+        response.headers_mut().insert("x-ratelimit-limit", v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&rate.remaining.to_string()) {
+        response.headers_mut().insert("x-ratelimit-remaining", v);
+    }
 }
 
 fn safe_identifier(value: Option<&str>) -> String {

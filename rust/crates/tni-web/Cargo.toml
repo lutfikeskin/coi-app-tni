@@ -16,7 +16,9 @@ axum = { workspace = true }
 chrono = { workspace = true }
 http-body-util = "0.1"
 minijinja = { workspace = true }
+redis = { workspace = true }
 serde = { workspace = true }
+sha2 = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

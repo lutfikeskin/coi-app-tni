@@ -21,6 +21,7 @@ use tower_http::trace::TraceLayer;
 use crate::middleware::body_limit::BodyLimitLayer;
 use crate::middleware::security::SecurityLayer;
 use crate::middleware::trusted_host::TrustedHostLayer;
+use crate::security::rate_limit::RateLimiter;
 use crate::sessions::SessionStore;
 use crate::static_files::resolve_static_dir;
 use crate::templates::Templates;
@@ -30,17 +31,21 @@ pub struct AppState {
     pub runtime: AppRuntime,
     pub sessions: SessionStore,
     pub templates: Templates,
+    pub rate_limiter: RateLimiter,
 }
 
 pub fn app(runtime: AppRuntime) -> Router {
     let templates = Templates::new().expect("embedded templates must compile");
     let sessions = SessionStore::from_runtime(&runtime);
+    let rate_limiter = RateLimiter::from_settings(&runtime.settings)
+        .expect("rate limiter configuration");
     let allowed_hosts = runtime.settings.allowed_hosts.clone();
     let body_limit = BodyLimitLayer::from_settings(&runtime.settings);
     let state = AppState {
         runtime,
         sessions,
         templates,
+        rate_limiter,
     };
     let security = SecurityLayer::new(state.clone());
 
