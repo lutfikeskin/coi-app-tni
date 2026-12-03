@@ -18,8 +18,9 @@ The two identities split the inputs (Milestone 3d, Phase 3):
   use) are sent: their prompts, schemas, prompt registries, constraints and
   vocabulary, and their capability flags and schema family. It also hashes the
   routing inputs every product module carries
-  (its ``routing.py`` and its profile's routing hooks), because they decide which
-  product reads a document.
+  (its ``routing.py`` and its profile's routing hooks) and the policy-text hints
+  of the product packages and legacy stubs, in their order, because they decide
+  which product reads a document.
 
 So a product input the shared requests also use still rotates ``CACHE_VERSION``:
 today that is the Commercial Auto full-policy schema and prompt output contract,
@@ -51,7 +52,7 @@ from policyextract.ontology.vocabulary import (
     candidate_patterns_for_code,
     get_coverage_vocabulary_for_policy_type,
 )
-from policyextract.products.product_profiles import get_product_profile
+from policyextract.products.product_profiles import get_product_profile, policy_text_hints_json
 from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 from policyextract.prompting.prompts import (
     CLASSIFY_POLICY_PROMPT,
@@ -78,6 +79,9 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "pipeline" / "runner.py",
     _PACKAGE_ROOT / "pipeline" / "strategy.py",
     _PACKAGE_ROOT / "routing.py",
+    # The policy-text hint matcher; the hints, which live in the product packages,
+    # are hashed as data in their order (Milestone 3d Phase 3).
+    _PACKAGE_ROOT / "registry" / "text_hints.py",
     _PACKAGE_ROOT / "pipeline" / "extraction_assembly.py",
     _PACKAGE_ROOT / "pipeline" / "legacy_repairs.py",
     _PACKAGE_ROOT / "prompting" / "coverage_registry_minify.py",
@@ -303,6 +307,7 @@ def _compute_cache_version() -> str:
         + _assembly_content_hash()
         + _verification_content_hash()
         + _routing_inputs_json()
+        + policy_text_hints_json()
         + _coverage_views_json()
         + _shared_capabilities_json()
         + EXTRACTION_CONTRACT_VERSION

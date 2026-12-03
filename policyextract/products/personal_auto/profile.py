@@ -3,9 +3,9 @@
 The hook set is the one Personal Auto had before it had a package: no targeted
 verification (the verification hooks return nothing) and no
 ``verification_metadata`` / ``cached_verification_metadata``, so results carry no
-``verification`` block; no routing matchers (Personal Auto phrases stay in
-``policyextract.routing``, in today's order) and no ``supported_document_types``,
-so every document type resolves. The prompt spec and the schema moved here from
+``verification`` block; no routing matchers (the Personal Auto phrases are
+policy-text hints in ``routing_hints``, which keep their place in the shared hint
+order) and no ``supported_document_types``, so every document type resolves. The prompt spec and the schema moved here from
 the shared prompt and schema builders.
 """
 

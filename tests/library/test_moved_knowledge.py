@@ -1508,6 +1508,11 @@ _MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
     "policyextract.products.personal_auto.prompts": "moved out of prompting.prompts",
     "policyextract.products.personal_auto.profile": "moved out of product_profiles",
     "policyextract.products.personal_auto.validators": "reference to validation",
+    # Step 4 of Milestone 3d Phase 3: the policy-text hints, cut out of the paired
+    # policyextract.routing as data. tests/products/test_policy_text_hints.py covers
+    # them, and test_document_routing.py the routing they feed.
+    "policyextract.products.personal_auto.routing_hints": "moved out of routing",
+    "policyextract.products.legacy_stubs.routing": "moved out of routing",
 }
 
 

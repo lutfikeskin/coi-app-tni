@@ -4,16 +4,40 @@
 registry's product order (Personal Auto, then Commercial Auto). Legacy stubs are
 never profiles. The registry refuses to build when an enabled manifest has no
 profile here, or a profile has no enabled manifest.
+
+``match_policy_text_hint`` is the deterministic policy-type pre-pass behind
+``policyextract.routing.infer_policy_type_hint``. Its order is the one the shared
+routing module had before the hints moved into the product packages (Milestone 3d
+Phase 3):
+
+1. each profile's ``matches_policy_text`` hook, in the registry's product order;
+2. the policy-text hints in ``POLICY_LINE_HINTS``, in that order; each package
+   declares its own as data (``routing_hints`` of Personal Auto, ``routing`` of
+   the legacy stubs);
+3. each profile's ``matches_fallback_policy_text`` hook, which applies only once
+   every line hint has declined the text.
+
+The shared ``CACHE_VERSION`` hashes the line hints as data
+(``policy_text_hints_json``), because they decide which product module, legacy
+stub or unscoped run reads a document.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from typing import Protocol
 
 from policyextract.registry import RegistryConflictError, default_registry
+from policyextract.registry.text_hints import (
+    PolicyTextHint,
+    first_matching_policy_type,
+    hints_as_data,
+)
 
 from .commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from .legacy_stubs import routing as legacy_stub_hints
+from .personal_auto import routing_hints as personal_auto_hints
 from .personal_auto.profile import PERSONAL_AUTO_PROFILE, PersonalAutoProductProfile
 
 
@@ -113,3 +137,32 @@ def match_registered_fallback_policy_text(text: str) -> str | None:
 
 def registered_product_types() -> tuple[str, ...]:
     return tuple(_PROFILES)
+
+
+POLICY_LINE_HINTS: tuple[PolicyTextHint, ...] = (
+    legacy_stub_hints.MOTOR_TRUCK_CARGO_HINT,
+    personal_auto_hints.PERSONAL_AUTO_DECLARATION_HINT,
+    legacy_stub_hints.COMMERCIAL_PACKAGE_HINT,
+    legacy_stub_hints.GENERAL_LIABILITY_HINT,
+    legacy_stub_hints.BOP_HINT,
+    legacy_stub_hints.UMBRELLA_HINT,
+    personal_auto_hints.PERSONAL_AUTO_YOUR_CAR_HINT,
+)
+
+
+def match_policy_text_hint(text: str) -> str | None:
+    """The policy type the lowercased early-page text routes to, or None."""
+    if not text:
+        return None
+    matched = match_registered_policy_text(text)
+    if matched:
+        return matched
+    matched = first_matching_policy_type(POLICY_LINE_HINTS, text)
+    if matched:
+        return matched
+    return match_registered_fallback_policy_text(text)
+
+
+def policy_text_hints_json() -> str:
+    """The line hints in order, as the data the shared cache identity hashes."""
+    return json.dumps(hints_as_data(POLICY_LINE_HINTS), sort_keys=False, ensure_ascii=False)
