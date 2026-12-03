@@ -1478,9 +1478,11 @@ def test_every_milestone_3b_old_path_is_a_marked_shim() -> None:
         assert relative not in _MARKED_SHIMS, relative
 
 
-# Library modules of the Milestone 3b packages that have no identity-shim pair, with
-# the test that covers them instead.
-_MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
+# Library modules of the checked packages (pipeline, prompting, validation, products,
+# and policyextract.routing) that have no identity-shim pair, with the test that
+# covers them instead. A new product package lists its modules here in the change
+# that adds it.
+_LIBRARY_MODULES_WITHOUT_A_PAIR = {
     # Docstring-only package inits: test_library_pipeline_package_init_imports_nothing
     # and test_library_prompting_and_product_package_inits_import_nothing.
     "policyextract.pipeline": "docstring-only package",
@@ -1551,8 +1553,8 @@ def test_every_moved_library_module_has_an_identity_test() -> None:
         relative = Path(shim.__file__).resolve().relative_to(REPO_ROOT).as_posix()
         assert relative in _MARKED_SHIMS, relative
 
-    covered = paired | set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR)
+    covered = paired | set(_LIBRARY_MODULES_WITHOUT_A_PAIR)
     assert not sorted(library_modules - covered), sorted(library_modules - covered)
     # No stale exemption: each one names a module that exists and has no pair.
-    assert set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR) <= library_modules
-    assert not paired & set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR)
+    assert set(_LIBRARY_MODULES_WITHOUT_A_PAIR) <= library_modules
+    assert not paired & set(_LIBRARY_MODULES_WITHOUT_A_PAIR)

@@ -62,7 +62,7 @@ PINNED_TESTS = (
     (
         "tests/library/test_moved_knowledge.py::"
         "test_every_moved_library_module_has_an_identity_test",
-        "list the package's modules in _MILESTONE_3B_MODULES_WITHOUT_A_PAIR",
+        "list the package's modules in _LIBRARY_MODULES_WITHOUT_A_PAIR",
     ),
 )
 
