@@ -86,6 +86,19 @@ def fresh_prompt_registry_json():
     get_cached_registry_json.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def forget_product_digests():
+    """Forget the product digests the edited replays computed, once the edits are undone.
+
+    The runner records each result's product module identity, and the product
+    digest behind it is cached for the process. A replay under an edit would leave
+    the edited digest cached for every later test (the replay oracles drop it as
+    volatile, but tests/products/test_new_product_scaffold.py compares it).
+    """
+    yield
+    cache_version._product_cache_digest.cache_clear()
+
+
 # --- edits ---------------------------------------------------------------------------
 
 
