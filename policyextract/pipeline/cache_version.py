@@ -4,8 +4,10 @@
 registered product module also has its own identity, ``product_module_identity``:
 the product id, the module's semver ``VERSION`` and a digest of what the product
 owns. The runner records it with each result as ``product_module`` and treats a
-cached result whose identity is not the current one as a miss. The key format is
-unchanged.
+cached result whose identity is not the current one as a miss. When routing scoped
+the run to a product module other than the one that reads the result, that
+module's identity is recorded too (``produced_by``) and must also be current. The
+key format is unchanged.
 
 The two identities split the inputs (Milestone 3d, Phase 3):
 
@@ -329,6 +331,9 @@ logger.info(f"Extraction cache version: {CACHE_VERSION}")
 
 # The payload key under which the runner records the product module identity.
 PRODUCT_MODULE_KEY = "product_module"
+# The key inside that block for the identity of the product module routing scoped
+# the run to, when it is not the product that reads the result.
+PRODUCED_BY_KEY = "produced_by"
 
 # The profile attribute that names code a product module runs from outside its
 # package, as paths relative to the library root.

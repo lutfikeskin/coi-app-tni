@@ -33,6 +33,7 @@ from tests.library.support.replay_provider import ReplayProvider
 from tests.library.support.synthetic_pdf import build_text_pdf
 from tests.library.test_pipeline_replay import (
     CA_DEC,
+    CA_DEC_LINES,
     CASES,
     CLASSIFICATION,
     NEUTRAL_CA_LINES,
@@ -599,6 +600,110 @@ def test_an_unscoped_result_of_a_classified_product_is_served_again(mock_db_sess
     assert provider.uploaded == [] and provider.requests == []
     # The hit is validated with the Commercial Auto validators, as before.
     assert set(cached["validation"]) >= {"findings", "summary"}
+
+
+def _edit_commercial_auto_prompt(monkeypatch) -> None:
+    """An edit to the Commercial Auto scoped prompt, seen through the product digest."""
+    monkeypatch.setattr(
+        commercial_auto_prompts,
+        "COMMERCIAL_AUTO_SCOPE_EXTRAS",
+        commercial_auto_prompts.COMMERCIAL_AUTO_SCOPE_EXTRAS + "\nProbe line.",
+    )
+    cache_version._product_cache_digest.cache_clear()
+
+
+def _edit_personal_auto_prompt(monkeypatch) -> None:
+    monkeypatch.setattr(
+        personal_auto_prompts,
+        "PERSONAL_AUTO_OUTPUT_KEYS",
+        personal_auto_prompts.PERSONAL_AUTO_OUTPUT_KEYS + ", probe",
+    )
+    cache_version._product_cache_digest.cache_clear()
+
+
+def _classified_as(policy_type: str):
+    def edit(payload: dict) -> None:
+        payload["classification"]["policy_type"] = policy_type
+
+    return edit
+
+
+# The text hints route the run to Commercial Auto, with no user selection, so it
+# is sent the Commercial Auto prompt and schema and validated with the Commercial
+# Auto validators; the model then classifies the document as another policy type,
+# which postprocess adopts, so a later cache read resolves that policy type.
+_SCOPED_CA_CLASSIFIED = {
+    policy_type: ReplayCase(
+        CA_DEC_LINES,
+        ((ONE_SHOT, _edited(CA_DEC, _classified_as(policy_type))),),
+    )
+    for policy_type in ("personal_auto", "general_liability")
+}
+
+
+@pytest.mark.parametrize("classified", sorted(_SCOPED_CA_CLASSIFIED))
+def test_a_result_scoped_to_one_product_and_classified_as_another_records_its_producer(
+    mock_db_session, replay_env, classified
+):
+    case = _SCOPED_CA_CLASSIFIED[classified]
+    data = _extract(mock_db_session, case)
+    assert data["classification"]["policy_type"] == classified
+    recorded = data[PRODUCT_MODULE_KEY]
+    assert recorded["produced_by"] == product_module_identity("commercial_auto")
+    reader = {key: value for key, value in recorded.items() if key != "produced_by"}
+    assert reader == (product_module_identity(classified) or {})
+    # Served while both products are current.
+    assert _served_from_cache(mock_db_session, case)
+
+
+@pytest.mark.parametrize("classified", sorted(_SCOPED_CA_CLASSIFIED))
+def test_an_edit_to_the_product_that_produced_a_result_invalidates_it(
+    mock_db_session, replay_env, monkeypatch, classified
+):
+    """A Commercial Auto prompt edit misses a Commercial Auto-scoped result read as another type.
+
+    Neither the shared CACHE_VERSION nor the reading product's digest sees the
+    edit, so only the recorded producer identity can.
+    """
+    case = _SCOPED_CA_CLASSIFIED[classified]
+    _extract(mock_db_session, case)
+    before = (cache_version._compute_cache_version(), product_module_identity("personal_auto"))
+    _edit_commercial_auto_prompt(monkeypatch)
+    assert (
+        cache_version._compute_cache_version(),
+        product_module_identity("personal_auto"),
+    ) == before
+    assert not _served_from_cache(mock_db_session, case)
+
+
+def test_a_current_producer_alone_serves_a_result_no_product_module_reads():
+    current = product_module_identity("commercial_auto")
+    recorded = {PRODUCT_MODULE_KEY: {"produced_by": dict(current)}}
+    assert _validity(recorded, "general_liability") is True
+
+
+def test_an_unscoped_result_records_no_producer_and_survives_another_product_edit(
+    mock_db_session, replay_env, monkeypatch
+):
+    data = _extract(mock_db_session, _UNSCOPED_CLASSIFIED_CA)
+    assert "produced_by" not in data[PRODUCT_MODULE_KEY]
+    _edit_personal_auto_prompt(monkeypatch)
+    assert _served_from_cache(mock_db_session, _UNSCOPED_CLASSIFIED_CA)
+
+
+def test_a_missing_or_stale_producer_identity_is_a_miss():
+    producer = product_module_identity("commercial_auto")
+    reader = product_module_identity("personal_auto")
+    assert _validity({PRODUCT_MODULE_KEY: {**reader, "produced_by": producer}}, "personal_auto")
+    stale = {**producer, "cache_version": "v_0"}
+    assert not _validity({PRODUCT_MODULE_KEY: {**reader, "produced_by": stale}}, "personal_auto")
+    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": stale}}, "general_liability")
+    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": "1.0.0"}}, "general_liability")
+    assert not _validity(
+        {PRODUCT_MODULE_KEY: {"produced_by": {**producer, "product": "bop"}}}, "general_liability"
+    )
+    # A producer block alone is not a reader identity for a product module.
+    assert not _validity({PRODUCT_MODULE_KEY: {"produced_by": producer}}, "personal_auto")
 
 
 def _validity(cached, policy_type):
