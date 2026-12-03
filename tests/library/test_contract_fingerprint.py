@@ -1,0 +1,108 @@
+"""What the extraction contract fingerprint covers (Milestone 4).
+
+The fingerprint names the library version, the catalog version, every enabled
+product's version and the classifier's policy types, besides the contract
+version, the models, the thinking level and the packaged carrier hints. Each test
+changes one input in memory and checks that the fingerprint moves.
+"""
+
+from __future__ import annotations
+
+import copy
+from types import SimpleNamespace
+
+import pytest
+
+import policyextract.catalog
+import policyextract.prompting.schemas
+import policyextract.registry
+from policyextract import contract
+from policyextract.registry import default_registry
+
+FROZEN_FINGERPRINT = "cc67e3fbebde2be4"
+
+
+def test_the_fingerprint_is_frozen() -> None:
+    assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT
+
+
+def test_the_versioned_parts_are_the_catalog_the_enabled_products_and_the_policy_types() -> None:
+    assert contract.LIBRARY_VERSION == "0.1.0"
+    assert contract._catalog_and_product_versions() == (
+        "1.0.0",
+        "commercial_auto=1.0.0,personal_auto=1.0.0",
+        "personal_auto,commercial_auto,general_liability,bop,commercial_package,"
+        "umbrella,motor_truck_cargo,unknown",
+    )
+
+
+def test_a_library_version_bump_changes_the_fingerprint(monkeypatch) -> None:
+    monkeypatch.setattr(contract, "LIBRARY_VERSION", "0.1.1")
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+def test_a_catalog_version_bump_changes_the_fingerprint(monkeypatch) -> None:
+    monkeypatch.setattr(policyextract.catalog, "CATALOG_VERSION", "1.0.1")
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+def _registry_with(versions: dict[str, str]) -> SimpleNamespace:
+    """A stand-in registry whose enabled products have the given versions."""
+    manifests = {product_id: SimpleNamespace(version=v) for product_id, v in versions.items()}
+    return SimpleNamespace(
+        enabled_product_ids=lambda: tuple(manifests),
+        manifest=manifests.get,
+    )
+
+
+def _enabled_versions() -> dict[str, str]:
+    registry = default_registry()
+    return {
+        product_id: registry.manifest(product_id).version
+        for product_id in registry.enabled_product_ids()
+    }
+
+
+def test_the_stand_in_registry_gives_the_frozen_fingerprint(monkeypatch) -> None:
+    # Guards the two tests below: the stand-in alone does not move the fingerprint.
+    registry = _registry_with(_enabled_versions())
+    monkeypatch.setattr(policyextract.registry, "default_registry", lambda: registry)
+    assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT
+
+
+def test_a_product_version_bump_changes_the_fingerprint(monkeypatch) -> None:
+    versions = _enabled_versions()
+    versions["personal_auto"] = "1.0.1"
+    registry = _registry_with(versions)
+    monkeypatch.setattr(policyextract.registry, "default_registry", lambda: registry)
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+def test_enabling_another_product_changes_the_fingerprint(monkeypatch) -> None:
+    versions = _enabled_versions()
+    versions["general_liability"] = "0.1.0"
+    registry = _registry_with(versions)
+    monkeypatch.setattr(policyextract.registry, "default_registry", lambda: registry)
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+@pytest.mark.parametrize("position", ["end", "before_unknown"])
+def test_a_new_classifier_policy_type_changes_the_fingerprint(monkeypatch, position) -> None:
+    # Maintainer question 8 (Phase 4): a policy type added to the classifier enum
+    # versions the contract on its own, with or without an enabled product module.
+    schema = copy.deepcopy(policyextract.prompting.schemas.CLASSIFICATION_SCHEMA)
+    enum = schema["properties"]["policy_type"]["enum"]
+    if position == "end":
+        enum.append("synthetic_new_product")
+    else:
+        enum.insert(enum.index("unknown"), "synthetic_new_product")
+    monkeypatch.setattr(policyextract.prompting.schemas, "CLASSIFICATION_SCHEMA", schema)
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+def test_the_in_memory_copy_leaves_the_live_classifier_schema_alone() -> None:
+    enum = policyextract.prompting.schemas.CLASSIFICATION_SCHEMA["properties"]["policy_type"][
+        "enum"
+    ]
+    assert "synthetic_new_product" not in enum
+    assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT

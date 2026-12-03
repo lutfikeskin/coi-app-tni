@@ -5,34 +5,45 @@ from modules.extraction.cache_version import CACHE_VERSION, _assembly_content_ha
 
 
 def test_m8_keeps_semantic_fingerprint_but_rotates_assembly_cache_identity():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "cc67e3fbebde2be4"
     assert CACHE_VERSION != "v_auto_c1c03eb8"
 
 
 def test_m9_validation_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "cc67e3fbebde2be4"
     assert _assembly_content_hash() != "aa7caad9"
     assert CACHE_VERSION != "v_auto_37e3ecc0"
 
 
 def test_m12_strategy_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "cc67e3fbebde2be4"
     assert _assembly_content_hash() != "96487427"
     assert CACHE_VERSION != "v_auto_f54b2ea2"
 
 
-# Milestone 4, the one planned rotation: the runner gives the library PdfProcessor
+# Milestone 4, the planned rotation: the runner gives the library PdfProcessor
 # its config (runner.py), the PDF reader joins the shared files (pdf/ops.py) and the
 # Personal Auto profile stops hashing the old validator path. Measured on Python 3.12
 # and 3.14: CACHE_VERSION v_auto_fee159f3 -> v_auto_0c9b85a2 -> v_auto_361c50e3 and
-# the Personal Auto digest v_4bd59324 -> v_2de2e038; Commercial Auto's v_f6a8956e and
-# the fingerprint did not move.
+# the Personal Auto digest v_4bd59324 -> v_2de2e038; Commercial Auto's v_f6a8956e did
+# not move. The versioned fingerprint (contract.py, hashed) then moved CACHE_VERSION
+# v_auto_361c50e3 -> v_auto_786a1127 on this unreleased branch, so a deployment sees
+# one rotation, v_auto_fee159f3 -> v_auto_786a1127.
 def test_m4_reader_limits_rotate_only_derived_cache_identity():
     from policyextract.pipeline.cache_version import product_module_identity
 
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
-    assert CACHE_VERSION not in {"v_auto_fee159f3", "v_auto_0c9b85a2"}
+    assert extraction_contract_fingerprint() == "cc67e3fbebde2be4"
+    assert CACHE_VERSION not in {"v_auto_fee159f3", "v_auto_0c9b85a2", "v_auto_361c50e3"}
     assert product_module_identity("personal_auto")["cache_version"] != "v_4bd59324"
+
+
+# Milestone 4, the public API freeze: the fingerprint gains the library, catalog and
+# product versions and the classifier's policy types. Measured on Python 3.12 and
+# 3.14: 75db43f33b818935 -> cc67e3fbebde2be4 (library 0.1.0, catalog 1.0.0,
+# commercial_auto 1.0.0, personal_auto 1.0.0).
+def test_m4_fingerprint_names_the_library_catalog_and_product_versions():
+    assert extraction_contract_fingerprint() != "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "cc67e3fbebde2be4"
 
 
 def test_cache_version_prefix():
