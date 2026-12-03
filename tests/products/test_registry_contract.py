@@ -583,10 +583,13 @@ def _scaffold_script():
 
 
 def _forget_probe_modules() -> None:
+    """Unload the probe package, and drop the attribute its import set on the parent."""
     for name in [m for m in sys.modules if m == f"{PRODUCTS_PACKAGE}.{PROBE}"]:
         del sys.modules[name]
     for name in [m for m in sys.modules if m.startswith(f"{PRODUCTS_PACKAGE}.{PROBE}.")]:
         del sys.modules[name]
+    if hasattr(policyextract.products, PROBE):
+        delattr(policyextract.products, PROBE)
 
 
 @pytest.fixture
