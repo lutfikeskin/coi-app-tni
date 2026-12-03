@@ -212,21 +212,24 @@ class _CallProvider:
                 self._record.retries += retries
 
 
-class _CallPipeline(ExtractionPipeline):
-    """The library runner, recording the run context and routing step for one call."""
+def _record_steps(pipeline: Any, record: _CallRecord) -> None:
+    """Make one call's runner record its run context and routing step in ``record``.
 
-    def __init__(self, provider, *, record: _CallRecord, **kwargs):
-        super().__init__(provider, **kwargs)
-        self._call_record = record
+    The runner instance is built for this call only (``Extractor._new_pipeline``), so
+    wrapping its bound ``_record_run_step`` touches nothing shared, and it works for a
+    host's runner subclass as well as for the library runner.
+    """
+    record_run_step = pipeline._record_run_step
 
-    def _record_run_step(self, ctx, name, status, *, metadata=None, duration_ms=None):
-        record = self._call_record
+    def _recording(ctx, name, status, *, metadata=None, duration_ms=None):
         if record.ctx is None:
             record.ctx = ctx
         if name == "routing" and isinstance(metadata, Mapping):
             record.routing_source = metadata.get("routing_source")
             record.goal = metadata.get("goal")
-        super()._record_run_step(ctx, name, status, metadata=metadata, duration_ms=duration_ms)
+        return record_run_step(ctx, name, status, metadata=metadata, duration_ms=duration_ms)
+
+    pipeline._record_run_step = _recording
 
 
 # --- result building ------------------------------------------------------------------
@@ -411,16 +414,11 @@ class Extractor:
             raise UnsupportedMediaError(f"PDFs are limited to {self._config.max_file_bytes} bytes.")
 
         record = _CallRecord()
-        pipeline = _CallPipeline(
-            _CallProvider(self._provider, record),
-            record=record,
-            usage_meter=self._usage_meter,
-            observer=self._observer,
-            cache=self._cache,
-            config=self._config,
-        )
+        pipeline = self._new_pipeline(_CallProvider(self._provider, record))
+        _record_steps(pipeline, record)
         started = time.perf_counter()
-        data, _usage_metadata, error = pipeline.run(
+        data, _usage_metadata, error = self._run_pipeline(
+            pipeline,
             pdf_bytes,
             progress,
             force_refresh=force_refresh,
@@ -458,6 +456,39 @@ class Extractor:
             contract=contract_identity(),
             policy=policy_from_payload(payload, goal=routing.goal, extractable=True),
         )
+
+    # --- host seams -------------------------------------------------------------------
+    # Not part of the public API. The application's ``process_pdf`` overrides them to
+    # run its own runner subclass (its sandboxed PDF reader, its result cache, its
+    # actor and pre-read document) and to keep the runner's usage dictionary, which
+    # ``Usage`` does not carry. An override builds or runs exactly one runner per call.
+
+    def _new_pipeline(self, provider: ExtractionProvider) -> ExtractionPipeline:
+        """The runner for one call, using ``provider`` (this call's recording wrapper).
+
+        The default is the library runner with this extractor's hooks and config.
+        """
+        return ExtractionPipeline(
+            provider,
+            usage_meter=self._usage_meter,
+            observer=self._observer,
+            cache=self._cache,
+            config=self._config,
+        )
+
+    def _run_pipeline(
+        self,
+        pipeline: ExtractionPipeline,
+        pdf_bytes: bytes,
+        progress: Callable[[str], None] | None,
+        **options: Any,
+    ) -> tuple[dict | None, dict | None, str | None]:
+        """Run one call's runner and return its ``(data, usage, error)``.
+
+        ``options`` are the runner's ``force_refresh``, ``user_policy_type``,
+        ``user_document_type`` and ``correlation_id``.
+        """
+        return pipeline.run(pdf_bytes, progress, **options)
 
     @staticmethod
     def _error(

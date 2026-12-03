@@ -392,6 +392,56 @@ def test_the_progress_callback_receives_status_lines() -> None:
     assert " Reading the Document..." in statuses
 
 
+class _RecordingObserver(NullObserver):
+    def __init__(self) -> None:
+        self.infos: list = []
+
+    def run_started(self, info):
+        self.infos.append(info)
+        return super().run_started(info)
+
+
+def test_a_host_runs_its_own_runner_subclass_through_the_seams() -> None:
+    """``_new_pipeline`` and ``_run_pipeline``: the application's process_pdf runs its
+    runner subclass and passes the actor this way; the call is still recorded."""
+    from policyextract.pipeline.runner import ExtractionPipeline
+
+    opened: list[bytes] = []
+
+    class _HostRunner(ExtractionPipeline):
+        def _open_pdf(self, file_bytes, pdf_document):
+            opened.append(file_bytes)
+            return super()._open_pdf(file_bytes, pdf_document)
+
+    class _HostExtractor(policyextract.Extractor):
+        def __init__(self, provider, **hooks):
+            super().__init__(provider, **hooks)
+            self.returned = None
+
+        def _new_pipeline(self, provider):
+            return _HostRunner(provider, usage_meter=self._usage_meter, observer=self._observer)
+
+        def _run_pipeline(self, pipeline, pdf_bytes, progress, **options):
+            self.returned = pipeline.run(pdf_bytes, progress, actor_ref="host-actor", **options)
+            return self.returned
+
+    observer = _RecordingObserver()
+    provider = ReplayProvider(_responses("commercial_auto_dec"))
+    extractor = _HostExtractor(provider, usage_meter=_pricing_meter(), observer=observer)
+    pdf = build_text_pdf(list(CA_DEC_LINES))
+    extracted = extractor.extract(
+        pdf, product="commercial_auto", document_type="declarations_page", force_refresh=True
+    )
+    assert opened == [pdf]
+    assert [info.actor_ref for info in observer.infos] == ["host-actor"]
+    assert extractor.returned[0] is extracted.payload
+    assert _replay_hash(extracted.payload) == FROZEN["commercial_auto_dec"].result_hash
+    # The step recording works on the host's runner too.
+    assert extracted.routing.product_source == "user"
+    assert extracted.routing.goal == "full_policy"
+    assert extracted.usage.provider_calls == 1
+
+
 # --- thread safety --------------------------------------------------------------------
 
 

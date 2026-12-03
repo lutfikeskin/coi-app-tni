@@ -15,6 +15,8 @@ from __future__ import annotations
 from core.application.usage_service import UsageService
 from core.platform.pdf_sandbox import SandboxedPdf
 from policyextract._util.ids import new_correlation_id
+from policyextract.config import ExtractorConfig
+from policyextract.hooks import RunObserver, UsageMeter
 from policyextract.pipeline import runner
 from policyextract.pipeline.cache_keys import extraction_result_cache_scope
 from policyextract.providers.base import ExtractionProvider
@@ -44,14 +46,25 @@ class ExtractionPipeline(runner.ExtractionPipeline):
         *,
         provider: ExtractionProvider,
         usage_service: UsageService | None = None,
+        config: ExtractorConfig | None = None,
+        usage_meter: UsageMeter | None = None,
+        observer: RunObserver | None = None,
     ):
+        # ``config``, ``usage_meter`` and ``observer`` are given by ``entry.process_pdf``,
+        # which builds them once for its ``Extractor``; left out, they are the
+        # application's own, built here exactly as before.
         self.session = session
         self.usage_service = usage_service or UsageService(self.session)
-        config = app_extractor_config()
+        if config is None:
+            config = app_extractor_config()
+        if usage_meter is None:
+            usage_meter = DatabaseUsageMeter(self.usage_service)
+        if observer is None:
+            observer = DatabaseRunObserver(session, reraise=config.reraise)
         super().__init__(
             provider,
-            usage_meter=DatabaseUsageMeter(self.usage_service),
-            observer=DatabaseRunObserver(session, reraise=config.reraise),
+            usage_meter=usage_meter,
+            observer=observer,
             config=config,
         )
 
