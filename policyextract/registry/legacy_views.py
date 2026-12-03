@@ -115,3 +115,35 @@ def build_alias_map(registry: ProductRegistry) -> dict[str, str]:
         key=lambda d: d.legacy_alias_index,
     )
     return {alias: d.code for d in entries for alias in d.normalization_aliases}
+
+
+UNSCOPED_POLICY_TYPE = "unknown"
+
+
+def build_unconstrained_vocabulary_codes(registry: ProductRegistry) -> dict[str, frozenset[str]]:
+    """The explicit vocabulary listing of every manifest without a constraint.
+
+    Maps the product id to the vocabulary codes its slice carries, in manifest
+    order. Every manifest without a legacy constraint must list them, and the
+    unscoped policy type must be among them, because a policy type no manifest
+    names carries the unscoped listing.
+    """
+    view: dict[str, frozenset[str]] = {}
+    for manifest in registry.manifests:
+        if manifest.legacy_constraint is not None:
+            continue
+        if manifest.unconstrained_vocabulary_codes is None:
+            module = registry.manifest_modules[manifest.product_id]
+            raise RegistryConflictError(
+                f"{manifest.product_id} in {module} has no legacy constraint and no "
+                "unconstrained vocabulary listing",
+                module,
+            )
+        view[manifest.product_id] = frozenset(manifest.unconstrained_vocabulary_codes)
+    if UNSCOPED_POLICY_TYPE not in view:
+        raise RegistryConflictError(
+            f"no manifest lists the vocabulary of the unscoped policy type "
+            f"{UNSCOPED_POLICY_TYPE!r}",
+            "policyextract.registry.legacy_views",
+        )
+    return view

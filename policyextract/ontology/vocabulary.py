@@ -12,8 +12,10 @@ from __future__ import annotations
 from policyextract.ontology.registry import COVERAGE_REGISTRY, POLICY_TYPE_CONSTRAINTS
 from policyextract.registry import default_registry
 from policyextract.registry.legacy_views import (
+    UNSCOPED_POLICY_TYPE,
     build_auto_policy_types,
     build_extraction_vocabulary,
+    build_unconstrained_vocabulary_codes,
 )
 
 # Generated from the catalog and the product manifests (vocabulary data on each
@@ -22,6 +24,14 @@ AUTO_POLICY_TYPES = build_auto_policy_types(default_registry())
 
 COVERAGE_EXTRACTION_VOCABULARY: dict[str, dict] = build_extraction_vocabulary(default_registry())
 
+# The vocabulary codes of each policy type without a constraint (the legacy stubs
+# and the unscoped "unknown"), listed in the stub manifests. Listing a code in a
+# product's manifest does not change them; a policy type no manifest names
+# carries the unscoped listing.
+_UNCONSTRAINED_VOCABULARY_CODES: dict[str, frozenset[str]] = build_unconstrained_vocabulary_codes(
+    default_registry()
+)
+
 
 def _allowed_for_policy_type(coverage_code: str, policy_type: str) -> bool:
     policy_types = COVERAGE_EXTRACTION_VOCABULARY.get(coverage_code, {}).get("policy_types")
@@ -29,7 +39,10 @@ def _allowed_for_policy_type(coverage_code: str, policy_type: str) -> bool:
         return True
     constraints = POLICY_TYPE_CONSTRAINTS.get(policy_type)
     if not constraints:
-        return not policy_types or policy_type in policy_types
+        listing = _UNCONSTRAINED_VOCABULARY_CODES.get(policy_type)
+        if listing is None:
+            listing = _UNCONSTRAINED_VOCABULARY_CODES[UNSCOPED_POLICY_TYPE]
+        return coverage_code in listing
     reg = COVERAGE_REGISTRY.get(coverage_code)
     if not reg:
         return False

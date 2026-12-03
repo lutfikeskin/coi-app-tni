@@ -32,6 +32,7 @@ from policyextract.registry import (
     build_registry,
     default_manifest_sources,
     default_registry,
+    legacy_views,
 )
 from policyextract.registry.builder import shape_widening
 
@@ -407,6 +408,86 @@ def test_vocabulary_listing_needs_a_vocabulary_entry():
             families, [(PRODUCT_MODULE, (_manifest(codes=both, legacy_vocabulary_codes=listing),))]
         )
         _assert_names(error, PRODUCT_MODULE)
+
+
+def _unconstrained_stub(**changes) -> ProductManifest:
+    values = {"status": "legacy_stub", "validators": (), "lines": ()}
+    values.update(changes)
+    return _manifest(**values)
+
+
+def _two_vocabulary_families():
+    return [
+        (FAMILY_A, (_definition("ALPHA", 0, prompt_aliases=("a",)),)),
+        (FAMILY_B, (_definition("BETA", 1, family="beta_family", prompt_aliases=("b",)),)),
+        (FAMILY_B, (_definition("GAMMA", 2, family="beta_family"),)),
+    ]
+
+
+def test_unconstrained_vocabulary_listing_builds_when_it_names_vocabulary_codes():
+    stub = _unconstrained_stub(
+        legacy_vocabulary_codes=("BETA",), unconstrained_vocabulary_codes=("ALPHA", "BETA")
+    )
+    built = _build(_two_vocabulary_families(), [(PRODUCT_MODULE, (stub,))])
+    assert built.manifest("widget").unconstrained_vocabulary_codes == ("ALPHA", "BETA")
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [("GAMMA",), ("DELTA",), ("ALPHA", "ALPHA")],
+    ids=["no vocabulary entry", "unknown code", "listed twice"],
+)
+def test_unconstrained_vocabulary_listing_names_vocabulary_codes_once(listing):
+    stub = _unconstrained_stub(unconstrained_vocabulary_codes=listing)
+    error = _conflict(_two_vocabulary_families(), [(PRODUCT_MODULE, (stub,))])
+    assert "unconstrained vocabulary listing names" in str(error)
+    _assert_names(error, PRODUCT_MODULE)
+
+
+def test_unconstrained_vocabulary_listing_must_name_the_codes_listing_the_product():
+    stub = _unconstrained_stub(
+        legacy_vocabulary_codes=("BETA",), unconstrained_vocabulary_codes=("ALPHA",)
+    )
+    error = _conflict(_two_vocabulary_families(), [(PRODUCT_MODULE, (stub,))])
+    assert "leaves out ['BETA']" in str(error)
+    _assert_names(error, PRODUCT_MODULE)
+
+
+def test_a_constrained_manifest_cannot_also_list_unconstrained_vocabulary():
+    constrained = _manifest(
+        legacy_constraint=LegacyConstraint(allowed_families=("alpha_family",)),
+        unconstrained_vocabulary_codes=("ALPHA",),
+    )
+    error = _conflict(_two_vocabulary_families(), [(PRODUCT_MODULE, (constrained,))])
+    assert "has a legacy constraint and an unconstrained vocabulary listing" in str(error)
+    _assert_names(error, PRODUCT_MODULE)
+
+
+def test_the_unconstrained_view_needs_a_listing_for_every_manifest_without_a_constraint():
+    unknown = _unconstrained_stub(product_id="unknown", unconstrained_vocabulary_codes=("ALPHA",))
+    listed = _build(_two_vocabulary_families(), [(PRODUCT_MODULE, (unknown,))])
+    assert legacy_views.build_unconstrained_vocabulary_codes(listed) == {
+        "unknown": frozenset({"ALPHA"})
+    }
+
+    unlisted = _build(
+        _two_vocabulary_families(),
+        [(PRODUCT_MODULE, (unknown,)), (OTHER_PRODUCT_MODULE, (_unconstrained_stub(),))],
+    )
+    with pytest.raises(RegistryConflictError) as caught:
+        legacy_views.build_unconstrained_vocabulary_codes(unlisted)
+    assert "no legacy constraint and no unconstrained vocabulary listing" in str(caught.value)
+    _assert_names(caught.value, OTHER_PRODUCT_MODULE)
+
+
+def test_the_unconstrained_view_needs_the_unscoped_listing():
+    only_widget = _build(
+        _two_vocabulary_families(),
+        [(PRODUCT_MODULE, (_unconstrained_stub(unconstrained_vocabulary_codes=("ALPHA",)),))],
+    )
+    with pytest.raises(RegistryConflictError) as caught:
+        legacy_views.build_unconstrained_vocabulary_codes(only_widget)
+    assert "'unknown'" in str(caught.value)
 
 
 def test_product_version_must_be_semver():

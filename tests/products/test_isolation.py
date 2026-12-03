@@ -19,15 +19,14 @@ Auto edits in ``EDITS`` also leave the legacy stub policy types unchanged;
 Commercial Auto edits may reach them, because every policy type without a product
 module still uses the Commercial Auto schema (a Phase 3 capability flag).
 
-Not every manifest edit stays out of the stubs. Listing a vocabulary code that no
-product listed before, in either product's manifest, drops that code's aliases
-from the prompt registry of every policy type without a constraint (the legacy
-stubs and the unscoped ``unknown`` registry that auto-scope extractions use),
-because ``_allowed_for_policy_type`` allows a code there only while no product
-lists it. That default-allow rule is transcribed verbatim and is known
-cross-product coupling for Phase 3; the registered products stay isolated from
-it, and ``test_listing_an_unlisted_code_reaches_the_policy_types_without_a_constraint``
-pins it so a change to it is visible.
+Listing a vocabulary code in either product's manifest leaves the policy types
+without a constraint (the legacy stubs and the unscoped ``unknown`` registry that
+auto-scope extractions use) unchanged: they carry the codes their stub manifest
+lists (``unconstrained_vocabulary_codes``, Milestone 3d Phase 3), and a policy
+type no manifest names carries the ``unknown`` listing. Until Phase 3 they
+allowed a code only while no product listed it, so a product listing reached
+them. ``test_listing_a_new_code_in_a_product_leaves_the_policy_types_without_a_constraint_unchanged``
+pins the change, and an edit of the stub listing is the positive control.
 """
 
 from __future__ import annotations
@@ -57,6 +56,7 @@ from policyextract.registry.legacy_views import (
     build_coverage_registry,
     build_extraction_vocabulary,
     build_policy_type_constraints,
+    build_unconstrained_vocabulary_codes,
 )
 from tests.library.test_pipeline_replay import (
     CASES_BY_PRODUCT,
@@ -153,6 +153,12 @@ def _edit_manifest(monkeypatch, product: str, edit) -> dict[str, list[str]]:
             monkeypatch, normalization.COVERAGE_ALIAS_MAP, build_alias_map(registry)
         ),
     }
+    # The stub manifests' explicit vocabulary listings; only a stub edit moves them.
+    _apply_in_place(
+        monkeypatch,
+        vocabulary._UNCONSTRAINED_VOCABULARY_CODES,
+        build_unconstrained_vocabulary_codes(registry),
+    )
     get_cached_registry_json.cache_clear()
     return changed
 
@@ -350,20 +356,29 @@ def test_the_edits_are_undone_after_each_test():
         assert observed_parity_hashes(product) == PARITY_HASHES_BY_PRODUCT[product]
 
 
-# --- known coupling: the default-allow rule ------------------------------------------
+# --- the policy types without a constraint: explicit listings ------------------------
 
-# Policy types without a constraint whose prompt registry drops a newly listed code.
+# Policy types without a constraint; each carries its stub manifest's listing.
 _UNCONSTRAINED_STUBS = {"bop", "commercial_package", "motor_truck_cargo", "umbrella", "unknown"}
+# A policy type no manifest names; it carries the "unknown" listing.
+_UNLISTED_POLICY_TYPE = "unlisted_policy_type_probe"
+
+
+def test_the_policy_types_without_a_constraint_are_the_stub_listings():
+    assert set(vocabulary._UNCONSTRAINED_VOCABULARY_CODES) == _UNCONSTRAINED_STUBS
+    for policy_type in _UNCONSTRAINED_STUBS:
+        assert policy_type not in ontology_registry.POLICY_TYPE_CONSTRAINTS
 
 
 @pytest.mark.parametrize("product", sorted(OTHER_PRODUCT))
-def test_listing_an_unlisted_code_reaches_the_policy_types_without_a_constraint(
+def test_listing_a_new_code_in_a_product_leaves_the_policy_types_without_a_constraint_unchanged(
     monkeypatch, product
 ):
-    """Known cross-product coupling, kept verbatim (see the module docstring)."""
+    """Replaces the Phase 2 pin of the default-allow coupling (see the module docstring)."""
     assert "policy_types" not in vocabulary.COVERAGE_EXTRACTION_VOCABULARY["GAP"]
     assert '"GAP"' in get_cached_registry_json("unknown")
     stubs_before = _stub_request_values()
+    unlisted_before = get_cached_registry_json(_UNLISTED_POLICY_TYPE)
 
     _edit_manifest(
         monkeypatch,
@@ -373,18 +388,47 @@ def test_listing_an_unlisted_code_reaches_the_policy_types_without_a_constraint(
         ),
     )
 
+    # Positive control: the product now lists GAP.
     assert vocabulary.COVERAGE_EXTRACTION_VOCABULARY["GAP"]["policy_types"] == (product,)
     # Both registered products' request contracts are unchanged ...
     for registered in registered_product_types():
         assert observed_parity_hashes(registered) == PARITY_HASHES_BY_PRODUCT[registered]
-    # ... while every policy type without a constraint loses GAP's aliases, the
-    # unscoped registry included.
+    # ... and so is every policy type without a constraint, the unscoped registry
+    # and a policy type no manifest names included.
+    stubs_after = _stub_request_values()
+    assert stubs_after == stubs_before
+    assert "gap coverage" in stubs_after["unknown"][3]
+    assert get_cached_registry_json(_UNLISTED_POLICY_TYPE) == unlisted_before
+
+
+def test_the_stub_listing_decides_the_vocabulary_of_a_policy_type_without_a_constraint(
+    monkeypatch,
+):
+    """Positive control: dropping GAP from the unknown listing moves only unknown."""
+    stubs_before = _stub_request_values()
+    assert "gap coverage" in get_cached_registry_json(_UNLISTED_POLICY_TYPE)
+
+    _edit_manifest(
+        monkeypatch,
+        "unknown",
+        lambda m: dataclasses.replace(
+            m,
+            unconstrained_vocabulary_codes=tuple(
+                code for code in m.unconstrained_vocabulary_codes if code != "GAP"
+            ),
+        ),
+    )
+
+    assert "GAP" not in vocabulary._UNCONSTRAINED_VOCABULARY_CODES["unknown"]
     stubs_after = _stub_request_values()
     changed = {
         policy_type
         for policy_type in stubs_before
         if stubs_after[policy_type] != stubs_before[policy_type]
     }
-    assert changed == _UNCONSTRAINED_STUBS
-    assert "gap coverage" in stubs_before["unknown"][3]
+    assert changed == {"unknown"}
     assert "gap coverage" not in stubs_after["unknown"][3]
+    # A policy type no manifest names follows the unknown listing.
+    assert "gap coverage" not in get_cached_registry_json(_UNLISTED_POLICY_TYPE)
+    for registered in registered_product_types():
+        assert observed_parity_hashes(registered) == PARITY_HASHES_BY_PRODUCT[registered]

@@ -229,6 +229,12 @@ class ProductManifest:
     product that has none and so allows every code). ``legacy_vocabulary_codes``
     is today's explicit vocabulary listing (``policy_types``), a membership source
     independent of the family constraint.
+
+    ``unconstrained_vocabulary_codes`` is set only on a manifest without a
+    ``legacy_constraint``: every vocabulary code the policy type's vocabulary
+    slice (and so its prompt registry and candidate patterns) carries, listed
+    explicitly instead of following what the other manifests list. None on a
+    manifest with a constraint, whose family constraint decides instead.
     """
 
     product_id: str
@@ -242,6 +248,7 @@ class ProductManifest:
     naic_toi_hint: str | None = None
     legacy_constraint: LegacyConstraint | None = None
     legacy_vocabulary_codes: tuple[str, ...] = ()
+    unconstrained_vocabulary_codes: tuple[str, ...] | None = None
 
     def usages(self) -> tuple[CoverageUsage, ...]:
         return tuple(usage for line in self.lines for usage in line.coverages)

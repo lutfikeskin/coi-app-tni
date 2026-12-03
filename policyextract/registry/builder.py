@@ -276,6 +276,35 @@ def _check_manifest(
             )
         listed.add(code)
 
+    explicit = manifest.unconstrained_vocabulary_codes
+    if explicit is None:
+        return
+    if constraint is not None:
+        raise RegistryConflictError(
+            f"{product} in {module} has a legacy constraint and an unconstrained "
+            "vocabulary listing; the constraint decides its vocabulary",
+            module,
+        )
+    allowed: set[str] = set()
+    for code in explicit:
+        definition = definitions.get(code)
+        if definition is None or definition.legacy_vocabulary_index is None or code in allowed:
+            raise RegistryConflictError(
+                f"{product} in {module}: unconstrained vocabulary listing names {code}, "
+                "which is unknown, has no vocabulary entry, or is listed twice",
+                module,
+            )
+        allowed.add(code)
+    # A code whose vocabulary entry names this product is always in its slice, so
+    # the explicit listing must name it too.
+    missing = [code for code in manifest.legacy_vocabulary_codes if code not in allowed]
+    if missing:
+        raise RegistryConflictError(
+            f"{product} in {module}: unconstrained vocabulary listing leaves out "
+            f"{missing}, which its vocabulary listing names",
+            module,
+        )
+
 
 def build_registry(
     families: Iterable[FamilySource],
