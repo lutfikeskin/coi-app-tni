@@ -86,6 +86,159 @@ Do not run live provider evaluation against customer PDFs without explicit autho
 .\.venv\Scripts\python.exe -m pytest tests/ -v --ignore=tests/test_accuracy.py
 ```
 
+## Adding a product module
+
+A product module is a package under `policyextract/products/<product>/` that owns one product's coverage selection, response schema, prompt pieces, routing hints, validators and version. Products never import each other, and shared library code never names a product. A new product starts disabled and is enabled in one reviewed change. Run the commands below from the repository root; replace `<product>` with the new id. Use synthetic data only, and write prompts, schemas and docs in our own words: never copy form text, standard schemas, element names or code lists.
+
+### 1. Scaffold the package
+
+```powershell
+.\.venv\Scripts\python.exe scripts\new_product.py <product> --dry-run
+.\.venv\Scripts\python.exe scripts\new_product.py <product>
+```
+
+The id is lowercase snake_case, at most 40 characters. The script refuses an id the library already gives a meaning to (an enabled product, `unknown`, a classifier policy type, a coverage family value) and refuses to overwrite anything. A legacy stub's id (for example `umbrella`) is allowed only with `--replace-legacy-stub`. It prints the files it wrote and the next steps.
+
+| File | What it is for |
+| --- | --- |
+| `policyextract/products/<product>/__init__.py` | A docstring only; the package contract refuses code here. |
+| `VERSION` | The module's semver version, starting at `0.1.0`. |
+| `manifest.py` | `MANIFEST` and `MANIFESTS`: a frozen `ProductManifest`, pure data. It holds the lines and coverage usages, capability flags, validator references and the legacy constraint, and imports only `policyextract.catalog.types`. It starts with no lines and a constraint that admits no coverage code. |
+| `schema.py` | `<PRODUCT>_POLICY_SCHEMA`, the full-policy response schema, built from the shared schema pieces. |
+| `prompts.py` | `<product>_full_policy_prompt_spec()`: the scope block, confidence fields and output keys of the full-policy prompt. |
+| `routing.py` | `POLICY_TEXT_HINTS`, the product's policy-text hints as data (none yet). |
+| `profile.py` | `<PRODUCT>_PROFILE`, the hooks the pipeline calls: schema, prompt, validation, and no targeted verification. |
+| `validators.py` | A skeleton validator that gives every result one WARNING finding, `VALIDATORS_NOT_WRITTEN`, so no result can PASS. |
+| `tests/products/<product>/test_validators.py` | One placeholder test that fails until the validators are written. |
+| `tests/products/<product>/replay_cases.py` | `REPLAY_CASE_IDS = ()`, the product's replay case ids once it has some. |
+
+Nothing lists the new package, so no registry, generated view, routing hint, capability, cache identity or `AUTO_POLICY_TYPES` sees it, and no other product's frozen value moves. Check that:
+
+```powershell
+.\.venv\Scripts\python.exe -c "import policyextract.products.<product>.profile"
+.\.venv\Scripts\python.exe -c "from policyextract.registry import default_registry; print(default_registry().enabled_product_ids())"
+.\.venv\Scripts\python.exe -c "from policyextract.pipeline.cache_version import CACHE_VERSION, product_module_identity as p; from policyextract.contract import extraction_contract_fingerprint as f; print(CACHE_VERSION, f(), p('commercial_auto'), p('personal_auto'))"
+.\.venv\Scripts\python.exe -m pytest tests/products/test_registry_contract.py tests/products/test_shared_code_names.py tests/products/test_isolation.py -q
+.\.venv\Scripts\python.exe -P -m pytest tests/library/test_import_boundary.py tests/products/test_product_boundaries.py -q
+.\.venv\Scripts\python.exe -m pytest tests/library tests/catalog tests/products tests/test_product_profiles.py tests/test_cache_version.py -q
+```
+
+The second command still prints only the enabled products. The third prints the same values as before the scaffold (run it before too). The contract test checks the new package in the `disabled` state (`test_every_product_package_meets_the_package_contract[<product>]`). Four failures are expected while the package is new, and the script names them: the placeholder test, and three tests that pin the package set or the library's module inventory:
+
+- `tests/products/test_product_boundaries.py::test_the_product_packages_are_the_registered_products_and_the_legacy_stubs`
+- `tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types`
+- `tests/library/test_moved_knowledge.py::test_every_moved_library_module_has_an_identity_test`
+
+Update those three in the change that adds the package. Any other failure means the scaffold moved something. To throw a trial scaffold away, delete both directories:
+
+```powershell
+Remove-Item -Recurse -Force policyextract\products\<product>, tests\products\<product>
+```
+
+### 2. Add coverages
+
+Each coverage code is defined once, as a `CoverageDefinition` in a family module under `policyextract/catalog/families/`; `iter_families()` in `policyextract/catalog/__init__.py` lists those modules. A product never copies a definition. It selects codes in its manifest:
+
+- **Reuse a shared code.** This is the normal case. Add a `LineUsage` (`line_id`, `lines_kind` `"personal"` or `"commercial"`, `risk_units`) with one `CoverageUsage(code=...)` per code, and allow the codes' families in `legacy_constraint` (`LegacyConstraint(allowed_families=..., forbidden_codes=...)`). The usages must be exactly the codes the constraint admits: every code of an allowed family that is not forbidden. A usage may narrow the catalog shape (`shape_override`) but never widen it, attaches only at the definition's levels, and may add `product_aliases` that no other product sends to a different code.
+- **A code no family defines.** There are no product-owned definitions yet: the registry reads definitions only from the catalog family modules. Add the definition to the family module that fits, or to a new family module listed in `iter_families()`, with the next free `legacy_registry_index`, and select it only in this product's manifest. This is a shared change. Every policy type without a constraint (most legacy stubs and unscoped runs) is sent the whole registry, so it rotates `CACHE_VERSION` and changes the legacy snapshot. A product whose constraint allows that family must then add a usage for the code or forbid it. A new family value is also missing from the response schemas' family enum (`_FAMILY_ENUM` in `policyextract/prompting/schemas.py`), and adding it there changes every product's request contract. Both need the maintainer's decision.
+- **Vocabulary listings.** A code's vocabulary entry (prompt aliases, audit and candidate patterns) reaches a product through its constraint. `legacy_vocabulary_codes` additionally lists codes whose vocabulary entry names the product, even if the constraint forbids them; a new product normally needs none. A listing changes only this product's vocabulary slice. The legacy stubs and unscoped runs carry their own explicit listing (`unconstrained_vocabulary_codes` in `policyextract/products/legacy_stubs/manifest.py`).
+
+`build_registry` runs when the library is imported, so a conflict makes the import fail with `RegistryConflictError`, whose message names the module or both modules. It refuses:
+
+- a code defined twice, or a legacy index used twice;
+- vocabulary data without a vocabulary index;
+- an alias that resolves to two codes;
+- a usage of an unknown code, a usage listed twice, a usage outside the definition's levels, or one that widens the shape;
+- usages that differ from what the constraint admits;
+- unknown families or codes in the constraint, or a bad vocabulary listing;
+- an unknown capability flag;
+- an enabled product without validators;
+- a hook reference that is not `policyextract.module:attribute`;
+- a version that is not semver;
+- a product declared twice.
+
+While the product is disabled, the contract test builds the registry the product would get once listed, so `.\.venv\Scripts\python.exe -m pytest tests/products/test_registry_contract.py -q -k <product>` reports these conflicts before you enable it.
+
+### 3. Declare capabilities
+
+Shared code never compares a policy type with product ids. It asks `has_capability(policy_type, FLAG)` and `schema_family(policy_type)` in `policyextract/registry/capabilities.py`. A product opts into shared behaviour by listing flags from `CAPABILITY_FLAGS` in its manifest's `capabilities`, for example `vehicle_schedule` for the local-text coverage candidates bound to a vehicle schedule. So adding or changing a product is an edit in its own package plus the registration lines. `tests/products/test_shared_code_names.py` fails on a product id, of an enabled or a disabled package, in a string literal or import of shared code. If no flag covers a behaviour, add a flag to `capabilities.py` and test it at the shared site, never a product-id branch. That is a shared change and rotates `CACHE_VERSION`. `tests/products/test_capabilities.py` freezes each flag's holders, so update it for the flags the product lists.
+
+### 4. Write the schema, prompts and routing hints
+
+- **Schema.** `schema.py` starts from the shared classification, declarations and coverage-row pieces; add the product's own sections there. Key order is part of the request contract. An enabled product is its own schema family. The legacy stubs and unscoped runs are sent the schema and prompt output contract of the product their manifest names in `schema_family` (Commercial Auto today), so that product's schema is a shared input.
+- **Prompts.** `prompts.py` returns a `FullPolicyPromptSpec`. Write the scope block for the product's documents; keep `output_keys` in step with the schema's top-level keys.
+- **Routing hints.** Add `PolicyTextHint(policy_type=..., phrase_groups=...)` values to `POLICY_TEXT_HINTS` in `routing.py`. A hint matches when one phrase of every group occurs in the lowercased early-page text. Keep the module declarative (imports, assignments and function definitions only). Hints take effect only once they are placed in `POLICY_LINE_HINTS` (step 7), where their order decides between products. The user's selection still wins over any hint.
+
+### 5. Write the validators
+
+Replace the skeleton in `validators.py` with deterministic checks, usually composed from `policyextract/validation/rules.py`. A `ProductRules` value says how the product applies the shared rules: required fields (`RequiredField`), date formats, VIN and coverage-shape options, and a static message for a coverage the product does not allow. `validate_with_rules(final_result, context, rules)` runs them; add product checks after it. Findings carry static messages and never echo a policy value. Register any new reason code with `register_validation_code`. Then replace the placeholder test in `tests/products/<product>/test_validators.py` with tests of the real checks on synthetic payloads. The placeholder fails while `VALIDATORS_NOT_WRITTEN` is still reported. The manifest must name at least one validator; the registry refuses an enabled product without one.
+
+### 6. Understand the cache identity
+
+Each enabled product has its own cache digest (`product_module_identity` in `policyextract/pipeline/cache_version.py`). It covers the product id and `VERSION`, every file of its package (subpackages included; bytecode, `__pycache__` and hidden files are skipped), code its profile names in `external_hash_files`, its full-policy prompt, its response schema and its slice of the coverage views. Editing any of them invalidates only that product's cached results. Product files must be UTF-8.
+
+The shared `CACHE_VERSION` covers the shared code and data, and what the legacy stubs and unscoped runs are sent. Three couplings let a product edit rotate it, and with it every product's cached results:
+
+1. **Schema family:** the full-policy schema and prompt output contract of the product the legacy stubs name in `schema_family`.
+2. **Routing inputs:** every enabled product's `routing.py`, its profile's routing hooks (`matches_policy_text`, `matches_fallback_policy_text`) and `supported_document_types`, and the hints in `POLICY_LINE_HINTS`, because they decide which product reads a document.
+3. **Shared cross-product lookups:** `_SHARED_CROSS_PRODUCT_LOOKUPS`, today Commercial Auto's RENTAL patterns, which shared normalization reads for every policy type's results.
+
+Enabling a product rotates `CACHE_VERSION` too: `policyextract/products/product_profiles.py` is a hashed shared file, and the routing inputs gain the product. Record the rotation and its cause in the pull request.
+
+### 7. Enable the product
+
+Enable it in one reviewed change, once the validators, schema, prompts and hints are real:
+
+1. In `policyextract/registry/__init__.py`, import the manifest module in `default_manifest_sources()` and add it to `modules` after the enabled products and before `legacy_stubs`. The order is the product order of the generated views, so keep the existing products' order.
+2. In `policyextract/products/product_profiles.py`, import `<PRODUCT>_PROFILE` and add it to the profiles passed to `_profiles_for_enabled_products`, then place the product's hints in `POLICY_LINE_HINTS`. The registry refuses an enabled product without a profile, and a profile without an enabled manifest.
+3. When the product replaces a legacy stub, remove the stub's manifest, scope block (`SCOPE_BLOCKS` in `legacy_stubs/prompts.py`) and hint (`legacy_stubs/routing.py` and `POLICY_LINE_HINTS`). A product that is not a classifier policy type can be reached only by the user's selection or a text hint. Adding it to the classifier's `policy_type` enum (`CLASSIFICATION_SCHEMA`) changes every request digest and needs the maintainer's decision.
+4. Update the tests that pin the registered products, in the same change:
+   - add replay cases (step 8) and list them under `CASES_BY_PRODUCT["<product>"]` in `tests/library/test_pipeline_replay.py`, whose keys must equal the registered products;
+   - add an `EXPECTED_<PRODUCT>_PARITY_HASHES` dict for the product's request contract to `PARITY_HASHES_BY_PRODUCT` in `tests/test_product_profiles.py`;
+   - extend the product pairs in `tests/products/test_isolation.py` and `tests/products/test_product_cache.py` (`OTHER_PRODUCT`), so the new product's edits are checked against every other product's frozen values, and the other way round;
+   - update `tests/products/test_capabilities.py` for the product's flags (step 3).
+5. If the product's constraint, vocabulary listing or an `auto` line changes the generated views, `tests/catalog/test_registry_parity.py` fails and names the section. Check that only the new product's entries moved, and refresh the frozen `tests/catalog/fixtures/legacy_snapshot.json` deliberately in this change, giving the reason. Never refresh it in a change that is meant to move nothing.
+
+### 8. Freeze the hashes
+
+Use the Milestone 1 procedure, written out in the docstring of `tests/library/test_pipeline_replay.py` ("Updating a frozen value on purpose"):
+
+1. Write the product's replay cases: a synthetic PDF text and the recorded provider responses (`ReplayCase` in `CASES`), and a `FROZEN` entry with placeholder values. List their ids in `tests/products/<product>/replay_cases.py` too.
+2. Add the parity-hash dict with placeholder values.
+3. Run the tests once with `-vv`, copy the observed values from the failure diff, and run them green:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m pytest tests/library/test_pipeline_replay.py tests/test_product_profiles.py -vv
+   ```
+
+4. Check that no other product's frozen value moved. A moved replay hash, request digest, usage literal or parity hash of another product means the change is not isolated; fix the change instead of re-freezing that value.
+5. State the reason for every new or changed frozen value in the pull request.
+
+### 9. Evaluate the product
+
+```powershell
+.\.venv\Scripts\python.exe scripts\run_extraction_evaluation.py --product <product>
+```
+
+`--product` accepts only enabled products. It evaluates the fixtures of `tests/accuracy_manifest.json` whose `policy_type` is the product, against `tests/accuracy_baselines/<product>.json`. Without that file, the report's `baseline_status` is `baseline_unavailable` and the M07 gate blocks with that reason; the file is written only from the reviewed report of an authorized live run (see "Evaluation"). The cohort fingerprint of a product run covers the manifest's settings and that product's fixtures only, so another product's new fixture does not change it. The report's cohort also records `product`, `product_version` and `catalog_version`. Without `ACCURACY_ALLOW_LIVE=1` the run is provider-free.
+
+### 10. Run the checks
+
+Before the pull request, run the product, isolation, boundary, contract and shared-code-name tests and the oracles on Python 3.12 and 3.14:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests/products/<product> tests/products/test_isolation.py tests/products/test_registry_contract.py tests/products/test_shared_code_names.py -q
+.\.venv\Scripts\python.exe -P -m pytest tests/library/test_import_boundary.py tests/products/test_product_boundaries.py -q
+.\.venv\Scripts\python.exe -m pytest tests/library tests/catalog tests/products tests/test_product_profiles.py tests/test_cache_version.py -q
+.\.venv\Scripts\python.exe -m ruff check policyextract\products\<product> tests\products\<product>
+```
+
+Then run the closure suite (above).
+
+### Versioning
+
+`VERSION` holds the product's semver version, and the contract test checks that every manifest of the package carries it. Bump it in the change that alters what the product sends or returns: a patch for a fix that keeps its request and result shape, a minor version for an addition (a coverage usage, a schema field, a document type), and a major version for a change that breaks what readers of its results rely on. The version is part of the product's cache digest and of its evaluation cohort, so a bump invalidates only that product's cached results and is recorded with its baselines. The catalog has its own `CATALOG_VERSION` in `policyextract/catalog/__init__.py`.
+
 ## Privacy and operational boundaries
 
 The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
@@ -97,6 +250,7 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 | Pipeline composition and lifecycle | [`policyextract/pipeline/runner.py`](../policyextract/pipeline/runner.py), [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py) (the application's hooks), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
 | Routing and taxonomy | [`policyextract/routing.py`](../policyextract/routing.py), [`policyextract/taxonomy.py`](../policyextract/taxonomy.py) |
 | Product profiles | [`policyextract/products/product_profiles.py`](../policyextract/products/product_profiles.py), [`policyextract/products/commercial_auto/`](../policyextract/products/commercial_auto/) |
+| Product modules: catalog, registry, scaffold and package contract | [`policyextract/catalog/`](../policyextract/catalog/), [`policyextract/registry/`](../policyextract/registry/), [`scripts/new_product.py`](../scripts/new_product.py), [`tests/products/`](../tests/products/) |
 | Provider boundary and Gemini adapter | [`policyextract/providers/base.py`](../policyextract/providers/base.py), [`policyextract/providers/gemini.py`](../policyextract/providers/gemini.py) (application shim [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py)) |
 | Contract identity and cache version | [`policyextract/contract.py`](../policyextract/contract.py), [`policyextract/resources/carrier_hints.json`](../policyextract/resources/carrier_hints.json), [`policyextract/pipeline/cache_version.py`](../policyextract/pipeline/cache_version.py) |
 | Coverage ontology, normalization, limits and display | [`policyextract/ontology/`](../policyextract/ontology/), [`policyextract/products/commercial_auto/ontology.py`](../policyextract/products/commercial_auto/ontology.py) |
