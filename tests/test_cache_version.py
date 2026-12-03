@@ -21,6 +21,20 @@ def test_m12_strategy_rotates_only_derived_cache_identity():
     assert CACHE_VERSION != "v_auto_f54b2ea2"
 
 
+# Milestone 4, the one planned rotation: the runner gives the library PdfProcessor
+# its config (runner.py), the PDF reader joins the shared files (pdf/ops.py) and the
+# Personal Auto profile stops hashing the old validator path. Measured on Python 3.12
+# and 3.14: CACHE_VERSION v_auto_fee159f3 -> v_auto_0c9b85a2 -> v_auto_361c50e3 and
+# the Personal Auto digest v_4bd59324 -> v_2de2e038; Commercial Auto's v_f6a8956e and
+# the fingerprint did not move.
+def test_m4_reader_limits_rotate_only_derived_cache_identity():
+    from policyextract.pipeline.cache_version import product_module_identity
+
+    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert CACHE_VERSION not in {"v_auto_fee159f3", "v_auto_0c9b85a2"}
+    assert product_module_identity("personal_auto")["cache_version"] != "v_4bd59324"
+
+
 def test_cache_version_prefix():
     assert CACHE_VERSION.startswith("v_auto_")
 
