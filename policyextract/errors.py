@@ -12,6 +12,7 @@ from __future__ import annotations
 
 __all__ = [
     "ExtractionError",
+    "InvalidRequestError",
     "PageLimitExceeded",
     "ProviderBudgetExceeded",
     "ProviderError",
@@ -22,6 +23,13 @@ __all__ = [
 
 class ExtractionError(Exception):
     """Base class of every library exception."""
+
+
+class InvalidRequestError(ExtractionError, ValueError):
+    """The caller named a product or document type the library does not know.
+
+    Also a ``ValueError``, so code that catches bad arguments the usual way catches it.
+    """
 
 
 class UnsupportedMediaError(ExtractionError):
