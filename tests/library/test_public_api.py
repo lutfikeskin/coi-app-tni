@@ -20,6 +20,7 @@ import threading
 from collections.abc import Mapping
 from pathlib import Path
 
+import jsonschema
 import pypdf
 import pytest
 
@@ -1009,7 +1010,6 @@ def test_the_schema_reserves_the_product_section() -> None:
 
 
 def test_the_schema_is_a_valid_draft_2020_12_schema() -> None:
-    jsonschema = pytest.importorskip("jsonschema")
     jsonschema.Draft202012Validator.check_schema(result.result_json_schema())
 
 
@@ -1021,65 +1021,37 @@ def test_the_schema_refuses_a_result_with_an_extra_or_missing_key() -> None:
     bad_source = json.loads(json.dumps(as_dict))
     bad_source["routing"]["product_source"] = "guess"
     for broken in (extra, missing, bad_source):
-        assert _problems(broken, result.result_json_schema()), broken.keys()
+        assert _problems(broken), broken.keys()
+
+
+def test_an_integer_field_refuses_a_float_and_a_bool() -> None:
+    _, extracted = _extract("commercial_auto_dec")
+    as_dict = json.loads(json.dumps(extracted.to_dict()))
+    assert _problems(as_dict) == []
+    for wrong in (1.0, True):
+        broken = json.loads(json.dumps(as_dict))
+        broken["usage"]["provider_calls"] = wrong
+        assert _problems(broken), wrong
 
 
 def _assert_valid(instance: Mapping) -> None:
-    schema = result.result_json_schema()
-    assert _problems(instance, schema) == []
-    try:
-        import jsonschema
-    except ImportError:
-        return
-    jsonschema.Draft202012Validator(schema).validate(instance)
+    assert _problems(instance) == []
 
 
-_TYPES = {
-    "object": dict,
-    "array": list,
-    "string": str,
-    "boolean": bool,
-    "null": type(None),
-}
+def _is_int(_checker, value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _type_ok(value, name: str) -> bool:
-    if name == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    return isinstance(value, _TYPES[name])
+# A Python int, as to_dict() writes it: JSON Schema alone also accepts 1.0.
+_StrictValidator = jsonschema.validators.extend(
+    jsonschema.Draft202012Validator,
+    type_checker=jsonschema.Draft202012Validator.TYPE_CHECKER.redefine("integer", _is_int),
+)
 
 
-def _problems(value, schema: Mapping, path: str = "$") -> list[str]:
-    """A small validator for the keywords result.schema.json uses.
-
-    It runs where jsonschema is not installed (the Python 3.12 CI environment).
-    """
-    import re
-
-    problems: list[str] = []
-    if "const" in schema and value != schema["const"]:
-        problems.append(f"{path}: not {schema['const']!r}")
-    if "enum" in schema and value not in schema["enum"]:
-        problems.append(f"{path}: {value!r} not in enum")
-    if "type" in schema:
-        names = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
-        if not any(_type_ok(value, name) for name in names):
-            return [*problems, f"{path}: wrong type"]
-    if "pattern" in schema and isinstance(value, str) and not re.search(schema["pattern"], value):
-        problems.append(f"{path}: does not match {schema['pattern']}")
-    if "minimum" in schema and isinstance(value, int) and value < schema["minimum"]:
-        problems.append(f"{path}: below minimum")
-    if isinstance(value, dict):
-        properties = schema.get("properties", {})
-        for key in schema.get("required", ()):
-            if key not in value:
-                problems.append(f"{path}: missing {key}")
-        if schema.get("additionalProperties") is False:
-            problems += [f"{path}: extra {key}" for key in value if key not in properties]
-        for key, sub in properties.items():
-            if key in value:
-                problems += _problems(value[key], sub, f"{path}.{key}")
-    if isinstance(value, list) and "items" in schema:
-        for index, item in enumerate(value):
-            problems += _problems(item, schema["items"], f"{path}[{index}]")
-    return problems
+def _problems(value) -> list[str]:
+    validator = _StrictValidator(result.result_json_schema())
+    return [
+        f"{error.json_path}: {error.message}"
+        for error in sorted(validator.iter_errors(value), key=lambda error: error.json_path)
+    ]
