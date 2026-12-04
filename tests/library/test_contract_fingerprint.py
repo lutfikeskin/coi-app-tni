@@ -1,9 +1,10 @@
 """What the extraction contract fingerprint covers (Milestone 4).
 
 The fingerprint names the library version, the catalog version, every enabled
-product's version and the classifier's policy types, besides the contract
-version, the models, the thinking level and the packaged carrier hints. Each test
-changes one input in memory and checks that the fingerprint moves.
+product's version and the classifier's policy types and document types, besides
+the contract version, the models, the thinking level and the packaged carrier
+hints. Each test changes one input in memory and checks that the fingerprint
+moves (or, for a reordering of the document types, that it does not).
 """
 
 from __future__ import annotations
@@ -105,9 +106,58 @@ def test_a_new_classifier_policy_type_changes_the_fingerprint(monkeypatch, posit
     assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
 
 
+def _with_document_types(monkeypatch, document_types: list[str]) -> None:
+    """Swap in a copy of the classifier schema whose document_type enum is given."""
+    schema = copy.deepcopy(policyextract.prompting.schemas.CLASSIFICATION_SCHEMA)
+    schema["properties"]["document_type"]["enum"] = document_types
+    monkeypatch.setattr(policyextract.prompting.schemas, "CLASSIFICATION_SCHEMA", schema)
+
+
+def _live_document_types() -> list[str]:
+    schema = policyextract.prompting.schemas.CLASSIFICATION_SCHEMA
+    return list(schema["properties"]["document_type"]["enum"])
+
+
+def test_the_live_document_types_in_a_copy_give_the_frozen_fingerprint(monkeypatch) -> None:
+    # Guards the tests below: swapping in an equal copy does not move the fingerprint.
+    _with_document_types(monkeypatch, _live_document_types())
+    assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT
+
+
+@pytest.mark.parametrize("position", ["end", "before_unknown"])
+def test_a_new_classifier_document_type_changes_the_fingerprint(monkeypatch, position) -> None:
+    # Maintainer answer 3 (2026-12-04): a document type added to the classifier enum
+    # versions the contract, as a new policy type does.
+    document_types = _live_document_types()
+    if position == "end":
+        document_types.append("synthetic_new_document")
+    else:
+        document_types.insert(document_types.index("unknown"), "synthetic_new_document")
+    _with_document_types(monkeypatch, document_types)
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+def test_removing_a_classifier_document_type_changes_the_fingerprint(monkeypatch) -> None:
+    document_types = [value for value in _live_document_types() if value != "quote"]
+    _with_document_types(monkeypatch, document_types)
+    assert contract.extraction_contract_fingerprint() != FROZEN_FINGERPRINT
+
+
+@pytest.mark.parametrize("order", ["reversed", "sorted"])
+def test_reordering_the_classifier_document_types_keeps_the_fingerprint(monkeypatch, order) -> None:
+    # The document types are hashed sorted; a reordering still reaches CACHE_VERSION
+    # and the request digests, because the classifier is sent the schema as written.
+    live = _live_document_types()
+    document_types = list(reversed(live)) if order == "reversed" else sorted(live)
+    assert document_types != live
+    _with_document_types(monkeypatch, document_types)
+    assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT
+
+
 def test_the_in_memory_copy_leaves_the_live_classifier_schema_alone() -> None:
     enum = policyextract.prompting.schemas.CLASSIFICATION_SCHEMA["properties"]["policy_type"][
         "enum"
     ]
     assert "synthetic_new_product" not in enum
+    assert "synthetic_new_document" not in _live_document_types()
     assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT
