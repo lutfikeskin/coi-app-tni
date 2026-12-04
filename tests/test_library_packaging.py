@@ -8,7 +8,11 @@ package index, so these tests check the inputs and the checks themselves;
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -25,7 +29,11 @@ from scripts.build_library import (
 )
 from scripts.check_library_isolated import (
     FORBIDDEN_WHEEL_FILE_NAMES,
+    LOCK_FILE,
+    PROBE,
     REQUIRED_WHEEL_FILES,
+    UNCONSTRAINED_FLAG,
+    install_command,
     wheel_problems,
 )
 
@@ -252,3 +260,71 @@ def test_library_ci_job_runs_the_isolated_check_on_the_planned_matrix() -> None:
     ]
     setup = next(step for step in job["steps"] if step.get("uses") == "actions/setup-python@v5")
     assert setup["with"] == {"python-version": "${{ matrix.python-version }}"}
+
+
+def _workflow() -> dict:
+    return yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "extraction-quality.yml").read_text(encoding="utf-8")
+    )
+
+
+def test_a_second_library_job_checks_the_newest_dependency_versions() -> None:
+    """CI installs the wheel with requirements.lock; another project gets the newest
+    versions the lower bounds allow, so one job checks those too."""
+    job = _workflow()["jobs"]["library-latest-dependencies"]
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["if"] == "github.event_name != 'schedule'"
+    runs = [step["run"] for step in job["steps"] if "run" in step]
+    assert runs == [
+        "python -m pip install -c requirements.lock build",
+        f"python scripts/check_library_isolated.py {UNCONSTRAINED_FLAG}",
+    ]
+    setup = next(step for step in job["steps"] if step.get("uses") == "actions/setup-python@v5")
+    assert setup["with"] == {"python-version": "3.13"}
+    local = (REPO_ROOT / "scripts" / "run_ci_locally.sh").read_text(encoding="utf-8")
+    all_jobs = re.search(r"^ALL_JOBS=\((.*)\)$", local, re.MULTILINE).group(1).split()
+    assert {"library", "library-latest-dependencies"} <= set(all_jobs)
+    assert f"scripts/check_library_isolated.py {UNCONSTRAINED_FLAG}" in local
+
+
+def test_the_unconstrained_install_differs_only_by_the_lock(tmp_path) -> None:
+    python = tmp_path / "python"
+    wheel = tmp_path / "policyextract-0.1.0-py3-none-any.whl"
+    locked = install_command(python, wheel)
+    latest = install_command(python, wheel, constrained=False)
+    assert locked[locked.index("-c") + 1] == str(LOCK_FILE)
+    assert "-c" not in latest
+    assert [arg for arg in locked if arg not in ("-c", str(LOCK_FILE))] == latest
+    assert f"policyextract[gemini] @ {wheel.as_uri()}" in latest
+
+
+def test_the_probe_runs_every_shipped_fixture_through_the_extractor(tmp_path) -> None:
+    """The isolated run skips the replay oracle and the public-API tests (they import
+    the application), so the probe compares the installed Extractor's results for
+    the shipped fixtures with the source tree's."""
+    from policyextract.testing import REPLAY_FIXTURE_NAMES
+
+    env = dict(os.environ, PYTHONPATH=str(REPO_ROOT))
+    completed = subprocess.run(
+        [sys.executable, "-P", "-c", PROBE],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    values = json.loads(completed.stdout.strip().splitlines()[-1])
+    results = values["fixture_results"]
+    assert sorted(results) == sorted(REPLAY_FIXTURE_NAMES)
+    for name, summary in results.items():
+        disposition, digest = summary.split(" ")
+        assert disposition == "PASS", name
+        assert re.fullmatch(r"[0-9a-f]{16}", digest), name
+
+
+def test_the_manifest_comment_names_its_one_tool_table() -> None:
+    text = (PACKAGING_DIR / "pyproject.toml").read_text(encoding="utf-8")
+    header = " ".join(line.lstrip("# ") for line in text.splitlines()[:3])
+    assert "It holds no tool configuration beyond the build backend's version source" in header
+    assert set(tomllib.loads(text)["tool"]) == {"hatch"}

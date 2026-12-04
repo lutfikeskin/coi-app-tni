@@ -7,7 +7,9 @@
    ``tests/products/package_contract.py``.
 2. Creates a fresh virtual environment under ``artifacts/library-venv/`` with the
    running interpreter and installs the wheel with the ``gemini`` extra plus
-   ``pytest``, constrained by ``requirements.lock``.
+   ``pytest``, constrained by ``requirements.lock``. With ``--unconstrained`` the
+   lock is not used: pip installs the newest versions the wheel's lower bounds
+   allow, which is what another project gets when it installs the wheel.
 3. Checks that the installed copy gives the same ``CACHE_VERSION``, product
    digests, contract fingerprint and carrier hints digest as the source tree.
    They hash the package's own files, so a missing or changed file shows here.
@@ -17,9 +19,10 @@
 5. Runs ``demo_extraction()`` with sockets disabled and checks that its line
    starts with ``disposition=PASS``.
 
-    python scripts/check_library_isolated.py [pytest arguments]
+    python scripts/check_library_isolated.py [--unconstrained] [pytest arguments]
 
-Arguments are passed to the isolated pytest run (for example ``--basetemp=DIR``).
+Other arguments are passed to the isolated pytest run (for example
+``--basetemp=DIR``).
 Every folder it writes is under the ignored ``artifacts/`` and is recreated on
 each run. Needs ``build`` (requirements-dev.txt) and access to the package index.
 """
@@ -62,12 +65,34 @@ FORBIDDEN_WHEEL_FILE_NAMES = ("new_product.py", "package_contract.py")
 DEMO_PREFIX = "disposition=PASS"
 
 # Prints what the installed (or, with PYTHONPATH, the source) library reports.
+# "fixture_results" runs every shipped fixture through the public Extractor and
+# hashes result.to_dict() without the call's latency: the replay oracle and the
+# public-API tests need the application and are skipped in the isolated run, so
+# this is how the installed Extractor and ExtractionResult are compared with the
+# source tree's, whose results those oracles pin.
 PROBE = """
+import hashlib
 import json
 import policyextract
 from policyextract.contract import extraction_contract_fingerprint, static_carrier_hints_digest
 from policyextract.pipeline.cache_version import CACHE_VERSION, product_module_identity
 from policyextract.registry import default_registry
+from policyextract.testing import REPLAY_FIXTURE_NAMES, ReplayProvider, build_text_pdf, replay_fixture
+
+def fixture_result(name):
+    fixture = replay_fixture(name)
+    provider = ReplayProvider(fixture.responses())
+    result = policyextract.Extractor(provider).extract(
+        build_text_pdf(list(fixture.pdf_lines)),
+        product=fixture.product,
+        document_type=fixture.document_type,
+    )
+    if provider.unexpected or provider.unused_responses():
+        raise SystemExit(f"fixture {name} did not replay exactly")
+    as_dict = result.to_dict()
+    del as_dict["usage"]["latency_ms"]
+    text = json.dumps(as_dict, sort_keys=True)
+    return f"{result.disposition.value} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
 
 products = default_registry().enabled_product_ids()
 print(json.dumps({
@@ -77,6 +102,7 @@ print(json.dumps({
     "contract_fingerprint": extraction_contract_fingerprint(),
     "carrier_hints_digest": static_carrier_hints_digest(),
     "products": {product: product_module_identity(product) for product in products},
+    "fixture_results": {name: fixture_result(name) for name in REPLAY_FIXTURE_NAMES},
 }, sort_keys=True))
 """
 
@@ -94,6 +120,12 @@ socket.getaddrinfo = _refuse
 
 from policyextract.testing import demo_extraction
 print(demo_extraction())
+"""
+
+# The wheel's dependencies and their installed versions, on one line.
+VERSIONS = """
+from importlib.metadata import version
+print(", ".join(f"{name} {version(name)}" for name in ("pypdf", "filelock", "google-genai")))
 """
 
 
@@ -178,23 +210,31 @@ def _run(argv: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Compl
     return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, check=False)
 
 
-def create_environment(wheel: Path) -> Path:
+UNCONSTRAINED_FLAG = "--unconstrained"
+
+
+def install_command(python: Path, wheel: Path, *, constrained: bool = True) -> list[str]:
+    """The pip command that installs the wheel, its ``gemini`` extra and pytest."""
+    constraints = ["-c", str(LOCK_FILE)] if constrained else []
+    return [
+        str(python),
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--quiet",
+        *constraints,
+        f"policyextract[gemini] @ {wheel.as_uri()}",
+        "pytest",
+    ]
+
+
+def create_environment(wheel: Path, *, constrained: bool = True) -> Path:
     remove_tree(VENV_DIR)
     venv.EnvBuilder(with_pip=True, clear=True).create(VENV_DIR)
     python = _venv_python(VENV_DIR)
     completed = _run(
-        [
-            str(python),
-            "-m",
-            "pip",
-            "install",
-            "--disable-pip-version-check",
-            "--quiet",
-            "-c",
-            str(LOCK_FILE),
-            f"policyextract[gemini] @ {wheel.as_uri()}",
-            "pytest",
-        ],
+        install_command(python, wheel, constrained=constrained),
         cwd=VENV_DIR,
         env=isolated_environment(),
     )
@@ -274,13 +314,25 @@ def run_demo(python: Path) -> str:
     return line
 
 
+def installed_versions(python: Path) -> str:
+    """The installed versions of the wheel's dependencies, for the log."""
+    completed = _run([str(python), "-P", "-c", VERSIONS], cwd=VENV_DIR, env=isolated_environment())
+    if completed.returncode != 0:
+        raise CheckFailed(f"version probe failed:\n{completed.stdout}{completed.stderr}")
+    return completed.stdout.strip()
+
+
 def main(argv: list[str] | None = None) -> int:
     pytest_args = list(sys.argv[1:] if argv is None else argv)
+    constrained = UNCONSTRAINED_FLAG not in pytest_args
+    pytest_args = [arg for arg in pytest_args if arg != UNCONSTRAINED_FLAG]
     try:
         wheel = build_library()
         shipped = check_wheel_contents(wheel)
         print(f"wheel: {wheel.name}, {shipped} package files, contents OK", flush=True)
-        python = create_environment(wheel)
+        python = create_environment(wheel, constrained=constrained)
+        source = "requirements.lock" if constrained else "the newest allowed versions"
+        print(f"dependencies ({source}): {installed_versions(python)}", flush=True)
         values = compare_with_source(python)
         print(
             f"installed wheel matches the source tree: {json.dumps(values, sort_keys=True)}",
