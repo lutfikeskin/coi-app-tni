@@ -27,12 +27,17 @@ class ExtractorConfig:
     max_file_bytes: int = 25 * 1024 * 1024
     # Wall-clock deadline and memory cap of the PDF reader child process
     # (core/platform/pdf_sandbox.py DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_MEMORY_MB).
+    # The memory cap is a resource limit applied on Linux only; on Windows the
+    # deadline is the only bound.
     pdf_sandbox_timeout_seconds: int = 60
     pdf_sandbox_max_memory_mb: int = 1024
     # Per-request provider deadline
-    # (core/platform/config.py DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS).
+    # (core/platform/config.py DEFAULT_GEMINI_REQUEST_TIMEOUT_SECONDS). Only the
+    # default of GeminiProvider(request_timeout_seconds=...): the Extractor does not
+    # pass it to a provider the caller built.
     request_timeout_seconds: int = 120
     # Ceiling on structured output (core/constants.py GEMINI_MAX_OUTPUT_TOKENS).
+    # Only the default of GeminiProvider(max_output_tokens=...), like the deadline.
     max_output_tokens: int = 32768
     # Carrier hints file; None means the packaged copy.
     carrier_hints_path: str | None = None

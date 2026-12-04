@@ -432,10 +432,13 @@ class Extractor:
     ``provider`` implements ``policyextract.providers.ExtractionProvider`` (for
     example ``policyextract.providers.gemini.GeminiProvider``, which needs the
     ``gemini`` extra). ``config`` defaults to ``ExtractorConfig()``; ``usage_meter``
-    prices tokens (default: an ``UnlimitedUsageMeter`` that prices nothing);
-    ``observer`` receives run events (default: ``NullObserver``); ``cache`` stores
-    finished results (default: none). Nothing is written to disk unless ``cache``
-    does it.
+    prices tokens for the result's cost fields (default: an ``UnlimitedUsageMeter``
+    that prices nothing) and enforces nothing: a budget is enforced by the meter the
+    provider was given (``GeminiProvider(usage_meter=...)``), so pass the same meter
+    to both. ``observer`` receives run events (default: ``NullObserver``); ``cache``
+    stores finished results (default: none). The extractor writes nothing to disk
+    unless ``cache`` does; ``GeminiProvider`` writes the PDF to a temporary file for
+    its upload and deletes it afterwards.
     """
 
     def __init__(

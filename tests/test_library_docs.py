@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import socket
 from pathlib import Path
+
+import pytest
 
 import policyextract
 from policyextract import contract
@@ -22,6 +25,8 @@ from policyextract.testing import REPLAY_FIXTURE_NAMES, demo_extraction, demo_re
 ROOT = Path(__file__).resolve().parents[1]
 EXTRACTION_DOC = ROOT / "docs" / "EXTRACTION.md"
 DEVELOPMENT_DOC = ROOT / "docs" / "DEVELOPMENT.md"
+WHEEL_README = ROOT / "packaging" / "policyextract" / "README.md"
+LIBRARY = ROOT / "policyextract"
 USING_SUBSECTIONS = (
     "Public API",
     "Result shape",
@@ -58,10 +63,7 @@ def test_using_the_library_has_its_subsections_in_order() -> None:
 
 def test_the_public_api_names_every_public_class_and_error() -> None:
     text = _subsection("Public API") + _subsection("Errors and expected outcomes")
-    documented = {
-        name for name in policyextract.__all__ if name not in {"DEFAULT_CACHE_TTL_HOURS", "RunInfo"}
-    }
-    missing = sorted(name for name in documented if f"`{name}`" not in text)
+    missing = sorted(name for name in policyextract.__all__ if f"`{name}`" not in text)
     assert missing == []
 
 
@@ -162,3 +164,156 @@ def test_the_wheel_commands_are_documented_in_both_guides() -> None:
         assert (ROOT / "scripts" / script).is_file()
     assert "(DEVELOPMENT.md#extraction-library-wheel)" in wheel
     assert "(EXTRACTION.md#using-the-library)" in development
+
+
+# --- claims about what the library does, checked against the code -------------------
+
+
+def _library_sources() -> dict[str, str]:
+    return {
+        path.relative_to(LIBRARY).as_posix(): path.read_text(encoding="utf-8")
+        for path in LIBRARY.rglob("*.py")
+        if "__pycache__" not in path.parts
+    }
+
+
+def _flat(text: str) -> str:
+    """The text with each run of whitespace as one space, so wrapped lines match."""
+    return " ".join(text.split())
+
+
+def test_the_provider_limits_are_documented_as_provider_arguments() -> None:
+    """Nothing in the library reads ExtractorConfig's request timeout or output
+    ceiling; only GeminiProvider's own arguments take effect."""
+    readers = sorted(
+        name
+        for name, text in _library_sources().items()
+        if "request_timeout_seconds" in text or "max_output_tokens" in text
+    )
+    assert readers == ["config.py", "providers/gemini.py"]
+    for text in (_subsection("Public API"), WHEEL_README.read_text(encoding="utf-8")):
+        flat = _flat(text)
+        assert (
+            "`request_timeout_seconds` and `max_output_tokens` are only the defaults of the "
+            "`GeminiProvider` arguments of the same name" in flat
+        )
+        assert "the provider request timeout and output ceiling" not in flat
+
+
+def test_the_budget_example_gives_the_provider_and_the_extractor_one_meter(monkeypatch) -> None:
+    """The extractor's meter only prices tokens; the provider's meter enforces the
+    budget. Both documented examples build them with the same meter."""
+    pytest.importorskip("google.genai")
+
+    def _refuse(*args, **kwargs):
+        raise AssertionError("the example opened a network connection")
+
+    monkeypatch.setattr(socket.socket, "connect", _refuse)
+    monkeypatch.setattr(socket, "create_connection", _refuse)
+    (public_example,) = CODE_BLOCK.findall(_subsection("Public API"))
+    readme = WHEEL_README.read_text(encoding="utf-8")
+    budget = readme.split("## Budgets and provider limits\n", 1)[1].split("\n## ", 1)[0]
+    readme_example = "\n".join(line[4:] for line in budget.splitlines() if line.startswith("    "))
+    for example in (public_example.split("result = ", 1)[0], readme_example):
+        namespace: dict[str, object] = {"key": "synthetic-not-a-key", "KEY": "synthetic-not-a-key"}
+        exec(compile(example, "documented example", "exec"), namespace)  # noqa: S102
+        meter = namespace["meter"]
+        assert namespace["provider"]._usage_meter is meter
+        assert namespace["extractor"]._usage_meter is meter
+        assert isinstance(meter, policyextract.InMemoryBudgetMeter)
+
+
+def test_the_disk_claims_name_the_providers_temporary_file() -> None:
+    writers = sorted(name for name, text in _library_sources().items() if "tempfile." in text)
+    assert writers == ["hooks.py", "providers/gemini.py"]
+    assert "FileResultCache" in _library_sources()["hooks.py"]
+    for text in (_using(), WHEEL_README.read_text(encoding="utf-8")):
+        flat = _flat(text)
+        assert "`GeminiProvider` writes the PDF to the system temp folder" in flat
+        assert "writes nothing to disk unless" not in flat
+
+
+def test_the_reader_limits_say_which_platforms_enforce_the_memory_cap() -> None:
+    child = (LIBRARY / "pdf" / "_sandbox_child.py").read_text(encoding="utf-8")
+    assert "except ImportError:  # Windows: the parent's deadline is the only bound." in child
+    assert 'memory_bytes > 0 and sys.platform.startswith("linux")' in child
+    public_api = _flat(_subsection("Public API"))
+    assert "on Windows the deadline is the only bound" in public_api
+    assert "its memory cap is a resource limit applied on Linux" in public_api
+    readme = _flat(WHEEL_README.read_text(encoding="utf-8"))
+    assert "on Windows the deadline is the only bound" in readme
+    errors = _subsection("Errors and expected outcomes")
+    assert "the reader's deadline, or its memory cap on Linux" in errors
+
+
+def test_the_environment_claim_names_the_sdks_own_variables() -> None:
+    for text in (_subsection("Public API"), WHEEL_README.read_text(encoding="utf-8")):
+        flat = _flat(text)
+        assert "`GOOGLE_GENAI_USE_VERTEXAI" in flat
+        assert "It never reads environment variables" not in flat
+    assert "The library's own code reads no environment variables" in _flat(
+        WHEEL_README.read_text(encoding="utf-8")
+    )
+
+
+def test_the_documented_pin_line_does_not_switch_pip_to_hash_checking() -> None:
+    """One --hash on one requirement makes pip require hashes for every dependency,
+    which the wheel's lower bounds cannot satisfy."""
+    readme = WHEEL_README.read_text(encoding="utf-8")
+    pin_lines = [
+        line.strip() for line in readme.splitlines() if line.startswith("    policyextract[")
+    ]
+    assert pin_lines == [
+        "policyextract[gemini] @ https://<your-artifact-host>/"
+        f"policyextract-{policyextract.__version__}-py3-none-any.whl"
+    ]
+    assert "--generate-hashes" in readme
+
+
+def test_the_release_is_documented_as_a_manual_step() -> None:
+    """No workflow publishes or uploads the wheel, so no document may say CI does."""
+    workflows = "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    )
+    for publisher in ("gh release", "action-gh-release", "upload-artifact"):
+        assert publisher not in workflows, publisher
+    readme = _flat(WHEEL_README.read_text(encoding="utf-8"))
+    assert "Releases are cut by hand" in readme
+    assert "built in CI" not in readme
+    wheel = _flat(_subsection("Building and checking the wheel"))
+    assert "Releases are cut by hand; nothing in CI publishes or uploads the wheel." in wheel
+
+
+def test_the_fingerprint_claim_names_the_custom_carrier_hints_exception() -> None:
+    assert "carrier_hints_path" in {
+        f.name for f in dataclasses.fields(policyextract.ExtractorConfig)
+    }
+    identity = _flat(_subsection("Contract identity"))
+    assert "provided both used the packaged carrier hints" in identity
+    assert "`ExtractorConfig.carrier_hints_path`" in identity
+
+
+def test_the_routing_fields_are_defined() -> None:
+    text = _flat(_subsection("Result shape"))
+    sentence = text.split("`routing.product_source` says who named the product:", 1)[1]
+    sentence = sentence.split(". ", 1)[0]
+    assert re.findall(r"`(user|text_hint|classifier|fallback)` \(", sentence) == [
+        "user",
+        "text_hint",
+        "classifier",
+        "fallback",
+    ]
+    assert "`routing.classifier_disagreement` is True when" in text
+
+
+def test_the_isolated_run_says_which_oracles_it_skips() -> None:
+    from tests.library._isolation import APP_MODULES
+
+    development = _flat(
+        _section(DEVELOPMENT_DOC.read_text(encoding="utf-8"), "Extraction library wheel", 2)
+    )
+    for module in ("test_pipeline_replay.py", "test_public_api.py"):
+        assert module in APP_MODULES
+        assert f"`{module}`" in development
+    assert "the three shipped fixtures run through the installed `Extractor`" in development
