@@ -160,19 +160,24 @@ def process_pdf(
         except ExtractionError as exc:
             if extractor.returned is None:
                 raise
-            # str(exc) is exactly the runner's error string.
-            return None, extractor.returned[1], str(exc)
+            if str(exc) == extractor.returned[2]:
+                # The library error for the runner's own error string.
+                return None, extractor.returned[1], str(exc)
+            # A library error raised while building the typed result.
+            failure: Exception = exc
         except config.reraise:
             # The worker's soft time limit stays a terminal signal for the job.
             raise
         except Exception as exc:
             if extractor.returned is None:
                 raise
-            # The runner finished, but building the typed result failed. The
-            # application reads only the runner's tuple, so that run must not fail.
-            logger.warning(f"Extraction result fields not built: {type(exc).__name__}")
-            return extractor.returned
-        return _pipeline_return(result, extractor.returned)
+            failure = exc
+        else:
+            return _pipeline_return(result, extractor.returned)
+        # The runner finished, but building the typed result failed. The application
+        # reads only the runner's tuple, so that run must not fail.
+        logger.warning(f"Extraction result fields not built: {type(failure).__name__}")
+        return extractor.returned
     finally:
         if owns_session:
             session.close()

@@ -41,6 +41,7 @@ from modules.extraction import entry
 from modules.extraction import pdf_ops as app_pdf_ops
 from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
 from policyextract import api
+from policyextract.errors import UnsupportedMediaError as LibraryUnsupportedMediaError
 from policyextract.providers.gemini import GeminiTransportError
 from policyextract.testing.replay_provider import ReplayProvider
 from policyextract.testing.synthetic_pdf import build_text_pdf
@@ -613,14 +614,25 @@ def test_process_pdf_never_refuses_a_pdf_by_size(entry_env, new_session, monkeyp
     assert data["classification"]["policy_type"] == "commercial_auto"
 
 
+@pytest.mark.parametrize(
+    ("case", "failure"),
+    [
+        ("success", RuntimeError),
+        # A library error raised while building the result is not the runner's
+        # error: the run's data and error string stay the runner's own.
+        ("success", LibraryUnsupportedMediaError),
+        ("parse_error", LibraryUnsupportedMediaError),
+        ("unknown_policy_type", LibraryUnsupportedMediaError),
+    ],
+)
 def test_a_failure_to_build_the_typed_result_returns_the_runners_tuple(
-    entry_env, new_session, monkeypatch, tmp_path
+    entry_env, new_session, monkeypatch, tmp_path, case, failure
 ):
-    call = MAPPING_CASES["success"]
+    call = MAPPING_CASES[case]
     old = _observe(new_session(), call, _run_old, monkeypatch, tmp_path / "old")
 
     def _broken():
-        raise RuntimeError("synthetic")
+        raise failure("synthetic failure while building the result")
 
     monkeypatch.setattr(api, "contract_identity", _broken)
 
