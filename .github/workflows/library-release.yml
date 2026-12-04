@@ -1,0 +1,59 @@
+name: Library release
+
+# Pushing a tag named policyextract-v<version> publishes that version of the
+# extraction library, and nothing else does. The tag must name the version in
+# policyextract/__init__.py, the isolated check must pass, and the wheel and
+# sdist that check built and installed are attached to a GitHub release with
+# their SHA-256 sums.
+on:
+  push:
+    tags:
+      - "policyextract-v*"
+
+# Two pushes of the same tag never publish at the same time.
+concurrency:
+  group: library-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -c requirements.lock build
+      - name: Check that the tag names the library's version
+        run: python scripts/check_release_tag.py "$GITHUB_REF_NAME"
+      - name: Build the wheel and sdist and check them in a clean environment
+        run: python scripts/check_library_isolated.py
+      - name: Write the SHA-256 sums and the release notes
+        run: |
+          cd artifacts/library-build/dist
+          sha256sum policyextract-* > SHA256SUMS.txt
+          {
+            echo "Wheel and source distribution of the extraction library, built and checked by the Library release workflow."
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } > ../release-notes.md
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          artifacts/library-build/dist/policyextract-*
+          artifacts/library-build/dist/SHA256SUMS.txt
+          --verify-tag
+          --title "$GITHUB_REF_NAME"
+          --notes-file artifacts/library-build/release-notes.md

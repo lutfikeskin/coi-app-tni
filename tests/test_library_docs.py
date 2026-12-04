@@ -270,19 +270,33 @@ def test_the_documented_pin_line_does_not_switch_pip_to_hash_checking() -> None:
     assert "--generate-hashes" in readme
 
 
-def test_the_release_is_documented_as_a_manual_step() -> None:
-    """No workflow publishes or uploads the wheel, so no document may say CI does."""
-    workflows = "".join(
-        path.read_text(encoding="utf-8")
+def test_only_a_version_tag_publishes_the_library() -> None:
+    """Only the release workflow publishes, only on a policyextract-v tag, and only
+    after the tag check and the isolated check; the docs say so."""
+    workflows = {
+        path.name: path.read_text(encoding="utf-8")
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-    )
-    for publisher in ("gh release", "action-gh-release", "upload-artifact"):
-        assert publisher not in workflows, publisher
+    }
+    publishers = ("gh release", "action-gh-release", "upload-artifact")
+    assert [name for name, text in workflows.items() if any(p in text for p in publishers)] == [
+        "library-release.yml"
+    ]
+    release = workflows["library-release.yml"]
+    trigger = release[release.index("\non:") : release.index("\n# Two pushes")]
+    assert _flat(trigger) == 'on: push: tags: - "policyextract-v*"'
+    tag_check = release.index("python scripts/check_release_tag.py")
+    isolated = release.index("python scripts/check_library_isolated.py")
+    publish = release.index("gh release create")
+    assert tag_check < isolated < publish
+    assert "--verify-tag" in release
     readme = _flat(WHEEL_README.read_text(encoding="utf-8"))
-    assert "Releases are cut by hand" in readme
-    assert "built in CI" not in readme
+    assert "Releases are published by CI when the maintainer pushes a tag" in readme
+    assert "Nothing is published without such a tag." in readme
     wheel = _flat(_subsection("Building and checking the wheel"))
-    assert "Releases are cut by hand; nothing in CI publishes or uploads the wheel." in wheel
+    assert (
+        "Releases are published only by `.github/workflows/library-release.yml`, and only"
+        " when a tag named `policyextract-v<version>` is pushed." in wheel
+    )
 
 
 def test_the_fingerprint_claim_names_the_custom_carrier_hints_exception() -> None:

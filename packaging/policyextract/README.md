@@ -71,10 +71,12 @@ provider.
 Pin the exact version, never a range: a new version can change prompts, schemas
 and the contract fingerprint, and so the results.
 
-Releases are cut by hand: the maintainer builds the wheel with
-`scripts/build_library.py` and attaches it to a GitHub release tagged
-`policyextract-v<version>`, with the wheel's SHA-256 in the release notes. CI
-builds and checks the wheel but does not publish it. Download the wheel of the
+Releases are published by CI when the maintainer pushes a tag named
+`policyextract-v<version>`: the release workflow checks that the tag names the
+library's version, builds the wheel and sdist, checks them in a clean
+environment and attaches them to a GitHub release of that tag, with their
+SHA-256 sums in the release notes and in `SHA256SUMS.txt`. Nothing is published
+without such a tag. Download the wheel of the
 release you want (for example with `gh release download policyextract-v0.1.0
 --repo <owner>/<repo> --pattern "*.whl"`), check its SHA-256 (`python -m pip hash
 <wheel>`) against the release notes, keep it where your build can reach it, and
