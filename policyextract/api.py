@@ -160,9 +160,14 @@ class _CallRecord:
 
     ctx: Any = None
     routing_source: str | None = None
+    # The classification routing chose, before the extraction model's own answer
+    # replaces it: its policy type and its signals.
+    routed_product: Any = None
+    routed_signals: tuple[str, ...] = ()
     goal: str | None = None
+    # The product source a cached result was stored with (see _record_cache).
+    cached_product_source: str | None = None
     provider_calls: int = 0
-    retries: int = 0
     provider_exception: BaseException | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -172,7 +177,12 @@ class _CallProvider:
 
     Every attribute the runner reads (``retries_for``, ``last_call_retries``,
     ``delete_document``, an optional ``provider_file_name``) is the provider's own;
-    only ``upload_document`` and ``generate_structured`` are observed.
+    only ``upload_document`` and ``generate_structured`` are observed. Retries are
+    not counted here: the runner adds ``last_call_retries`` to its usage after each
+    response it receives, and ``Usage.retries`` is that count. Reading the
+    provider here as well would count a request refused before it reached the
+    provider with the previous request's retries, and would call the provider's
+    accounting methods more often than the runner does.
     """
 
     def __init__(self, provider: ExtractionProvider, record: _CallRecord):
@@ -199,17 +209,6 @@ class _CallProvider:
         except Exception as exc:
             self._record.provider_exception = exc
             raise
-        finally:
-            self._count_retries()
-
-    def _count_retries(self) -> None:
-        try:
-            retries = self._inner.last_call_retries()
-        except Exception:
-            retries = 0
-        if isinstance(retries, int) and not isinstance(retries, bool) and retries > 0:
-            with self._record.lock:
-                self._record.retries += retries
 
 
 def _record_steps(pipeline: Any, record: _CallRecord) -> None:
@@ -227,14 +226,58 @@ def _record_steps(pipeline: Any, record: _CallRecord) -> None:
         if name == "routing" and isinstance(metadata, Mapping):
             record.routing_source = metadata.get("routing_source")
             record.goal = metadata.get("goal")
+            classification = getattr(ctx, "classification", None)
+            if isinstance(classification, Mapping):
+                record.routed_product = classification.get("policy_type")
+                record.routed_signals = tuple(_signals(classification))
         return record_run_step(ctx, name, status, metadata=metadata, duration_ms=duration_ms)
 
     pipeline._record_run_step = _recording
 
 
+# Stored beside a cached result, never in the payload: a cache hit runs no routing
+# step, and the payload alone cannot tell a text-hint route from a classifier route.
+_CACHED_PRODUCT_SOURCE_KEY = "_policyextract_product_source"
+
+
+def _record_cache(pipeline: Any, record: _CallRecord, user_product: str | None) -> None:
+    """Make one call's runner store and read the product source with a cached result.
+
+    Only for the extractor's own ``cache``. The runner never sees the extra key: a
+    write stores a copy of the result with it, and a read removes it before the
+    runner gets the result. Wrapped like ``_record_steps``, on this call's runner.
+    """
+    cache_get = pipeline._cache_get
+    cache_put = pipeline._cache_put
+
+    def _get(cache, file_hash, scope):
+        value = cache_get(cache, file_hash, scope)
+        if isinstance(value, dict) and _CACHED_PRODUCT_SOURCE_KEY in value:
+            value = dict(value)
+            source = value.pop(_CACHED_PRODUCT_SOURCE_KEY)
+            if source in _PRODUCT_SOURCES:
+                record.cached_product_source = source
+        return value
+
+    def _put(cache, file_hash, scope, result):
+        if isinstance(result, dict):
+            classification = result.get("classification")
+            if not isinstance(classification, Mapping):
+                classification = {}
+            source = _product_source(
+                _signals(classification), classification.get("policy_type"), record, user_product
+            )
+            result = {**result, _CACHED_PRODUCT_SOURCE_KEY: source}
+        return cache_put(cache, file_hash, scope, result)
+
+    pipeline._cache_get = _get
+    pipeline._cache_put = _put
+
+
 # --- result building ------------------------------------------------------------------
 
 _ROUTING_SOURCES = {"text_hints": "text_hint", "llm": "classifier"}
+_PRODUCT_SOURCES = frozenset({"user", "text_hint", "classifier", "fallback"})
 # "Not given": the goal comes from the routing step, or from the document type.
 _UNSET: Any = object()
 
@@ -250,6 +293,43 @@ def _goal_for_document_type(document_type: str) -> str | None:
     return meta.get("extraction_goal") or "full_policy"
 
 
+def _signals(classification: Mapping[str, Any]) -> list[str]:
+    return [signal for signal in classification.get("signals") or () if isinstance(signal, str)]
+
+
+def _product_source(
+    signals: list[str], product: Any, record: _CallRecord, user_product: str | None
+) -> str:
+    """Who named the product: the caller, the page text, the classifier, or nobody.
+
+    ``fallback`` means none of the first three did: a scoped text hint filled an
+    unset classifier answer, the caller passed an unset product ("unknown"), or the
+    classifier said unknown and the product is the extraction model's own answer.
+    """
+    if _is_set(user_product):
+        return "user"
+    defaulted = "defaulted_unknown_policy_type"
+    if user_product or defaulted in signals or defaulted in record.routed_signals:
+        return "fallback"
+    if record.routing_source is not None:
+        if (
+            record.routing_source == "llm"
+            and not _is_set(record.routed_product)
+            and _is_set(product)
+        ):
+            return "fallback"
+        # "user_pinned" without a user product: the caller named the document type
+        # and the early page text named the product.
+        return _ROUTING_SOURCES.get(record.routing_source, "text_hint")
+    if record.cached_product_source is not None:
+        # A cache hit: no routing step ran; the source was stored with the result.
+        return record.cached_product_source
+    if "text_hint" in signals or any(signal.startswith("text_hint:") for signal in signals):
+        # A cache entry stored without a source: the cached classification decides.
+        return "text_hint"
+    return "classifier"
+
+
 def _routing_info(
     classification: Mapping[str, Any],
     payload: Mapping[str, Any],
@@ -258,24 +338,11 @@ def _routing_info(
     user_product: str | None,
     goal: Any = _UNSET,
 ) -> RoutingInfo:
-    signals = [signal for signal in classification.get("signals") or () if isinstance(signal, str)]
+    signals = _signals(classification)
     product = classification.get("policy_type")
     document_type = classification.get("document_type") or payload.get("document_type")
     document_type = document_type if isinstance(document_type, str) and document_type else "unknown"
-
-    if user_product:
-        source = "user"
-    elif "defaulted_unknown_policy_type" in signals:
-        source = "fallback"
-    elif record.routing_source is not None:
-        # "user_pinned" without a user product: the caller named the document type
-        # and the early page text named the product.
-        source = _ROUTING_SOURCES.get(record.routing_source, "text_hint")
-    elif "text_hint" in signals or any(signal.startswith("text_hint:") for signal in signals):
-        # A cache hit: no routing step ran, so the cached classification decides.
-        source = "text_hint"
-    else:
-        source = "classifier"
+    source = _product_source(signals, product, record, user_product)
 
     audit = payload.get("extraction_audit")
     warnings = audit.get("classification_warnings") if isinstance(audit, Mapping) else None
@@ -306,7 +373,8 @@ def _usage(record: _CallRecord, latency_ms: int) -> Usage:
         input_tokens=_nonnegative(metadata.get("prompt_tokens")),
         output_tokens=_nonnegative(metadata.get("output_tokens")),
         cached_input_tokens=_nonnegative(metadata.get("cached_content_tokens")),
-        retries=record.retries,
+        # The runner's own count: last_call_retries after each response received.
+        retries=_nonnegative(metadata.get("llm_retries")),
         latency_ms=max(0, latency_ms),
     )
 
@@ -416,6 +484,8 @@ class Extractor:
         record = _CallRecord()
         pipeline = self._new_pipeline(_CallProvider(self._provider, record))
         _record_steps(pipeline, record)
+        if self._cache is not None:
+            _record_cache(pipeline, record, product)
         started = time.perf_counter()
         data, _usage_metadata, error = self._run_pipeline(
             pipeline,

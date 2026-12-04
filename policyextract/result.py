@@ -116,7 +116,8 @@ class Usage:
     ``provider_calls`` counts structured generation requests sent to the provider
     (failed ones included; uploads are not calls). Token counts are the sums the
     pipeline records. ``retries`` is the provider's retry count for this call's
-    requests. ``latency_ms`` is the wall-clock time of the whole ``extract`` call.
+    requests that returned a response, as the pipeline records it; a request that
+    failed after retrying adds none. ``latency_ms`` is the wall-clock time of the whole ``extract`` call.
     """
 
     provider_calls: int

@@ -346,6 +346,75 @@ def test_a_user_product_the_model_disputes_is_a_classifier_disagreement() -> Non
     assert mismatch.routing.classifier_disagreement is True
 
 
+class _DictCache:
+    """An in-memory ``ResultCache`` that keeps what the runner stored."""
+
+    def __init__(self) -> None:
+        self.stored: dict[str, dict] = {}
+
+    def get(self, key: str) -> dict | None:
+        value = self.stored.get(key)
+        return json.loads(json.dumps(value)) if value is not None else None
+
+    def put(self, key: str, value: dict) -> None:
+        self.stored[key] = json.loads(json.dumps(value))
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [
+        "hinted_commercial_auto_dec",
+        "hinted_commercial_auto_coi",
+        "hinted_personal_auto_dec",
+        "classifier_commercial_auto_dec",
+        "commercial_auto_dec",
+    ],
+)
+def test_a_cache_hit_reports_the_routing_of_the_fresh_run(case_id) -> None:
+    """A cache hit runs no routing step, and the payload cannot tell a text-hint route
+    from a classifier route; the product source is stored beside the cached result."""
+    case = CASES[case_id]
+    pdf = build_text_pdf(list(case.pdf_lines))
+    cache = _DictCache()
+    selection = {"product": case.user_policy_type, "document_type": case.user_document_type}
+    provider = ReplayProvider(_responses(case_id))
+    fresh = policyextract.Extractor(provider, usage_meter=_pricing_meter(), cache=cache).extract(
+        pdf, force_refresh=True, **selection
+    )
+    assert _replay_hash(dict(fresh.payload)) == FROZEN[case_id].result_hash
+    [stored] = cache.stored.values()
+    assert stored[api._CACHED_PRODUCT_SOURCE_KEY] == fresh.routing.product_source
+    assert api._CACHED_PRODUCT_SOURCE_KEY not in fresh.payload
+
+    empty = ReplayProvider({})
+    hit = policyextract.Extractor(empty, usage_meter=_pricing_meter(), cache=cache).extract(
+        pdf, **selection
+    )
+    assert empty.requests == []
+    assert hit.usage.provider_calls == 0
+    assert api._CACHED_PRODUCT_SOURCE_KEY not in hit.payload
+    assert hit.routing == fresh.routing
+    assert hit.disposition == fresh.disposition
+    assert hit.findings == fresh.findings
+
+
+def test_a_cache_entry_without_a_stored_source_still_reads() -> None:
+    """An entry another writer stored (no product source) is served; the cached
+    classification decides the source, as before."""
+    case = CASES["hinted_commercial_auto_dec"]
+    pdf = build_text_pdf(list(case.pdf_lines))
+    cache = _DictCache()
+    fresh = policyextract.Extractor(
+        ReplayProvider(_responses("hinted_commercial_auto_dec")), cache=cache
+    ).extract(pdf, force_refresh=True)
+    for value in cache.stored.values():
+        del value[api._CACHED_PRODUCT_SOURCE_KEY]
+    hit = policyextract.Extractor(ReplayProvider({}), cache=cache).extract(pdf)
+    assert hit.usage.provider_calls == 0
+    assert hit.payload["classification"] == fresh.payload["classification"]
+    assert hit.routing.product_source == "classifier"
+
+
 def test_to_dict_has_the_planned_keys_and_copies_the_payload() -> None:
     _, extracted = _extract("commercial_auto_dec")
     as_dict = extracted.to_dict()
@@ -745,6 +814,36 @@ def test_an_unknown_policy_type_is_a_review_result() -> None:
     _assert_valid(extracted.to_dict())
 
 
+def test_a_product_only_the_extraction_model_named_is_a_fallback() -> None:
+    """The classifier said unknown and no text hint scoped the run, so the universal
+    one-shot ran; the product is the extraction model's answer, not the classifier's."""
+    ca_dec = CASES["commercial_auto_dec"]
+    provider = ReplayProvider(
+        {"classification": [UNKNOWN_CLASSIFICATION], ONE_SHOT: [dict(ca_dec.responses)[ONE_SHOT]]}
+    )
+    extracted = _ca_extractor(provider).extract(build_text_pdf(NEUTRAL_LINES))
+    assert provider.unexpected == []
+    assert extracted.usage.provider_calls == 2
+    assert extracted.routing.product == "commercial_auto"
+    assert extracted.routing.product_source == "fallback"
+
+
+def test_an_unset_user_product_is_not_reported_as_the_users_choice() -> None:
+    """``product="unknown"`` is a valid classifier value, so the runner accepts it; the
+    result does not claim that the caller chose a product."""
+    provider = ReplayProvider(_responses("commercial_auto_dec"))
+    extracted = _ca_extractor(provider).extract(
+        build_text_pdf(list(CA_DEC_LINES)),
+        product="unknown",
+        document_type="declarations_page",
+        force_refresh=True,
+    )
+    assert extracted.extractable is False
+    assert [finding.code for finding in extracted.findings] == ["UNKNOWN_POLICY_TYPE"]
+    assert extracted.routing.product is None
+    assert extracted.routing.product_source == "fallback"
+
+
 def test_a_quote_is_a_non_extractable_review_result() -> None:
     provider = ReplayProvider({})
     extracted = _ca_extractor(provider).extract(
@@ -800,6 +899,50 @@ def test_a_budget_refusal_raises_provider_budget_exceeded() -> None:
     assert type(caught.value) is errors.ProviderBudgetExceeded
     assert str(caught.value) == "Extraction Error: _BudgetRefusal"
     assert caught.value.__cause__ is cause
+
+
+class _StaleRetriesProvider(ReplayProvider):
+    """Reports retries like ``GeminiProvider``: the first request retried once; the
+    second is refused before it reaches the provider, which leaves the thread's
+    ``last_call_retries`` at the first request's value."""
+
+    def __init__(self, responses) -> None:
+        super().__init__(responses)
+        self._by_correlation: dict[str, int] = {}
+        self._last = 0
+        self._generate_calls = 0
+
+    def generate_structured(self, request):
+        self._generate_calls += 1
+        if self._generate_calls == 2:
+            raise _BudgetRefusal("budget spent")
+        cid = request.correlation_id
+        self._by_correlation[cid] = self._by_correlation.get(cid, 0) + 1
+        self._last = 1
+        return super().generate_structured(request)
+
+    def retries_for(self, correlation_id: str) -> int:
+        return self._by_correlation.get(correlation_id, 0)
+
+    def last_call_retries(self) -> int:
+        return self._last
+
+
+def test_usage_counts_each_retry_once() -> None:
+    """A request refused before it reached the provider adds no retries, even though
+    the thread's last-call count still holds the previous request's."""
+    provider = _StaleRetriesProvider(_responses("invalid_vin"))
+    case = CASES["invalid_vin"]
+    extracted = policyextract.Extractor(provider).extract(
+        build_text_pdf(list(case.pdf_lines)),
+        product=case.user_policy_type,
+        document_type=case.user_document_type,
+        force_refresh=True,
+        correlation_id="synthetic-retries",
+    )
+    assert extracted.usage.provider_calls == 2
+    assert provider.retries_for("synthetic-retries") == 1
+    assert extracted.usage.retries == 1
 
 
 def test_a_pipeline_failure_outside_the_provider_raises_extraction_error(monkeypatch) -> None:
