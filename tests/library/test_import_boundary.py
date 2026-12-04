@@ -72,6 +72,8 @@ FORBIDDEN_TOP_LEVEL = (
     "boto3",
     "fitz",
     "pymupdf",
+    # Test-only (requirements-dev.txt); the wheel does not install it.
+    "jsonschema",
 )
 
 # Paths relative to the package's parent directory, e.g. "policyextract/x.py".

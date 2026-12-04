@@ -129,4 +129,5 @@ def test_the_scan_finds_an_unmarked_app_import(tmp_path: Path) -> None:
     assert marked == {"test_b"}
     assert _needs_the_app("tests.library.test_pipeline_replay")
     assert not _needs_the_app("tests.library.support")
+    assert _needs_the_app("jsonschema")
     assert not _needs_the_app("policyextract.testing")

@@ -128,6 +128,15 @@ def test_build_tooling_is_a_locked_dev_requirement() -> None:
     assert "artifacts/" in (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
+def test_jsonschema_is_a_locked_dev_requirement_and_not_a_library_dependency() -> None:
+    dev = (REPO_ROOT / "requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+    assert "jsonschema>=4.18,<5" in dev
+    assert _locked("jsonschema")
+    runtime = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert "jsonschema" not in runtime
+    # test_dependency_lower_bounds_are_the_locked_versions keeps it out of the wheel.
+
+
 def test_shipped_sources_are_the_package_files_without_caches() -> None:
     files = library_source_files()
     assert files == sorted(set(files))

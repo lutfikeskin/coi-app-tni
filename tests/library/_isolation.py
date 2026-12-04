@@ -44,8 +44,9 @@ APP_MODULES = frozenset(
     }
 )
 
-# First-party application packages and the application's third-party
-# dependencies that the library does not install.
+# First-party application packages, the application's third-party dependencies
+# that the library does not install, and test-only dependencies from
+# requirements-dev.txt that the isolated virtual environment does not install.
 APP_IMPORT_ROOTS = frozenset(
     {
         "alembic",
@@ -53,6 +54,7 @@ APP_IMPORT_ROOTS = frozenset(
         "core",
         "fastapi",
         "integrations",
+        "jsonschema",
         "loguru",
         "modules",
         "reporting",
