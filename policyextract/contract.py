@@ -24,14 +24,17 @@ def static_carrier_hints_digest() -> str:
     return hashlib.sha256(content).hexdigest()[:12]
 
 
-def _catalog_and_product_versions() -> tuple[str, str, str]:
-    """``(CATALOG_VERSION, "id=version,...", classifier policy types)`` of this build.
+def _catalog_and_product_versions() -> tuple[str, str, str, str]:
+    """``(CATALOG_VERSION, "id=version,...", policy types, document types)`` of this build.
 
     The enabled products are sorted by id. The classifier's ``policy_type`` enum is
     hashed as it is sent, in its order: a new policy type changes the fingerprint
     whether or not it comes with an enabled product (Milestone 4, maintainer
-    question 8). Imported here, not at module level: the registry and the prompting
-    package import modules that import this one.
+    question 8). The classifier's ``document_type`` enum is hashed sorted, so a new
+    document type changes the fingerprint and a reordering does not (Milestone 4,
+    maintainer answer 3 of 2026-12-04). Both come from ``CLASSIFICATION_SCHEMA``, the
+    schema the classifier is sent. Imported here, not at module level: the registry
+    and the prompting package import modules that import this one.
     """
     from policyextract.catalog import CATALOG_VERSION
     from policyextract.prompting.schemas import CLASSIFICATION_SCHEMA
@@ -42,8 +45,10 @@ def _catalog_and_product_versions() -> tuple[str, str, str]:
         f"{product_id}={registry.manifest(product_id).version}"
         for product_id in sorted(registry.enabled_product_ids())
     )
-    policy_types = ",".join(CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"])
-    return CATALOG_VERSION, products, policy_types
+    classifier = CLASSIFICATION_SCHEMA["properties"]
+    policy_types = ",".join(classifier["policy_type"]["enum"])
+    document_types = ",".join(sorted(classifier["document_type"]["enum"]))
+    return CATALOG_VERSION, products, policy_types, document_types
 
 
 def extraction_contract_fingerprint() -> str:
@@ -51,8 +56,8 @@ def extraction_contract_fingerprint() -> str:
 
     It covers the contract version, the models, the thinking level, the packaged
     carrier hints, the library version, the catalog version, every enabled
-    product's version and the classifier's policy types (the last four since
-    Milestone 4 of docs/execplans/extraction_library.md).
+    product's version, the classifier's policy types and its document types (the
+    last five since Milestone 4 of docs/execplans/extraction_library.md).
     """
     payload = "|".join(
         (

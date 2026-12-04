@@ -19,20 +19,25 @@ import policyextract.registry
 from policyextract import contract
 from policyextract.registry import default_registry
 
-FROZEN_FINGERPRINT = "cc67e3fbebde2be4"
+# cc67e3fbebde2be4 -> 67359b84c12432e1 when the classifier's document types joined the
+# fingerprint (maintainer answer 3 of 2026-12-04), measured on Python 3.12 and 3.14.
+FROZEN_FINGERPRINT = "67359b84c12432e1"
 
 
 def test_the_fingerprint_is_frozen() -> None:
     assert contract.extraction_contract_fingerprint() == FROZEN_FINGERPRINT
 
 
-def test_the_versioned_parts_are_the_catalog_the_enabled_products_and_the_policy_types() -> None:
+def test_the_versioned_parts_are_the_catalog_products_and_classifier_enums() -> None:
     assert contract.LIBRARY_VERSION == "0.1.0"
     assert contract._catalog_and_product_versions() == (
         "1.0.0",
         "commercial_auto=1.0.0,personal_auto=1.0.0",
         "personal_auto,commercial_auto,general_liability,bop,commercial_package,"
         "umbrella,motor_truck_cargo,unknown",
+        # Sorted, not in the order the classifier is sent.
+        "application,certificate_of_insurance,declarations_page,endorsement,memorandum,"
+        "quote,renewal_declarations,unknown",
     )
 
 
