@@ -18,6 +18,10 @@ anyio==4.15.1
     #   pydantic-graph
     #   starlette
     #   watchfiles
+attrs==26.1.0
+    # via
+    #   jsonschema
+    #   referencing
 authlib==1.8.0
     # via -r requirements.txt
 axe-playwright-python==0.1.8
@@ -161,6 +165,10 @@ jmespath==1.1.0
     #   botocore
 joserfc==1.7.5
     # via authlib
+jsonschema==4.26.0
+    # via -r requirements-dev.txt
+jsonschema-specifications==2025.9.1
+    # via jsonschema
 kombu==5.6.2
     # via celery
 logfire-api==5.1.1
@@ -277,6 +285,10 @@ pyyaml==6.0.3
     #   uvicorn
 redis==6.4.0
     # via -r requirements.txt
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
 regex==2026.9.29
     # via tiktoken
 requests==2.34.2
@@ -290,6 +302,10 @@ requests==2.34.2
     #   tiktoken
 requests-oauthlib==2.0.0
     # via google-auth-oauthlib
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
 ruff==0.16.8
     # via -r requirements-dev.txt
 s3transfer==0.19.2
@@ -328,6 +344,7 @@ typing-extensions==4.16.0
     #   pydantic
     #   pydantic-core
     #   pyee
+    #   referencing
     #   sqlalchemy
     #   starlette
     #   typing-inspection
