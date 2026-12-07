@@ -101,6 +101,19 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
+# Wording that names a statutory/state-minimum benefit instead of printing an amount.
+STATUTORY_LIMIT_WORDING = ("statutory", "state minimum", "minimum limit")
+
+
+def is_amountless_statutory_row(row: dict[str, Any]) -> bool:
+    """True when a coverage row prints no amount, only statutory/state-minimum wording."""
+    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+    if any(value is not None for value in limits.values()):
+        return False
+    descriptor = str(row.get("limit_descriptor") or "").lower()
+    return any(marker in descriptor for marker in STATUTORY_LIMIT_WORDING)
+
+
 def _normalize_text(s: str) -> str:
     """Lowercase text normalization for descriptor and alias matching."""
     return re.sub(r"\s+", " ", (s or "").strip().lower())

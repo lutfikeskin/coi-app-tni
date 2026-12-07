@@ -1,3 +1,5 @@
+import pytest
+
 from modules.extraction.coverage_signal_audit import (
     audit_coverage_signal_gaps,
     collect_coverage_text_signals,
@@ -18,11 +20,7 @@ class StubPdfProcessor:
 
 
 def _codes(signals):
-    return {
-        code
-        for signal in signals
-        for code in signal.get("expected_codes", [])
-    }
+    return {code for signal in signals for code in signal.get("expected_codes", [])}
 
 
 def test_collects_auto_coverage_text_signals_independently():
@@ -39,9 +37,7 @@ def test_collects_auto_coverage_text_signals_independently():
 
     signals = collect_coverage_text_signals(processor, "commercial_auto")
 
-    assert {"AUTO_LIAB_PD", "UM_CSL", "UIM_CSL", "RENTAL"}.issubset(
-        _codes(signals)
-    )
+    assert {"AUTO_LIAB_PD", "UM_CSL", "UIM_CSL", "RENTAL"}.issubset(_codes(signals))
 
 
 def test_audit_warns_for_missing_coverage_signal():
@@ -112,6 +108,32 @@ def test_auto_liability_csl_satisfies_bi_signal_after_csl_dominance():
     assert warnings == []
 
 
+@pytest.mark.parametrize(
+    ("text", "signal_code", "row_code"),
+    [
+        ("Uninsured Motorist As per the Statutory State Minimum Limit", "UM_CSL", "UM_BI"),
+        ("Underinsured Motorist As per the Statutory State Minimum Limit", "UIM_CSL", "UIM_BI"),
+    ],
+)
+def test_split_or_statutory_motorist_row_satisfies_motorist_signal(text, signal_code, row_code):
+    processor = StubPdfProcessor([text])
+    signals = collect_coverage_text_signals(processor, "commercial_auto")
+    assert signal_code in {signal["label"] for signal in signals}
+
+    warnings = audit_coverage_signal_gaps(
+        signals,
+        [
+            {
+                "coverage_code": row_code,
+                "limits": {},
+                "limit_descriptor": "As per the Statutory State Minimum Limit",
+            }
+        ],
+    )
+
+    assert [w for w in warnings if w["label"] == signal_code] == []
+
+
 def test_empty_pdf_text_produces_no_signals_or_warnings():
     processor = StubPdfProcessor(["", "   "])
 
@@ -119,3 +141,16 @@ def test_empty_pdf_text_produces_no_signals_or_warnings():
 
     assert signals == []
     assert audit_coverage_signal_gaps(signals, []) == []
+
+
+def test_motorist_bi_row_with_amounts_still_raises_the_statutory_signal_gap():
+    # Amounts the page does not print must keep reaching the statutory verifier check.
+    processor = StubPdfProcessor(["Uninsured Motorist As per the Statutory State Minimum Limit"])
+    signals = collect_coverage_text_signals(processor, "commercial_auto")
+
+    warnings = audit_coverage_signal_gaps(
+        signals,
+        [{"coverage_code": "UM_BI", "limits": {"per_person": 30000, "per_accident": 60000}}],
+    )
+
+    assert [w["label"] for w in warnings if w["reason"] == "missing_coverage"] == ["UM_CSL"]
