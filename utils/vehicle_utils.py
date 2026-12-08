@@ -147,7 +147,7 @@ def normalize_vin(vin):
     return vin_str
 
 
-def _vin_for_storage(vin):
+def vin_for_storage(vin):
     """Return the persisted VIN value, preserving invalid visible text for review."""
     vin_str = str(vin or "").strip().upper()
     if vin_str in NULLISH_VIN_VALUES:
@@ -360,7 +360,7 @@ def refine_vehicle_type(
     make = str(make).upper() if make else ""
     model = str(model).upper() if model else ""
     normalized_vin = normalize_vin(vin)
-    storage_vin = _vin_for_storage(vin)
+    storage_vin = vin_for_storage(vin)
     extracted_type = str(extracted_type) if extracted_type else ""
     extracted_chassis = str(extracted_chassis) if extracted_chassis else ""
     extracted_body = str(extracted_body) if extracted_body else ""
