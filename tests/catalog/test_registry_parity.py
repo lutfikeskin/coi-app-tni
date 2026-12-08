@@ -11,6 +11,14 @@ on commit 46ea1b1c, before any production edit of the milestone. Never
 regenerate it to make a test pass: a mismatch means a generated view differs
 from the hand-written one it replaces.
 
+One intended change since then: PR #171 (Commercial Auto coverage rules), which
+reached this branch with the rebase onto main, made ``deductible`` a required,
+nullable field of the Commercial Auto coverage rows. ``build_complete_policy_schema``
+uses that schema for every type except Personal Auto, so the
+``complete_policy_schema`` entry of those eight types was replaced with the live
+value, and nothing else in the snapshot moved. The new schema is byte-identical
+to PR #171's.
+
 Comparisons are byte for byte on minified JSON with ``sort_keys=False``, so key
 order counts (request digests depend on it), and values are typed first:
 a tuple, a list and a frozenset encode differently. Strings the code already

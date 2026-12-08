@@ -22,7 +22,8 @@ _SCHEDULE = "2bdcb20c8c9bf446"
 _LIABILITY = "56a3d5b512cf0087"
 FROZEN_SCOPE_BLOCKS = {
     "personal_auto": _SCHEDULE,
-    "commercial_auto": "ab6709f84123e815",
+    # ab6709f84123e815 before the PR #171 Commercial Auto prompt rules.
+    "commercial_auto": "c315a789a7defdd7",
     "general_liability": _LIABILITY,
     "bop": _LIABILITY,
     "commercial_package": _LIABILITY,
