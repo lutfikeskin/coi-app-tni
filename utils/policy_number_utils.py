@@ -1,22 +1,14 @@
-"""Canonical policy number normalization helpers."""
+"""Compatibility re-export; the implementation lives in `policyextract._util.policy_number`.
 
-from __future__ import annotations
+Remove in Milestone 9 of the extraction library ExecPlan.
+"""
 
-import re
-from typing import Any
+from policyextract._util.policy_number import (
+    normalize_policy_number_for_master_key,
+    normalize_policy_number_for_matching,
+)
 
-
-def normalize_policy_number_for_master_key(value: str | None) -> str:
-    """Strip all non-alphanumeric characters for policy master/term keys."""
-    return re.sub(r"[^A-Z0-9]", "", (value or "").upper())
-
-
-def normalize_policy_number_for_matching(value: Any) -> str | None:
-    """Normalize for duplicate, Bitrix, and lifecycle matching (alphanumeric only)."""
-    if value is None:
-        return None
-    cleaned = str(value).strip()
-    if not cleaned:
-        return None
-    normalized = normalize_policy_number_for_master_key(cleaned)
-    return normalized or None
+__all__ = [
+    "normalize_policy_number_for_master_key",
+    "normalize_policy_number_for_matching",
+]

@@ -50,14 +50,24 @@ _ASSEMBLY_HASH_FILES = (
     Path(__file__).resolve().parent / "memo_cargo_reefer.py",
     Path(__file__).resolve().parent / "memo_physical_damage.py",
     Path(__file__).resolve().parent / "coverage_backfill.py",
-    _REPO_ROOT / "core" / "coverage_extraction_vocabulary.py",
-    _REPO_ROOT / "core" / "coverage_normalization.py",
-    _REPO_ROOT / "core" / "policy_limits.py",
+    _REPO_ROOT / "policyextract" / "ontology" / "registry.py",
+    _REPO_ROOT / "policyextract" / "ontology" / "vocabulary.py",
+    _REPO_ROOT / "policyextract" / "ontology" / "normalization.py",
+    _REPO_ROOT / "policyextract" / "ontology" / "display.py",
+    _REPO_ROOT / "policyextract" / "ontology" / "limits.py",
     _REPO_ROOT / "core" / "extraction_canonical.py",
+    # Assembly calls the app wrapper of refine_vehicle_type (skip_nhtsa=True), which
+    # hands off to the library function, and audit_premium_vs_fleet.
     _REPO_ROOT / "utils" / "vehicle_utils.py",
+    _REPO_ROOT / "policyextract" / "_util" / "vehicle.py",
+    _REPO_ROOT / "policyextract" / "_util" / "premium_audit.py",
+    _REPO_ROOT / "policyextract" / "_util" / "text.py",
+    _REPO_ROOT / "policyextract" / "taxonomy.py",
+    _REPO_ROOT / "policyextract" / "contract.py",
+    Path(__file__).resolve().parent / "policy_types.py",
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "schema.py",
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "prompts.py",
-    Path(__file__).resolve().parent / "products" / "commercial_auto" / "ontology.py",
+    _REPO_ROOT / "policyextract" / "products" / "commercial_auto" / "ontology.py",
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "profile.py",
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "routing.py",
 )
@@ -70,6 +80,8 @@ _VERIFICATION_HASH_FILES = (
     Path(__file__).resolve().parent / "products" / "commercial_auto" / "verification.py",
     Path(__file__).resolve().parent / "validation" / "personal_auto.py",
     Path(__file__).resolve().parent / "validation" / "result.py",
+    # normalize_naic, used by the Commercial and Personal Auto validators.
+    _REPO_ROOT / "policyextract" / "_util" / "naic.py",
 )
 
 

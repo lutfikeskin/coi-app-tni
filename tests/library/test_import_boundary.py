@@ -26,6 +26,10 @@ loaded by file path or with ``runpy``. They miss, for example, an aliased ``sys.
 package (``import_module('.x', base)``). The runtime guard still catches any of these
 that import a forbidden name while the module itself is being imported.
 
+A third, static check reuses the AST helpers: library modules outside
+``policyextract/providers/`` may not import a network module (``NETWORK_MODULES``) at
+any depth, nor name one in a literal dynamic import.
+
 New library modules are covered automatically, so later milestones need no change here.
 """
 
@@ -483,6 +487,58 @@ def _static_problems(
     return problems
 
 
+# --- network imports ---------------------------------------------------------------
+
+# Only provider adapters may reach the network. Everything else in the library is
+# offline, so it may not import these modules (or any submodule of them) at any depth.
+NETWORK_MODULES = ("requests", "httpx", "urllib.request", "http.client", "socket")
+NETWORK_ALLOWED_SUBPACKAGE = "providers"
+
+
+def _is_network_module(name: str) -> bool:
+    return any(name == module or name.startswith(f"{module}.") for module in NETWORK_MODULES)
+
+
+def _file_network_problems(path: Path, package_dir: Path) -> Iterator[str]:
+    label = path.relative_to(package_dir.parent).as_posix()
+    try:
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+    except SyntaxError:
+        return  # _static_problems reports unparsable files.
+    aliases = _import_aliases(tree)
+    for node in ast.walk(tree):
+        where = f"{label}:{getattr(node, 'lineno', '?')}"
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if _is_network_module(alias.name):
+                    yield f"{where}: network import: {alias.name}"
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            # "from urllib import request" imports urllib.request.
+            names = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+            hit = next((name for name in names if _is_network_module(name)), None)
+            if hit:
+                yield f"{where}: network import: {hit}"
+        elif isinstance(node, ast.Call):
+            qualified = _dotted(node.func, aliases) or ""
+            if qualified in _QUALIFIED_IMPORT_FUNCTIONS:
+                argument = _module_name_argument(node)
+                if (
+                    isinstance(argument, ast.Constant)
+                    and isinstance(argument.value, str)
+                    and _is_network_module(argument.value.partition(":")[0])
+                ):
+                    yield f"{where}: {qualified}() with network module name {argument.value!r}"
+
+
+def _network_problems(package_dir: Path) -> list[str]:
+    problems: list[str] = []
+    for path in _package_sources(package_dir):
+        if path.relative_to(package_dir).parts[0] == NETWORK_ALLOWED_SUBPACKAGE:
+            continue
+        problems.extend(_file_network_problems(path, package_dir))
+    return problems
+
+
 # --- the real library --------------------------------------------------------------
 
 
@@ -536,6 +592,14 @@ def test_forbidden_list_covers_first_party_names() -> None:
     missing = sorted(names - set(FORBIDDEN_TOP_LEVEL))
 
     assert not missing, f"add these first-party names to FORBIDDEN_TOP_LEVEL: {missing}"
+
+
+def test_library_outside_providers_imports_no_network_module() -> None:
+    init_file, _ = _library_location()
+
+    problems = _network_problems(init_file.parent)
+
+    assert not problems, "\n".join(problems)
 
 
 # --- runtime guard probes ----------------------------------------------------------
@@ -831,3 +895,84 @@ def test_static_allowlist_permits_computed_names_but_never_forbidden_literals(
     assert problems == [
         "boundary_probe/registry.py:5: importlib.import_module() with forbidden module name 'core'"
     ]
+
+
+# --- network import probes ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("module_source", "expected"),
+    [
+        ("import requests\n", "boundary_probe/mod.py:1: network import: requests"),
+        (
+            "def fetch():\n    import httpx\n\n    return httpx\n",
+            "boundary_probe/mod.py:2: network import: httpx",
+        ),
+        (
+            "from urllib.request import urlopen\n",
+            "boundary_probe/mod.py:1: network import: urllib.request",
+        ),
+        ("from urllib import request\n", "boundary_probe/mod.py:1: network import: urllib.request"),
+        ("import http.client\n", "boundary_probe/mod.py:1: network import: http.client"),
+        ("from http import client\n", "boundary_probe/mod.py:1: network import: http.client"),
+        (
+            "from socket import create_connection\n",
+            "boundary_probe/mod.py:1: network import: socket",
+        ),
+        (
+            "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import requests.adapters\n",
+            "boundary_probe/mod.py:4: network import: requests.adapters",
+        ),
+        (
+            "import importlib\n\nimportlib.import_module('socket')\n",
+            "boundary_probe/mod.py:3: importlib.import_module() with network module name 'socket'",
+        ),
+    ],
+    ids=[
+        "requests",
+        "function-body-httpx",
+        "urllib-request",
+        "from-urllib-import-request",
+        "http-client",
+        "from-http-import-client",
+        "socket",
+        "type-checking-submodule",
+        "import-module-literal",
+    ],
+)
+def test_network_check_detects_network_import(
+    tmp_path: Path, module_source: str, expected: str
+) -> None:
+    _write_package(
+        tmp_path,
+        {
+            "boundary_probe/__init__.py": "",
+            "boundary_probe/mod.py": module_source,
+        },
+    )
+
+    problems = _network_problems(tmp_path / "boundary_probe")
+
+    assert expected in problems, "\n".join(problems)
+
+
+def test_network_check_allows_providers_and_offline_stdlib(tmp_path: Path) -> None:
+    _write_package(
+        tmp_path,
+        {
+            "boundary_probe/__init__.py": "",
+            "boundary_probe/clean.py": (
+                "import http\nimport json\nimport urllib.parse\n"
+                "from http import HTTPStatus\nfrom urllib.parse import quote\n"
+            ),
+            "boundary_probe/providers/__init__.py": "",
+            "boundary_probe/providers/remote.py": "import httpx\nimport socket\n",
+            "boundary_probe/nested/__init__.py": "",
+            "boundary_probe/nested/providers.py": "import requests\n",
+        },
+    )
+
+    problems = _network_problems(tmp_path / "boundary_probe")
+
+    # Only the providers subpackage is exempt; a module merely named providers is not.
+    assert problems == ["boundary_probe/nested/providers.py:1: network import: requests"]

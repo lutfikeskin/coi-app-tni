@@ -1,8 +1,5 @@
 """Post-parse extraction response normalization and context population."""
 
-from typing import Optional
-
-from core.application.policy_normalization import is_unset_policy_type
 from core.logger import logger
 
 from .extraction_response import (
@@ -10,6 +7,7 @@ from .extraction_response import (
     normalize_endorsement_result,
 )
 from .extraction_types import ExtractionContext
+from .policy_types import is_unset_policy_type
 
 
 def apply_parsed_extraction(
@@ -17,9 +15,9 @@ def apply_parsed_extraction(
     ctx: ExtractionContext,
     extraction_goal: str,
     *,
-    user_policy_type: Optional[str] = None,
-    user_document_type: Optional[str] = None,
-) -> Optional[str]:
+    user_policy_type: str | None = None,
+    user_document_type: str | None = None,
+) -> str | None:
     """
     Normalize parsed LLM payload into ctx and merge classification.
 
@@ -28,19 +26,12 @@ def apply_parsed_extraction(
     if extraction_goal == "coi_summary":
         raw_data = normalize_coi_result(raw_data, ctx.classification)
     elif extraction_goal == "endorsement_summary":
-        raw_data = normalize_endorsement_result(
-            raw_data, ctx.classification, ctx.file_hash
-        )
+        raw_data = normalize_endorsement_result(raw_data, ctx.classification, ctx.file_hash)
 
     extracted_classification = raw_data.get("classification", {}) or {}
     if user_policy_type or user_document_type:
         model_pt = extracted_classification.get("policy_type")
-        if (
-            user_policy_type
-            and model_pt
-            and model_pt != user_policy_type
-            and model_pt != "unknown"
-        ):
+        if user_policy_type and model_pt and model_pt != user_policy_type and model_pt != "unknown":
             ctx.classification_warnings.append(
                 f"Model classification ({model_pt}) differs from user-selected ({user_policy_type})."
             )
@@ -61,11 +52,7 @@ def apply_parsed_extraction(
         elif is_unset_policy_type(extracted_pt) and not is_unset_policy_type(routed_pt):
             resolved_pt = routed_pt
         else:
-            resolved_pt = (
-                extracted_pt
-                or routed_pt
-                or "unknown"
-            )
+            resolved_pt = extracted_pt or routed_pt or "unknown"
         ctx.classification = {
             "document_type": (
                 user_document_type
@@ -93,12 +80,8 @@ def apply_parsed_extraction(
         ctx.extracted_data["coverages"] = raw_data.get("coverages", [])
         vehicle_rows = raw_data.get("vehicles")
         driver_rows = raw_data.get("drivers")
-        ctx.extracted_data["vehicles"] = (
-            vehicle_rows if isinstance(vehicle_rows, list) else []
-        )
-        ctx.extracted_data["drivers"] = (
-            driver_rows if isinstance(driver_rows, list) else []
-        )
+        ctx.extracted_data["vehicles"] = vehicle_rows if isinstance(vehicle_rows, list) else []
+        ctx.extracted_data["drivers"] = driver_rows if isinstance(driver_rows, list) else []
         if extraction_goal == "coi_summary":
             ctx.extracted_data["coi_summary"] = raw_data.get("coi_summary") or {}
         ctx.usage_metadata["policy_data_source"] = (

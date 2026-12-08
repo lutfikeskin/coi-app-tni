@@ -154,6 +154,9 @@ _SHARED_CONSTANT_PREFIXES = ("REQ_", "RESULT_", "USAGE_")
 SYNTHETIC_VIN = "1HGCM82633A004352"
 # Seventeen characters, but O is never valid in a VIN.
 SYNTHETIC_VIN_WITH_O = SYNTHETIC_VIN[:-1] + "O"
+# A valid VIN pattern whose world manufacturer identifier "1FT" maps to Ford in
+# the local WMI table; the rest is synthetic.
+SYNTHETIC_WMI_VIN = "1FTSYNTH2EXAMPLE1"
 
 # Keys removed at any depth before hashing. Extend only with a key proven to
 # vary between two runs of identical input, give the reason beside the key,
@@ -479,7 +482,151 @@ def _set_hinted_carrier(payload: dict) -> None:
     payload["policy"]["carrier_name"] = HINTED_CARRIER_NAME
 
 
+_NULL_LIMITS = {
+    "per_person": None,
+    "per_accident": None,
+    "per_occurrence": None,
+    "combined_single_limit": None,
+    "aggregate": None,
+}
+
+
+def _extra_row(code: str, family: str, structure: str, **limits) -> dict:
+    """A provider coverage row in the fixture's shape, with every optional field null."""
+    return {
+        "coverage_code": code,
+        "display_name": None,
+        "family": family,
+        "limit_structure": structure,
+        "limits": {**_NULL_LIMITS, **limits},
+        "deductible": None,
+        "vehicle_vin": None,
+        "limit_descriptor": None,
+        "is_stacked": None,
+        "stacked_vehicle_count": None,
+        "hnoa_basis": None,
+        "hnoa_attached_to": None,
+        "full_glass_waiver": None,
+        "deductible_scope": None,
+        "fl_pip_tier": None,
+        "valuation_method": None,
+    }
+
+
+def _set_forbidden_limit_key(payload: dict) -> None:
+    # AUTO_LIAB_CSL allows only combined_single_limit.
+    _coverage(payload, "AUTO_LIAB_CSL")["limits"]["per_person"] = 100_000
+
+
+def _set_um_bi_descriptor_only(payload: dict) -> None:
+    row = _coverage(payload, "UM_BI")
+    row["limits"] = dict(_NULL_LIMITS)
+    row["limit_descriptor"] = "100/300"
+
+
+def _set_um_bi_vehicle_vin(payload: dict) -> None:
+    _coverage(payload, "UM_BI")["vehicle_vin"] = SYNTHETIC_VIN
+
+
+def _set_alias_and_unknown_codes(payload: dict) -> None:
+    # A display name in the code field resolves through the alias table; a code
+    # the registry does not know is rejected.
+    _coverage(payload, "COMP")["coverage_code"] = "Comprehensive"
+    payload["coverages"].append(
+        _extra_row("SYNTHETIC_UNLISTED", "other", "per_occurrence", per_occurrence=5_000)
+    )
+
+
+def _set_two_gl_aggregates(payload: dict) -> None:
+    # The smaller one first, so "first row wins" and "largest wins" differ.
+    for amount in (1_000_000, 2_000_000):
+        payload["coverages"].append(
+            _extra_row("GL_AGGREGATE", "general_liability", "aggregate", aggregate=amount)
+        )
+
+
+def _set_wmi_vin_null_make(payload: dict) -> None:
+    vin = SYNTHETIC_WMI_VIN.lower()
+    payload["vehicles"][0].update({"vin": vin, "make": None, "model": None})
+    _coverage(payload, "COMP")["vehicle_vin"] = vin
+
+
+def _set_gvw_with_comma(payload: dict) -> None:
+    payload["vehicles"][0]["gvw"] = "26,000"
+
+
+def _set_dump_type(payload: dict) -> None:
+    payload["vehicles"][0]["type"] = "Dump"
+
+
+def _set_short_naic(payload: dict) -> None:
+    payload["policy"]["naic_number"] = "1234"
+
+
+def _set_ntl_only(payload: dict) -> None:
+    # A non-trucking policy: NTL in place of primary auto liability, under the
+    # legacy auto_liability family label, while the flat field still carries a
+    # primary liability limit.
+    row = _coverage(payload, "AUTO_LIAB_CSL")
+    row.update(
+        {
+            "coverage_code": "NTL",
+            "display_name": "Non-Trucking Liability",
+            "family": "auto_liability",
+        }
+    )
+
+
+def _set_deadhead_alias(payload: dict) -> None:
+    payload["coverages"].append(
+        _extra_row(
+            "Deadhead Liability", "non_trucking_liability", "per_occurrence", per_occurrence=500_000
+        )
+    )
+
+
+def _set_bobtail_legacy_family(payload: dict) -> None:
+    # Like ntl_only, but a bobtail code: every non-trucking code under the
+    # legacy auto_liability label is realigned, not only NTL.
+    row = _coverage(payload, "AUTO_LIAB_CSL")
+    row.update(
+        {
+            "coverage_code": "BOBTAIL_LIAB",
+            "display_name": "Bobtail Liability",
+            "family": "auto_liability",
+        }
+    )
+
+
+def _set_bare_deadhead_alias(payload: dict) -> None:
+    # The bare "deadhead" alias key, which "Deadhead Liability" never reaches.
+    payload["coverages"].append(
+        _extra_row("Deadhead", "non_trucking_liability", "per_occurrence", per_occurrence=500_000)
+    )
+
+
+def _set_two_ntl_csl(payload: dict) -> None:
+    # Two non-trucking rows on the same limit key, the smaller one last, so
+    # "largest wins" and "smallest wins" give different display limits.
+    _set_ntl_only(payload)
+    payload["coverages"].append(
+        _extra_row("UNLADEN_LIAB", "non_trucking_liability", "csl", combined_single_limit=300_000)
+    )
+
+
 _UNRESOLVED_VERIFICATION = (VERIFY, _fixture_text(INVALID_VIN_VERIFICATION_FIXTURE))
+# A coverage source check needs the coverage_rows key; null means no correction.
+_UNRESOLVED_COVERAGE_VERIFICATION = (
+    VERIFY,
+    json.dumps(
+        [
+            {
+                **json.loads(_fixture_text(INVALID_VIN_VERIFICATION_FIXTURE))[0],
+                "coverage_rows": None,
+            }
+        ]
+    ),
+)
 
 CASES: dict[str, ReplayCase] = {
     # User-pinned product and document type: no classifier call.
@@ -535,6 +682,27 @@ CASES: dict[str, ReplayCase] = {
     "field_evidence": _pinned_ca_dec(_fixture_text(CA_DEC), CA_DEC_EVIDENCE_LINES),
     # Carrier hints from the static knowledge base reach the extraction prompt.
     "carrier_hint_dec": _pinned_ca_dec(_edited(CA_DEC, _set_hinted_carrier), CA_DEC_CARRIER_LINES),
+    # Ontology, normalization and vehicle rules a mutation run showed the cases
+    # above do not reach. Each changes one thing in the clean declarations.
+    "forbidden_limit_key": _pinned_ca_dec(
+        _edited(CA_DEC, _set_forbidden_limit_key), CA_DEC_LINES, _UNRESOLVED_COVERAGE_VERIFICATION
+    ),
+    "um_bi_descriptor_only": _pinned_ca_dec(_edited(CA_DEC, _set_um_bi_descriptor_only)),
+    "um_bi_vehicle_vin": _pinned_ca_dec(_edited(CA_DEC, _set_um_bi_vehicle_vin)),
+    "alias_and_unknown_codes": _pinned_ca_dec(_edited(CA_DEC, _set_alias_and_unknown_codes)),
+    "two_gl_aggregates": _pinned_ca_dec(_edited(CA_DEC, _set_two_gl_aggregates)),
+    "wmi_vin_null_make": _pinned_ca_dec(_edited(CA_DEC, _set_wmi_vin_null_make)),
+    "gvw_with_comma": _pinned_ca_dec(_edited(CA_DEC, _set_gvw_with_comma)),
+    "dump_vehicle_type": _pinned_ca_dec(_edited(CA_DEC, _set_dump_type)),
+    "short_naic": _pinned_ca_dec(
+        _edited(CA_DEC, _set_short_naic), CA_DEC_LINES, _UNRESOLVED_VERIFICATION
+    ),
+    # Non-trucking coverages stay out of primary auto liability.
+    "ntl_only": _pinned_ca_dec(_edited(CA_DEC, _set_ntl_only)),
+    "deadhead_alias": _pinned_ca_dec(_edited(CA_DEC, _set_deadhead_alias)),
+    "bobtail_legacy_family": _pinned_ca_dec(_edited(CA_DEC, _set_bobtail_legacy_family)),
+    "bare_deadhead_alias": _pinned_ca_dec(_edited(CA_DEC, _set_bare_deadhead_alias)),
+    "two_ntl_csl": _pinned_ca_dec(_edited(CA_DEC, _set_two_ntl_csl)),
 }
 
 
@@ -555,6 +723,10 @@ REQ_PA_DEC_UNPINNED = "e0d83637774798c842c09713d5090e87aec53466c6cbda1348c45918b
 REQ_CLASSIFICATION = "6f85381fee7ed8413661f107ac432ac41a9b365392f8a4eb492d072613798685"
 REQ_VERIFY_INVALIDVIN = "c8850d1afaa111e9094723ca57d799d2df707d192209789d4442fdfabfb1651d"
 REQ_VERIFY_VIN_WITH_O = "1c07d3e7fe425c1ff687dd7d8514e39e829095aab4dcfdf82348c1f0d27e9c80"
+REQ_VERIFY_COVERAGE_AUTO_LIAB_CSL = (
+    "d34bc84cbcf21f7ff130efda793ac3037a2f4f816d6ec5c81ef1a4febf83edce"
+)
+REQ_VERIFY_SHORT_NAIC = "6d1f122c9566cd0bc23e54d0e510a4e8dd9a633c823a96beb21fa92dd87afe12"
 
 # Returned usage for one extraction call on the commercial declarations PDF.
 USAGE_CA_DEC = {
@@ -722,6 +894,52 @@ FROZEN: dict[str, Frozen] = {
         ((ONE_SHOT, REQ_CA_DEC_PINNED_CARRIER_HINT),),
         {**USAGE_CA_DEC, "file_size_bytes": 1207, "native_text_char_count": 324},
     ),
+    # A forbidden limit key rejects the provider row; flat-field backfill then
+    # restores AUTO_LIAB_CSL, and the rejected row is sent to the one verifier pass.
+    "forbidden_limit_key": Frozen(
+        "118e066cbb4531cd5ebe87a36f0be749fa7b97d781dfa2af4158ab9f9823d200",
+        (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_COVERAGE_AUTO_LIAB_CSL)),
+        USAGE_CA_DEC_VERIFIED,
+    ),
+    "um_bi_descriptor_only": _pinned_dec(
+        "360ad3b9cf4a6bb21fd26c38f82f8e48e59b3847a15fe0b06ce40b9455d5611f"
+    ),
+    # Normalization drops the VIN from the policy-wide UM_BI row, so the payload
+    # equals the clean declarations case.
+    "um_bi_vehicle_vin": _pinned_dec(RESULT_CA_DEC),
+    "alias_and_unknown_codes": _pinned_dec(
+        "96f593287b6e43d8511932bcee600fb9d6347f1f2c8596f081c4e2ad9b310428"
+    ),
+    "two_gl_aggregates": _pinned_dec(
+        "db5c7003064af844cd32f1d276e9eacb4523a14855d673eb5708c4fe112f964c"
+    ),
+    "wmi_vin_null_make": _pinned_dec(
+        "a00fe3ee87f122679e84e29d6ed12c9aa924bd78ac36bf34b9a5f7d33daa212b"
+    ),
+    "gvw_with_comma": _pinned_dec(
+        "274774ca1b046278c000b682315253fb273e2db9a418b93d8fd8c7251075a1a2"
+    ),
+    "dump_vehicle_type": _pinned_dec(
+        "be99713dbbcb2756a3477ae30de87598996c33b7d4f4bba48d3daef4ced27c8f"
+    ),
+    "short_naic": Frozen(
+        "bd00255b492a79a53424387a2f59ede7ca1d5b994a64cda2aeca9830b9c8f7d0",
+        (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_SHORT_NAIC)),
+        USAGE_CA_DEC_VERIFIED,
+    ),
+    "ntl_only": _pinned_dec("2fbad18428b883995dc370b600170ce097b123119c65f695e46ed54789f3fc08"),
+    "deadhead_alias": _pinned_dec(
+        "fc78a5fee614ad80c1a903afdb368ae1b44956ef99b18d9c17a96651a05caed6"
+    ),
+    "bobtail_legacy_family": _pinned_dec(
+        "61283b55d65aa6e8fb9a30f09c2146ff4dd9e0b81fa4e0a915cc0365ecf11cc3"
+    ),
+    # The bare alias resolves to the same code as "Deadhead Liability", and the
+    # payload keeps the resolved code, so the result equals deadhead_alias.
+    "bare_deadhead_alias": _pinned_dec(
+        "fc78a5fee614ad80c1a903afdb368ae1b44956ef99b18d9c17a96651a05caed6"
+    ),
+    "two_ntl_csl": _pinned_dec("7a701c7f8203c88cace463e5e46e2b10e17e02bbbde58cba47eff82c8f493e41"),
 }
 
 
@@ -1251,7 +1469,7 @@ def test_a_mismatch_names_the_shared_constants_and_the_rerun_variable(
     assert "the frozen request digest is the module constant REQ_PA_DEC_PINNED" in message
     assert "1 other case(s) freeze the same value: personal_auto_dec." in message
     assert "the frozen result hash is the module constant RESULT_CA_DEC" in message
-    assert "commercial_auto_dec, lower_case_vin, policy_wide_vin." in message
+    assert "commercial_auto_dec, lower_case_vin, policy_wide_vin, um_bi_vehicle_vin." in message
     assert "the frozen usage is the module constant USAGE_CA_COI" in message
     assert "usage differs in: " in message
     assert f"rerun with {REPLAY_DIAGNOSTICS_ENV}=<dir>" in message
@@ -1497,6 +1715,198 @@ def test_raw_provider_values_replay_is_frozen(
     assert _request_types(run) == request_types
     check(run.data)
     _assert_frozen(run, case_id, replay_env)
+
+
+# --- ontology, normalization and vehicle rule oracles ----------------------
+# Each case reaches one rule a mutation run of the moved knowledge showed the
+# cases above miss; the check names the rule's visible effect.
+
+
+def _check_forbidden_limit_key(data: dict) -> None:
+    assert data["extraction_audit"]["rejected_coverages"] == [
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "reason": (
+                "AUTO_LIAB_CSL: Forbidden limit keys {'per_person'}."
+                " Allowed: {'combined_single_limit'}"
+            ),
+        }
+    ]
+    # The flat liability field restores the row the registry rejected.
+    assert data["extraction_audit"]["backfilled_coverages"] == [
+        {"coverage_code": "AUTO_LIAB_CSL", "source": "policy.liability_limit"}
+    ]
+    assert _codes(data) == ["UM_BI", "COMP", "AUTO_LIAB_CSL"]
+    assert data["verification"]["eligible_field_paths"] == ["coverages.AUTO_LIAB_CSL"]
+    assert data["verification"]["status"] == "no_correction"
+
+
+def _check_um_bi_descriptor_only(data: dict) -> None:
+    row = data["coverages"][1]
+    assert row["coverage_code"] == "UM_BI"
+    assert row["limit_descriptor"] == "100/300"
+    # "100/300" is read in thousands.
+    assert (row["limits"]["per_person"], row["limits"]["per_accident"]) == (100_000, 300_000)
+
+
+def _check_um_bi_vehicle_vin(data: dict) -> None:
+    assert data["coverages"][1]["coverage_code"] == "UM_BI"
+    assert data["coverages"][1]["vehicle_vin"] is None
+
+
+def _check_alias_and_unknown_codes(data: dict) -> None:
+    assert _codes(data) == ["AUTO_LIAB_CSL", "UM_BI", "COMP"]
+    assert data["coverages"][2]["display_name"] == "Comprehensive"
+    assert data["extraction_audit"]["rejected_coverages"] == [
+        {
+            "coverage_code": "SYNTHETIC_UNLISTED",
+            "reason": "not_allowed_for_policy_type:commercial_auto",
+        }
+    ]
+
+
+def _check_two_gl_aggregates(data: dict) -> None:
+    assert _codes(data)[-2:] == ["GL_AGGREGATE", "GL_AGGREGATE"]
+    # The largest aggregate wins, not the first row.
+    assert data["policy"]["gl_general_aggregate"] == "$2,000,000"
+    assert data["policy"]["has_general_liability"] is True
+
+
+def _check_wmi_vin_null_make(data: dict) -> None:
+    vehicle = data["vehicles"][0]
+    assert vehicle["vin"] == SYNTHETIC_WMI_VIN
+    # The make comes from the upper-cased VIN's manufacturer identifier.
+    assert vehicle["make"] == "FORD"
+    assert data["coverages"][2]["vehicle_vin"] == SYNTHETIC_WMI_VIN
+
+
+def _check_gvw_with_comma(data: dict) -> None:
+    vehicle = data["vehicles"][0]
+    assert vehicle["gvw"] == 26_000
+    # Over 10,000 lb with no other chassis signal: a medium-duty straight truck.
+    assert (vehicle["chassis"], vehicle["type"]) == ("Cab Chassis", "Straight Truck")
+
+
+def _check_dump_vehicle_type(data: dict) -> None:
+    vehicle = data["vehicles"][0]
+    assert (vehicle["body"], vehicle["type"]) == ("Dump", "Dump Truck")
+
+
+def _check_short_naic(data: dict) -> None:
+    assert data["policy"]["naic_number"] == "1234"
+    assert data["verification"]["eligible_field_paths"] == ["policy.naic_number"]
+    assert data["verification"]["status"] == "no_correction"
+
+
+@pytest.mark.parametrize(
+    ("case_id", "check", "request_types", "review"),
+    [
+        (
+            "forbidden_limit_key",
+            _check_forbidden_limit_key,
+            [ONE_SHOT, VERIFY],
+            ("BLOCK", ("DISALLOWED_LIMIT_KEY",)),
+        ),
+        ("um_bi_descriptor_only", _check_um_bi_descriptor_only, [ONE_SHOT], ("PASS", ())),
+        ("um_bi_vehicle_vin", _check_um_bi_vehicle_vin, [ONE_SHOT], ("PASS", ())),
+        (
+            "alias_and_unknown_codes",
+            _check_alias_and_unknown_codes,
+            [ONE_SHOT],
+            ("BLOCK", ("INVALID_COVERAGE_CODE",)),
+        ),
+        (
+            "two_gl_aggregates",
+            _check_two_gl_aggregates,
+            [ONE_SHOT],
+            ("REVIEW", ("DUPLICATE_COVERAGE_IDENTITY",)),
+        ),
+        ("wmi_vin_null_make", _check_wmi_vin_null_make, [ONE_SHOT], ("PASS", ())),
+        ("gvw_with_comma", _check_gvw_with_comma, [ONE_SHOT], ("PASS", ())),
+        ("dump_vehicle_type", _check_dump_vehicle_type, [ONE_SHOT], ("PASS", ())),
+        ("short_naic", _check_short_naic, [ONE_SHOT, VERIFY], ("BLOCK", ("INVALID_NAIC",))),
+    ],
+)
+def test_ontology_and_vehicle_rules_replay_is_frozen(
+    mock_db_session, replay_env, case_id, check, request_types, review
+):
+    run = _replay(mock_db_session, case_id)
+    assert _review(run.data) == review
+    assert _request_types(run) == request_types
+    check(run.data)
+    _assert_frozen(run, case_id, replay_env)
+
+
+# --- non-trucking liability oracles ----------------------------------------
+
+
+def test_ntl_only_replay_keeps_primary_liability_empty(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "ntl_only")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _request_types(run) == [ONE_SHOT]
+    assert data["coverages"][0]["coverage_code"] == "NTL"
+    # The legacy auto_liability label is realigned to the registry family.
+    assert data["coverages"][0]["family"] == "non_trucking_liability"
+    assert (
+        "Aligned NTL family with its registry entry."
+        in (data["extraction_audit"]["ontology_notes"])
+    )
+    # The provider's flat primary liability limit is cleared, not kept.
+    assert data["policy"]["liability_limit"] == ""
+    assert data["policy"]["has_auto_liability"] is False
+    assert data["policy"]["non_trucking_liability_limit"] == "$1,000,000 CSL"
+    assert data["policy"]["non_trucking_liability_label"] == "Non-Trucking Liability"
+    _assert_frozen(run, "ntl_only", replay_env)
+
+
+def test_deadhead_alias_replay_resolves_to_unladen(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "deadhead_alias")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _codes(data) == ["AUTO_LIAB_CSL", "UM_BI", "COMP", "UNLADEN_LIAB"]
+    assert data["coverages"][3]["limits"]["per_occurrence"] == 500_000
+    # Primary auto liability is untouched; the unladen limit has its own field.
+    assert data["policy"]["liability_limit"] == "$1,000,000 CSL"
+    assert data["policy"]["has_auto_liability"] is True
+    assert data["policy"]["non_trucking_liability_limit"] == "$500,000 Occ"
+    assert data["policy"]["non_trucking_liability_label"] == "Unladen Liability"
+    _assert_frozen(run, "deadhead_alias", replay_env)
+
+
+def test_bobtail_legacy_family_replay_is_realigned(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "bobtail_legacy_family")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _request_types(run) == [ONE_SHOT]
+    # Realigned like NTL, not rejected for the family mismatch (which would
+    # let flat-field backfill restore AUTO_LIAB_CSL).
+    assert _codes(data) == ["BOBTAIL_LIAB", "UM_BI", "COMP"]
+    assert data["coverages"][0]["family"] == "non_trucking_liability"
+    assert data["policy"]["liability_limit"] == ""
+    assert data["policy"]["has_auto_liability"] is False
+    assert data["policy"]["non_trucking_liability_limit"] == "$1,000,000 CSL"
+    _assert_frozen(run, "bobtail_legacy_family", replay_env)
+
+
+def test_bare_deadhead_alias_replay_resolves_to_unladen(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "bare_deadhead_alias")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _codes(data) == ["AUTO_LIAB_CSL", "UM_BI", "COMP", "UNLADEN_LIAB"]
+    assert data["policy"]["non_trucking_liability_label"] == "Unladen Liability"
+    _assert_frozen(run, "bare_deadhead_alias", replay_env)
+
+
+def test_two_ntl_csl_replay_shows_the_largest_limit(mock_db_session, replay_env):
+    run = _replay(mock_db_session, "two_ntl_csl")
+    data = run.data
+    assert _review(data) == ("PASS", ())
+    assert _request_types(run) == [ONE_SHOT]
+    assert _codes(data) == ["NTL", "UM_BI", "COMP", "UNLADEN_LIAB"]
+    assert data["policy"]["non_trucking_liability_limit"] == "$1,000,000 CSL"
+    assert data["policy"]["non_trucking_liability_label"] == "Non-Trucking Liability"
+    _assert_frozen(run, "two_ntl_csl", replay_env)
 
 
 # --- repair and backfill oracles -------------------------------------------

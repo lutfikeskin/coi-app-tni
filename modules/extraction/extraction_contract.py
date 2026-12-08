@@ -1,10 +1,12 @@
 """Compatibility import for extraction contract constants.
 
-The canonical implementation lives in ``core.extraction_contract`` so
-application services can use it without importing the extraction package.
+The canonical implementation lives in ``policyextract.contract``;
+``core.extraction_contract`` re-exports the same objects for application
+services that do not import the extraction package.
+Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
-from core.extraction_contract import (
+from policyextract.contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,

@@ -4,13 +4,13 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from core.application.policy_normalization import is_unset_policy_type
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
 from .extraction_contract import ROUTING_MODEL, THINKING_LEVEL
 from .extraction_response import parse_json_response
 from .pdf_ops import PdfProcessor
+from .policy_types import is_unset_policy_type
 from .prompts import CLASSIFY_POLICY_PROMPT
 from .provider import (
     OpaqueDocumentReference,
