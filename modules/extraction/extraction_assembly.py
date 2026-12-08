@@ -6,6 +6,7 @@ from core.coverage_normalization import (
     effective_stacked_um_limit,
     enrich_coverage_from_registry,
     enrich_statutory_policy_display,
+    is_amountless_statutory_row,
     merge_autoliability_split_rows,
     normalize_extracted_coverages,
 )
@@ -229,6 +230,15 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
             c["display_name"] = COVERAGE_REGISTRY[code]["display_name"]
             final["extraction_audit"].setdefault("ontology_notes", []).append(
                 f"Aligned {code} code with its explicit combined single limit."
+            )
+        elif code in {"UM_CSL", "UIM_CSL"} and is_amountless_statutory_row(c):
+            # No combined single limit is printed, only statutory wording: the row
+            # names the UM/UIM benefit, so it is not a CSL. Nothing is invented.
+            code = c["coverage_code"] = code.replace("_CSL", "_BI")
+            c["display_name"] = COVERAGE_REGISTRY[code]["display_name"]
+            c["limits"] = {}
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} code with its statutory limit wording; no combined single limit is printed."
             )
         registry = COVERAGE_REGISTRY.get(code)
         # NTL, Bobtail and Unladen used to sit in the auto_liability family.

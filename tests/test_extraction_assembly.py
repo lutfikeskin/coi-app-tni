@@ -44,6 +44,68 @@ def test_explicit_csl_amount_selects_motorist_csl_code(code):
     assert result["extraction_audit"]["ontology_notes"]
 
 
+def _assemble_one_coverage(row):
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {"policy": {}, "vehicles": [], "drivers": [], "coverages": [row]}
+    return assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+
+@pytest.mark.parametrize("code", ["UM_CSL", "UIM_CSL"])
+@pytest.mark.parametrize("limits", [{}, {"combined_single_limit": None}])
+@pytest.mark.parametrize(
+    "descriptor",
+    ["As per the Statutory State Minimum Limit", "State Minimum Limits", "Minimum limits apply"],
+)
+def test_statutory_motorist_row_without_amount_is_not_a_csl(code, limits, descriptor):
+    result = _assemble_one_coverage(
+        {
+            "coverage_code": code,
+            "limit_structure": "csl",
+            "limits": limits,
+            "limit_descriptor": descriptor,
+        }
+    )
+
+    row = result["coverages"][0]
+    assert row["coverage_code"] == code.replace("_CSL", "_BI")
+    assert row["limits"] == {}
+    assert row["limit_descriptor"] == descriptor
+    assert row["limit_structure"] == "split"
+    assert any(
+        "statutory limit wording" in note for note in result["extraction_audit"]["ontology_notes"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("limits", "descriptor"),
+    [
+        ({"combined_single_limit": 100000}, "Statutory"),
+        ({}, None),
+        ({}, "Included"),
+        ({"combined_single_limit": None}, "Statutory $1,000,000"),
+        ({"combined_single_limit": None}, "Non-statutory - see endorsement"),
+        ({}, "Non statutory"),
+        ({}, "Rejected - state minimum not purchased"),
+        ({}, "Statutory limits waived"),
+    ],
+)
+def test_motorist_csl_with_amount_or_without_statutory_wording_keeps_its_code(limits, descriptor):
+    result = _assemble_one_coverage(
+        {
+            "coverage_code": "UM_CSL",
+            "limit_structure": "csl",
+            "limits": limits,
+            "limit_descriptor": descriptor,
+        }
+    )
+
+    codes = [row["coverage_code"] for row in result["coverages"]]
+    rejected = [row["coverage_code"] for row in result["extraction_audit"]["rejected_coverages"]]
+    assert "UM_BI" not in codes
+    assert "UM_CSL" in codes + rejected
+
+
 def test_assembly_repairs_progressive_candidates(monkeypatch):
     def fake_refine_vehicle_type(**kwargs):
         return {

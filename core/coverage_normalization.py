@@ -101,6 +101,30 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
+# Wording that names a statutory/state-minimum benefit instead of printing an amount.
+STATUTORY_LIMIT_WORDING = ("statutory", "state minimum", "minimum limit")
+_STATUTORY_WORDING_RE = re.compile(
+    r"(?<!non-)(?<!non )\b(?:" + "|".join(map(re.escape, STATUTORY_LIMIT_WORDING)) + ")"
+)
+# Wording that says the coverage was not carried, which is not a statutory limit.
+_NOT_CARRIED_RE = re.compile(r"\b(?:reject|waive|declin|not (?:purchased|carried|elected))")
+
+
+def is_amountless_statutory_row(row: dict[str, Any]) -> bool:
+    """True when a coverage row prints no amount, only statutory/state-minimum wording.
+
+    A digit anywhere in the descriptor counts as a printed amount, "non-statutory"
+    is not statutory wording, and rejected or waived coverage is not a limit.
+    """
+    limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+    if any(value is not None for value in limits.values()):
+        return False
+    descriptor = str(row.get("limit_descriptor") or "").lower()
+    if any(char.isdigit() for char in descriptor) or _NOT_CARRIED_RE.search(descriptor):
+        return False
+    return bool(_STATUTORY_WORDING_RE.search(descriptor))
+
+
 def _normalize_text(s: str) -> str:
     """Lowercase text normalization for descriptor and alias matching."""
     return re.sub(r"\s+", " ", (s or "").strip().lower())

@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from core.coverage_extraction_vocabulary import get_coverage_vocabulary_for_policy_type
+from core.coverage_normalization import is_amountless_statutory_row
 from core.coverage_ontology import COVERAGE_REGISTRY
 
 
@@ -84,7 +85,16 @@ def _row_satisfies_expected_code(row: dict, expected_code: str) -> bool:
     code = row.get("coverage_code")
     if code == expected_code:
         return True
-    return bool(expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL")
+    if expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL":
+        return True
+    # A statutory UM/UIM row without amounts carries the benefit the text names. A
+    # UM_BI/UIM_BI row with amounts still raises the gap, so amounts taken from law
+    # instead of the page keep reaching the statutory verifier check.
+    return (
+        expected_code in {"UM_CSL", "UIM_CSL"}
+        and code == expected_code.replace("_CSL", "_BI")
+        and is_amountless_statutory_row(row)
+    )
 
 
 def audit_coverage_signal_gaps(
