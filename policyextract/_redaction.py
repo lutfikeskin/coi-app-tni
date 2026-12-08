@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
 import re
+from collections.abc import Callable
 from typing import Any
 
 SENSITIVE_KEYS = {
@@ -59,16 +59,35 @@ def short_hash(value: Any, *, length: int = 12) -> str:
     return hashlib.sha256(raw).hexdigest()[:length]
 
 
+def _empty_hash_key() -> bytes:
+    return b""
+
+
+_hash_key_source: Callable[[], bytes] = _empty_hash_key
+
+
+def set_hash_key_source(source: Callable[[], bytes] | None) -> None:
+    """Install the callable that returns the ``private_hash`` key; None restores b"".
+
+    The library reads no environment variables, so the host supplies the key. The
+    callable runs on every ``private_hash`` call, so a changed key applies at once. The
+    application installs a reader of ``TELEMETRY_HASH_SALT`` in ``core/telemetry.py``.
+    """
+    global _hash_key_source
+    _hash_key_source = source if source is not None else _empty_hash_key
+
+
 def private_hash(value: Any, *, length: int = 16) -> str:
     """Keyed hash of a sensitive business identifier for telemetry correlation.
 
-    HMAC-SHA256 keyed with ``TELEMETRY_HASH_SALT`` so that identical values
-    correlate only under the same deployment secret. Production startup
-    requires the secret (``core.platform.production``); locally an empty key
-    still produces a stable value. Outputs are stored only inside event and
-    audit metadata and are never used as lookup keys.
+    HMAC-SHA256 keyed with the host's key (see ``set_hash_key_source``; in the
+    application, ``TELEMETRY_HASH_SALT``) so that identical values correlate only
+    under the same deployment secret. Production startup requires the secret
+    (``core.platform.production``); locally an empty key still produces a stable
+    value. Outputs are stored only inside event and audit metadata and are never
+    used as lookup keys.
     """
-    key = os.getenv("TELEMETRY_HASH_SALT", "").encode("utf-8", errors="ignore")
+    key = _hash_key_source()
     raw = str(value).encode("utf-8", errors="ignore")
     return hmac.new(key, raw, hashlib.sha256).hexdigest()[:length]
 

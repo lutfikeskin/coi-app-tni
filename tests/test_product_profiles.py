@@ -424,6 +424,61 @@ _IMPORT_ISOLATION_SCRIPTS = (
         ")\n"
         "assert not leaked, leaked\n" + _BATCH_C_SHIM_IMPORTS + _BATCH_C_IDENTITY_CHECK
     ),
+    # Library paths (Milestone 3a): the provider contracts live in
+    # policyextract.providers.base, and the result cache in policyextract.hooks. The
+    # app paths give the same objects in shim-first and library-first order.
+    (
+        "import modules.extraction.provider as shim\n"
+        "import modules.extraction.extraction_local_cache as local_cache\n"
+        "import policyextract.providers as providers\n"
+        "import policyextract.providers.base as base\n"
+        "import policyextract.hooks as hooks\n"
+        "for name in shim.__all__:\n"
+        "    assert getattr(shim, name) is getattr(base, name), name\n"
+        "    assert getattr(providers, name) is getattr(base, name), name\n"
+        "assert hooks.TokenUsage is base.TokenUsage\n"
+        "assert local_cache.DEFAULT_CACHE_TTL_HOURS is hooks.DEFAULT_CACHE_TTL_HOURS\n"
+        "assert local_cache.FileResultCache is hooks.FileResultCache\n"
+        "print('ok')"
+    ),
+    (
+        "import policyextract.hooks as hooks\n"
+        "import policyextract.providers.base as base\n"
+        "import sys\n"
+        "leaked = sorted(m for m in sys.modules if m.split('.')[0] in {'core', 'modules'})\n"
+        "assert not leaked, leaked\n"
+        "import modules.extraction.provider as shim\n"
+        "import modules.extraction.extraction_local_cache as local_cache\n"
+        "for name in shim.__all__:\n"
+        "    assert getattr(shim, name) is getattr(base, name), name\n"
+        "assert local_cache.FileResultCache is hooks.FileResultCache\n"
+        "print('ok')"
+    ),
+    # The PDF sandbox and PdfProcessor live in policyextract.pdf; the app paths are
+    # partial shims that re-export the data types and constants, in either import order.
+    (
+        "import modules.extraction.pdf_ops as ops_shim\n"
+        "import core.platform.pdf_sandbox as sandbox_shim\n"
+        "import policyextract.pdf.ops as ops\n"
+        "import policyextract.pdf.sandbox as sandbox\n"
+        "names = ('PAGE_TEXT_CHAR_BUDGET', 'UNSAFE_PDF_MESSAGE', 'PdfPage', 'SandboxedPdf')\n"
+        "for name in names:\n"
+        "    assert getattr(sandbox_shim, name) is getattr(sandbox, name), name\n"
+        "assert sandbox_shim._CHILD_SCRIPT is sandbox._CHILD_SCRIPT\n"
+        "assert issubclass(ops_shim.PdfProcessor, ops.PdfProcessor)\n"
+        "print('ok')"
+    ),
+    (
+        "import policyextract.pdf as pdf\n"
+        "import sys\n"
+        "leaked = sorted(m for m in sys.modules if m.split('.')[0] in {'core', 'modules'})\n"
+        "assert not leaked, leaked\n"
+        "import core.platform.pdf_sandbox as sandbox_shim\n"
+        "import modules.extraction.pdf_ops as ops_shim\n"
+        "assert sandbox_shim.SandboxedPdf is pdf.SandboxedPdf\n"
+        "assert issubclass(ops_shim.PdfProcessor, pdf.PdfProcessor)\n"
+        "print('ok')"
+    ),
 )
 
 

@@ -29,6 +29,7 @@ from policyextract._redaction import (
     private_hash,
     redact_payload,
     redact_value,
+    set_hash_key_source,
     short_hash,
 )
 
@@ -56,6 +57,15 @@ __all__ = [
 ]
 
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))
+
+
+def telemetry_hash_key() -> bytes:
+    """The ``private_hash`` key: ``TELEMETRY_HASH_SALT``, read on every call."""
+    return os.getenv("TELEMETRY_HASH_SALT", "").encode("utf-8", errors="ignore")
+
+
+# The library reads no environment variables; it asks this reader for the key.
+set_hash_key_source(telemetry_hash_key)
 
 
 def new_correlation_id(prefix: str = "evt") -> str:

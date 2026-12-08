@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from policyextract import errors as library_errors
+
 
 @dataclass(frozen=True)
 class FieldError:
@@ -79,7 +81,13 @@ class TooManyRequestsError(ApplicationError):
     default_error_code = "rate_limit.exceeded"
 
 
-class UnsupportedMediaError(ApplicationError):
+class UnsupportedMediaError(ApplicationError, library_errors.UnsupportedMediaError):
+    """Also the library's ``UnsupportedMediaError``, so library ``except`` clauses catch it.
+
+    ``ApplicationError`` comes first in the bases, so its ``__init__``, ``detail`` and
+    ``error_code`` apply unchanged.
+    """
+
     default_error_code = "upload.unsupported_media"
 
 

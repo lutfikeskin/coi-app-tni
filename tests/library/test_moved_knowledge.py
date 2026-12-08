@@ -326,6 +326,46 @@ def test_library_model_and_utils_hold_no_app_state() -> None:
         assert not hasattr(vehicle, name), name
 
 
+def test_provider_contract_shim_re_exports_the_library_objects() -> None:
+    import modules.extraction.provider as shim
+    from policyextract import providers
+    from policyextract.providers import base
+
+    assert shim.__all__ == base.__all__
+    for name in base.__all__:
+        assert getattr(shim, name) is getattr(base, name), name
+        assert getattr(providers, name) is getattr(base, name), name
+    assert base.TokenUsage.__module__ == "policyextract.providers.base"
+
+
+def test_pdf_shims_re_export_the_library_objects() -> None:
+    import core.platform.pdf_sandbox as sandbox_shim
+    import modules.extraction.pdf_ops as ops_shim
+    from policyextract import errors as library_errors
+    from policyextract import pdf
+    from policyextract.pdf import ops, sandbox
+
+    for name in ("PAGE_TEXT_CHAR_BUDGET", "UNSAFE_PDF_MESSAGE", "PdfPage", "SandboxedPdf"):
+        assert getattr(sandbox_shim, name) is getattr(sandbox, name), name
+        assert getattr(pdf, name) is getattr(sandbox, name), name
+    assert sandbox_shim._CHILD_SCRIPT is sandbox._CHILD_SCRIPT
+    assert sandbox._CHILD_SCRIPT.name == "_sandbox_child.py"
+    assert sandbox._CHILD_SCRIPT.parent == Path(sandbox.__file__).parent
+    assert ops_shim.EXTRACTED_TEXT_CHAR_BUDGET is ops.EXTRACTED_TEXT_CHAR_BUDGET
+    assert pdf.PdfProcessor is ops.PdfProcessor
+    assert sandbox.SandboxedPdf.__module__ == "policyextract.pdf.sandbox"
+    # Partial shims, the only ones that are not identity re-exports: the application keeps
+    # its reader (PDF_SANDBOX_* limits, whitelisted child environment) and its error
+    # classes, which the library cannot import. Milestone 3b must hand the moved pipeline
+    # the application's reader instead of letting it read with the library defaults.
+    assert ops_shim.PdfProcessor is not ops.PdfProcessor
+    assert issubclass(ops_shim.PdfProcessor, ops.PdfProcessor)
+    assert sandbox_shim.read_pdf is not sandbox.read_pdf
+    assert sandbox_shim.UnsafePdfError is not library_errors.UnsafePdfError
+    assert issubclass(sandbox_shim.UnsafePdfError, library_errors.UnsafePdfError)
+    assert not (REPO_ROOT / "core" / "platform" / "pdf_sandbox_child.py").exists()
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -347,10 +387,14 @@ _MARKED_SHIMS = frozenset(
         "core/display_format.py",
         "core/document_taxonomy.py",
         "core/extraction_contract.py",
+        "core/platform/pdf_sandbox.py",
         "core/policy_limits.py",
         "core/premium_metadata.py",
         "core/telemetry.py",
         "modules/extraction/extraction_contract.py",
+        "modules/extraction/extraction_local_cache.py",
+        "modules/extraction/pdf_ops.py",
+        "modules/extraction/provider.py",
         "modules/extraction/products/commercial_auto/ontology.py",
         "utils/naic_utils.py",
         "utils/policy_number_utils.py",
