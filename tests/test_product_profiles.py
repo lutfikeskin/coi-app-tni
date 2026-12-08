@@ -42,6 +42,19 @@ EXPECTED_PARITY_HASHES = {
     "compact_registry": "0af72c7590480811b3dd98205647739b26840067a202c2e51f35bd534463b8f4",
 }
 
+# Freezes the Personal Auto request contract (prompts, schema, compact registry) so the
+# move of extraction code into the policyextract library can be checked for exact parity.
+# Update a hash only when that contract changes on purpose: copy the observed value from
+# the failing dict diff and state the reason in the pull request, which keeps the history.
+EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
+    "full_prompt_unpinned": "49891269582d3313b1bbc28c4870a12fe8b481cd6b90a004d19e3ed437f3bdd4",
+    "full_prompt_pinned_with_hint": "21c8851d964d9a4048a1ef4a2ea48486c11ddcb200fe69feb481329ebb7ac3ff",
+    "coi_prompt_pinned_with_hint": "4e77a55f4cd9bad83c46de7b2bebfe04ff051defadac2e45fa6511f2426ba5e2",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "43f9c318c36593e08f04b148763b495e02db2e9d22a970f6b14012e2251238fb",
+    "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
+}
+
 
 def _sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -164,6 +177,44 @@ def test_commercial_auto_request_contract_hashes_remain_frozen():
         _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json())
         == (EXPECTED_PARITY_HASHES["compact_registry"])
     )
+
+
+def test_personal_auto_request_contract_hashes_remain_frozen():
+    profile = get_product_profile("personal_auto")
+    assert profile is not None
+    registry = get_cached_registry_json("personal_auto")
+    observed = {
+        "full_prompt_unpinned": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                scoped_policy_type="personal_auto",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "full_prompt_pinned_with_hint": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "coi_prompt_pinned_with_hint": _sha256_text(
+            get_extract_coi_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "endorsement_prompt_pinned_with_hint": _sha256_text(
+            get_extract_endorsement_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "full_policy_schema": _sha256_json(profile.response_schema("full_policy")),
+        "compact_registry": _sha256_text(registry),
+    }
+    assert observed == EXPECTED_PERSONAL_AUTO_PARITY_HASHES
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -16,6 +16,7 @@ from .provider import (
     OpaqueDocumentReference,
     StructuredGenerationProvider,
     StructuredGenerationRequest,
+    StructuredGenerationResult,
 )
 from .schemas import CLASSIFICATION_SCHEMA
 
@@ -174,8 +175,13 @@ def classify_policy(
     *,
     uploaded_file: OpaqueDocumentReference | None,
     correlation_id: str | None = None,
+    on_response: Callable[[StructuredGenerationResult], None] | None = None,
 ) -> dict:
-    """Lightweight LLM classification pass over the uploaded document."""
+    """Lightweight LLM classification pass over the uploaded document.
+
+    ``on_response`` receives the provider response before it is parsed, so the
+    caller can count the call's usage even when the response does not parse.
+    """
     request = StructuredGenerationRequest(
         model=ROUTING_MODEL,
         prompt=CLASSIFY_POLICY_PROMPT,
@@ -186,6 +192,8 @@ def classify_policy(
         correlation_id=correlation_id,
     )
     response = transport.generate_structured(request)
+    if on_response is not None:
+        on_response(response)
     return parse_json_response(response.text)
 
 
