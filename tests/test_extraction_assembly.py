@@ -83,6 +83,11 @@ def test_statutory_motorist_row_without_amount_is_not_a_csl(code, limits, descri
         ({"combined_single_limit": 100000}, "Statutory"),
         ({}, None),
         ({}, "Included"),
+        ({"combined_single_limit": None}, "Statutory $1,000,000"),
+        ({"combined_single_limit": None}, "Non-statutory - see endorsement"),
+        ({}, "Non statutory"),
+        ({}, "Rejected - state minimum not purchased"),
+        ({}, "Statutory limits waived"),
     ],
 )
 def test_motorist_csl_with_amount_or_without_statutory_wording_keeps_its_code(limits, descriptor):
