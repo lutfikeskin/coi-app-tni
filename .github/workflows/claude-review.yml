@@ -57,7 +57,8 @@ jobs:
             `git show origin/main:.github/claude-review.md` (a PR cannot rewrite its own brief;
             only if main has none yet, read the checked-out .github/claude-review.md). Then read
             the PR with `gh pr view <PR NUMBER> --json title,body,baseRefName` and
-            `gh pr diff <PR NUMBER>`.
+            `gh pr diff <PR NUMBER>`. GitHub refuses diffs over 20,000 lines; for those use
+            `git diff origin/<base>...HEAD` (start with `--stat`).
           claude_args: |
             --model claude-opus-5-5
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(python:*),Bash(python -m pytest:*),Bash(pytest:*),Read,Grep,Glob,Write"
