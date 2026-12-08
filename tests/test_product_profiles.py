@@ -32,14 +32,27 @@ from modules.extraction.schemas import (
 
 # Approved coverage contract and shared COI rows; source goldens remain independently reviewed.
 EXPECTED_PARITY_HASHES = {
-    "full_prompt_unpinned": "5754ad74523e51d0923e86d401b49d1732c94136dad077cbc7d25d3b093bbb01",
-    "full_prompt_pinned_with_hint": "0428a1f25faa6684f37770d3de885d1e639e19abbe065c1b705196b5b937b2ab",
-    "coi_prompt_pinned_with_hint": "e6fb82c8d0d5855a2eb2efdecfa492fa8ca29704a8026e4df3ffb99d5606fd50",
-    "endorsement_prompt_pinned_with_hint": "579e892727f1360fb7a4a90d6d42fb27aff382de6eadac4d038bb0ac72460948",
-    "full_policy_schema": "143c5903ba112726f68fdaaa799ac0cd10790f096e2ac27bf4e372094edaba5f",
-    "coi_schema": "0e7519cfbf0f0a0296ed21cfa799ea5d6fa7abebeb6aaa3061bb0719d0761bcb",
+    "full_prompt_unpinned": "6fe1cdf0b802a5b89bbe69e263bb111376dcd83e425f4aded3b5f6957bffc8d7",
+    "full_prompt_pinned_with_hint": "c4811a0329c8af957d29a5a192944668a27fec627ba2a772d6cdfc7a718f72ce",
+    "coi_prompt_pinned_with_hint": "5f58dbccdd6ffa2d0e0459e239a85253effe2e157acf4d9c3fe379d61d43a34b",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "69f037c746fc1b049a1bc6e2c1f16e89bc9c182efaf6d18dd3299984d56d3dcd",
+    "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
-    "compact_registry": "a503da68f45d9c357d7a1d4f3d33d9509d1457ddd8767db371271879300dcc28"
+    "compact_registry": "0af72c7590480811b3dd98205647739b26840067a202c2e51f35bd534463b8f4",
+}
+
+# Freezes the Personal Auto request contract (prompts, schema, compact registry) so the
+# move of extraction code into the policyextract library can be checked for exact parity.
+# Update a hash only when that contract changes on purpose: copy the observed value from
+# the failing dict diff and state the reason in the pull request, which keeps the history.
+EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
+    "full_prompt_unpinned": "49891269582d3313b1bbc28c4870a12fe8b481cd6b90a004d19e3ed437f3bdd4",
+    "full_prompt_pinned_with_hint": "21c8851d964d9a4048a1ef4a2ea48486c11ddcb200fe69feb481329ebb7ac3ff",
+    "coi_prompt_pinned_with_hint": "4e77a55f4cd9bad83c46de7b2bebfe04ff051defadac2e45fa6511f2426ba5e2",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "43f9c318c36593e08f04b148763b495e02db2e9d22a970f6b14012e2251238fb",
+    "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
 }
 
 
@@ -71,7 +84,9 @@ def test_commercial_auto_module_is_schema_and_ontology_authority():
     assert COMPLETE_POLICY_SCHEMA is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert build_complete_policy_schema("commercial_auto") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
     assert POLICY_TYPE_CONSTRAINTS["commercial_auto"] is COMMERCIAL_AUTO_CONSTRAINT
-    assert COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    assert (
+        COMMERCIAL_AUTO_PROFILE.response_schema("full_policy") is COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+    )
 
 
 def test_get_product_profile_one_argument_compatibility():
@@ -89,9 +104,7 @@ def test_commercial_auto_resolves_for_every_extractable_document_type():
     ]
     assert extractable
     for doc_type in extractable:
-        assert (
-            get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE
-        ), doc_type
+        assert get_product_profile("commercial_auto", doc_type) is COMMERCIAL_AUTO_PROFILE, doc_type
     assert get_product_profile("commercial_auto", "quote") is None
     assert get_product_profile("commercial_auto", "not_a_document") is None
 
@@ -112,6 +125,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
     assert is_coverage_allowed_for_policy_type("GL_OCCURRENCE", "commercial_auto")
     assert COMMERCIAL_AUTO_PROFILE.allowed_coverage_families() == [
         "auto_liability",
+        "non_trucking_liability",
         "uninsured_motorist",
         "underinsured_motorist",
         "physical_damage",
@@ -119,6 +133,7 @@ def test_commercial_auto_ontology_alias_preserves_allowed_and_rejected_coverages
         "pip",
         "cargo",
         "general_liability",
+        "other",
     ]
 
 
@@ -152,20 +167,106 @@ def test_commercial_auto_request_contract_hashes_remain_frozen():
                 carrier_hints_suffix="__HINT__",
             )
         ),
-        "full_policy_schema": _sha256_json(
-            COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")
-        ),
+        "full_policy_schema": _sha256_json(COMMERCIAL_AUTO_PROFILE.response_schema("full_policy")),
         "coi_schema": _sha256_json(COI_SUMMARY_SCHEMA),
         "endorsement_schema": _sha256_json(ENDORSEMENT_SCHEMA),
         "compact_registry": _sha256_text(registry),
     }
     assert observed == EXPECTED_PARITY_HASHES
-    assert _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json()) == (
-        EXPECTED_PARITY_HASHES["compact_registry"]
+    assert (
+        _sha256_text(COMMERCIAL_AUTO_PROFILE.compact_registry_json())
+        == (EXPECTED_PARITY_HASHES["compact_registry"])
     )
 
 
+def test_personal_auto_request_contract_hashes_remain_frozen():
+    profile = get_product_profile("personal_auto")
+    assert profile is not None
+    registry = get_cached_registry_json("personal_auto")
+    observed = {
+        "full_prompt_unpinned": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                scoped_policy_type="personal_auto",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "full_prompt_pinned_with_hint": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "coi_prompt_pinned_with_hint": _sha256_text(
+            get_extract_coi_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "endorsement_prompt_pinned_with_hint": _sha256_text(
+            get_extract_endorsement_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "full_policy_schema": _sha256_json(profile.response_schema("full_policy")),
+        "compact_registry": _sha256_text(registry),
+    }
+    assert observed == EXPECTED_PERSONAL_AUTO_PARITY_HASHES
+
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
+
+_BATCH_C_SHIM_IMPORTS = (
+    "import core.canonical_policy as package\n"
+    "import core.canonical_policy._support as support_shim\n"
+    "import core.canonical_policy.adapters as adapters\n"
+    "import core.canonical_policy.contract as contract\n"
+    "import core.canonical_policy.serialize as serialize\n"
+    "import core.collection_compare as collection_compare\n"
+    "import core.premium_metadata as premium_metadata\n"
+    "import utils.naic_utils as app_naic\n"
+    "import utils.policy_number_utils as app_policy_number\n"
+    "import utils.premium_audit as app_premium_audit\n"
+    "import utils.text_utils as app_text\n"
+    "import utils.vehicle_utils as app_vehicle\n"
+)
+_BATCH_C_LIBRARY_IMPORTS = (
+    "import policyextract._util.naic as naic\n"
+    "import policyextract._util.nullish as nullish\n"
+    "import policyextract._util.policy_number as policy_number\n"
+    "import policyextract._util.premium as premium\n"
+    "import policyextract._util.premium_audit as premium_audit\n"
+    "import policyextract._util.text as text\n"
+    "import policyextract._util.vehicle as vehicle\n"
+    "import policyextract.model._support as support\n"
+    "import policyextract.model.content as content\n"
+    "import policyextract.model.from_payload as from_payload\n"
+)
+# utils.vehicle_utils.refine_vehicle_type is the one app name that is not a
+# re-export: it wraps the library function to add the NHTSA decoder.
+_BATCH_C_IDENTITY_CHECK = (
+    "pairs = ((contract, content), (support_shim, support), (adapters, from_payload),\n"
+    "         (serialize, from_payload), (collection_compare, nullish),\n"
+    "         (premium_metadata, premium), (app_vehicle, vehicle), (app_naic, naic),\n"
+    "         (app_policy_number, policy_number), (app_premium_audit, premium_audit),\n"
+    "         (app_text, text))\n"
+    "shared = 0\n"
+    "for shim, lib in pairs:\n"
+    "    for name in shim.__all__:\n"
+    "        if not hasattr(lib, name):\n"
+    "            continue\n"
+    "        if shim is app_vehicle and name == 'refine_vehicle_type':\n"
+    "            continue\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "        shared += 1\n"
+    "assert shared >= 50, shared\n"
+    "assert package.CanonicalPolicyContent is content.CanonicalPolicyContent\n"
+    "assert package.CanonicalPolicyError is support.CanonicalPolicyError\n"
+    "print('ok')"
+)
 
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
@@ -204,6 +305,125 @@ _IMPORT_ISOLATION_SCRIPTS = (
         ")\n"
         "print('ok')"
     ),
+    # Library paths (Milestone 2, batch A): taxonomy, contract and redaction live in
+    # policyextract, and the app paths are re-export shims of the same objects. The
+    # shim-first and library-first orders must both give one object per name.
+    (
+        "import core.document_taxonomy as core_taxonomy\n"
+        "import core.extraction_contract as core_contract\n"
+        "import modules.extraction.extraction_contract as module_contract\n"
+        "import core.telemetry as telemetry\n"
+        "import policyextract.taxonomy as taxonomy\n"
+        "import policyextract.contract as contract\n"
+        "import policyextract._redaction as redaction\n"
+        "assert core_taxonomy.DOCUMENT_TYPES is taxonomy.DOCUMENT_TYPES\n"
+        "assert core_taxonomy.EXTRACTION_GOAL_GROUPS is taxonomy.EXTRACTION_GOAL_GROUPS\n"
+        "for name in ('EXTRACTION_CONTRACT_VERSION', 'EXTRACTION_MODEL', 'ROUTING_MODEL',\n"
+        "             'THINKING_LEVEL', 'extraction_contract_fingerprint',\n"
+        "             'static_carrier_hints_digest'):\n"
+        "    assert getattr(core_contract, name) is getattr(contract, name), name\n"
+        "    assert getattr(module_contract, name) is getattr(contract, name), name\n"
+        "for name in ('SENSITIVE_KEYS', 'VIN_RE', 'error_summary', 'private_hash',\n"
+        "             'redact_payload', 'redact_value', 'short_hash'):\n"
+        "    assert getattr(telemetry, name) is getattr(redaction, name), name\n"
+        "print('ok')"
+    ),
+    (
+        "import policyextract._redaction as redaction\n"
+        "import policyextract.contract as contract\n"
+        "import policyextract.taxonomy as taxonomy\n"
+        "import sys\n"
+        "leaked = sorted(m for m in sys.modules if m.split('.')[0] in {'core', 'modules'})\n"
+        "assert not leaked, leaked\n"
+        "import core.telemetry as telemetry\n"
+        "import modules.extraction.extraction_contract as module_contract\n"
+        "import core.extraction_contract as core_contract\n"
+        "import core.document_taxonomy as core_taxonomy\n"
+        "assert core_taxonomy.DOCUMENT_TYPES is taxonomy.DOCUMENT_TYPES\n"
+        "assert core_taxonomy.EXTRACTION_GOAL_GROUPS is taxonomy.EXTRACTION_GOAL_GROUPS\n"
+        "for name in ('EXTRACTION_CONTRACT_VERSION', 'EXTRACTION_MODEL', 'ROUTING_MODEL',\n"
+        "             'THINKING_LEVEL', 'extraction_contract_fingerprint',\n"
+        "             'static_carrier_hints_digest'):\n"
+        "    assert getattr(core_contract, name) is getattr(contract, name), name\n"
+        "    assert getattr(module_contract, name) is getattr(contract, name), name\n"
+        "for name in ('SENSITIVE_KEYS', 'VIN_RE', 'error_summary', 'private_hash',\n"
+        "             'redact_payload', 'redact_value', 'short_hash'):\n"
+        "    assert getattr(telemetry, name) is getattr(redaction, name), name\n"
+        "print('ok')"
+    ),
+    # Library paths (Milestone 2, batch B): the coverage ontology package lives in
+    # policyextract.ontology and the Commercial Auto product ontology in
+    # policyextract.products.commercial_auto. The app paths are re-export shims, and
+    # the shim-first and library-first orders must both give one object per name.
+    "import policyextract.ontology.registry; print('ok')",
+    (
+        "import policyextract.products.commercial_auto.ontology as product\n"
+        "import policyextract.ontology.registry as registry\n"
+        "import policyextract.ontology.vocabulary as vocabulary\n"
+        "import policyextract.ontology.normalization as normalization\n"
+        "import policyextract.ontology.display as display\n"
+        "import policyextract.ontology.limits as limits\n"
+        "import sys\n"
+        "leaked = sorted(m for m in sys.modules if m.split('.')[0] in {'core', 'modules'})\n"
+        "assert not leaked, leaked\n"
+        "import core.coverage_ontology as core_registry\n"
+        "import core.coverage_extraction_vocabulary as core_vocabulary\n"
+        "import core.coverage_normalization as core_normalization\n"
+        "import core.display_format as core_display\n"
+        "import core.policy_limits as core_limits\n"
+        "import core.coverage_persistence as persistence\n"
+        "import modules.extraction.product_profiles\n"
+        "import modules.extraction.products.commercial_auto.ontology as module_product\n"
+        "for shim, lib in ((core_registry, registry), (core_vocabulary, vocabulary),\n"
+        "                  (core_normalization, normalization), (core_display, display),\n"
+        "                  (module_product, product)):\n"
+        "    for name in shim.__all__:\n"
+        "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+        "constraints = registry.POLICY_TYPE_CONSTRAINTS\n"
+        "assert constraints['commercial_auto'] is product.COMMERCIAL_AUTO_CONSTRAINT\n"
+        "assert core_limits.resolve_policy_limits is limits.resolve_policy_limits\n"
+        "assert persistence.coverage_to_dict is limits.coverage_to_dict\n"
+        "print('ok')"
+    ),
+    (
+        "import core.policy_limits as core_limits\n"
+        "import core.coverage_persistence as persistence\n"
+        "import core.display_format as core_display\n"
+        "import core.coverage_normalization as core_normalization\n"
+        "import core.coverage_extraction_vocabulary as core_vocabulary\n"
+        "import modules.extraction\n"
+        "import modules.extraction.product_profiles\n"
+        "import modules.extraction.products.commercial_auto.ontology as module_product\n"
+        "import core.coverage_ontology as core_registry\n"
+        "import policyextract.ontology.registry as registry\n"
+        "import policyextract.ontology.vocabulary as vocabulary\n"
+        "import policyextract.ontology.normalization as normalization\n"
+        "import policyextract.ontology.display as display\n"
+        "import policyextract.ontology.limits as limits\n"
+        "import policyextract.products.commercial_auto.ontology as product\n"
+        "for shim, lib in ((core_registry, registry), (core_vocabulary, vocabulary),\n"
+        "                  (core_normalization, normalization), (core_display, display),\n"
+        "                  (module_product, product)):\n"
+        "    for name in shim.__all__:\n"
+        "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+        "constraints = core_registry.POLICY_TYPE_CONSTRAINTS\n"
+        "assert constraints['commercial_auto'] is product.COMMERCIAL_AUTO_CONSTRAINT\n"
+        "assert core_limits.apply_derived_limit_display is limits.apply_derived_limit_display\n"
+        "assert persistence.coverage_to_dict is limits.coverage_to_dict\n"
+        "print('ok')"
+    ),
+    # Library paths (Milestone 2, batch C): the canonical content model lives in
+    # policyextract.model and the small helpers in policyextract._util. The app paths
+    # re-export the same objects in shim-first and library-first order, and the
+    # library modules load no core, modules or utils package.
+    _BATCH_C_SHIM_IMPORTS + _BATCH_C_LIBRARY_IMPORTS + _BATCH_C_IDENTITY_CHECK,
+    (
+        _BATCH_C_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _BATCH_C_SHIM_IMPORTS + _BATCH_C_IDENTITY_CHECK
+    ),
 )
 
 
@@ -234,7 +454,9 @@ def test_personal_auto_does_not_request_unevaluated_verification():
     from modules.extraction.validation import ValidationResult
 
     profile = get_product_profile("personal_auto")
-    payload = {"vehicles": [{"vin": "invalid"}],
-               "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}]}
+    payload = {
+        "vehicles": [{"vin": "invalid"}],
+        "coverages": [{"coverage_code": "RENTAL", "vehicle_vin": None}],
+    }
     assert profile.verification_targets(payload, ValidationResult()) == ()
     assert profile.build_targeted_verification_request(()) is None

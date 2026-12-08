@@ -42,7 +42,7 @@ Newer application services validate tenant ownership explicitly, and tenant-scop
 
 ## Canonical policy writes and history
 
-Source-neutral `CanonicalPolicyDraft` and `CanonicalPolicySnapshot` contracts live under [`core/canonical_policy/`](../core/canonical_policy/). `ApplyPolicyDraft` and `CanonicalPolicyWriter` coordinate a projection write and its immutable revision within the caller's transaction. The writer does not commit or roll back.
+Source-neutral `CanonicalPolicyDraft` and `CanonicalPolicySnapshot` contracts live under [`core/canonical_policy/`](../core/canonical_policy/). The tenant-free content types they carry (`CanonicalPolicyContent` and its parts) live in [`policyextract/model/`](../policyextract/model/); `core.canonical_policy` re-exports them. `ApplyPolicyDraft` and `CanonicalPolicyWriter` coordinate a projection write and its immutable revision within the caller's transaction. The writer does not commit or roll back.
 
 Content-changing reviewed extraction, manual policy writes, batch extraction, collection edits, Bitrix premium updates, and COI-generated additional interests use this canonical write boundary. A successful content change appends one `PolicyRevision` and one `PolicyRevisionChange`. A canonical no-op does not create a revision. Metadata-only operations, policy relationships, endorsement summaries, deletion state, and other operational events continue to use their existing tables.
 
@@ -62,7 +62,7 @@ Policy lifecycle display is derived by application logic. A lifecycle action is 
 
 `Customer` remains the compatibility model for a servicing person/contact. Commercial named-insured identity uses an organization `Party` linked to an `Account`. The customer-assignment queue is intentionally limited to policies whose `customer_id` is null. An operator must select an existing durable identity or explicitly create one; names from documents are suggestions only.
 
-Coverage limit amounts are stored as integers on `coverages`. Non-numeric values use `coverages.limit_descriptor`; display formatting is handled by [`core/policy_limits.py`](../core/policy_limits.py). Policy-level string limit columns are no longer part of the active model.
+Coverage limit amounts are stored as integers on `coverages`. Non-numeric values use `coverages.limit_descriptor`; display formatting is handled by [`policyextract/ontology/display.py`](../policyextract/ontology/display.py) and [`policyextract/ontology/limits.py`](../policyextract/ontology/limits.py); [`core/policy_limits.py`](../core/policy_limits.py) keeps the ORM-facing helpers. Policy-level string limit columns are no longer part of the active model.
 
 The display premium on `policies` is kept separately from Bitrix's latest snapshot. Bitrix synchronization records `integration_sync_runs` and `external_premium_snapshots`; the precedence and protection rules are implemented in [`core/premium_metadata.py`](../core/premium_metadata.py).
 
@@ -100,5 +100,5 @@ Cutover, backup/restore, migration ordering, and recovery procedures belong in [
 | PostgreSQL schema version check | [`core/postgres_schema.py`](../core/postgres_schema.py) |
 | Alembic history | [`alembic/versions/`](../alembic/versions/) |
 | Canonical projection and revision writes | [`core/application/policy_drafts.py`](../core/application/policy_drafts.py), [`core/application/canonical_policy_writer.py`](../core/application/canonical_policy_writer.py), [`core/application/policy_revisions.py`](../core/application/policy_revisions.py) |
-| Coverage persistence and formatting | [`core/coverage_persistence.py`](../core/coverage_persistence.py), [`core/policy_limits.py`](../core/policy_limits.py) |
+| Coverage persistence and formatting | [`core/coverage_persistence.py`](../core/coverage_persistence.py), [`core/policy_limits.py`](../core/policy_limits.py), [`policyextract/ontology/limits.py`](../policyextract/ontology/limits.py), [`policyextract/ontology/display.py`](../policyextract/ontology/display.py) |
 | Revision backfill | [`core/application/policy_revision_backfill.py`](../core/application/policy_revision_backfill.py), [`scripts/backfill_policy_revisions.py`](../scripts/backfill_policy_revisions.py) |

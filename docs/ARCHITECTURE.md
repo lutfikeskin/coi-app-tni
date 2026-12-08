@@ -34,6 +34,8 @@ FastAPI is the presentation adapter. It calls application services through `AppR
 
 `core/application/` must not import FastAPI, Starlette, Jinja, HTMX, Celery, or Streamlit. Routes, presenters, and templates must not import ORM models to calculate product behavior or commit transactions independently.
 
+The extraction library `policyextract/` (in progress) sits below the app. App code may import it; it never imports `core`, `modules`, `web`, `worker`, `integrations`, `utils`, `scripts`, `tests`, `reporting` or `alembic`, nor SQLAlchemy, FastAPI, Celery, loguru, Redis, boto3 or PyMuPDF, and outside `policyextract/providers/` it imports no network module. `tests/library/test_import_boundary.py` enforces this. The old module paths in `core/`, `modules/` and `utils/` re-export the moved objects until the library is complete.
+
 ## Layer boundaries
 
 | Layer | Owns | Must not own |
@@ -105,7 +107,7 @@ Pending and denied users receive authentication and access-state routes only. Ro
 
 ## Canonical writes and policy history
 
-`CanonicalPolicyDraft` and `CanonicalPolicySnapshot` in `core/canonical_policy/` define the source-neutral policy contract, content hashing, no-op comparison, and projection adapters. `PolicyDraftApplicationService` in `core/application/policy_drafts.py` applies drafts without depending on extraction or Gemini.
+`CanonicalPolicyDraft` and `CanonicalPolicySnapshot` in `core/canonical_policy/` define the source-neutral policy contract, content hashing, no-op comparison, and projection adapters. `PolicyDraftApplicationService` in `core/application/policy_drafts.py` applies drafts without depending on extraction or Gemini. The tenant-free content types (`CanonicalPolicyContent` and its parts) and `content_from_normalized_payload` live in `policyextract/model/`; drafts, snapshots, provenance, tenant checks, hashing and projection adapters stay in `core/canonical_policy/`.
 
 Canonical scalar facts and child collections are authoritative. The reviewed extraction payload is an allowlisted operational sidecar for classification, confidence, provenance, review context, and the documented raw `policy_number` formatting exception. `CanonicalPolicyWriter` coordinates immutable revisions and the current projection in the caller's transaction without committing or rolling back.
 
@@ -131,7 +133,7 @@ preflight → route → product module → AI provider → validate → optional
 - Thin Gemini adapter. Gemini-specific SDK types stay inside the adapter.
 - Deterministic validation with `PASS` / `REVIEW` / `BLOCK` reason codes. Validators detect. They do not invent document facts.
 - At most one targeted verifier pass per extraction run, then one revalidation.
-- Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy/`, and `PolicyDraftApplicationService` routes canonical content-changing writes through `CanonicalPolicyWriter`. The writer coordinates the current `Policy` projection with `PolicyRevision` creation in the caller's transaction. It does not depend on Gemini or infer tenant; declared provenance, tenant identity, rollback, and canonical no-op behavior remain fail-closed.
+- Source-neutral canonical policy draft and writer. The v1 contract lives in `core/canonical_policy/`, with its tenant-free content types in `policyextract/model/`, and `PolicyDraftApplicationService` routes canonical content-changing writes through `CanonicalPolicyWriter`. The writer coordinates the current `Policy` projection with `PolicyRevision` creation in the caller's transaction. It does not depend on Gemini or infer tenant; declared provenance, tenant identity, rollback, and canonical no-op behavior remain fail-closed.
 - Immutable revisions retain source provenance and predecessor-change metadata. Existing datasets can receive baseline revisions through the explicit backfill procedure in [`DATABASE.md`](DATABASE.md). Revision corruption fails closed rather than falling back to legacy history.
 
 ### Explicit non-goals

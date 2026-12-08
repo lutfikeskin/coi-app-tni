@@ -1,4 +1,8 @@
-"""Adapters between canonical snapshots and operational policy payloads."""
+"""Adapters between canonical snapshots and operational policy payloads.
+
+content_from_normalized_payload lives in policyextract.model.from_payload and is
+re-exported here for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
-from utils.naic_utils import resolve_naic_number
+from policyextract.model.from_payload import _content_from_parts, content_from_normalized_payload
 
 from ._support import (
     CanonicalPolicyError,
@@ -26,10 +30,18 @@ from .contract import (
     SourceProvenance,
 )
 from .serialize import (
-    _content_from_parts,
     content_to_dict,
     source_provenance,
 )
+
+__all__ = [
+    "content_from_normalized_payload",
+    "content_to_policy_projection",
+    "draft_from_normalized_payload",
+    "snapshot_from_draft",
+    "snapshot_from_policy_projection",
+    "snapshot_to_policy_projection",
+]
 
 
 def draft_from_normalized_payload(
@@ -68,28 +80,6 @@ def draft_from_normalized_payload(
         tenant_id=_require_tenant_id(resolved_tenant),
         source=source_provenance(resolved_source),
         content=content_from_normalized_payload(data),
-    )
-
-
-def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyContent:
-    """Materialize full replacement content without inventing tenant/provenance."""
-    policy = dict(_mapping(data.get("policy"), name="policy"))
-    if policy.get("carrier_name"):
-        policy["naic_number"] = resolve_naic_number(
-            explicit_naic=policy.get("naic_number"),
-            carrier_name=policy.get("carrier_name"),
-            underwriter_name=policy.get("underwriter_name"),
-        )
-    return _content_from_parts(
-        policy=policy,
-        vehicles=_records(data.get("vehicles"), name="vehicles"),
-        drivers=_records(data.get("drivers"), name="drivers"),
-        coverages=_records(data.get("coverages"), name="coverages"),
-        additional_interests=_records(
-            data.get("additional_interests"), name="additional_interests"
-        ),
-        product_extensions=data.get("product_extensions"),
-        policy_number=policy.get("policy_number"),
     )
 
 

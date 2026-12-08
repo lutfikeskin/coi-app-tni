@@ -1,10 +1,26 @@
-"""Premium provenance helpers shared by extraction, manual edit, and Bitrix sync."""
+"""Premium provenance helpers shared by extraction, manual edit, and Bitrix sync.
+
+parse_premium_parts lives in policyextract._util.premium and is re-exported here
+for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+"""
 
 from __future__ import annotations
 
-import re
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+
+from policyextract._util.premium import parse_premium_parts
+
+__all__ = [
+    "PREMIUM_SOURCE_BITRIX",
+    "PREMIUM_SOURCE_EXTRACTION",
+    "PREMIUM_SOURCE_LEGACY",
+    "PREMIUM_SOURCE_MANUAL",
+    "PROTECTED_PREMIUM_SOURCES",
+    "apply_extraction_premium_metadata",
+    "parse_premium_parts",
+    "should_apply_bitrix_premium",
+    "utcnow",
+]
 
 PREMIUM_SOURCE_EXTRACTION = "extraction"
 PREMIUM_SOURCE_MANUAL = "manual"
@@ -14,30 +30,6 @@ PREMIUM_SOURCE_LEGACY = "legacy"
 PROTECTED_PREMIUM_SOURCES = frozenset(
     {PREMIUM_SOURCE_EXTRACTION, PREMIUM_SOURCE_MANUAL, PREMIUM_SOURCE_LEGACY}
 )
-
-
-def parse_premium_parts(value: str | None) -> tuple[str, str]:
-    """Parse a display premium string into amount and currency parts."""
-    text = str(value or "").strip()
-    if not text:
-        return "", "USD"
-    if "|" in text:
-        amount_text, _, currency = text.partition("|")
-        amount_text = amount_text.replace("$", "").replace(",", "").strip()
-        currency = (currency or "USD").strip().upper() or "USD"
-        try:
-            amount = Decimal(amount_text)
-        except (InvalidOperation, ValueError):
-            return "", "USD"
-        return str(amount), currency
-    cleaned = re.sub(r"[^\d.]", "", text.replace(",", ""))
-    if not cleaned:
-        return "", "USD"
-    try:
-        amount = Decimal(cleaned)
-    except (InvalidOperation, ValueError):
-        return cleaned, "USD"
-    return str(amount), "USD"
 
 
 def apply_extraction_premium_metadata(policy_data: dict) -> None:

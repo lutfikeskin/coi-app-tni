@@ -4,22 +4,28 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from core.application.policy_normalization import is_unset_policy_type
 from core.document_taxonomy import DOCUMENT_TYPES
 from core.logger import logger
 
 from .extraction_contract import ROUTING_MODEL, THINKING_LEVEL
 from .extraction_response import parse_json_response
 from .pdf_ops import PdfProcessor
+from .policy_types import is_unset_policy_type
 from .prompts import CLASSIFY_POLICY_PROMPT
 from .provider import (
     OpaqueDocumentReference,
     StructuredGenerationProvider,
     StructuredGenerationRequest,
+    StructuredGenerationResult,
 )
 from .schemas import CLASSIFICATION_SCHEMA
 
 ENDORSEMENT_FORM_RE = re.compile(r"\b(ca|cg|cp|bp|il|gl|um|ue|ur|mp|ho)\s*\d{2}\s*\d{2}\b")
+_SUPPORTED_POLICY_TYPES = frozenset(
+    policy_type
+    for policy_type in CLASSIFICATION_SCHEMA["properties"]["policy_type"]["enum"]
+    if policy_type != "unknown"
+)
 
 
 @dataclass(frozen=True)
@@ -49,7 +55,10 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
     text = processor.early_page_text_lower()
     if not text:
         return None
-    from .product_profiles import match_registered_policy_text
+    from .product_profiles import (
+        match_registered_fallback_policy_text,
+        match_registered_policy_text,
+    )
 
     matched = match_registered_policy_text(text)
     if matched:
@@ -58,6 +67,8 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
         return "motor_truck_cargo"
     if "personal auto" in text or "personal automobile" in text or "private passenger auto" in text:
         return "personal_auto"
+    if "commercial package policy" in text or "commercial package declarations" in text:
+        return "commercial_package"
     if (
         "general liability coverage part" in text
         or "general liability coverage form" in text
@@ -77,7 +88,7 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
         return "umbrella"
     if "your car" in text and ("automobile policy" in text or "automobile insurance" in text):
         return "personal_auto"
-    return None
+    return match_registered_fallback_policy_text(text)
 
 
 def infer_document_type_hint(processor: PdfProcessor) -> str | None:
@@ -164,8 +175,13 @@ def classify_policy(
     *,
     uploaded_file: OpaqueDocumentReference | None,
     correlation_id: str | None = None,
+    on_response: Callable[[StructuredGenerationResult], None] | None = None,
 ) -> dict:
-    """Lightweight LLM classification pass over the uploaded document."""
+    """Lightweight LLM classification pass over the uploaded document.
+
+    ``on_response`` receives the provider response before it is parsed, so the
+    caller can count the call's usage even when the response does not parse.
+    """
     request = StructuredGenerationRequest(
         model=ROUTING_MODEL,
         prompt=CLASSIFY_POLICY_PROMPT,
@@ -176,6 +192,8 @@ def classify_policy(
         correlation_id=correlation_id,
     )
     response = transport.generate_structured(request)
+    if on_response is not None:
+        on_response(response)
     return parse_json_response(response.text)
 
 
@@ -296,10 +314,8 @@ def resolve_routing(
         scoped_policy_type = None
         if policy_type != "unknown" and confidence in {"high", "medium"}:
             scoped_policy_type = policy_type
-        elif (
-            policy_type_hint in {"personal_auto", "commercial_auto"}
-            or policy_type_hint in {"general_liability", "bop"}
-            and (policy_type == "unknown" or confidence == "low")
+        elif policy_type_hint in _SUPPORTED_POLICY_TYPES and (
+            policy_type == "unknown" or confidence == "low"
         ):
             scoped_policy_type = policy_type_hint
         skip_reason = "llm"

@@ -7,6 +7,7 @@ from typing import Any
 
 from core.coverage_normalization import coerce_limit_int
 from core.database import Coverage
+from policyextract.ontology.limits import coverage_to_dict
 from utils.vehicle_utils import normalize_vin
 
 _COVERAGE_SCALAR_FIELDS = (
@@ -24,6 +25,20 @@ _COVERAGE_SCALAR_FIELDS = (
     "limit_property_damage",
     "limit_descriptor",
 )
+
+# coverage_to_dict is database-free and lives in policyextract.ontology.limits; it is
+# re-exported here for compatibility.
+# Remove in Milestone 9 of the extraction library ExecPlan.
+__all__ = [
+    "append_coverage_from_dict",
+    "apply_coverage_fields",
+    "apply_coverage_from_dict",
+    "clone_coverage_row",
+    "copy_coverage_fields",
+    "coverage_to_dict",
+    "norm_vin",
+    "resolve_coverage_fields_from_dict",
+]
 
 
 def norm_vin(vin: str | None) -> str | None:
@@ -48,47 +63,6 @@ def _propagate_policy_tenant(policy: Any, child: Any) -> None:
     tenant_id = getattr(policy, "tenant_id", None)
     if tenant_id is not None and hasattr(child, "tenant_id"):
         child.tenant_id = tenant_id
-
-
-def coverage_to_dict(coverage: Any) -> dict:
-    if isinstance(coverage, dict):
-        return {
-            **coverage,
-            "limits": {
-                **(coverage.get("limits") or {}),
-                **{
-                    key: coverage[key]
-                    for key in (
-                        "per_person",
-                        "per_accident",
-                        "per_occurrence",
-                        "combined_single_limit",
-                        "aggregate",
-                    )
-                    if coverage.get(key) is not None
-                },
-            },
-        }
-    limits = {
-        "per_person": getattr(coverage, "per_person", None),
-        "per_accident": getattr(coverage, "per_accident", None),
-        "per_occurrence": getattr(coverage, "per_occurrence", None),
-        "combined_single_limit": getattr(coverage, "combined_single_limit", None),
-        "aggregate": getattr(coverage, "aggregate", None),
-    }
-    return {
-        "coverage_code": getattr(coverage, "coverage_code", None),
-        "family": getattr(coverage, "family", None),
-        "type": getattr(coverage, "type", None),
-        "display_name": getattr(coverage, "type", None),
-        "limit_structure": getattr(coverage, "limit_structure", None),
-        "limits": limits,
-        "deductible": getattr(coverage, "deductible", None),
-        "limit_descriptor": getattr(coverage, "limit_descriptor", None),
-        "limit_per_person": getattr(coverage, "limit_per_person", None),
-        "limit_per_accident": getattr(coverage, "limit_per_accident", None),
-        "limit_property_damage": getattr(coverage, "limit_property_damage", None),
-    }
 
 
 def resolve_coverage_fields_from_dict(

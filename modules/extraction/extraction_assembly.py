@@ -1,30 +1,33 @@
 """Build validated extraction payload returned to callers."""
 
-from core.extraction_canonical import bind_single_vehicle_coverage_vins
-from core.logger import logger
-from core.policy_limits import apply_derived_limit_display
-from core.coverage_ontology import (
-    COVERAGE_REGISTRY,
-    is_coverage_allowed_for_policy_type,
-    validate_coverage,
-)
 from core.coverage_normalization import (
     apply_alias_resolution,
     apply_commercial_auto_audits,
     effective_stacked_um_limit,
     enrich_coverage_from_registry,
     enrich_statutory_policy_display,
+    is_amountless_statutory_row,
     merge_autoliability_split_rows,
     normalize_extracted_coverages,
 )
+from core.coverage_ontology import (
+    COVERAGE_REGISTRY,
+    NON_TRUCKING_CODES,
+    CoverageFamily,
+    is_coverage_allowed_for_policy_type,
+    validate_coverage,
+)
+from core.extraction_canonical import bind_single_vehicle_coverage_vins
+from core.logger import logger
+from core.policy_limits import apply_derived_limit_display
 from utils.premium_audit import audit_premium_vs_fleet
 from utils.vehicle_utils import refine_vehicle_type
 
-from .extraction_types import ExtractionContext
-from .extraction_response import clean_coverage_zeros
-from .pdf_ops import PdfProcessor
 from .coverage_backfill import synthesize_missing_coverages
+from .extraction_response import clean_coverage_zeros
+from .extraction_types import ExtractionContext
 from .legacy_repairs import apply_legacy_repairs
+from .pdf_ops import PdfProcessor
 
 
 def apply_auto_liability_rules(coverages, policy_type):
@@ -41,10 +44,7 @@ def apply_auto_liability_rules(coverages, policy_type):
         coverages[:] = [
             c
             for c in coverages
-            if not (
-                c.get("family") == "auto_liability"
-                and c.get("limit_structure") == "split"
-            )
+            if not (c.get("family") == "auto_liability" and c.get("limit_structure") == "split")
         ]
 
 
@@ -53,9 +53,8 @@ def compute_summaries(final):
     covs = final["coverages"]
 
     for c in covs:
-        if (
-            c.get("family") in ("uninsured_motorist", "underinsured_motorist")
-            and c.get("is_stacked")
+        if c.get("family") in ("uninsured_motorist", "underinsured_motorist") and c.get(
+            "is_stacked"
         ):
             eff = effective_stacked_um_limit(c)
             if eff is not None:
@@ -63,14 +62,19 @@ def compute_summaries(final):
                 break
 
     final["policy"]["has_auto_liability"] = any(
-        c.get("family") == "auto_liability" for c in covs
+        c.get("family") == CoverageFamily.AUTO_LIABILITY
+        and c.get("coverage_code") not in NON_TRUCKING_CODES
+        for c in covs
+    )
+    final["policy"]["has_non_trucking_liability"] = any(
+        c.get("family") == CoverageFamily.NON_TRUCKING_LIABILITY
+        or c.get("coverage_code") in NON_TRUCKING_CODES
+        for c in covs
     )
     final["policy"]["has_general_liability"] = any(
         c.get("family") == "general_liability" for c in covs
     )
-    final["policy"]["has_full_collision"] = any(
-        c.get("family") == "physical_damage" for c in covs
-    )
+    final["policy"]["has_full_collision"] = any(c.get("family") == "physical_damage" for c in covs)
 
 
 def _coi_summary_policy_row_count(final: dict) -> int:
@@ -109,17 +113,14 @@ def _append_synthesized_coverages(final: dict, policy_type: str) -> None:
 
 def _enrich_all_coverages(final: dict) -> None:
     final["coverages"] = [
-        enrich_coverage_from_registry(c) if isinstance(c, dict) else c
-        for c in final["coverages"]
+        enrich_coverage_from_registry(c) if isinstance(c, dict) else c for c in final["coverages"]
     ]
 
 
 def _validate_final_coverages(final: dict, policy_type: str) -> None:
     """Apply the same ontology/product gate to every final coverage source."""
     accepted: list[dict] = []
-    rejected = final.setdefault("extraction_audit", {}).setdefault(
-        "rejected_coverages", []
-    )
+    rejected = final.setdefault("extraction_audit", {}).setdefault("rejected_coverages", [])
     for coverage in final.get("coverages") or []:
         if not isinstance(coverage, dict):
             rejected.append({"coverage_code": None, "reason": "malformed_coverage_row"})
@@ -130,17 +131,21 @@ def _validate_final_coverages(final: dict, policy_type: str) -> None:
             rejected.append({"coverage_code": None, "reason": "missing_coverage_code"})
             continue
         if not is_coverage_allowed_for_policy_type(code, policy_type):
-            rejected.append({
-                "coverage_code": code,
-                "reason": f"not_allowed_for_policy_type:{policy_type}",
-            })
+            rejected.append(
+                {
+                    "coverage_code": code,
+                    "reason": f"not_allowed_for_policy_type:{policy_type}",
+                }
+            )
             continue
         is_valid, reason = validate_coverage(row)
         if not is_valid:
-            rejected.append({
-                "coverage_code": code,
-                "reason": f"final_coverage_invalid:{reason}",
-            })
+            rejected.append(
+                {
+                    "coverage_code": code,
+                    "reason": f"final_coverage_invalid:{reason}",
+                }
+            )
             continue
         accepted.append(row)
     final["coverages"] = accepted
@@ -172,13 +177,9 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     if isinstance(coi_summary, dict):
         final["coi_summary"] = coi_summary
     if ctx.user_selected_policy_type:
-        final["extraction_audit"]["user_selected_policy_type"] = (
-            ctx.user_selected_policy_type
-        )
+        final["extraction_audit"]["user_selected_policy_type"] = ctx.user_selected_policy_type
     if ctx.user_selected_document_type:
-        final["extraction_audit"]["user_selected_document_type"] = (
-            ctx.user_selected_document_type
-        )
+        final["extraction_audit"]["user_selected_document_type"] = ctx.user_selected_document_type
 
     raw_vehs = ctx.extracted_data.get("vehicles", [])
     if not isinstance(raw_vehs, list):
@@ -221,18 +222,45 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
     for c in raw_covs:
         c = enrich_coverage_from_registry(c)
         code = c.get("coverage_code")
-        supplied_limits = {key for key, value in (c.get("limits") or {}).items() if value is not None}
+        supplied_limits = {
+            key for key, value in (c.get("limits") or {}).items() if value is not None
+        }
         if code in {"UM_BI", "UIM_BI"} and supplied_limits == {"combined_single_limit"}:
             code = c["coverage_code"] = code.replace("_BI", "_CSL")
             c["display_name"] = COVERAGE_REGISTRY[code]["display_name"]
             final["extraction_audit"].setdefault("ontology_notes", []).append(
                 f"Aligned {code} code with its explicit combined single limit."
             )
+        elif code in {"UM_CSL", "UIM_CSL"} and is_amountless_statutory_row(c):
+            # No combined single limit is printed, only statutory wording: the row
+            # names the UM/UIM benefit, so it is not a CSL. Nothing is invented.
+            code = c["coverage_code"] = code.replace("_CSL", "_BI")
+            c["display_name"] = COVERAGE_REGISTRY[code]["display_name"]
+            c["limits"] = {}
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} code with its statutory limit wording; no combined single limit is printed."
+            )
         registry = COVERAGE_REGISTRY.get(code)
+        # NTL, Bobtail and Unladen used to sit in the auto_liability family.
+        # Realign only that legacy label; any other family mismatch still fails.
+        if (
+            registry
+            and code in NON_TRUCKING_CODES
+            and c.get("family") == CoverageFamily.AUTO_LIABILITY
+        ):
+            c["family"] = registry["family"]
+            final["extraction_audit"].setdefault("ontology_notes", []).append(
+                f"Aligned {code} family with its registry entry."
+            )
+        allowed_structures = (
+            set(registry.get("allowed_limit_structures") or [registry["limit_structure"]])
+            if registry
+            else set()
+        )
         if (
             registry
             and supplied_limits.issubset(registry["allowed_limits"])
-            and c.get("limit_structure") != registry["limit_structure"]
+            and c.get("limit_structure") not in allowed_structures
         ):
             c["limit_structure"] = registry["limit_structure"]
             final["extraction_audit"].setdefault("ontology_notes", []).append(

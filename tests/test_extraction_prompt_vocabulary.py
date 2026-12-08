@@ -39,5 +39,7 @@ def test_prompt_body_stays_compact_with_placeholder_registry():
         scoped_policy_type="commercial_auto",
     )
 
-    assert len(prompt) <= 5200
+    # Raised from 5650 for the Commercial Auto rules on deductibles, per-person PIP,
+    # statutory UM/UIM, amount-less limit wording, coverholder carriers and NTL aggregates.
+    assert len(prompt) <= 6300
     assert len(get_extract_coi_prompt()) <= 4900

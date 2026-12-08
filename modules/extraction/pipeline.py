@@ -253,6 +253,7 @@ class ExtractionPipeline:
                     self._provider,
                     uploaded_file=uploaded_file,
                     correlation_id=ctx.correlation_id,
+                    on_response=lambda response: self._record_llm_usage(ctx, response),
                 ),
             )
             ctx.classification = decision.classification
