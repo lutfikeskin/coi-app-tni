@@ -727,3 +727,41 @@ def test_exception_outcome_keeps_exception_text_out_of_the_event(mock_db_session
     event = mock_db_session.query(AppEvent).filter_by(event_name="extraction_failed").one()
     assert event.message == "RuntimeError"
     assert outcome.error == "Extraction Error: RuntimeError"
+
+
+def test_coverage_vehicle_vin_is_stored_in_the_same_form_as_the_vehicle_vin():
+    # Synthetic VINs. The model may return a VIN in lower case; the vehicle row
+    # is upper-cased, so the coverage row that points at it must be too, or the
+    # review editor and stored extras carry a VIN no vehicle has.
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {
+        "policy": {},
+        "vehicles": [{"year": 2020, "make": "Synthetic", "vin": " 1abcd23efgh456789 "}],
+        "drivers": [],
+        "coverages": [
+            {
+                "coverage_code": "COMP",
+                "vehicle_vin": " 1abcd23efgh456789 ",
+                "deductible": 1000,
+                "limits": {},
+            },
+            {
+                "coverage_code": "COLL",
+                "vehicle_vin": "bad-vin",
+                "deductible": 1000,
+                "limits": {},
+            },
+            {"coverage_code": "AUTO_LIAB_CSL", "vehicle_vin": "N/A", "limits": {}},
+        ],
+    }
+
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    assert result["vehicles"][0]["vin"] == "1ABCD23EFGH456789"
+    by_code = {row["coverage_code"]: row for row in result["coverages"]}
+    assert by_code["COMP"]["vehicle_vin"] == result["vehicles"][0]["vin"]
+    # An invalid VIN stays visible (upper-cased) so validation still flags it.
+    assert by_code["COLL"]["vehicle_vin"] == "BAD-VIN"
+    # A placeholder means no vehicle, as it does for vehicle rows.
+    assert by_code["AUTO_LIAB_CSL"]["vehicle_vin"] is None

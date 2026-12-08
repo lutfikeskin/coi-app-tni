@@ -1,0 +1,99 @@
+{
+  "classification": {
+    "document_type": "declarations_page",
+    "policy_type": "personal_auto",
+    "confidence": "high",
+    "signals": ["personal auto policy declarations"]
+  },
+  "policy": {
+    "carrier_name": "Example Mutual Insurance Company",
+    "carrier_name_confidence": "high",
+    "underwriter_name": null,
+    "underwriter_name_confidence": "low",
+    "naic_number": "12345",
+    "policy_number": "PA-0000001",
+    "policy_number_confidence": "high",
+    "effective_date": "2026-01-01",
+    "effective_date_confidence": "high",
+    "expiration_date": "2026-07-01",
+    "expiration_date_confidence": "high",
+    "account_type": "personal",
+    "insured_name": "Pat Example",
+    "insured_name_confidence": "high",
+    "insured_address": "100 Example Street",
+    "insured_city": "Springfield",
+    "insured_state_code": "IL",
+    "insured_zip": "62701",
+    "business_name": null,
+    "premium": "$600.00",
+    "premium_confidence": "high",
+    "financial_responsibility_name": null,
+    "state": "IL"
+  },
+  "coverages": [
+    {
+      "coverage_code": "AUTO_LIAB_BI",
+      "display_name": "Bodily Injury Liability",
+      "family": "auto_liability",
+      "limit_structure": "split",
+      "limits": {
+        "per_person": 100000,
+        "per_accident": 300000,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null
+    },
+    {
+      "coverage_code": "AUTO_LIAB_PD",
+      "display_name": "Property Damage Liability",
+      "family": "auto_liability",
+      "limit_structure": "per_occurrence",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": 100000,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": null,
+      "vehicle_vin": null
+    },
+    {
+      "coverage_code": "COLL",
+      "display_name": "Collision",
+      "family": "physical_damage",
+      "limit_structure": "deductible_only",
+      "limits": {
+        "per_person": null,
+        "per_accident": null,
+        "per_occurrence": null,
+        "combined_single_limit": null,
+        "aggregate": null
+      },
+      "deductible": 500,
+      "vehicle_vin": "1HGCM82633A004352"
+    }
+  ],
+  "vehicles": [
+    {
+      "year": 2003,
+      "make": "Honda",
+      "model": "Accord",
+      "vin": "1HGCM82633A004352",
+      "gvw": null,
+      "type": null,
+      "chassis": null,
+      "body": null
+    }
+  ],
+  "drivers": [
+    {
+      "full_name": "Pat Example",
+      "license_number": null,
+      "is_excluded": false
+    }
+  ]
+}
