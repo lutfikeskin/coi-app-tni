@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from modules.extraction.cache_version import product_module_identity
 from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 from modules.extraction.products.commercial_auto.verification import (
     MAX_VERIFICATION_TARGETS,
@@ -226,23 +227,23 @@ def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=
     return [
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
-        patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
-        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
-        patch("modules.extraction.pipeline.get_product_profile", return_value=profile),
+        patch("policyextract.pipeline.runner.resolve_routing", return_value=_decision()),
+        patch("policyextract.pipeline.runner.routing_needs_llm_classifier", return_value=False),
+        patch("policyextract.pipeline.runner.get_product_profile", return_value=profile),
         patch(
-            "modules.extraction.pipeline.build_carrier_context",
+            "policyextract.pipeline.runner.build_carrier_context",
             return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
         ),
         patch(
-            "modules.extraction.pipeline.invoke_extraction",
+            "policyextract.pipeline.runner.invoke_extraction",
             return_value=initial_response or StructuredGenerationResult(text="{}"),
         ),
-        patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
-        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.assemble_extraction_result", return_value=assembled),
-        patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
-        patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
-        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
+        patch("policyextract.pipeline.runner.parse_json_response", return_value={"policy": {}}),
+        patch("policyextract.pipeline.runner.apply_parsed_extraction", return_value=None),
+        patch("policyextract.pipeline.runner.assemble_extraction_result", return_value=assembled),
+        patch("policyextract.pipeline.runner.collect_coverage_text_signals", return_value=[]),
+        patch("policyextract.pipeline.runner.audit_coverage_signal_gaps", return_value=[]),
+        patch("policyextract.pipeline.runner.build_field_evidence", return_value={}),
     ]
 
 
@@ -516,6 +517,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     cached["policy"]["policy_number"] = "POL-1"
     cached["policy"]["naic_number"] = "12345"
     cached["vehicles"][0]["vin"] = VALID_VIN
+    # A cached result carries the identity of the product module that wrote it
+    # (Milestone 3d); without it the runner treats the entry as a miss.
+    cached["product_module"] = product_module_identity("commercial_auto")
     cached["verification"] = {
         "used_in_current_run": True,
         "status": "corrected",
@@ -578,7 +582,7 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
 
 def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     from modules.extraction.extraction_types import ExtractionContext
-    from modules.extraction.pipeline import ExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class CountingProfile:
@@ -603,8 +607,9 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     transport.retries_for.return_value = 0
     transport.generate_structured.side_effect = RuntimeError("offline test transport")
     pipeline._provider = transport
-    pipeline.run_service = MagicMock()
-    pipeline.usage_service = MagicMock()
+    pipeline._reraise = (SoftTimeLimitExceeded,)
+    pipeline._observer = MagicMock()
+    pipeline._usage_meter = MagicMock()
     context = ExtractionContext(
         file_bytes=b"", file_hash="m11-provider-failure", correlation_id="corr-provider-failure"
     )
@@ -632,7 +637,7 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
 
 def test_request_build_failure_keeps_initial_result_and_revalidates():
     from modules.extraction.extraction_types import ExtractionContext
-    from modules.extraction.pipeline import ExtractionPipeline
+    from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
     from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class BrokenRequestProfile:
@@ -656,8 +661,9 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
     provider.last_call_retries.return_value = 0
     pipeline = object.__new__(ExtractionPipeline)
     pipeline._provider = provider
-    pipeline.run_service = MagicMock()
-    pipeline.usage_service = MagicMock()
+    pipeline._reraise = (SoftTimeLimitExceeded,)
+    pipeline._observer = MagicMock()
+    pipeline._usage_meter = MagicMock()
     context = ExtractionContext(
         file_bytes=b"",
         file_hash="m11-request-failure",

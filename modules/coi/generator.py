@@ -46,9 +46,45 @@ def _format_reefer_right_text(reefer_limit: str, reefer_ded: str) -> str:
     return f"{reefer_limit} {REEFER_LIMIT_LABEL}\n{reefer_ded} Ded"
 
 
+def _format_ntl_limit_text(raw_limit: str, clean_limit_fn) -> str:
+    """Format Non-Trucking / Bobtail / Unladen limit for ACORD 25 Other / Remarks."""
+    cleaned = clean_limit_fn(raw_limit)
+    if not cleaned:
+        return ""
+    raw_lower = str(raw_limit or "").lower()
+    if "csl" in raw_lower:
+        return f"{cleaned} CSL"
+    if "occ" in raw_lower:
+        return f"{cleaned} Occ"
+    if "agg" in raw_lower:
+        return f"{cleaned} Agg"
+    return cleaned
+
+
+def _format_ntl_description_line(
+    ntl_label: str,
+    ntl_limit_display: str,
+    policy_number: str,
+    effective_date_str: str,
+    expiration_date_str: str,
+) -> str:
+    """Build an explicit Remarks disclosure when Other Policy holds Comp/Coll or Cargo."""
+    line = f"{ntl_label}: {ntl_limit_display}"
+    details: list[str] = []
+    if policy_number:
+        details.append(f"Policy #{policy_number}")
+    if effective_date_str and expiration_date_str:
+        details.append(f"{effective_date_str} - {expiration_date_str}")
+    elif effective_date_str or expiration_date_str:
+        details.append(effective_date_str or expiration_date_str)
+    if details:
+        line = f"{line} ({', '.join(details)})"
+    return line
+
+
 @dataclass(frozen=True)
 class OtherPolicyLimitPlan:
-    """How Other Policy limit cells are filled for cargo / reefer / Comp-Coll."""
+    """How Other Policy limit cells are filled for cargo / reefer / Comp-Coll / NTL."""
 
     use_split: bool
     cargo_limit_field: str
@@ -69,6 +105,8 @@ def _build_other_policy_limit_plan(
     reefer_ded: str,
     comp_ded: str,
     coll_ded: str,
+    has_ntl: bool = False,
+    ntl_limit: str = "",
 ) -> OtherPolicyLimitPlan:
     """Plan form-field vs split insert_text layout, including fitz-failure fallbacks."""
     cargo_only_field = f"{cargo_limit} Cargo\n{cargo_ded} Ded" if has_cargo else ""
@@ -104,6 +142,15 @@ def _build_other_policy_limit_plan(
             left_text="",
             right_text="",
             fallback_cargo_limit_field=field,
+            fallback_reefer_description_line="",
+        )
+    if has_ntl and ntl_limit:
+        return OtherPolicyLimitPlan(
+            use_split=False,
+            cargo_limit_field=ntl_limit,
+            left_text="",
+            right_text="",
+            fallback_cargo_limit_field=ntl_limit,
             fallback_reefer_description_line="",
         )
     return OtherPolicyLimitPlan(
@@ -501,6 +548,23 @@ class COIGenerator:
                 if not has_cargo:
                     has_reefer = False
 
+            raw_ntl_limit = policy_data.get("non_trucking_liability_limit", "")
+            ntl_limit_display = _format_ntl_limit_text(raw_ntl_limit, clean_limit)
+            ntl_label = (
+                str(policy_data.get("non_trucking_liability_label") or "").strip()
+                or "Non-Trucking Liability"
+            )
+            want_ntl = policy_data.get("has_non_trucking_liability")
+            if want_ntl is None:
+                has_ntl = bool(ntl_limit_display)
+            else:
+                has_ntl = bool(want_ntl) and bool(ntl_limit_display)
+
+            other_occupied = has_cargo or has_comp_coll
+            ntl_in_other = has_ntl and not other_occupied
+            ntl_in_description = has_ntl and other_occupied
+            has_other = has_cargo or has_comp_coll or ntl_in_other
+
             # Split left/right layout only when Reefer Breakdown is included.
             other_policy_plan = _build_other_policy_limit_plan(
                 has_cargo=has_cargo,
@@ -512,6 +576,8 @@ class COIGenerator:
                 reefer_ded=reefer_ded,
                 comp_ded=comp_ded,
                 coll_ded=coll_ded,
+                has_ntl=ntl_in_other,
+                ntl_limit=ntl_limit_display,
             )
             use_split_other_policy_limits = other_policy_plan.use_split
             other_policy_left_text = other_policy_plan.left_text
@@ -532,6 +598,21 @@ class COIGenerator:
             if holder_data.get("description"):
                 desc_lines.append(holder_data.get("description"))
 
+            if ntl_in_description:
+                ntl_desc_line = _format_ntl_description_line(
+                    ntl_label=ntl_label,
+                    ntl_limit_display=ntl_limit_display,
+                    policy_number=str(policy_data.get("policy_number") or "").strip(),
+                    effective_date_str=fmt_date(policy_data.get("effective_date")),
+                    expiration_date_str=fmt_date(policy_data.get("expiration_date")),
+                )
+                existing_desc_lower = "\n".join(desc_lines).lower()
+                if not (
+                    ntl_label.lower() in existing_desc_lower
+                    and ntl_limit_display.lower() in existing_desc_lower
+                ):
+                    desc_lines.append(ntl_desc_line)
+
             # Preserve natural section breaks only; let the PDF field auto-wrap within its bounds
             wrapped_lines = []
             for line in desc_lines:
@@ -545,11 +626,18 @@ class COIGenerator:
             fields["F[0].P1[0].GeneralLiability_InsurerLetterCode_A[0]"] = "A" if has_gl else ""
             fields["F[0].P1[0].Vehicle_InsurerLetterCode_A[0]"] = "A" if has_auto else ""
 
-            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = (
-                "A" if (has_cargo or has_comp_coll) else ""
-            )
+            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = "A" if has_other else ""
 
             insured_block = _layout_insured_block(policy_data)
+
+            if has_cargo:
+                other_box_label = _format_cargo_box_label(has_cargo, has_reefer)
+            elif has_comp_coll:
+                other_box_label = "Comprehensive / Collision"
+            elif ntl_in_other:
+                other_box_label = ntl_label
+            else:
+                other_box_label = ""
 
             data_map = {
                 "Insurer_Name_A": policy_data.get("carrier_name", ""),
@@ -583,30 +671,20 @@ class COIGenerator:
                 "Holder_State": holder_data.get("state", ""),
                 "Holder_Zip": holder_data.get("zip", ""),
                 "Holder_Description": full_description,
-                "Cargo_Box": (
-                    _format_cargo_box_label(has_cargo, has_reefer)
-                    if has_cargo
-                    else ("Comprehensive / Collision" if has_comp_coll else "")
-                ),
+                "Cargo_Box": other_box_label,
                 "Cargo_Limit": cargo_limit_field,
-                "Cargo_Effective": fmt_date(policy_data.get("effective_date"))
-                if (has_cargo or has_comp_coll)
-                else "",
-                "Cargo_Expires": fmt_date(policy_data.get("expiration_date"))
-                if (has_cargo or has_comp_coll)
-                else "",
-                "Cargo_PolicyNumber": policy_data.get("policy_number", "")
-                if (has_cargo or has_comp_coll)
-                else "",
+                "Cargo_Effective": fmt_date(policy_data.get("effective_date")) if has_other else "",
+                "Cargo_Expires": fmt_date(policy_data.get("expiration_date")) if has_other else "",
+                "Cargo_PolicyNumber": policy_data.get("policy_number", "") if has_other else "",
                 # ADDL INSD column codes — "N" for Certificate Holder rows, "Y" otherwise.
                 "AddlInsd_GL": addl_y if has_gl else "",
                 "AddlInsd_Auto": addl_y if has_auto else "",
-                "AddlInsd_Other": addl_y if (has_cargo or has_comp_coll) else "",
+                "AddlInsd_Other": addl_y if has_other else "",
                 "AddlInsd_Excess": "",
                 # SUBR WVD column — "N" when coverage is selected; blank when omitted.
                 "SubrWvd_GL": "N" if has_gl else "",
                 "SubrWvd_Auto": "N" if has_auto else "",
-                "SubrWvd_Other": "N" if (has_cargo or has_comp_coll) else "",
+                "SubrWvd_Other": "N" if has_other else "",
                 **_gl_acord_indicators(has_gl),
             }
 

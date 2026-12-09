@@ -1,0 +1,281 @@
+{
+ "rows": {
+  "api_usage": [],
+  "app_events": [
+   {
+    "category": "extraction",
+    "correlation_id": "extract_rows_case_text_candidate_um_csl_0",
+    "count_value": null,
+    "duration_ms": "<NoneType>",
+    "event_name": "extraction_started",
+    "id": 1,
+    "message": null,
+    "metadata_json": {
+     "extraction_strategy": "ONE_SHOT",
+     "file_hash": "853d594ad796",
+     "force_refresh": true,
+     "mapping_pass_call_count": 0,
+     "mapping_pass_enabled": false,
+     "mode": "manual",
+     "page_count": 1,
+     "strategy_reason_code": "DEFAULT_ONE_SHOT",
+     "user_policy_type": "commercial_auto"
+    },
+    "object_id": null,
+    "object_type": null,
+    "status": "started",
+    "timestamp": "<datetime>",
+    "value_float": null
+   },
+   {
+    "category": "extraction",
+    "correlation_id": "extract_rows_case_text_candidate_um_csl_0",
+    "count_value": null,
+    "duration_ms": "<int>",
+    "event_name": "extraction_completed",
+    "id": 2,
+    "message": null,
+    "metadata_json": {
+     "confidence": "high",
+     "document_type": "declarations_page",
+     "extraction_strategy": "ONE_SHOT",
+     "file_hash": "853d594ad796",
+     "mapping_pass_call_count": 0,
+     "mapping_pass_enabled": false,
+     "policy_type": "commercial_auto",
+     "source": "api",
+     "strategy_reason_code": "DEFAULT_ONE_SHOT"
+    },
+    "object_id": null,
+    "object_type": null,
+    "status": "success",
+    "timestamp": "<datetime>",
+    "value_float": null
+   }
+  ],
+  "extraction_runs": [
+   {
+    "actor_user_id": 7,
+    "cached_input_tokens": 0,
+    "completed_at": "<datetime>",
+    "config_fingerprint": "67359b84c12432e1",
+    "contract_version": "2026.09.30.1",
+    "correlation_id": "extract_rows_case_text_candidate_um_csl_0",
+    "cost": 0.00055,
+    "document_id": null,
+    "document_sha256": "310837e2c7c9abd2fa21d266c9eaddd641ae99b68f844085450233d44784b420",
+    "document_type": "declarations_page",
+    "duration_ms": "<int>",
+    "error_class": null,
+    "extraction_goal": "full_policy",
+    "extraction_model": "gemini-3.1-flash-lite",
+    "id": 1,
+    "input_tokens": 1000,
+    "output_tokens": 200,
+    "policy_id": null,
+    "quality_flags_json": {
+     "rejected_coverages": 0,
+     "signal_warnings": 0,
+     "strategy": {
+      "document_kind_hint": "native",
+      "extraction_strategy": "ONE_SHOT",
+      "file_size_bytes": 1226,
+      "file_valid": true,
+      "mapping_pass_call_count": 0,
+      "mapping_pass_enabled": false,
+      "native_text_available": true,
+      "native_text_char_count": 343,
+      "page_count": 1,
+      "strategy_reason_code": "DEFAULT_ONE_SHOT"
+     },
+     "system_reason_codes": [],
+     "system_review_disposition": "PASS",
+     "validation": {
+      "entity_keys": [],
+      "entity_keys_truncated": false,
+      "field_paths": [],
+      "field_paths_truncated": false,
+      "reason_code_counts": {},
+      "severity_counts": {
+       "ERROR": 0,
+       "WARNING": 0
+      },
+      "total_count": 0
+     },
+     "verification": {
+      "call_count": 0,
+      "corrected_count": 0,
+      "corrections": [],
+      "current_run": {
+       "call_count": 0,
+       "status": "not_eligible",
+       "used_in_current_run": false
+      },
+      "eligible": false,
+      "eligible_codes": [],
+      "eligible_field_paths": [],
+      "initial_extraction": {
+       "field_paths": [],
+       "reason_codes": [],
+       "source_stage": "initial_extraction",
+       "target_count": 0
+      },
+      "status": "not_eligible",
+      "target_count": 0,
+      "target_results": [],
+      "unchanged_count": 0,
+      "unresolved_count": 0,
+      "usage": {
+       "cached_input_tokens": 0,
+       "cost": 0.0,
+       "input_tokens": 0,
+       "latency_ms": "<int>",
+       "output_tokens": 0,
+       "retries": 0,
+       "total_tokens": 0
+      },
+      "used_in_current_run": false,
+      "verifier": {
+       "call_count": 0,
+       "corrected_count": 0,
+       "corrections": [],
+       "source_stage": "targeted_verification",
+       "status": "not_eligible",
+       "target_results": [],
+       "unchanged_count": 0,
+       "unresolved_count": 0,
+       "usage": {
+        "cached_input_tokens": 0,
+        "cost": 0.0,
+        "input_tokens": 0,
+        "latency_ms": "<int>",
+        "output_tokens": 0,
+        "retries": 0,
+        "total_tokens": 0
+       }
+      }
+     }
+    },
+    "requested_policy_type": "commercial_auto",
+    "resolved_policy_type": "commercial_auto",
+    "retry_count": 0,
+    "routing_model": "gemini-3.1-flash-lite",
+    "routing_source": "user_pinned",
+    "source": "api",
+    "started_at": "<datetime>",
+    "status": "success",
+    "steps_json": [
+     {
+      "name": "validated",
+      "status": "success"
+     },
+     {
+      "metadata": {
+       "document_kind_hint": "native",
+       "extraction_strategy": "ONE_SHOT",
+       "file_size_bytes": 1226,
+       "file_valid": true,
+       "mapping_pass_call_count": 0,
+       "mapping_pass_enabled": false,
+       "native_text_available": true,
+       "native_text_char_count": 343,
+       "page_count": 1,
+       "strategy_reason_code": "DEFAULT_ONE_SHOT"
+      },
+      "name": "strategy",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "metadata": {
+       "source": "manual_commercial_auto_declarations_page"
+      },
+      "name": "cache_lookup",
+      "status": "miss"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "gemini_context",
+      "status": "uploaded"
+     },
+     {
+      "duration_ms": "<int>",
+      "metadata": {
+       "goal": "full_policy",
+       "routing_source": "user_pinned"
+      },
+      "name": "routing",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "metadata": {
+       "model": "gemini-3.1-flash-lite"
+      },
+      "name": "invocation",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "response_parse",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "postprocess",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "assembly",
+      "status": "success"
+     },
+     {
+      "metadata": {
+       "count": 0
+      },
+      "name": "deterministic_validation",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "local_cache_save",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "gemini_file_cleanup",
+      "status": "success"
+     },
+     {
+      "name": "completed",
+      "status": "success"
+     }
+    ],
+    "tenant_id": 1,
+    "total_tokens": 1200
+   }
+  ]
+ },
+ "runs": [
+  {
+   "ended": {
+    "data_run_id": 1,
+    "error": null,
+    "has_data": true,
+    "returned": true,
+    "usage_is_none": false,
+    "usage_source": "api"
+   },
+   "provider_deletes": 1,
+   "provider_request_types": [
+    "universal_one_shot"
+   ],
+   "provider_uploads": 1,
+   "status_messages": [
+    " Reading the Document...",
+    " PerformingExtraction (Universal One-Shot)..."
+   ]
+  }
+ ]
+}

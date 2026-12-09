@@ -28,7 +28,7 @@ from modules.extraction.strategy import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-STRATEGY_PATH = ROOT / "modules" / "extraction" / "strategy.py"
+STRATEGY_PATH = ROOT / "policyextract" / "pipeline" / "strategy.py"
 
 
 class _Processor:
@@ -244,7 +244,7 @@ def test_pipeline_uses_bounded_metadata_as_runtime_guard(mock_db_session):
     with (
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
         patch(
-            "modules.extraction.pipeline.select_extraction_strategy",
+            "policyextract.pipeline.runner.select_extraction_strategy",
             return_value=deferred,
         ),
         pytest.raises(ValueError, match="TARGETED extraction is deferred"),
@@ -272,25 +272,25 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
     patches = [
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
-        patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
-        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
+        patch("policyextract.pipeline.runner.resolve_routing", return_value=_decision()),
+        patch("policyextract.pipeline.runner.routing_needs_llm_classifier", return_value=False),
         patch(
-            "modules.extraction.pipeline.get_product_profile",
+            "policyextract.pipeline.runner.get_product_profile",
             return_value=COMMERCIAL_AUTO_PROFILE,
         ),
-        patch("modules.extraction.pipeline.get_cached_registry_json", return_value="{}"),
+        patch("policyextract.pipeline.runner.get_cached_registry_json", return_value="{}"),
         patch(
-            "modules.extraction.pipeline.build_carrier_context",
+            "policyextract.pipeline.runner.build_carrier_context",
             return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
         ),
         patch(
-            "modules.extraction.pipeline.invoke_extraction",
+            "policyextract.pipeline.runner.invoke_extraction",
             return_value=StructuredGenerationResult(text="{}"),
         ),
-        patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
-        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
+        patch("policyextract.pipeline.runner.parse_json_response", return_value={"policy": {}}),
+        patch("policyextract.pipeline.runner.apply_parsed_extraction", return_value=None),
         patch(
-            "modules.extraction.pipeline.assemble_extraction_result",
+            "policyextract.pipeline.runner.assemble_extraction_result",
             return_value={
                 "classification": _decision().classification,
                 "policy": {},
@@ -299,9 +299,9 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
                 "extraction_audit": {},
             },
         ),
-        patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
-        patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
-        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
+        patch("policyextract.pipeline.runner.collect_coverage_text_signals", return_value=[]),
+        patch("policyextract.pipeline.runner.audit_coverage_signal_gaps", return_value=[]),
+        patch("policyextract.pipeline.runner.build_field_evidence", return_value={}),
     ]
     for context in patches:
         context.__enter__()
@@ -333,4 +333,4 @@ def test_pipeline_persists_one_shot_metadata_without_extra_provider_call(mock_db
 
 
 def test_semantic_extraction_fingerprint_is_unchanged():
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "67359b84c12432e1"

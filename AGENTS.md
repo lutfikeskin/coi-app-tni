@@ -94,6 +94,7 @@ mode. Production topology and service-role rules: `docs/OPERATIONS.md`.
 
 ```bash
 python scripts/run_extraction_evaluation.py                           # no-provider readiness + fixture inventory
+python scripts/run_extraction_evaluation.py --product commercial_auto  # one product's fixtures vs tests/accuracy_baselines/<product>.json
 ACCURACY_ALLOW_LIVE=1 python scripts/run_extraction_evaluation.py     # live metrics, needs GEMINI_API_KEY
 pytest tests/test_accuracy.py -v                                      # live accuracy suite
 ```
@@ -132,6 +133,7 @@ python scripts/check_operational_dependencies.py  # read-only PG/Redis/bucket; -
 - `web/`: FastAPI app factory (`web.app:create_app`). `routes/` handle HTTP and return full pages or HTMX fragments; `presenters/` build template view models; `templates/pages` and `templates/fragments` hold Jinja templates; `security/` and `middleware/` handle auth, CSRF, and CSP; `static/` holds vendored HTMX 4, external JS, and CSS.
 - `core/`: domain and application logic (DB/ORM, `canonical_policy/`, coverage ontology and normalization, COI payloads and drafts, customer resolution, audit).
 - `modules/`: product/workflow modules (`extraction/`, `coi/`, `cancellation/`, `no_loss/`, PDF form filling).
+- `policyextract/`: the extraction library (pipeline, routing, prompts, schemas, validation, product modules, provider adapters). It never imports `core`, `modules`, `web`, `worker`, `integrations` or `utils`; `tests/library/test_import_boundary.py` enforces this. The app reaches it through `modules/extraction/`. See `docs/EXTRACTION.md`.
 - The in-app assistant (`core/application/agent/`, the Bitrix bot, the daily summary) is optional: the core reaches it only through `core/platform/plugins.py` and `runtime.agent`, never by import; `tests/test_optional_agent.py` boots the app without it. See `docs/IN_APP_AGENT.md`.
 - `integrations/`: external systems (Bitrix, agent).
 - `worker/`: Celery app and tasks for extraction and report jobs; the same jobs run in-process when the `*_JOBS_INLINE` dev flags are set.
@@ -194,7 +196,9 @@ Keep provider abstraction thin.
 
 Gemini-specific SDK types should remain inside the Gemini adapter and should not leak into product modules or higher-level orchestration.
 
-Do not add another provider merely to prove abstraction.
+Do not add another provider merely to prove abstraction. A provider is added
+when a customer requirement needs it and the evaluation shows it meets the
+release gate on the customer's routes.
 
 ### Validation
 
@@ -371,8 +375,11 @@ PostgreSQL + Alembic are authoritative.
 ## Linting and Formatting
 
 Ruff is the only Python linter and formatter. Its configuration is
-`ruff.toml` at the repo root. The project has no `pyproject.toml`; do not
-add one for tooling. Do not use Black, isort, flake8, or pylint
+`ruff.toml` at the repo root. The only `pyproject.toml` is the library's
+packaging manifest in `packaging/policyextract/`. It holds no tool
+configuration beyond the build backend's version source, and Ruff stays
+configured only by `ruff.toml`; do not add a `pyproject.toml` anywhere else.
+Do not use Black, isort, flake8, or pylint
 (`.pylintrc` is legacy).
 
 ```powershell

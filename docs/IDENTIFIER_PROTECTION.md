@@ -9,7 +9,7 @@ PDF validation → routing → Gemini upload/context → structured extraction
 → deterministic validation → review/save
 ```
 
-The repository does not currently contain an enabled identifier-redaction adapter, `IDENTIFIER_PROTECTION` settings, protection step metadata, or protection test suite. `modules/extraction/gemini_transport.py` uploads the validated PDF to Gemini. The application does not log raw policy documents or provider responses, but policy identifiers in the uploaded document are currently provider-visible.
+The repository does not currently contain an enabled identifier-redaction adapter, `IDENTIFIER_PROTECTION` settings, protection step metadata, or protection test suite. `policyextract/providers/gemini.py` (used through the application shim `modules/extraction/gemini_transport.py`) uploads the validated PDF to Gemini. The application does not log raw policy documents or provider responses, but policy identifiers in the uploaded document are currently provider-visible.
 
 This file is retained as a status and boundary note so it is not mistaken for an enabled privacy control. Do not use protection-specific commands, environment variables, reason codes, or UI expectations from older planning material with the current checkout. Do not send customer documents to another OCR or AI service as a workaround or test path without explicit authorization.
 
@@ -18,6 +18,6 @@ If identifier protection is reintroduced, it must be implemented at the provider
 Current extraction and privacy authorities:
 
 - [`docs/EXTRACTION.md`](EXTRACTION.md) describes the active pipeline and its provider boundary.
-- [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) performs the current upload and model calls.
-- [`modules/extraction/pdf_ops.py`](../modules/extraction/pdf_ops.py) provides PDF processing and does not redact identifiers.
-- [`core/logger.py`](../core/logger.py), [`core/telemetry.py`](../core/telemetry.py), and [`docs/SECURITY.md`](SECURITY.md) define logging and telemetry boundaries.
+- [`policyextract/providers/gemini.py`](../policyextract/providers/gemini.py) (used through [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py)) performs the current upload and model calls.
+- [`policyextract/pdf/ops.py`](../policyextract/pdf/ops.py) (used through [`modules/extraction/pdf_ops.py`](../modules/extraction/pdf_ops.py)) provides PDF processing and does not redact identifiers.
+- [`core/logger.py`](../core/logger.py), [`core/telemetry.py`](../core/telemetry.py) (redaction helpers in [`policyextract/_redaction.py`](../policyextract/_redaction.py)), and [`docs/SECURITY.md`](SECURITY.md) define logging and telemetry boundaries.

@@ -1,12 +1,26 @@
-"""Commercial Auto full-policy prompt scope."""
+"""Compatibility re-export; the implementation lives in `policyextract.products.commercial_auto.prompts`.
 
-from modules.extraction.prompts import AUTO_POLICY_SCOPE_BLOCK
+Remove in Milestone 9 of the extraction library ExecPlan.
+"""
 
-COMMERCIAL_AUTO_SCOPE_EXTRAS = """
-    - BAP: copy covered auto designation symbols to covered_auto_symbols when visible, e.g. 1,7.
-    - Hired/Non-Owned: use HIRED_AUTO / NON_OWNED_AUTO; set hnoa_basis and hnoa_attached_to only when stated.
-    """
+from policyextract.products.commercial_auto.prompts import (
+    COMMERCIAL_AUTO_COMPLIANCE_BLOCK,
+    COMMERCIAL_AUTO_COMPLIANCE_NOTE,
+    COMMERCIAL_AUTO_CONFIDENCE_FIELDS,
+    COMMERCIAL_AUTO_NTL_GUIDANCE,
+    COMMERCIAL_AUTO_OUTPUT_KEYS,
+    COMMERCIAL_AUTO_SCOPE_EXTRAS,
+    commercial_auto_full_policy_prompt_spec,
+    commercial_auto_policy_scope_block,
+)
 
-
-def commercial_auto_policy_scope_block() -> str:
-    return AUTO_POLICY_SCOPE_BLOCK + COMMERCIAL_AUTO_SCOPE_EXTRAS
+__all__ = [
+    "COMMERCIAL_AUTO_COMPLIANCE_BLOCK",
+    "COMMERCIAL_AUTO_COMPLIANCE_NOTE",
+    "COMMERCIAL_AUTO_CONFIDENCE_FIELDS",
+    "COMMERCIAL_AUTO_NTL_GUIDANCE",
+    "COMMERCIAL_AUTO_OUTPUT_KEYS",
+    "COMMERCIAL_AUTO_SCOPE_EXTRAS",
+    "commercial_auto_full_policy_prompt_spec",
+    "commercial_auto_policy_scope_block",
+]

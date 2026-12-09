@@ -1,5 +1,7 @@
 # Ruff lint + format configuration for the whole repo.
-# The project has no pyproject.toml; this file is the single source of truth.
+# The only pyproject.toml is the library's packaging manifest in
+# packaging/policyextract/, which holds no Ruff settings; this file is the
+# single source of truth.
 
 target-version = "py312"
 line-length = 100

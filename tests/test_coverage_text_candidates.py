@@ -211,6 +211,29 @@ def test_apply_candidates_deduplicates_physical_damage_by_semantic_identity():
     assert len(candidates) == 2  # Premium rows are no longer repair candidates.
 
 
+def test_sole_vehicle_candidate_does_not_duplicate_a_vinless_row():
+    # The model's row has no VIN yet; assembly binds it to the sole vehicle later.
+    candidates = extract_coverage_text_candidates(
+        StubPdfProcessor(["Comp/Glass\nDeductible\n$1,000/$0\nColl Waiver\nDeductible\n$1,000"]),
+        "commercial_auto",
+        VALID_VEHICLE,
+    )
+    final = {
+        "vehicles": VALID_VEHICLE,
+        "coverages": [
+            {"coverage_code": "COMP", "limits": {}, "deductible": 1000, "vehicle_vin": None},
+            {"coverage_code": "COLL", "limits": {}, "deductible": 1000, "vehicle_vin": None},
+        ],
+        "extraction_audit": {},
+    }
+
+    apply_coverage_text_candidates(final, candidates, "commercial_auto")
+
+    assert [row["coverage_code"] for row in final["coverages"]] == ["COMP", "COLL"]
+    audit = final["extraction_audit"]["coverage_text_candidates"]
+    assert {row["reason"] for row in audit} == {"coverage_already_present"}
+
+
 @pytest.mark.parametrize("current_amount", [500, "invalid"])
 def test_rental_conflict_is_suggestion_only(current_amount):
     final = {
@@ -352,3 +375,85 @@ def test_rental_cap_is_not_taken_from_next_vehicle_schedule(vehicles):
     assert not rental.get("metadata", {}).get("max_amount")
     if len(vehicles) > 1:
         assert rental["action"] == "suggest_only"
+
+
+def test_vinless_row_is_not_the_sole_vin_vehicle_row_when_there_are_more_vehicles():
+    # A tractor with a VIN and a trailer without one: assembly binds nothing, so the
+    # VIN-less row is not the VIN vehicle's coverage.
+    candidates = extract_coverage_text_candidates(
+        StubPdfProcessor(["Comp/Glass\nDeductible\n$1,000/$0"]),
+        "commercial_auto",
+        [*VALID_VEHICLE, {"vin": None, "vehicle_type": "trailer"}],
+    )
+    final = {
+        "vehicles": [*VALID_VEHICLE, {"vin": None, "vehicle_type": "trailer"}],
+        "coverages": [
+            {"coverage_code": "COMP", "limits": {}, "deductible": 500, "vehicle_vin": None}
+        ],
+        "extraction_audit": {},
+    }
+
+    apply_coverage_text_candidates(final, candidates, "commercial_auto")
+
+    comp_vins = [
+        row.get("vehicle_vin") for row in final["coverages"] if row["coverage_code"] == "COMP"
+    ]
+    assert comp_vins == [None, "W1Y40BHY3NT108525"]
+
+
+@pytest.mark.parametrize(("code", "candidate_code"), [("UM_BI", "UM_CSL"), ("UIM_BI", "UIM_CSL")])
+def test_statutory_motorist_row_blocks_a_csl_text_candidate(code, candidate_code):
+    final = {
+        "coverages": [
+            {
+                "coverage_code": code,
+                "limits": {},
+                "limit_descriptor": "Statutory",
+                "vehicle_vin": None,
+            }
+        ],
+        "extraction_audit": {},
+    }
+    candidate = {
+        "coverage_code": candidate_code,
+        "limits": {"combined_single_limit": 87},
+        "deductible": None,
+        "vehicle_vin": None,
+        "confidence": "high",
+        "page_index": 1,
+        "matched_text": "Uninsured Motorists Combined Single Limit Statutory $87",
+        "source": "pdf_text_candidate",
+        "action": "add_missing",
+    }
+
+    apply_coverage_text_candidates(final, [candidate], "commercial_auto")
+
+    assert [row["coverage_code"] for row in final["coverages"]] == [code]
+    assert (
+        final["extraction_audit"]["coverage_text_candidates"][0]["reason"]
+        == "coverage_already_present"
+    )
+
+
+def test_motorist_bi_row_with_amounts_does_not_block_a_csl_text_candidate():
+    final = {
+        "coverages": [
+            {"coverage_code": "UM_BI", "limits": {"per_person": 25000, "per_accident": 50000}}
+        ],
+        "extraction_audit": {},
+    }
+    candidate = {
+        "coverage_code": "UM_CSL",
+        "limits": {"combined_single_limit": 100000},
+        "deductible": None,
+        "vehicle_vin": None,
+        "confidence": "high",
+        "page_index": 1,
+        "matched_text": "Uninsured Motorist Bodily Injury $100,000 combined single limit",
+        "source": "pdf_text_candidate",
+        "action": "add_missing",
+    }
+
+    apply_coverage_text_candidates(final, [candidate], "commercial_auto")
+
+    assert [row["coverage_code"] for row in final["coverages"]] == ["UM_BI", "UM_CSL"]
