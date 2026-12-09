@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 from core.logger import resolve_log_dir
 
 ROOT = Path(__file__).resolve().parents[1]
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def test_log_directory_defaults_to_temp_filesystem(monkeypatch, tmp_path):
@@ -57,10 +59,15 @@ def test_exception_logs_never_print_local_variable_values(tmp_path, service_role
         timeout=60,
         check=True,
     )
+    # CI runners make loguru colour its output, and a colour code can split a
+    # value apart; compare the plain text.
     outputs = {
-        "stdout": result.stdout,
-        "stderr": result.stderr,
-        "app.log": (tmp_path / "app.log").read_text(encoding="utf-8"),
+        name: ANSI_ESCAPE.sub("", text)
+        for name, text in {
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "app.log": (tmp_path / "app.log").read_text(encoding="utf-8"),
+        }.items()
     }
 
     assert "ValueError: save failed" in outputs["stderr"]
