@@ -7,8 +7,15 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from policyextract.ontology.registry import COVERAGE_REGISTRY, NON_TRUCKING_CODES
+from policyextract.registry import default_registry
+from policyextract.registry.capabilities import COVERED_AUTO_SYMBOLS, has_capability
+from policyextract.registry.legacy_views import build_alias_map
 
 logger = logging.getLogger("policyextract")
+
+# Alias text -> canonical code, generated from the normalization aliases of the
+# shared catalog (``policyextract.catalog``). Read by ``apply_alias_resolution``.
+COVERAGE_ALIAS_MAP: dict[str, str] = build_alias_map(default_registry())
 
 _SLASH_LIMIT_RE = re.compile(r"\$?\s*([0-9][0-9,]*(?:\.\d+)?)\s*/\s*\$?\s*([0-9][0-9,]*(?:\.\d+)?)")
 
@@ -238,60 +245,7 @@ def apply_alias_resolution(coverages: list[dict[str, Any]]) -> list[dict[str, An
     if not isinstance(coverages, list):
         return []
 
-    alias_map: dict[str, str] = {
-        "auto liability csl": "AUTO_LIAB_CSL",
-        "automobile liability csl": "AUTO_LIAB_CSL",
-        "bodily injury": "AUTO_LIAB_BI",
-        "property damage liability": "AUTO_LIAB_PD",
-        "uninsured motorist bi": "UM_BI",
-        "uninsured motorist pd": "UM_PD",
-        "uninsured motorist property damage": "UM_PD",
-        "um pd": "UM_PD",
-        "underinsured motorist bi": "UIM_BI",
-        "underinsured motorist pd": "UIM_PD",
-        "underinsured motorist property damage": "UIM_PD",
-        "underinsured motorists property damage": "UIM_PD",
-        "uim pd": "UIM_PD",
-        "uim property damage": "UIM_PD",
-        "michigan ppi": "MI_PPI",
-        "mi ppi": "MI_PPI",
-        "property protection": "MI_PPI",
-        "property protection insurance": "MI_PPI",
-        "ppi": "MI_PPI",
-        "comprehensive": "COMP",
-        "collision": "COLL",
-        "trailer interchange comp": "TRAILER_INTERCHANGE_COMP",
-        "trailer interchange comprehensive": "TRAILER_INTERCHANGE_COMP",
-        "trailer interchange coll": "TRAILER_INTERCHANGE_COLL",
-        "trailer interchange collision": "TRAILER_INTERCHANGE_COLL",
-        "medical payments": "MED_PAY",
-        "medical payments incl": "MED_PAY",
-        "medical payments included": "MED_PAY",
-        "med pay": "MED_PAY",
-        "med pay incl": "MED_PAY",
-        "med pay included": "MED_PAY",
-        "motor truck cargo": "CARGO_LEGAL_LIAB",
-        "reefer breakdown": "CARGO_REEFER",
-        "refrigeration breakdown": "CARGO_REEFER",
-        "hired auto liability": "HIRED_AUTO",
-        "non-owned auto liability": "NON_OWNED_AUTO",
-        "non-truck liability": "NTL",
-        "non-trucking liability": "NTL",
-        "non trucking liability": "NTL",
-        "ntl": "NTL",
-        "non-trucking auto liability": "NTL",
-        "non trucking auto liability": "NTL",
-        "bobtail": "BOBTAIL_LIAB",
-        "bobtail liability": "BOBTAIL_LIAB",
-        "bobtail insurance": "BOBTAIL_LIAB",
-        "unladen": "UNLADEN_LIAB",
-        "unladen liability": "UNLADEN_LIAB",
-        "unladen auto liability": "UNLADEN_LIAB",
-        "deadhead": "UNLADEN_LIAB",
-        "deadhead liability": "UNLADEN_LIAB",
-        "general liability per occurrence": "GL_OCCURRENCE",
-        "general liability aggregate": "GL_AGGREGATE",
-    }
+    alias_map = COVERAGE_ALIAS_MAP
 
     resolved: list[dict[str, Any]] = []
     for cov in coverages:
@@ -518,7 +472,7 @@ def apply_commercial_auto_audits(
     if symbol1:
         flags["symbol1_any_auto_suggested"] = True
         notes.append("Covered auto symbol 1 detected in vehicle schedule.")
-        if policy_type != "commercial_auto":
+        if not has_capability(policy_type, COVERED_AUTO_SYMBOLS):
             notes.append(
                 "Symbol 1 is typically commercial auto context; verify policy_type classification."
             )

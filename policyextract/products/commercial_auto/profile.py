@@ -8,7 +8,10 @@ from policyextract.prompting.coverage_registry_minify import get_cached_registry
 from policyextract.prompting.schemas import COI_SUMMARY_SCHEMA, ENDORSEMENT_SCHEMA
 
 from .ontology import COMMERCIAL_AUTO_CONSTRAINT
-from .prompts import commercial_auto_policy_scope_block
+from .prompts import (
+    commercial_auto_full_policy_prompt_spec,
+    commercial_auto_policy_scope_block,
+)
 from .routing import (
     COMMERCIAL_AUTO_SUPPORTED_DOCUMENT_TYPES,
     matches_commercial_auto_fallback_policy_text,
@@ -45,6 +48,9 @@ class CommercialAutoProductProfile:
 
     def policy_scope_block(self) -> str:
         return commercial_auto_policy_scope_block()
+
+    def full_policy_prompt_spec(self):
+        return commercial_auto_full_policy_prompt_spec()
 
     def matches_policy_text(self, text: str) -> bool:
         return matches_commercial_auto_policy_text(text)

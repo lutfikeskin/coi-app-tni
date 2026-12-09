@@ -12,6 +12,7 @@ from policyextract.ontology.limits import (
     has_general_liability_from_flat,
 )
 from policyextract.ontology.normalization import parse_slash_limits
+from policyextract.registry.capabilities import GL_FLAT_LIMIT_REPAIR, has_capability
 
 from .coverage_text_candidates import _money_value, _page_lines
 from .memo_text import normalize_memo_collapsed_text
@@ -150,7 +151,7 @@ def _extract_labeled_limits(
 
 def extract_general_liability_flat_limits(processor, policy_type: str) -> dict[str, Any]:
     """Extract explicit CGL section limits as flat policy repair fields."""
-    if policy_type not in {"commercial_auto", "general_liability", "bop", "commercial_package"}:
+    if not has_capability(policy_type, GL_FLAT_LIMIT_REPAIR):
         return {}
 
     out: dict[str, Any] = {}

@@ -7,7 +7,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent
 MANIFEST_PATH = ROOT / "accuracy_manifest.json"
@@ -129,7 +128,23 @@ def fixture_inventory(manifest: dict | None = None) -> list[dict[str, Any]]:
     return inventory
 
 
-def _private_fixture_count(private_root: str | Path | None) -> int:
+def golden_policy_type(golden: Any) -> str | None:
+    """Return the ``_meta.policy_type`` a golden declares, else None."""
+    if not isinstance(golden, dict):
+        return None
+    meta = golden.get("_meta")
+    if not isinstance(meta, dict):
+        return None
+    value = meta.get("policy_type")
+    return value if isinstance(value, str) and value else None
+
+
+def _private_fixture_count(private_root: str | Path | None, product: str | None = None) -> int:
+    """Count private holdout pairs; with ``product``, only goldens of that product.
+
+    The private corpus has no manifest, so a golden belongs to a product through
+    its ``_meta.policy_type``; a golden without one counts for no product.
+    """
     if not private_root:
         return 0
     root = Path(private_root)
@@ -153,21 +168,41 @@ def _private_fixture_count(private_root: str | Path | None) -> int:
             continue
         if pdf_magic != b"%PDF-":
             continue
+        if product is not None and golden_policy_type(golden) != product:
+            continue
         count += 1
     return count
 
 
-def manifest_readiness(private_root: str | Path | None = None) -> dict:
+def fixtures_for_product(
+    inventory: list[dict[str, Any]], product: str | None
+) -> list[dict[str, Any]]:
+    """Keep the inventory rows whose declared ``policy_type`` is ``product``.
+
+    ``None`` keeps every row. Inventory checks (duplicates in particular) are
+    computed over the whole manifest before this filter.
+    """
+    if product is None:
+        return list(inventory)
+    return [row for row in inventory if row.get("policy_type") == product]
+
+
+def manifest_readiness(private_root: str | Path | None = None, product: str | None = None) -> dict:
+    """Readiness of the evaluation corpora, optionally for one product only.
+
+    With ``product``, only sanitized fixtures declaring that ``policy_type`` and
+    private goldens whose ``_meta.policy_type`` is that product are counted. The
+    required counts are the manifest's global ones, applied to the product.
+    """
     manifest = load_accuracy_manifest()
-    inventory = fixture_inventory(manifest)
+    inventory = fixtures_for_product(fixture_inventory(manifest), product)
     sanitized = [row for row in inventory if row.get("tier") == "sanitized"]
     available_sanitized = [row for row in sanitized if row["available"]]
     required_release = int(manifest.get("required_release_fixture_count") or 0)
     required_private = int(manifest.get("required_private_holdout_count") or 0)
-    private_count = _private_fixture_count(private_root)
-    sanitized_ready = (
-        len(sanitized) >= required_release
-        and len(available_sanitized) == len(sanitized)
+    private_count = _private_fixture_count(private_root, product)
+    sanitized_ready = len(sanitized) >= required_release and len(available_sanitized) == len(
+        sanitized
     )
     private_holdout_ready = private_count >= required_private
     return {

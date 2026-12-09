@@ -722,14 +722,25 @@ def test_library_prompting_and_product_package_inits_import_nothing() -> None:
 def test_moved_prompting_and_product_modules_keep_their_lazy_imports_lazy() -> None:
     # Each import that broke a cycle in the app package stays inside its function and
     # now names the library module.
-    from policyextract.products import product_profiles
     from policyextract.products.commercial_auto import profile
+    from policyextract.products.personal_auto import profile as personal_auto_profile
     from policyextract.prompting import prompts, schemas
 
+    # Milestone 3d step 3 moved Personal Auto's profile, and its lazy validator
+    # import, from product_profiles to the Personal Auto package. The generic
+    # fallback that imported policyextract.validation for other policy types went
+    # with it: only personal_auto ever constructed that profile. The same step gave
+    # schemas.py two more lazy imports: the product profiles, which own each
+    # registered product's schema, and the Personal Auto schema module behind the
+    # PERSONAL_AUTO_* names.
     expected = {
-        schemas: {"policyextract.products.commercial_auto.schema"},
+        schemas: {
+            "policyextract.products.commercial_auto.schema",
+            "policyextract.products.product_profiles",
+            "policyextract.products.personal_auto",
+        },
         prompts: {"policyextract.products.product_profiles"},
-        product_profiles: {"policyextract.validation", "policyextract.validation.personal_auto"},
+        personal_auto_profile: {"policyextract.validation.personal_auto"},
         profile: {"policyextract.prompting.prompts"},
     }
     for module, lazy_targets in expected.items():
@@ -1467,9 +1478,11 @@ def test_every_milestone_3b_old_path_is_a_marked_shim() -> None:
         assert relative not in _MARKED_SHIMS, relative
 
 
-# Library modules of the Milestone 3b packages that have no identity-shim pair, with
-# the test that covers them instead.
-_MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
+# Library modules of the checked packages (pipeline, prompting, validation, products,
+# and policyextract.routing) that have no identity-shim pair, with the test that
+# covers them instead. A new product package lists its modules here in the change
+# that adds it.
+_LIBRARY_MODULES_WITHOUT_A_PAIR = {
     # Docstring-only package inits: test_library_pipeline_package_init_imports_nothing
     # and test_library_prompting_and_product_package_inits_import_nothing.
     "policyextract.pipeline": "docstring-only package",
@@ -1480,6 +1493,36 @@ _MILESTONE_3B_MODULES_WITHOUT_A_PAIR = {
     "policyextract.pipeline.cache_keys": "scope re-exported by the local cache",
     # test_app_pipeline_is_a_partial_shim_over_the_library_runner.
     "policyextract.pipeline.runner": "subclassed by the app adapter",
+    # New in Milestone 3d, with no old app path to pair: the product manifests and the
+    # docstring-only product package inits. tests/catalog/test_registry_builder.py
+    # covers them (test_manifests_import_only_the_catalog_types,
+    # test_new_product_package_inits_import_nothing, and the registry built from them).
+    "policyextract.products.commercial_auto.manifest": "new data-only manifest",
+    "policyextract.products.personal_auto": "docstring-only package",
+    "policyextract.products.personal_auto.manifest": "new data-only manifest",
+    "policyextract.products.legacy_stubs": "docstring-only package",
+    "policyextract.products.legacy_stubs.manifest": "new data-only manifest",
+    # Step 3 of Milestone 3d: the Personal Auto package. Its pieces were cut out of
+    # paired modules (prompting.prompts, prompting.schemas, product_profiles), which
+    # keep re-exporting them; the old app path of the profile is the product_profiles
+    # shim. tests/products/test_registry_contract.py and test_isolation.py cover them.
+    "policyextract.products.personal_auto.schema": "moved out of prompting.schemas",
+    "policyextract.products.personal_auto.prompts": "moved out of prompting.prompts",
+    "policyextract.products.personal_auto.profile": "moved out of product_profiles",
+    # Step 5 of Milestone 3d Phase 3 moved the Personal Auto validator here from
+    # policyextract.validation.personal_auto (still paired with its app shim, and
+    # now a re-export of this module) and added the shared rules both product
+    # validators compose. tests/products/test_validation_rules.py covers them.
+    "policyextract.products.personal_auto.validators": "moved out of validation",
+    "policyextract.validation.rules": "new shared validation rules",
+    # Step 4 of Milestone 3d Phase 3: the policy-text hints, cut out of the paired
+    # policyextract.routing as data. tests/products/test_policy_text_hints.py covers
+    # them, and test_document_routing.py the routing they feed.
+    "policyextract.products.personal_auto.routing_hints": "moved out of routing",
+    "policyextract.products.legacy_stubs.routing": "moved out of routing",
+    # The legacy stubs' scope blocks, cut out of the paired prompting.prompts;
+    # tests/products/test_legacy_stub_prompts.py covers them.
+    "policyextract.products.legacy_stubs.prompts": "moved out of prompting.prompts",
 }
 
 
@@ -1510,8 +1553,8 @@ def test_every_moved_library_module_has_an_identity_test() -> None:
         relative = Path(shim.__file__).resolve().relative_to(REPO_ROOT).as_posix()
         assert relative in _MARKED_SHIMS, relative
 
-    covered = paired | set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR)
+    covered = paired | set(_LIBRARY_MODULES_WITHOUT_A_PAIR)
     assert not sorted(library_modules - covered), sorted(library_modules - covered)
     # No stale exemption: each one names a module that exists and has no pair.
-    assert set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR) <= library_modules
-    assert not paired & set(_MILESTONE_3B_MODULES_WITHOUT_A_PAIR)
+    assert set(_LIBRARY_MODULES_WITHOUT_A_PAIR) <= library_modules
+    assert not paired & set(_LIBRARY_MODULES_WITHOUT_A_PAIR)

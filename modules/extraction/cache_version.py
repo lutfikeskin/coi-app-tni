@@ -10,19 +10,25 @@ from policyextract.pipeline.cache_version import (
     _VERIFICATION_HASH_FILES,
     CACHE_VERSION,
     POLICY_TYPE_ENUM,
+    PRODUCED_BY_KEY,
+    PRODUCT_MODULE_KEY,
     _assembly_content_hash,
     _compute_cache_version,
     _content_hash,
     _verification_content_hash,
+    product_module_identity,
 )
 
 __all__ = [
     "CACHE_VERSION",
     "POLICY_TYPE_ENUM",
+    "PRODUCED_BY_KEY",
+    "PRODUCT_MODULE_KEY",
     "_ASSEMBLY_HASH_FILES",
     "_VERIFICATION_HASH_FILES",
     "_assembly_content_hash",
     "_compute_cache_version",
     "_content_hash",
     "_verification_content_hash",
+    "product_module_identity",
 ]

@@ -604,6 +604,39 @@ def test_library_walk_imports_the_moved_pipeline_packages(tmp_path: Path) -> Non
     assert not missing, f"not imported by the guarded walk: {missing}\n{_output(result)}"
 
 
+# Milestone 3d adds the shared coverage catalog, the product registry and the product
+# manifests. The guarded walk must import every one of their modules.
+_MILESTONE_3D_PACKAGES = ("catalog", "registry", "products")
+
+
+def test_library_walk_imports_the_catalog_registry_and_manifests(tmp_path: Path) -> None:
+    init_file, search_path = _library_location()
+    package_dir = init_file.parent
+
+    result = _run_import_guard(LIBRARY_PACKAGE, search_path, cwd=tmp_path)
+
+    assert result.returncode == 0, _output(result)
+    imported = _walk_imported_modules(result)
+    expected: set[str] = set()
+    for package in _MILESTONE_3D_PACKAGES:
+        for path in _package_sources(package_dir / package):
+            parts = path.relative_to(package_dir).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            expected.add(".".join((LIBRARY_PACKAGE, *parts)))
+    assert {
+        "policyextract.catalog.types",
+        "policyextract.catalog.families.motorist",
+        "policyextract.registry.builder",
+        "policyextract.registry.legacy_views",
+        "policyextract.products.commercial_auto.manifest",
+        "policyextract.products.personal_auto.manifest",
+        "policyextract.products.legacy_stubs.manifest",
+    } <= expected
+    missing = sorted(expected - imported)
+    assert not missing, f"not imported by the guarded walk: {missing}\n{_output(result)}"
+
+
 # Milestone 3c moved the Gemini adapter into the library. The guarded walk skips a
 # providers.* module whose optional dependency is missing, so these tests make sure the
 # walk really imported the adapter, that google.genai is its only third-party import,

@@ -4,6 +4,7 @@ Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
 from policyextract.ontology.normalization import (
+    COVERAGE_ALIAS_MAP,
     POLICY_WIDE_AUTO_CODES,
     STATUTORY_LIMIT_WORDING,
     apply_alias_resolution,
@@ -21,6 +22,7 @@ from policyextract.ontology.normalization import (
 )
 
 __all__ = [
+    "COVERAGE_ALIAS_MAP",
     "POLICY_WIDE_AUTO_CODES",
     "STATUTORY_LIMIT_WORDING",
     "apply_alias_resolution",

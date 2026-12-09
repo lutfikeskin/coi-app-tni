@@ -9,6 +9,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from policyextract.registry.capabilities import (
+    GL_FLAT_LIMIT_REPAIR,
+    MEMO_CARGO_REEFER,
+    MEMO_PHYSICAL_DAMAGE,
+    VEHICLE_SCHEDULE,
+    has_capability,
+)
+
 from .coverage_text_candidates import (
     apply_coverage_text_candidates,
     extract_coverage_text_candidates,
@@ -16,9 +24,6 @@ from .coverage_text_candidates import (
 from .gl_flat_limits import apply_gl_flat_repairs
 from .memo_cargo_reefer import apply_memo_cargo_reefer_repairs
 from .memo_physical_damage import apply_memo_physical_damage_repairs
-
-_AUTO_POLICY_TYPES = frozenset({"commercial_auto", "personal_auto"})
-_GL_POLICY_TYPES = frozenset({"commercial_auto", "general_liability", "bop", "commercial_package"})
 
 
 def _coi_policy_rows(final: dict[str, Any]) -> list[dict[str, Any]]:
@@ -98,7 +103,7 @@ def apply_legacy_repairs(
     # General local-text candidates are retained only for the proven full
     # policy auto routes.  COI and memorandum payloads use their own bounded
     # policy-row repair rules below.
-    if policy_data_source == "full_policy" and policy_type in _AUTO_POLICY_TYPES:
+    if policy_data_source == "full_policy" and has_capability(policy_type, VEHICLE_SCHEDULE):
         candidates = extract_coverage_text_candidates(
             processor,
             policy_type,
@@ -111,7 +116,7 @@ def apply_legacy_repairs(
     # unique-policy/sole-row attribution behavior.
     if (
         policy_data_source in {"full_policy", "coi_summary"}
-        and policy_type in _GL_POLICY_TYPES
+        and has_capability(policy_type, GL_FLAT_LIMIT_REPAIR)
         and document_type not in {"quote", "endorsement"}
     ):
         apply_gl_flat_repairs(
@@ -123,7 +128,10 @@ def apply_legacy_repairs(
 
     # Memo-only repairs are intentionally narrower than GL recovery.  The
     # A package memorandum can contain the same vehicle schedule as auto.
-    if policy_type not in {"commercial_auto", "commercial_package"} or (
+    memo_repairs = has_capability(policy_type, MEMO_CARGO_REEFER) or has_capability(
+        policy_type, MEMO_PHYSICAL_DAMAGE
+    )
+    if not memo_repairs or (
         document_type,
         policy_data_source,
     ) != ("memorandum", "coi_summary"):

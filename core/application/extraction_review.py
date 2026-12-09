@@ -608,6 +608,9 @@ _KNOWN_TOP_LEVEL_KEYS = frozenset(
         # M9 validation is safe metadata; findings are presented through the
         # bounded M10 disposition codes rather than as generic payload fields.
         "validation",
+        # The product module identity (product, VERSION, digest) recorded with
+        # each result for cache validity; metadata, not policy content.
+        "product_module",
     }
 )
 

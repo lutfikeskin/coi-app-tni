@@ -1,23 +1,16 @@
 """Commercial Auto coverage-family constraint.
 
-This module is the authority for which coverage families Commercial Auto
-may emit. ``POLICY_TYPE_CONSTRAINTS['commercial_auto']`` is a compatibility
-alias to ``COMMERCIAL_AUTO_CONSTRAINT``, not a copy.
+The Commercial Auto manifest is the authority for which coverage families
+Commercial Auto may emit. ``COMMERCIAL_AUTO_CONSTRAINT`` is the
+``POLICY_TYPE_CONSTRAINTS['commercial_auto']`` entry the shared view generates
+from that manifest, the same object, not a copy. The product module reads the
+shared view; the shared ontology never imports this module.
 """
 
-COMMERCIAL_AUTO_ALLOWED_FAMILIES = [
-    "auto_liability",
-    "non_trucking_liability",
-    "uninsured_motorist",
-    "underinsured_motorist",
-    "physical_damage",
-    "medical_payments",
-    "pip",
-    "cargo",
-    "general_liability",
-    "other",
-]
+from policyextract.ontology.registry import POLICY_TYPE_CONSTRAINTS
 
-COMMERCIAL_AUTO_CONSTRAINT = {
-    "allowed_families": COMMERCIAL_AUTO_ALLOWED_FAMILIES,
-}
+from .manifest import PRODUCT_ID
+
+COMMERCIAL_AUTO_CONSTRAINT = POLICY_TYPE_CONSTRAINTS[PRODUCT_ID]
+
+COMMERCIAL_AUTO_ALLOWED_FAMILIES = COMMERCIAL_AUTO_CONSTRAINT["allowed_families"]

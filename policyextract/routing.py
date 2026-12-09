@@ -54,40 +54,11 @@ def infer_policy_type_hint(processor: PdfProcessor) -> str | None:
     text = processor.early_page_text_lower()
     if not text:
         return None
-    from policyextract.products.product_profiles import (
-        match_registered_fallback_policy_text,
-        match_registered_policy_text,
-    )
+    # The products layer owns the hints and their order; this module names no
+    # policy type.
+    from policyextract.products.product_profiles import match_policy_text_hint
 
-    matched = match_registered_policy_text(text)
-    if matched:
-        return matched
-    if "motor truck cargo" in text or "motor carrier cargo" in text:
-        return "motor_truck_cargo"
-    if "personal auto" in text or "personal automobile" in text or "private passenger auto" in text:
-        return "personal_auto"
-    if "commercial package policy" in text or "commercial package declarations" in text:
-        return "commercial_package"
-    if (
-        "general liability coverage part" in text
-        or "general liability coverage form" in text
-        or "commercial general liability" in text
-        or "cgl declarations" in text
-    ):
-        return "general_liability"
-    if (
-        "businessowners policy" in text
-        or "business owners policy" in text
-        or "businessowner policy" in text
-    ):
-        return "bop"
-    if " bop " in f" {text} ":
-        return "bop"
-    if "umbrella" in text:
-        return "umbrella"
-    if "your car" in text and ("automobile policy" in text or "automobile insurance" in text):
-        return "personal_auto"
-    return match_registered_fallback_policy_text(text)
+    return match_policy_text_hint(text)
 
 
 def infer_document_type_hint(processor: PdfProcessor) -> str | None:

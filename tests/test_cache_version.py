@@ -37,28 +37,125 @@ def test_cache_identity_includes_extraction_strategy_contract():
     assert any(path.name == "strategy.py" for path in _ASSEMBLY_HASH_FILES)
 
 
-def test_cache_identity_includes_commercial_auto_module_inputs():
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES, _compute_cache_version
+# Milestone 3d Phase 3: has_capability and schema_family decide which shared
+# repairs, prompt sections and schema builders each policy type gets, so an
+# edit to the flag lookup must rotate the shared CACHE_VERSION.
+def test_cache_identity_includes_capability_lookup():
+    from pathlib import Path
 
-    module_files = {
-        path.name for path in _ASSEMBLY_HASH_FILES if path.parent.name == "commercial_auto"
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.registry import capabilities
+
+    lookup = Path(capabilities.__file__).resolve()
+    assert lookup in {path.resolve() for path in _ASSEMBLY_HASH_FILES}
+
+
+# Milestone 3d Phase 3 moved the policy-text hints into the product packages and
+# kept the matcher (padding, every group must match, any phrase of a group) in
+# registry/text_hints.py. The hints are hashed as data; the matcher only through
+# this file list, so an edit to it that changes routing must rotate CACHE_VERSION.
+# Every policyextract.registry module the hint path in product_profiles.py imports
+# is pinned the same way.
+def test_cache_identity_includes_the_policy_text_hint_matcher():
+    import ast
+    from pathlib import Path
+
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.products import product_profiles
+    from policyextract.registry import text_hints
+
+    hashed = {path.resolve() for path in _ASSEMBLY_HASH_FILES}
+    assert Path(text_hints.__file__).resolve() in hashed
+    tree = ast.parse(Path(product_profiles.__file__).read_text(encoding="utf-8"))
+    registry_modules = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith("policyextract.registry.")
     }
+    assert "policyextract.registry.text_hints" in registry_modules
+    library_root = Path(text_hints.__file__).resolve().parents[1]
+    for module in registry_modules:
+        path = library_root.joinpath(*module.split(".")[1:]).with_suffix(".py")
+        assert path in hashed, module
+
+
+# Milestone 3d Phase 3 (maintainer decision G1, 2026-12-02) moved every product
+# module input out of the shared file lists into that product's digest, so these
+# two tests pin the split instead of the Phase 2 lists: before, the Commercial Auto
+# schema, prompts, ontology, profile and routing modules and the Personal Auto
+# validator (personal_auto.py) were listed in the shared files.
+def test_commercial_auto_module_inputs_are_in_its_product_digest():
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+        _compute_cache_version,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
+
+    shared = (*_ASSEMBLY_HASH_FILES, *_VERIFICATION_HASH_FILES)
+    assert {path.name for path in shared if path.parent.name == "commercial_auto"} == set()
+    module_files = {path.name for path in _product_hash_files("commercial_auto")}
     assert module_files == {
+        "VERSION",
+        "__init__.py",
+        "manifest.py",
         "schema.py",
         "prompts.py",
         "ontology.py",
         "profile.py",
         "routing.py",
+        "validators.py",
+        "verification.py",
     }
     assert _compute_cache_version()
     assert CACHE_VERSION == f"v_auto_{_compute_cache_version()}"
 
 
-def test_cache_identity_includes_personal_auto_validation_and_profiles():
+def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_shared():
     from modules.extraction.cache_version import _VERIFICATION_HASH_FILES
+    from policyextract.pipeline.cache_version import _product_hash_files
 
     names = {path.name for path in _VERIFICATION_HASH_FILES}
-    assert {"product_profiles.py", "personal_auto.py", "result.py"} <= names
+    assert {"product_profiles.py", "result.py"} <= names
+    assert "personal_auto.py" not in names
+    personal_auto = {path.name for path in _product_hash_files("personal_auto")}
+    assert {"personal_auto.py", "validators.py", "profile.py"} <= personal_auto
+
+
+def test_no_product_module_file_is_in_the_shared_file_lists():
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.products.product_profiles import registered_product_types
+
+    shared = set(_ASSEMBLY_HASH_FILES) | set(_VERIFICATION_HASH_FILES)
+    for product in registered_product_types():
+        assert shared.isdisjoint(_product_hash_files(product)), product
+
+
+def test_routing_inputs_of_every_product_stay_in_the_shared_identity():
+    import json
+
+    from policyextract.pipeline import cache_version
+
+    entries = json.loads(cache_version._routing_inputs_json())
+    by_product = {entry["product"]: entry for entry in entries}
+    commercial_auto = by_product["commercial_auto"]
+    assert set(commercial_auto["hooks"]) == {
+        "matches_policy_text",
+        "matches_fallback_policy_text",
+    }
+    assert commercial_auto["routing_module"]
+    assert commercial_auto["supported_document_types"]
+    assert by_product["personal_auto"] == {
+        "product": "personal_auto",
+        "hooks": {},
+        "supported_document_types": None,
+        "routing_module": None,
+    }
 
 
 # Milestone 3b moves hashed modules into policyextract and leaves a re-export shim at
@@ -76,14 +173,79 @@ _SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
 def test_cache_identity_hashes_code_not_compatibility_shims():
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES, _VERIFICATION_HASH_FILES
+    from modules.extraction.cache_version import (
+        _ASSEMBLY_HASH_FILES,
+        _VERIFICATION_HASH_FILES,
+    )
+    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.products.product_profiles import registered_product_types
 
     repo_root = Path(__file__).resolve().parents[1]
     hashed = [path.relative_to(repo_root).as_posix() for path in _ASSEMBLY_HASH_FILES]
     hashed += [path.relative_to(repo_root).as_posix() for path in _VERIFICATION_HASH_FILES]
     assert len(hashed) == len(set(hashed))
+    # The product digests hash files too (Milestone 3d Phase 3).
+    for product in registered_product_types():
+        hashed += [path.relative_to(repo_root).as_posix() for path in _product_hash_files(product)]
     for relative in hashed:
         assert relative.startswith("policyextract/") or relative in _APP_HASHED_FILES, relative
         source = (repo_root / relative).read_text(encoding="utf-8")
         if relative not in _HASHED_PARTIAL_SHIMS:
             assert _SHIM_MARKER not in source, relative
+
+
+# Step 2 of Milestone 3d generates the coverage views from the catalog and the
+# product manifests, which are not in the hashed file lists, so the cache identity
+# hashes the generated views. Each test changes one view in the namespace the cache
+# version reads, never the shared objects, and expects the identity to rotate.
+def _patched_view_rotates(monkeypatch, name: str, changed) -> None:
+    from policyextract.pipeline import cache_version
+
+    before_views = cache_version._coverage_views_json()
+    before = cache_version._compute_cache_version()
+    assert before == CACHE_VERSION.removeprefix("v_auto_")
+    monkeypatch.setattr(cache_version, name, changed)
+    assert cache_version._coverage_views_json() != before_views
+    assert cache_version._compute_cache_version() != before
+
+
+def test_cache_identity_rotates_when_a_registry_display_name_changes(monkeypatch):
+    import copy
+
+    from policyextract.pipeline import cache_version
+
+    changed = copy.deepcopy(cache_version.COVERAGE_REGISTRY)
+    code = next(iter(changed))
+    changed[code]["display_name"] = changed[code]["display_name"] + " (probe)"
+    _patched_view_rotates(monkeypatch, "COVERAGE_REGISTRY", changed)
+
+
+def test_cache_identity_rotates_when_a_coverage_alias_changes(monkeypatch):
+    from policyextract.pipeline import cache_version
+
+    changed = dict(cache_version.COVERAGE_ALIAS_MAP)
+    assert "probe alias only in this test" not in changed
+    changed["probe alias only in this test"] = next(iter(cache_version.COVERAGE_REGISTRY))
+    _patched_view_rotates(monkeypatch, "COVERAGE_ALIAS_MAP", changed)
+
+
+def test_cache_identity_rotates_when_a_catalog_definition_changes(monkeypatch):
+    import dataclasses
+
+    from policyextract.catalog import CATALOG_VERSION, iter_families
+    from policyextract.pipeline import cache_version
+    from policyextract.registry import build_registry, default_manifest_sources
+    from policyextract.registry.legacy_views import build_coverage_registry
+
+    families = list(iter_families())
+    module, definitions = families[0]
+    first = definitions[0]
+    families[0] = (
+        module,
+        (dataclasses.replace(first, display_name=first.display_name + " (probe)"),)
+        + tuple(definitions[1:]),
+    )
+    registry = build_registry(families, default_manifest_sources(), catalog_version=CATALOG_VERSION)
+    changed = build_coverage_registry(registry)
+    assert changed != cache_version.COVERAGE_REGISTRY
+    _patched_view_rotates(monkeypatch, "COVERAGE_REGISTRY", changed)

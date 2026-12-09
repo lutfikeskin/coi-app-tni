@@ -37,7 +37,13 @@ from policyextract.validation import (
     derive_system_review_from_payload,
 )
 
-from .cache_version import CACHE_VERSION, POLICY_TYPE_ENUM
+from .cache_version import (
+    CACHE_VERSION,
+    POLICY_TYPE_ENUM,
+    PRODUCED_BY_KEY,
+    PRODUCT_MODULE_KEY,
+    product_module_identity,
+)
 from .coverage_signal_audit import (
     audit_coverage_signal_gaps,
     collect_coverage_text_signals,
@@ -204,15 +210,21 @@ class ExtractionPipeline:
         cache_system = self._open_result_cache()
         lookup_started = time.perf_counter()
         cached_result = self._cache_get(cache_system, ctx.file_hash, cache_scope)
+        cache_hit = False
+        cached_profile = None
+        if cached_result and not force_refresh:
+            cached_profile = self._profile_for_result(cached_result, ctx)
+            cache_hit = self._cached_product_module_is_current(cached_result, cached_profile)
+            if not cache_hit:
+                logger.info("Cached result is from another product module version; extracting")
         self._record_run_step(
             ctx,
             "cache_lookup",
-            "hit" if cached_result and not force_refresh else "miss",
+            "hit" if cache_hit else "miss",
             metadata={"source": cache_scope},
             duration_ms=_elapsed_ms(lookup_started),
         )
-        if cached_result and not force_refresh:
-            cached_profile = self._profile_for_result(cached_result, ctx)
+        if cache_hit:
             if isinstance(cached_result, dict):
                 self._apply_cached_classification(cached_result, ctx)
                 self._mark_cached_verification(cached_result, cached_profile)
@@ -434,6 +446,18 @@ class ExtractionPipeline:
                 uploaded_file=uploaded_file,
             )
 
+            # Record the product a later cache read resolves (the same
+            # resolution as the hit path): an unscoped run of a classified
+            # product is still read, and validated on a hit, by that
+            # product's module. When routing scoped the run to another
+            # product module, whose prompt, schema and validators produced
+            # the result, record that one too, so an edit to it misses.
+            self._record_product_module(
+                final_result,
+                self._profile_for_result(final_result, ctx),
+                producer=profile,
+            )
+
             save_started = time.perf_counter()
             try:
                 self._cache_put(cache_system, ctx.file_hash, cache_scope, final_result)
@@ -580,13 +604,87 @@ class ExtractionPipeline:
         if callable(metadata_fn):
             cached_result["verification"] = metadata_fn(cached_result.get("verification"))
 
-    def _profile_for_result(self, result: dict, ctx: ExtractionContext):
-        """Resolve a product profile for a cached result."""
+    @staticmethod
+    def _record_product_module(final_result: dict, profile, producer=None) -> None:
+        """Record the identity of the product module that reads this result.
+
+        ``profile`` is the one a cache read of this result resolves, so the write
+        and the hit check agree. Set after validation and verification, before
+        the cache save. Results of policy types without a product module (legacy
+        stubs, unknown) carry none.
+
+        ``producer`` is the routing profile. When it is a product module other
+        than the reader (routing scoped the run to one product and the model
+        classified the document as another policy type), its identity is
+        recorded under ``produced_by`` as well: its prompt, schema and validators
+        made the result, and neither the shared CACHE_VERSION nor the reader's
+        digest hashes them.
+        """
+        if not isinstance(final_result, dict):
+            return
+        reader_type = getattr(profile, "policy_type", None)
+        identity = product_module_identity(reader_type)
+        record = dict(identity) if identity is not None else {}
+        producer_type = getattr(producer, "policy_type", None)
+        if producer_type != reader_type:
+            produced_by = product_module_identity(producer_type)
+            if produced_by is not None:
+                record[PRODUCED_BY_KEY] = produced_by
+        if record:
+            final_result[PRODUCT_MODULE_KEY] = record
+
+    @staticmethod
+    def _cached_product_module_is_current(cached_result, cached_profile) -> bool:
+        """Whether a cached result may be served for the product that would read it.
+
+        A result read with a product module's validators must carry that module's
+        current identity (product, VERSION and product digest); a missing or other
+        identity is a miss. A result no product module reads must carry none, or
+        one that is still current. A recorded ``produced_by`` identity (the
+        product module routing scoped the run to) must be current as well.
+        """
+        recorded = (
+            cached_result.get(PRODUCT_MODULE_KEY) if isinstance(cached_result, dict) else None
+        )
+        if recorded is None:
+            return cached_profile is None
+        if not isinstance(recorded, dict):
+            return False
+        if PRODUCED_BY_KEY in recorded:
+            # The product module that routing scoped the run to must be current too.
+            produced_by = recorded[PRODUCED_BY_KEY]
+            if not isinstance(produced_by, dict):
+                return False
+            if produced_by != product_module_identity(produced_by.get("product")):
+                return False
+            recorded = {key: value for key, value in recorded.items() if key != PRODUCED_BY_KEY}
+            if not recorded:
+                return cached_profile is None
+        product = recorded.get("product")
+        if cached_profile is not None and product != cached_profile.policy_type:
+            return False
+        current = product_module_identity(product)
+        return current is not None and recorded == current
+
+    @staticmethod
+    def _cached_result_policy_type(result: dict, user_selected_policy_type: str | None) -> str:
+        """The policy type whose product module reads a cached result.
+
+        Both cache sides resolve it from the same inputs: the user's selection,
+        which is part of the cache scope, then the result's own classification,
+        then "unknown". Never the run's routing classification, which the write
+        side has and a later read does not, so a result without a classified
+        policy type records no other product than the one a read resolves.
+        """
         classification = result.get("classification") if isinstance(result, dict) else {}
         classification = classification if isinstance(classification, dict) else {}
-        policy_type = (
-            ctx.user_selected_policy_type or classification.get("policy_type") or ctx.policy_type
-        )
+        return user_selected_policy_type or classification.get("policy_type") or "unknown"
+
+    def _profile_for_result(self, result: dict, ctx: ExtractionContext):
+        """Resolve the product profile that reads a result, on both cache sides."""
+        classification = result.get("classification") if isinstance(result, dict) else {}
+        classification = classification if isinstance(classification, dict) else {}
+        policy_type = self._cached_result_policy_type(result, ctx.user_selected_policy_type)
         document_type = classification.get("document_type") or None
         profile = get_product_profile(policy_type, document_type)
         if profile is None and policy_type:

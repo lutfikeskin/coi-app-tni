@@ -22,6 +22,7 @@ from policyextract.ontology.registry import (
     validate_coverage,
 )
 from policyextract.pdf.ops import PdfProcessor
+from policyextract.registry.capabilities import AUTO_LIABILITY_RULES, has_capability
 
 from .canonical import bind_single_vehicle_coverage_vins
 from .coverage_backfill import synthesize_missing_coverages
@@ -32,7 +33,7 @@ from .legacy_repairs import apply_legacy_repairs
 
 def apply_auto_liability_rules(coverages, policy_type):
     """Enforces CSL Supremacy and other checks."""
-    if policy_type not in ["personal_auto", "commercial_auto"]:
+    if not has_capability(policy_type, AUTO_LIABILITY_RULES):
         return
 
     auto_liabs = [c for c in coverages if c.get("family") == "auto_liability"]

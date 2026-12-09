@@ -1,320 +1,124 @@
-from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
+"""Coverage registry views and coverage summaries.
 
+``COVERAGE_REGISTRY`` and ``POLICY_TYPE_CONSTRAINTS`` are generated from the
+shared catalog (``policyextract.catalog``) and the product manifests by
+``policyextract.registry.legacy_views``; edit those, not the views. The views are
+plain dicts equal to the hand-written ones they replace, order included.
+"""
 
-class LineOfBusiness:
-    AUTO = "auto"
-    GENERAL_LIABILITY = "general_liability"
-    PROPERTY = "property"
-    WORKERS_COMP = "workers_comp"
-    OTHER = "other"
-
-
-class CoverageFamily:
-    AUTO_LIABILITY = "auto_liability"
-    NON_TRUCKING_LIABILITY = "non_trucking_liability"
-    UNINSURED_MOTORIST = "uninsured_motorist"
-    UNDERINSURED_MOTORIST = "underinsured_motorist"
-    PHYSICAL_DAMAGE = "physical_damage"
-    GENERAL_LIABILITY = "general_liability"
-    CARGO = "cargo"
-    MEDICAL_PAYMENTS = "medical_payments"
-    PIP = "pip"
-    OTHER = "other"
-
+from policyextract.catalog.types import CoverageFamily, LimitStructure, LineOfBusiness
+from policyextract.registry import default_registry
+from policyextract.registry.legacy_views import (
+    build_coverage_registry,
+    build_policy_type_constraints,
+)
 
 NON_TRUCKING_CODES = frozenset({"NTL", "BOBTAIL_LIAB", "UNLADEN_LIAB"})
 
-
-class LimitStructure:
-    CSL = "csl"
-    SPLIT = "split"
-    PER_OCCURRENCE = "per_occurrence"
-    AGGREGATE = "aggregate"
-    DEDUCTIBLE_ONLY = "deductible_only"
-    SCHEDULED = "scheduled"
-
-
 # Constraints on what families/codes are valid for specific policy classifications.
-# commercial_auto is a compatibility alias to the product-module constraint.
-POLICY_TYPE_CONSTRAINTS = {
-    "personal_auto": {
-        "allowed_families": [
-            CoverageFamily.AUTO_LIABILITY,
-            CoverageFamily.UNINSURED_MOTORIST,
-            CoverageFamily.UNDERINSURED_MOTORIST,
-            CoverageFamily.PHYSICAL_DAMAGE,
-            CoverageFamily.MEDICAL_PAYMENTS,
-            CoverageFamily.PIP,
-            CoverageFamily.OTHER,
-        ],
-        "forbidden_codes": ["CARGO_LEGAL_LIAB", "CARGO_REEFER"],
-    },
-    "commercial_auto": COMMERCIAL_AUTO_CONSTRAINT,
-    "general_liability": {
-        "allowed_families": [
-            CoverageFamily.GENERAL_LIABILITY,
-            CoverageFamily.MEDICAL_PAYMENTS,
-        ]
-    },
-}
+# This module names no product: a product module that keeps a name for its own
+# constraint (Commercial Auto's COMMERCIAL_AUTO_CONSTRAINT) binds the entry of this
+# view, so both names are one object whichever module is imported first.
+POLICY_TYPE_CONSTRAINTS = build_policy_type_constraints(default_registry())
 
 # The Canonical Registry
-COVERAGE_REGISTRY = {
-    # --- Non-Trucking / Bobtail / Unladen Liability (isolated from Primary Auto Liability) ---
-    "NTL": {
-        "display_name": "Non-Trucking Liability",
-        "family": CoverageFamily.NON_TRUCKING_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limit_structures": [LimitStructure.PER_OCCURRENCE, LimitStructure.CSL],
-        "allowed_limits": ["combined_single_limit", "per_occurrence", "aggregate"],
-    },
-    "BOBTAIL_LIAB": {
-        "display_name": "Bobtail Liability",
-        "family": CoverageFamily.NON_TRUCKING_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limit_structures": [LimitStructure.PER_OCCURRENCE, LimitStructure.CSL],
-        "allowed_limits": ["combined_single_limit", "per_occurrence", "aggregate"],
-    },
-    "UNLADEN_LIAB": {
-        "display_name": "Unladen Liability",
-        "family": CoverageFamily.NON_TRUCKING_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limit_structures": [LimitStructure.PER_OCCURRENCE, LimitStructure.CSL],
-        "allowed_limits": ["combined_single_limit", "per_occurrence", "aggregate"],
-    },
-    # --- Auto Liability ---
-    "AUTO_LIAB_CSL": {
-        "display_name": "Auto Liability - Combined Single Limit - Automobile Liability",
-        "family": CoverageFamily.AUTO_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.CSL,
-        "allowed_limits": ["combined_single_limit"],
-    },
-    "AUTO_LIAB_BI": {
-        "display_name": "Bodily Injury Liability",
-        "family": CoverageFamily.AUTO_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.SPLIT,
-        "allowed_limits": ["per_person", "per_accident"],
-    },
-    "AUTO_LIAB_PD": {
-        "display_name": "Property Damage Liability",
-        "family": CoverageFamily.AUTO_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "MI_PPI": {
-        "display_name": "Michigan Property Protection Insurance (PPI)",
-        "family": CoverageFamily.OTHER,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    # --- UM / UIM (Isolated) ---
-    "UM_BI": {
-        "display_name": "Uninsured Motorist BI",
-        "family": CoverageFamily.UNINSURED_MOTORIST,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.SPLIT,
-        "allowed_limits": ["per_person", "per_accident"],
-    },
-    "UM_CSL": {
-        "display_name": "Uninsured Motorist CSL",
-        "family": CoverageFamily.UNINSURED_MOTORIST,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.CSL,
-        "allowed_limits": ["combined_single_limit"],
-    },
-    "UM_PD": {
-        "display_name": "Uninsured Motorist PD",
-        "family": CoverageFamily.UNINSURED_MOTORIST,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence", "per_accident"],
-    },
-    "UIM_BI": {
-        "display_name": "Underinsured Motorist BI",
-        "family": CoverageFamily.UNDERINSURED_MOTORIST,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.SPLIT,
-        "allowed_limits": ["per_person", "per_accident"],
-    },
-    "UIM_CSL": {
-        "display_name": "Underinsured Motorist CSL",
-        "family": CoverageFamily.UNDERINSURED_MOTORIST,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.CSL,
-        "allowed_limits": ["combined_single_limit"],
-    },
-    "UIM_PD": {
-        "display_name": "Underinsured Motorist PD",
-        "family": CoverageFamily.UNDERINSURED_MOTORIST,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence", "per_accident"],
-    },
-    # --- Physical Damage ---
-    "APD": {
-        "display_name": "Auto Physical Damage",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "COMP": {
-        "display_name": "Comprehensive / OTC",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.DEDUCTIBLE_ONLY,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "COLL": {
-        "display_name": "Collision",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.DEDUCTIBLE_ONLY,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "GAP": {
-        "display_name": "GAP Coverage",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "TRAILER_INTERCHANGE_COMP": {
-        "display_name": "Trailer Interchange — Comprehensive",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "TRAILER_INTERCHANGE_COLL": {
-        "display_name": "Trailer Interchange — Collision",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "COLL_WAIVER": {
-        "display_name": "Collision Deductible Waiver",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "TOWING_STORAGE": {
-        "display_name": "Towing and Storage",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "RENTAL": {
-        "display_name": "Rental Reimbursement",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "TOWING": {
-        "display_name": "Towing & Labor",
-        "family": CoverageFamily.PHYSICAL_DAMAGE,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "MED_PAY": {
-        "display_name": "Medical Payments",
-        "family": CoverageFamily.MEDICAL_PAYMENTS,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.SPLIT,
-        "allowed_limits": ["per_person"],
-    },
-    "PIP": {
-        "display_name": "Personal Injury Protection",
-        "family": CoverageFamily.PIP,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.CSL,
-        "allowed_limits": ["combined_single_limit", "per_person"],
-    },
-    "HIRED_AUTO": {
-        "display_name": "Hired Auto Liability",
-        "family": CoverageFamily.AUTO_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.CSL,
-        "allowed_limits": ["combined_single_limit", "per_occurrence"],
-    },
-    "NON_OWNED_AUTO": {
-        "display_name": "Non-Owned Auto Liability",
-        "family": CoverageFamily.AUTO_LIABILITY,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.CSL,
-        "allowed_limits": ["combined_single_limit", "per_occurrence"],
-    },
-    # --- General Liability ---
-    "GL_OCCURRENCE": {
-        "display_name": "General Liability - Per Occurrence",
-        "family": CoverageFamily.GENERAL_LIABILITY,
-        "line_of_business": LineOfBusiness.GENERAL_LIABILITY,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "GL_AGGREGATE": {
-        "display_name": "General Liability - Aggregate",
-        "family": CoverageFamily.GENERAL_LIABILITY,
-        "line_of_business": LineOfBusiness.GENERAL_LIABILITY,
-        "limit_structure": LimitStructure.AGGREGATE,
-        "allowed_limits": ["aggregate"],
-    },
-    "GL_PRODUCTS_COMP_OPS": {
-        "display_name": "Products/Completed Operations Aggregate",
-        "family": CoverageFamily.GENERAL_LIABILITY,
-        "line_of_business": LineOfBusiness.GENERAL_LIABILITY,
-        "limit_structure": LimitStructure.AGGREGATE,
-        "allowed_limits": ["aggregate"],
-    },
-    # --- Cargo ---
-    "CARGO_LEGAL_LIAB": {
-        "display_name": "Motor Truck Cargo",
-        "family": CoverageFamily.CARGO,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-    "CARGO_REEFER": {
-        "display_name": "Reefer Breakdown",
-        "family": CoverageFamily.CARGO,
-        "line_of_business": LineOfBusiness.AUTO,
-        "limit_structure": LimitStructure.PER_OCCURRENCE,
-        "allowed_limits": ["per_occurrence"],
-    },
-}
+COVERAGE_REGISTRY = build_coverage_registry(default_registry())
+
+
+# --- coverage rejection reasons ---------------------------------------------------
+#
+# Why a coverage row was rejected, as a code. ``validate_coverage`` returns the code
+# with its message; the product gate in assembly writes the two gate reasons. A
+# rejected row keeps only the message text in ``extraction_audit.rejected_coverages``
+# (the result payload does not change), so ``coverage_rejection_reason_code`` reads
+# the code back from that text, here next to the messages it reads.
+COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE = "NOT_ALLOWED_FOR_POLICY_TYPE"
+COVERAGE_REASON_MISSING_CODE = "MISSING_COVERAGE_CODE"
+COVERAGE_REASON_UNKNOWN_CODE = "UNKNOWN_COVERAGE_CODE"
+COVERAGE_REASON_FAMILY_MISMATCH = "FAMILY_MISMATCH"
+COVERAGE_REASON_STRUCTURE_MISMATCH = "STRUCTURE_MISMATCH"
+COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS = "FORBIDDEN_LIMIT_KEYS"
+COVERAGE_REASON_DEDUCTIBLE_REQUIRED = "DEDUCTIBLE_REQUIRED"
+
+# (lower-case text the reason contains, code), first match wins. The order and the
+# whole-text search are the legacy reading of a stored reason, kept as they are: a
+# reason also carries the coverage code, and "Forbidden limit keys" the extracted
+# key names, so text from the document can match an earlier entry.
+COVERAGE_REJECTION_REASON_MARKERS: tuple[tuple[str, str], ...] = (
+    ("not_allowed_for_policy_type", COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE),
+    ("missing_coverage_code", COVERAGE_REASON_MISSING_CODE),
+    ("unknown code", COVERAGE_REASON_UNKNOWN_CODE),
+    ("family mismatch", COVERAGE_REASON_FAMILY_MISMATCH),
+    ("structure mismatch", COVERAGE_REASON_STRUCTURE_MISMATCH),
+    ("forbidden limit keys", COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS),
+    ("deductible is required", COVERAGE_REASON_DEDUCTIBLE_REQUIRED),
+)
+
+
+def coverage_rejection_reason_code(reason) -> str | None:
+    """The reason code of a stored rejection reason, or None for any other reason."""
+    text = str(reason or "").lower()
+    for marker, reason_code in COVERAGE_REJECTION_REASON_MARKERS:
+        if marker in text:
+            return reason_code
+    return None
+
+
+class CoverageCheck(tuple):
+    """``validate_coverage``'s ``(is_valid, message)`` pair, with its reason code.
+
+    It unpacks, compares, hashes and prints as the plain pair, so callers that
+    read ``(is_valid, message)`` see no change; ``reason_code`` is None when the
+    row is valid.
+    """
+
+    reason_code: str | None
+
+    def __new__(cls, is_valid: bool, message: str | None, reason_code: str | None = None):
+        check = super().__new__(cls, (is_valid, message))
+        check.reason_code = reason_code
+        return check
+
+    def __getnewargs__(self):
+        return (self[0], self[1], self.reason_code)
+
+    @property
+    def is_valid(self) -> bool:
+        return self[0]
+
+    @property
+    def message(self) -> str | None:
+        return self[1]
 
 
 def validate_coverage(cov_data):
     """
     STRICT VALIDATION: Enforces Registry Parity.
-    Returns (True, None) or (False, ErrorMessage).
+    Returns (True, None) or (False, ErrorMessage), as a ``CoverageCheck`` whose
+    ``reason_code`` says which rule failed.
     """
     code = cov_data.get("coverage_code")
     if not code or code not in COVERAGE_REGISTRY:
-        return False, f"Unknown Code: {code}"
+        return CoverageCheck(False, f"Unknown Code: {code}", COVERAGE_REASON_UNKNOWN_CODE)
 
     reg = COVERAGE_REGISTRY[code]
 
     # 1. Enforce Family Parity
     if cov_data.get("family") != reg["family"]:
-        return False, f"{code}: Family mismatch. Registry requires {reg['family']}"
+        return CoverageCheck(
+            False,
+            f"{code}: Family mismatch. Registry requires {reg['family']}",
+            COVERAGE_REASON_FAMILY_MISMATCH,
+        )
 
     # 2. Enforce Limit Structure Parity
     allowed_structures = set(reg.get("allowed_limit_structures") or [reg["limit_structure"]])
     if cov_data.get("limit_structure") not in allowed_structures:
-        return False, f"{code}: Structure mismatch. Registry requires {reg['limit_structure']}"
+        return CoverageCheck(
+            False,
+            f"{code}: Structure mismatch. Registry requires {reg['limit_structure']}",
+            COVERAGE_REASON_STRUCTURE_MISMATCH,
+        )
 
     # 3. Enforce Allowed Keys (Limits ⊆ Registry.allowed)
     limits = cov_data.get("limits", {}) or {}
@@ -323,16 +127,24 @@ def validate_coverage(cov_data):
 
     forbidden = present_keys - allowed
     if forbidden:
-        return False, f"{code}: Forbidden limit keys {forbidden}. Allowed: {allowed}"
+        return CoverageCheck(
+            False,
+            f"{code}: Forbidden limit keys {forbidden}. Allowed: {allowed}",
+            COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS,
+        )
 
     # 4. Strict Deductible Enforcement for Physical Damage
     if reg["limit_structure"] == LimitStructure.DEDUCTIBLE_ONLY:
         ded = cov_data.get("deductible")
         if ded is None:
             # Missing and an explicit zero deductible have different meanings.
-            return False, f"{code}: Deductible is required for {LimitStructure.DEDUCTIBLE_ONLY}"
+            return CoverageCheck(
+                False,
+                f"{code}: Deductible is required for {LimitStructure.DEDUCTIBLE_ONLY}",
+                COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
+            )
 
-    return True, None
+    return CoverageCheck(True, None)
 
 
 def is_coverage_allowed_for_policy_type(coverage_code, policy_type):

@@ -82,7 +82,8 @@ The commands below are starting points—adjust them after inspecting the affect
 | Architecture/runtime composition | `pytest tests/test_architecture_boundaries.py tests/test_application_services.py tests/test_platform_runtime.py tests/test_web_app.py -v` |
 | Extraction routing/invocation/PDF parsing | `pytest tests/test_document_routing.py tests/test_extraction_invoke.py tests/test_pdf_ops.py tests/test_pipeline_parse_error.py -v` |
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
-| Extraction library move and parity oracles | `pytest tests/library tests/test_product_profiles.py tests/test_cache_version.py -v` |
+| Extraction library move and parity oracles | `pytest tests/library tests/catalog tests/test_product_profiles.py tests/test_cache_version.py -v` |
+| Extraction product modules (scaffold, package contract, isolation); recipe in [`EXTRACTION.md`](EXTRACTION.md#adding-a-product-module) | `pytest tests/products tests/catalog -v`; boundary with `python -P -m pytest tests/library/test_import_boundary.py tests/products/test_product_boundaries.py -v` |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
 | Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_persistence_finalize.py -v` |
 | COI workflow and delivery | `pytest tests/test_application_services.py tests/test_bulk_logic.py tests/test_web_coi_gmail.py -v` |

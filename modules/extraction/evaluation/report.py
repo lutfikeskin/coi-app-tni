@@ -10,17 +10,19 @@ from pathlib import Path
 from typing import Any
 
 from .contract import (
-    COHORT_AUTHORITY,
-    DEFAULT_BASELINE_REPORT,
-    REPORT_SCHEMA_VERSION,
     _FROZEN_METRIC_PATHS,
     _FROZEN_QUALITY_PATHS,
     _HIGHER_IS_BETTER_PATHS,
+    COHORT_AUTHORITY,
+    DEFAULT_BASELINE_REPORT,
+    REPORT_SCHEMA_VERSION,
     _cache_identity_changed,
     _report_identity,
     _semantic_contract_changed,
+    product_baseline_report,
 )
 from .privacy import _public_m07_gate
+
 
 def _ratio(numerator: int, denominator: int) -> float | None:
     if denominator <= 0:
@@ -34,6 +36,7 @@ def _nearest_rank_percentile(values: list[int], percentile: float) -> int:
     ordered = sorted(values)
     rank = max(1, math.ceil(len(ordered) * percentile))
     return ordered[min(len(ordered) - 1, rank - 1)]
+
 
 def _group_metrics(checks: list[dict[str, Any]], category: str) -> dict[str, Any]:
     selected = [check for check in checks if check.get("category") == category]
@@ -169,13 +172,9 @@ def _coverage_metrics_from_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
             exhaustive_checks.extend(checks)
         else:
             non_exhaustive_case_count += 1
-        declared_checks.extend(
-            check for check in checks if not check.get("unexpected")
-        )
+        declared_checks.extend(check for check in checks if not check.get("unexpected"))
 
-    exhaustive_tp, _exhaustive_fn, exhaustive_fp = _coverage_presence_counts(
-        exhaustive_checks
-    )
+    exhaustive_tp, _exhaustive_fn, exhaustive_fp = _coverage_presence_counts(exhaustive_checks)
     declared_tp, declared_fn, _declared_fp = _coverage_presence_counts(declared_checks)
     if exhaustive_case_count == 0:
         precision = None
@@ -223,6 +222,7 @@ def _cohort_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         }
     return cohorts
 
+
 def _nested_metric(metrics: dict[str, Any], path: str) -> Any:
     current: Any = metrics
     for part in path.split("."):
@@ -239,9 +239,7 @@ def _metric_deltas(current: dict, baseline: dict) -> dict[str, Any]:
     for path in _FROZEN_METRIC_PATHS:
         current_value = _nested_metric(current_metrics, path)
         baseline_value = _nested_metric(baseline_metrics, path)
-        if isinstance(current_value, (int, float)) and isinstance(
-            baseline_value, (int, float)
-        ):
+        if isinstance(current_value, (int, float)) and isinstance(baseline_value, (int, float)):
             deltas[path] = round(current_value - baseline_value, 6)
     return deltas
 
@@ -304,10 +302,7 @@ def _quality_gate(
     complete_case_set = current_metrics.get("complete_case_set") is True
     current_case_count = current_metrics.get("case_count")
     available_case_count = current_metrics.get("available_case_count")
-    if (
-        available_case_count is not None
-        and current_case_count != available_case_count
-    ):
+    if available_case_count is not None and current_case_count != available_case_count:
         complete_case_set = False
     baseline_case_count = baseline_metrics.get("case_count")
     if (
@@ -322,8 +317,7 @@ def _quality_gate(
         regressions.append("semantic_contract_changed")
 
     exact_quality_parity = all(
-        _nested_metric(current_metrics, path)
-        == _nested_metric(baseline_metrics, path)
+        _nested_metric(current_metrics, path) == _nested_metric(baseline_metrics, path)
         for path in _FROZEN_QUALITY_PATHS
     )
     inherited_critical_parity = (
@@ -338,10 +332,19 @@ def _quality_gate(
         "regressions": list(dict.fromkeys(regressions)),
     }
 
-def _find_baseline(output_dir: Path, tier: str) -> Path | None:
+
+def _find_baseline(output_dir: Path, tier: str, product: str | None = None) -> Path | None:
+    """Return the baseline report to compare against, or None.
+
+    ACCURACY_BASELINE_REPORT wins. Otherwise a product run uses only its own
+    ``tests/accuracy_baselines/<product>.json`` and a run without a product uses
+    DEFAULT_BASELINE_REPORT. A baseline that records another product is refused.
+    """
     configured = os.getenv("ACCURACY_BASELINE_REPORT")
     if configured:
         candidates = [Path(configured)]
+    elif product is not None:
+        candidates = [product_baseline_report(product)]
     else:
         candidates = [DEFAULT_BASELINE_REPORT]
     del output_dir, tier
@@ -354,6 +357,9 @@ def _find_baseline(output_dir: Path, tier: str) -> Path | None:
         except (OSError, json.JSONDecodeError):
             continue
         metrics = candidate.get("metrics") or {}
+        recorded_product = (candidate.get("cohort") or {}).get("product")
+        if product is not None and recorded_product not in {None, product}:
+            continue
         if (
             candidate.get("live_execution")
             and metrics
@@ -378,6 +384,19 @@ def _render_markdown(report: dict) -> str:
         "",
         f"Cohort: `{report.get('cohort', {}).get('authority') or COHORT_AUTHORITY}`",
         "",
+    ]
+    cohort = report.get("cohort") or {}
+    if cohort.get("product"):
+        lines.extend(
+            [
+                f"Product: `{cohort['product']}` `{cohort.get('product_version')}` "
+                f"(catalog `{cohort.get('catalog_version')}`)",
+                "",
+            ]
+        )
+    if report.get("baseline_status") == "baseline_unavailable":
+        lines.extend(["Baseline: unavailable for this product", ""])
+    lines += [
         f"Sanitized fixtures: `{readiness['sanitized_count']}` declared, "
         f"`{readiness['available_sanitized_count']}` available / "
         f"`{readiness['required_release_fixture_count']}` required",
@@ -391,9 +410,7 @@ def _render_markdown(report: dict) -> str:
     if metrics:
         coverage = metrics.get("coverage") or {}
         precision = coverage.get("precision")
-        precision_display = (
-            "unavailable" if precision is None else precision
-        )
+        precision_display = "unavailable" if precision is None else precision
         lines.extend(
             [
                 "",
@@ -453,7 +470,11 @@ def _persist_report(report: dict, output_dir: Path = Path("artifacts")) -> dict:
     history_dir = output_dir / "extraction_evaluations"
     history_dir.mkdir(exist_ok=True)
 
-    baseline_path = _find_baseline(output_dir, report["tier"])
+    product = (report.get("cohort") or {}).get("product")
+    if product is None:
+        baseline_path = _find_baseline(output_dir, report["tier"])
+    else:
+        baseline_path = _find_baseline(output_dir, report["tier"], product)
     if baseline_path:
         try:
             baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
@@ -464,17 +485,17 @@ def _persist_report(report: dict, output_dir: Path = Path("artifacts")) -> dict:
                 "report": baseline_path.name,
                 **_baseline_comparison(report, baseline),
             }
-    if "m07_live_gate" in report:
-        report["m07_live_gate"] = _public_m07_gate(
-            report.get("m07_live_gate") or {}
+    if product is not None:
+        # A product without a measured baseline says so instead of comparing
+        # against another product's numbers.
+        report["baseline_status"] = (
+            "compared" if "baseline_comparison" in report else "baseline_unavailable"
         )
+    if "m07_live_gate" in report:
+        report["m07_live_gate"] = _public_m07_gate(report.get("m07_live_gate") or {})
 
     stamp = (
-        report["generated_at"]
-        .replace("-", "")
-        .replace(":", "")
-        .replace(".", "")
-        .replace("+", "_")
+        report["generated_at"].replace("-", "").replace(":", "").replace(".", "").replace("+", "_")
     )
     identity = _report_identity(report.get("contract"))
     history_path = history_dir / f"{stamp}_{report['tier']}_{identity}.json"

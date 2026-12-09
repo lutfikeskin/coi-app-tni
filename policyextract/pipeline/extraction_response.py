@@ -6,6 +6,11 @@ from typing import Any
 
 from policyextract._logging import logger
 from policyextract._util.vehicle import vin_for_storage
+from policyextract.registry.capabilities import (
+    COI_AUTO_LINE,
+    COI_GENERAL_LIABILITY_LINE,
+    has_capability,
+)
 
 from .extraction_types import ExtractionContext
 
@@ -143,12 +148,12 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
     classified_policy_type = (classification.get("policy_type") or "").lower()
     has_gl = bool(
         aggregated_limits.get("general_liability_limit")
-        or classified_policy_type == "general_liability"
+        or has_capability(classified_policy_type, COI_GENERAL_LIABILITY_LINE)
         or any("general" in (row.get("policy_type") or "").lower() for row in policy_rows)
     )
     has_auto = bool(
         aggregated_limits.get("liability_limit")
-        or classified_policy_type in {"personal_auto", "commercial_auto"}
+        or has_capability(classified_policy_type, COI_AUTO_LINE)
         or any("auto" in (row.get("policy_type") or "").lower() for row in policy_rows)
     )
 
