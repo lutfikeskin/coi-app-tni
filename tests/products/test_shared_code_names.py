@@ -72,9 +72,10 @@ _DISCOVERY = (
 )
 _PA_VALIDATOR = (
     "the old library path of Personal Auto's validator, which moved into its package "
-    "in Milestone 3d Phase 3 and is re-exported here; the path is pinned by the "
-    "import-boundary, moved-knowledge and profile tests, the profile imports through "
-    "it, and its product digest hashes it through the profile's external_hash_files"
+    "in Milestone 3d Phase 3 and is re-exported here; a removable Milestone 9 shim "
+    "since Milestone 4: nothing in the library imports through it and no cache "
+    "digest hashes it; the path is pinned by the import-boundary, moved-knowledge "
+    "and profile tests"
 )
 _MESSAGE = (
     "an example of a namespaced product-extension key in an error message; messages do not change"

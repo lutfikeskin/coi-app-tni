@@ -6,6 +6,7 @@ import re
 import pypdf
 
 from policyextract._logging import logger
+from policyextract.config import ExtractorConfig
 from policyextract.pdf.sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, read_pdf
 
 __all__ = ["EXTRACTED_TEXT_CHAR_BUDGET", "PdfProcessor"]
@@ -26,17 +27,35 @@ class PdfProcessor:
     validated the upload there, or made on first use by :meth:`_read_document`,
     which a host overrides to read with its own limits. Only ``create_slice``
     still parses in this process.
+
+    ``config`` supplies the limits of that first read: ``max_pages``,
+    ``pdf_sandbox_timeout_seconds`` and ``pdf_sandbox_max_memory_mb``. Without one
+    the processor uses the ``ExtractorConfig`` defaults, which are also
+    ``read_pdf``'s.
     """
 
-    def __init__(self, file_bytes: bytes, *, document: SandboxedPdf | None = None):
+    def __init__(
+        self,
+        file_bytes: bytes,
+        *,
+        document: SandboxedPdf | None = None,
+        config: ExtractorConfig | None = None,
+    ):
         self.file_bytes = file_bytes
         self._document = document
+        self._config = config if config is not None else ExtractorConfig()
         self._reader = None
         self._early_page_text: str | None = None
 
     def _read_document(self) -> SandboxedPdf:
-        """Read ``file_bytes`` in the sandbox with the library's default limits."""
-        return read_pdf(self.file_bytes, page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET)
+        """Read ``file_bytes`` in the sandbox with the limits of ``config``."""
+        return read_pdf(
+            self.file_bytes,
+            max_pages=self._config.max_pages,
+            page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET,
+            timeout_seconds=self._config.pdf_sandbox_timeout_seconds,
+            max_memory_mb=self._config.pdf_sandbox_max_memory_mb,
+        )
 
     @property
     def document(self) -> SandboxedPdf:

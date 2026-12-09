@@ -34,7 +34,7 @@ from policyextract.pdf.sandbox import (
     read_pdf,
     validate_page_count,
 )
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.synthetic_pdf import build_text_pdf
 
 CHILD = Path(sandbox.__file__).with_name("_sandbox_child.py")
 LINES = ["DECLARATIONS PAGE", "Named Insured: Example Freight LLC", "Auto Liability 1,000,000"]
@@ -120,6 +120,56 @@ def test_processor_reads_through_its_override_point_once() -> None:
     assert processor.document is given
     assert calls == [b"%PDF-host"]
     assert EXTRACTED_TEXT_CHAR_BUDGET == sandbox.PAGE_TEXT_CHAR_BUDGET == 200_000
+
+
+def test_processor_reads_with_the_limits_of_its_config(monkeypatch) -> None:
+    # Milestone 4 (the Milestone 3b deferral): the default reader passes the config's
+    # page cap, deadline and memory cap; without a config, the ExtractorConfig
+    # defaults, which are read_pdf's own.
+    from policyextract.pdf import ops
+
+    reads = []
+    given = SandboxedPdf(page_count=1, pages=(), metadata={})
+
+    def fake_read_pdf(content, **kwargs):
+        reads.append((content, kwargs))
+        return given
+
+    monkeypatch.setattr(ops, "read_pdf", fake_read_pdf)
+    config = ExtractorConfig(
+        max_pages=20, pdf_sandbox_timeout_seconds=45, pdf_sandbox_max_memory_mb=512
+    )
+
+    assert PdfProcessor(b"%PDF-default").document is given
+    assert PdfProcessor(b"%PDF-config", config=config).document is given
+
+    assert reads == [
+        (
+            b"%PDF-default",
+            {
+                "max_pages": 10,
+                "page_char_budget": EXTRACTED_TEXT_CHAR_BUDGET,
+                "timeout_seconds": 60,
+                "max_memory_mb": 1024,
+            },
+        ),
+        (
+            b"%PDF-config",
+            {
+                "max_pages": 20,
+                "page_char_budget": EXTRACTED_TEXT_CHAR_BUDGET,
+                "timeout_seconds": 45,
+                "max_memory_mb": 512,
+            },
+        ),
+    ]
+
+
+def test_processor_accepts_an_eleven_page_pdf_only_under_a_larger_page_cap() -> None:
+    eleven = _blank_pdf(11)
+    with pytest.raises(errors.PageLimitExceeded):
+        PdfProcessor(eleven).get_page_count()
+    assert PdfProcessor(eleven, config=ExtractorConfig(max_pages=20)).get_page_count() == 11
 
 
 # --- errors ------------------------------------------------------------------------

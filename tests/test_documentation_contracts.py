@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import ast
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_GUIDE = ROOT / "AGENTS.md"
@@ -106,3 +111,56 @@ def test_root_agent_guides_do_not_contain_local_or_stale_examples():
     text = ROOT_GUIDE.read_text(encoding="utf-8")
     offenders = sorted(fragment for fragment in forbidden_fragments if fragment in text)
     assert offenders == [], f"{ROOT_GUIDE.name} contains forbidden content: {offenders}"
+
+
+def _guide_section(heading: str) -> str:
+    text = ROOT_GUIDE.read_text(encoding="utf-8")
+    marker = f"\n{heading}\n"
+    assert text.count(marker) == 1, f"AGENTS.md needs one {heading!r} heading"
+    body = text.split(marker, 1)[1]
+    end = re.search(r"^#{1,3} ", body, re.MULTILINE)
+    return body[: end.start()] if end else body
+
+
+def test_code_map_names_the_library_and_its_import_boundary():
+    boundary_test = ROOT / "tests" / "library" / "test_import_boundary.py"
+    tree = ast.parse(boundary_test.read_text(encoding="utf-8"))
+    forbidden = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(getattr(target, "id", None) == "FORBIDDEN_TOP_LEVEL" for target in node.targets)
+    )
+    section = _guide_section("## Code map and quick commands")
+    (entry,) = [line for line in section.splitlines() if line.startswith("- `policyextract/`")]
+    named = ("core", "modules", "web", "worker", "integrations", "utils")
+    assert all(f"`{name}`" in entry for name in named)
+    assert set(named) <= set(forbidden)
+    assert "`tests/library/test_import_boundary.py`" in entry
+
+
+def test_the_only_pyproject_is_the_library_packaging_manifest():
+    git = shutil.which("git")
+    if git is None or not (ROOT / ".git").exists():
+        pytest.skip("needs git and a git checkout of the repository")
+    listed = subprocess.run(
+        [git, "ls-files", "--", "pyproject.toml", "*/pyproject.toml"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert listed == ["packaging/policyextract/pyproject.toml"]
+    section = _guide_section("## Linting and Formatting")
+    assert "The project has no `pyproject.toml`" not in section
+    assert "packaging manifest in `packaging/policyextract/`" in section
+    assert "Ruff stays\nconfigured only by `ruff.toml`" in section
+
+
+def test_provider_rule_names_when_a_provider_is_added():
+    section = " ".join(_guide_section("### Provider boundary").split())
+    assert (
+        "Do not add another provider merely to prove abstraction. A provider is added when a "
+        "customer requirement needs it and the evaluation shows it meets the release gate on "
+        "the customer's routes."
+    ) in section

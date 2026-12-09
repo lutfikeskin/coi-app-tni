@@ -58,7 +58,7 @@
     "actor_user_id": 7,
     "cached_input_tokens": 0,
     "completed_at": "<datetime>",
-    "config_fingerprint": "75db43f33b818935",
+    "config_fingerprint": "67359b84c12432e1",
     "contract_version": "2026.09.30.1",
     "correlation_id": "extract_rows_case_short_naic_0",
     "cost": 0.0011,

@@ -219,7 +219,7 @@ def test_coverage_display_order_groups_and_orders_by_vin():
 def test_contract_fingerprint_and_carrier_hints_digest_are_frozen():
     # tests/test_cache_version.py pins the same fingerprint; this keeps it with
     # the Milestone 2 oracles that every move commit runs.
-    assert extraction_contract_fingerprint() == "75db43f33b818935"
+    assert extraction_contract_fingerprint() == "67359b84c12432e1"
     assert static_carrier_hints_digest() == "bff43b78d526"
 
 

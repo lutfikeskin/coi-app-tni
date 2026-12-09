@@ -107,6 +107,10 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "taxonomy.py",
     _PACKAGE_ROOT / "contract.py",
     _PACKAGE_ROOT / "pipeline" / "policy_types.py",
+    # The PDF reader: page text feeds the routing hints, carrier matching, the
+    # strategy signals and assembly's text repairs, and its limits decide which
+    # PDFs are read (Milestone 4, maintainer answer 5).
+    _PACKAGE_ROOT / "pdf" / "ops.py",
     # has_capability and schema_family, which the gates above and the prompt and
     # schema builders call (Milestone 3d Phase 3).
     _PACKAGE_ROOT / "registry" / "capabilities.py",

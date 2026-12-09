@@ -12,7 +12,6 @@ the shared prompt and schema builders.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
 
 from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 from policyextract.prompting.prompts import FullPolicyPromptSpec
@@ -24,12 +23,6 @@ from .prompts import personal_auto_full_policy_prompt_spec
 @dataclass(frozen=True)
 class PersonalAutoProductProfile:
     policy_type: str = "personal_auto"
-    # Code this product runs from outside its package, relative to the library
-    # root: validate_result imports the validator through its old library path,
-    # policyextract/validation/personal_auto.py, now a re-export of this package's
-    # validators module. The product digest (policyextract.pipeline.cache_version)
-    # hashes it with the package files.
-    external_hash_files: ClassVar[tuple[str, ...]] = ("validation/personal_auto.py",)
 
     def response_schema(self, extraction_goal: str) -> dict:
         # Read at call time, so the module attribute is the one source.
@@ -50,10 +43,9 @@ class PersonalAutoProductProfile:
         return None
 
     def validate_result(self, final_result: dict, context=None, processor=None):
-        # Imported on first use, through the old library path, as before the
-        # validator moved into this package's validators module, which the
-        # manifest names.
-        from policyextract.validation.personal_auto import validate_personal_auto
+        # Imported on first use, from this package's validators module, which the
+        # manifest names and the product digest hashes with the package files.
+        from policyextract.products.personal_auto.validators import validate_personal_auto
 
         return validate_personal_auto(final_result, context, processor)
 

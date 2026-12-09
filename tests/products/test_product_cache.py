@@ -29,8 +29,8 @@ from policyextract.products.personal_auto import prompts as personal_auto_prompt
 from policyextract.products.product_profiles import registered_product_types
 from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
 from policyextract.registry import build_registry, default_manifest_sources, default_registry
-from tests.library.support.replay_provider import ReplayProvider
-from tests.library.support.synthetic_pdf import build_text_pdf
+from policyextract.testing.replay_provider import ReplayProvider
+from policyextract.testing.synthetic_pdf import build_text_pdf
 from tests.library.test_pipeline_replay import (
     CA_DEC,
     CA_DEC_LINES,
@@ -238,7 +238,12 @@ def test_a_product_digest_hashes_its_package_files_and_external_code():
     for product in _CASES_OF:
         names = {path.name for path in cache_version._product_hash_files(product)}
         assert {"VERSION", "manifest.py", "validators.py", "prompts.py"} <= names, product
-    assert root / "validation" / "personal_auto.py" in cache_version._product_hash_files(
+    # Milestone 4 (maintainer answer 2): the Personal Auto profile imports its
+    # validator from its package and names no external code, so the old library path
+    # left its digest; it was `in _product_hash_files("personal_auto")` before.
+    # tests/test_cache_version.py::test_a_profile_can_still_name_code_outside_its_package
+    # keeps the external_hash_files hook tested.
+    assert root / "validation" / "personal_auto.py" not in cache_version._product_hash_files(
         "personal_auto"
     )
     assert root / "validation" / "personal_auto.py" not in (

@@ -72,6 +72,8 @@ FORBIDDEN_TOP_LEVEL = (
     "boto3",
     "fitz",
     "pymupdf",
+    # Test-only (requirements-dev.txt); the wheel does not install it.
+    "jsonschema",
 )
 
 # Paths relative to the package's parent directory, e.g. "policyextract/x.py".
@@ -634,6 +636,38 @@ def test_library_walk_imports_the_catalog_registry_and_manifests(tmp_path: Path)
         "policyextract.products.legacy_stubs.manifest",
     } <= expected
     missing = sorted(expected - imported)
+    assert not missing, f"not imported by the guarded walk: {missing}\n{_output(result)}"
+
+
+# Milestone 4 ships the testing helpers (ReplayProvider, build_text_pdf, the replay
+# fixtures and demo_extraction) inside the library. The guarded walk must import every
+# one of their modules, so they obey the same boundary as the rest of the package.
+_MILESTONE_4_TESTING_MODULES = frozenset(
+    {
+        "policyextract.testing",
+        "policyextract.testing.demo",
+        "policyextract.testing.replay_fixtures",
+        "policyextract.testing.replay_provider",
+        "policyextract.testing.synthetic_pdf",
+    }
+)
+
+
+def test_library_walk_imports_the_testing_helpers(tmp_path: Path) -> None:
+    init_file, search_path = _library_location()
+    package_dir = init_file.parent
+
+    result = _run_import_guard(LIBRARY_PACKAGE, search_path, cwd=tmp_path)
+
+    assert result.returncode == 0, _output(result)
+    expected: set[str] = set()
+    for path in _package_sources(package_dir / "testing"):
+        parts = path.relative_to(package_dir).with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        expected.add(".".join((LIBRARY_PACKAGE, *parts)))
+    assert expected == _MILESTONE_4_TESTING_MODULES
+    missing = sorted(expected - _walk_imported_modules(result))
     assert not missing, f"not imported by the guarded walk: {missing}\n{_output(result)}"
 
 

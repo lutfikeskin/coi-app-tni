@@ -69,9 +69,9 @@ Also run the smallest affected-domain tests while iterating; the full determinis
 
 ## Running the CI jobs locally
 
-`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`). On Windows, run it from Git Bash.
+`scripts/run_ci_locally.sh` runs the pull request CI jobs on this machine the way GitHub Actions runs them: `ruff`, `provider-free`, `chromium-e2e`, `postgresql`, `library`, `library-latest-dependencies`, and `image-smoke`. Name jobs to run only those (`scripts/run_ci_locally.sh ruff provider-free`). On Windows, run it from Git Bash.
 
-It uses a Python 3.12 venv with `requirements.lock` installed, `.venv-ci` in the main checkout by default (`CI_VENV` to change it); `--sync` creates or updates it and installs Playwright's Chromium. `postgresql` needs a local PostgreSQL reachable as your user (`PG_ADMIN_URL`) and uses a throwaway `coi_ci_local` database; `image-smoke` needs Docker running. A job whose tool is missing is reported as SKIPPED, never as passed.
+It uses a Python 3.12 venv with `requirements.lock` installed, `.venv-ci` in the main checkout by default (`CI_VENV` to change it); `--sync` creates or updates it and installs Playwright's Chromium. `postgresql` needs a local PostgreSQL reachable as your user (`PG_ADMIN_URL`) and uses a throwaway `coi_ci_local` database; `image-smoke` needs Docker running. `library` runs `scripts/check_library_isolated.py` on the venv's Python only (CI runs it on 3.11, 3.12 and 3.13, on Linux and Windows) and needs the package index; `library-latest-dependencies` runs it with `--unconstrained` (CI: 3.13 on Linux). A job whose tool is missing is reported as SKIPPED, never as passed.
 
 ## Focused checks by change area
 
@@ -84,6 +84,7 @@ The commands below are starting points—adjust them after inspecting the affect
 | Extraction run, corrections, or no-op provenance | `pytest tests/test_extraction_runs.py tests/test_extraction_corrections.py tests/test_extracted_field_persistence.py -v` |
 | Extraction library move and parity oracles | `pytest tests/library tests/catalog tests/test_product_profiles.py tests/test_cache_version.py -v` |
 | Extraction product modules (scaffold, package contract, isolation); recipe in [`EXTRACTION.md`](EXTRACTION.md#adding-a-product-module) | `pytest tests/products tests/catalog -v`; boundary with `python -P -m pytest tests/library/test_import_boundary.py tests/products/test_product_boundaries.py -v` |
+| Extraction library wheel (packaging, isolated install) | `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`; then `python scripts/check_library_isolated.py`, which builds the wheel with `scripts/build_library.py` under `artifacts/`, installs it into a fresh venv, runs `tests/library` there (tests that need the app are skipped) and the no-key demo |
 | Coverage, canonical limits, GL flat repair | `pytest tests/test_coverage_persistence.py tests/test_policy_limits.py tests/test_policy_limits_gl.py tests/test_extraction_canonical.py -v` |
 | Policy review and update diff | `pytest tests/test_policy_update_diff.py tests/test_policy_persistence_finalize.py -v` |
 | COI workflow and delivery | `pytest tests/test_application_services.py tests/test_bulk_logic.py tests/test_web_coi_gmail.py -v` |
@@ -98,6 +99,31 @@ The commands below are starting points—adjust them after inspecting the affect
 | Revision backfill | `pytest tests/test_policy_revision_backfill.py tests/test_policy_revision_backfill_postgres.py -v` |
 | PostgreSQL bootstrap | `pytest tests/test_stamp_alembic_head.py tests/test_postgres_integration.py tests/test_postgres_lifecycle.py -v` |
 | Documentation contracts | `pytest tests/test_documentation_contracts.py -v` |
+
+## Extraction library wheel
+
+The library `policyextract/` ships as a wheel built from `packaging/policyextract/` (its `pyproject.toml`, `README.md` and `LICENSE`); how callers use it is in [`EXTRACTION.md`](EXTRACTION.md#using-the-library). Both scripts need `build` from `requirements-dev.txt` and the package index, because `build` installs the hatchling backend into an isolated environment. They write only under the ignored `artifacts/` and recreate their folders on each run.
+
+Build the wheel and the sdist into `artifacts/library-build/dist/` (the script prints the wheel's path):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_library.py
+```
+
+Check the wheel outside the repository:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_library_isolated.py
+```
+
+It builds both, checks the wheel's file list (every file of `policyextract/`, nothing else, no bytecode, neither the scaffold nor the package contract), installs the wheel with the `gemini` extra and pytest into a fresh `artifacts/library-venv/` constrained by `requirements.lock`, and compares the installed copy's `CACHE_VERSION`, product digests, contract fingerprint and carrier hints digest with the source tree's, and the `to_dict()` of each of the three shipped fixtures run through the installed `Extractor`. It then runs a copy of `tests/library/` from `artifacts/library-tests/` with `-P` and no repository on the import path (tests that need the application are skipped; `tests/library/_isolation.py` lists them) and the no-key demo with sockets disabled. The skipped tests include the replay oracle (`test_pipeline_replay.py`), `test_public_api.py`, `test_runner_without_app.py` and `test_testing_helpers.py`, because they import the application's oracle and pricing table; in the isolated run the public API is covered by the fixture comparison and the demo, and the full oracles run only in the repository. A passing run ends with:
+
+```text
+disposition=PASS product=commercial_auto document_type=declarations_page coverages=3 provider_calls=1
+library isolated check: OK
+```
+
+`--unconstrained` installs without `requirements.lock`, at the newest versions the wheel's lower bounds allow (what another project gets); other arguments after the script name go to the isolated pytest run, for example `--basetemp=<a folder outside the repository>`. The `library` job in `.github/workflows/extraction-quality.yml` runs the same script on Python 3.11, 3.12 and 3.13, on Linux and Windows, and the `library-latest-dependencies` job runs it with `--unconstrained` on Python 3.13 on Linux, so a new major version of `pypdf`, `filelock` or `google-genai` that breaks the library shows there; `scripts/run_ci_locally.sh library library-latest-dependencies` runs both on the CI venv's Python only. macOS is not covered, because the PDF reader's resource limits have not been checked there. When a change touches `packaging/`, the build scripts or what the wheel must ship, also run `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`.
 
 ## Extraction accuracy
 
