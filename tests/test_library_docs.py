@@ -277,10 +277,16 @@ def test_only_a_version_tag_publishes_the_library() -> None:
         path.name: path.read_text(encoding="utf-8")
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
     }
-    publishers = ("gh release", "action-gh-release", "upload-artifact")
+    publishers = ("gh release", "action-gh-release")
     assert [name for name, text in workflows.items() if any(p in text for p in publishers)] == [
         "library-release.yml"
     ]
+    # Other workflows may keep short-lived run artifacts (the Claude review keeps its
+    # transcript), but none may upload the library build.
+    uploaders = [name for name, text in workflows.items() if "upload-artifact" in text]
+    for name in uploaders:
+        assert "library-build" not in workflows[name], name
+        assert "policyextract" not in workflows[name], name
     release = workflows["library-release.yml"]
     trigger = release[release.index("\non:") : release.index("\n# Two pushes")]
     assert _flat(trigger) == 'on: push: tags: - "policyextract-v*"'
