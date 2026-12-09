@@ -379,7 +379,7 @@ it must not be used on PostgreSQL.
 
 Before a schema release, test the empty database upgrade and the supported
 current database baseline. Keep provider calls outside open database
-transactions and verify the invariants documented in [`DATABASE.md`](DATABASE.md).
+transactions.
 
 ### Legacy imports and revision backfill
 
@@ -541,5 +541,24 @@ rotate the relevant secret in the approved secret store, disable affected
 provider operations, reconcile ambiguous external operations, and preserve
 sanitized audit, job, and correlation evidence. Keep malicious uploads
 quarantined and inaccessible. For an authorization bypass or data disclosure,
-disable the affected workflow while the issue is investigated. See
-[`SECURITY.md`](SECURITY.md) for the control requirements.
+disable the affected workflow while the issue is investigated.
+
+## Turning on the in-app assistant
+
+The admin-only assistant is off by default (`AGENT_ENABLED=false`).
+
+1. Run `alembic upgrade head`.
+2. Confirm that the provider's data-processing terms (Google for `gemini`,
+   Anthropic for `anthropic`) cover customer data in chats.
+3. Run the live evaluation on synthetic data from a shell without
+   `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*` (the script refuses to
+   start while any is set and builds its own SQLite database per scenario):
+   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=gemini-3.1-flash-lite GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`,
+   or `AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 ANTHROPIC_API_KEY=... python scripts/run_agent_evaluation.py`.
+   Read the answers for scenarios marked `judge`.
+4. Set `AGENT_ENABLED=true`, `AGENT_PROVIDER`, `AGENT_MODEL` and the provider's
+   API key on the web service (see [`CONFIGURATION.md`](CONFIGURATION.md)) and
+   redeploy. Replies should stream word by word; if they arrive at once, the
+   proxy is buffering.
+5. To turn it off, set `AGENT_ENABLED=false` and restart the web service.
+   Running replies stop and release their token reservation. Keep the tables.

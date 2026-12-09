@@ -3,8 +3,7 @@
 This page lists the environment variables the application reads, what each
 one controls, and which service processes need it. Process
 topology, health checks, and backups are covered in
-[`OPERATIONS.md`](OPERATIONS.md); security controls are in
-[`SECURITY.md`](SECURITY.md).
+[`OPERATIONS.md`](OPERATIONS.md).
 
 Keep every value marked **secret** in the host's secret store, never in
 source control, images, or logs.
@@ -114,7 +113,7 @@ In the Google Cloud project that owns the OAuth client:
 | `PORT` | `8080` | Listen port (read by `scripts/start.sh`). |
 | `WEB_SESSION_ABSOLUTE_HOURS` | `8` | Maximum session lifetime (max 168). |
 | `WEB_SESSION_IDLE_MINUTES` | `60` | Idle timeout (max 1440). |
-| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up (see SECURITY.md). |
+| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up. |
 | `WEB_MUTATION_RATE_LIMIT` | `60` | Write requests allowed per user per minute. Shared across web workers only when `REDIS_URL` is set. |
 | `WEB_AUTH_RATE_LIMIT` | `20` | Anonymous `GET /auth/login` and `/auth/callback` requests allowed per client address per minute. Each sign-in start writes a row, so this bounds that table alongside the scheduled purge. |
 | `WEB_REQUIRE_GOOGLE_AUTH_TIME` | `false` | When `true`, a Google sign-in that does not report `auth_time` is never treated as recent: the session starts outside the recent-auth window, and a step-up re-sign-in without the claim is refused. Turn on after enabling "Session age claims" for the OAuth app. |
@@ -125,7 +124,7 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. Railway fills it from `RAILWAY_GIT_COMMIT_SHA` when unset; every other host must set it. |
 | `WEB_NOTIFICATION_POLL_SECONDS` | `120` | How often an open, visible tab refreshes the notification bell (30 to 3600). |
 | `AUTO_APPROVED_DOMAINS` | empty | Comma-separated email domains whose users are approved automatically on first sign-in. Others wait for admin approval. |
-| `VIN_DECODE_ENABLED` | `true` | Look up vehicle model and body class through the public NHTSA vPIC API when extraction leaves them blank. This sends full VINs to NHTSA (see SECURITY.md). Set to `false` to keep VINs in-house; missing models then stay blank. |
+| `VIN_DECODE_ENABLED` | `true` | Look up vehicle model and body class through the public NHTSA vPIC API when extraction leaves them blank. This sends full VINs to NHTSA. Set to `false` to keep VINs in-house; missing models then stay blank. |
 
 ## Background jobs
 
@@ -188,7 +187,7 @@ Size PostgreSQL `max_connections` for
 
 ## In-app assistant
 
-Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
+Off by default. Activation steps: [Turning on the in-app assistant](OPERATIONS.md#turning-on-the-in-app-assistant).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -203,7 +202,7 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 ## Bitrix chat bot
 
 Optional. The `bitrix-bot` role answers staff in Bitrix24 chat with the
-in-app assistant (feature details in [`IN_APP_AGENT.md`](IN_APP_AGENT.md)).
+in-app assistant.
 Give it the same environment as `web`, including the `AGENT_*` variables, the
 provider's API key and `BITRIX_WEBHOOK_URL` (the CRM tools use it), plus the
 variables below. Run exactly one instance.

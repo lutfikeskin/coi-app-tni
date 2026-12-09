@@ -1909,7 +1909,7 @@ def _apply_sqlite_compatibility_upgrades(connection) -> None:
     # Milestone 4 revision provenance: legacy SQLite files receive the new
     # nullable source columns and composite tenant-safe FK-target indexes
     # additively. (Foreign keys on an existing policy_revisions table can
-    # only arrive through `alembic upgrade head`; see docs/DATABASE.md.)
+    # only arrive through `alembic upgrade head`.)
     if "policy_revisions" in table_names:
         revision_cols = {c["name"] for c in insp.get_columns("policy_revisions")}
         if "source_document_id" not in revision_cols:

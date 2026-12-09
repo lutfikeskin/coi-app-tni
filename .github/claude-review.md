@@ -5,8 +5,9 @@ of the codebase; this brief only orients you and says what a finished review loo
 
 ## Orientation
 
-- AGENTS.md (CLAUDE.md imports it) holds the project's rules. docs/ has the system docs;
-  read what the diff touches.
+- AGENTS.md (CLAUDE.md imports it) holds what no check catches; the other rules are
+  tests (tests/test_repository_rules.py, tests/test_architecture_boundaries.py) and
+  ruff.toml. docs/ holds only operator runbooks; the code and tests are the reference.
 - The app is a FastAPI / Jinja / HTMX insurance agency system in production. Wrong
   certificate data, cross-tenant access and leaked policy data are the costly failures.
 - The extraction pipeline is becoming a standalone library, `policyextract/`, in a stack of
