@@ -37,13 +37,35 @@ def _is_within(module: str, packages: tuple[str, ...]) -> bool:
     return any(module == package or module.startswith(f"{package}.") for package in packages)
 
 
+def _tracked_files(*patterns: str) -> list[str]:
+    git = shutil.which("git")
+    if git is None or not (ROOT / ".git").exists():
+        pytest.skip("needs git and a git checkout of the repository")
+    result = subprocess.run(
+        [git, "ls-files", "-z", "--", *patterns],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    )
+    return sorted(path for path in result.stdout.decode().split("\0") if path)
+
+
 # --- Tooling ---------------------------------------------------------------
 
 
+LIBRARY_MANIFEST = "packaging/policyextract/pyproject.toml"
+
+
 def test_ruff_is_the_only_python_lint_and_format_configuration():
-    competing = ("pyproject.toml", "setup.cfg", ".flake8", ".isort.cfg", "tox.ini", ".pylintrc")
+    competing = ("setup.cfg", ".flake8", ".isort.cfg", "tox.ini", ".pylintrc")
     present = sorted(name for name in competing if (ROOT / name).exists())
     assert present == [], f"ruff.toml is the only lint/format config; remove {present}"
+    pyprojects = _tracked_files("pyproject.toml", "*/pyproject.toml")
+    assert pyprojects == [LIBRARY_MANIFEST], (
+        "the library's packaging manifest is the only pyproject"
+    )
+    manifest = (ROOT / LIBRARY_MANIFEST).read_text(encoding="utf-8")
+    assert "[tool.ruff" not in manifest, "configure Ruff only in ruff.toml"
 
 
 # --- Layering --------------------------------------------------------------
@@ -312,16 +334,7 @@ TRACKED_PDF_DIRECTORIES = {"data"}
 
 
 def test_no_customer_documents_are_tracked():
-    git = shutil.which("git")
-    if git is None or not (ROOT / ".git").exists():
-        pytest.skip("not a git checkout")
-    result = subprocess.run(
-        [git, "ls-files", "-z", "--", "*.pdf", "*.PDF"],
-        cwd=ROOT,
-        capture_output=True,
-        check=True,
-    )
-    tracked = [p for p in result.stdout.decode().split("\0") if p]
+    tracked = _tracked_files("*.pdf", "*.PDF")
     misplaced = sorted(p for p in tracked if Path(p).parts[0] not in TRACKED_PDF_DIRECTORIES)
     assert misplaced == [], f"PDFs may only be tracked under {TRACKED_PDF_DIRECTORIES}: {misplaced}"
 

@@ -23,8 +23,8 @@ for `python`, and run the full suite from a fresh OS temporary directory:
 private-corpus tests reject a `tmp_path` inside the repository.
 
 `scripts/run_ci_locally.sh` runs the pull-request CI jobs on this machine
-(`ruff`, `provider-free`, `chromium-e2e`, `postgresql`, `image-smoke`); on
-Windows run it from Git Bash.
+(`ruff`, `provider-free`, `chromium-e2e`, `postgresql`, `library`,
+`library-latest-dependencies`, `image-smoke`); on Windows run it from Git Bash.
 
 ## Dependency lock
 
@@ -63,6 +63,7 @@ For the browser suite on PostgreSQL, create a fresh empty database, run
 
 ```bash
 python scripts/run_extraction_evaluation.py                        # provider-free readiness
+python scripts/run_extraction_evaluation.py --product commercial_auto  # one product vs tests/accuracy_baselines/<product>.json
 ACCURACY_ALLOW_LIVE=1 python scripts/run_extraction_evaluation.py  # live; needs GEMINI_API_KEY and ACCURACY_MAX_PROVIDER_COST_USD
 ```
 
@@ -74,3 +75,28 @@ To promote a reviewed, deidentified fixture, prepare an external bundle
 `python scripts/promote_evaluation_fixture.py --bundle <abs-path> --reviewer <id> --confirm-deidentified`,
 then add `--apply` (and `--replace` for an existing fixture). Never commit
 customer PDFs.
+
+## Extraction library wheel
+
+The library `policyextract/` ships as a wheel built from `packaging/policyextract/` (its `pyproject.toml`, `README.md` and `LICENSE`); how callers use it is in [`EXTRACTION.md`](EXTRACTION.md#using-the-library). Both scripts need `build` from `requirements-dev.txt` and the package index, because `build` installs the hatchling backend into an isolated environment. They write only under the ignored `artifacts/` and recreate their folders on each run.
+
+Build the wheel and the sdist into `artifacts/library-build/dist/` (the script prints the wheel's path):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\build_library.py
+```
+
+Check the wheel outside the repository:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_library_isolated.py
+```
+
+It builds both, checks the wheel's file list (every file of `policyextract/`, nothing else, no bytecode, neither the scaffold nor the package contract), installs the wheel with the `gemini` extra and pytest into a fresh `artifacts/library-venv/` constrained by `requirements.lock`, and compares the installed copy's `CACHE_VERSION`, product digests, contract fingerprint and carrier hints digest with the source tree's, and the `to_dict()` of each of the three shipped fixtures run through the installed `Extractor`. It then runs a copy of `tests/library/` from `artifacts/library-tests/` with `-P` and no repository on the import path (tests that need the application are skipped; `tests/library/_isolation.py` lists them) and the no-key demo with sockets disabled. The skipped tests include the replay oracle (`test_pipeline_replay.py`), `test_public_api.py`, `test_runner_without_app.py` and `test_testing_helpers.py`, because they import the application's oracle and pricing table; in the isolated run the public API is covered by the fixture comparison and the demo, and the full oracles run only in the repository. A passing run ends with:
+
+```text
+disposition=PASS product=commercial_auto document_type=declarations_page coverages=3 provider_calls=1
+library isolated check: OK
+```
+
+`--unconstrained` installs without `requirements.lock`, at the newest versions the wheel's lower bounds allow (what another project gets); other arguments after the script name go to the isolated pytest run, for example `--basetemp=<a folder outside the repository>`. The `library` job in `.github/workflows/extraction-quality.yml` runs the same script on Python 3.11, 3.12 and 3.13, on Linux and Windows, and the `library-latest-dependencies` job runs it with `--unconstrained` on Python 3.13 on Linux, so a new major version of `pypdf`, `filelock` or `google-genai` that breaks the library shows there; `scripts/run_ci_locally.sh library library-latest-dependencies` runs both on the CI venv's Python only. macOS is not covered, because the PDF reader's resource limits have not been checked there. When a change touches `packaging/`, the build scripts or what the wheel must ship, also run `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`.

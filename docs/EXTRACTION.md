@@ -377,7 +377,7 @@ Then run the closure suite (above).
 
 ## Privacy and operational boundaries
 
-The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage; see [`IDENTIFIER_PROTECTION.md`](IDENTIFIER_PROTECTION.md) for the current status of that design. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
+The current pipeline sends the uploaded PDF to Gemini through the adapter after local validation. The main branch does not include an identifier-redaction stage, so policy identifiers in the uploaded document are visible to the provider. Any future redaction belongs at the provider boundary, before upload. Don't send customer documents to another OCR or AI service as a workaround without explicit authorization. Never log or paste policy numbers, VINs, names, addresses, license numbers, raw provider responses, or PDF bytes into telemetry, tickets, or test output.
 
 ## Evidence
 

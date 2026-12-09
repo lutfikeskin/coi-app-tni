@@ -26,7 +26,6 @@ RETIRED_AUTHORITIES = {
     # Removed in favor of tests after the agent-text ablation (2026-12).
     "docs/ARCHITECTURE.md",
     "docs/DATABASE.md",
-    "docs/EXTRACTION.md",
     "docs/SECURITY.md",
     "docs/IDENTIFIER_PROTECTION.md",
     "docs/IN_APP_AGENT.md",
@@ -110,3 +109,13 @@ def test_retired_authorities_are_not_presented_as_current():
         text = path.read_text(encoding="utf-8")
         present = sorted(retired for retired in RETIRED_AUTHORITIES if retired in text)
         assert present == [], f"{path.relative_to(ROOT)} presents retired authorities: {present}"
+
+
+def test_agent_guide_keeps_the_approved_provider_rule():
+    # The maintainer approved this rule with the library's public API (#177).
+    text = " ".join(ROOT_GUIDE.read_text(encoding="utf-8").split())
+    assert (
+        "Do not add another provider merely to prove abstraction. A provider is added when a "
+        "customer requirement needs it and the evaluation shows it meets the release gate on "
+        "the customer's routes."
+    ) in text
