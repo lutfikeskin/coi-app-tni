@@ -2,25 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-import json
 import copy
+import json
+from typing import Any
 
 import pandas as pd
 
 from core.application.policy_normalization import (
     ACCOUNT_TYPE_BY_POLICY,
+    adapt_extraction_coverages,
     build_extraction_extras_json,
+    normalize_ingestion_dates,
     overlay_coi_summary_limits_into_policy,
     reconcile_flat_limits_into_coverages,
-    normalize_ingestion_dates,
-    adapt_extraction_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
 from core.collection_compare import normalize_driver_record
 from core.coverage_persistence import append_coverage_from_dict, norm_vin
 from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
+from core.duplicate_detection import is_geico_zero_suffix_variant
 from core.policy_limits import derive_coverage_flags
 from core.premium_metadata import apply_extraction_premium_metadata
 from utils.naic_utils import normalize_policy_naic_fields
@@ -60,16 +60,18 @@ def normalize_policy_data(
             # Pass-through existing ORM vehicles without re-normalizing,
             # preserving already-persisted display case for COI and other
             # canonical reads that echo the current projection.
-            vehicles.append({
-                "year": row.year,
-                "make": row.make,
-                "model": row.model,
-                "vin": row.vin,
-                "gvw": row.gvw,
-                "vehicle_type": row.vehicle_type,
-                "chassis": row.chassis,
-                "body": row.body,
-            })
+            vehicles.append(
+                {
+                    "year": row.year,
+                    "make": row.make,
+                    "model": row.model,
+                    "vin": row.vin,
+                    "gvw": row.gvw,
+                    "vehicle_type": row.vehicle_type,
+                    "chassis": row.chassis,
+                    "body": row.body,
+                }
+            )
         elif isinstance(row, dict) and (row.get("vin") or row.get("make")):
             vehicles.append(normalize_vehicle_record(row, skip_nhtsa=skip_nhtsa))
     raw_drivers = extraction_result.get("drivers", [])
@@ -99,7 +101,10 @@ def normalize_policy_data(
 
 def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
     """One full replacement, shared by extraction preview and persistence."""
-    from core.canonical_policy.adapters import content_from_normalized_payload, content_to_policy_projection
+    from core.canonical_policy.adapters import (
+        content_from_normalized_payload,
+        content_to_policy_projection,
+    )
 
     source = copy.deepcopy(extraction_result)
     normalize_ingestion_dates(source.setdefault("policy", {}))
@@ -115,7 +120,17 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     projection = content_to_policy_projection(content_from_normalized_payload(normalized))
     normalized["policy"].update(projection.pop("policy"))
     # Preserve the established policy-number display exception.
-    normalized["policy"]["policy_number"] = source["policy"].get("policy_number")
+    policy_number = source["policy"].get("policy_number")
+    if existing is not None and is_geico_zero_suffix_variant(
+        policy_number,
+        source["policy"].get("carrier_name"),
+        existing.policy_number,
+        existing.carrier_name,
+    ):
+        # The same GEICO policy printed with or without "-00": keep the stored
+        # form so re-uploading the other form is not a policy-number change.
+        policy_number = existing.policy_number
+    normalized["policy"]["policy_number"] = policy_number
     normalized.update(projection)
     return normalized
 
@@ -241,7 +256,9 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
         from modules.extraction.coverage_backfill import synthesize_missing_coverages
 
         synth = synthesize_missing_coverages(
-            existing=[], flat=data, policy_type=data.get("policy_type"),
+            existing=[],
+            flat=data,
+            policy_type=data.get("policy_type"),
         )
         if synth:
             for entry in synth:

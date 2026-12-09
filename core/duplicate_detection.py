@@ -62,6 +62,18 @@ def _policy_summary(policy: Policy | None) -> dict[str, Any] | None:
     }
 
 
+def is_geico_zero_suffix_variant(
+    number: Any, carrier_name: Any, other_number: Any, other_carrier_name: Any
+) -> bool:
+    """True when two numbers differ only by GEICO's "-00" suffix."""
+    if not (_is_geico(carrier_name) and _is_geico(other_carrier_name)):
+        return False
+    if normalize_policy_number(number) == normalize_policy_number(other_number):
+        return False
+    key = policy_number_match_key(number, carrier_name)
+    return key is not None and key == policy_number_match_key(other_number, other_carrier_name)
+
+
 @dataclass
 class DuplicateDetectionResult:
     status: str
