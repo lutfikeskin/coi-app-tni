@@ -107,6 +107,27 @@ def test_assistant_core_keeps_model_sdks_in_its_integration():
     )
 
 
+TRACEBACK_LOGGING = re.compile(r"logger\.exception\(|exc_info\s*=\s*True|\.opt\(exception")
+# A traceback from assistant code can carry prompts, answers or tool results in
+# its frames. These two log failed retention deletes, which carry none.
+ASSISTANT_TRACEBACK_ALLOWLIST = {"core/application/agent/plugin.py": 2}
+
+
+def test_assistant_code_does_not_log_tracebacks():
+    counts = {}
+    for directory in (ROOT / "core" / "application" / "agent", ROOT / "integrations" / "agent"):
+        for path in _python_files(directory):
+            found = len(TRACEBACK_LOGGING.findall(path.read_text(encoding="utf-8")))
+            if found:
+                counts[path.relative_to(ROOT).as_posix()] = found
+    grown = {
+        name: found
+        for name, found in counts.items()
+        if found > ASSISTANT_TRACEBACK_ALLOWLIST.get(name, 0)
+    }
+    assert grown == {}, f"log status and counts, not tracebacks, in assistant code: {grown}"
+
+
 WEB_ADAPTERS = (ROOT / "web" / "routes", ROOT / "web" / "presenters")
 ORM_MODULES = ("core.database", "core.agent_models", "core.bitrix_bot_models", "core.history_model")
 # Routes and presenters that already read ORM models directly. Do not add more:

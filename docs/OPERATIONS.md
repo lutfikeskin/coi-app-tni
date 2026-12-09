@@ -543,6 +543,13 @@ sanitized audit, job, and correlation evidence. Keep malicious uploads
 quarantined and inaccessible. For an authorization bypass or data disclosure,
 disable the affected workflow while the issue is investigated.
 
+## Tenancy
+
+The web application runs with a default tenant context as a single-tenant
+deployment. Tenant columns and constraints exist in the domain, but they do not
+yet establish complete multi-tenant isolation across every legacy path: don't
+host a second agency on the same deployment.
+
 ## Turning on the in-app assistant
 
 The admin-only assistant is off by default (`AGENT_ENABLED=false`).

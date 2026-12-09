@@ -30,7 +30,6 @@ RETIRED_AUTHORITIES = {
     "docs/SECURITY.md",
     "docs/IDENTIFIER_PROTECTION.md",
     "docs/IN_APP_AGENT.md",
-    "docs/agent/",
     "docs/page-contracts/",
 }
 PRIVATE_DIRECTORIES = tuple(DOCS / name for name in ("execplans", "prompts", "history", "audits"))
