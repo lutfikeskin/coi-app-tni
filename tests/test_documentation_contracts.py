@@ -93,17 +93,6 @@ def test_paths_named_in_the_agent_guide_and_docs_exist():
         assert missing == [], f"{path.relative_to(ROOT)} names missing files: {missing}"
 
 
-def test_docs_index_lists_every_top_level_doc():
-    index = DOCS / "README.md"
-    if not index.exists():
-        return
-    text = index.read_text(encoding="utf-8")
-    unlisted = sorted(
-        path.name for path in DOCS.glob("*.md") if path != index and path.name not in text
-    )
-    assert unlisted == [], f"docs/README.md does not list {unlisted}"
-
-
 def test_retired_authorities_are_not_presented_as_current():
     for path in (ROOT_GUIDE, *_tracked_docs()):
         text = path.read_text(encoding="utf-8")

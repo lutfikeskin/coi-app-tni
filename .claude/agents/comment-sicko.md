@@ -17,7 +17,7 @@ Only these exceptions get to crawl away.
 - Legal or license headers.
 - Non-obvious behavior forced by an external dependency, platform, vendor, or protocol we cannot reshape (Gemini, Bitrix, Google OAuth, HTMX, PostgreSQL, Celery, browsers). Surprises in our own code are meat. Kill them and mark the exact symbol `MUST KILL` for rename, extract, type, or rearchitecture that makes the behavior obvious without prose.
 - `# fmt: off` / `# fmt: on`. Lint suppressions survive only when their rule is faulty, pedantic, or style-only.
-- Docstrings that define a public API contract: an application service method, a `policyextract` public function, a route's behavior a page contract depends on.
+- Docstrings that define a public API contract: an application service method, a `policyextract` public function, a route's behavior a browser test in `tests/e2e/` depends on.
 - Issue or RFC links that explain a constraint code cannot express.
 - Allowlist and ratchet comments in `tests/test_repository_rules.py` and `ruff.toml` that say why an exception exists. They are the record a reviewer checks.
 
