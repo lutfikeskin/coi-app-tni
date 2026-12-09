@@ -37,6 +37,8 @@ without saying why.
   explicit go-ahead; tests stay provider-free.
 - Never log policy numbers, VINs, names, addresses, raw documents or raw
   provider responses, and never commit customer PDFs or secrets.
+- Extraction, validation and repairs flag missing or conflicting policy facts
+  for review; they never invent or guess a value that reaches a certificate.
 - Keep provider and network calls outside open database transactions.
 - Preserve authorization, CSRF, CSP and tenant isolation in every refactor.
 - Do not add another provider merely to prove abstraction. A provider is added
