@@ -812,7 +812,14 @@ def create_coi_edit_holder(
             )
             uow.commit()
     except (ApplicationValidationError, ConflictError) as exc:
-        messages = (str(exc.detail), *(item.message for item in exc.field_errors))
+        detail = str(exc.detail)
+        if isinstance(exc, ConflictError):
+            # The service wording ("Prepare it again") is the assistant's; say it for the form.
+            detail = (
+                "Someone changed this holder after you opened the form. Your entries are "
+                "kept below; Cancel shows the saved details, or save again to replace them."
+            )
+        messages = (detail, *(item.message for item in exc.field_errors))
         page = _load_page(
             request,
             context,
@@ -825,7 +832,7 @@ def create_coi_edit_holder(
             request,
             context,
             page,
-            notice="The holder was not saved. " + str(exc.detail),
+            notice="The holder was not saved. " + detail,
             status_code=409 if isinstance(exc, ConflictError) else 422,
             holder_edit_values=CoiHolderRecord(
                 name=name.strip(),

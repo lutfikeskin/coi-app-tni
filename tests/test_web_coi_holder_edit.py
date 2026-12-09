@@ -253,7 +253,7 @@ def test_edit_holder_refuses_a_holder_changed_since_the_form_was_shown(world):
         response = client.post("/coi/create/holders/edit", data=form, follow_redirects=False)
 
     assert response.status_code == 409
-    assert "The holder changed after this was prepared." in response.text
+    assert "Someone changed this holder after you opened the form." in response.text
     assert 'name="address" value="5 Stale Form Rd"' in response.text
     assert _library(engine, holders)["Acme Logistics"]["address"] == "100 Dock St"
 
