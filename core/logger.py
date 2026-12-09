@@ -18,6 +18,10 @@ logger.remove()
 
 _CONSOLE_FORMAT = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
 _WARNING_NO = logger.level("WARNING").no
+# loguru's diagnose mode prints the value of every variable in each traceback
+# line, which puts policy numbers, names and document text into the logs. Every
+# sink turns it off; the traceback itself is kept.
+_SINK_OPTIONS = {"diagnose": False}
 
 
 if (os.environ.get("SERVICE_ROLE") or "").strip():
@@ -29,11 +33,12 @@ if (os.environ.get("SERVICE_ROLE") or "").strip():
         format=_CONSOLE_FORMAT,
         level="INFO",
         filter=lambda record: record["level"].no < _WARNING_NO,
+        **_SINK_OPTIONS,
     )
-    logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="WARNING")
+    logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="WARNING", **_SINK_OPTIONS)
 else:
     # CLI scripts print JSON reports on stdout; keep all logs on stderr.
-    logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="INFO")
+    logger.add(sys.stderr, format=_CONSOLE_FORMAT, level="INFO", **_SINK_OPTIONS)
 
 logger.add(
     os.path.join(LOG_DIR, "app.log"),
@@ -41,6 +46,7 @@ logger.add(
     retention="10 days",
     level="DEBUG",
     format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+    **_SINK_OPTIONS,
 )
 
 
