@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -13,6 +13,29 @@ from utils.policy_number_utils import normalize_policy_number_for_matching
 def normalize_policy_number(policy_number: Any) -> str | None:
     """Normalize policy numbers for duplicate matching without changing stored values."""
     return normalize_policy_number_for_matching(policy_number)
+
+
+# GEICO prints the same policy number with and without a trailing "-00" on
+# different documents of the same policy. Only that exact suffix on an
+# all-digit number is ignored, and only when the carrier is GEICO: for other
+# carriers a dash suffix can name a different policy.
+_GEICO_ZERO_SUFFIX = re.compile(r"^(\d+)-00$")
+
+
+def _is_geico(carrier_name: Any) -> bool:
+    name = _normalize_name(carrier_name)
+    if not name:
+        return False
+    return "GEICO" in name.split() or "GOVERNMENT EMPLOYEES" in name
+
+
+def policy_number_match_key(policy_number: Any, carrier_name: Any = None) -> str | None:
+    """Key two policy numbers share when they name the same policy of a carrier."""
+    if policy_number is not None and _is_geico(carrier_name):
+        match = _GEICO_ZERO_SUFFIX.match(re.sub(r"\s+", "", str(policy_number)))
+        if match:
+            return match.group(1)
+    return normalize_policy_number(policy_number)
 
 
 def _normalize_name(value: Any) -> str | None:
@@ -67,10 +90,13 @@ class DuplicateDetectionService:
     def __init__(self, session: Session):
         self.session = session
 
-    def find_policy_by_normalized_number(self, policy_number: Any) -> Policy | None:
+    def find_policy_by_normalized_number(
+        self, policy_number: Any, carrier_name: Any = None
+    ) -> Policy | None:
         normalized = normalize_policy_number(policy_number)
         if not normalized:
             return None
+        incoming_key = policy_number_match_key(policy_number, carrier_name)
 
         exact = (
             self.session.query(Policy)
@@ -80,13 +106,17 @@ class DuplicateDetectionService:
         if exact:
             return exact
 
-        candidates = (
-            self.session.query(Policy)
-            .filter(Policy.policy_number.isnot(None))
-            .all()
-        )
+        candidates = self.session.query(Policy).filter(Policy.policy_number.isnot(None)).all()
         for candidate in candidates:
             if normalize_policy_number(candidate.policy_number) == normalized:
+                return candidate
+        if not _is_geico(carrier_name):
+            return None
+        for candidate in candidates:
+            if not _is_geico(candidate.carrier_name):
+                continue
+            candidate_key = policy_number_match_key(candidate.policy_number, candidate.carrier_name)
+            if candidate_key == incoming_key:
                 return candidate
         return None
 
@@ -117,7 +147,9 @@ class DuplicateDetectionService:
                 reason="Incoming policy has no usable policy number.",
             )
 
-        existing = self.find_policy_by_normalized_number(policy_number)
+        existing = self.find_policy_by_normalized_number(
+            policy_number, policy_payload.get("carrier_name")
+        )
         if not existing:
             possible_related = self.find_possible_related_policy(policy_payload)
             if possible_related:

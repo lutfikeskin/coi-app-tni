@@ -610,7 +610,9 @@ class PolicyPersistenceService:
         if not policy_number:
             return False, "Policy number is required."
 
-        existing = self._queries.get_policy_by_number(policy_number)
+        existing = self._queries.get_policy_by_number(
+            policy_number, policy_payload.get("carrier_name")
+        )
         if existing:
             self._record_policy_event(
                 "policy_save_skipped_duplicate",
@@ -659,7 +661,7 @@ class PolicyPersistenceService:
 
     def save_policy_object(self, policy: Policy, *, commit: bool = True):
         """Low-level save; prefer save_manual_policy_from_payload for UI manual entry."""
-        existing = self._queries.get_policy_by_number(policy.policy_number)
+        existing = self._queries.get_policy_by_number(policy.policy_number, policy.carrier_name)
         if existing:
             self._record_policy_event(
                 "policy_save_skipped_duplicate",

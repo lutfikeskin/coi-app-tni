@@ -2128,9 +2128,9 @@ class PolicyQueryService:
     def get_all_policies(self):
         return self.search_policies(None, limit=10000, offset=0)
 
-    def get_policy_by_number(self, policy_number):
+    def get_policy_by_number(self, policy_number, carrier_name=None):
         return DuplicateDetectionService(self.session).find_policy_by_normalized_number(
-            policy_number
+            policy_number, carrier_name
         )
 
     def get_policy_by_id(self, policy_id):
