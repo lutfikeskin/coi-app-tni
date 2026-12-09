@@ -47,6 +47,11 @@ jobs:
           cache-dependency-path: requirements.lock
       - run: pip install -c requirements.lock -r requirements-dev.txt
       - uses: anthropics/claude-code-action@v1
+        env:
+          # Claude Code's Bash tool stops a command after 2 minutes by default (10 at most),
+          # and the full suite runs longer, so a reviewer would push it to the background.
+          BASH_DEFAULT_TIMEOUT_MS: "1800000"
+          BASH_MAX_TIMEOUT_MS: "1800000"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
@@ -59,8 +64,14 @@ jobs:
             the PR with `gh pr view <PR NUMBER> --json title,body,baseRefName` and
             `gh pr diff <PR NUMBER>`. GitHub refuses diffs over 20,000 lines; for those use
             `git diff origin/<base>...HEAD` (start with `--stat`).
+
+            This is a one-shot run: when your turn ends the job ends, and nothing wakes you
+            later. Run every command in the foreground and wait for it, even the full suite
+            (it takes about ten minutes). Post the inline comments and the summary comment
+            before you finish.
           claude_args: |
             --model claude-opus-5-5
+            --disallowedTools "Monitor,ScheduleWakeup"
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(python:*),Bash(python -m pytest:*),Bash(pytest:*),Read,Grep,Glob,Write"
       # The job log shows only the final result, not what the reviewer did. Keep the transcript for
       # a few days so a run that posts nothing can be explained.
