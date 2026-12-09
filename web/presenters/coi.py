@@ -18,6 +18,7 @@ from core.application.dto.coi import (
     COI_TYPES,
     CoiComposeDefaults,
     CoiCompositionJobRead,
+    CoiHolderRecord,
     CoiHolderSearchRead,
     CoiPageRead,
     CoiPolicyContext,
@@ -50,6 +51,26 @@ class CoiHolderView:
     selected: bool
     select_action: str
     select_label: str
+
+
+@dataclass(frozen=True)
+class CoiHolderEditView:
+    """Edit form for the selected library holder.
+
+    ``values`` are what the inputs show (the submitted values after a refused
+    edit); ``expected`` are the stored values, sent back so an edit made
+    against a holder that changed meanwhile is refused.
+    """
+
+    action: str
+    values: CoiHolderRecord
+    expected: CoiHolderRecord
+    cancel_href: str
+    errors: tuple[str, ...] = ()
+
+    @property
+    def is_open(self) -> bool:
+        return bool(self.errors)
 
 
 @dataclass(frozen=True)
@@ -210,6 +231,7 @@ class CreateCoiView:
     draft_recipient: str = ""
     draft_status_message: str = ""
     draft_provider_url: str = ""
+    holder_edit: CoiHolderEditView | None = None
 
 
 @dataclass(frozen=True)
@@ -545,6 +567,8 @@ def present_create_coi(
     draft_recipient: str = "",
     draft_status_message: str = "",
     draft_provider_url: str = "",
+    holder_edit_values: CoiHolderRecord | None = None,
+    holder_edit_errors: tuple[str, ...] = (),
 ) -> CreateCoiView:
     policy_view = None
     if page.policy is not None:
@@ -693,6 +717,30 @@ def present_create_coi(
         draft_recipient=draft_recipient,
         draft_status_message=draft_status_message,
         draft_provider_url=draft_provider_url,
+        holder_edit=_present_holder_edit(
+            page.selected_holder_record,
+            policy_id=base_policy_id,
+            values=holder_edit_values,
+            errors=holder_edit_errors,
+        ),
+    )
+
+
+def _present_holder_edit(
+    record: CoiHolderRecord | None,
+    *,
+    policy_id: int | None,
+    values: CoiHolderRecord | None,
+    errors: tuple[str, ...],
+) -> CoiHolderEditView | None:
+    if record is None:
+        return None
+    return CoiHolderEditView(
+        action="/coi/create/holders/edit",
+        values=values or record,
+        expected=record,
+        cancel_href=create_coi_redirect_url(policy_id=policy_id, holders=(record.name,)),
+        errors=errors,
     )
 
 

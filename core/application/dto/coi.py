@@ -23,6 +23,18 @@ class CoiHolderOption:
 
 
 @dataclass(frozen=True)
+class CoiHolderRecord:
+    """A holder library entry as stored: the values the edit form starts from."""
+
+    name: str
+    address: str = ""
+    city: str = ""
+    state: str = ""
+    zip: str = ""
+    email: str = ""
+
+
+@dataclass(frozen=True)
 class CoiHolderSearchRead:
     query: str
     options: tuple[CoiHolderOption, ...]
@@ -141,6 +153,8 @@ class CoiPageRead:
     missing_policy: bool = False
     validation_errors: tuple[str, ...] = ()
     validation_warnings: tuple[str, ...] = ()
+    # The selected library holder's stored values (single mode), for the edit form.
+    selected_holder_record: CoiHolderRecord | None = None
 
 
 @dataclass(frozen=True)

@@ -27,6 +27,7 @@ from core.application.dto.coi import (
     CoiComposeDefaults,
     CoiGlCustomField,
     CoiHolderOption,
+    CoiHolderRecord,
     CoiHolderSearchRead,
     CoiPageRead,
     CoiPolicyContext,
@@ -42,6 +43,7 @@ from modules.coi.constants import GL_CUSTOM_FIELD_SPECS, REEFER_DED_DEFAULT, REE
 from modules.coi.holders import (
     DEFAULT_HOLDERS_PATH,
     build_full_address,
+    holder_file_name_keys,
     load_coi_holders,
 )
 from utils.naic_utils import resolve_naic_number
@@ -49,6 +51,7 @@ from utils.vehicle_utils import get_vehicle_model_for_display
 
 DEFAULT_COI_TYPE = "Additional Insured"
 _HOLDER_ADDRESS_FIELDS = ("address", "city", "state", "zip")
+_HOLDER_EDIT_FIELDS = ("name", *_HOLDER_ADDRESS_FIELDS, "email")
 _PUNCTUATION = re.compile(r"[^\w\s]")
 # Company-form words that do not tell two holders apart.
 _COMPANY_FORMS = frozenset(
@@ -251,14 +254,21 @@ class CoiQueryService:
         holders = holder_search.options
         resolved_names = holder_search.selected_names
         selected_holder = resolved_names[0] if resolved_names else None
+        holder_record = (
+            self._holder_record(selected_holder, companies=companies) if selected_holder else None
+        )
+        selected_holder_record = None
+        if cleaned_mode == "single" and holder_record is not None:
+            selected_holder_record = CoiHolderRecord(
+                name=str(holder_record.get("name") or selected_holder or ""),
+                **{
+                    field: str(holder_record.get(field) or "")
+                    for field in (*_HOLDER_ADDRESS_FIELDS, "email")
+                },
+            )
 
         compose = None
         if policy_orm is not None and policy_ctx is not None:
-            holder_record = (
-                self._holder_record(selected_holder, companies=companies)
-                if selected_holder
-                else None
-            )
             compose = self.compose_defaults(
                 policy_orm,
                 coi_type=cleaned_type,
@@ -281,6 +291,7 @@ class CoiQueryService:
             search_results=search_results,
             compose=compose,
             missing_policy=missing_policy,
+            selected_holder_record=selected_holder_record,
         )
 
     def default_coverage_input(
@@ -782,11 +793,92 @@ class CoiQueryService:
         file gets a database row, which takes precedence over the file.
         """
 
-        tenant_id = (
-            self.tenant_id
-            if policy_id is None
-            else self.portfolio.query.get_policy_tenant_id(policy_id)
+        tenant_id = self._holder_tenant_id(policy_id)
+        current, canonical = self._require_library_holder(name, tenant_id=tenant_id)
+        self._refuse_changed_holder(current, expected, _HOLDER_ADDRESS_FIELDS)
+        return self._save_holder(
+            tenant_id=tenant_id,
+            canonical=canonical,
+            current=current,
+            updated={
+                "address": address.strip(),
+                "city": city.strip(),
+                "state": state.strip(),
+                "zip": zip_code.strip(),
+            },
         )
+
+    def edit_holder(
+        self,
+        *,
+        original_name: str,
+        name: str,
+        address: str,
+        city: str,
+        state: str,
+        zip_code: str,
+        email: str,
+        expected: dict[str, str] | None = None,
+        policy_id: int | None = None,
+    ) -> CoiHolderOption:
+        """Replace a library holder's name, street, city, state, ZIP and email.
+
+        ``expected`` holds the values the edit form showed; a holder changed
+        since is refused. A holder seeded from the legacy holders file can
+        change its address and email but not its name: the file entry would
+        come back under the old name beside the renamed one.
+
+        Issued certificates keep their own snapshot of the holder (job request
+        and document issuance rows), so an edit changes only future certificates.
+        """
+
+        tenant_id = self._holder_tenant_id(policy_id)
+        current, canonical = self._require_library_holder(original_name, tenant_id=tenant_id)
+        self._refuse_changed_holder(current, expected, _HOLDER_EDIT_FIELDS)
+        new_name = (name or "").strip()
+        if not new_name:
+            raise ApplicationValidationError(
+                "Holder name is required.",
+                field_errors=(FieldError("name", "Enter the holder name."),),
+            )
+        if new_name.casefold() != canonical.casefold():
+            companies = load_coi_holders(
+                self.holders_path, session=self.session, tenant_id=tenant_id
+            )
+            if self._holder_record(new_name, companies=companies) is not None:
+                raise ApplicationValidationError(
+                    "A holder with this name already exists.",
+                    field_errors=(FieldError("name", "Enter a unique holder name."),),
+                )
+            if canonical.casefold() in holder_file_name_keys(
+                self.holders_path, tenant_id=tenant_id
+            ):
+                raise ApplicationValidationError(
+                    "This holder comes from the holders file and cannot be renamed here. "
+                    "You can still change its address and email, or add the new name as "
+                    "a new holder.",
+                    field_errors=(FieldError("name", "Keep the current name."),),
+                )
+        return self._save_holder(
+            tenant_id=tenant_id,
+            canonical=canonical,
+            current=current,
+            updated={
+                "name": new_name,
+                "address": address.strip(),
+                "city": city.strip(),
+                "state": state.strip(),
+                "zip": zip_code.strip(),
+                "email": email.strip(),
+            },
+        )
+
+    def _holder_tenant_id(self, policy_id: int | None) -> int:
+        if policy_id is None:
+            return self.tenant_id
+        return self.portfolio.query.get_policy_tenant_id(policy_id)
+
+    def _require_library_holder(self, name: str, *, tenant_id: int) -> tuple[dict, str]:
         companies = load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
         current = self._holder_record(name, companies=companies)
         if current is None:
@@ -794,59 +886,79 @@ class CoiQueryService:
                 "That holder is not in the library.",
                 field_errors=(FieldError("name", "Choose a holder from the library."),),
             )
+        return current, str(current.get("name") or name).strip()
+
+    @staticmethod
+    def _refuse_changed_holder(
+        current: dict,
+        expected: dict[str, str] | None,
+        fields: tuple[str, ...],
+    ) -> None:
         if expected is not None and any(
-            str(current.get(field) or "") != str(expected.get(field) or "")
-            for field in _HOLDER_ADDRESS_FIELDS
+            str(current.get(field) or "") != str(expected.get(field) or "") for field in fields
         ):
             raise ConflictError(
                 "The holder changed after this was prepared. Prepare it again.",
                 error_code="coi.holder_changed",
             )
-        canonical = str(current.get("name") or name).strip()
-        updated = {
-            "address": address.strip(),
-            "city": city.strip(),
-            "state": state.strip(),
-            "zip": zip_code.strip(),
-        }
+
+    def _save_holder(
+        self,
+        *,
+        tenant_id: int,
+        canonical: str,
+        current: dict,
+        updated: dict[str, str],
+    ) -> CoiHolderOption:
+        """Write ``updated`` onto the holder's database row and audit the changed fields.
+
+        A holder that exists only in the holders file gets a row, which takes
+        precedence over the file. An edit that changes nothing writes nothing.
+        """
+
         changed = sorted(
-            field
-            for field in _HOLDER_ADDRESS_FIELDS
-            if str(current.get(field) or "") != updated[field]
+            field for field, value in updated.items() if str(current.get(field) or "") != value
         )
-        row = (
-            self.session.query(CoiHolder)
-            .filter_by(tenant_id=tenant_id, name_key=canonical.casefold())
-            .one_or_none()
-        )
-        if row is None:
-            row = CoiHolder(
-                tenant_id=tenant_id,
-                name_key=canonical.casefold(),
-                name=canonical,
-                email=str(current.get("email") or ""),
+        saved = {field: str(current.get(field) or "") for field in _HOLDER_EDIT_FIELDS}
+        saved["name"] = canonical
+        saved.update(updated)
+        if changed:
+            try:
+                with self.session.begin_nested():
+                    row = (
+                        self.session.query(CoiHolder)
+                        .filter_by(tenant_id=tenant_id, name_key=canonical.casefold())
+                        .one_or_none()
+                    )
+                    if row is None:
+                        row = CoiHolder(tenant_id=tenant_id)
+                        self.session.add(row)
+                    for field in _HOLDER_EDIT_FIELDS:
+                        setattr(row, field, saved[field])
+                    row.name_key = saved["name"].casefold()
+                    self.session.flush()
+            except IntegrityError as exc:
+                raise ApplicationValidationError(
+                    "A holder with this name already exists.",
+                    field_errors=(FieldError("name", "Enter a unique holder name."),),
+                ) from exc
+            record_audit(
+                self.session,
+                "coi.holder_updated",
+                category="coi",
+                outcome="success",
+                actor=self.actor,
+                object_type="holder",
+                object_id=saved["name"],
+                metadata={"changed_fields": changed},
+                commit=False,
             )
-            self.session.add(row)
-        for field, value in updated.items():
-            setattr(row, field, value)
-        self.session.flush()
-        record_audit(
-            self.session,
-            "coi.holder_updated",
-            category="coi",
-            outcome="success",
-            actor=self.actor,
-            object_type="holder",
-            object_id=canonical,
-            metadata={"fields": changed},
-            commit=False,
-        )
         summary = build_full_address(
-            updated["address"], updated["city"], updated["state"], updated["zip"]
+            saved["address"], saved["city"], saved["state"], saved["zip"]
         ).replace("\n", ", ")
         return CoiHolderOption(
-            name=canonical,
+            name=saved["name"],
             address_summary=summary or "No address on file",
-            email=str(row.email or "").strip(),
+            email=saved["email"].strip(),
             selected=True,
         )

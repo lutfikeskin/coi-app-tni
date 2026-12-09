@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Annotated
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
@@ -25,8 +25,18 @@ from core.application.coi_coverage_overrides import (
 from core.application.coi_gmail_drafts import resolve_gmail_credentials
 from core.application.coi_query import normalize_holder_names
 from core.application.context import RequestContext
-from core.application.dto.coi import COI_DESC_FONT_DEFAULT, COI_DESC_FONT_SIZES, CoiPageRead
-from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
+from core.application.dto.coi import (
+    COI_DESC_FONT_DEFAULT,
+    COI_DESC_FONT_SIZES,
+    CoiHolderRecord,
+    CoiPageRead,
+)
+from core.application.errors import (
+    ApplicationValidationError,
+    ConflictError,
+    FieldError,
+    ResourceNotFoundError,
+)
 from core.application.job_operations import JobIdempotencyConflictError
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response
 from web.pdfjs import pdfjs_available
@@ -167,22 +177,8 @@ def _load_page(
             coi_type=coi_type,
         )
     if validation_errors or validation_warnings:
-        return CoiPageRead(
-            mode=page.mode,
-            search_query=page.search_query,
-            selected_policy_id=page.selected_policy_id,
-            selected_holder_name=page.selected_holder_name,
-            selected_holder_names=page.selected_holder_names,
-            policy=page.policy,
-            holders=page.holders,
-            holder_search_query=page.holder_search_query,
-            holder_match_count=page.holder_match_count,
-            holder_has_more=page.holder_has_more,
-            holder_result_limit=page.holder_result_limit,
-            search_results=page.search_results,
-            compose=page.compose,
-            notice=page.notice,
-            missing_policy=page.missing_policy,
+        return replace(
+            page,
             validation_errors=validation_errors,
             validation_warnings=validation_warnings,
         )
@@ -211,6 +207,8 @@ def _render_create_coi(
     draft_recipient: str = "",
     draft_status_message: str = "",
     draft_provider_url: str = "",
+    holder_edit_values: CoiHolderRecord | None = None,
+    holder_edit_errors: tuple[str, ...] = (),
 ):
     view = present_create_coi(
         page,
@@ -229,6 +227,8 @@ def _render_create_coi(
         draft_recipient=draft_recipient,
         draft_status_message=draft_status_message,
         draft_provider_url=draft_provider_url,
+        holder_edit_values=holder_edit_values,
+        holder_edit_errors=holder_edit_errors,
     )
     resolved_preview = preview if preview is not None else present_coi_preview(None)
     if _is_htmx(request):
@@ -730,6 +730,90 @@ def create_coi_add_holder(
             holders=next_holders,
             mode=cleaned_mode,
         ),
+        status_code=303,
+    )
+
+
+@router.post("/coi/create/holders/edit", response_class=HTMLResponse)
+def create_coi_edit_holder(
+    request: Request,
+    original_name: str = Form(...),
+    name: str = Form(""),
+    address: str = Form(""),
+    city: str = Form(""),
+    state: str = Form(""),
+    zip_code: str = Form("", alias="zip"),
+    email: str = Form(""),
+    expected_name: str = Form(""),
+    expected_address: str = Form(""),
+    expected_city: str = Form(""),
+    expected_state: str = Form(""),
+    expected_zip: str = Form(""),
+    expected_email: str = Form(""),
+    policy_id: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+):
+    """Save the selected library holder's name, address and email.
+
+    Certificates already issued keep the holder text they were issued with.
+    A refused edit re-renders the page with the form open and the typed values.
+    """
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    original = (original_name or "").strip()
+    expected = {
+        "name": expected_name,
+        "address": expected_address,
+        "city": expected_city,
+        "state": expected_state,
+        "zip": expected_zip,
+        "email": expected_email,
+    }
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            saved = request.app.state.runtime.coi_query(
+                uow.session,
+                actor=context.actor,
+            ).edit_holder(
+                policy_id=parsed_id,
+                original_name=original,
+                name=name,
+                address=address,
+                city=city,
+                state=state,
+                zip_code=zip_code,
+                email=email,
+                expected=expected,
+            )
+            uow.commit()
+    except (ApplicationValidationError, ConflictError) as exc:
+        messages = (str(exc.detail), *(item.message for item in exc.field_errors))
+        page = _load_page(
+            request,
+            context,
+            policy_id=parsed_id,
+            holders=(original,) if original else (),
+            mode="single",
+            query="",
+        )
+        return _render_create_coi(
+            request,
+            context,
+            page,
+            notice="The holder was not saved. " + str(exc.detail),
+            status_code=409 if isinstance(exc, ConflictError) else 422,
+            holder_edit_values=CoiHolderRecord(
+                name=name.strip(),
+                address=address.strip(),
+                city=city.strip(),
+                state=state.strip(),
+                zip=zip_code.strip(),
+                email=email.strip(),
+            ),
+            holder_edit_errors=messages,
+        )
+
+    return RedirectResponse(
+        create_coi_redirect_url(policy_id=parsed_id, holders=(saved.name,), mode="single"),
         status_code=303,
     )
 
