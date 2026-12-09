@@ -854,7 +854,9 @@ class CoiQueryService:
         """
 
         tenant_id = self._holder_tenant_id(policy_id)
-        current, canonical = self._require_library_holder(original_name, tenant_id=tenant_id)
+        current, canonical = self._require_library_holder(
+            original_name, tenant_id=tenant_id, expected=expected
+        )
         self._refuse_changed_holder(current, expected, _HOLDER_EDIT_FIELDS)
         new_name = (name or "").strip()
         if not new_name:
@@ -899,9 +901,21 @@ class CoiQueryService:
             return self.tenant_id
         return self.portfolio.query.get_policy_tenant_id(policy_id)
 
-    def _require_library_holder(self, name: str, *, tenant_id: int) -> tuple[dict, str]:
+    def _require_library_holder(
+        self,
+        name: str,
+        *,
+        tenant_id: int,
+        expected: dict[str, str] | None = None,
+    ) -> tuple[dict, str]:
         companies = load_coi_holders(self.holders_path, session=self.session, tenant_id=tenant_id)
         current = self._holder_record(name, companies=companies)
+        if current is None and expected is not None:
+            # The form showed this holder, so it was renamed or removed since.
+            raise ConflictError(
+                "The holder was renamed or removed after this was prepared.",
+                error_code="coi.holder_changed",
+            )
         if current is None:
             raise ApplicationValidationError(
                 "That holder is not in the library.",

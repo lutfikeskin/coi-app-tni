@@ -812,14 +812,6 @@ def create_coi_edit_holder(
             )
             uow.commit()
     except (ApplicationValidationError, ConflictError) as exc:
-        detail = str(exc.detail)
-        if isinstance(exc, ConflictError):
-            # The service wording ("Prepare it again") is the assistant's; say it for the form.
-            detail = (
-                "Someone changed this holder after you opened the form. Your entries are "
-                "kept below; Cancel shows the saved details, or save again to replace them."
-            )
-        messages = (detail, *(item.message for item in exc.field_errors))
         page = _load_page(
             request,
             context,
@@ -828,6 +820,33 @@ def create_coi_edit_holder(
             mode="single",
             query="",
         )
+        vanished = page.selected_holder_record is None and bool(original)
+        detail = str(exc.detail)
+        # The service wording ("Prepare it again") is the assistant's; say it for the form.
+        if vanished:
+            detail = (
+                "Someone renamed or removed this holder after you opened the form. Your "
+                "entries are kept below so you can copy them; Cancel and choose the holder "
+                "again, or add it as a new holder."
+            )
+            # Keep the form on screen with what it showed, so the typed values survive.
+            page = replace(
+                page,
+                selected_holder_record=CoiHolderRecord(
+                    name=expected_name.strip() or original,
+                    address=expected_address.strip(),
+                    city=expected_city.strip(),
+                    state=expected_state.strip(),
+                    zip=expected_zip.strip(),
+                    email=expected_email.strip(),
+                ),
+            )
+        elif isinstance(exc, ConflictError):
+            detail = (
+                "Someone changed this holder after you opened the form. Your entries are "
+                "kept below; Cancel shows the saved details, or save again to replace them."
+            )
+        messages = (detail, *(item.message for item in exc.field_errors))
         return _render_create_coi(
             request,
             context,

@@ -258,6 +258,37 @@ def test_edit_holder_refuses_a_holder_changed_since_the_form_was_shown(world):
     assert _library(engine, holders)["Acme Logistics"]["address"] == "100 Dock St"
 
 
+@pytest.mark.parametrize("change", ["renamed", "removed"])
+def test_edit_keeps_the_typed_values_when_the_holder_was_renamed_or_removed(world, change):
+    engine, holders = world
+    _db_holder(engine)
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    with UnitOfWork(engine) as uow:
+        row = uow.session.query(CoiHolder).filter_by(name="Acme Logistics").one()
+        if change == "renamed":
+            row.name, row.name_key = "Acme Renamed", "acme renamed"
+        else:
+            uow.session.delete(row)
+        uow.commit()
+
+    with _client() as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            "/coi/create/holders/edit",
+            data=_edit_form(session.csrf_token, policy_id, city="TypedCityXYZ"),
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 409
+    assert "Someone renamed or removed this holder after you opened the form." in response.text
+    assert re.search(r'<div id="edit-holder-popover"[^>]*coi-holder-popover-inline', response.text)
+    assert 'name="city" value="TypedCityXYZ"' in response.text
+    library = _library(engine, holders)
+    assert "Acme Logistics" not in library
+    assert all(entry.get("city") != "TypedCityXYZ" for entry in library.values())
+
+
 def test_edit_holder_requires_a_name(world):
     engine, holders = world
     _db_holder(engine)
