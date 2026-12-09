@@ -67,8 +67,13 @@ class UsageMeter(Protocol):
     """Budget and usage accounting around each provider call.
 
     ``reserve`` runs before the call; None means the budget is spent and nothing may
-    be sent. Every reservation is then either settled with the call's outcome or
-    released when no billable work happened.
+    be sent, and the provider then reports the refused call through ``refused``.
+    Every reservation is either settled with the call's outcome or released when no
+    billable work happened.
+
+    ``refused`` was added in Milestone 3c and is optional: a provider calls it only
+    when the meter has it, so a meter with the first four methods still refuses
+    (and is then not an instance of this protocol at runtime).
     """
 
     def reserve(
@@ -89,6 +94,12 @@ class UsageMeter(Protocol):
     ) -> None: ...
 
     def release(self, reservation: object) -> None: ...
+
+    def refused(
+        self, *, model: str, request_type: str, correlation_id: str | None, message: str
+    ) -> None:
+        """Record a call ``reserve`` refused; ``message`` is what the caller raises."""
+        ...
 
     def pricing(self, model: str) -> Pricing:
         """USD per token for ``model``, used to report a run's cost in its result."""
@@ -119,6 +130,11 @@ class UnlimitedUsageMeter:
         return None
 
     def release(self, reservation: object) -> None:
+        return None
+
+    def refused(
+        self, *, model: str, request_type: str, correlation_id: str | None, message: str
+    ) -> None:
         return None
 
     def pricing(self, model: str) -> Pricing:
@@ -225,6 +241,11 @@ class InMemoryBudgetMeter:
         with self._lock:
             if isinstance(reservation, _Reservation):
                 self._open.discard(reservation)
+
+    def refused(
+        self, *, model: str, request_type: str, correlation_id: str | None, message: str
+    ) -> None:
+        return None
 
     def pricing(self, model: str) -> Pricing:
         return _price_for(self._pricing, model)

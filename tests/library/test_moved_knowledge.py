@@ -1191,6 +1191,91 @@ def test_moved_runner_modules_hold_no_app_persistence() -> None:
             assert word not in source, (module.__name__, word)
 
 
+# --- Milestone 3c: the Gemini adapter --------------------------------------------------
+
+
+def test_gemini_transport_is_a_partial_shim_over_the_library_provider() -> None:
+    from unittest.mock import MagicMock
+
+    from core.constants import GEMINI_MAX_OUTPUT_TOKENS
+    from modules.extraction import gemini_transport
+    from modules.extraction.host_hooks import DatabaseUsageMeter
+    from policyextract import errors
+    from policyextract.providers import gemini
+
+    assert issubclass(gemini_transport.GeminiTransport, gemini.GeminiProvider)
+    assert gemini_transport.GeminiTransport is not gemini.GeminiProvider
+    assert gemini_transport.GeminiTransportError is gemini.GeminiTransportError
+    assert gemini_transport.SYSTEM_INSTRUCTION is gemini.SYSTEM_INSTRUCTION
+    assert gemini_transport.__all__ == ["GeminiTransport"]
+    # Run records and job logs store the class name; a budget refusal is still
+    # recorded as GeminiTransportError.
+    assert gemini.GeminiTransportError.__name__ == "GeminiTransportError"
+    assert issubclass(gemini.GeminiTransportError, errors.ProviderBudgetExceeded)
+    assert not issubclass(gemini.GeminiTransportError, errors.UnsupportedMediaError)
+
+    usage_service = MagicMock()
+    transport = gemini_transport.GeminiTransport(client=object(), usage_service=usage_service)
+    assert transport.usage_service is usage_service
+    assert isinstance(transport._usage_meter, DatabaseUsageMeter)
+    assert transport._usage_meter.usage_service is usage_service
+    assert transport._daily_budget_usd == transport._usage_meter.daily_limit
+    assert transport._max_output_tokens == GEMINI_MAX_OUTPUT_TOKENS
+
+
+# The older guards (tests/test_architecture_boundaries.py, tests/test_extraction_strategy.py
+# and test_app_pipeline_imports_no_gemini_adapter_or_redaction above) match the old module
+# name ``gemini_transport`` and the class ``GeminiTransport``. This one also names the
+# adapter's new home, so the runner, the strategy selector and the application pipeline
+# adapter stay free of the Gemini adapter after the move.
+_GEMINI_ADAPTER_FREE_FILES = (
+    "policyextract/pipeline/runner.py",
+    "policyextract/pipeline/strategy.py",
+    "modules/extraction/pipeline.py",
+)
+_GEMINI_ADAPTER_MODULES = ("policyextract.providers.gemini", "modules.extraction.gemini_transport")
+_GEMINI_ADAPTER_CLASSES = frozenset({"GeminiProvider", "GeminiTransport"})
+
+
+def _imported_and_called_names(path: Path) -> tuple[set[str], set[str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    called: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = "." * node.level + (node.module or "")
+            imported.add(module)
+            # ``from policyextract.providers import gemini`` imports the adapter too.
+            imported.update(f"{module}.{alias.name}" for alias in node.names)
+            called.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                called.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                called.add(node.func.attr)
+    return imported, called
+
+
+def test_runner_strategy_and_app_pipeline_neither_import_nor_build_the_gemini_adapter() -> None:
+    for relative in _GEMINI_ADAPTER_FREE_FILES:
+        path = REPO_ROOT / relative
+        assert path.is_file(), relative
+        imported, called = _imported_and_called_names(path)
+        adapter_imports = sorted(
+            name
+            for name in imported
+            if any(
+                name == module or name.startswith(f"{module}.")
+                for module in _GEMINI_ADAPTER_MODULES
+            )
+            or name.endswith(("gemini", "gemini_transport"))
+        )
+        assert not adapter_imports, (relative, adapter_imports)
+        assert not sorted(called & _GEMINI_ADAPTER_CLASSES), relative
+
+
 # --- Milestone 9 marker --------------------------------------------------------------
 
 # Milestone 9 finds the shims with ``git grep -n "Milestone 9" -- core modules utils``;
@@ -1233,6 +1318,7 @@ _MARKED_SHIMS = frozenset(
         "modules/extraction/extraction_postprocess.py",
         "modules/extraction/extraction_response.py",
         "modules/extraction/extraction_types.py",
+        "modules/extraction/gemini_transport.py",
         "modules/extraction/gl_flat_limits.py",
         "modules/extraction/knowledge_base.py",
         "modules/extraction/legacy_repairs.py",
@@ -1299,15 +1385,14 @@ def test_marked_shim_list_is_exactly_the_app_files_carrying_the_marker() -> None
     assert marked == _MARKED_SHIMS, (sorted(marked - _MARKED_SHIMS), sorted(_MARKED_SHIMS - marked))
 
 
-# The application's extraction adapter layer after Milestone 3b: the composition root,
-# the Gemini adapter (until Milestone 3c), the host hooks and configuration, the
-# evaluation harness (until Milestone 5) and the package inits that keep lazy names.
-# Every other module under modules/extraction/ is a compatibility shim.
+# The application's extraction adapter layer after Milestone 3c: the composition root,
+# the host hooks and configuration, the evaluation harness (until Milestone 5) and the
+# package inits that keep lazy names. Every other module under modules/extraction/ is a
+# compatibility shim; the Gemini adapter became one in Milestone 3c.
 _EXTRACTION_ADAPTER_LAYER = frozenset(
     {
         "modules/extraction/__init__.py",
         "modules/extraction/entry.py",
-        "modules/extraction/gemini_transport.py",
         "modules/extraction/host_config.py",
         "modules/extraction/host_hooks.py",
         "modules/extraction/products/__init__.py",

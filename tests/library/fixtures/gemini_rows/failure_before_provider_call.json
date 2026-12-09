@@ -1,0 +1,42 @@
+{
+  "accounting_scopes": {
+    "in_transaction_after": 0,
+    "opened": 2
+  },
+  "api_usage": [],
+  "app_events": [],
+  "caller_session_in_transaction_after": false,
+  "calls": [
+    {
+      "message": "'document_never_uploaded'",
+      "raised": "KeyError",
+      "same_object_as_injected": false
+    }
+  ],
+  "log_lines": [],
+  "other_warnings": [],
+  "retries": {
+    "by_correlation": {
+      "corr-rows-no-document": 0
+    },
+    "last_call": 0
+  },
+  "sdk": {
+    "client_constructions": [
+      {
+        "api_key": "synthetic-gemini-key",
+        "http_options": {
+          "timeout": 120000
+        },
+        "kwargs": [
+          "api_key",
+          "http_options"
+        ]
+      }
+    ],
+    "deletes": [],
+    "generate_calls": [],
+    "uploads": []
+  },
+  "sleeps": []
+}

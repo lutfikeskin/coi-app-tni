@@ -206,6 +206,78 @@ def test_bridge_keeps_levels_arguments_braces_and_exceptions(loguru_lines) -> No
     assert len(loguru_lines) == 3
 
 
+_LOG_EVENT_CASES = (
+    {"event_name": "llm_usage", "correlation_id": "corr-1", "status": "success"},
+    {
+        "event_name": "llm_budget_blocked",
+        "level": "warning",
+        "correlation_id": "corr-2",
+        "status": "budget_blocked",
+        "metadata": {"model": "model-a", "request_type": "classification", "budget": 2.5},
+        "message": "STOPS: API Daily Quota Exceeded ($2.5). Processing halted to prevent billing.",
+    },
+    {
+        "event_name": "llm_failed",
+        "level": "ERROR",
+        "duration_ms": 0,
+        "metadata": {
+            "error": "ProviderError 400",
+            "policy_number": "SYN-12345",
+            "vin": "1HGCM82633A004352",
+            "nested": {"insured_name": "Example Name", "count": 3},
+        },
+        "message": "Policy A1234 failed {braces} 100%",
+    },
+    {"event_name": "llm_retry", "level": "no_such_level", "status": "retrying"},
+)
+
+
+@pytest.mark.parametrize("case", _LOG_EVENT_CASES, ids=lambda case: case["event_name"])
+def test_library_log_event_matches_the_application_log_event(case) -> None:
+    # Milestone 3c: the Gemini provider logs its llm_* events through the library copy
+    # of core.telemetry.log_event; through the bridge both give the same line.
+    from core.telemetry import log_event as app_log_event
+    from policyextract._logging import log_event as library_log_event
+
+    lines: list[str] = []
+    sink_id = logger.add(lines.append, level="DEBUG", format="{level}|{message}", colorize=False)
+    try:
+        install_library_log_bridge()
+        kwargs = {key: value for key, value in case.items() if key != "event_name"}
+        app_payload = app_log_event(case["event_name"], **kwargs)
+        library_payload = library_log_event(case["event_name"], **kwargs)
+    finally:
+        logger.remove(sink_id)
+
+    assert library_payload == app_payload
+    assert len(lines) == 2
+    assert lines[0] == lines[1]
+
+
+def test_library_log_event_redacts_identifiers_in_the_message_like_the_application() -> None:
+    # The cases above carry identifiers only in metadata; this message carries a
+    # synthetic policy number and VIN, which both copies must mask the same way.
+    from core.telemetry import log_event as app_log_event
+    from policyextract._logging import log_event as library_log_event
+
+    message = "policy number SYN-12345 for VIN 1HGCM82633A004352 failed"
+    lines: list[str] = []
+    sink_id = logger.add(lines.append, level="DEBUG", format="{level}|{message}", colorize=False)
+    try:
+        install_library_log_bridge()
+        app_payload = app_log_event("llm_failed", level="error", message=message)
+        library_payload = library_log_event("llm_failed", level="error", message=message)
+    finally:
+        logger.remove(sink_id)
+
+    assert library_payload == app_payload
+    assert library_payload["message"] == "policy number [ID] for VIN [VIN] failed"
+    assert len(lines) == 2
+    assert lines[0] == lines[1]
+    for raw in ("SYN-12345", "1HGCM82633A004352"):
+        assert raw not in lines[1]
+
+
 # --- redaction key ------------------------------------------------------------------
 
 

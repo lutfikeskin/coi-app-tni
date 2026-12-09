@@ -7,9 +7,12 @@ The pipeline has moved into the library (Milestone 3b) and records its run throu
 observer: they check that driving the observer directly and through the pipeline's
 ``_record_run_step``, ``_finish_run`` and ``_fail_run`` leaves the same rows, not that
 the rows equal the pre-3b code's. The rows themselves are pinned to literal values,
-taken before the move, by ``tests/library/test_pipeline_rows.py``. Until the Gemini
-transport moves (Milestone 3c), the meter tests still run ``GeminiTransport`` and
-``DatabaseUsageMeter`` on two fresh databases and compare the rows.
+taken before the move, by ``tests/library/test_pipeline_rows.py``. Since the Gemini
+adapter moved (Milestone 3c), ``GeminiTransport`` is a ``GeminiProvider`` that accounts
+through ``DatabaseUsageMeter``, so the three ``..._like_the_transport`` meter tests
+compare the meter driven by the provider with the meter driven directly, not with the
+pre-3c code. The rows the adapter writes are pinned to literal values, taken before
+that move, by ``tests/library/test_gemini_rows.py``.
 """
 
 from __future__ import annotations

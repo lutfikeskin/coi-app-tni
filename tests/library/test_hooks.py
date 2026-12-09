@@ -72,6 +72,29 @@ def test_unlimited_meter_reports_the_pricing_it_was_given() -> None:
     assert meter.pricing("other") == {"input": 1.0, "output": 2.0}
 
 
+def test_library_meters_record_nothing_for_a_refused_call() -> None:
+    # Milestone 3c: a provider reports a refused call through ``refused``; the
+    # in-process meters keep no records, so it changes nothing.
+    assert "refused" in dir(UsageMeter)
+    unlimited = UnlimitedUsageMeter()
+    budget = InMemoryBudgetMeter(daily_limit_usd=0.05, cost_per_call_usd=0.05)
+    held = _reserve(budget)
+    for meter in (unlimited, budget):
+        assert (
+            meter.refused(
+                model="model-a",
+                request_type="extraction",
+                correlation_id="corr-1",
+                message="STOPS: synthetic refusal",
+            )
+            is None
+        )
+    assert budget.spent_usd == 0.0
+    assert _reserve(budget) is None
+    budget.release(held)
+    assert _reserve(budget) is not None
+
+
 # --- InMemoryBudgetMeter -------------------------------------------------------------
 
 
