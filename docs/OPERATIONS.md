@@ -133,8 +133,8 @@ keep every log line on stderr because several print JSON reports on stdout.
 
 ### Railway service settings
 
-The repository keeps no Railway configuration file. Railway stops reading
-`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and never
+The repository keeps no Railway configuration file. Railway stopped reading
+`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and does not
 reads its newer `.railway/` authoring files during a deploy, so these settings
 live on each service (Settings in the Railway dashboard, or
 `serviceInstanceUpdate` through `railway api`):
