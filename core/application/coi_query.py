@@ -18,6 +18,12 @@ from core.application.coi_coverage_overrides import (
     default_gl_limits_choice,
     has_meaningful_limit,
 )
+from core.application.coi_own_name import (
+    COI_HOLDER_SOURCE_INSURED,
+    OWN_NAME_COI_TYPE,
+    insured_holder_record,
+    is_own_name,
+)
 from core.application.coi_workflow import COIWorkflowService
 from core.application.dto.coi import (
     COI_DESC_FONT_DEFAULT,
@@ -203,7 +209,11 @@ class CoiQueryService:
         holder_result_limit: int = 10,
         coi_type: str = DEFAULT_COI_TYPE,
         auto_select_recent: bool = True,
+        holder_source: str = "",
     ) -> CoiPageRead:
+        """``holder_source="insured"`` (single mode) makes the selected policy's named
+        insured the certificate holder in place of a library holder."""
+
         cleaned_mode = (mode or "single").strip().lower()
         if cleaned_mode not in COI_MODES:
             cleaned_mode = "single"
@@ -211,6 +221,9 @@ class CoiQueryService:
         cleaned_type = (coi_type or DEFAULT_COI_TYPE).strip() or DEFAULT_COI_TYPE
         if cleaned_type not in COI_TYPES:
             cleaned_type = DEFAULT_COI_TYPE
+        own_name_requested = cleaned_mode == "single" and is_own_name(holder_source)
+        if own_name_requested:
+            cleaned_type = OWN_NAME_COI_TYPE
 
         requested = list(holder_names or ())
         if holder_name:
@@ -243,6 +256,9 @@ class CoiQueryService:
             else:
                 policy_ctx = self._policy_context_from_orm(policy_orm)
 
+        own_name = own_name_requested and policy_orm is not None
+        if own_name:
+            selected_names = ()
         companies = self._load_companies(policy_id=resolved_policy_id if policy_orm else None)
         resolved_names = self._resolve_holder_names(selected_names, companies)
         holder_search = self.search_holders(
@@ -266,6 +282,10 @@ class CoiQueryService:
                     for field in (*_HOLDER_ADDRESS_FIELDS, "email")
                 },
             )
+
+        if own_name:
+            holder_record = insured_holder_record(policy_orm)
+            selected_holder = holder_record["name"] or None
 
         compose = None
         if policy_orm is not None and policy_ctx is not None:
@@ -292,6 +312,7 @@ class CoiQueryService:
             compose=compose,
             missing_policy=missing_policy,
             selected_holder_record=selected_holder_record,
+            holder_source=COI_HOLDER_SOURCE_INSURED if own_name else "",
         )
 
     def default_coverage_input(

@@ -56,7 +56,7 @@
 
   <div class="coi-holder-quickfill">
     {% if coi.mode != 'bulk' and coi.selected_holder_name %}
-    <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
+    <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.own_name %} (the named insured, own name){% endif %}{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
     {% endif %}
     <label for="coi-holder-query">{% if coi.mode == 'bulk' %}Search holder library{% else %}Quick fill from holder library{% endif %}</label>
     <div class="coi-policy-search-row">
@@ -91,6 +91,9 @@
   </div>
 </div>
 
+{% if coi.own_name_href and not coi.own_name %}
+<a class="secondary-button coi-own-name-trigger" href="{{ coi.own_name_href }}" hx-get="{{ coi.own_name_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true" title="Make the insured on this policy the certificate holder, with the mailing address on the policy">Use the insured's own name</a>
+{% endif %}
 {% if coi.holder_edit %}
 {% set edit = coi.holder_edit %}
 <button type="button" class="secondary-button coi-edit-holder-trigger" popovertarget="edit-holder-popover">Edit holder in library</button>

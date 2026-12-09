@@ -63,6 +63,8 @@ class COIGeneratedInterest:
     state: str = ""
     zip_code: str = ""
     interest_type: str = "Certificate Holder"
+    # Issued to the named insured itself: an issuance, not an interest on the policy.
+    own_name: bool = False
 
 
 @dataclass(frozen=True)

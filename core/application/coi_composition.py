@@ -23,6 +23,12 @@ from core.application.coi_coverage_overrides import (
     coverage_fingerprint_fields,
 )
 from core.application.coi_delivery import COIDeliveryService
+from core.application.coi_own_name import (
+    COI_HOLDER_SOURCE_INSURED,
+    insured_holder_record,
+    is_own_name,
+    validate_own_name_holder,
+)
 from core.application.coi_query import normalize_holder_names
 from core.application.coi_workflow import (
     COIGeneratedInterest,
@@ -157,32 +163,25 @@ class CoiCompositionService:
         vehicle_ids: list[int] | tuple[int, ...] | None = None,
         insured_overrides: dict | None = None,
         holder_overrides: dict | None = None,
+        holder_source: str = "",
     ) -> CoiPreparation:
         """Resolve and validate one certificate without creating a job or PDF.
 
         ``fingerprint`` hashes the exact generation request, so a later
         confirmation can prove that policy, holder, vehicles, coverage and
-        description are unchanged.
+        description are unchanged. ``holder_source="insured"`` issues the
+        certificate to the named insured itself instead of a library holder.
         """
 
         cleaned_type = self._clean_coi_type(coi_type)
-        holder_key = (holder_name or "").strip()
-        if not holder_key:
-            raise ApplicationValidationError(
-                "Select a certificate holder.",
-                field_errors=(FieldError("holder", "Required."),),
-            )
+        own_name = is_own_name(holder_source)
+        holder_key = self._require_holder_key(holder_name, own_name=own_name)
 
         policy = self.portfolio.get_policy_by_id(int(policy_id))
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
 
-        holder = self._resolve_holder(holder_key, policy_id=int(policy.id))
-        if holder is None:
-            raise ApplicationValidationError(
-                "That holder is not in the library.",
-                field_errors=(FieldError("holder", "Choose a holder from the library."),),
-            )
+        holder = self._selected_holder(policy, holder_key, own_name=own_name)
         holder = self._apply_holder_overrides(holder, holder_overrides)
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
@@ -202,6 +201,10 @@ class CoiCompositionService:
             cleaned_type,
             selected_vehicles,
         )
+        if own_name:
+            own_errors, own_warnings = validate_own_name_holder(holder, cleaned_type)
+            errors = [*errors, *own_errors]
+            warnings = [*warnings, *own_warnings]
         validation = CoiValidationResult(
             errors=tuple(errors),
             warnings=tuple(warnings),
@@ -219,6 +222,9 @@ class CoiCompositionService:
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
             **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
         }
+        if own_name:
+            # Only own-name requests carry the key, so library requests keep their hash.
+            request_json["holder_source"] = COI_HOLDER_SOURCE_INSURED
         return CoiPreparation(
             validation=validation,
             request_json=request_json,
@@ -244,6 +250,7 @@ class CoiCompositionService:
         insured_overrides: dict | None = None,
         holder_overrides: dict | None = None,
         expected_fingerprint: str | None = None,
+        holder_source: str = "",
     ) -> CoiGenerateOutcome:
         key = self._require_idempotency_key(idempotency_key)
         preparation = self.prepare_single(
@@ -256,6 +263,7 @@ class CoiCompositionService:
             vehicle_ids=vehicle_ids,
             insured_overrides=insured_overrides,
             holder_overrides=holder_overrides,
+            holder_source=holder_source,
         )
         validation = preparation.validation
         if validation.errors:
@@ -426,26 +434,18 @@ class CoiCompositionService:
         vehicle_ids: list[int] | tuple[int, ...] | None = None,
         insured_overrides: dict | None = None,
         holder_overrides: dict | None = None,
+        holder_source: str = "",
     ) -> CoiPreviewOutcome:
         """Render an independent, expiring draft so concurrent selections cannot overwrite it."""
         cleaned_type = self._clean_coi_type(coi_type)
-        holder_key = (holder_name or "").strip()
-        if not holder_key:
-            raise ApplicationValidationError(
-                "Select a certificate holder.",
-                field_errors=(FieldError("holder", "Required."),),
-            )
+        own_name = is_own_name(holder_source)
+        holder_key = self._require_holder_key(holder_name, own_name=own_name)
 
         policy = self.portfolio.get_policy_by_id(int(policy_id))
         if policy is None:
             raise ResourceNotFoundError("That policy was not found.")
 
-        holder = self._resolve_holder(holder_key, policy_id=int(policy.id))
-        if holder is None:
-            raise ApplicationValidationError(
-                "That holder is not in the library.",
-                field_errors=(FieldError("holder", "Choose a holder from the library."),),
-            )
+        holder = self._selected_holder(policy, holder_key, own_name=own_name)
         holder = self._apply_holder_overrides(holder, holder_overrides)
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
@@ -465,6 +465,10 @@ class CoiCompositionService:
             cleaned_type,
             selected_vehicles,
         )
+        if own_name:
+            own_errors, own_warnings = validate_own_name_holder(holder, cleaned_type)
+            errors = [*errors, *own_errors]
+            warnings = [*warnings, *own_warnings]
         validation = CoiValidationResult(errors=tuple(errors), warnings=tuple(warnings))
         if errors:
             return CoiPreviewOutcome(validation=validation)
@@ -913,6 +917,16 @@ class CoiCompositionService:
         hashes = {name: sha for name, sha in (delivered_sha256 or {}).items() if sha}
         results: list[COIInterestRecordResult] = []
         for interest in interests:
+            if interest.own_name:
+                # The insured is not an interest on its own policy; keep the issuance only.
+                self.workflow.record_certificate_issuance(
+                    interest,
+                    interest_id=None,
+                    delivery_channel=delivery_channel,
+                    correlation_id=correlation_id,
+                    content_sha256=hashes.get(interest.holder_name, hashes.get("")),
+                )
+                continue
             result = self.workflow.record_generated_interest(
                 interest,
                 correlation_id=correlation_id,
@@ -995,10 +1009,11 @@ class CoiCompositionService:
                     library = self.holder_library_for_policy(int(policy.id))
                 email = (library.get(name) or {}).get("email")
             to_by_holder[name] = str(email or "").strip()
-        return CoiGmailRecipients(
-            to_by_holder=to_by_holder,
-            cc=str(customer_email or "").strip(),
-        )
+        cc = str(customer_email or "").strip()
+        if is_own_name(str(request.get("holder_source") or "")):
+            # The holder is the customer: it is already the To address.
+            cc = ""
+        return CoiGmailRecipients(to_by_holder=to_by_holder, cc=cc)
 
     def _generated_interests_for_job(
         self,
@@ -1047,6 +1062,7 @@ class CoiCompositionService:
                 names = [str(request.get("holder_name")).strip()]
 
         library = self.holder_library_for_policy(policy_id)
+        own_name = is_own_name(str(request.get("holder_source") or ""))
         interests: list[COIGeneratedInterest] = []
         for name in names:
             snap = snapshots_by_name.get(name)
@@ -1064,6 +1080,7 @@ class CoiCompositionService:
                     state=snap["state"],
                     zip_code=snap["zip"],
                     interest_type=coi_type,
+                    own_name=own_name,
                 )
             )
         return interests
@@ -1200,6 +1217,28 @@ class CoiCompositionService:
                 data.setdefault("name", name)
                 return data
         return None
+
+    @staticmethod
+    def _require_holder_key(holder_name: str, *, own_name: bool) -> str:
+        holder_key = (holder_name or "").strip()
+        if not holder_key and not own_name:
+            raise ApplicationValidationError(
+                "Select a certificate holder.",
+                field_errors=(FieldError("holder", "Required."),),
+            )
+        return holder_key
+
+    def _selected_holder(self, policy, holder_key: str, *, own_name: bool) -> dict:
+        """The library holder named ``holder_key``, or the insured itself for own-name COIs."""
+        if own_name:
+            return insured_holder_record(policy)
+        holder = self._resolve_holder(holder_key, policy_id=int(policy.id))
+        if holder is None:
+            raise ApplicationValidationError(
+                "That holder is not in the library.",
+                field_errors=(FieldError("holder", "Choose a holder from the library."),),
+            )
+        return holder
 
     def _execute_generate_single(
         self,

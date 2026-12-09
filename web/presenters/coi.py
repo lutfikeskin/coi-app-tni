@@ -13,6 +13,11 @@ from core.application.coi_composition import (
 )
 from core.application.coi_coverage_overrides import WEB_GL_LIMITS_OPTIONS
 from core.application.coi_gmail_drafts import CoiBulkDraftState, CoiSingleDraftState
+from core.application.coi_own_name import (
+    COI_HOLDER_SOURCE_INSURED,
+    OWN_NAME_COI_TYPE,
+    is_own_name,
+)
 from core.application.dto.coi import (
     COI_DESC_FONT_SIZES,
     COI_TYPES,
@@ -232,6 +237,14 @@ class CreateCoiView:
     draft_status_message: str = ""
     draft_provider_url: str = ""
     holder_edit: CoiHolderEditView | None = None
+    # "insured" when the holder is the named insured itself (own-name certificate).
+    holder_source: str = ""
+    # Link that makes the insured the holder; empty when not offered (no policy, bulk).
+    own_name_href: str = ""
+
+    @property
+    def own_name(self) -> bool:
+        return is_own_name(self.holder_source)
 
 
 @dataclass(frozen=True)
@@ -473,14 +486,18 @@ def _page_query(
     query: str = "",
     job_uuid: str = "",
     download: bool = False,
+    holder_source: str = "",
 ) -> str:
     params: list[tuple[str, str]] = []
     if policy_id is not None:
         params.append(("policy_id", str(int(policy_id))))
-    for name in holders or ():
+    own_name = is_own_name(holder_source) and (not mode or mode == "single")
+    for name in () if own_name else (holders or ()):
         cleaned = str(name or "").strip()
         if cleaned:
             params.append(("holder", cleaned))
+    if own_name:
+        params.append(("holder_source", COI_HOLDER_SOURCE_INSURED))
     if mode and mode != "single":
         params.append(("mode", mode))
     if query:
@@ -621,18 +638,20 @@ def present_create_coi(
             )
 
     mode = page.mode or "single"
+    own_name = is_own_name(page.holder_source)
     selected_names = tuple(page.selected_holder_names or ())
-    if not selected_names and page.selected_holder_name:
+    if not selected_names and page.selected_holder_name and not own_name:
         selected_names = (page.selected_holder_name,)
+    holder_source = COI_HOLDER_SOURCE_INSURED if own_name else ""
 
     holders = _present_holder_views(page.holders, mode=mode)
 
     base_policy_id = page.selected_policy_id
-    selected_coi_type = _normalize_coi_type(coi_type)
+    selected_coi_type = OWN_NAME_COI_TYPE if own_name else _normalize_coi_type(coi_type)
     can_generate = bool(
         policy_view is not None
         and policy_view.eligible
-        and selected_names
+        and (selected_names or own_name)
         and mode in {"single", "bulk"}
     )
     generate_label = "Generate ZIP" if mode == "bulk" else "Generate PDF"
@@ -644,7 +663,11 @@ def present_create_coi(
         mode=mode,
         search_query=page.search_query or "",
         selected_policy_id=base_policy_id,
-        selected_holder_name=selected_names[0] if selected_names else "",
+        selected_holder_name=(
+            (page.selected_holder_name or "the named insured")
+            if own_name
+            else (selected_names[0] if selected_names else "")
+        ),
         selected_holder_summary=_holder_address_summary(compose_view),
         selected_holder_names=selected_names,
         selected_holder_count=len(selected_names),
@@ -717,6 +740,16 @@ def present_create_coi(
         draft_recipient=draft_recipient,
         draft_status_message=draft_status_message,
         draft_provider_url=draft_provider_url,
+        holder_source=holder_source,
+        own_name_href=(
+            create_coi_redirect_url(
+                policy_id=base_policy_id,
+                mode="single",
+                holder_source=COI_HOLDER_SOURCE_INSURED,
+            )
+            if policy_view is not None and policy_view.eligible and mode == "single"
+            else ""
+        ),
         holder_edit=_present_holder_edit(
             page.selected_holder_record,
             policy_id=base_policy_id,
@@ -945,6 +978,7 @@ def create_coi_redirect_url(
     mode: str = "single",
     job_uuid: str = "",
     download: bool = False,
+    holder_source: str = "",
 ) -> str:
     names = list(holders or ())
     if holder:
@@ -955,5 +989,6 @@ def create_coi_redirect_url(
         mode=mode,
         job_uuid=job_uuid,
         download=download,
+        holder_source=holder_source,
     )
     return f"/coi/create?{query}" if query else "/coi/create"

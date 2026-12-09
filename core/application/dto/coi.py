@@ -12,6 +12,9 @@ COI_MODES = frozenset({"single", "bulk"})
 COI_TYPES = frozenset({"Certificate Holder", "Additional Insured", "Lienholder"})
 COI_DESC_FONT_SIZES = (6, 7, 8, 9, 10)
 COI_DESC_FONT_DEFAULT = 8
+# Holder source for a certificate issued in the named insured's own name.
+COI_HOLDER_SOURCE_INSURED = "insured"
+OWN_NAME_COI_TYPE = "Certificate Holder"
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,8 @@ class CoiPageRead:
     validation_warnings: tuple[str, ...] = ()
     # The selected library holder's stored values (single mode), for the edit form.
     selected_holder_record: CoiHolderRecord | None = None
+    # "insured" when the certificate holder is the policy's named insured (own name).
+    holder_source: str = ""
 
 
 @dataclass(frozen=True)
