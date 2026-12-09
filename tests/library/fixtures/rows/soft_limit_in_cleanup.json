@@ -1,0 +1,167 @@
+{
+ "rows": {
+  "api_usage": [],
+  "app_events": [
+   {
+    "category": "extraction",
+    "correlation_id": "extract_rows_soft_limit_in_cleanup_0",
+    "count_value": null,
+    "duration_ms": "<NoneType>",
+    "event_name": "extraction_started",
+    "id": 1,
+    "message": null,
+    "metadata_json": {
+     "extraction_strategy": "ONE_SHOT",
+     "file_hash": "3f436737e9ca",
+     "force_refresh": true,
+     "mapping_pass_call_count": 0,
+     "mapping_pass_enabled": false,
+     "mode": "manual",
+     "page_count": 1,
+     "strategy_reason_code": "DEFAULT_ONE_SHOT",
+     "user_policy_type": "commercial_auto"
+    },
+    "object_id": null,
+    "object_type": null,
+    "status": "started",
+    "timestamp": "<datetime>",
+    "value_float": null
+   }
+  ],
+  "extraction_runs": [
+   {
+    "actor_user_id": 7,
+    "cached_input_tokens": 0,
+    "completed_at": "<datetime>",
+    "config_fingerprint": "75db43f33b818935",
+    "contract_version": "2026.09.30.1",
+    "correlation_id": "extract_rows_soft_limit_in_cleanup_0",
+    "cost": 0.0,
+    "document_id": null,
+    "document_sha256": "26277a08d6d47791dfea8ed81cc172edeb03a4a13d6844773bd44a66cf6f80a2",
+    "document_type": null,
+    "duration_ms": "<NoneType>",
+    "error_class": "SoftTimeLimitExceeded",
+    "extraction_goal": null,
+    "extraction_model": "gemini-3.1-flash-lite",
+    "id": 1,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "policy_id": null,
+    "quality_flags_json": null,
+    "requested_policy_type": "commercial_auto",
+    "resolved_policy_type": null,
+    "retry_count": 0,
+    "routing_model": "gemini-3.1-flash-lite",
+    "routing_source": null,
+    "source": null,
+    "started_at": "<datetime>",
+    "status": "failed",
+    "steps_json": [
+     {
+      "name": "validated",
+      "status": "success"
+     },
+     {
+      "metadata": {
+       "document_kind_hint": "native",
+       "extraction_strategy": "ONE_SHOT",
+       "file_size_bytes": 1228,
+       "file_valid": true,
+       "mapping_pass_call_count": 0,
+       "mapping_pass_enabled": false,
+       "native_text_available": true,
+       "native_text_char_count": 345,
+       "page_count": 1,
+       "strategy_reason_code": "DEFAULT_ONE_SHOT"
+      },
+      "name": "strategy",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "metadata": {
+       "source": "manual_commercial_auto_declarations_page"
+      },
+      "name": "cache_lookup",
+      "status": "miss"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "gemini_context",
+      "status": "uploaded"
+     },
+     {
+      "duration_ms": "<int>",
+      "metadata": {
+       "goal": "full_policy",
+       "routing_source": "user_pinned"
+      },
+      "name": "routing",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "metadata": {
+       "model": "gemini-3.1-flash-lite"
+      },
+      "name": "invocation",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "response_parse",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "postprocess",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "assembly",
+      "status": "success"
+     },
+     {
+      "metadata": {
+       "count": 0
+      },
+      "name": "deterministic_validation",
+      "status": "success"
+     },
+     {
+      "duration_ms": "<int>",
+      "name": "local_cache_save",
+      "status": "success"
+     },
+     {
+      "metadata": {
+       "error_class": "SoftTimeLimitExceeded"
+      },
+      "name": "completed",
+      "status": "failed"
+     }
+    ],
+    "tenant_id": 1,
+    "total_tokens": 0
+   }
+  ]
+ },
+ "runs": [
+  {
+   "ended": {
+    "raised": "SoftTimeLimitExceeded"
+   },
+   "provider_deletes": 0,
+   "provider_request_types": [
+    "universal_one_shot"
+   ],
+   "provider_uploads": 1,
+   "status_messages": [
+    " Reading the Document...",
+    " PerformingExtraction (Universal One-Shot)..."
+   ]
+  }
+ ]
+}

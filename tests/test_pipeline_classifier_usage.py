@@ -103,7 +103,13 @@ def _run(pipeline, *, classifier_needed):
     }
     with ExitStack() as stack:
         for name, kwargs in targets.items():
-            stack.enter_context(patch(f"modules.extraction.pipeline.{name}", **kwargs))
+            # The adapter builds the reader and the cache; the runner calls the rest.
+            module = (
+                "modules.extraction.pipeline"
+                if name in {"ExtractionCache", "PdfProcessor"}
+                else "policyextract.pipeline.runner"
+            )
+            stack.enter_context(patch(f"{module}.{name}", **kwargs))
         return pipeline.run(b"%PDF-classifier-usage", force_refresh=True)
 
 

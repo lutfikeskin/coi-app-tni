@@ -1,7 +1,8 @@
 """Structured event logging and durable app events.
 
-The redaction helpers are a compatibility re-export; the implementation lives in
-policyextract._redaction. The event logging stays; the re-export does not.
+The redaction helpers and new_correlation_id are compatibility re-exports; the
+implementations live in policyextract._redaction and policyextract._util.ids. The
+event logging stays; the re-exports do not.
 Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
@@ -9,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -32,6 +32,7 @@ from policyextract._redaction import (
     set_hash_key_source,
     short_hash,
 )
+from policyextract._util.ids import new_correlation_id
 
 from .database import AppEvent
 
@@ -66,10 +67,6 @@ def telemetry_hash_key() -> bytes:
 
 # The library reads no environment variables; it asks this reader for the key.
 set_hash_key_source(telemetry_hash_key)
-
-
-def new_correlation_id(prefix: str = "evt") -> str:
-    return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
 def log_event(

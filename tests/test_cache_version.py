@@ -59,3 +59,31 @@ def test_cache_identity_includes_personal_auto_validation_and_profiles():
 
     names = {path.name for path in _VERIFICATION_HASH_FILES}
     assert {"product_profiles.py", "personal_auto.py", "result.py"} <= names
+
+
+# Milestone 3b moves hashed modules into policyextract and leaves a re-export shim at
+# the old path, so a hash-list entry that still names the old path would silently hash
+# the shim instead of the code. Each move replaced its entries in place. Since step 5b
+# (the runner and cache_version moved) no app file is hashed: every path is under
+# policyextract/ and resolves from the package itself.
+_APP_HASHED_FILES: frozenset[str] = frozenset()
+# Partial shims hashed on purpose because they still hold code that assembly runs.
+# None since step 2: assembly calls the library refine_vehicle_type and VIN binding.
+_HASHED_PARTIAL_SHIMS: frozenset[str] = frozenset()
+_SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
+
+
+def test_cache_identity_hashes_code_not_compatibility_shims():
+    from pathlib import Path
+
+    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES, _VERIFICATION_HASH_FILES
+
+    repo_root = Path(__file__).resolve().parents[1]
+    hashed = [path.relative_to(repo_root).as_posix() for path in _ASSEMBLY_HASH_FILES]
+    hashed += [path.relative_to(repo_root).as_posix() for path in _VERIFICATION_HASH_FILES]
+    assert len(hashed) == len(set(hashed))
+    for relative in hashed:
+        assert relative.startswith("policyextract/") or relative in _APP_HASHED_FILES, relative
+        source = (repo_root / relative).read_text(encoding="utf-8")
+        if relative not in _HASHED_PARTIAL_SHIMS:
+            assert _SHIM_MARKER not in source, relative

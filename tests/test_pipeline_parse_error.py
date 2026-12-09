@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import modules.extraction.pipeline as pipeline_module
+import policyextract.pipeline.runner as runner_module
 from core.database import ExtractionRun
 from modules.extraction.pipeline import ExtractionPipeline
 from modules.extraction.provider import (
@@ -35,7 +36,7 @@ class TestPipelineParseError:
 
     @patch("modules.extraction.pipeline.ExtractionCache")
     @patch("modules.extraction.pipeline.PdfProcessor")
-    @patch("modules.extraction.pipeline.resolve_routing")
+    @patch("policyextract.pipeline.runner.resolve_routing")
     def test_parse_error_returns_tuple_without_exception(
         self,
         mock_resolve_routing,
@@ -174,47 +175,47 @@ def _run_instrumented_pipeline(
     with (
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
-        patch("modules.extraction.pipeline.resolve_routing", return_value=decision),
+        patch("policyextract.pipeline.runner.resolve_routing", return_value=decision),
         patch(
-            "modules.extraction.pipeline.routing_needs_llm_classifier",
+            "policyextract.pipeline.runner.routing_needs_llm_classifier",
             return_value=False,
         ),
-        patch("modules.extraction.pipeline.get_product_profile", return_value=None),
+        patch("policyextract.pipeline.runner.get_product_profile", return_value=None),
         patch(
-            "modules.extraction.pipeline.get_cached_registry_json",
+            "policyextract.pipeline.runner.get_cached_registry_json",
             return_value="{}",
         ),
         patch(
-            "modules.extraction.pipeline.build_carrier_context",
+            "policyextract.pipeline.runner.build_carrier_context",
             return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
         ),
         patch(
-            "modules.extraction.pipeline.invoke_extraction",
+            "policyextract.pipeline.runner.invoke_extraction",
             return_value=StructuredGenerationResult(text='{"policy": {}}'),
             side_effect=invoke_error,
         ),
         patch(
-            "modules.extraction.pipeline.parse_json_response",
+            "policyextract.pipeline.runner.parse_json_response",
             return_value={"policy": {"policy_number": "P-1"}},
         ),
-        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
+        patch("policyextract.pipeline.runner.apply_parsed_extraction", return_value=None),
         patch(
-            "modules.extraction.pipeline.assemble_extraction_result",
+            "policyextract.pipeline.runner.assemble_extraction_result",
             return_value={
                 "classification": {"policy_type": "commercial_auto"},
                 "coverages": [],
             },
         ),
         patch(
-            "modules.extraction.pipeline.collect_coverage_text_signals",
+            "policyextract.pipeline.runner.collect_coverage_text_signals",
             return_value=[],
         ),
         patch(
-            "modules.extraction.pipeline.audit_coverage_signal_gaps",
+            "policyextract.pipeline.runner.audit_coverage_signal_gaps",
             return_value=[],
         ),
-        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
-        patch.object(pipeline_module, "time", FakeClock(ticks)),
+        patch("policyextract.pipeline.runner.build_field_evidence", return_value={}),
+        patch.object(runner_module, "time", FakeClock(ticks)),
     ):
         pipeline._provider = transport
         data, usage, error = pipeline.run(b"%PDF-mock-bytes", force_refresh=True)

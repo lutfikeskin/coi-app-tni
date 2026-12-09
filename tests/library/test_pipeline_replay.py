@@ -52,8 +52,10 @@ Updating a frozen value on purpose
 3. To see which request field or payload key moved, run the failing test on
    the previous commit with ``REPLAY_DIAGNOSTICS_DIR=<a>`` and on the current
    tree with ``REPLAY_DIAGNOSTICS_DIR=<b>``, then diff the two directories.
-   Run from the root of each checkout: ``CarrierKnowledgeBase`` reads the
-   relative path ``data/carrier_hints.json``. The previous commit must already
+   Run from the root of each checkout: before Milestone 3b
+   ``CarrierKnowledgeBase`` read the relative path ``data/carrier_hints.json``
+   (it now reads the packaged ``policyextract/resources/carrier_hints.json``,
+   and ``replay_env`` runs from the root either way). The previous commit must already
    contain this diagnostics support. If it does not (for example while this
    file itself is uncommitted), take the ``<a>`` dump on the current tree
    before making the production change, or after ``git stash``. PowerShell,
@@ -956,8 +958,12 @@ def replay_env(monkeypatch, tmp_path):
     socket connects (``connect``, ``connect_ex``, ``create_connection``) and
     datagram sends (``sendto``).
 
-    The working directory matters: ``CarrierKnowledgeBase`` reads the relative
-    path ``data/carrier_hints.json``. Returns ``tmp_path``, where
+    Before Milestone 3b the working directory mattered, because
+    ``CarrierKnowledgeBase`` read the relative path ``data/carrier_hints.json``; it
+    now reads the packaged ``policyextract/resources/carrier_hints.json``, which
+    ``tests/library/test_moved_knowledge.py`` keeps byte-identical to the
+    ``data/`` copy, so the root stays a neutral choice that also runs older
+    commits correctly. Returns ``tmp_path``, where
     ``_assert_frozen`` writes failure diagnostics when ``REPLAY_DIAGNOSTICS_DIR``
     is unset.
     """
@@ -1981,9 +1987,9 @@ def test_carrier_hint_replay_is_frozen(mock_db_session, replay_env):
     (base_request,) = no_carrier.provider.requests
     (request,) = run.provider.requests
 
-    # CarrierKnowledgeBase reads the relative path data/carrier_hints.json; replay_env
-    # runs from the repository root, and this test reads the same file by absolute
-    # path to build the expected hint block.
+    # CarrierKnowledgeBase reads the packaged policyextract/resources/carrier_hints.json;
+    # this test reads data/carrier_hints.json, which test_moved_knowledge.py keeps
+    # byte-identical to it, by absolute path to build the expected hint block.
     hints = _repo_carrier_hints()[HINTED_CARRIER_KEY]
     assert hints, "the chosen carrier must have hints"
     capped = hints[:CARRIER_HINT_CAP]

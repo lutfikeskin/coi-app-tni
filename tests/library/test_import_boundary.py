@@ -552,6 +552,58 @@ def test_library_imports_without_application_modules(tmp_path: Path) -> None:
     assert _reported_package_file(result) == init_file, _output(result)
 
 
+# Milestone 3b moved the pipeline into these modules and packages. The walk must import
+# each of them (and every module of each package) under the guard, so the boundary
+# covers the runner, routing, prompting, validation and the product modules.
+_MILESTONE_3B_MODULES = (
+    "policyextract.pipeline.runner",
+    "policyextract.pipeline.extraction_outcomes",
+    "policyextract.pipeline.cache_version",
+    "policyextract.routing",
+)
+_MILESTONE_3B_PACKAGES = ("pipeline", "prompting", "validation", "products")
+
+
+def _walk_imported_modules(result: subprocess.CompletedProcess[str]) -> set[str]:
+    prefix = "imported "
+    lines = [line for line in result.stdout.splitlines() if line.startswith(prefix)]
+    assert len(lines) == 1, _output(result)
+    _, _, names = lines[0].partition(": ")
+    return set(names.split(", "))
+
+
+def test_library_walk_imports_the_moved_pipeline_packages(tmp_path: Path) -> None:
+    init_file, search_path = _library_location()
+    package_dir = init_file.parent
+
+    result = _run_import_guard(LIBRARY_PACKAGE, search_path, cwd=tmp_path)
+
+    assert result.returncode == 0, _output(result)
+    imported = _walk_imported_modules(result)
+    expected = set(_MILESTONE_3B_MODULES)
+    for package in _MILESTONE_3B_PACKAGES:
+        sources = _package_sources(package_dir / package)
+        assert sources, package
+        for path in sources:
+            parts = path.relative_to(package_dir).with_suffix("").parts
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            expected.add(".".join((LIBRARY_PACKAGE, *parts)))
+    # A few names spelled out, so an emptied package cannot pass by having no modules.
+    assert {
+        "policyextract.prompting.prompts",
+        "policyextract.prompting.schemas",
+        "policyextract.prompting.knowledge_base",
+        "policyextract.validation.result",
+        "policyextract.validation.personal_auto",
+        "policyextract.products.product_profiles",
+        "policyextract.products.commercial_auto.profile",
+        "policyextract.products.commercial_auto.verification",
+    } <= expected
+    missing = sorted(expected - imported)
+    assert not missing, f"not imported by the guarded walk: {missing}\n{_output(result)}"
+
+
 def test_library_source_has_no_forbidden_or_dynamic_imports() -> None:
     init_file, _ = _library_location()
     package_dir = init_file.parent

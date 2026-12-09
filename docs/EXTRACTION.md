@@ -1,6 +1,6 @@
 # Document extraction
 
-This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. Prompt and response-schema details remain in `modules/extraction/`; this document records the behavior that callers and operators can rely on.
+This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. The pipeline, routing, prompts, response schemas, validation and product modules live in the internal library `policyextract/`; `modules/extraction/` is the application's adapter layer (composition root, host hooks, the Gemini adapter, the evaluation harness and compatibility shims). This document records the behavior that callers and operators can rely on.
 
 ## Pipeline
 
@@ -23,7 +23,7 @@ PDF preflight
 
 PDF uploads accept only PDF content, reject encrypted or malformed files, enforce the configured 25 MiB upload limit, and cap extraction at 10 pages. Preflight records only bounded signals such as file validity, size, page count, sampled native-text availability, and a native/scanned/mixed hint. It does not persist page text in run metadata. The PDF is parsed once, in a child process with a deadline and CPU/memory limits (`policyextract/pdf/sandbox.py`; the app reads `PDF_SANDBOX_TIMEOUT_SECONDS` and `PDF_SANDBOX_MAX_MEMORY_MB` in `core/platform/pdf_sandbox.py`); the pipeline reads page count, sizes and text from that result, and a PDF that overruns the limits fails as `unsafe_pdf`.
 
-The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation and verification; the coverage ontology, vocabulary, normalization, display and limits in `policyextract/ontology/`; the document taxonomy and contract identity (`policyextract/taxonomy.py`, `policyextract/contract.py`); the vehicle, NAIC, premium-audit and currency helpers in `policyextract/_util/` and `utils/vehicle_utils.py`; and the Commercial Auto product module, including `policyextract/products/commercial_auto/ontology.py`. Re-upload with `force_refresh=True` bypasses the local result cache.
+The local result cache is keyed by document hash, policy/document selection, and an automatically derived cache version. Cache version inputs include prompts, schemas, routing, assembly, post-processing, validation and verification; the coverage ontology, vocabulary, normalization, display and limits in `policyextract/ontology/`; the document taxonomy and contract identity (`policyextract/taxonomy.py`, `policyextract/contract.py`); the vehicle, NAIC, premium-audit and currency helpers in `policyextract/_util/`; and the Commercial Auto product module, including `policyextract/products/commercial_auto/ontology.py`. Re-upload with `force_refresh=True` bypasses the local result cache.
 
 ## Routing and supported goals
 
@@ -92,14 +92,14 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 
 | Concern | Authority |
 | --- | --- |
-| Pipeline composition and lifecycle | [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
-| Routing and taxonomy | [`modules/extraction/document_routing.py`](../modules/extraction/document_routing.py), [`policyextract/taxonomy.py`](../policyextract/taxonomy.py) |
-| Product profiles | [`modules/extraction/product_profiles.py`](../modules/extraction/product_profiles.py), [`modules/extraction/products/commercial_auto/`](../modules/extraction/products/commercial_auto/) |
+| Pipeline composition and lifecycle | [`policyextract/pipeline/runner.py`](../policyextract/pipeline/runner.py), [`modules/extraction/pipeline.py`](../modules/extraction/pipeline.py) (the application's hooks), [`modules/extraction/entry.py`](../modules/extraction/entry.py) |
+| Routing and taxonomy | [`policyextract/routing.py`](../policyextract/routing.py), [`policyextract/taxonomy.py`](../policyextract/taxonomy.py) |
+| Product profiles | [`policyextract/products/product_profiles.py`](../policyextract/products/product_profiles.py), [`policyextract/products/commercial_auto/`](../policyextract/products/commercial_auto/) |
 | Provider boundary and Gemini adapter | [`policyextract/providers/base.py`](../policyextract/providers/base.py), [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py) |
-| Contract identity and cache version | [`policyextract/contract.py`](../policyextract/contract.py), [`policyextract/resources/carrier_hints.json`](../policyextract/resources/carrier_hints.json), [`modules/extraction/cache_version.py`](../modules/extraction/cache_version.py) |
+| Contract identity and cache version | [`policyextract/contract.py`](../policyextract/contract.py), [`policyextract/resources/carrier_hints.json`](../policyextract/resources/carrier_hints.json), [`policyextract/pipeline/cache_version.py`](../policyextract/pipeline/cache_version.py) |
 | Coverage ontology, normalization, limits and display | [`policyextract/ontology/`](../policyextract/ontology/), [`policyextract/products/commercial_auto/ontology.py`](../policyextract/products/commercial_auto/ontology.py) |
 | Canonical content model | [`policyextract/model/`](../policyextract/model/) |
 | Redaction helpers | [`policyextract/_redaction.py`](../policyextract/_redaction.py) |
 | Library import boundary and parity oracles | [`tests/library/`](../tests/library/), [`tests/test_product_profiles.py`](../tests/test_product_profiles.py) |
-| Validation and review disposition | [`modules/extraction/validation/`](../modules/extraction/validation/), [`modules/extraction/products/commercial_auto/validators.py`](../modules/extraction/products/commercial_auto/validators.py) |
+| Validation and review disposition | [`policyextract/validation/`](../policyextract/validation/), [`policyextract/products/commercial_auto/validators.py`](../policyextract/products/commercial_auto/validators.py) |
 | Evaluation harness | [`modules/extraction/evaluation/`](../modules/extraction/evaluation/), [`tests/accuracy_harness.py`](../tests/accuracy_harness.py) |

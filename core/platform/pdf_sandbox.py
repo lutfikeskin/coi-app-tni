@@ -24,9 +24,10 @@ This module keeps what belongs to the application:
 So this is a partial shim: :func:`read_pdf` and :class:`UnsafePdfError` are the
 application's, not the library's, and the library cannot reach them. Library code
 that calls ``policyextract.pdf.sandbox.read_pdf`` itself reads with library defaults
-and raises library errors; once the pipeline moves (Milestone 3b) the application
-must pass it this module's reader, or these limits, child environment and error
-translation.
+and raises library errors. Since the pipeline moved into the library (Milestone 3b),
+the application's pipeline reads through ``modules.extraction.pdf_ops.PdfProcessor``,
+which calls this module's reader, so these limits, the child environment and the error
+translation still apply to every upload.
 """
 
 from __future__ import annotations

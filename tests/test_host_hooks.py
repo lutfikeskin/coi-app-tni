@@ -1,8 +1,15 @@
 """The application's hook implementations match what the pipeline and transport do.
 
-Until the pipeline (Milestone 3b) and the Gemini transport (Milestone 3c) move into
-the library and call the hooks, each test runs the current code path and the hook
-on two fresh databases and compares the rows they leave behind.
+The pipeline has moved into the library (Milestone 3b) and records its run through
+``DatabaseRunObserver``. The two run equivalence tests
+(``test_database_observer_records_a_finished_run_like_the_pipeline`` and
+``..._failed_run_like_the_pipeline``) therefore write both databases through the
+observer: they check that driving the observer directly and through the pipeline's
+``_record_run_step``, ``_finish_run`` and ``_fail_run`` leaves the same rows, not that
+the rows equal the pre-3b code's. The rows themselves are pinned to literal values,
+taken before the move, by ``tests/library/test_pipeline_rows.py``. Until the Gemini
+transport moves (Milestone 3c), the meter tests still run ``GeminiTransport`` and
+``DatabaseUsageMeter`` on two fresh databases and compare the rows.
 """
 
 from __future__ import annotations
@@ -13,7 +20,6 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import DateTime, create_engine
 
-from core.application.extraction_runs import ExtractionRunService
 from core.application.usage_service import UsageService
 from core.database import ApiUsage, AppEvent, Base, ExtractionRun, get_session
 from core.logger import logger
@@ -350,7 +356,8 @@ def test_database_meter_rolls_back_but_never_closes_the_source_session(fails) ->
 def _pipeline(session) -> ExtractionPipeline:
     pipeline = object.__new__(ExtractionPipeline)
     pipeline.session = session
-    pipeline.run_service = ExtractionRunService(session)
+    pipeline._reraise = (SoftTimeLimitExceeded,)
+    pipeline._observer = DatabaseRunObserver(session)
     pipeline._provider = SimpleNamespace(retries_for=lambda correlation_id: 2)
     return pipeline
 
@@ -378,13 +385,14 @@ def _info(correlation_id: str, actor_ref: str | None = None) -> RunInfo:
 
 
 def _start_pipeline_run(pipeline, ctx, actor_user_id=None) -> None:
-    run = pipeline.run_service.start_pipeline_run(
+    run = pipeline._observer.run_service.start_pipeline_run(
         correlation_id=ctx.correlation_id,
         document_sha256=ctx.file_hash,
         requested_policy_type=ctx.user_selected_policy_type,
         actor_user_id=actor_user_id,
     )
     ctx.extraction_run_id = run.id
+    ctx.run_handle = DatabaseRun(run.id, ctx.correlation_id)
 
 
 _STEP_METADATA = {"source": "auto", "count": 3, "not_whitelisted": "dropped"}
@@ -402,13 +410,13 @@ def test_database_observer_records_a_finished_run_like_the_pipeline(two_sessions
     pipeline._record_run_step(ctx, "validated", "success")
     pipeline._record_run_step(ctx, "cache_lookup", "miss", metadata=_STEP_METADATA, duration_ms=4)
     finished = {}
-    original_finish = pipeline.run_service.finish_pipeline_run
+    original_finish = pipeline._observer.run_service.finish_pipeline_run
 
     def spy(run_id, outcome, usage, *, result_summary=None):
         finished.update(outcome=outcome, usage=usage, summary=result_summary)
         return original_finish(run_id, outcome, usage, result_summary=result_summary)
 
-    pipeline.run_service.finish_pipeline_run = spy
+    pipeline._observer.run_service.finish_pipeline_run = spy
     pipeline._finish_run(
         ctx,
         "success",

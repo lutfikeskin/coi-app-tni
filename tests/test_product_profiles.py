@@ -268,6 +268,323 @@ _BATCH_C_IDENTITY_CHECK = (
     "print('ok')"
 )
 
+# Library paths (Milestone 3b, step 1): the leaf pipeline helpers live in
+# policyextract.pipeline and the validation package in policyextract.validation. The app
+# paths are re-export shims, and the validation code registry is one module state.
+_M3B_LEAF_SHIM_IMPORTS = (
+    "import modules.extraction.coverage_backfill as s_coverage_backfill\n"
+    "import modules.extraction.coverage_signal_audit as s_coverage_signal_audit\n"
+    "import modules.extraction.coverage_text_candidates as s_coverage_text_candidates\n"
+    "import modules.extraction.extraction_evidence as s_extraction_evidence\n"
+    "import modules.extraction.extraction_postprocess as s_extraction_postprocess\n"
+    "import modules.extraction.extraction_response as s_extraction_response\n"
+    "import modules.extraction.extraction_types as s_extraction_types\n"
+    "import modules.extraction.memo_text as s_memo_text\n"
+    "import modules.extraction.policy_types as s_policy_types\n"
+    "import modules.extraction.strategy as s_strategy\n"
+    "import modules.extraction.validation as s_validation\n"
+    "import modules.extraction.validation.personal_auto as s_personal_auto\n"
+    "import modules.extraction.validation.result as s_result\n"
+)
+_M3B_LEAF_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.coverage_backfill as coverage_backfill\n"
+    "import policyextract.pipeline.coverage_signal_audit as coverage_signal_audit\n"
+    "import policyextract.pipeline.coverage_text_candidates as coverage_text_candidates\n"
+    "import policyextract.pipeline.extraction_evidence as extraction_evidence\n"
+    "import policyextract.pipeline.extraction_postprocess as extraction_postprocess\n"
+    "import policyextract.pipeline.extraction_response as extraction_response\n"
+    "import policyextract.pipeline.extraction_types as extraction_types\n"
+    "import policyextract.pipeline.memo_text as memo_text\n"
+    "import policyextract.pipeline.policy_types as policy_types\n"
+    "import policyextract.pipeline.strategy as strategy\n"
+    "import policyextract.validation as validation\n"
+    "import policyextract.validation.personal_auto as personal_auto\n"
+    "import policyextract.validation.result as result\n"
+)
+_M3B_LEAF_IDENTITY_CHECK = (
+    "pairs = ((s_coverage_backfill, coverage_backfill),\n"
+    "         (s_coverage_signal_audit, coverage_signal_audit),\n"
+    "         (s_coverage_text_candidates, coverage_text_candidates),\n"
+    "         (s_extraction_evidence, extraction_evidence),\n"
+    "         (s_extraction_postprocess, extraction_postprocess),\n"
+    "         (s_extraction_response, extraction_response),\n"
+    "         (s_extraction_types, extraction_types), (s_memo_text, memo_text),\n"
+    "         (s_policy_types, policy_types), (s_strategy, strategy),\n"
+    "         (s_validation, validation), (s_personal_auto, personal_auto),\n"
+    "         (s_result, result))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "assert s_validation.registered_validation_codes is result.registered_validation_codes\n"
+    "assert s_extraction_postprocess.is_unset_policy_type is policy_types.is_unset_policy_type\n"
+    "print('ok')"
+)
+
+# Library paths (Milestone 3b, step 2): assembly, the legacy repairs and the memo and GL
+# repairs live in policyextract.pipeline, and the VIN binding in
+# policyextract.pipeline.canonical. core.extraction_canonical keeps
+# canonicalize_extraction_payload and re-exports the binding.
+_M3B_ASSEMBLY_SHIM_IMPORTS = (
+    "import core.extraction_canonical as s_canonical\n"
+    "import modules.extraction.extraction_assembly as s_extraction_assembly\n"
+    "import modules.extraction.gl_flat_limits as s_gl_flat_limits\n"
+    "import modules.extraction.legacy_repairs as s_legacy_repairs\n"
+    "import modules.extraction.memo_cargo_reefer as s_memo_cargo_reefer\n"
+    "import modules.extraction.memo_physical_damage as s_memo_physical_damage\n"
+)
+_M3B_ASSEMBLY_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.canonical as canonical\n"
+    "import policyextract.pipeline.extraction_assembly as extraction_assembly\n"
+    "import policyextract.pipeline.gl_flat_limits as gl_flat_limits\n"
+    "import policyextract.pipeline.legacy_repairs as legacy_repairs\n"
+    "import policyextract.pipeline.memo_cargo_reefer as memo_cargo_reefer\n"
+    "import policyextract.pipeline.memo_physical_damage as memo_physical_damage\n"
+)
+_M3B_ASSEMBLY_IDENTITY_CHECK = (
+    "pairs = ((s_extraction_assembly, extraction_assembly),\n"
+    "         (s_gl_flat_limits, gl_flat_limits), (s_legacy_repairs, legacy_repairs),\n"
+    "         (s_memo_cargo_reefer, memo_cargo_reefer),\n"
+    "         (s_memo_physical_damage, memo_physical_damage))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "binder = canonical.bind_single_vehicle_coverage_vins\n"
+    "assert s_canonical.bind_single_vehicle_coverage_vins is binder\n"
+    "assert extraction_assembly.bind_single_vehicle_coverage_vins is binder\n"
+    "import policyextract._util.vehicle as vehicle\n"
+    "assert extraction_assembly.refine_vehicle_type is vehicle.refine_vehicle_type\n"
+    "print('ok')"
+)
+
+# Library paths (Milestone 3b, step 3): prompting and schemas live in
+# policyextract.prompting, the product registry in policyextract.products.product_profiles
+# and the Commercial Auto module in policyextract.products.commercial_auto. They form two
+# import cycles (schemas and the Commercial Auto schema; prompts, the registry and the
+# Commercial Auto profile), so every entry point is also imported first on its own.
+_M3B_PRODUCT_SHIM_IMPORTS = (
+    "import modules.extraction.products.commercial_auto.profile as s_profile\n"
+    "import modules.extraction.products.commercial_auto.schema as s_ca_schema\n"
+    "import modules.extraction.products.commercial_auto.prompts as s_ca_prompts\n"
+    "import modules.extraction.products.commercial_auto.routing as s_routing\n"
+    "import modules.extraction.products.commercial_auto.validators as s_validators\n"
+    "import modules.extraction.products.commercial_auto.verification as s_verification\n"
+    "import modules.extraction.products.commercial_auto as s_package\n"
+    "import modules.extraction.product_profiles as s_product_profiles\n"
+    "import modules.extraction.prompts as s_prompts\n"
+    "import modules.extraction.schemas as s_schemas\n"
+    "import modules.extraction.coverage_registry_minify as s_minify\n"
+    "import core.coverage_ontology as s_registry\n"
+)
+_M3B_PRODUCT_LIBRARY_IMPORTS = (
+    "import policyextract.products.commercial_auto.schema as ca_schema\n"
+    "import policyextract.prompting.prompts as prompts\n"
+    "import policyextract.products.product_profiles as product_profiles\n"
+    "import policyextract.products.commercial_auto.profile as profile\n"
+    "import policyextract.products.commercial_auto.prompts as ca_prompts\n"
+    "import policyextract.products.commercial_auto.routing as routing\n"
+    "import policyextract.products.commercial_auto.validators as validators\n"
+    "import policyextract.products.commercial_auto.verification as verification\n"
+    "import policyextract.prompting.schemas as schemas\n"
+    "import policyextract.prompting.coverage_registry_minify as minify\n"
+    "import policyextract.products.commercial_auto.ontology as ca_ontology\n"
+    "import policyextract.ontology.registry as registry\n"
+)
+_M3B_PRODUCT_IDENTITY_CHECK = (
+    "pairs = ((s_minify, minify), (s_schemas, schemas), (s_prompts, prompts),\n"
+    "         (s_product_profiles, product_profiles), (s_ca_schema, ca_schema),\n"
+    "         (s_ca_prompts, ca_prompts), (s_routing, routing),\n"
+    "         (s_validators, validators), (s_verification, verification),\n"
+    "         (s_profile, profile))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "constraint = ca_ontology.COMMERCIAL_AUTO_CONSTRAINT\n"
+    "assert registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "assert s_registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "assert s_package.COMMERCIAL_AUTO_CONSTRAINT is constraint\n"
+    "assert s_package.COMMERCIAL_AUTO_PROFILE is profile.COMMERCIAL_AUTO_PROFILE\n"
+    "assert s_product_profiles.COMMERCIAL_AUTO_PROFILE is profile.COMMERCIAL_AUTO_PROFILE\n"
+    "assert s_product_profiles._PROFILES is product_profiles._PROFILES\n"
+    "full = ca_schema.COMMERCIAL_AUTO_FULL_POLICY_SCHEMA\n"
+    "assert s_package.COMMERCIAL_AUTO_FULL_POLICY_SCHEMA is full\n"
+    "assert s_schemas.COMPLETE_POLICY_SCHEMA is full\n"
+    "assert schemas.COMPLETE_POLICY_SCHEMA is full\n"
+    "print('ok')"
+)
+# Imported first on its own, each library module of the two cycles resolves the lazy
+# imports (the Commercial Auto schema, the profile's prompts, the registry's validators)
+# and loads no core, modules or utils package.
+_M3B_PRODUCT_LAZY_CHECK = (
+    "import policyextract.prompting.schemas as schemas\n"
+    "import policyextract.prompting.prompts as prompts\n"
+    "import policyextract.products.product_profiles as product_profiles\n"
+    "import policyextract.products.commercial_auto.ontology as ca_ontology\n"
+    "import policyextract.ontology.registry as registry\n"
+    "constraint = ca_ontology.COMMERCIAL_AUTO_CONSTRAINT\n"
+    "assert registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "ca = product_profiles.get_product_profile('commercial_auto')\n"
+    "assert schemas.build_complete_policy_schema('commercial_auto') is (\n"
+    "    ca.response_schema('full_policy'))\n"
+    "assert ca.build_prompt('full_policy', registry_json='R')\n"
+    "assert prompts.get_extract_all_prompt('R', scoped_policy_type='commercial_auto')\n"
+    "pa = product_profiles.get_product_profile('personal_auto')\n"
+    "assert type(pa.validate_result({})).__name__ == 'ValidationResult'\n"
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+_M3B_PRODUCT_ENTRY_SCRIPTS = tuple(
+    f"import {module}\n" + _M3B_PRODUCT_LAZY_CHECK
+    for module in (
+        "policyextract.prompting.schemas",
+        "policyextract.prompting.prompts",
+        "policyextract.prompting.coverage_registry_minify",
+        "policyextract.products.product_profiles",
+        "policyextract.products.commercial_auto.schema",
+        "policyextract.products.commercial_auto.prompts",
+        "policyextract.products.commercial_auto.profile",
+        "policyextract.products.commercial_auto.validators",
+        "policyextract.products.commercial_auto.verification",
+    )
+)
+
+# Library paths (Milestone 3b, step 4): routing lives in policyextract.routing, the
+# carrier knowledge base and hints in policyextract.prompting and the invocation in
+# policyextract.pipeline. Routing loads the product registry lazily, so each library
+# module is also imported first on its own.
+_M3B_ROUTING_SHIM_IMPORTS = (
+    "import modules.extraction.document_routing as s_routing\n"
+    "import modules.extraction.knowledge_base as s_knowledge_base\n"
+    "import modules.extraction.extraction_hints as s_hints\n"
+    "import modules.extraction.extraction_invoke as s_invoke\n"
+)
+_M3B_ROUTING_LIBRARY_IMPORTS = (
+    "import policyextract.routing as routing\n"
+    "import policyextract.prompting.knowledge_base as knowledge_base\n"
+    "import policyextract.prompting.extraction_hints as hints\n"
+    "import policyextract.pipeline.extraction_invoke as invoke\n"
+    "import policyextract.pipeline.policy_types as policy_types\n"
+)
+_M3B_ROUTING_IDENTITY_CHECK = (
+    "pairs = ((s_routing, routing), (s_knowledge_base, knowledge_base),\n"
+    "         (s_hints, hints), (s_invoke, invoke))\n"
+    "for shim, lib in pairs:\n"
+    "    assert shim.__all__, shim.__name__\n"
+    "    for name in shim.__all__:\n"
+    "        assert getattr(shim, name) is getattr(lib, name), (shim.__name__, name)\n"
+    "assert s_routing.is_unset_policy_type is policy_types.is_unset_policy_type\n"
+    "assert hints.CarrierKnowledgeBase is knowledge_base.CarrierKnowledgeBase\n"
+    "print('ok')"
+)
+# Imported first on its own, each library module resolves the policy type hint through
+# the lazily loaded product registry, builds the carrier context from the packaged hints
+# and loads no core, modules or utils package.
+_M3B_ROUTING_LAZY_CHECK = (
+    "import policyextract.routing as routing\n"
+    "import policyextract.prompting.extraction_hints as hints\n"
+    "import policyextract.prompting.knowledge_base as knowledge_base\n"
+    "class Processor:\n"
+    "    def early_page_text_lower(self):\n"
+    "        return 'commercial auto declarations progressive'\n"
+    "assert routing.infer_policy_type_hint(Processor()) == 'commercial_auto'\n"
+    "kb = knowledge_base.CarrierKnowledgeBase()\n"
+    "context = hints.build_carrier_context(\n"
+    "    kb, early_text_lower=Processor().early_page_text_lower(),\n"
+    "    doc_type='declarations_page', policy_type='commercial_auto',\n"
+    "    extraction_goal='full_policy')\n"
+    "assert context.matched_carrier == 'PROGRESSIVE', context\n"
+    "assert context.carrier_hint_block, context\n"
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+_M3B_ROUTING_ENTRY_SCRIPTS = tuple(
+    f"import {module}\n" + _M3B_ROUTING_LAZY_CHECK
+    for module in (
+        "policyextract.routing",
+        "policyextract.prompting.knowledge_base",
+        "policyextract.prompting.extraction_hints",
+        "policyextract.pipeline.extraction_invoke",
+    )
+)
+
+# Library paths (Milestone 3b, step 5a): new_correlation_id lives in
+# policyextract._util.ids and the result-cache scope in policyextract.pipeline.cache_keys;
+# core.telemetry and the local cache re-export them. SoftTimeLimitExceeded lives in
+# modules.extraction.host_config, so host_hooks no longer imports the pipeline.
+_M3B_RUNNER_PREP_SHIM_IMPORTS = (
+    "import core.telemetry as s_telemetry\n"
+    "import modules.extraction.extraction_local_cache as s_local_cache\n"
+)
+_M3B_RUNNER_PREP_LIBRARY_IMPORTS = (
+    "import policyextract._util.ids as ids\n"
+    "import policyextract.pipeline.cache_keys as cache_keys\n"
+)
+_M3B_RUNNER_PREP_IDENTITY_CHECK = (
+    "assert s_telemetry.new_correlation_id is ids.new_correlation_id\n"
+    "assert s_local_cache.extraction_result_cache_scope is (\n"
+    "    cache_keys.extraction_result_cache_scope)\n"
+    "key = s_local_cache.ExtractionCache._result_storage_key('f' * 64, 'auto')\n"
+    "from modules.extraction.cache_version import CACHE_VERSION\n"
+    "assert cache_keys.result_cache_key(CACHE_VERSION, 'auto', 'f' * 64) == key\n"
+    "print('ok')"
+)
+_M3B_SOFT_LIMIT_CHECK = (
+    "from modules.extraction import host_config, host_hooks, pipeline\n"
+    "assert host_hooks.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
+    "assert pipeline.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
+    "print('ok')"
+)
+# Library paths (Milestone 3b, step 5b): the runner, its outcomes and the cache version
+# live in policyextract.pipeline; modules.extraction.pipeline is the app adapter that
+# subclasses the runner, and the outcomes and cache version paths are identity shims.
+_M3B_RUNNER_SHIM_IMPORTS = (
+    "import modules.extraction.pipeline as s_pipeline\n"
+    "import modules.extraction.extraction_outcomes as s_outcomes\n"
+    "import modules.extraction.cache_version as s_cache_version\n"
+)
+_M3B_RUNNER_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.runner as runner\n"
+    "import policyextract.pipeline.extraction_outcomes as outcomes\n"
+    "import policyextract.pipeline.cache_version as cache_version\n"
+)
+_M3B_RUNNER_IDENTITY_CHECK = (
+    "assert issubclass(s_pipeline.ExtractionPipeline, runner.ExtractionPipeline)\n"
+    "assert s_pipeline.ExtractionPipeline is not runner.ExtractionPipeline\n"
+    "assert s_outcomes.success_outcome is outcomes.success_outcome\n"
+    "assert s_outcomes.PipelineReturn is outcomes.PipelineReturn\n"
+    "assert s_cache_version.CACHE_VERSION is cache_version.CACHE_VERSION\n"
+    "assert s_cache_version.POLICY_TYPE_ENUM is runner.POLICY_TYPE_ENUM\n"
+    "assert s_cache_version._ASSEMBLY_HASH_FILES is cache_version._ASSEMBLY_HASH_FILES\n"
+    "from modules.extraction.extraction_local_cache import ExtractionCache\n"
+    "assert ExtractionCache._result_storage_key('f' * 64, 'auto') == (\n"
+    "    runner.result_cache_key(runner.CACHE_VERSION, 'auto', 'f' * 64))\n"
+    "print('ok')"
+)
+# The application entry points reach the adapter through entry.py and the package.
+_M3B_RUNNER_ENTRY_SCRIPTS = (
+    "import modules.extraction.entry\nimport modules.extraction.pipeline as p\n"
+    "import policyextract.pipeline.runner as runner\n"
+    "assert issubclass(p.ExtractionPipeline, runner.ExtractionPipeline)\n"
+    "assert modules.extraction.entry.ExtractionPipeline is p.ExtractionPipeline\n"
+    "print('ok')",
+    "import modules.extraction.pipeline as p\nimport modules.extraction.entry\n"
+    "assert modules.extraction.entry.ExtractionPipeline is p.ExtractionPipeline\n"
+    "print('ok')",
+    "import modules.extraction.host_hooks\nimport policyextract.pipeline.runner\n"
+    "import modules.extraction.pipeline\nprint('ok')",
+)
+
+
 _IMPORT_ISOLATION_SCRIPTS = (
     "import core.coverage_ontology; print('ok')",
     (
@@ -479,6 +796,71 @@ _IMPORT_ISOLATION_SCRIPTS = (
         "assert issubclass(ops_shim.PdfProcessor, pdf.PdfProcessor)\n"
         "print('ok')"
     ),
+    _M3B_LEAF_SHIM_IMPORTS + _M3B_LEAF_LIBRARY_IMPORTS + _M3B_LEAF_IDENTITY_CHECK,
+    (
+        _M3B_LEAF_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_LEAF_SHIM_IMPORTS + _M3B_LEAF_IDENTITY_CHECK
+    ),
+    _M3B_ASSEMBLY_SHIM_IMPORTS + _M3B_ASSEMBLY_LIBRARY_IMPORTS + _M3B_ASSEMBLY_IDENTITY_CHECK,
+    (
+        _M3B_ASSEMBLY_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_ASSEMBLY_SHIM_IMPORTS + _M3B_ASSEMBLY_IDENTITY_CHECK
+    ),
+    _M3B_PRODUCT_SHIM_IMPORTS + _M3B_PRODUCT_LIBRARY_IMPORTS + _M3B_PRODUCT_IDENTITY_CHECK,
+    (
+        _M3B_PRODUCT_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_PRODUCT_SHIM_IMPORTS + _M3B_PRODUCT_IDENTITY_CHECK
+    ),
+    *_M3B_PRODUCT_ENTRY_SCRIPTS,
+    _M3B_ROUTING_SHIM_IMPORTS + _M3B_ROUTING_LIBRARY_IMPORTS + _M3B_ROUTING_IDENTITY_CHECK,
+    (
+        _M3B_ROUTING_LIBRARY_IMPORTS + "import sys\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_ROUTING_SHIM_IMPORTS + _M3B_ROUTING_IDENTITY_CHECK
+    ),
+    *_M3B_ROUTING_ENTRY_SCRIPTS,
+    _M3B_RUNNER_PREP_SHIM_IMPORTS
+    + _M3B_RUNNER_PREP_LIBRARY_IMPORTS
+    + _M3B_RUNNER_PREP_IDENTITY_CHECK,
+    (
+        _M3B_RUNNER_PREP_LIBRARY_IMPORTS + "import sys\n"
+        "assert ids.new_correlation_id('extract').startswith('extract_')\n"
+        "assert cache_keys.extraction_result_cache_scope(None) == 'auto'\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+        ")\n"
+        "assert not leaked, leaked\n"
+        + _M3B_RUNNER_PREP_SHIM_IMPORTS
+        + _M3B_RUNNER_PREP_IDENTITY_CHECK
+    ),
+    "import modules.extraction.host_hooks\nimport modules.extraction.pipeline\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    "import modules.extraction.pipeline\nimport modules.extraction.host_hooks\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    "import modules.extraction.host_config\nimport modules.extraction.host_hooks\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    _M3B_RUNNER_SHIM_IMPORTS + _M3B_RUNNER_LIBRARY_IMPORTS + _M3B_RUNNER_IDENTITY_CHECK,
+    (
+        _M3B_RUNNER_LIBRARY_IMPORTS + "import sys\n"
+        "assert runner.ExtractionPipeline(object())._reraise == ()\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules\n"
+        "    if m.split('.')[0] in {'core', 'modules', 'utils', 'celery', 'sqlalchemy', 'loguru'}\n"
+        ")\n"
+        "assert not leaked, leaked\n" + _M3B_RUNNER_SHIM_IMPORTS + _M3B_RUNNER_IDENTITY_CHECK
+    ),
+    *_M3B_RUNNER_ENTRY_SCRIPTS,
 )
 
 

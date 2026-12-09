@@ -8,14 +8,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+try:
+    from celery.exceptions import SoftTimeLimitExceeded
+except ImportError:  # pragma: no cover - celery is a runtime dependency of the worker only
+
+    class SoftTimeLimitExceeded(Exception):  # type: ignore[no-redef]
+        """Placeholder so the pipeline imports without Celery."""
+
+
 from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES, DEFAULT_MAX_PDF_PAGES
 from core.constants import GEMINI_MAX_OUTPUT_TOKENS
 from core.platform.config import gemini_request_timeout_seconds
 from core.platform.pdf_sandbox import PdfSandboxLimits
-from modules.extraction.pipeline import SoftTimeLimitExceeded
 from policyextract.config import ExtractorConfig
 
-__all__ = ["app_extractor_config"]
+__all__ = ["SoftTimeLimitExceeded", "app_extractor_config"]
 
 
 def app_extractor_config(env: Mapping[str, str] | None = None) -> ExtractorConfig:

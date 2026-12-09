@@ -8,12 +8,14 @@ Remove in Milestone 9 of the extraction library ExecPlan.
 raises the application's errors, the ones the pipeline catches. ``read_pdf`` is looked
 up in this module on every read, so tests can patch ``modules.extraction.pdf_ops.read_pdf``.
 
-So this is a partial shim: ``PdfProcessor`` here is not the library's class. When the
-pipeline moves into the library (Milestone 3b), it must not build the library's
-``PdfProcessor`` with its default reader, which uses ``ExtractorConfig`` limits instead of
-``PDF_SANDBOX_*``, gives the child only ``LANG`` and raises the library's errors, so the
-job runner's ``unsafe_pdf`` mapping would stop matching. The application must hand the
-moved pipeline its reader (or its limits, child environment and error translation).
+So this is a partial shim: ``PdfProcessor`` here is not the library's class. Since the
+pipeline moved into the library (Milestone 3b), the application's pipeline
+(``modules.extraction.pipeline.ExtractionPipeline``) builds this class in its
+``_open_pdf`` seam, so uploads keep the ``PDF_SANDBOX_*`` limits, the whitelisted child
+environment and the application's errors, which the job runner's ``invalid_pdf`` and
+``unsafe_pdf`` mapping and the 415 handler catch. The library runner on its own reads
+with the library's ``PdfProcessor`` and default reader, which use the library defaults,
+give the child only ``LANG`` and raise the library's errors.
 """
 
 from core.platform.pdf_sandbox import SandboxedPdf, read_pdf

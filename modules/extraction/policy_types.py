@@ -1,11 +1,12 @@
-"""Policy-type helpers shared by extraction routing and post-processing.
+"""Compatibility re-export; the implementation lives in `policyextract.pipeline.policy_types`.
 
-App-side until the pipeline moves into the library (Milestone 3b of the
-extraction library ExecPlan).
+Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
-_UNSET_POLICY_TYPE_TOKENS = frozenset({"", "unknown"})
+from policyextract.pipeline.policy_types import (
+    is_unset_policy_type,
+)
 
-
-def is_unset_policy_type(value: str | None) -> bool:
-    return str(value or "").strip().lower() in _UNSET_POLICY_TYPE_TOKENS
+__all__ = [
+    "is_unset_policy_type",
+]
