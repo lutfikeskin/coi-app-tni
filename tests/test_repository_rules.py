@@ -303,3 +303,106 @@ def test_no_customer_documents_are_tracked():
     tracked = [p for p in result.stdout.decode().split("\0") if p]
     misplaced = sorted(p for p in tracked if Path(p).parts[0] not in TRACKED_PDF_DIRECTORIES)
     assert misplaced == [], f"PDFs may only be tracked under {TRACKED_PDF_DIRECTORIES}: {misplaced}"
+
+
+# --- Authorization and output safety ----------------------------------------
+
+# Routes reachable without a capability: sign-in, health probes and redirects.
+PUBLIC_ROUTES = {
+    ("GET", "/"),
+    ("GET", "/auth/login"),
+    ("GET", "/auth/callback"),
+    ("POST", "/auth/local-login"),
+    ("POST", "/auth/logout"),
+    ("GET", "/health/live"),
+    ("GET", "/health/ready"),
+    ("GET", "/database"),
+    ("GET", "/admin/document-verification"),
+}
+CAPABILITY_GUARDS = ("require_http_capability", "require_recent_http_capability")
+
+
+def _route_modules():
+    import importlib
+    import pkgutil
+
+    import web.routes
+
+    for info in pkgutil.iter_modules(web.routes.__path__):
+        module = importlib.import_module(f"web.routes.{info.name}")
+        if getattr(module, "router", None) is not None:
+            yield info.name, module.router
+
+
+def _dependency_names(dependant):
+    for sub in dependant.dependencies:
+        if sub.call is not None:
+            yield getattr(sub.call, "__qualname__", "")
+        yield from _dependency_names(sub)
+
+
+def test_every_route_requires_a_capability_unless_public():
+    from fastapi.routing import APIRoute
+
+    unguarded = []
+    for module, router in _route_modules():
+        for route in router.routes:
+            if not isinstance(route, APIRoute):
+                continue
+            guarded = any(
+                name.startswith(CAPABILITY_GUARDS) for name in _dependency_names(route.dependant)
+            )
+            for method in route.methods:
+                if not guarded and (method, route.path) not in PUBLIC_ROUTES:
+                    unguarded.append(f"{module}: {method} {route.path}")
+    assert unguarded == [], "add Depends(require_http_capability(...)) to:\n" + "\n".join(
+        sorted(unguarded)
+    )
+
+
+def test_templates_never_bypass_autoescaping():
+    offenders = [
+        f"{path.relative_to(ROOT).as_posix()}:{lineno}"
+        for path in sorted(TEMPLATES.rglob("*.html"))
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if re.search(r"\|\s*safe\b|autoescape\s+false", line)
+    ]
+    offenders += [
+        f"{path.relative_to(ROOT).as_posix()}:{lineno}"
+        for path in _python_files(ROOT / "web", ROOT / "core", ROOT / "modules")
+        for lineno, module in _imported_modules(path)
+        if module in {"markupsafe", "jinja2.utils"} and "Markup" in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == [], "render escaped text instead:\n" + "\n".join(offenders)
+
+
+# --- Configuration ------------------------------------------------------------
+
+# Settings modules read the environment through helpers and mappings
+# (source.get("X"), env["X"], _env_flag("X")), so in any module that touches
+# os.environ, every UPPER_SNAKE string key counts as an environment variable.
+READS_ENVIRONMENT = re.compile(r"os\.environ|getenv\(")
+ENV_READ = re.compile(r"""(?:\.get\(|\[|getenv\(|_env\w*\()[ \t]*["']([A-Z][A-Z0-9_]{3,})["']""")
+# Read only by tests, evaluation tooling or the local CI script.
+UNDOCUMENTED_ENV_PREFIXES = ("ACCURACY_", "AGENT_EVAL_", "GMAIL_TEST_", "GMAIL_QA_", "PYTEST_")
+UNDOCUMENTED_ENV = {"COI_POSTGRES_TESTS_ALLOW_ANY", "EVALUATION_CORPUS_REPO_ROOT", "HOME", "PATH"}
+
+
+def test_environment_variables_read_by_the_app_are_documented():
+    reference = ROOT / "docs" / "CONFIGURATION.md"
+    if not reference.exists():
+        pytest.skip("no configuration reference in this checkout")
+    documented = reference.read_text(encoding="utf-8")
+    roots = [ROOT / name for name in ("core", "web", "worker", "modules", "integrations", "utils")]
+    missing = sorted(
+        {
+            name
+            for path in _python_files(*roots)
+            if READS_ENVIRONMENT.search(text := path.read_text(encoding="utf-8"))
+            for name in ENV_READ.findall(text)
+            if name not in documented
+            and name not in UNDOCUMENTED_ENV
+            and not name.startswith(UNDOCUMENTED_ENV_PREFIXES)
+        }
+    )
+    assert missing == [], f"document these in docs/CONFIGURATION.md: {missing}"
