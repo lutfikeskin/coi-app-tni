@@ -20,7 +20,7 @@ from core.application.agent.contracts import (
     ToolSpec,
 )
 from core.application.agent.executor import ToolExecutor
-from core.application.agent.features.bitrix import clear_option_cache
+from core.application.agent.features.bitrix.common import clear_option_cache
 from core.application.agent.registry import FeatureRegistry, build_default_registry
 from core.application.agent.store import TurnCommand
 from core.application.artifact_storage import InMemoryArtifactStore
@@ -1846,7 +1846,7 @@ def test_deal_counts_per_person_add_the_deals_of_everyone_else(book):
 
 
 def test_deal_counts_per_person_say_when_known_people_are_left_out(book, monkeypatch):
-    from core.application.agent.features import bitrix
+    from core.application.agent.features.bitrix import deal_reports
 
     engine, ids = book[0], book[1]
     _link_user(engine, "12", "Pat Samson")
@@ -1854,7 +1854,7 @@ def test_deal_counts_per_person_say_when_known_people_are_left_out(book, monkeyp
         policy = uow.session.get(Policy, ids["auto"])
         policy.bitrix_sales_manager_id, policy.bitrix_sales_manager_name = "7", "Sam Lee"
         uow.commit()
-    monkeypatch.setattr(bitrix, "PEOPLE_GROUP_LIMIT", 2)
+    monkeypatch.setattr(deal_reports, "PEOPLE_GROUP_LIMIT", 2)
     outcome = execute(book, "crm_deal_counts", {"group_by": "sales_manager"})
     # Dana Wells, first in name order, has no deals, so her row is left out.
     assert [g["sales_manager"] for g in outcome.envelope["data"]["groups"]] == ["Pat Samson", None]
@@ -1962,7 +1962,7 @@ def test_a_renewal_deal_is_found_by_its_current_policy_number(book):
 
 
 def test_quoted_but_not_moved_deals(book, monkeypatch):
-    from core.application.agent.features.bitrix import clear_option_cache
+    from core.application.agent.features.bitrix.common import clear_option_cache
 
     # An AOR stage before Quoted is a separate flow, not a quote waiting to be moved.
     stages = list(STAGES)

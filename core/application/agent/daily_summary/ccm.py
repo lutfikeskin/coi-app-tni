@@ -23,15 +23,19 @@ from typing import Any
 
 from core import business_time
 from core.application.agent.contracts import RemoteStep, ToolCall
-from core.application.agent.features.bitrix import (
-    DealCountsInput,
+from core.application.agent.features.bitrix.activity import (
     OpenActivitiesInput,
+    crm_open_activities,
+)
+from core.application.agent.features.bitrix.common import (
     _batch_all,
     _batch_command,
     _general_stages,
     _people,
+)
+from core.application.agent.features.bitrix.deal_reports import (
+    DealCountsInput,
     crm_deal_counts,
-    crm_open_activities,
 )
 from integrations.bigquery import BigQueryError
 from integrations.bitrix.client import (

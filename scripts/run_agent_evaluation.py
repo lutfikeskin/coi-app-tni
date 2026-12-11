@@ -259,7 +259,7 @@ def _bitrix(engine, runtime) -> None:
     """
 
     from core import business_time
-    from core.application.agent.features.bitrix import clear_option_cache
+    from core.application.agent.features.bitrix.common import clear_option_cache
     from core.database import AppUser, Policy, get_session
     from integrations.bitrix.client import BitrixClient
     from tests.test_agent_bitrix import SUBJECT, WEBHOOK, FakeBitrix, _matches
