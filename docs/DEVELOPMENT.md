@@ -36,6 +36,12 @@ them, never from a workstation freeze. Refresh deliberately with
 `uv pip compile requirements-dev.txt --python-version 3.12 --universal --output-file requirements.lock --no-header`,
 review the diff, and test a clean Python 3.12 environment before merging.
 
+`.github/workflows/dependency-audit.yml` runs `pip-audit` on every pin in
+`requirements.lock`: on pull requests that change a dependency file, and weekly,
+because advisories are published for packages that have not changed. Run the
+same check locally with
+`python -m pip_audit --requirement requirements.lock --no-deps --disable-pip --strict`.
+
 ## Browser tests
 
 ```bash
