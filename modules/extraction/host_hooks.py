@@ -9,7 +9,7 @@ library ExecPlan the application's pipeline
 (``modules.extraction.pipeline.ExtractionPipeline``, the library runner wired to these
 hooks) writes its runs, steps and events through ``DatabaseRunObserver`` and reads
 prices from ``DatabaseUsageMeter``. Since Milestone 3c the Gemini provider
-(``policyextract.providers.gemini``, built by the ``GeminiTransport`` shim in
+(``policyextract.providers.gemini``, built by ``GeminiTransport`` in
 ``modules/extraction/gemini_transport.py``) reserves, settles, releases and records
 budget refusals through ``DatabaseUsageMeter``; ``tests/library/test_gemini_rows.py``
 pins the rows it writes to literal values taken before the move.

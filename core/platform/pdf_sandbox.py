@@ -1,8 +1,6 @@
 """The application's settings and errors around the library's PDF sandbox.
 
-The reader, its child program and the data types live in policyextract.pdf.sandbox;
-
-
+The reader, its child program and the data types live in policyextract.pdf.sandbox.
 This module keeps what belongs to the application:
 
 - Limits from the environment, read per call by :class:`PdfSandboxLimits`:
@@ -20,8 +18,8 @@ This module keeps what belongs to the application:
   the HTTP error handler (415), the extraction job runner (``invalid_pdf`` or
   ``unsafe_pdf``) and the pipeline's ``except`` clauses catch them as before.
 
-So :func:`read_pdf` and :class:`UnsafePdfError` are the
-application's, not the library's, and the library cannot reach them. Library code
+:func:`read_pdf` and :class:`UnsafePdfError` are the application's, not the
+library's, and the library cannot reach them. Library code
 that calls ``policyextract.pdf.sandbox.read_pdf`` itself reads with library defaults
 and raises library errors. Since the pipeline moved into the library (Milestone 3b),
 the application's pipeline reads through ``modules.extraction.pdf_ops.PdfProcessor``,

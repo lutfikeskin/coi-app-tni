@@ -1,8 +1,8 @@
 """The application's Gemini adapter, over the library provider.
 
 The adapter moved to ``policyextract.providers.gemini`` (``GeminiProvider``) in
-Milestone 3c of the extraction library ExecPlan. ``GeminiTransport`` keeps the application's constructor and builds the provider with a
-``DatabaseUsageMeter`` over the caller's ``UsageService`` and ``session_factory``, the
+Milestone 3c of the extraction library ExecPlan. ``GeminiTransport`` keeps the
+application's constructor and builds the provider with a ``DatabaseUsageMeter`` over the caller's ``UsageService`` and ``session_factory``, the
 application's request deadline (``GEMINI_REQUEST_TIMEOUT_SECONDS``, read only when
 neither a client nor a deadline is given), ``GEMINI_MAX_OUTPUT_TOKENS`` and the daily
 budget amount. It also writes retry telemetry to ``app_events`` on a fresh accounting

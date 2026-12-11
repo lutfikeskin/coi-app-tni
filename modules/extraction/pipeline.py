@@ -1,6 +1,6 @@
 """The application's extraction pipeline: the library runner wired to the app's hooks.
 
-The runner lives in ``policyextract.pipeline.runner``. This partial shim keeps the
+The runner lives in ``policyextract.pipeline.runner``. This module keeps the
 application's constructor, ``ExtractionPipeline(session, *, provider, usage_service)``,
 and ``run(..., actor_user_id=...)``, and wires in the application's parts: the
 configuration from ``app_extractor_config()`` (the Celery soft time limit included),
