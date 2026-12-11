@@ -10,10 +10,10 @@ of the codebase; this brief only orients you and says what a finished review loo
   ruff.toml. docs/ holds only operator runbooks; the code and tests are the reference.
 - The app is a FastAPI / Jinja / HTMX insurance agency system in production. Wrong
   certificate data, cross-tenant access and leaked policy data are the costly failures.
-- The extraction pipeline is becoming a standalone library, `policyextract/`, in a stack of
-  PRs that each claim to be pure moves or behavior-neutral seams. Old app paths become
-  shims. Frozen test values (replay oracle hashes, product digests, CACHE_VERSION, the
-  contract fingerprint) exist to prove those claims.
+- The extraction pipeline is a standalone library, `policyextract/`, which the app imports
+  directly; `tests/library/test_import_boundary.py` keeps the library from importing the
+  app. Frozen test values (replay oracle hashes, product digests, CACHE_VERSION, the
+  contract fingerprint) prove that a change claimed to be behavior-neutral is.
 
 ## How to review
 

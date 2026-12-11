@@ -30,9 +30,8 @@ from core.application.extraction_runs import ExtractionRunService
 from core.application.usage_service import UsageService
 from core.database import get_session
 from core.logger import logger
-from core.telemetry import persist_event
+from core.telemetry import error_summary, persist_event
 from modules.extraction.host_config import SoftTimeLimitExceeded
-from policyextract._redaction import error_summary
 from policyextract.hooks import RunInfo
 from policyextract.providers.base import TokenUsage
 

@@ -18,7 +18,7 @@ from core.duplicate_detection import normalize_policy_number
 from core.external_premium import INTEGRATION_BITRIX_PREMIUM, premium_values_differ
 from core.history_service import HistoryService
 from core.premium_metadata import PREMIUM_SOURCE_BITRIX, should_apply_bitrix_premium, utcnow
-from core.telemetry import TelemetryService
+from core.telemetry import TelemetryService, private_hash
 from integrations.bitrix.client import (
     NEW_EXPIRATION_DATE_FIELD,
     NEW_INSURANCE_COMPANY_FIELD,
@@ -31,7 +31,6 @@ from integrations.bitrix.client import (
     parse_bitrix_money,
 )
 from integrations.bitrix.policy_numbers import read_policy_number
-from policyextract._redaction import private_hash
 
 logger = logging.getLogger(__name__)
 

@@ -14,11 +14,10 @@ from typing import Any
 from sqlalchemy import and_
 
 from core import business_time
-from core import telemetry as _telemetry  # noqa: F401 - installs the redaction hash-key reader
 from core.database import AuditEvent
 from core.logger import logger
 from core.spreadsheet_safety import spreadsheet_safe_row
-from policyextract._redaction import redact_payload, redact_value
+from core.telemetry import redact_payload, redact_value
 
 DEFAULT_AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
 _FIELD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,79}$")

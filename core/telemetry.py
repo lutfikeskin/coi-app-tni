@@ -1,7 +1,7 @@
 """Structured event logging and durable app events.
 
-The redaction helpers and new_correlation_id live in policyextract._redaction and
-policyextract._util.ids.
+The redaction helpers come from the library's policyextract._redaction; this module
+installs their hash key and is the application's only way to them (see ``__all__``).
 """
 
 from __future__ import annotations
@@ -14,15 +14,31 @@ from typing import Any
 from sqlalchemy import func
 
 from core.logger import logger
-from policyextract._redaction import redact_payload, redact_value, set_hash_key_source
+from policyextract._redaction import (
+    error_summary,
+    private_hash,
+    redact_payload,
+    redact_value,
+    set_hash_key_source,
+    short_hash,
+)
 
 from .database import AppEvent
 
+# The application takes keyed hashes and redacts values only through this module:
+# importing it installs the TELEMETRY_HASH_SALT reader below, so private_hash and the
+# redaction helpers never run with the library's empty default key.
+# tests/test_library_host_seams.py keeps every other app module off policyextract._redaction.
 __all__ = [
     "DEFAULT_EVENT_RETENTION_DAYS",
     "TelemetryService",
+    "error_summary",
     "log_event",
     "persist_event",
+    "private_hash",
+    "redact_payload",
+    "redact_value",
+    "short_hash",
 ]
 
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))
