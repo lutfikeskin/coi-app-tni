@@ -35,13 +35,14 @@ from sqlalchemy import create_engine
 from core.application.errors import UnsupportedMediaError as AppUnsupportedMediaError
 from core.application.usage_service import UsageService
 from core.database import AppUser, Base, ExtractionRun, get_session
-from core.platform.pdf_sandbox import UNSAFE_PDF_MESSAGE
 from core.platform.pdf_sandbox import UnsafePdfError as AppUnsafePdfError
 from modules.extraction import entry
 from modules.extraction import pdf_ops as app_pdf_ops
 from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
 from policyextract import api
 from policyextract.errors import UnsupportedMediaError as LibraryUnsupportedMediaError
+from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
+from policyextract.pdf.sandbox import UNSAFE_PDF_MESSAGE
 from policyextract.providers.gemini import GeminiTransportError
 from policyextract.testing.replay_provider import ReplayProvider
 from policyextract.testing.synthetic_pdf import build_text_pdf
@@ -578,7 +579,7 @@ def test_process_pdf_stores_the_actor_and_passes_the_pre_read_document(
         return original(content, **kwargs)
 
     monkeypatch.setattr(app_pdf_ops, "read_pdf", _counting)
-    document = _counting(_CA_PDF, page_char_budget=app_pdf_ops.EXTRACTED_TEXT_CHAR_BUDGET)
+    document = _counting(_CA_PDF, page_char_budget=EXTRACTED_TEXT_CHAR_BUDGET)
     _use_provider(monkeypatch, ReplayProvider(_ca_responses()))
 
     data, _usage, error = entry.process_pdf(

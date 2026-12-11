@@ -10,9 +10,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from core.coverage_normalization import parse_ingestion_amount
-from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
-from utils.vehicle_utils import normalize_vin, parse_gvw_pounds, parse_vehicle_year
+from policyextract._util.vehicle import normalize_vin, parse_gvw_pounds, parse_vehicle_year
+from policyextract.ontology.normalization import parse_ingestion_amount
+from policyextract.ontology.registry import COVERAGE_REGISTRY, validate_coverage
 
 VEHICLE_FIELDS = frozenset({"year", "make", "model", "vin", "gvw", "type", "chassis", "body"})
 DRIVER_FIELDS = frozenset({"full_name", "license_number", "is_excluded"})
@@ -93,7 +93,9 @@ def records_to_form_items(
         if not isinstance(record, Mapping):
             continue
         for field in fields:
-            items.append((f"{kind}.{index}.{field}", _cell_to_form_text(kind, field, record.get(field))))
+            items.append(
+                (f"{kind}.{index}.{field}", _cell_to_form_text(kind, field, record.get(field)))
+            )
     return items
 
 
@@ -124,7 +126,9 @@ def parse_named_collections(
         parsed["drivers"] = parse_driver_rows(items)
     if "coverages" in requested:
         if "vehicles" in parsed:
-            eligible = eligible_coverage_vins(row.get("vin") for row in parsed["vehicles"].normalized)
+            eligible = eligible_coverage_vins(
+                row.get("vin") for row in parsed["vehicles"].normalized
+            )
         else:
             eligible = eligible_coverage_vins(
                 value
@@ -140,8 +144,7 @@ def parse_named_collections(
 def coverage_code_options() -> tuple[tuple[str, str], ...]:
     """Canonical coverage dropdown options for presenters (label only)."""
     return tuple(
-        (code, str(meta["display_name"]))
-        for code, meta in sorted(COVERAGE_REGISTRY.items())
+        (code, str(meta["display_name"])) for code, meta in sorted(COVERAGE_REGISTRY.items())
     )
 
 
@@ -182,9 +185,7 @@ def eligible_vehicle_options(
             part for part in (str(year or ""), make, model, vin) if part
         )
     return tuple(
-        (vin, label)
-        for vin, label in sorted(vehicles_by_vin.items())
-        if vin_counts[vin] == 1
+        (vin, label) for vin, label in sorted(vehicles_by_vin.items()) if vin_counts[vin] == 1
     )
 
 

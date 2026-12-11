@@ -17,16 +17,11 @@ import pytest
 
 from core.application.errors import UnsupportedMediaError
 from core.platform import pdf_sandbox
-from core.platform.pdf_sandbox import (
-    UNSAFE_PDF_MESSAGE,
-    PdfPage,
-    PdfSandboxLimits,
-    SandboxedPdf,
-    UnsafePdfError,
-    read_pdf,
-)
-from modules.extraction.pdf_ops import EXTRACTED_TEXT_CHAR_BUDGET, PdfProcessor
+from core.platform.pdf_sandbox import PdfSandboxLimits, UnsafePdfError, read_pdf
+from modules.extraction.pdf_ops import PdfProcessor
 from policyextract.pdf import sandbox as library_sandbox
+from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
+from policyextract.pdf.sandbox import UNSAFE_PDF_MESSAGE, PdfPage, SandboxedPdf
 
 # The child program moved into the library (Milestone 3a of the extraction library
 # ExecPlan); the shim starts the same file.

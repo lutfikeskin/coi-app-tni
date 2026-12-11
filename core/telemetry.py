@@ -1,9 +1,7 @@
 """Structured event logging and durable app events.
 
-The redaction helpers and new_correlation_id are compatibility re-exports; the
-implementations live in policyextract._redaction and policyextract._util.ids. The
-event logging stays; the re-exports do not.
-Remove in Milestone 9 of the extraction library ExecPlan.
+The redaction helpers come from the library's policyextract._redaction; this module
+installs their hash key and is the application's only way to them (see ``__all__``).
 """
 
 from __future__ import annotations
@@ -17,14 +15,6 @@ from sqlalchemy import func
 
 from core.logger import logger
 from policyextract._redaction import (
-    API_KEY_RE,
-    EMAIL_RE,
-    NUMERIC_ID_MIN_DIGITS,
-    NUMERIC_ID_RE,
-    PHONE_RE,
-    POLICY_LIKE_RE,
-    SENSITIVE_KEYS,
-    VIN_RE,
     error_summary,
     private_hash,
     redact_payload,
@@ -32,24 +22,18 @@ from policyextract._redaction import (
     set_hash_key_source,
     short_hash,
 )
-from policyextract._util.ids import new_correlation_id
 
 from .database import AppEvent
 
+# The application takes keyed hashes and redacts values only through this module:
+# importing it installs the TELEMETRY_HASH_SALT reader below, so private_hash and the
+# redaction helpers never run with the library's empty default key.
+# tests/test_library_host_seams.py keeps every other app module off policyextract._redaction.
 __all__ = [
-    "API_KEY_RE",
     "DEFAULT_EVENT_RETENTION_DAYS",
-    "EMAIL_RE",
-    "NUMERIC_ID_MIN_DIGITS",
-    "NUMERIC_ID_RE",
-    "PHONE_RE",
-    "POLICY_LIKE_RE",
-    "SENSITIVE_KEYS",
-    "VIN_RE",
     "TelemetryService",
     "error_summary",
     "log_event",
-    "new_correlation_id",
     "persist_event",
     "private_hash",
     "redact_payload",

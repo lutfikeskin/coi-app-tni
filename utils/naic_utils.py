@@ -1,26 +1,12 @@
 """NAIC helpers for policy persistence and review.
 
 NAIC normalization and the carrier-name registry live in policyextract._util.naic
-and are re-exported here for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+and are used here.
 """
 
-from policyextract._util.naic import (
-    NAIC_MAPPINGS,
-    NULLISH_NAIC_VALUES,
-    _lookup_naic_for_name,
-    normalize_naic,
-    resolve_naic_number,
-)
+from policyextract._util.naic import _lookup_naic_for_name, normalize_naic, resolve_naic_number
 
-__all__ = [
-    "NAIC_MAPPINGS",
-    "NULLISH_NAIC_VALUES",
-    "get_naic_for_carrier",
-    "normalize_naic",
-    "normalize_policy_naic_fields",
-    "resolve_naic_number",
-    "resolve_review_naic",
-]
+__all__ = ["get_naic_for_carrier", "normalize_policy_naic_fields", "resolve_review_naic"]
 
 
 def _existing_policy_value(existing_policy, field_name):

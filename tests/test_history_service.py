@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from core.database import Coverage, Policy
 from core.history_service import HistoryService
-from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
 
 
 class _StubSession:

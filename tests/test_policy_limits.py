@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from core.policy_limits import (
+from policyextract.ontology.limits import (
     apply_derived_limit_display,
     format_policy_limits,
     resolve_limits_from_coverages,
@@ -43,7 +43,7 @@ def test_resolve_auto_liability_csl():
 
 
 def test_ntl_summary_does_not_backfill_trucking_liability():
-    from modules.extraction.coverage_backfill import synthesize_missing_coverages
+    from policyextract.pipeline.coverage_backfill import synthesize_missing_coverages
 
     rows = [
         {

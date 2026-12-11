@@ -8,31 +8,17 @@ database queries, network calls, mutation, or raw extraction normalization.
 Callers must supply already loaded or detached projection relationships;
 fallback attribute access can otherwise trigger SQLAlchemy lazy loads.
 
-The content types live in policyextract.model.content and are re-exported here
-for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+The content types live in policyextract.model.content.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from policyextract.model.content import (
-    CanonicalAdditionalInterest,
-    CanonicalCoverage,
-    CanonicalDriver,
-    CanonicalNamedInsured,
-    CanonicalPolicyContent,
-    CanonicalPolicyIdentity,
-    CanonicalPolicyTerm,
-    CanonicalPremium,
-    CanonicalVehicle,
-)
+from policyextract.model._support import CanonicalPolicyError
+from policyextract.model.content import CanonicalPolicyContent
 
-from ._support import (
-    CanonicalPolicyError,
-    _require_tenant_id,
-    _require_usable_policy_number,
-)
+from ._support import _require_tenant_id, _require_usable_policy_number
 
 __all__ = [
     "DRAFT_VERSION",
@@ -44,17 +30,8 @@ __all__ = [
     "SUPPORTED_DRAFT_VERSIONS",
     "SUPPORTED_SNAPSHOT_VERSIONS",
     "SUPPORTED_SOURCE_KINDS",
-    "CanonicalAdditionalInterest",
-    "CanonicalCoverage",
-    "CanonicalDriver",
-    "CanonicalNamedInsured",
-    "CanonicalPolicyContent",
     "CanonicalPolicyDraft",
-    "CanonicalPolicyIdentity",
     "CanonicalPolicySnapshot",
-    "CanonicalPolicyTerm",
-    "CanonicalPremium",
-    "CanonicalVehicle",
     "SourceProvenance",
 ]
 

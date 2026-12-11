@@ -42,11 +42,11 @@ from core.application.policy_collection_edits import (
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label
-from core.coverage_ontology import COVERAGE_REGISTRY
-from core.display_format import coverage_display_order, format_currency
 from core.insured_entity import is_organization_name
-from core.premium_metadata import parse_premium_parts
 from integrations.bitrix.client import deal_url
+from policyextract._util.premium import parse_premium_parts
+from policyextract.ontology.display import coverage_display_order, format_currency
+from policyextract.ontology.registry import COVERAGE_REGISTRY
 from web.presenters.history_display import (
     COLLECTION_FIELDS,
     hide_in_minimal,

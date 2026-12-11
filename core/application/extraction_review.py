@@ -33,8 +33,8 @@ from core.application.policy_collection_edits import (
     parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
-from core.coverage_ontology import COVERAGE_REGISTRY
-from modules.extraction.validation import (
+from policyextract.ontology.registry import COVERAGE_REGISTRY
+from policyextract.validation import (
     SystemReviewResult,
     derive_system_review_disposition,
     derive_system_review_from_payload,
@@ -348,7 +348,7 @@ def resolve_review_edits(
     """Apply edits to one private copy, then derive summaries from coverage rows."""
     from core.application.policy_normalization import adapt_extraction_coverages
     from core.collection_compare import coverage_identity
-    from utils.vehicle_utils import normalize_vin
+    from policyextract._util.vehicle import normalize_vin
 
     policy_overrides = normalize_policy_overrides(policy_overrides)
     if collections is not None:

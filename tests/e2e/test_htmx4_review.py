@@ -90,8 +90,10 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
     second.evaluate("element => element.setSelectionRange(5, 5)")
     with admin_page.expect_response(re.compile(r".*/review/draft$"), timeout=10_000):
         second.press_sequentially("X", delay=20)
-    admin_page.wait_for_function(
-        "!document.querySelector('#process-policies-review-form').classList.contains('htmx-request')"
+    # Locator assertions poll without evaluating a string, which the app's CSP
+    # (no 'unsafe-eval') can reject.
+    expect(admin_page.locator("#process-policies-review-form")).not_to_have_class(
+        re.compile(r"\bhtmx-request\b")
     )
     assert second.evaluate("element => element.selectionStart") == 6
     admin_page.screenshot(path=str(tmp_path / "htmx4-review.png"), full_page=True)

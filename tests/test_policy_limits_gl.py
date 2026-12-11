@@ -1,7 +1,7 @@
-from core.policy_limits import (
+from core.policy_limits import overlay_coi_policy_row
+from policyextract.ontology.limits import (
     derive_legacy_gl_flat_fields,
     has_general_liability_from_flat,
-    overlay_coi_policy_row,
 )
 
 

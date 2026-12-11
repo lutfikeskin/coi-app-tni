@@ -1,8 +1,7 @@
 """Private canonical policy serialization and tenant helpers.
 
 The content normalization helpers and CanonicalPolicyError live in
-policyextract.model._support and are re-exported here for compatibility.
-Remove in Milestone 9 of the extraction library ExecPlan.
+policyextract.model._support.
 """
 
 from __future__ import annotations
@@ -18,31 +17,17 @@ from typing import Any
 from policyextract._util.nullish import normalize_nullish_value
 from policyextract.model._support import (
     CanonicalPolicyError,
-    _attr,
     _decimal_text,
-    _mapping,
-    _normalize_date,
     _normalize_policy_number,
-    _normalize_product_extensions,
     _normalize_text,
-    _records,
 )
 
 __all__ = [
-    "CanonicalPolicyError",
-    "_attr",
     "_canonical_value",
     "_dataclass_dict",
-    "_decimal_text",
     "_json_text",
-    "_mapping",
-    "_normalize_date",
-    "_normalize_policy_number",
-    "_normalize_product_extensions",
     "_normalize_sha256",
-    "_normalize_text",
     "_optional_id",
-    "_records",
     "_require_tenant_id",
     "_require_usable_policy_number",
     "_sorted_collection",

@@ -13,7 +13,7 @@ from sqlalchemy.engine import make_url
 from core.database import AppEvent, AuditEvent, Base, create_engine, get_session
 from core.db_config import engine_kwargs, is_postgres_url
 from core.postgres_schema import verify_postgres_schema
-from modules.extraction.extraction_types import ExtractionContext
+from policyextract.pipeline.extraction_types import ExtractionContext
 
 DISPOSABLE_DATABASE_PREFIX = "coi_pytest_"
 DISPOSABLE_DATABASE_SUFFIX = "_test"

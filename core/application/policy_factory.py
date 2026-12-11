@@ -101,10 +101,8 @@ def normalize_policy_data(
 
 def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
     """One full replacement, shared by extraction preview and persistence."""
-    from core.canonical_policy.adapters import (
-        content_from_normalized_payload,
-        content_to_policy_projection,
-    )
+    from core.canonical_policy.adapters import content_to_policy_projection
+    from policyextract.model.from_payload import content_from_normalized_payload
 
     source = copy.deepcopy(extraction_result)
     normalize_ingestion_dates(source.setdefault("policy", {}))
@@ -253,7 +251,7 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
 
     if not canonical and not data.get("coverages"):
         # Circular import: modules.extraction.__init__ pulls pipeline which pulls services.
-        from modules.extraction.coverage_backfill import synthesize_missing_coverages
+        from policyextract.pipeline.coverage_backfill import synthesize_missing_coverages
 
         synth = synthesize_missing_coverages(
             existing=[],

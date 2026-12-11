@@ -4,14 +4,17 @@ import json
 from collections import defaultdict
 from typing import Any
 
-from core.coverage_ontology import (
+from policyextract.ontology.display import format_liability_summary
+from policyextract.ontology.limits import (
+    coverage_to_dict,
+    format_policy_limits,
+    resolve_policy_limits,
+)
+from policyextract.ontology.registry import (
     NON_TRUCKING_CODES,
     CoverageFamily,
     summarize_non_trucking_liability,
 )
-from core.coverage_persistence import coverage_to_dict
-from core.display_format import format_liability_summary
-from core.policy_limits import format_policy_limits, resolve_policy_limits
 
 
 def _safe_dict(value: Any) -> dict[str, Any]:

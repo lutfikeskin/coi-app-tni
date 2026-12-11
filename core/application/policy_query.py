@@ -2262,7 +2262,7 @@ class PolicyQueryService:
         self, existing_policy: Policy, extraction_result: dict
     ) -> dict:
         from core.canonical_policy import content_to_dict
-        from core.canonical_policy.adapters import content_from_normalized_payload
+        from policyextract.model.from_payload import content_from_normalized_payload
 
         normalized = prepare_extraction_candidate(extraction_result, existing_policy)
         is_changed, changes, collection_changes = HistoryService(self.session).preview_changes(

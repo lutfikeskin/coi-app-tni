@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from core.database import Policy
 from core.application.policy_lifecycle import policy_status_display
-from core.policy_limits import format_policy_limits, resolve_policy_limits
+from core.database import Policy
+from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
 
 
 def _vehicle_types_summary(policy: Policy) -> str:
@@ -88,8 +88,7 @@ def build_policy_export_entries(policies: Sequence[Policy]) -> list[dict]:
                 for d in policy.drivers
             ],
             "additional_interests": [
-                {"name": a.name, "address": a.address}
-                for a in policy.additional_interests
+                {"name": a.name, "address": a.address} for a in policy.additional_interests
             ],
         }
         export_data.append(entry)

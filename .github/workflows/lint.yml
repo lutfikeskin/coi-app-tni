@@ -24,6 +24,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Existing Alembic migrations are never edited
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-only --diff-filter=MDRT "origin/$BASE_REF...HEAD" -- alembic/versions)
+          if [ -n "$changed" ]; then
+            echo "::error::Add a new migration instead of editing or removing these:"
+            echo "$changed"
+            exit 1
+          fi
       - name: Install the locked Ruff version
         run: pip install "$(grep '^ruff==' requirements.lock)"
       - name: Ruff on changed Python files

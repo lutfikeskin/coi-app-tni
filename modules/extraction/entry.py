@@ -18,9 +18,9 @@ from typing import Any
 from core.application.usage_service import UsageService
 from core.database import get_db_engine, get_session
 from core.logger import logger
-from core.platform.pdf_sandbox import SandboxedPdf
 from policyextract.api import PARSE_ERROR, UNKNOWN_POLICY_TYPE_ERROR, Extractor
 from policyextract.errors import ExtractionError
+from policyextract.pdf.sandbox import SandboxedPdf
 from policyextract.result import (
     EXTRACTION_PARSE_ERROR_REASON_CODE,
     UNKNOWN_POLICY_TYPE_REASON_CODE,

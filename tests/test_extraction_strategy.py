@@ -10,12 +10,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from core.database import AppEvent, ExtractionRun
-from core.extraction_contract import extraction_contract_fingerprint
-from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.pipeline import ExtractionPipeline
-from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
-from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
-from modules.extraction.strategy import (
+from policyextract.contract import extraction_contract_fingerprint
+from policyextract.pipeline.strategy import (
     DEFAULT_STRATEGY_REASON_CODE,
     DocumentKindHint,
     ExtractionStrategy,
@@ -26,6 +23,9 @@ from modules.extraction.strategy import (
     enforce_one_shot_only,
     select_extraction_strategy,
 )
+from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.routing import RoutingDecision
 
 ROOT = Path(__file__).resolve().parents[1]
 STRATEGY_PATH = ROOT / "policyextract" / "pipeline" / "strategy.py"

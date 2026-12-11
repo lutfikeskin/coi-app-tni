@@ -8,15 +8,15 @@ import pytest
 
 from core.application.usage_service import UsageService
 from core.database import ExtractionRun
-from core.extraction_contract import ROUTING_MODEL
-from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.pipeline import ExtractionPipeline
-from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
-from modules.extraction.provider import (
+from policyextract.contract import ROUTING_MODEL
+from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationResult,
     TokenUsage,
 )
+from policyextract.routing import RoutingDecision
 
 CLASSIFIER_USAGE = TokenUsage(
     input_tokens=1_000, cached_input_tokens=200, output_tokens=50, total_tokens=1_050

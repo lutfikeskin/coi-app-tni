@@ -8,18 +8,14 @@ from datetime import date, datetime
 
 from core.application.errors import ApplicationValidationError, FieldError
 from core.canonical_policy import _canonical_value
-from core.coverage_normalization import parse_ingestion_amount
-from core.policy_limits import (
+from core.policy_limits import overlay_coi_policy_row
+from policyextract.ontology.limits import (
     COVERAGE_FLAG_POLICY_KEYS,
     FLAT_LIMIT_POLICY_KEYS,
     derive_legacy_gl_flat_fields,
-    overlay_coi_policy_row,
 )
-from modules.extraction.coverage_backfill import apply_flat_limit_edits
-
-# Re-exported for app callers; the helper lives with the extraction routing code.
-# Remove in Milestone 9 of the extraction library ExecPlan.
-from modules.extraction.policy_types import is_unset_policy_type  # noqa: F401
+from policyextract.ontology.normalization import parse_ingestion_amount
+from policyextract.pipeline.coverage_backfill import apply_flat_limit_edits
 
 
 def normalize_ingestion_dates(policy: dict) -> None:
@@ -56,7 +52,7 @@ def normalize_ingestion_dates(policy: dict) -> None:
 
 def adapt_extraction_coverages(payload: dict) -> None:
     """Adapt a private extraction copy; never backfill an explicit replacement."""
-    from core.policy_limits import derive_policy_limit_display
+    from policyextract.ontology.limits import derive_policy_limit_display
 
     validate_ingestion_amounts(payload)
     if not payload.get("coverages") and not payload.get("_coverage_edits_resolved"):
@@ -172,10 +168,10 @@ def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = Tru
     """Enforce final extraction invariants, with no provider or database calls."""
     import copy
 
-    from core.coverage_normalization import enrich_coverage_from_registry
-    from core.coverage_persistence import coverage_to_dict
-    from modules.extraction.product_profiles import get_product_profile
-    from modules.extraction.validation import ValidationFinding, ValidationResult
+    from policyextract.ontology.limits import coverage_to_dict
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
+    from policyextract.products.product_profiles import get_product_profile
+    from policyextract.validation import ValidationFinding, ValidationResult
 
     policy = candidate["policy"]
     findings = []

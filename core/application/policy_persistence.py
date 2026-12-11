@@ -88,14 +88,11 @@ from core.database import (
 from core.history_service import HistoryService
 from core.insured_entity import is_organization_name
 from core.logger import logger
-from core.premium_metadata import (
-    PREMIUM_SOURCE_BITRIX,
-    PREMIUM_SOURCE_MANUAL,
-    parse_premium_parts,
-)
+from core.premium_metadata import PREMIUM_SOURCE_BITRIX, PREMIUM_SOURCE_MANUAL
 from core.telemetry import TelemetryService, private_hash
+from policyextract._util.policy_number import normalize_policy_number_for_matching
+from policyextract._util.premium import parse_premium_parts
 from utils.naic_utils import normalize_policy_naic_fields
-from utils.policy_number_utils import normalize_policy_number_for_matching
 from utils.vehicle_display import normalize_vehicle_record
 
 

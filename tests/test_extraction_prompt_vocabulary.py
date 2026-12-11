@@ -1,7 +1,7 @@
 import json
 
-from modules.extraction.coverage_registry_minify import get_cached_registry_json
-from modules.extraction.prompts import get_extract_all_prompt, get_extract_coi_prompt
+from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
+from policyextract.prompting.prompts import get_extract_all_prompt, get_extract_coi_prompt
 
 
 def test_commercial_auto_registry_includes_generated_aliases():
