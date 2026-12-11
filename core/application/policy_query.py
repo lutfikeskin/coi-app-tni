@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import Numeric, and_, case, cast, func, or_, select
@@ -53,7 +54,11 @@ from core.application.policy_history_mapping import (
     revision_to_history_entry,
     validated_revision_paths,
 )
-from core.application.policy_lifecycle import resolve_policy_status
+from core.application.policy_lifecycle import (
+    DEFAULT_TENANT_ID,
+    parse_written_premium_cents,
+    resolve_policy_status,
+)
 from core.application.policy_service_support import (
     RELATIONSHIP_CANDIDATE_LIMIT,
     RELATIONSHIP_SCORE_THRESHOLD,
@@ -117,45 +122,71 @@ class PolicyQueryService:
     def get_dashboard_metrics(self):
         vehicle_count = self.session.query(func.count(Vehicle.id)).scalar_subquery()
         status_expression = self._policy_status_expression()
-        total_policies, total_vehicles, active_policies, needs_assignment = self.session.query(
-            func.count(Policy.id),
-            vehicle_count,
-            func.coalesce(
-                func.sum(
-                    case(
-                        (status_expression == "active", 1),
-                        else_=0,
-                    )
+        (
+            total_policies,
+            total_vehicles,
+            active_policies,
+            needs_assignment,
+            term_premium_cents,
+        ) = (
+            self.session.query(
+                func.count(Policy.id),
+                vehicle_count,
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (status_expression == "active", 1),
+                            else_=0,
+                        )
+                    ),
+                    0,
                 ),
-                0,
-            ),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            and_(
-                                Policy.customer_id.is_(None),
-                                status_expression == "active",
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    Policy.customer_id.is_(None),
+                                    status_expression == "active",
+                                ),
+                                1,
                             ),
-                            1,
-                        ),
-                        else_=0,
-                    )
+                            else_=0,
+                        )
+                    ),
+                    0,
                 ),
-                0,
-            ),
-        ).one()
+                func.coalesce(func.sum(PolicyTerm.written_premium_cents), 0),
+            )
+            .outerjoin(PolicyTerm, Policy.policy_term_id == PolicyTerm.id)
+            .one()
+        )
+        total_premium_decimal = Decimal(int(term_premium_cents or 0)) / Decimal(100)
 
-        all_premiums = self.session.query(Policy.premium).all()
-        total_premium = 0.0
-        for (p_str,) in all_premiums:
-            if p_str:
+        legacy_premiums = (
+            self.session.query(Policy.premium)
+            .outerjoin(PolicyTerm, Policy.policy_term_id == PolicyTerm.id)
+            .filter(
+                PolicyTerm.written_premium_cents.is_(None),
+                Policy.premium.isnot(None),
+            )
+            .all()
+        )
+        for (p_str,) in legacy_premiums:
+            if not p_str:
+                continue
+            cents = parse_written_premium_cents(p_str)
+            if cents is not None:
+                total_premium_decimal += Decimal(cents) / Decimal(100)
+            else:
                 try:
                     clean_val = re.sub(r"[^\d.]", "", p_str)
                     if clean_val:
-                        total_premium += float(clean_val)
-                except ValueError:
+                        total_premium_decimal += Decimal(clean_val)
+                except (InvalidOperation, ValueError):
                     pass
+
+        total_premium = float(total_premium_decimal)
 
         return (
             int(total_policies or 0),
@@ -2128,9 +2159,23 @@ class PolicyQueryService:
     def get_all_policies(self):
         return self.search_policies(None, limit=10000, offset=0)
 
-    def get_policy_by_number(self, policy_number):
+    def get_policy_by_number(
+        self,
+        policy_number,
+        *,
+        tenant_id: int = DEFAULT_TENANT_ID,
+        effective_date: Any = None,
+        expiration_date: Any = None,
+        master_policy_number: Any = None,
+        certificate_number: Any = None,
+    ):
         return DuplicateDetectionService(self.session).find_policy_by_normalized_number(
-            policy_number
+            policy_number,
+            tenant_id=tenant_id,
+            effective_date=effective_date,
+            expiration_date=expiration_date,
+            master_policy_number=master_policy_number,
+            certificate_number=certificate_number,
         )
 
     def get_policy_by_id(self, policy_id):
@@ -2250,11 +2295,15 @@ class PolicyQueryService:
         return self.get_policy_by_number(policy_number)
 
     def detect_duplicate_for_extraction(
-        self, extraction_result: dict, include_policy: bool = False
+        self,
+        extraction_result: dict,
+        include_policy: bool = False,
+        *,
+        tenant_id: int | None = None,
     ) -> dict:
         return (
             DuplicateDetectionService(self.session)
-            .analyze_payload(extraction_result)
+            .analyze_payload(extraction_result, tenant_id=tenant_id)
             .to_dict(include_policy=include_policy)
         )
 

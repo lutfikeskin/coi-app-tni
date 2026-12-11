@@ -4,7 +4,7 @@ This document describes the database behavior currently implemented by the FastA
 
 ## Runtime database setup
 
-When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `d5e6f7a8b9c0`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
+When `DATABASE_URL` points to PostgreSQL, `init_db()` connects to that database and verifies that it is at the repository's single Alembic head, currently `b9c0d1e2f3a4`. It does not create or alter PostgreSQL tables. Initialize or update a PostgreSQL database with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m alembic upgrade head
@@ -18,16 +18,25 @@ Existing Alembic revisions are immutable. Every PostgreSQL schema change require
 
 ## Data model
 
-The current ORM metadata contains 56 tables, including the late-loaded `policy_history` model. The principal groups are:
+The current ORM metadata contains 61 tables, including the late-loaded `policy_history` model and optional assistant/Bitrix bot tables. The principal groups are:
 
 - Identity and access: `app_users`, `web_sessions`, `web_auth_attempts`, `oauth_states`, `gmail_oauth_credentials`, `customers`, `customer_entities`, `parties`, `party_aliases`, `accounts`, `account_party_roles`, `account_assignment_decisions`, `external_references`, and `party_contact_points`.
-- Policy identity and operations: `policy_masters`, `policy_terms`, `policies`, `policy_history`, `policy_links`, `policy_relationships`, `policy_transactions`, `policy_endorsements`, `vehicles`, `drivers`, `coverages`, `additional_interests`, and `coi_holders`.
+- Policy identity and operations: `policy_masters`, `policy_terms`, `policies`, `policy_history`, `policy_links`, `policy_relationships`, `policy_transactions`, `policy_endorsements`, `policy_cancellation_events`, `vehicles`, `drivers`, `coverages`, `additional_interests`, and `coi_holders`.
 - Source and extraction evidence: `documents`, `extracted_fields`, `extraction_runs`, `policy_revisions`, `policy_revision_changes`, and `document_links`.
-- Delivery and integrations: `document_issuances`, `letter_previews`, `integration_sync_runs`, `external_premium_snapshots`, and `coi_email_operations`.
+- Delivery, notifications, and integrations: `document_issuances`, `document_fingerprints`, `letter_previews`, `notifications`, `integration_sync_runs`, `external_premium_snapshots`, `coi_email_operations`, `bitrix_deal_index`, `bitrix_bot_links`, `bitrix_bot_conversations`, `bitrix_bot_inbox`, and `bitrix_bot_state`.
 - Jobs, artifacts, audit, and telemetry: `jobs`, `job_outbox`, `artifacts`, `audit_events`, `app_events`, `api_usage`, `data_migration_runs`, and `data_migration_row_maps`.
 - In-app assistant: `agent_sessions`, `agent_runs`, `agent_messages`, `agent_tool_calls`, `agent_actions`, `agent_budgets`, and `agent_skills`.
 
-Some legacy tables predate tenant-aware relationships. Newer application services validate tenant ownership explicitly, and tenant-scoped composite foreign keys protect revision provenance. Do not infer tenant identity from a default in a caller; pass and validate it at the application boundary.
+Migration `b9c0d1e2f3a4` (Phase 1 DB hygiene) completes tenant-scoping, indexing, and multi-term schema readiness:
+
+- Drops the legacy global `UNIQUE(policy_number)` constraint on `policies` so renewals keeping the same policy number across `PolicyTerm` rows, NTL/Bobtail group enrollment certificates sharing a master policy, and multi-tenant isolation all work without collision.
+- Adds `policies.policy_number_normalized` (backfilled deterministically via uppercase alphanumeric stripping) with composite `(tenant_id, policy_number_normalized)` and single-column lookup indexes.
+- Enforces 1:1 operational projection per term with partial unique index `uq_policies_policy_term_id` (`WHERE policy_term_id IS NOT NULL`) and term sequence uniqueness with `uq_policy_terms_master_sequence` on `policy_terms(policy_master_id, term_sequence)`.
+- Adds `tenant_id` (`INTEGER NOT NULL DEFAULT 1`) and tenant-scoped indexes to `policies`, `vehicles`, `drivers`, `coverages`, `additional_interests`, `customers`, `customer_entities`, `policy_endorsements`, `policy_relationships`, and `policy_history`.
+- Adds all missing foreign-key and search indexes across policy, child, document, and party/account relationship tables.
+- Adds nullable `master_policy_number` and `certificate_number` columns (with `(tenant_id, master_policy_number, certificate_number)` indexes) on both `policy_terms` and `policies`, widens `policy_terms.written_premium_cents` and `policy_transactions.premium_delta_cents` to `BIGINT`, and stores `policy_revisions.canonical_snapshot` as `JSONB` on PostgreSQL (`JSON` on SQLite).
+
+Newer application services validate tenant ownership explicitly, and tenant-scoped composite foreign keys protect revision provenance. Do not infer tenant identity from a default in a caller; pass and validate it at the application boundary.
 
 `PolicyMaster` identifies the long-lived policy, and `PolicyTerm` identifies an effective period such as a renewal. The mutable `Policy` row and its child rows are the current operational projection. `PolicyRevision` stores immutable canonical snapshots for revision-backed terms. `PolicyHistory` and `PolicyTransaction` remain for compatibility and operational events.
 

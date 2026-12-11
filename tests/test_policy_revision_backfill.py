@@ -499,14 +499,15 @@ def test_database_failure_mid_apply_rolls_back_all_terms(db_session):
 
 
 def test_missing_master_or_term_aborts_preflight(db_session):
-    master, term = _make_master_and_term(db_session)
-    orphan_no_master = _make_policy(db_session, master, term, number="CCC-3")
+    master_1, term_1 = _make_master_and_term(db_session)
+    orphan_no_master = _make_policy(db_session, master_1, term_1, number="CCC-3")
     orphan_no_master.policy_master_id = None
     db_session.flush()
-    orphan_no_term = _make_policy(db_session, master, term, number="DDD-4")
+    master_2, term_2 = _make_master_and_term(db_session)
+    orphan_no_term = _make_policy(db_session, master_2, term_2, number="DDD-4")
     orphan_no_term.policy_term_id = None
     db_session.flush()
-    _make_policy(db_session, master, term, number="EEE-0")
+    _make_policy(db_session, master_2, term_2, number="EEE-0")
 
     report = PolicyRevisionBackfillService(db_session).run(apply=True)
 
@@ -524,6 +525,7 @@ def test_master_term_link_mismatch_aborts(db_session):
     master_a, term_a = _make_master_and_term(db_session)
     _make_policy(db_session, master_a, term_a, number="EEE-5")
     other_master, _ = _make_master_and_term(db_session)
+    term_a.term_sequence = 2
     term_a.policy_master_id = other_master.id
     db_session.flush()
 
@@ -534,6 +536,9 @@ def test_master_term_link_mismatch_aborts(db_session):
 
 
 def test_two_policies_on_one_term_abort(db_session):
+    # Simulate a legacy pre-Phase-1 DB without uq_policies_policy_term_id so the
+    # backfill preflight's defensive guard remains covered.
+    db_session.execute(sa.text("DROP INDEX IF EXISTS uq_policies_policy_term_id"))
     master, term = _make_master_and_term(db_session)
     _make_policy(db_session, master, term, number="FFF-6")
     _make_policy(db_session, master, term, number="GGG-7")
@@ -620,6 +625,7 @@ def test_load_failure_is_aggregate_safe_and_rolls_back(db_session, monkeypatch):
 
 
 def test_report_contains_only_aggregate_fields(db_session):
+    db_session.execute(sa.text("DROP INDEX IF EXISTS uq_policies_policy_term_id"))
     master, term = _make_master_and_term(db_session)
     _make_policy(db_session, master, term, number="ABC-1001")
     policy = _make_policy(db_session, master, term, number="ABC-1002")

@@ -2,28 +2,81 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from core.coverage_normalization import coerce_limit_int
 from core.database import Coverage
 from policyextract.ontology.limits import coverage_to_dict
 from utils.vehicle_utils import normalize_vin
 
+_COVERAGE_SCALAR_FIELDS = (
+    "type",
+    "coverage_code",
+    "family",
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+    "combined_single_limit",
+    "aggregate",
+    "deductible",
+    "limit_per_person",
+    "limit_per_accident",
+    "limit_property_damage",
+    "limit_descriptor",
+)
+
 # coverage_to_dict is database-free and lives in policyextract.ontology.limits; it is
 # re-exported here for compatibility.
 # Remove in Milestone 9 of the extraction library ExecPlan.
-__all__ = ["append_coverage_from_dict", "clone_coverage_row", "coverage_to_dict", "norm_vin"]
+__all__ = [
+    "append_coverage_from_dict",
+    "apply_coverage_fields",
+    "apply_coverage_from_dict",
+    "clone_coverage_row",
+    "copy_coverage_fields",
+    "coverage_to_dict",
+    "norm_vin",
+    "resolve_coverage_fields_from_dict",
+]
 
 
 def norm_vin(vin: str | None) -> str | None:
     return normalize_vin(vin)
 
 
-def append_coverage_from_dict(policy, c: dict, vin_to_vehicle: dict) -> Coverage:
+def _first_limit_int(*values: Any) -> int | None:
+    for value in values:
+        coerced = coerce_limit_int(value)
+        if coerced is not None:
+            return coerced
+    return None
+
+
+def _set_if_changed(obj: Any, attr: str, value: Any) -> None:
+    current = getattr(obj, attr)
+    if type(current) is not type(value) or current != value:
+        setattr(obj, attr, value)
+
+
+def _propagate_policy_tenant(policy: Any, child: Any) -> None:
+    tenant_id = getattr(policy, "tenant_id", None)
+    if tenant_id is not None and hasattr(child, "tenant_id"):
+        child.tenant_id = tenant_id
+
+
+def resolve_coverage_fields_from_dict(
+    c: dict,
+    vin_to_vehicle: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Normalize a coverage dict into ORM attribute values for insert or in-place update."""
     limits = c.get("limits") if isinstance(c.get("limits"), dict) else {}
-    per_person = coerce_limit_int(c.get("per_person") or limits.get("per_person"))
-    per_accident = coerce_limit_int(c.get("per_accident") or limits.get("per_accident"))
-    per_occ = coerce_limit_int(c.get("per_occurrence") or limits.get("per_occurrence"))
-    csl = coerce_limit_int(c.get("combined_single_limit") or limits.get("combined_single_limit"))
-    agg = coerce_limit_int(c.get("aggregate") or limits.get("aggregate"))
+    per_person = _first_limit_int(c.get("per_person"), limits.get("per_person"))
+    per_accident = _first_limit_int(c.get("per_accident"), limits.get("per_accident"))
+    per_occ = _first_limit_int(c.get("per_occurrence"), limits.get("per_occurrence"))
+    csl = _first_limit_int(c.get("combined_single_limit"), limits.get("combined_single_limit"))
+    agg = _first_limit_int(c.get("aggregate"), limits.get("aggregate"))
+    deductible = _first_limit_int(c.get("deductible"), limits.get("deductible"))
 
     matched_vehicle = None
     vv = c.get("vehicle_vin")
@@ -32,24 +85,58 @@ def append_coverage_from_dict(policy, c: dict, vin_to_vehicle: dict) -> Coverage
         if normalized_vin:
             matched_vehicle = vin_to_vehicle.get(normalized_vin)
 
-    cov = Coverage(
-        type=c.get("type") or c.get("display_name"),
-        coverage_code=c.get("coverage_code"),
-        family=c.get("family"),
-        per_person=per_person,
-        per_accident=per_accident,
-        per_occurrence=per_occ,
-        combined_single_limit=csl,
-        aggregate=agg,
-        deductible=coerce_limit_int(c.get("deductible")),
-        limit_per_person=coerce_limit_int(c.get("limit_per_person")),
-        limit_per_accident=coerce_limit_int(c.get("limit_per_accident")),
-        limit_property_damage=coerce_limit_int(c.get("limit_property_damage")),
-        limit_descriptor=c.get("limit_descriptor"),
-        vehicle=matched_vehicle,
-    )
+    return {
+        "type": c.get("type") or c.get("display_name"),
+        "coverage_code": c.get("coverage_code"),
+        "family": c.get("family"),
+        "per_person": per_person,
+        "per_accident": per_accident,
+        "per_occurrence": per_occ,
+        "combined_single_limit": csl,
+        "aggregate": agg,
+        "deductible": deductible,
+        "limit_per_person": coerce_limit_int(c.get("limit_per_person")),
+        "limit_per_accident": coerce_limit_int(c.get("limit_per_accident")),
+        "limit_property_damage": coerce_limit_int(c.get("limit_property_damage")),
+        "limit_descriptor": c.get("limit_descriptor"),
+        "vehicle": matched_vehicle,
+    }
+
+
+def apply_coverage_fields(target: Coverage, fields: Mapping[str, Any]) -> Coverage:
+    """Update an existing Coverage ORM row in place, preserving its primary key."""
+    for field_name in _COVERAGE_SCALAR_FIELDS:
+        _set_if_changed(target, field_name, fields[field_name])
+    matched_vehicle = fields["vehicle"]
+    if target.vehicle is not matched_vehicle:
+        target.vehicle = matched_vehicle
+    return target
+
+
+def apply_coverage_from_dict(
+    target: Coverage,
+    c: dict,
+    vin_to_vehicle: Mapping[str, Any],
+) -> Coverage:
+    """Update an existing Coverage row in place from a dict payload."""
+    return apply_coverage_fields(target, resolve_coverage_fields_from_dict(c, vin_to_vehicle))
+
+
+def append_coverage_from_dict(policy, c: dict, vin_to_vehicle: dict) -> Coverage:
+    fields = resolve_coverage_fields_from_dict(c, vin_to_vehicle)
+    cov = Coverage(**fields)
+    _propagate_policy_tenant(policy, cov)
     policy.coverages.append(cov)
     return cov
+
+
+def copy_coverage_fields(target: Coverage, source: Coverage, *, vehicle=None) -> Coverage:
+    """Update an existing Coverage row in place from an ORM source row."""
+    for field_name in _COVERAGE_SCALAR_FIELDS:
+        _set_if_changed(target, field_name, getattr(source, field_name))
+    if target.vehicle is not vehicle:
+        target.vehicle = vehicle
+    return target
 
 
 def clone_coverage_row(source: Coverage, *, vehicle=None) -> Coverage:

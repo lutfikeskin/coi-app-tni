@@ -23,7 +23,11 @@ from core.application.document_issuances import DOCUMENT_KIND_CANCELLATION
 from core.application.dto.common import PageResult
 from core.application.dto.customers import ServicingContactSummary
 from core.application.errors import StaleVersionError
-from core.application.policy_lifecycle import resolve_policy_status
+from core.application.policy_lifecycle import (
+    normalize_policy_status,
+    resolve_policy_status,
+    sync_policy_status_fields,
+)
 from core.application.policy_service_support import (
     record_policy_event,
     servicing_contact_summary,
@@ -642,13 +646,33 @@ class PolicyCancellationService:
         try:
             with self.session.begin_nested():
                 self.session.add(event)
-                policy.policy_status = status
-                policy.status = legacy_status
+                canonical_status = sync_policy_status_fields(
+                    policy,
+                    policy_status=status,
+                    status=legacy_status,
+                )
                 policy.version = int(policy.version) + 1
                 if policy.policy_term_id:
                     term = self.session.get(PolicyTerm, policy.policy_term_id)
                     if term is not None:
-                        term.term_status = term_status
+                        term.term_status = normalize_policy_status(term_status)
+                        master = (
+                            self.session.get(PolicyMaster, policy.policy_master_id)
+                            if policy.policy_master_id
+                            else self.session.get(PolicyMaster, term.policy_master_id)
+                        )
+                        if master is not None:
+                            has_newer_term = (
+                                self.session.query(PolicyTerm.id)
+                                .filter(
+                                    PolicyTerm.policy_master_id == master.id,
+                                    PolicyTerm.term_sequence > term.term_sequence,
+                                )
+                                .first()
+                                is not None
+                            )
+                            if not has_newer_term:
+                                master.status = canonical_status
                     self.session.flush()
                     PolicyTransactionService(self.session)._add_transaction(
                         policy_term_id=policy.policy_term_id,
