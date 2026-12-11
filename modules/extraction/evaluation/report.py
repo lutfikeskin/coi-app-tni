@@ -195,6 +195,34 @@ def _coverage_metrics_from_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _disposition_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """What the system review did with each case, against the golden values.
+
+    ``pass_precision`` is the share of PASS cases with no critical field error, and
+    ``silent_critical_error_count`` counts the PASS cases that do have one: a wrong
+    value that nothing sent to review. ``ERROR`` is a pipeline error with no payload.
+    Cases recorded without a disposition (older reports) count as ``UNKNOWN``.
+    """
+    counts = {"PASS": 0, "REVIEW": 0, "BLOCK": 0, "ERROR": 0, "UNKNOWN": 0}
+    silent = 0
+    for case in cases:
+        disposition = str(case.get("disposition") or "UNKNOWN").upper()
+        disposition = disposition if disposition in counts else "UNKNOWN"
+        counts[disposition] += 1
+        if disposition == "PASS" and not case.get("passed"):
+            silent += 1
+    total = len(cases)
+    return {
+        "disposition_counts": counts,
+        "pass_rate": _ratio(counts["PASS"], total),
+        "review_rate": _ratio(counts["REVIEW"], total),
+        "block_rate": _ratio(counts["BLOCK"], total),
+        "error_rate": _ratio(counts["ERROR"], total),
+        "pass_precision": _ratio(counts["PASS"] - silent, counts["PASS"]),
+        "silent_critical_error_count": silent,
+    }
+
+
 def _summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
     checks = [check for case in cases for check in case.get("checks", [])]
     summary = _summarize_checks(checks)
@@ -204,6 +232,7 @@ def _summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "passed": passed,
         "document_accuracy": _ratio(passed, len(cases)),
         **summary,
+        **_disposition_metrics(cases),
         "coverage": _coverage_metrics_from_cases(cases),
         "correction_burden": _correction_burden(cases, checks),
     }
@@ -442,6 +471,16 @@ def _render_markdown(report: dict) -> str:
                 f"- Collections: `{collections.get('correct_field_count')}` / "
                 f"`{collections.get('compared_field_count')}` "
                 f"(`{collections.get('accuracy')}`)",
+            )
+        disposition_counts = metrics.get("disposition_counts") or {}
+        if disposition_counts:
+            lines.append(
+                f"- Dispositions: PASS `{disposition_counts.get('PASS')}`, "
+                f"REVIEW `{disposition_counts.get('REVIEW')}`, "
+                f"BLOCK `{disposition_counts.get('BLOCK')}`, "
+                f"ERROR `{disposition_counts.get('ERROR')}`; "
+                f"PASS precision `{metrics.get('pass_precision')}`, "
+                f"silent critical errors `{metrics.get('silent_critical_error_count')}`",
             )
         correction_burden = metrics.get("correction_burden") or {}
         if correction_burden:
