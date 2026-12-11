@@ -1,0 +1,49 @@
+# Create a COI
+
+Create COI lets a user pick a policy and a certificate holder, watch an ACORD certificate preview update as they edit, and download the certificate. Downloading records the holder as an additional interest on the policy and records one document issuance.
+
+## Sub-features
+
+- `coi-open` opens the three-step page from each entry point.
+- `coi-policy` chooses a policy through the searchable policy combobox.
+- `coi-holder` chooses a holder from the holder library combobox.
+- `coi-preview` renders the draft certificate preview after policy and holder are chosen, and re-renders on edits.
+- `coi-download` downloads the certificate PDF with the chosen insured and holder.
+- `coi-record` records the holder as an additional interest and writes one issuance row.
+
+## How to get to it (user POV)
+
+- Sidebar: `Create Documents`, then `Create COI`.
+- From a policy record in Database: the `Create COI` link.
+- From the dashboard lookup: `Open Create COI` on a result (see [dashboard-lookup](./dashboard-lookup.md)).
+- After saving a reviewed extraction: `Create a COI`.
+- A link with a preselected policy, and optionally holders: `<base>/coi/create?policy_id=<id>&holder=<name>`.
+
+## Driving it with coi_verify.py
+
+Preconditions:
+
+- `doctor` prints `READY`.
+- `VERIFY-COI-1` and `Verify Holder Example` are seeded, and no COI has been issued for `VERIFY-COI-1` yet (a fresh `launch`).
+
+Run `coi_verify.py drive create-coi`. It does the following:
+
+- **Open.** Goes to `<base>/coi/create`. The heading `Create Certificate of Insurance` and the text `Step 1 of 3` are visible.
+- **Choose the policy.** Fills `#create-coi-query` with `VERIFY-COI-1`, waits for `#create-coi-search-results` to list it, and clicks the `.coi-combobox-option` with that text. `.coi-selected-value` shows `VERIFY-COI-1`.
+- **Choose the holder.** Clicks `#coi-holder-query`, fills `Verify Holder Example`, and clicks the matching `#coi-holder-options .coi-combobox-option`.
+  - That posts the preview, which must answer 200.
+  - `#coi-selected-holder` names the holder.
+  - The iframe titled `Draft certificate preview` appears in `#create-coi-preview-panel`.
+- **Check the preview.** Fetches the iframe's `src` and saves it as `preview.pdf`. Its text contains `Verify Insured Example` and `Verify Holder Example`.
+- **Download.** Clicks the `Download PDF` button. A download comes from a `coi/create/jobs/` URL and is saved as `certificate.pdf`, with its text in `certificate.txt`. The text names the insured and the holder.
+- **Read the records back.** `db.json` shows:
+  - `Verify Holder Example` among the policy's additional interests;
+  - one more issuance row than before.
+
+## Gotchas
+
+- The preview waits for both a policy and a holder. With only a policy chosen, the panel stays empty: that isn't a failure.
+- Holder search is debounced, so wait for the option to appear. For keyboard use, DOM focus stays in the input, and the arrow keys move `aria-activedescendant`.
+- `E2E-COI-1` comes from the legacy seed and has no revision baseline, so the journey uses the revision-backed `VERIFY-COI-1`, as the e2e Create COI tests use their own fixture.
+- Each download adds an issuance and an additional interest, so a second run on the same instance sees the holder already recorded. Launch again for a clean check.
+- `Gmail Drafts` needs Google and is out of reach here. `Bulk` with `Generate ZIP` is provider-free but not mapped yet.
