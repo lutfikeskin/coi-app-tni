@@ -122,6 +122,9 @@ version produced a result.
   redaction first. In a program that configures no logging, Python prints the
   library's warnings and errors (a response that does not parse, a refused PDF, a
   budget refusal) to stderr; configure the `policyextract` logger to route or
-  silence them. The library is written not to log document text, policy numbers,
-  VINs, names or addresses; tests that prove this with sentinel values come in a
-  later version.
+  silence them. The library does not log document text, policy numbers, VINs,
+  names or addresses: `tests/library/test_data_handling.py` runs the shipped
+  fixtures with sentinel values and finds none of them in any log record or
+  observer event. The same tests run each fixture with network connections
+  refused, and check that a run without a cache leaves no file in the working,
+  home or temporary directory.
