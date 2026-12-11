@@ -1,0 +1,63 @@
+name: Library
+
+# Builds the policyextract wheel, installs it into a fresh virtual environment
+# and runs the library tests and the demo there, away from the application.
+# A pull request runs it only when something the wheel is built from or checked
+# against changes; app-only pull requests skip it. The weekly run covers every
+# supported Python and the newest dependency versions.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "policyextract/**"
+      - "packaging/**"
+      - "tests/library/**"
+      - "scripts/build_library.py"
+      - "scripts/check_library_isolated.py"
+      - "requirements.lock"
+      - ".github/workflows/library.yml"
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+# A newer push to the same pull request cancels the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # A pull request checks production's Python on Linux and the Windows
+  # workstations; the weekly and manual runs add 3.11 (the wheel's lowest
+  # supported version) and 3.13. macOS is left out: the PDF reader's resource
+  # limits are not checked there.
+  library:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.11", "3.12", "3.13"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -c requirements.lock build
+      - run: python scripts/check_library_isolated.py
+
+  # The same check without requirements.lock: the wheel's dependencies at the
+  # newest versions its lower bounds allow, which is what another project gets.
+  # It follows releases upstream, not this repository's changes, so it runs
+  # weekly and on demand.
+  library-latest-dependencies:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -c requirements.lock build
+      - run: python scripts/check_library_isolated.py --unconstrained
