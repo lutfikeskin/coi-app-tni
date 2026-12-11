@@ -25,7 +25,7 @@ classifiers = [
 ]
 # Lower bounds are the versions pinned in requirements.lock.
 dependencies = [
-    "filelock>=3.32.5",
+    "filelock>=4.3.3",
     "pypdf>=7.3.1",
 ]
 
