@@ -531,8 +531,9 @@ class Journal:
 
     def _console(self, message) -> None:
         text = message.text
-        if message.type == "error" and "favicon.ico" not in text and "404" not in text:
-            source = (message.location or {}).get("url") or "?"
+        source = (message.location or {}).get("url") or "?"
+        # Only the favicon is ignored: any other failed asset is a regression to report.
+        if message.type == "error" and not source.endswith("/favicon.ico"):
             self.console_errors.append(f"{text[:160]} @ {source} (page {self.page.url})")
 
     def note(self, text: str) -> None:
@@ -689,6 +690,12 @@ def journey_create_coi(page, journal: Journal, state: dict, folder: Path) -> Non
         VERIFY_HOLDER in interests, "holder recorded as the policy's additional interest"
     )
     journal.require(issued_after == issued_before + 1, "exactly one document issuance recorded")
+    latest = record["latest_issuance"] or {}
+    journal.require(
+        latest.get("document_kind") == "certificate_of_insurance"
+        and latest.get("holder_name") == VERIFY_HOLDER,
+        "the new issuance is a certificate of insurance for the holder",
+    )
 
 
 def journey_dashboard(page, journal: Journal, state: dict, folder: Path) -> None:
