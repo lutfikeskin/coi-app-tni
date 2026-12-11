@@ -6,8 +6,9 @@ processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
-Railway is the current production host; the company plans to self-host on its
-own private servers later, so these instructions stay host-neutral. The
+Production runs on the company's own servers, deployed by the company IT team
+from a GitLab mirror of this repository. Railway is a test environment whose
+services are usually stopped. These instructions stay host-neutral. The
 repository does not contain deployment credentials or a record of the
 current hosting environment. Verify the target service environment before
 running any command that connects to a database, broker, or bucket.
@@ -133,8 +134,8 @@ keep every log line on stderr because several print JSON reports on stdout.
 
 ### Railway service settings
 
-The repository keeps no Railway configuration file. Railway stops reading
-`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and never
+The repository keeps no Railway configuration file. Railway stopped reading
+`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and does not
 reads its newer `.railway/` authoring files during a deploy, so these settings
 live on each service (Settings in the Railway dashboard, or
 `serviceInstanceUpdate` through `railway api`):
@@ -379,7 +380,7 @@ it must not be used on PostgreSQL.
 
 Before a schema release, test the empty database upgrade and the supported
 current database baseline. Keep provider calls outside open database
-transactions and verify the invariants documented in [`DATABASE.md`](DATABASE.md).
+transactions.
 
 ### Legacy imports and revision backfill
 
@@ -543,3 +544,30 @@ sanitized audit, job, and correlation evidence. Keep malicious uploads
 quarantined and inaccessible. For an authorization bypass or data disclosure,
 disable the affected workflow while the issue is investigated. See
 [`SECURITY.md`](SECURITY.md) for the control requirements.
+
+## Tenancy
+
+The web application runs with a default tenant context as a single-tenant
+deployment. Tenant columns and constraints exist in the domain, but they do not
+yet establish complete multi-tenant isolation across every legacy path: don't
+host a second agency on the same deployment.
+
+## Turning on the in-app assistant
+
+The admin-only assistant is off by default (`AGENT_ENABLED=false`).
+
+1. Run `alembic upgrade head`.
+2. Confirm that the provider's data-processing terms (Google for `gemini`,
+   Anthropic for `anthropic`) cover customer data in chats.
+3. Run the live evaluation on synthetic data from a shell without
+   `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*` (the script refuses to
+   start while any is set and builds its own SQLite database per scenario):
+   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=gemini-3.1-flash-lite GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`,
+   or `AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 ANTHROPIC_API_KEY=... python scripts/run_agent_evaluation.py`.
+   Read the answers for scenarios marked `judge`.
+4. Set `AGENT_ENABLED=true`, `AGENT_PROVIDER`, `AGENT_MODEL` and the provider's
+   API key on the web service (see [`CONFIGURATION.md`](CONFIGURATION.md)) and
+   redeploy. Replies should stream word by word; if they arrive at once, the
+   proxy is buffering.
+5. To turn it off, set `AGENT_ENABLED=false` and restart the web service.
+   Running replies stop and release their token reservation. Keep the tables.
