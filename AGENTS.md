@@ -39,6 +39,10 @@ without saying why.
   provider responses, and never commit customer PDFs or secrets.
 - Extraction, validation and repairs flag missing or conflicting policy facts
   for review; they never invent or guess a value that reaches a certificate.
+- Extraction review (PASS / REVIEW / BLOCK with reason codes) is decided by
+  deterministic checks, never by a model's own confidence. At most one
+  targeted verifier pass per run; no repeated verification loops, OCR
+  infrastructure or generic document-extraction platform.
 - Keep provider and network calls outside open database transactions.
 - Preserve authorization, CSRF, CSP and tenant isolation in every refactor.
 - Do not add another provider merely to prove abstraction. A provider is added
