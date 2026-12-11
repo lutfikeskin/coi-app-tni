@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from policyextract._util.vehicle import normalize_vin, parse_gvw_pounds, parse_vehicle_year
 from utils import vehicle_utils
 from utils.vehicle_display import normalize_vehicle_record
 
@@ -16,7 +17,7 @@ def clear_vin_cache():
 
 
 def test_normalize_vin_accepts_lowercase_valid_vin():
-    assert vehicle_utils.normalize_vin(VALID_VIN.lower()) == VALID_VIN
+    assert normalize_vin(VALID_VIN.lower()) == VALID_VIN
 
 
 @pytest.mark.parametrize(
@@ -34,7 +35,7 @@ def test_normalize_vin_accepts_lowercase_valid_vin():
     ],
 )
 def test_normalize_vin_rejects_invalid_values(vin):
-    assert vehicle_utils.normalize_vin(vin) is None
+    assert normalize_vin(vin) is None
 
 
 def test_decode_vin_nhtsa_does_not_call_api_for_invalid_vin(monkeypatch):
@@ -175,7 +176,7 @@ def test_refine_vehicle_type_uses_nhtsa_backfill_and_gvwr(monkeypatch):
     ],
 )
 def test_parse_gvw_pounds_handles_nhtsa_ranges(raw, expected):
-    assert vehicle_utils.parse_gvw_pounds(raw) == expected
+    assert parse_gvw_pounds(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -190,7 +191,7 @@ def test_parse_gvw_pounds_handles_nhtsa_ranges(raw, expected):
     ],
 )
 def test_parse_vehicle_year(raw, expected):
-    assert vehicle_utils.parse_vehicle_year(raw) == expected
+    assert parse_vehicle_year(raw) == expected
 
 
 def test_sanitize_vehicle_editor_rows_clears_overflow_gvw():

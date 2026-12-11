@@ -740,7 +740,7 @@ def test_a_missing_or_stale_producer_identity_is_a_miss():
 
 
 def _validity(cached, policy_type):
-    from modules.extraction.product_profiles import get_product_profile
+    from policyextract.products.product_profiles import get_product_profile
 
     return ExtractionPipeline._cached_product_module_is_current(
         cached, get_product_profile(policy_type)

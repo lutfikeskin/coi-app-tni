@@ -332,7 +332,6 @@ _PINNED_NODE_IDS = (
     "tests/products/test_product_boundaries.py::"
     "test_the_product_packages_are_the_registered_products_and_the_legacy_stubs",
     "tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types",
-    "tests/library/test_moved_knowledge.py::test_every_moved_library_module_has_an_identity_test",
 )
 
 

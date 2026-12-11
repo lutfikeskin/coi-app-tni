@@ -1,6 +1,6 @@
 # Document extraction
 
-This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. The pipeline, routing, prompts, response schemas, validation and product modules live in the internal library `policyextract/`; `modules/extraction/` is the application's adapter layer (composition root, host hooks, the Gemini adapter, the evaluation harness and compatibility shims). This document records the behavior that callers and operators can rely on.
+This document describes the extraction pipeline currently on `main`. The implementation is provider-neutral above the adapter boundary, while Gemini is the only production provider. The pipeline, routing, prompts, response schemas, validation and product modules live in the internal library `policyextract/`; `modules/extraction/` is the application's adapter layer (composition root, host hooks, the Gemini adapter and the evaluation harness). This document records the behavior that callers and operators can rely on.
 
 ## Pipeline
 
@@ -44,9 +44,9 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ## Provider boundary and contract identity
 
-`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers` and by `modules/extraction/provider.py`). Gemini SDK objects are confined to `policyextract/providers/gemini.py` (`GeminiProvider`); `google-genai` is an optional dependency of the library, and `policyextract.providers` does not import the adapter. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, reports usage and asks for budget through a `UsageMeter` (`policyextract/hooks.py`), and retries retryable provider failures up to two times. `modules/extraction/gemini_transport.py` is a partial shim: its `GeminiTransport` builds the provider with a `DatabaseUsageMeter` (`modules/extraction/host_hooks.py`), which records usage and enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.
+`StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers`). Gemini SDK objects are confined to `policyextract/providers/gemini.py` (`GeminiProvider`); `google-genai` is an optional dependency of the library, and `policyextract.providers` does not import the adapter. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, reports usage and asks for budget through a `UsageMeter` (`policyextract/hooks.py`), and retries retryable provider failures up to two times. `modules/extraction/gemini_transport.py`: its `GeminiTransport` builds the provider with a `DatabaseUsageMeter` (`modules/extraction/host_hooks.py`), which records usage and enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.
 
-The current contract identity is defined in [`policyextract/contract.py`](../policyextract/contract.py) (re-exported by `core/extraction_contract.py`):
+The current contract identity is defined in [`policyextract/contract.py`](../policyextract/contract.py):
 
 | Field | Current value |
 | --- | --- |
@@ -151,7 +151,7 @@ result = Extractor(ReplayProvider(fixture.responses())).extract(
 )
 ```
 
-The replay oracle (`tests/library/test_pipeline_replay.py`) reads the same fixtures, so their frozen replay hashes guard them. `tests/library/support/` holds compatibility re-exports until Milestone 9. The package contract (`tests/products/package_contract.py`) and the product scaffold (`scripts/new_product.py`) stay in the repository and are not part of the wheel.
+The replay oracle (`tests/library/test_pipeline_replay.py`) reads the same fixtures, so their frozen replay hashes guard them. The package contract (`tests/products/package_contract.py`) and the product scaffold (`scripts/new_product.py`) stay in the repository and are not part of the wheel.
 
 ### How the application uses it
 
@@ -241,13 +241,12 @@ Nothing lists the new package, so no registry, generated view, routing hint, cap
 .\.venv\Scripts\python.exe -m pytest tests/library tests/catalog tests/products tests/test_product_profiles.py tests/test_cache_version.py -q
 ```
 
-The second command still prints only the enabled products. The third prints the same values as before the scaffold (run it before too): the contract fingerprint covers only the enabled products' versions, and a disabled package is in no digest. The contract test checks the new package in the `disabled` state (`test_every_product_package_meets_the_package_contract[<product>]`). Four failures are expected while the package is new, and the script names them: the placeholder test, and three tests that pin the package set or the library's module inventory:
+The second command still prints only the enabled products. The third prints the same values as before the scaffold (run it before too): the contract fingerprint covers only the enabled products' versions, and a disabled package is in no digest. The contract test checks the new package in the `disabled` state (`test_every_product_package_meets_the_package_contract[<product>]`). Three failures are expected while the package is new, and the script names them: the placeholder test, and two tests that pin the package set:
 
 - `tests/products/test_product_boundaries.py::test_the_product_packages_are_the_registered_products_and_the_legacy_stubs`
 - `tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types`
-- `tests/library/test_moved_knowledge.py::test_every_moved_library_module_has_an_identity_test`
 
-Update those three in the change that adds the package. If the script also printed a `Note:` line, the id occurs as a whole word in a string literal of shared library code, and `tests/products/test_shared_code_names.py` fails at once, while the package is still disabled. The Note says which case applies:
+Update those two in the change that adds the package. If the script also printed a `Note:` line, the id occurs as a whole word in a string literal of shared library code, and `tests/products/test_shared_code_names.py` fails at once, while the package is still disabled. The Note says which case applies:
 
 - The only hit is where the catalog defines the id as a value (`LineOfBusiness` in `policyextract/catalog/types.py`, for example `workers_comp`). Keep the id, and add the count the Note names to that place's `ALLOWED` entry in `tests/products/test_shared_code_names.py`, with a reason saying the hit is the catalog value and not a policy type, as the `_FAMILY` reason does for `general_liability`. Do it in the change that adds the package.
 - Any other hit (for example `property` or `auto`, which shared prose and patterns use): choose another id. Rewording a shared literal is a deliberate shared change, not part of adding a product.
@@ -390,7 +389,7 @@ The current pipeline sends the uploaded PDF to Gemini through the adapter after 
 | Routing and taxonomy | [`policyextract/routing.py`](../policyextract/routing.py), [`policyextract/taxonomy.py`](../policyextract/taxonomy.py) |
 | Product profiles | [`policyextract/products/product_profiles.py`](../policyextract/products/product_profiles.py), [`policyextract/products/commercial_auto/`](../policyextract/products/commercial_auto/) |
 | Product modules: catalog, registry, scaffold and package contract | [`policyextract/catalog/`](../policyextract/catalog/), [`policyextract/registry/`](../policyextract/registry/), [`scripts/new_product.py`](../scripts/new_product.py), [`tests/products/`](../tests/products/) |
-| Provider boundary and Gemini adapter | [`policyextract/providers/base.py`](../policyextract/providers/base.py), [`policyextract/providers/gemini.py`](../policyextract/providers/gemini.py) (application shim [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py)) |
+| Provider boundary and Gemini adapter | [`policyextract/providers/base.py`](../policyextract/providers/base.py), [`policyextract/providers/gemini.py`](../policyextract/providers/gemini.py) (application adapter [`modules/extraction/gemini_transport.py`](../modules/extraction/gemini_transport.py)) |
 | Contract identity and cache version | [`policyextract/contract.py`](../policyextract/contract.py), [`policyextract/resources/carrier_hints.json`](../policyextract/resources/carrier_hints.json), [`policyextract/pipeline/cache_version.py`](../policyextract/pipeline/cache_version.py) |
 | Coverage ontology, normalization, limits and display | [`policyextract/ontology/`](../policyextract/ontology/), [`policyextract/products/commercial_auto/ontology.py`](../policyextract/products/commercial_auto/ontology.py) |
 | Canonical content model | [`policyextract/model/`](../policyextract/model/) |

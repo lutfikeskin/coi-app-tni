@@ -7,7 +7,7 @@ import modules.extraction.pipeline as pipeline_module
 import policyextract.pipeline.runner as runner_module
 from core.database import ExtractionRun
 from modules.extraction.pipeline import ExtractionPipeline
-from modules.extraction.provider import (
+from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationResult,
     TokenUsage,
@@ -44,7 +44,7 @@ class TestPipelineParseError:
         mock_cache_cls,
         pipeline,
     ):
-        from modules.extraction.document_routing import RoutingDecision
+        from policyextract.routing import RoutingDecision
 
         mock_processor = MagicMock()
         mock_processor.get_hash.return_value = "abc123"
@@ -139,7 +139,7 @@ def _run_instrumented_pipeline(
     cache_save_error=None,
     retries_error=None,
 ):
-    from modules.extraction.document_routing import RoutingDecision
+    from policyextract.routing import RoutingDecision
 
     transport = MagicMock()
     transport.upload_document.return_value = uploaded_file

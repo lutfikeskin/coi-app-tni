@@ -393,28 +393,34 @@ def test_app_entry_points_install_the_salt_reader(entry_point: str) -> None:
     assert result.stdout.strip().splitlines()[-1] == "core.telemetry telemetry_hash_key"
 
 
-def test_only_core_telemetry_imports_the_library_redaction_directly() -> None:
-    # App code reaches private_hash through core.telemetry, whose import installs the
-    # salt reader before any hash is taken.
+def test_every_module_that_hashes_through_the_library_redaction_imports_core_telemetry() -> None:
+    # The library's hash key is empty until core.telemetry installs the salt reader, so a
+    # module that takes a keyed hash or redacts values must import core.telemetry too.
+    # error_summary takes no hash, so it is exempt.
     import ast
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    importers = []
+    keyed = {"private_hash", "short_hash", "redact_payload", "redact_value"}
+    importers = {}
     for package in ("core", "modules", "web", "worker", "integrations", "utils", "scripts"):
         for path in sorted((root / package).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            uses_redaction = False
+            imports_telemetry = False
             for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module:
-                    names = {f"{node.module}.{alias.name}" for alias in node.names}
-                    modules = {node.module} | names
-                elif isinstance(node, ast.Import):
-                    modules = {alias.name for alias in node.names}
-                else:
-                    continue
-                if "policyextract._redaction" in modules:
-                    importers.append(path.relative_to(root).as_posix())
-    assert sorted(set(importers)) == ["core/telemetry.py"]
+                if isinstance(node, ast.ImportFrom) and node.module == "policyextract._redaction":
+                    uses_redaction |= bool({alias.name for alias in node.names} & keyed)
+                elif isinstance(node, ast.ImportFrom) and node.module in {"core.telemetry", "core"}:
+                    imports_telemetry |= node.module == "core.telemetry" or any(
+                        alias.name == "telemetry" for alias in node.names
+                    )
+                elif isinstance(node, ast.ImportFrom) and node.level and node.module == "telemetry":
+                    imports_telemetry = True
+            if uses_redaction and path != root / "core" / "telemetry.py":
+                importers[path.relative_to(root).as_posix()] = imports_telemetry
+    assert importers, "no module hashes through the library redaction"
+    assert all(importers.values()), sorted(k for k, v in importers.items() if not v)
 
 
 # --- PDF sandbox ---------------------------------------------------------------------

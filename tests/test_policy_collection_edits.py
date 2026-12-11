@@ -13,7 +13,7 @@ from core.application.policy_collection_edits import (
     parse_vehicle_rows,
     records_to_form_items,
 )
-from core.coverage_ontology import COVERAGE_REGISTRY
+from policyextract.ontology.registry import COVERAGE_REGISTRY
 
 
 def test_parse_vehicle_rows_rejects_invalid_year_and_gvw():

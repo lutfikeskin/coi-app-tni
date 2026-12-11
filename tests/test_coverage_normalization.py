@@ -1,6 +1,10 @@
 import math
 
-from core.coverage_normalization import coerce_limit_int, is_slash_limit_value, parse_slash_limits
+from policyextract.ontology.normalization import (
+    coerce_limit_int,
+    is_slash_limit_value,
+    parse_slash_limits,
+)
 
 
 def test_coerce_limit_int_treats_non_finite_float_as_missing():

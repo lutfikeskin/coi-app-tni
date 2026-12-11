@@ -27,14 +27,11 @@ from core.application.usage_service import UsageService
 from core.database import ApiUsage, AppEvent, Base, ExtractionRun, get_session
 from core.logger import logger
 from core.telemetry import persist_event
-from modules.extraction.cache_version import CACHE_VERSION
-from modules.extraction.extraction_contract import EXTRACTION_MODEL
 from modules.extraction.extraction_local_cache import ExtractionCache
-from modules.extraction.extraction_types import ExtractionContext
 from modules.extraction.gemini_transport import GeminiTransport
 from modules.extraction.host_hooks import DatabaseRun, DatabaseRunObserver, DatabaseUsageMeter
 from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
-from modules.extraction.provider import StructuredGenerationRequest, TokenUsage
+from policyextract.contract import EXTRACTION_MODEL
 from policyextract.hooks import (
     FileResultCache,
     ResultCache,
@@ -43,6 +40,9 @@ from policyextract.hooks import (
     UsageMeter,
     token_cost_usd,
 )
+from policyextract.pipeline.cache_version import CACHE_VERSION
+from policyextract.pipeline.extraction_types import ExtractionContext
+from policyextract.providers.base import StructuredGenerationRequest, TokenUsage
 
 _FILE_HASH = "c0ffee" * 10 + "abcd"
 

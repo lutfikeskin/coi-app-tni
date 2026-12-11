@@ -221,7 +221,7 @@ def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
     import json
 
     from core.application.errors import ApplicationValidationError
-    from modules.extraction.extraction_response import clean_coverage_zeros
+    from policyextract.pipeline.extraction_response import clean_coverage_zeros
 
     review = PolicyReviewService(mock_db_session)
     payload = {

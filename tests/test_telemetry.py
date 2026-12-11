@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from core.application.telemetry_queries import build_window, coi_stats, extraction_stats
 from core.application.usage_service import UsageService
 from core.database import ApiUsage, AppEvent, get_session, init_db
-from core.telemetry import TelemetryService, persist_event, private_hash, redact_payload
+from core.telemetry import TelemetryService, persist_event
+from policyextract._redaction import private_hash, redact_payload
 
 
 def test_private_hash_is_keyed_by_the_salt_and_wider_than_32_bits(monkeypatch):
@@ -314,7 +315,7 @@ def test_free_text_redaction_masks_all_numeric_identifiers():
 
 
 def test_error_summary_keeps_only_the_class_and_a_numeric_code():
-    from core.telemetry import error_summary
+    from policyextract._redaction import error_summary
 
     class ProviderError(Exception):
         code = 429
