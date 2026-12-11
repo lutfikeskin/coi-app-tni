@@ -84,7 +84,7 @@ only when its tests pass.
 - [x] Answer feedback, admin quality view, browser test for the panel.
 - [x] Run the live evaluation with the chosen model and review answers (28 of 28 on `gemini-3.5-flash`, September 27, 2026).
 - [x] Provider data-processing approval (Gemini paid tier; audit M7).
-- [ ] Admin beta in production.
+- [x] Admin beta in production (live on `main`, admin-only usage).
 - [x] Fix the Phase 1 code findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2, M1, M2, M4, M5, M6, M10).
 - [x] Decide M3 (restart to disable; docs corrected) and M7 (paid tier covers the data).
 - [ ] Phase 2 findings before operator rollout (M8, M9, L4, L8, L12, L13, I10).
