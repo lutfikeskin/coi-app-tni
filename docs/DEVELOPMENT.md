@@ -22,9 +22,11 @@ need the maintainer's go-ahead. On Windows use `.\.venv\Scripts\python.exe`
 for `python`, and run the full suite from a fresh OS temporary directory:
 private-corpus tests reject a `tmp_path` inside the repository.
 
-`scripts/run_ci_locally.sh` runs the pull-request CI jobs on this machine
-(`ruff`, `provider-free`, `chromium-e2e`, `postgresql`, `library`,
+`scripts/run_ci_locally.sh` runs the CI jobs on this machine (`ruff`,
+`provider-free`, `chromium-e2e`, `postgresql`, `library`,
 `library-latest-dependencies`, `image-smoke`); on Windows run it from Git Bash.
+On GitHub, `library` runs only for pull requests that touch the library, and
+`library-latest-dependencies` only weekly and on demand.
 
 ## Dependency lock
 
