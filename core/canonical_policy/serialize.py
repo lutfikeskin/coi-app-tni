@@ -1,8 +1,7 @@
 """Canonical snapshot/draft serialization, hashing, and no-op equality.
 
 The record builders behind content_from_normalized_payload live in
-policyextract.model.from_payload and are re-exported here for compatibility.
-Remove in Milestone 9 of the extraction library ExecPlan.
+policyextract.model.from_payload.
 """
 
 from __future__ import annotations
@@ -13,32 +12,35 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
-from policyextract.model.from_payload import (
-    _content_from_parts,
-    _coverage_from_record,
-    _coverage_limits,
-    _driver_from_record,
-    _identity_from_policy,
-    _interest_from_record,
-    _named_insured_from_policy,
-    _premium_from_record,
-    _term_from_policy,
-    _vehicle_from_record,
-)
-
-from ._support import (
+from policyextract.model._support import (
     CanonicalPolicyError,
-    _canonical_value,
-    _dataclass_dict,
-    _json_text,
     _mapping,
     _normalize_date,
     _normalize_policy_number,
     _normalize_product_extensions,
-    _normalize_sha256,
     _normalize_text,
-    _optional_id,
     _records,
+)
+from policyextract.model.content import (
+    CanonicalNamedInsured,
+    CanonicalPolicyContent,
+    CanonicalPolicyIdentity,
+    CanonicalPolicyTerm,
+)
+from policyextract.model.from_payload import (
+    _coverage_from_record,
+    _driver_from_record,
+    _interest_from_record,
+    _premium_from_record,
+    _vehicle_from_record,
+)
+
+from ._support import (
+    _canonical_value,
+    _dataclass_dict,
+    _json_text,
+    _normalize_sha256,
+    _optional_id,
     _require_tenant_id,
     _sorted_collection,
     parse_canonical_json,
@@ -48,26 +50,12 @@ from .contract import (
     SNAPSHOT_VERSION,
     SUPPORTED_DRAFT_VERSIONS,
     SUPPORTED_SNAPSHOT_VERSIONS,
-    CanonicalNamedInsured,
-    CanonicalPolicyContent,
     CanonicalPolicyDraft,
-    CanonicalPolicyIdentity,
     CanonicalPolicySnapshot,
-    CanonicalPolicyTerm,
     SourceProvenance,
 )
 
 __all__ = [
-    "_content_from_parts",
-    "_coverage_from_record",
-    "_coverage_limits",
-    "_driver_from_record",
-    "_identity_from_policy",
-    "_interest_from_record",
-    "_named_insured_from_policy",
-    "_premium_from_record",
-    "_term_from_policy",
-    "_vehicle_from_record",
     "canonical_snapshot_bytes",
     "canonical_snapshot_hash",
     "canonical_snapshot_json",

@@ -1,14 +1,13 @@
 """The application's PdfProcessor: the library's, reading through the app's PDF sandbox.
 
-The implementation lives in policyextract.pdf.ops; EXTRACTED_TEXT_CHAR_BUDGET is re-exported.
-Remove in Milestone 9 of the extraction library ExecPlan.
+The implementation lives in policyextract.pdf.ops.
 
 ``PdfProcessor`` here subclasses the library class only to make its first read through
 ``core.platform.pdf_sandbox.read_pdf``, which applies the ``PDF_SANDBOX_*`` limits and
 raises the application's errors, the ones the pipeline catches. ``read_pdf`` is looked
 up in this module on every read, so tests can patch ``modules.extraction.pdf_ops.read_pdf``.
 
-So this is a partial shim: ``PdfProcessor`` here is not the library's class. Since the
+``PdfProcessor`` here is not the library's class. Since the
 pipeline moved into the library (Milestone 3b), the application's pipeline
 (``modules.extraction.pipeline.ExtractionPipeline``) builds this class in its
 ``_open_pdf`` seam, so uploads keep the ``PDF_SANDBOX_*`` limits, the whitelisted child
@@ -20,11 +19,12 @@ with the library's ``PdfProcessor`` and default reader, which take the runner's
 application's reader applies the ``PDF_SANDBOX_*`` limits and ``DEFAULT_MAX_PDF_PAGES``.
 """
 
-from core.platform.pdf_sandbox import SandboxedPdf, read_pdf
+from core.platform.pdf_sandbox import read_pdf
 from policyextract.pdf import ops as _library_ops
 from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
+from policyextract.pdf.sandbox import SandboxedPdf
 
-__all__ = ["EXTRACTED_TEXT_CHAR_BUDGET", "PdfProcessor"]
+__all__ = ["PdfProcessor"]
 
 
 class PdfProcessor(_library_ops.PdfProcessor):

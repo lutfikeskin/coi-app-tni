@@ -1,8 +1,7 @@
 """Vehicle helpers for the application: NHTSA vPIC decoding, editors and display.
 
 VIN normalization, GVW and model-year parsing and the vehicle-type refinement live
-in policyextract._util.vehicle and are re-exported here for compatibility.
-Remove in Milestone 9 of the extraction library ExecPlan.
+in policyextract._util.vehicle.
 
 NHTSA decoding is a network call, so it stays here. refine_vehicle_type in this
 module keeps its signature and passes decode_vin_nhtsa to the library function as
@@ -15,38 +14,17 @@ from functools import lru_cache
 
 import requests
 
-from policyextract._util.vehicle import (
-    CAB_CHASSIS_KEYWORDS,
-    CARGO_VAN_KEYWORDS,
-    M2_PATTERN,
-    NULLISH_VIN_VALUES,
-    VIN_PATTERN,
-    WMI_MAP,
-    normalize_vin,
-    parse_gvw_pounds,
-    parse_vehicle_year,
-    vin_for_storage,
-)
+from policyextract._util.vehicle import normalize_vin, parse_gvw_pounds, parse_vehicle_year
 from policyextract._util.vehicle import refine_vehicle_type as _refine_vehicle_type
 
 __all__ = [
-    "CAB_CHASSIS_KEYWORDS",
-    "CARGO_VAN_KEYWORDS",
-    "M2_PATTERN",
-    "NULLISH_VIN_VALUES",
-    "VIN_PATTERN",
-    "WMI_MAP",
     "clear_vin_decode_cache",
     "decode_vin_nhtsa",
     "format_vehicle_model_for_display",
     "get_vehicle_model_for_display",
-    "normalize_vin",
-    "parse_gvw_pounds",
-    "parse_vehicle_year",
     "refine_vehicle_type",
     "sanitize_vehicle_editor_rows",
     "vin_decode_enabled",
-    "vin_for_storage",
 ]
 
 logger = logging.getLogger(__name__)

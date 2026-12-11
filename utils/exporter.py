@@ -3,8 +3,8 @@ import zipfile
 
 import pandas as pd
 
-from core.display_format import format_coverage_limit
 from core.spreadsheet_safety import neutralize_spreadsheet_cell
+from policyextract.ontology.display import format_coverage_limit
 
 POLICY_COLUMNS = [
     "carrier_name",

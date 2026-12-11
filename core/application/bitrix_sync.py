@@ -22,7 +22,7 @@ from core.audit import AuditActor
 from core.database import BitrixDealIndex, IntegrationSyncRun, Policy
 from core.duplicate_detection import normalize_policy_number
 from core.premium_metadata import utcnow
-from core.telemetry import TelemetryService, private_hash
+from core.telemetry import TelemetryService
 from integrations.bitrix.cancellation_import import BitrixCancellationImportService
 from integrations.bitrix.client import NEW_POLICY_NUMBER_FIELD, BitrixClient
 from integrations.bitrix.policy_numbers import CLEAN, UNREADABLE, read_policy_number
@@ -32,6 +32,7 @@ from integrations.bitrix.premium_import import (
     records_from_items,
     resolve_deal_people,
 )
+from policyextract._redaction import private_hash
 
 BITRIX_PREMIUM_INTEGRATION = "bitrix_premium"
 RUNNING = "running"

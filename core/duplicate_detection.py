@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from core.database import Policy
-from utils.policy_number_utils import normalize_policy_number_for_matching
+from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 
 def normalize_policy_number(policy_number: Any) -> str | None:
@@ -80,11 +80,7 @@ class DuplicateDetectionService:
         if exact:
             return exact
 
-        candidates = (
-            self.session.query(Policy)
-            .filter(Policy.policy_number.isnot(None))
-            .all()
-        )
+        candidates = self.session.query(Policy).filter(Policy.policy_number.isnot(None)).all()
         for candidate in candidates:
             if normalize_policy_number(candidate.policy_number) == normalized:
                 return candidate

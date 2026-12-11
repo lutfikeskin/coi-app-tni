@@ -1,9 +1,7 @@
 """Structured event logging and durable app events.
 
-The redaction helpers and new_correlation_id are compatibility re-exports; the
-implementations live in policyextract._redaction and policyextract._util.ids. The
-event logging stays; the re-exports do not.
-Remove in Milestone 9 of the extraction library ExecPlan.
+The redaction helpers and new_correlation_id live in policyextract._redaction and
+policyextract._util.ids.
 """
 
 from __future__ import annotations
@@ -16,45 +14,15 @@ from typing import Any
 from sqlalchemy import func
 
 from core.logger import logger
-from policyextract._redaction import (
-    API_KEY_RE,
-    EMAIL_RE,
-    NUMERIC_ID_MIN_DIGITS,
-    NUMERIC_ID_RE,
-    PHONE_RE,
-    POLICY_LIKE_RE,
-    SENSITIVE_KEYS,
-    VIN_RE,
-    error_summary,
-    private_hash,
-    redact_payload,
-    redact_value,
-    set_hash_key_source,
-    short_hash,
-)
-from policyextract._util.ids import new_correlation_id
+from policyextract._redaction import redact_payload, redact_value, set_hash_key_source
 
 from .database import AppEvent
 
 __all__ = [
-    "API_KEY_RE",
     "DEFAULT_EVENT_RETENTION_DAYS",
-    "EMAIL_RE",
-    "NUMERIC_ID_MIN_DIGITS",
-    "NUMERIC_ID_RE",
-    "PHONE_RE",
-    "POLICY_LIKE_RE",
-    "SENSITIVE_KEYS",
-    "VIN_RE",
     "TelemetryService",
-    "error_summary",
     "log_event",
-    "new_correlation_id",
     "persist_event",
-    "private_hash",
-    "redact_payload",
-    "redact_value",
-    "short_hash",
 ]
 
 DEFAULT_EVENT_RETENTION_DAYS = int(os.getenv("APP_EVENT_RETENTION_DAYS", "90"))

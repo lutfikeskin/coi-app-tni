@@ -93,7 +93,7 @@ from integrations.bitrix.client import (
     user_display_name,
 )
 from integrations.bitrix.policy_numbers import read_policy_number
-from utils.policy_number_utils import normalize_policy_number_for_matching
+from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 READ = (Capability.AGENT_USE, Capability.BITRIX_READ)
 WRITE = (Capability.AGENT_USE, Capability.BITRIX_READ, Capability.BITRIX_MANAGE)

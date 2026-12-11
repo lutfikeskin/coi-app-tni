@@ -26,9 +26,10 @@ from core.audit import AuditActor, AuditService
 from core.contact_points import ContactPointInput, contact_point_inputs
 from core.database import Account, Customer, ExternalReference, Party, Policy, PolicyMaster
 from core.insured_entity import is_organization_name
-from core.telemetry import TelemetryService, private_hash
+from core.telemetry import TelemetryService
 from integrations.bitrix.client import BitrixApiError, BitrixClient
 from integrations.bitrix.contacts import BitrixContact, BitrixDealContacts
+from policyextract._redaction import private_hash
 
 SOURCE_SYSTEM = "bitrix"
 EXTERNAL_TYPE = "contact"

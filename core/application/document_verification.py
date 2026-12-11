@@ -28,7 +28,7 @@ from core.application.errors import ResourceNotFoundError, UnsupportedMediaError
 from core.application.job_operations import JobOperationsService
 from core.audit import AuditActor
 from core.database import Artifact, DocumentFingerprintRecord, DocumentIssuance, Job
-from utils.policy_number_utils import normalize_policy_number_for_matching
+from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 VerificationStatus = Literal["genuine", "modified", "not_found", "no_text"]
 MatchedBy = Literal["hash", "document_id", "policy_number", ""]

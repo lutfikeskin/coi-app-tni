@@ -2,20 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-import json
 import copy
+import json
+from typing import Any
 
 import pandas as pd
 
 from core.application.policy_normalization import (
     ACCOUNT_TYPE_BY_POLICY,
+    adapt_extraction_coverages,
     build_extraction_extras_json,
+    normalize_ingestion_dates,
     overlay_coi_summary_limits_into_policy,
     reconcile_flat_limits_into_coverages,
-    normalize_ingestion_dates,
-    adapt_extraction_coverages,
 )
 from core.application.policy_service_support import extract_field_confidences
 from core.collection_compare import normalize_driver_record
@@ -60,16 +59,18 @@ def normalize_policy_data(
             # Pass-through existing ORM vehicles without re-normalizing,
             # preserving already-persisted display case for COI and other
             # canonical reads that echo the current projection.
-            vehicles.append({
-                "year": row.year,
-                "make": row.make,
-                "model": row.model,
-                "vin": row.vin,
-                "gvw": row.gvw,
-                "vehicle_type": row.vehicle_type,
-                "chassis": row.chassis,
-                "body": row.body,
-            })
+            vehicles.append(
+                {
+                    "year": row.year,
+                    "make": row.make,
+                    "model": row.model,
+                    "vin": row.vin,
+                    "gvw": row.gvw,
+                    "vehicle_type": row.vehicle_type,
+                    "chassis": row.chassis,
+                    "body": row.body,
+                }
+            )
         elif isinstance(row, dict) and (row.get("vin") or row.get("make")):
             vehicles.append(normalize_vehicle_record(row, skip_nhtsa=skip_nhtsa))
     raw_drivers = extraction_result.get("drivers", [])
@@ -99,7 +100,8 @@ def normalize_policy_data(
 
 def prepare_extraction_candidate(extraction_result: dict, existing: Policy | None = None) -> dict:
     """One full replacement, shared by extraction preview and persistence."""
-    from core.canonical_policy.adapters import content_from_normalized_payload, content_to_policy_projection
+    from core.canonical_policy.adapters import content_to_policy_projection
+    from policyextract.model.from_payload import content_from_normalized_payload
 
     source = copy.deepcopy(extraction_result)
     normalize_ingestion_dates(source.setdefault("policy", {}))
@@ -238,10 +240,12 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
 
     if not canonical and not data.get("coverages"):
         # Circular import: modules.extraction.__init__ pulls pipeline which pulls services.
-        from modules.extraction.coverage_backfill import synthesize_missing_coverages
+        from policyextract.pipeline.coverage_backfill import synthesize_missing_coverages
 
         synth = synthesize_missing_coverages(
-            existing=[], flat=data, policy_type=data.get("policy_type"),
+            existing=[],
+            flat=data,
+            policy_type=data.get("policy_type"),
         )
         if synth:
             for entry in synth:

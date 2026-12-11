@@ -1,8 +1,7 @@
 """The application's settings and errors around the library's PDF sandbox.
 
 The reader, its child program and the data types live in policyextract.pdf.sandbox;
-PdfPage, SandboxedPdf, PAGE_TEXT_CHAR_BUDGET and UNSAFE_PDF_MESSAGE are re-exported.
-Remove in Milestone 9 of the extraction library ExecPlan.
+
 
 This module keeps what belongs to the application:
 
@@ -21,7 +20,7 @@ This module keeps what belongs to the application:
   the HTTP error handler (415), the extraction job runner (``invalid_pdf`` or
   ``unsafe_pdf``) and the pipeline's ``except`` clauses catch them as before.
 
-So this is a partial shim: :func:`read_pdf` and :class:`UnsafePdfError` are the
+So :func:`read_pdf` and :class:`UnsafePdfError` are the
 application's, not the library's, and the library cannot reach them. Library code
 that calls ``policyextract.pdf.sandbox.read_pdf`` itself reads with library defaults
 and raises library errors. Since the pipeline moved into the library (Milestone 3b),
@@ -42,22 +41,12 @@ from core.application.errors import ApplicationError, UnsupportedMediaError
 from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from policyextract import errors as library_errors
 from policyextract.pdf import sandbox as _library_sandbox
-from policyextract.pdf.sandbox import (
-    PAGE_TEXT_CHAR_BUDGET,
-    UNSAFE_PDF_MESSAGE,
-    PdfPage,
-    SandboxedPdf,
-    child_environment,
-)
+from policyextract.pdf.sandbox import PAGE_TEXT_CHAR_BUDGET, SandboxedPdf, child_environment
 
 __all__ = [
     "DEFAULT_MAX_MEMORY_MB",
     "DEFAULT_TIMEOUT_SECONDS",
-    "PAGE_TEXT_CHAR_BUDGET",
-    "UNSAFE_PDF_MESSAGE",
-    "PdfPage",
     "PdfSandboxLimits",
-    "SandboxedPdf",
     "UnsafePdfError",
     "read_pdf",
 ]

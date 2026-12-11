@@ -6,10 +6,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
-from modules.extraction.validation import (
-    derive_system_review_disposition,
-    system_review_from_summary,
-)
+from policyextract.validation import derive_system_review_disposition, system_review_from_summary
 
 
 @dataclass(frozen=True)
@@ -88,9 +85,7 @@ def present_process_policies_decision(
     if review is not None and review.unavailable_reason:
         unavailable_reason = review.unavailable_reason
     elif status == JobStatus.SUCCEEDED and not review_available and not disposed:
-        unavailable_reason = (
-            "The review snapshot could not be loaded. Re-upload the PDF to retry."
-        )
+        unavailable_reason = "The review snapshot could not be loaded. Re-upload the PDF to retry."
     else:
         unavailable_reason = ""
     if unavailable_reason:
@@ -98,13 +93,11 @@ def present_process_policies_decision(
     elif system_review_disposition != "PASS":
         reason_label = ", ".join(system_reason_codes) or "SYSTEM_REVIEW_REQUIRED"
         completion_warning = (
-            f"System disposition: {system_review_disposition}. "
-            f"Reason codes: {reason_label}."
+            f"System disposition: {system_review_disposition}. Reason codes: {reason_label}."
         )
     elif review is not None and has_existing_policy and not is_noop_match:
         completion_warning = (
-            "This policy already exists in the database. "
-            "Saving will update the existing record."
+            "This policy already exists in the database. Saving will update the existing record."
         )
     elif review is not None and is_noop_match:
         completion_warning = (
@@ -122,9 +115,7 @@ def present_process_policies_decision(
         # Queue direct-save is deliberately PASS-only.  Review save remains
         # available on the review page for all extractable dispositions.
         can_save_extracted=bool(
-            review is not None
-            and review.can_save
-            and system_review_disposition == "PASS"
+            review is not None and review.can_save and system_review_disposition == "PASS"
         ),
         save_action=f"/policies/process/jobs/{snapshot.job_id}/save",
         save_idempotency_key=(
@@ -132,17 +123,12 @@ def present_process_policies_decision(
         ),
         has_existing_policy=has_existing_policy,
         requires_update_confirmation=bool(
-            review is not None
-            and has_existing_policy
-            and not is_noop_match
-            and review.can_save
+            review is not None and has_existing_policy and not is_noop_match and review.can_save
         ),
         is_noop_match=is_noop_match,
         completion_message=(
             "Extraction passed deterministic checks. Save the extracted policy now or review it first."
-            if review is not None
-            and review.can_save
-            and system_review_disposition == "PASS"
+            if review is not None and review.can_save and system_review_disposition == "PASS"
             else "Extraction requires review before saving."
         ),
         completion_warning=completion_warning,
@@ -150,9 +136,7 @@ def present_process_policies_decision(
         system_review_disposition=system_review_disposition,
         system_review_priority=system_review_priority,
         system_reason_codes=tuple(system_reason_codes),
-        can_remove=bool(
-            status == JobStatus.SUCCEEDED and not review_available and not disposed
-        ),
+        can_remove=bool(status == JobStatus.SUCCEEDED and not review_available and not disposed),
         skip_action=f"/policies/process/jobs/{snapshot.job_id}/skip",
         skip_idempotency_key=(
             (review.skip_idempotency_key or str(uuid4())) if review is not None else str(uuid4())

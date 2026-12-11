@@ -8,10 +8,10 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from core.coverage_normalization import coerce_limit_int
 from core.extraction_canonical import canonicalize_extraction_payload
 from core.extraction_compare import LIMIT_FIELDS, normalize_policy_field
-from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.ontology.normalization import coerce_limit_int
 
 _DATE_FIELDS = frozenset({"effective_date", "expiration_date"})
 
@@ -58,9 +58,12 @@ def canonical_coverage_value(rows: Any) -> list[dict]:
             coerced = coerce_limit_int(row.get("deductible"))
             if coerced is not None:
                 row["deductible"] = coerced
-    canonical = canonicalize_extraction_payload(
-        {"policy": {}, "coverages": normalized_rows, "vehicles": []}
-    ).get("coverages") or []
+    canonical = (
+        canonicalize_extraction_payload(
+            {"policy": {}, "coverages": normalized_rows, "vehicles": []}
+        ).get("coverages")
+        or []
+    )
     return sorted(
         canonical,
         key=lambda row: json.dumps(row, sort_keys=True, default=str),
