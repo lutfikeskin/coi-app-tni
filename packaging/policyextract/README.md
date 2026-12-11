@@ -126,4 +126,5 @@ version produced a result.
   names or addresses: `tests/library/test_data_handling.py` runs the shipped
   fixtures with sentinel values and finds none of them in any log record or
   observer event. The same tests run each fixture with network connections
-  refused, and check that a run without a cache writes no file.
+  refused, and check that a run without a cache leaves no file in the working,
+  home or temporary directory.
