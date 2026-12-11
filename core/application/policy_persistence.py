@@ -745,8 +745,11 @@ class PolicyPersistenceService:
                 commit=False,
                 review_identity=review_identity,
             )
+            # Pass the carrier: a GEICO number printed with or without "-00" is
+            # saved under the stored form, which a number-only lookup misses.
             new_policy = self._queries.get_policy_by_number(
-                extraction_result["policy"]["policy_number"]
+                extraction_result["policy"]["policy_number"],
+                extraction_result["policy"].get("carrier_name"),
             )
             if not new_policy:
                 return saved_result

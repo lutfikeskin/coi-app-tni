@@ -50,6 +50,7 @@ from core.database import (
     ExtractionRun,
     Policy,
     PolicyMaster,
+    PolicyRelationship,
     PolicyRevision,
     PolicyRevisionChange,
     PolicyTerm,
@@ -1313,3 +1314,22 @@ def test_geico_zero_suffix_update_with_real_changes_keeps_the_stored_number(mock
     policy = mock_db_session.query(Policy).one()
     assert policy.policy_number == "1234567890"
     assert policy.premium == "$2,000"
+
+
+def test_geico_zero_suffix_save_with_relationship_links_the_stored_policy(mock_db_session):
+    review = PolicyReviewService(mock_db_session)
+    assert review.save_reviewed(_payload("1234567890-00", carrier_name="GEICO")).success is True
+    assert review.save_reviewed(_payload("WRITER-PRIOR", carrier_name="GEICO")).success is True
+    stored = mock_db_session.query(Policy).filter_by(policy_number="1234567890-00").one()
+    prior = mock_db_session.query(Policy).filter_by(policy_number="WRITER-PRIOR").one()
+
+    saved, _message = PolicyPersistenceService(mock_db_session).save_with_relationship(
+        _payload("1234567890", carrier_name="GEICO", premium="$2,000"),
+        prior.id,
+        "renewal_of",
+    )
+
+    assert saved is True
+    assert mock_db_session.query(Policy).count() == 2
+    links = mock_db_session.query(PolicyRelationship).all()
+    assert [(link.policy_id, link.related_policy_id) for link in links] == [(stored.id, prior.id)]
