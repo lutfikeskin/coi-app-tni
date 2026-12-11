@@ -1,21 +1,17 @@
-from modules.extraction.document_routing import (
-    infer_document_type_hint,
-    infer_policy_type_hint,
-    resolve_routing,
-)
-from modules.extraction.extraction_response import normalize_coi_result
-from modules.extraction.prompts import (
+from policyextract.pipeline.extraction_response import normalize_coi_result
+from policyextract.prompting.prompts import (
     get_extract_all_prompt,
     get_extract_coi_prompt,
     get_extract_endorsement_prompt,
 )
-from modules.extraction.schemas import (
+from policyextract.prompting.schemas import (
     COI_SUMMARY_SCHEMA,
     COMPLETE_POLICY_SCHEMA,
     COVERAGE_SCHEMA,
     ENDORSEMENT_SCHEMA,
     PERSONAL_AUTO_COVERAGE_SCHEMA,
 )
+from policyextract.routing import infer_document_type_hint, infer_policy_type_hint, resolve_routing
 
 
 class _StubProcessor:
@@ -102,7 +98,7 @@ def test_manual_policy_type_preserves_detected_document_type():
 
 
 def test_full_policy_prompt_scopes_auto_instructions():
-    from modules.extraction.product_profiles import COMMERCIAL_AUTO_PROFILE
+    from policyextract.products.product_profiles import COMMERCIAL_AUTO_PROFILE
 
     prompt = get_extract_all_prompt(
         "{}",

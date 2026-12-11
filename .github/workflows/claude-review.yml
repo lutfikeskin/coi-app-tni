@@ -65,10 +65,13 @@ jobs:
             `gh pr diff <PR NUMBER>`. GitHub refuses diffs over 20,000 lines; for those use
             `git diff origin/<base>...HEAD` (start with `--stat`).
 
+            CI runs the full suite, the browser tests and PostgreSQL on this PR, and its
+            results are checked separately before merge; don't rerun them. Run the tests that
+            pin what the PR changes or claims, and whatever proves or disproves a suspected bug.
+
             This is a one-shot run: when your turn ends the job ends, and nothing wakes you
-            later. Run every command in the foreground and wait for it, even the full suite
-            (it takes about ten minutes). Post the inline comments and the summary comment
-            before you finish.
+            later. Run every command in the foreground and wait for it. Post the inline
+            comments and the summary comment before you finish.
           claude_args: |
             --model claude-opus-5-5
             --disallowedTools "Monitor,ScheduleWakeup"

@@ -1,6 +1,6 @@
 import pytest
 
-from modules.extraction.coverage_signal_audit import (
+from policyextract.pipeline.coverage_signal_audit import (
     audit_coverage_signal_gaps,
     collect_coverage_text_signals,
 )

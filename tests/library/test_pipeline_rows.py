@@ -46,7 +46,7 @@ from core.application.usage_service import UsageService
 from core.database import ApiUsage, AppEvent, AppUser, Base, ExtractionRun, get_session
 from core.telemetry import TelemetryService
 from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
-from modules.extraction.products.commercial_auto.profile import CommercialAutoProductProfile
+from policyextract.products.commercial_auto.profile import CommercialAutoProductProfile
 from policyextract.testing.replay_provider import ReplayProvider
 from policyextract.testing.synthetic_pdf import build_text_pdf
 from tests.library.test_pipeline_replay import (

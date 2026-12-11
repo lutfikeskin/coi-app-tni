@@ -251,14 +251,28 @@ def test_wheel_check_reports_each_defect(change, problem: str) -> None:
     assert problem in wheel_problems(change(_good_wheel_names()), library_source_files())
 
 
+LIBRARY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "library.yml"
+
+
+def _workflow() -> dict:
+    return yaml.safe_load(LIBRARY_WORKFLOW.read_text(encoding="utf-8"))
+
+
+def _triggers(workflow: dict) -> dict:
+    # PyYAML reads the bare key ``on`` as the boolean True.
+    return workflow.get("on", workflow.get(True))
+
+
 def test_library_ci_job_runs_the_isolated_check_on_the_planned_matrix() -> None:
-    workflow = yaml.safe_load(
-        (REPO_ROOT / ".github" / "workflows" / "extraction-quality.yml").read_text(encoding="utf-8")
-    )
-    job = workflow["jobs"]["library"]
+    """A pull request checks Python 3.12 on Linux and Windows; the weekly and
+    manual runs check every supported Python."""
+    job = _workflow()["jobs"]["library"]
     assert job["strategy"]["matrix"] == {
         "os": ["ubuntu-latest", "windows-latest"],
-        "python-version": ["3.11", "3.12", "3.13"],
+        "python-version": (
+            "${{ fromJSON(github.event_name == 'pull_request' && '[\"3.12\"]'"
+            ' || \'["3.11", "3.12", "3.13"]\') }}'
+        ),
     }
     assert job["strategy"]["fail-fast"] is False
     assert job["runs-on"] == "${{ matrix.os }}"
@@ -271,10 +285,25 @@ def test_library_ci_job_runs_the_isolated_check_on_the_planned_matrix() -> None:
     assert setup["with"] == {"python-version": "${{ matrix.python-version }}"}
 
 
-def _workflow() -> dict:
-    return yaml.safe_load(
+def test_library_ci_runs_when_anything_the_wheel_uses_changes() -> None:
+    """App-only pull requests skip the library workflow, so its path filter must
+    name everything the wheel is built from or checked against."""
+    triggers = _triggers(_workflow())
+    assert set(triggers) == {"pull_request", "schedule", "workflow_dispatch"}
+    paths = set(triggers["pull_request"]["paths"])
+    assert {
+        "policyextract/**",
+        "packaging/**",
+        "tests/library/**",
+        "scripts/build_library.py",
+        "scripts/check_library_isolated.py",
+        "requirements.lock",
+        ".github/workflows/library.yml",
+    } <= paths
+    main_ci = yaml.safe_load(
         (REPO_ROOT / ".github" / "workflows" / "extraction-quality.yml").read_text(encoding="utf-8")
     )
+    assert not {"library", "library-latest-dependencies"} & set(main_ci["jobs"])
 
 
 def test_a_second_library_job_checks_the_newest_dependency_versions() -> None:
@@ -282,7 +311,7 @@ def test_a_second_library_job_checks_the_newest_dependency_versions() -> None:
     versions the lower bounds allow, so one job checks those too."""
     job = _workflow()["jobs"]["library-latest-dependencies"]
     assert job["runs-on"] == "ubuntu-latest"
-    assert job["if"] == "github.event_name != 'schedule'"
+    assert job["if"] == "github.event_name != 'pull_request'"
     runs = [step["run"] for step in job["steps"] if "run" in step]
     assert runs == [
         "python -m pip install -c requirements.lock build",

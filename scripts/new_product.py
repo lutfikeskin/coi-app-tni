@@ -60,7 +60,7 @@ RESERVED_PRODUCT_IDS = frozenset(
 # The reason code of the skeleton validator's one finding.
 PLACEHOLDER_REASON_CODE = "VALIDATORS_NOT_WRITTEN"
 _PLACEHOLDER_MARK = re.compile(r"\{\{[a-z_]+\}\}")
-# Tests that pin the product packages or the library's module inventory. They fail
+# Tests that pin the product packages. They fail
 # as soon as the scaffolded package exists, enabled or not, until the change that
 # adds the package updates them: (test node id, what to update).
 PINNED_TESTS = (
@@ -72,11 +72,6 @@ PINNED_TESTS = (
     (
         "tests/catalog/test_registry_builder.py::test_manifests_import_only_the_catalog_types",
         "add the package to the pinned manifest packages",
-    ),
-    (
-        "tests/library/test_moved_knowledge.py::"
-        "test_every_moved_library_module_has_an_identity_test",
-        "list the package's modules in _LIBRARY_MODULES_WITHOUT_A_PAIR",
     ),
 )
 

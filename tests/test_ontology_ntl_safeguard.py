@@ -16,17 +16,20 @@ from core.application.coi_coverage_overrides import (
 from core.application.coi_query import CoiQueryService
 from core.application.coi_workflow import validate_coi_generation
 from core.coi_payload import COIService
-from core.coverage_extraction_vocabulary import (
-    get_coverage_vocabulary_for_policy_type,
-    prompt_aliases_for_code,
+from modules.coi import COIGenerator
+from policyextract.ontology.limits import (
+    apply_derived_limit_display,
+    format_policy_limits,
+    resolve_limits_from_coverages,
+    resolve_policy_limits,
 )
-from core.coverage_normalization import (
+from policyextract.ontology.normalization import (
     POLICY_WIDE_AUTO_CODES,
     apply_alias_resolution,
     enrich_statutory_policy_display,
     normalize_extracted_coverages,
 )
-from core.coverage_ontology import (
+from policyextract.ontology.registry import (
     COVERAGE_REGISTRY,
     CoverageFamily,
     LimitStructure,
@@ -36,18 +39,15 @@ from core.coverage_ontology import (
     summarize_non_trucking_liability,
     validate_coverage,
 )
-from core.policy_limits import (
-    apply_derived_limit_display,
-    format_policy_limits,
-    resolve_limits_from_coverages,
-    resolve_policy_limits,
+from policyextract.ontology.vocabulary import (
+    get_coverage_vocabulary_for_policy_type,
+    prompt_aliases_for_code,
 )
-from modules.coi import COIGenerator
-from modules.extraction.coverage_backfill import synthesize_missing_coverages
-from modules.extraction.coverage_signal_audit import collect_coverage_text_signals
-from modules.extraction.extraction_assembly import assemble_extraction_result
-from modules.extraction.extraction_types import ExtractionContext
-from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
+from policyextract.pipeline.coverage_backfill import synthesize_missing_coverages
+from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+from policyextract.pipeline.extraction_assembly import assemble_extraction_result
+from policyextract.pipeline.extraction_types import ExtractionContext
+from policyextract.products.commercial_auto.validators import validate_commercial_auto
 from reporting.acord_view import build_acord_view, build_acord_view_from_orm_policy
 
 NTL_MISSING_LIMIT_ERROR = (

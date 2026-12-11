@@ -13,13 +13,13 @@ from core.application.dto.common import PageResult
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.audit import AuditActor
 from core.database import ApiUsage, AppEvent, AuditEvent, ExtractionRun
-from core.extraction_contract import (
+from policyextract._util.ids import new_correlation_id
+from policyextract.contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
     extraction_contract_fingerprint,
 )
-from core.telemetry import new_correlation_id
 
 
 def _sha256_short(value: str | None) -> str:

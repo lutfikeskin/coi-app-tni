@@ -44,7 +44,6 @@ from core.application.errors import ApplicationValidationError, ConflictError, F
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import CoiHolder
-from core.display_format import format_limit_for_pdf
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS, REEFER_DED_DEFAULT, REEFER_LIMIT_DEFAULT
 from modules.coi.holders import (
     DEFAULT_HOLDERS_PATH,
@@ -52,7 +51,8 @@ from modules.coi.holders import (
     holder_file_name_keys,
     load_coi_holders,
 )
-from utils.naic_utils import resolve_naic_number
+from policyextract._util.naic import resolve_naic_number
+from policyextract.ontology.display import format_limit_for_pdf
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 DEFAULT_COI_TYPE = "Additional Insured"

@@ -1,7 +1,6 @@
 """Adapters between canonical snapshots and operational policy payloads.
 
-content_from_normalized_payload lives in policyextract.model.from_payload and is
-re-exported here for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+content_from_normalized_payload lives in policyextract.model.from_payload.
 """
 
 from __future__ import annotations
@@ -10,21 +9,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from typing import Any
 
+from policyextract.model._support import CanonicalPolicyError, _attr, _mapping, _records
+from policyextract.model.content import CanonicalPolicyContent
 from policyextract.model.from_payload import _content_from_parts, content_from_normalized_payload
 
-from ._support import (
-    CanonicalPolicyError,
-    _attr,
-    _mapping,
-    _records,
-    _require_tenant_id,
-)
+from ._support import _require_tenant_id
 from .contract import (
     DRAFT_VERSION,
     SNAPSHOT_VERSION,
     SUPPORTED_DRAFT_VERSIONS,
     SUPPORTED_SNAPSHOT_VERSIONS,
-    CanonicalPolicyContent,
     CanonicalPolicyDraft,
     CanonicalPolicySnapshot,
     SourceProvenance,
@@ -35,7 +29,6 @@ from .serialize import (
 )
 
 __all__ = [
-    "content_from_normalized_payload",
     "content_to_policy_projection",
     "draft_from_normalized_payload",
     "snapshot_from_draft",

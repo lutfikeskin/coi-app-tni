@@ -2,7 +2,7 @@
 
 ``process_pdf`` stays importable from this package, but it is resolved
 lazily so a product-module leaf import cannot initialize the pipeline
-and re-enter ``core.coverage_ontology``.
+and re-enter ``policyextract.ontology.registry``.
 """
 
 __all__ = ["process_pdf"]

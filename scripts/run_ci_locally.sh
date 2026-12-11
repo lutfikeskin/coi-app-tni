@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Run the pull request CI jobs on this machine, the way GitHub Actions runs them.
+# Run the CI jobs on this machine, the way GitHub Actions runs them. On GitHub,
+# library runs only for pull requests that touch the library, and
+# library-latest-dependencies only weekly and on demand.
 #
 #   scripts/run_ci_locally.sh                  # every job
 #   scripts/run_ci_locally.sh ruff provider-free

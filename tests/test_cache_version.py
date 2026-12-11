@@ -1,7 +1,7 @@
 """Tests for extraction cache version derivation."""
 
-from core.extraction_contract import extraction_contract_fingerprint
-from modules.extraction.cache_version import CACHE_VERSION, _assembly_content_hash
+from policyextract.contract import extraction_contract_fingerprint
+from policyextract.pipeline.cache_version import CACHE_VERSION, _assembly_content_hash
 
 
 def test_m8_keeps_semantic_fingerprint_but_rotates_assembly_cache_identity():
@@ -79,7 +79,7 @@ def test_assembly_content_hash_is_stable_hex():
 
 
 def test_cache_identity_includes_extraction_strategy_contract():
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
 
     assert any(path.name == "strategy.py" for path in _ASSEMBLY_HASH_FILES)
 
@@ -90,8 +90,8 @@ def test_cache_identity_includes_extraction_strategy_contract():
 def test_cache_identity_includes_the_pdf_reader():
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
     from policyextract.pdf import ops
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
 
     assert Path(ops.__file__).resolve() in {path.resolve() for path in _ASSEMBLY_HASH_FILES}
 
@@ -102,7 +102,7 @@ def test_cache_identity_includes_the_pdf_reader():
 def test_cache_identity_includes_capability_lookup():
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
     from policyextract.registry import capabilities
 
     lookup = Path(capabilities.__file__).resolve()
@@ -119,7 +119,7 @@ def test_cache_identity_includes_the_policy_text_hint_matcher():
     import ast
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
     from policyextract.products import product_profiles
     from policyextract.registry import text_hints
 
@@ -145,12 +145,12 @@ def test_cache_identity_includes_the_policy_text_hint_matcher():
 # schema, prompts, ontology, profile and routing modules and the Personal Auto
 # validator (personal_auto.py) were listed in the shared files.
 def test_commercial_auto_module_inputs_are_in_its_product_digest():
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
         _compute_cache_version,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
 
     shared = (*_ASSEMBLY_HASH_FILES, *_VERIFICATION_HASH_FILES)
     assert {path.name for path in shared if path.parent.name == "commercial_auto"} == set()
@@ -177,8 +177,7 @@ def test_commercial_auto_module_inputs_are_in_its_product_digest():
 # removable Milestone 9 shim. Before, the last assertion was
 # {"personal_auto.py", "validators.py", "profile.py"} <= personal_auto.
 def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_shared():
-    from modules.extraction.cache_version import _VERIFICATION_HASH_FILES
-    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.pipeline.cache_version import _VERIFICATION_HASH_FILES, _product_hash_files
 
     names = {path.name for path in _VERIFICATION_HASH_FILES}
     assert {"product_profiles.py", "result.py"} <= names
@@ -199,11 +198,11 @@ def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_sha
 def test_the_old_personal_auto_validator_path_is_an_unhashed_removable_shim():
     from pathlib import Path
 
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
     from policyextract.products.personal_auto import validators
     from policyextract.products.personal_auto.profile import PERSONAL_AUTO_PROFILE
     from policyextract.products.product_profiles import registered_product_types
@@ -237,11 +236,11 @@ def test_a_profile_can_still_name_code_outside_its_package(monkeypatch):
 
 
 def test_no_product_module_file_is_in_the_shared_file_lists():
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
     from policyextract.products.product_profiles import registered_product_types
 
     shared = set(_ASSEMBLY_HASH_FILES) | set(_VERIFICATION_HASH_FILES)
@@ -286,11 +285,11 @@ _SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
 def test_cache_identity_hashes_code_not_compatibility_shims():
     from pathlib import Path
 
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
     from policyextract.products.product_profiles import registered_product_types
 
     repo_root = Path(__file__).resolve().parents[1]

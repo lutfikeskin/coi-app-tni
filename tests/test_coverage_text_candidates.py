@@ -1,6 +1,6 @@
 import pytest
 
-from modules.extraction.coverage_text_candidates import (
+from policyextract.pipeline.coverage_text_candidates import (
     apply_coverage_text_candidates,
     extract_coverage_text_candidates,
 )

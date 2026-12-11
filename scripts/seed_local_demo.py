@@ -35,7 +35,6 @@ if (
 from sqlalchemy import create_engine
 
 from core import business_time
-from core.coverage_ontology import CoverageFamily as F
 from core.database import (
     AdditionalInterest,
     CoiHolder,
@@ -47,6 +46,7 @@ from core.database import (
     Vehicle,
     get_session,
 )
+from policyextract.ontology.registry import CoverageFamily as F
 from tests.baseline_fixtures import seed_policy_master_term_and_baseline
 
 TODAY = business_time.today()

@@ -1,7 +1,7 @@
 # In-app agent TODO
 
-Based on the September 16, 2026 design blueprint (kept outside the repository). Current behavior:
-[`../IN_APP_AGENT.md`](../IN_APP_AGENT.md). Work top to bottom. An item is done
+Based on the September 16, 2026 design blueprint (kept outside the repository). Activation:
+[`../OPERATIONS.md`](../OPERATIONS.md#turning-on-the-in-app-assistant). Work top to bottom. An item is done
 only when its tests pass.
 
 ## 0. Setup
