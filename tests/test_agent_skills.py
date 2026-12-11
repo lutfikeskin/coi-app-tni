@@ -88,3 +88,5 @@ def test_vendored_skills_keep_their_license_notice():
     text = notice.read_text(encoding="utf-8")
     assert "MIT License" in text
     assert all(f"skills/{name}/" in text for name in vendored)
+    if (ROOT / ".claude" / "agents" / "comment-sicko.md").exists():
+        assert "agents/comment-sicko.md" in text
