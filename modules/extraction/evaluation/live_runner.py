@@ -166,6 +166,21 @@ def _durable_run_steps(run_id: int) -> Any:
         session.close()
 
 
+def _case_disposition(result: Any, error: Any) -> str:
+    """The system review a user would see for this case, or ``ERROR``.
+
+    A pipeline error returns no payload, so it is counted apart from the three
+    dispositions the application's system review gives a payload.
+    """
+    if error:
+        return "ERROR"
+    from policyextract.validation.result import derive_system_review_from_payload
+
+    return derive_system_review_from_payload(
+        result if isinstance(result, dict) else None
+    ).disposition
+
+
 def _run_live_cases(
     api_key: str,
     max_cases: int,
@@ -276,6 +291,7 @@ def _run_live_cases(
                 "compare_mode": comparison_data["compare_mode"],
                 "passed": not any(check.get("status") == "critical" for check in checks),
                 "pipeline_error": bool(error),
+                "disposition": _case_disposition(result, error),
                 "checks": checks,
             }
         )
