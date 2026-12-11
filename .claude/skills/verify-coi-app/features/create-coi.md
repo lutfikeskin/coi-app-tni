@@ -44,6 +44,8 @@ Run `coi_verify.py drive create-coi`. It does the following:
 
 - The preview waits for both a policy and a holder. With only a policy chosen, the panel stays empty: that isn't a failure.
 - Holder search is debounced, so wait for the option to appear. For keyboard use, DOM focus stays in the input, and the arrow keys move `aria-activedescendant`.
-- `E2E-COI-1` comes from the legacy seed and has no revision baseline, so the journey uses the revision-backed `VERIFY-COI-1`, as the e2e Create COI tests use their own fixture.
+- With `E2E-COI-1`, the preview renders, but `Download PDF` produced no download within 15 s (tried 2026-12-11).
+  - That policy comes from the legacy seed and has no revision baseline.
+  - So the journey issues `VERIFY-COI-1`, which is revision-backed, as the e2e Create COI tests issue their own fixture.
 - Each download adds an issuance and an additional interest, so a second run on the same instance sees the holder already recorded. Launch again for a clean check.
 - `Gmail Drafts` needs Google and is out of reach here. `Bulk` with `Generate ZIP` is provider-free but not mapped yet.

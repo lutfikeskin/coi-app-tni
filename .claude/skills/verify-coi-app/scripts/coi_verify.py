@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import socket
@@ -435,8 +436,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     else:
         check("port", pid in listeners, f"{port} listened on by {sorted(listeners) or 'nobody'}")
     names = _process_env_names(pid) if command else None
-    if names is None:
-        _say("skip", "environment", "process environment unreadable on this platform")
+    if names is None or "SQLITE_DB_PATH" not in names:
+        # Positive control: launch sets SQLITE_DB_PATH, so a read that misses it
+        # saw nothing, and "no forbidden settings" would prove nothing.
+        _say("skip", "environment", "server environment not readable; settings not checked")
     else:
         leaked = sorted(name for name in names if name.upper().startswith(FORBIDDEN_ENV))
         check(
@@ -733,9 +736,17 @@ def journey_database(page, journal: Journal, state: dict, folder: Path) -> None:
     journal.capture("search", f"report search for {SEED_POLICY} returned one row")
 
     page.goto(f"{base_url}/database/policies")
-    page.locator("#policy-results").get_by_role("link", name=VERIFY_POLICY, exact=True).click()
+    with page.expect_response(lambda r: "/database/policies?" in r.url and "query=" in r.url):
+        page.get_by_role("searchbox", name="Search policies").fill(VERIFY_POLICY)
+    ledger = page.locator("#policy-results")
+    expect(ledger.get_by_role("link", name=VERIFY_POLICY, exact=True)).to_be_visible()
+    expect(ledger.get_by_role("link", name=SEED_POLICY, exact=True)).to_have_count(0)
+    expect(page).to_have_url(re.compile(rf"/database/policies\?query={VERIFY_POLICY}(&|$)"))
+    journal.capture("ledger-search", f"ledger search narrowed the Policies list to {VERIFY_POLICY}")
+
+    ledger.get_by_role("link", name=VERIFY_POLICY, exact=True).click()
     expect(page.get_by_role("heading", name=VERIFY_POLICY)).to_be_visible()
-    journal.capture("detail", f"opened {VERIFY_POLICY} from the ledger")
+    journal.capture("detail", f"opened {VERIFY_POLICY} from the search result")
 
     details = page.locator("#policy-details")
     details.get_by_role("link", name="Edit policy details").click()

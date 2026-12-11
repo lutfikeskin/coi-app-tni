@@ -73,6 +73,8 @@ It is read-only. It prints `ok`, `FAIL` or `skip` per check, then either `READY 
 - **chromium:** Playwright's Chromium launches. If not, run `$PY -m playwright install chromium`, which downloads the build matching the installed Playwright: ask the human first.
 - **process / checkout / port:** the run's pid is the uvicorn serving `web.app:create_app`, from this checkout, and it owns the port.
 - **environment:** none of the forbidden settings is in the server's environment.
+  - It reads the live process's environment: `/proc` on Linux, `ps -E` on macOS.
+  - It reports `skip`, not `ok`, unless it can see `SQLITE_DB_PATH`, which `launch` sets. An empty read never passes.
 - **ready / sign-in / database:** `/health/ready` answers, the sign-in page renders, and the seeded database file exists.
 - **code:** the checkout's HEAD and uncommitted application files match what was launched. Edits under `.claude/`, `docs/` and `tests/` don't count.
 
@@ -94,7 +96,7 @@ It ends with `PASS <journey>` (exit 0), or `FAIL <journey>: <reason>` (exit 1) a
 | --- | --- | --- | --- |
 | `create-coi` | [create-coi](features/create-coi.md) | policy and holder chosen, preview PDF, Download PDF, additional interest and issuance rows | ~10 s |
 | `dashboard-lookup` | [dashboard-lookup](features/dashboard-lookup.md) | lookup finds the policy; Open Create COI arrives with it chosen | ~5 s |
-| `database` | [database](features/database.md) | Policies and Customers tabs, report search, open a record, edit and save the premium, read it back | ~10 s |
+| `database` | [database](features/database.md) | Policies and Customers tabs, report search, ledger search, open a record, edit and save the premium, read it back | ~10 s |
 | `letters` | [letters](features/letters.md) | No Loss and cancellation preview on request; No Loss download and its issuance row | ~10 s |
 | `review` | [review](features/review.md) | the seeded extraction review renders and Save to the Database creates the policy | ~10 s |
 
