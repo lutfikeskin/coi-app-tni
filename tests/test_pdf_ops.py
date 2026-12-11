@@ -50,8 +50,8 @@ def test_early_page_text_lower_uses_cache():
 
 
 def test_extract_text_stops_at_the_character_budget():
-    from core.platform.pdf_sandbox import PdfPage, SandboxedPdf
-    from modules.extraction.pdf_ops import EXTRACTED_TEXT_CHAR_BUDGET
+    from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
+    from policyextract.pdf.sandbox import PdfPage, SandboxedPdf
 
     # Page text comes from the sandbox read (each page already capped there).
     pages = (PdfPage("x" * 150_000, 612.0, 792.0), PdfPage("y" * 150_000, 612.0, 792.0)) + (

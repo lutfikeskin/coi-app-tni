@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from core.application.identity_service import DEFAULT_TENANT_ID
 from core.audit import AuditActor
 from core.database import DocumentFingerprintRecord, Policy
-from utils.policy_number_utils import normalize_policy_number_for_matching
+from policyextract._util.policy_number import normalize_policy_number_for_matching
 
 logger = logging.getLogger(__name__)
 

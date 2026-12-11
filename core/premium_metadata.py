@@ -1,7 +1,6 @@
 """Premium provenance helpers shared by extraction, manual edit, and Bitrix sync.
 
-parse_premium_parts lives in policyextract._util.premium and is re-exported here
-for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+parse_premium_parts lives in policyextract._util.premium.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ __all__ = [
     "PREMIUM_SOURCE_MANUAL",
     "PROTECTED_PREMIUM_SOURCES",
     "apply_extraction_premium_metadata",
-    "parse_premium_parts",
     "should_apply_bitrix_premium",
     "utcnow",
 ]

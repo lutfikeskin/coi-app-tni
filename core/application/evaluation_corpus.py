@@ -12,8 +12,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from core.application.errors import ApplicationValidationError, FieldError
-from core.document_taxonomy import DOCUMENT_TYPES
-from modules.extraction.product_profiles import registered_product_types
+from policyextract.products.product_profiles import registered_product_types
+from policyextract.taxonomy import DOCUMENT_TYPES
 
 EVALUATION_CORPUS_PURPOSE = "evaluation_corpus"
 CORPUS_UPLOAD_MAX_FILES = 40

@@ -57,9 +57,10 @@ from core.application.policy_service_support import policy_contact_email
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import Artifact, Job
-from core.telemetry import TelemetryService, new_correlation_id
+from core.telemetry import TelemetryService
 from modules.coi import COIGenerator
 from modules.coi.holders import DEFAULT_HOLDERS_PATH, load_coi_holders
+from policyextract._util.ids import new_correlation_id
 
 logger = logging.getLogger(__name__)
 

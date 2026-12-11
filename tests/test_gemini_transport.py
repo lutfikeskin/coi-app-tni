@@ -11,13 +11,9 @@ from core.constants import (
     GEMINI_RESERVED_COST_PER_CALL,
 )
 from core.database import ApiUsage, get_session
-from modules.extraction.extraction_contract import (
-    EXTRACTION_MODEL,
-    ROUTING_MODEL,
-    THINKING_LEVEL,
-)
 from modules.extraction.gemini_transport import GeminiTransport
-from modules.extraction.provider import (
+from policyextract.contract import EXTRACTION_MODEL, ROUTING_MODEL, THINKING_LEVEL
+from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationRequest,
     TokenUsage,

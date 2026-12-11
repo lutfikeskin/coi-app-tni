@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from modules.extraction.cache_version import product_module_identity
-from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
-from modules.extraction.products.commercial_auto.verification import (
+from policyextract.pipeline.cache_version import product_module_identity
+from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from policyextract.products.commercial_auto.verification import (
     MAX_VERIFICATION_TARGETS,
     TARGETED_VERIFICATION_REQUEST_TYPE,
     VerificationTarget,
@@ -16,12 +16,12 @@ from modules.extraction.products.commercial_auto.verification import (
     eligible_verification_targets,
     parse_and_apply_targeted_verification,
 )
-from modules.extraction.provider import (
+from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationResult,
     TokenUsage,
 )
-from modules.extraction.validation import ValidationFinding, ValidationResult
+from policyextract.validation import ValidationFinding, ValidationResult
 
 VALID_VIN = "1HGCM82633A004352"
 
@@ -159,7 +159,7 @@ def test_verification_request_requires_the_uploaded_document():
 
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
     from modules.extraction.pipeline import ExtractionPipeline
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cached = {
         "verification": {
@@ -208,7 +208,7 @@ def _processor():
 
 
 def _decision():
-    from modules.extraction.document_routing import RoutingDecision
+    from policyextract.routing import RoutingDecision
 
     return RoutingDecision(
         classification={
@@ -249,7 +249,7 @@ def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=
 
 class _CountingCommercialAutoProfile:
     def __init__(self):
-        from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+        from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
         self.validation_calls = 0
         self._profile = COMMERCIAL_AUTO_PROFILE
@@ -309,7 +309,7 @@ def _run_profiled_pipeline(
 
 def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
     from modules.extraction.pipeline import ExtractionPipeline
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cache = MagicMock()
     cache.get.return_value = None
@@ -439,7 +439,7 @@ def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
 ):
     from core.application.usage_service import UsageService
     from core.database import ExtractionRun
-    from core.extraction_contract import EXTRACTION_MODEL
+    from policyextract.contract import EXTRACTION_MODEL
 
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
@@ -581,9 +581,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
 
 
 def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
-    from modules.extraction.extraction_types import ExtractionContext
     from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from policyextract.pipeline.extraction_types import ExtractionContext
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class CountingProfile:
         def __init__(self):
@@ -636,9 +636,9 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
 
 
 def test_request_build_failure_keeps_initial_result_and_revalidates():
-    from modules.extraction.extraction_types import ExtractionContext
     from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from policyextract.pipeline.extraction_types import ExtractionContext
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class BrokenRequestProfile:
         def __init__(self):
@@ -695,7 +695,7 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
 def test_coverage_verification_replaces_only_target_rows_and_checks_vehicle_identity():
     import json
 
-    from core.coverage_normalization import enrich_coverage_from_registry
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
 
     other_vin = "1HGCM82633A004353"
     rows = [
@@ -747,7 +747,7 @@ def test_coverage_verification_replaces_only_target_rows_and_checks_vehicle_iden
 def test_state_form_verification_uses_registry_and_keeps_rejection_provenance():
     import json
 
-    from core.coverage_normalization import enrich_coverage_from_registry
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
 
     payload = {
         "policy": {},

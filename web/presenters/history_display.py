@@ -9,10 +9,10 @@ from datetime import datetime
 from typing import Any
 
 from core import business_time
-from core.coverage_ontology import COVERAGE_REGISTRY
-from core.display_format import format_coverage_limit, format_deductible
+from policyextract._util.vehicle import parse_gvw_pounds, parse_vehicle_year
+from policyextract.ontology.display import format_coverage_limit, format_deductible
+from policyextract.ontology.registry import COVERAGE_REGISTRY
 from utils.vehicle_display import format_vehicle_label
-from utils.vehicle_utils import parse_gvw_pounds, parse_vehicle_year
 
 # Stored as naive UTC; shown in Eastern time.
 TIMESTAMP_FIELDS = frozenset({"premium_synced_at"})

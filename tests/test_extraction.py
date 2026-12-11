@@ -1,4 +1,4 @@
-from modules.extraction.extraction_assembly import apply_auto_liability_rules
+from policyextract.pipeline.extraction_assembly import apply_auto_liability_rules
 
 
 class TestExtractionLogic:

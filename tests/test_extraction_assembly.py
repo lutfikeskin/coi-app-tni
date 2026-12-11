@@ -1,9 +1,9 @@
 import pytest
 from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
 
-from modules.extraction.extraction_assembly import assemble_extraction_result
-from modules.extraction.extraction_types import ExtractionContext
-from modules.extraction.legacy_repairs import apply_legacy_repairs
+from policyextract.pipeline.extraction_assembly import assemble_extraction_result
+from policyextract.pipeline.extraction_types import ExtractionContext
+from policyextract.pipeline.legacy_repairs import apply_legacy_repairs
 
 
 class StubPdfProcessor:
@@ -467,7 +467,7 @@ def test_memo_recovers_vehicle_deductibles_and_reefer(policy_type):
     ],
 )
 def test_assembly_corrects_pip_structure_only_for_permitted_limits(limits, accepted):
-    from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
+    from policyextract.products.commercial_auto.validators import validate_commercial_auto
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="test")
     ctx.classification = {"policy_type": "commercial_auto", "document_type": "declarations_page"}
@@ -647,7 +647,7 @@ def test_coi_summary_gl_repairs_match_policy_number_row_only():
 
 
 def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conflicts():
-    from core.coverage_normalization import normalize_extracted_coverages
+    from policyextract.ontology.normalization import normalize_extracted_coverages
 
     for original, expected in ((None, 50), (1500, 50), (50, 50), (75, 75)):
         row = {
@@ -662,8 +662,8 @@ def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conf
 
 
 def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading():
-    from core.coverage_normalization import apply_alias_resolution
-    from modules.extraction.extraction_response import normalize_coi_result
+    from policyextract.ontology.normalization import apply_alias_resolution
+    from policyextract.pipeline.extraction_response import normalize_coi_result
 
     raw = {
         "coverages": [
@@ -684,7 +684,7 @@ def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading
 
 
 def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
-    from core.coverage_normalization import normalize_extracted_coverages
+    from policyextract.ontology.normalization import normalize_extracted_coverages
 
     rows = [
         {"coverage_code": "COLL_WAIVER", "limits": {}, "deductible": 500},
@@ -700,7 +700,7 @@ def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
 
 @pytest.mark.parametrize("separator", [" ", "\n"])
 def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separator):
-    from modules.extraction.memo_cargo_reefer import extract_memo_cargo_reefer_limits
+    from policyextract.pipeline.memo_cargo_reefer import extract_memo_cargo_reefer_limits
 
     lines = [
         "CARGO COVERAGE",
@@ -718,8 +718,8 @@ def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separ
 
 def test_exception_outcome_keeps_exception_text_out_of_the_event(mock_db_session):
     from core.database import AppEvent
-    from modules.extraction.extraction_outcomes import exception_outcome
     from modules.extraction.host_hooks import DatabaseRunObserver
+    from policyextract.pipeline.extraction_outcomes import exception_outcome
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
     outcome = exception_outcome(

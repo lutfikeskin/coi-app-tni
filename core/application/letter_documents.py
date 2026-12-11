@@ -28,11 +28,11 @@ from core.application.notifications import NotificationService
 from core.application.portfolio import PortfolioService
 from core.audit import AuditActor
 from core.database import LetterPreview
-from core.telemetry import new_correlation_id
 from modules.cancellation import CancellationGenerator
 from modules.cancellation.generator import safe_cancellation_pdf_filename
 from modules.no_loss import NoLossGenerator
 from modules.no_loss.generator import safe_no_loss_pdf_filename
+from policyextract._util.ids import new_correlation_id
 
 logger = logging.getLogger(__name__)
 

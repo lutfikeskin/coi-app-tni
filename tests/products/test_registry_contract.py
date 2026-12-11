@@ -399,10 +399,6 @@ _IMPORT_ORDER_SCRIPTS = (
     "assert schema is product_profiles._PROFILES['personal_auto'].response_schema('full_policy')\n"
     "assert tuple(product_profiles._PROFILES) == ('personal_auto', 'commercial_auto')\n"
     "print('ok')",
-    "import modules.extraction.schemas as shim\n"
-    "from policyextract.products.personal_auto import schema\n"
-    "assert shim.PERSONAL_AUTO_POLICY_SCHEMA is schema.PERSONAL_AUTO_POLICY_SCHEMA\n"
-    "print('ok')",
 )
 
 

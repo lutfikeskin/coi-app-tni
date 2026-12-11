@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from core.coverage_normalization import coerce_limit_int
 from core.database import Coverage
-from policyextract.ontology.limits import coverage_to_dict
-from utils.vehicle_utils import normalize_vin
+from policyextract._util.vehicle import normalize_vin
+from policyextract.ontology.normalization import coerce_limit_int
 
-# coverage_to_dict is database-free and lives in policyextract.ontology.limits; it is
-# re-exported here for compatibility.
-# Remove in Milestone 9 of the extraction library ExecPlan.
-__all__ = ["append_coverage_from_dict", "clone_coverage_row", "coverage_to_dict", "norm_vin"]
+# coverage_to_dict is database-free and lives in policyextract.ontology.limits.
+__all__ = ["append_coverage_from_dict", "clone_coverage_row", "norm_vin"]
 
 
 def norm_vin(vin: str | None) -> str | None:

@@ -1,15 +1,9 @@
 """Text helpers for the application.
 
-parse_currency lives in policyextract._util.text and is re-exported here for
-compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+parse_currency lives in policyextract._util.text.
 """
 
-from policyextract._util.text import parse_currency
-
-__all__ = [
-    "normalize_string",
-    "parse_currency",
-]
+__all__ = ["normalize_string"]
 
 
 def normalize_string(val):

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.extraction_contract import (
+from policyextract.contract import (
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
@@ -155,7 +155,7 @@ def _safe_fingerprint(*values: Any) -> str:
 
 
 def _contract_identity() -> dict[str, Any]:
-    from modules.extraction.cache_version import CACHE_VERSION
+    from policyextract.pipeline.cache_version import CACHE_VERSION
 
     return {
         "version": EXTRACTION_CONTRACT_VERSION,
@@ -236,7 +236,7 @@ def _product_manifest_fingerprint(product: str) -> str:
 
 def evaluable_products() -> tuple[str, ...]:
     """Product ids ``--product`` accepts: the registered (enabled) product modules."""
-    from modules.extraction.product_profiles import registered_product_types
+    from policyextract.products.product_profiles import registered_product_types
 
     return tuple(registered_product_types())
 

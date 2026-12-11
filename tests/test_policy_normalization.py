@@ -1,27 +1,37 @@
-from core.application.policy_factory import normalize_policy_data
 import copy
 from datetime import datetime
 
 import pytest
 
 from core.application.errors import ApplicationValidationError
-from core.application.policy_factory import prepare_extraction_candidate
-from core.coverage_normalization import parse_ingestion_amount
+from core.application.policy_factory import normalize_policy_data, prepare_extraction_candidate
 from core.application.policy_normalization import (
     format_policy_type_label,
     reconcile_flat_limits_into_coverages,
 )
+from policyextract.ontology.normalization import parse_ingestion_amount
 
 
-@pytest.mark.parametrize("raw, expected", [
-    ("$1,000,000", 1000000), ("1.5m", 1500000), ("1.001k", 1001),
-    ("2b", 2000000000), ("0", 0), (0, 0), ("500.00", 500), ("", None),
-])
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("$1,000,000", 1000000),
+        ("1.5m", 1500000),
+        ("1.001k", 1001),
+        ("2b", 2000000000),
+        ("0", 0),
+        (0, 0),
+        ("500.00", 500),
+        ("", None),
+    ],
+)
 def test_ingestion_amounts_preserve_supported_values(raw, expected):
     assert parse_ingestion_amount(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["500-1000", "-500", "1e3", "nan", float("inf"), "12.50", "1,00", "100/200"])
+@pytest.mark.parametrize(
+    "raw", ["500-1000", "-500", "1e3", "nan", float("inf"), "12.50", "1,00", "100/200"]
+)
 def test_ingestion_amounts_reject_ambiguous_or_lossy_values(raw):
     with pytest.raises(ValueError):
         parse_ingestion_amount(raw)
@@ -30,8 +40,15 @@ def test_ingestion_amounts_reject_ambiguous_or_lossy_values(raw):
 @pytest.mark.parametrize("deductible", [None, "$1,000 Deductible", "$2,000"])
 def test_cargo_sentence_adapts_without_losing_other_coverages(deductible):
     from core.application.extraction_review import resolve_review_edits
-    payload = {"policy": {"liability_limit": "$1m", "cargo_limit": "$100K Cargo w/ $1,000 Deductible",
-                          "cargo_deductible": deductible}, "coverages": []}
+
+    payload = {
+        "policy": {
+            "liability_limit": "$1m",
+            "cargo_limit": "$100K Cargo w/ $1,000 Deductible",
+            "cargo_deductible": deductible,
+        },
+        "coverages": [],
+    }
     original = copy.deepcopy(payload)
     if deductible == "$2,000":
         with pytest.raises(ApplicationValidationError):
@@ -44,7 +61,18 @@ def test_cargo_sentence_adapts_without_losing_other_coverages(deductible):
     assert payload == original
 
 
-@pytest.mark.parametrize("raw", ["2026-03-04", "03/04/2026", "03-04-2026", "2026/03/04", "03/04/26", "2026-03-04T12:30:00", datetime(2026, 3, 4)])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "2026-03-04",
+        "03/04/2026",
+        "03-04-2026",
+        "2026/03/04",
+        "03/04/26",
+        "2026-03-04T12:30:00",
+        datetime(2026, 3, 4),
+    ],
+)
 def test_candidate_normalizes_supported_dates_without_mutating_source(raw):
     payload = {"policy": {"policy_number": "DATE-1", "effective_date": raw}}
     original = copy.deepcopy(payload)

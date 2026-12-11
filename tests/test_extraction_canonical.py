@@ -1,10 +1,8 @@
 """Tests for extraction payload canonicalization."""
 
-from core.extraction_canonical import (
-    bind_single_vehicle_coverage_vins,
-    canonicalize_extraction_payload,
-)
-from core.policy_limits import apply_derived_limit_display
+from core.extraction_canonical import canonicalize_extraction_payload
+from policyextract.ontology.limits import apply_derived_limit_display
+from policyextract.pipeline.canonical import bind_single_vehicle_coverage_vins
 
 
 def test_bind_single_vehicle_coverage_vins_attaches_physical_damage_rows():

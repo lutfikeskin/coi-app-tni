@@ -8,7 +8,6 @@ from functools import lru_cache
 import pypdf
 
 from core import business_time
-from core.display_format import format_limit_for_pdf
 from core.logger import logger
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
@@ -16,6 +15,7 @@ from modules.coi.constants import (
     REEFER_BOX_SUFFIX,
     REEFER_LIMIT_LABEL,
 )
+from policyextract.ontology.display import format_limit_for_pdf
 
 
 def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:

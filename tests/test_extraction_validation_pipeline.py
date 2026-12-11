@@ -4,11 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.database import ExtractionRun
-from modules.extraction.cache_version import product_module_identity
-from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.pipeline import ExtractionPipeline
-from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
-from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.pipeline.cache_version import product_module_identity
+from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.routing import RoutingDecision
 
 
 def _processor():
