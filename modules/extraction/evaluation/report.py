@@ -195,6 +195,11 @@ def _coverage_metrics_from_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+# The system review's dispositions, plus ERROR for a pipeline error with no payload.
+_DISPOSITIONS = ("PASS", "REVIEW", "BLOCK", "ERROR")
+_UNKNOWN_DISPOSITION = "UNKNOWN"
+
+
 def _disposition_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     """What the system review did with each case, against the golden values.
 
@@ -203,22 +208,23 @@ def _disposition_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     value that nothing sent to review. ``ERROR`` is a pipeline error with no payload.
     Cases recorded without a disposition (older reports) count as ``UNKNOWN``.
     """
-    counts = {"PASS": 0, "REVIEW": 0, "BLOCK": 0, "ERROR": 0, "UNKNOWN": 0}
+    counts = dict.fromkeys((*_DISPOSITIONS, _UNKNOWN_DISPOSITION), 0)
     silent = 0
     for case in cases:
-        disposition = str(case.get("disposition") or "UNKNOWN").upper()
-        disposition = disposition if disposition in counts else "UNKNOWN"
+        disposition = str(case.get("disposition") or _UNKNOWN_DISPOSITION).upper()
+        disposition = disposition if disposition in counts else _UNKNOWN_DISPOSITION
         counts[disposition] += 1
-        if disposition == "PASS" and not case.get("passed"):
+        if disposition == _DISPOSITIONS[0] and not case.get("passed"):
             silent += 1
     total = len(cases)
+    passes, reviews, blocks, errors = (counts[name] for name in _DISPOSITIONS)
     return {
         "disposition_counts": counts,
-        "pass_rate": _ratio(counts["PASS"], total),
-        "review_rate": _ratio(counts["REVIEW"], total),
-        "block_rate": _ratio(counts["BLOCK"], total),
-        "error_rate": _ratio(counts["ERROR"], total),
-        "pass_precision": _ratio(counts["PASS"] - silent, counts["PASS"]),
+        "pass_rate": _ratio(passes, total),
+        "review_rate": _ratio(reviews, total),
+        "block_rate": _ratio(blocks, total),
+        "error_rate": _ratio(errors, total),
+        "pass_precision": _ratio(passes - silent, passes),
         "silent_critical_error_count": silent,
     }
 
@@ -475,11 +481,9 @@ def _render_markdown(report: dict) -> str:
         disposition_counts = metrics.get("disposition_counts") or {}
         if disposition_counts:
             lines.append(
-                f"- Dispositions: PASS `{disposition_counts.get('PASS')}`, "
-                f"REVIEW `{disposition_counts.get('REVIEW')}`, "
-                f"BLOCK `{disposition_counts.get('BLOCK')}`, "
-                f"ERROR `{disposition_counts.get('ERROR')}`; "
-                f"PASS precision `{metrics.get('pass_precision')}`, "
+                "- Dispositions: "
+                + ", ".join(f"{name} `{disposition_counts.get(name)}`" for name in _DISPOSITIONS)
+                + f"; PASS precision `{metrics.get('pass_precision')}`, "
                 f"silent critical errors `{metrics.get('silent_critical_error_count')}`",
             )
         correction_burden = metrics.get("correction_burden") or {}
