@@ -22,9 +22,11 @@ need the maintainer's go-ahead. On Windows use `.\.venv\Scripts\python.exe`
 for `python`, and run the full suite from a fresh OS temporary directory:
 private-corpus tests reject a `tmp_path` inside the repository.
 
-`scripts/run_ci_locally.sh` runs the pull-request CI jobs on this machine
-(`ruff`, `provider-free`, `chromium-e2e`, `postgresql`, `library`,
+`scripts/run_ci_locally.sh` runs the CI jobs on this machine (`ruff`,
+`provider-free`, `chromium-e2e`, `postgresql`, `library`,
 `library-latest-dependencies`, `image-smoke`); on Windows run it from Git Bash.
+On GitHub, `library` runs only for pull requests that touch the library, and
+`library-latest-dependencies` only weekly and on demand.
 
 ## Dependency lock
 
@@ -99,4 +101,4 @@ disposition=PASS product=commercial_auto document_type=declarations_page coverag
 library isolated check: OK
 ```
 
-`--unconstrained` installs without `requirements.lock`, at the newest versions the wheel's lower bounds allow (what another project gets); other arguments after the script name go to the isolated pytest run, for example `--basetemp=<a folder outside the repository>`. The `library` job in `.github/workflows/extraction-quality.yml` runs the same script on Python 3.11, 3.12 and 3.13, on Linux and Windows, and the `library-latest-dependencies` job runs it with `--unconstrained` on Python 3.13 on Linux, so a new major version of `pypdf`, `filelock` or `google-genai` that breaks the library shows there; `scripts/run_ci_locally.sh library library-latest-dependencies` runs both on the CI venv's Python only. macOS is not covered, because the PDF reader's resource limits have not been checked there. When a change touches `packaging/`, the build scripts or what the wheel must ship, also run `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`.
+`--unconstrained` installs without `requirements.lock`, at the newest versions the wheel's lower bounds allow (what another project gets); other arguments after the script name go to the isolated pytest run, for example `--basetemp=<a folder outside the repository>`. `.github/workflows/library.yml` runs the same script. A pull request runs it only when `policyextract/`, `packaging/`, `tests/library/`, the two wheel scripts or `requirements.lock` change, and then on Python 3.12 on Linux and Windows. The weekly and manual runs cover Python 3.11, 3.12 and 3.13 on both, and run the `library-latest-dependencies` job (`--unconstrained` on Python 3.13 on Linux), so a new major version of `pypdf`, `filelock` or `google-genai` that breaks the library shows there within a week; `scripts/run_ci_locally.sh library library-latest-dependencies` runs both on the CI venv's Python only. macOS is not covered, because the PDF reader's resource limits have not been checked there. When a change touches `packaging/`, the build scripts or what the wheel must ship, also run `pytest tests/test_library_packaging.py tests/library/test_isolation_markers.py -v`.
