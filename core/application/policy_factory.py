@@ -20,6 +20,7 @@ from core.application.policy_service_support import extract_field_confidences
 from core.collection_compare import normalize_driver_record
 from core.coverage_persistence import append_coverage_from_dict, norm_vin
 from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
+from core.duplicate_detection import is_geico_zero_suffix_variant
 from core.policy_limits import derive_coverage_flags
 from core.premium_metadata import apply_extraction_premium_metadata
 from utils.naic_utils import normalize_policy_naic_fields
@@ -117,7 +118,17 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     projection = content_to_policy_projection(content_from_normalized_payload(normalized))
     normalized["policy"].update(projection.pop("policy"))
     # Preserve the established policy-number display exception.
-    normalized["policy"]["policy_number"] = source["policy"].get("policy_number")
+    policy_number = source["policy"].get("policy_number")
+    if existing is not None and is_geico_zero_suffix_variant(
+        policy_number,
+        source["policy"].get("carrier_name"),
+        existing.policy_number,
+        existing.carrier_name,
+    ):
+        # The same GEICO policy printed with or without "-00": keep the stored
+        # form so re-uploading the other form is not a policy-number change.
+        policy_number = existing.policy_number
+    normalized["policy"]["policy_number"] = policy_number
     normalized.update(projection)
     return normalized
 
