@@ -542,7 +542,8 @@ rotate the relevant secret in the approved secret store, disable affected
 provider operations, reconcile ambiguous external operations, and preserve
 sanitized audit, job, and correlation evidence. Keep malicious uploads
 quarantined and inaccessible. For an authorization bypass or data disclosure,
-disable the affected workflow while the issue is investigated.
+disable the affected workflow while the issue is investigated. See
+[`SECURITY.md`](SECURITY.md) for the control requirements.
 
 ## Tenancy
 
