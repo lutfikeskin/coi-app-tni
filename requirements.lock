@@ -22,7 +22,7 @@ attrs==26.1.0
     # via
     #   jsonschema
     #   referencing
-authlib==1.8.0
+authlib==1.9.11
     # via -r requirements.txt
 axe-playwright-python==0.1.8
     # via -r requirements-dev.txt
@@ -38,7 +38,7 @@ build==1.6.1
     # via -r requirements-dev.txt
 celery==5.6.3
     # via -r requirements.txt
-certifi==2026.7.22
+certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
@@ -83,7 +83,7 @@ et-xmlfile==2.0.0
     # via openpyxl
 fastapi==0.141.1
     # via -r requirements.txt
-filelock==3.32.5
+filelock==4.3.3
     # via
     #   -r requirements.txt
     #   python-discovery
@@ -157,13 +157,12 @@ iniconfig==2.3.0
 jinja2==3.1.6
     # via -r requirements.txt
 jiter==0.17.0
-    # via
-    #   anthropic
+    # via anthropic
 jmespath==1.1.0
     # via
     #   boto3
     #   botocore
-joserfc==1.7.5
+joserfc==1.8.0
     # via authlib
 jsonschema==4.26.0
     # via -r requirements-dev.txt
@@ -185,11 +184,11 @@ nodeenv==1.10.0
     # via pre-commit
 numpy==2.5.3
     # via pandas
-oauthlib==3.3.1
+oauthlib==4.0.1
     # via requests-oauthlib
 openpyxl==3.1.5
     # via -r requirements.txt
-opentelemetry-api==1.44.0
+opentelemetry-api==1.46.1
     # via
     #   anthropic
     #   google-api-core
@@ -199,6 +198,7 @@ packaging==26.3
     #   build
     #   kombu
     #   pytest
+    #   virtualenv
 pandas==3.0.5
     # via -r requirements.txt
 platformdirs==4.11.7
@@ -222,7 +222,7 @@ protobuf==7.36.1
     #   proto-plus
 psycopg2-binary==2.9.12
     # via -r requirements.txt
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via pyasn1-modules
 pyasn1-modules==0.4.2
     # via google-auth
@@ -289,8 +289,6 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-regex==2026.9.29
-    # via tiktoken
 requests==2.34.2
     # via
     #   -r requirements.txt
@@ -299,7 +297,6 @@ requests==2.34.2
     #   google-genai
     #   pytest-base-url
     #   requests-oauthlib
-    #   tiktoken
 requests-oauthlib==2.0.0
     # via google-auth-oauthlib
 rpds-py==2026.9.1
@@ -326,8 +323,6 @@ tenacity==9.1.4
     # via google-genai
 text-unidecode==1.3
     # via python-slugify
-tiktoken==0.14.0
-    # via pydantic-ai-slim
 truststore==0.10.4 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
@@ -364,7 +359,7 @@ tzlocal==5.4.4
     # via celery
 uritemplate==4.2.0
     # via google-api-python-client
-urllib3==2.7.0
+urllib3==2.8.0
     # via
     #   botocore
     #   requests
@@ -377,7 +372,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==21.9.1
+virtualenv==21.15.14
     # via pre-commit
 watchfiles==1.2.0
     # via uvicorn
