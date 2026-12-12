@@ -4,11 +4,9 @@ from copy import deepcopy
 
 import pytest
 
-from modules.extraction.product_profiles import get_product_profile
-from modules.extraction.products.commercial_auto.validators import (
-    validate_commercial_auto,
-)
-from modules.extraction.validation import (
+from policyextract.products.commercial_auto.validators import validate_commercial_auto
+from policyextract.products.product_profiles import get_product_profile
+from policyextract.validation import (
     ValidationFinding,
     ValidationResult,
     build_validation_metadata,
@@ -21,7 +19,7 @@ from modules.extraction.validation import (
     summarize_findings,
     system_review_from_summary,
 )
-from modules.extraction.validation import result as validation_result_module
+from policyextract.validation import result as validation_result_module
 
 VALID_VIN = "1HGCM82633A004352"
 

@@ -10,7 +10,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from accuracy_harness import fixture_inventory  # pyright: ignore[reportMissingImports]
+from accuracy_harness import (  # pyright: ignore[reportMissingImports]
+    fixture_inventory,
+    fixtures_for_product,
+    golden_policy_type,
+)
 
 from .contract import ROOT
 from .report import (
@@ -20,10 +24,14 @@ from .report import (
 )
 
 
-def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
-    """Return the live cohort from the accuracy manifest, not directory discovery."""
+def _live_cases(tier: str = "sanitized", product: str | None = None) -> list[dict[str, Any]]:
+    """Return the live cohort from the accuracy manifest, not directory discovery.
+
+    With ``product``, only sanitized fixtures declaring that ``policy_type`` and
+    private goldens whose ``_meta.policy_type`` is that product are included.
+    """
     cases = []
-    for fixture in fixture_inventory():
+    for fixture in fixtures_for_product(fixture_inventory(), product):
         include_sanitized = tier in {"sanitized", "release"}
         if (
             not include_sanitized
@@ -49,6 +57,8 @@ def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
                 pdf_path = golden_path.with_suffix(".pdf")
                 if not pdf_path.is_file():
                     continue
+                if product is not None and _private_golden_product(golden_path) != product:
+                    continue
                 relative_key = str(golden_path.relative_to(root).with_suffix(""))
                 fixture_digest = hashlib.sha256(relative_key.encode("utf-8")).hexdigest()[:12]
                 cases.append(
@@ -60,6 +70,14 @@ def _live_cases(tier: str = "sanitized") -> list[dict[str, Any]]:
                     }
                 )
     return cases
+
+
+def _private_golden_product(golden_path: Path) -> str | None:
+    try:
+        golden = json.loads(golden_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return golden_policy_type(golden)
 
 
 def _estimate_cost(usage: dict) -> float:
@@ -148,6 +166,21 @@ def _durable_run_steps(run_id: int) -> Any:
         session.close()
 
 
+def _case_disposition(result: Any, error: Any) -> str:
+    """The system review a user would see for this case, or ``ERROR``.
+
+    A pipeline error returns no payload, so it is counted apart from the three
+    dispositions the application's system review gives a payload.
+    """
+    if error:
+        return "ERROR"
+    from policyextract.validation.result import derive_system_review_from_payload
+
+    return derive_system_review_from_payload(
+        result if isinstance(result, dict) else None
+    ).disposition
+
+
 def _run_live_cases(
     api_key: str,
     max_cases: int,
@@ -156,6 +189,7 @@ def _run_live_cases(
     force_refresh: bool = True,
     max_provider_cost_usd: float | None = None,
     steps_lookup: Callable[[int], Any] | None = None,
+    product: str | None = None,
 ) -> dict:
     from accuracy_config import (  # pyright: ignore[reportMissingImports]
         CARRIER_FIELD_WEIGHTS,
@@ -165,7 +199,7 @@ def _run_live_cases(
     from core.extraction_compare import compare_extraction_details
     from modules.extraction import process_pdf
 
-    available_cases = _live_cases(tier)
+    available_cases = _live_cases(tier) if product is None else _live_cases(tier, product)
     cases = available_cases[:max_cases]
     durations, costs = [], []
     token_totals = {"input": 0, "cached_input": 0, "output": 0, "total": 0}
@@ -257,6 +291,7 @@ def _run_live_cases(
                 "compare_mode": comparison_data["compare_mode"],
                 "passed": not any(check.get("status") == "critical" for check in checks),
                 "pipeline_error": bool(error),
+                "disposition": _case_disposition(result, error),
                 "checks": checks,
             }
         )

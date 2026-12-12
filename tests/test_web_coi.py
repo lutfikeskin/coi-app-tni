@@ -1366,13 +1366,13 @@ def test_create_coi_bulk_selected_holders_scroll_and_clear_all(monkeypatch, tmp_
         assert 'class="coi-selected-holders-scroll"' in page.text
         assert 'class="coi-selected-holders-header"' in page.text
         assert 'class="coi-reset-link coi-clear-holders"' in page.text
-        assert ">Clear all</a>" in page.text
+        assert '>Clear all<span class="visually-hidden"> holders</span></a>' in page.text
         assert f'href="/coi/create?policy_id={policy_id}&amp;mode=bulk"' in page.text or (
             f'href="/coi/create?policy_id={policy_id}&mode=bulk"' in page.text
         )
         # Clear-all target must keep policy/mode and drop holder query params.
         clear_match = re.search(
-            r'href="(/coi/create\?[^"]*)"[^>]*>Clear all</a>',
+            r'href="(/coi/create\?[^"]*)"[^>]*>Clear all(?:<span[^>]*>[^<]*</span>)?</a>',
             page.text,
         )
         assert clear_match is not None
@@ -1635,8 +1635,8 @@ def test_create_coi_add_holder_to_library(monkeypatch, tmp_path, tenant_id):
         workspace = client.get(f"/coi/create?policy_id={policy_id}")
         assert workspace.status_code == 200
         assert "Add new holder" in workspace.text
-        assert 'popovertarget="add-holder-popover"' in workspace.text
-        assert 'id="add-holder-popover"' in workspace.text
+        assert 'commandfor="add-holder-popover"' in workspace.text
+        assert '<dialog id="add-holder-popover"' in workspace.text
         assert '<details class="add-holder-details"' not in workspace.text
         assert "/coi/create/holders" in workspace.text
 

@@ -2222,9 +2222,9 @@ class PolicyQueryService:
     def get_all_policies(self):
         return self.search_policies(None, limit=10000, offset=0)
 
-    def get_policy_by_number(self, policy_number):
+    def get_policy_by_number(self, policy_number, carrier_name=None):
         return DuplicateDetectionService(self.session).find_policy_by_normalized_number(
-            policy_number
+            policy_number, carrier_name
         )
 
     def get_policy_by_id(self, policy_id):
@@ -2356,7 +2356,7 @@ class PolicyQueryService:
         self, existing_policy: Policy, extraction_result: dict
     ) -> dict:
         from core.canonical_policy import content_to_dict
-        from core.canonical_policy.adapters import content_from_normalized_payload
+        from policyextract.model.from_payload import content_from_normalized_payload
 
         normalized = prepare_extraction_candidate(extraction_result, existing_policy)
         is_changed, changes, collection_changes = HistoryService(self.session).preview_changes(

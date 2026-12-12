@@ -41,10 +41,13 @@
       if (active) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
+    const collapsedDesktop = document.body.classList.contains('nav-collapsed')
+      && window.matchMedia('(min-width: 821px)').matches;
     document.querySelectorAll('.nav-group').forEach((group) => {
       const active = !!group.querySelector('[aria-current="page"]');
       group.classList.toggle('is-active', active);
-      if (active) group.open = true;
+      if (active && !collapsedDesktop) group.open = true;
+      else if (collapsedDesktop) group.open = false;
     });
   };
 

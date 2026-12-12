@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import Annotated
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
@@ -23,10 +23,25 @@ from core.application.coi_coverage_overrides import (
     parse_insured_overrides,
 )
 from core.application.coi_gmail_drafts import resolve_gmail_credentials
+from core.application.coi_own_name import (
+    COI_HOLDER_SOURCE_INSURED,
+    OWN_NAME_COI_TYPE,
+    is_own_name,
+)
 from core.application.coi_query import normalize_holder_names
 from core.application.context import RequestContext
-from core.application.dto.coi import COI_DESC_FONT_DEFAULT, COI_DESC_FONT_SIZES, CoiPageRead
-from core.application.errors import ApplicationValidationError, FieldError, ResourceNotFoundError
+from core.application.dto.coi import (
+    COI_DESC_FONT_DEFAULT,
+    COI_DESC_FONT_SIZES,
+    CoiHolderRecord,
+    CoiPageRead,
+)
+from core.application.errors import (
+    ApplicationValidationError,
+    ConflictError,
+    FieldError,
+    ResourceNotFoundError,
+)
 from core.application.job_operations import JobIdempotencyConflictError
 from web.htmx import HTMX_VARY_HEADERS, hx_target_id, wants_fragment_response
 from web.pdfjs import pdfjs_available
@@ -135,6 +150,16 @@ def _selection_from_current_url(request: Request) -> tuple[int | None, tuple[str
     return policy_id, holders, mode
 
 
+def _holder_source_from_current_url(request: Request) -> str:
+    """Read the own-name holder flag from HTMX's current page URL."""
+    raw = (request.headers.get("HX-Current-URL") or "").strip()
+    parsed = urlparse(raw)
+    if not raw or parsed.path.rstrip("/") != "/coi/create":
+        return ""
+    source = (parse_qs(parsed.query).get("holder_source") or [""])[0]
+    return COI_HOLDER_SOURCE_INSURED if is_own_name(source) else ""
+
+
 def _hx_workspace_response(response, *, push_url: str):
     response.headers["HX-Push-Url"] = push_url
     response.headers["Vary"] = HTMX_VARY_HEADERS
@@ -153,6 +178,7 @@ def _load_page(
     coi_type: str = DEFAULT_WEB_COI_TYPE,
     validation_errors: tuple[str, ...] = (),
     validation_warnings: tuple[str, ...] = (),
+    holder_source: str = "",
 ):
     with request.app.state.runtime.unit_of_work() as uow:
         page = request.app.state.runtime.coi_query(
@@ -165,24 +191,11 @@ def _load_page(
             search_query=query,
             holder_query=holder_query,
             coi_type=coi_type,
+            holder_source=holder_source,
         )
     if validation_errors or validation_warnings:
-        return CoiPageRead(
-            mode=page.mode,
-            search_query=page.search_query,
-            selected_policy_id=page.selected_policy_id,
-            selected_holder_name=page.selected_holder_name,
-            selected_holder_names=page.selected_holder_names,
-            policy=page.policy,
-            holders=page.holders,
-            holder_search_query=page.holder_search_query,
-            holder_match_count=page.holder_match_count,
-            holder_has_more=page.holder_has_more,
-            holder_result_limit=page.holder_result_limit,
-            search_results=page.search_results,
-            compose=page.compose,
-            notice=page.notice,
-            missing_policy=page.missing_policy,
+        return replace(
+            page,
             validation_errors=validation_errors,
             validation_warnings=validation_warnings,
         )
@@ -211,6 +224,8 @@ def _render_create_coi(
     draft_recipient: str = "",
     draft_status_message: str = "",
     draft_provider_url: str = "",
+    holder_edit_values: CoiHolderRecord | None = None,
+    holder_edit_errors: tuple[str, ...] = (),
 ):
     view = present_create_coi(
         page,
@@ -229,6 +244,8 @@ def _render_create_coi(
         draft_recipient=draft_recipient,
         draft_status_message=draft_status_message,
         draft_provider_url=draft_provider_url,
+        holder_edit_values=holder_edit_values,
+        holder_edit_errors=holder_edit_errors,
     )
     resolved_preview = preview if preview is not None else present_coi_preview(None)
     if _is_htmx(request):
@@ -438,6 +455,7 @@ def _create_coi_page_response(
     query: str,
     job: str,
     download: str,
+    holder_source: str = "",
 ):
     parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
     cleaned_mode = _normalize_mode(mode)
@@ -449,6 +467,7 @@ def _create_coi_page_response(
         holders=holders,
         mode=cleaned_mode,
         query=query,
+        holder_source=holder_source,
     )
     notice = ""
     if page.missing_policy:
@@ -477,6 +496,7 @@ def create_coi_page(
     query: str = "",
     job: str = "",
     download: str = "",
+    holder_source: str = "",
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     return _create_coi_page_response(
@@ -488,6 +508,7 @@ def create_coi_page(
         query=query,
         job=job,
         download=download,
+        holder_source=holder_source,
     )
 
 
@@ -571,6 +592,7 @@ def create_coi_select_policy(
     policy_id: str = Form(...),
     holder: Annotated[list[str] | None, Form()] = None,
     mode: str = Form("single"),
+    holder_source: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
@@ -579,6 +601,8 @@ def create_coi_select_policy(
     _url_policy_id, url_holders, _url_mode = _selection_from_current_url(request)
     if not holders:
         holders = url_holders
+    if not holders and not holder_source:
+        holder_source = _holder_source_from_current_url(request)
     with request.app.state.runtime.unit_of_work() as uow:
         page = request.app.state.runtime.coi_query(
             uow.session,
@@ -588,6 +612,7 @@ def create_coi_select_policy(
             holder_names=holders,
             mode=cleaned_mode,
             auto_select_recent=False,
+            holder_source=holder_source,
         )
     if page.missing_policy or page.policy is None:
         raise ApplicationValidationError(
@@ -598,6 +623,7 @@ def create_coi_select_policy(
         policy_id=page.selected_policy_id,
         holders=page.selected_holder_names,
         mode=cleaned_mode,
+        holder_source=page.holder_source,
     )
     if _is_htmx(request):
         return _hx_workspace_response(
@@ -734,6 +760,116 @@ def create_coi_add_holder(
     )
 
 
+@router.post("/coi/create/holders/edit", response_class=HTMLResponse)
+def create_coi_edit_holder(
+    request: Request,
+    original_name: str = Form(...),
+    name: str = Form(""),
+    address: str = Form(""),
+    city: str = Form(""),
+    state: str = Form(""),
+    zip_code: str = Form("", alias="zip"),
+    email: str = Form(""),
+    expected_name: str = Form(""),
+    expected_address: str = Form(""),
+    expected_city: str = Form(""),
+    expected_state: str = Form(""),
+    expected_zip: str = Form(""),
+    expected_email: str = Form(""),
+    policy_id: str = Form(""),
+    context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
+):
+    """Save the selected library holder's name, address and email.
+
+    Certificates already issued keep the holder text they were issued with.
+    A refused edit re-renders the page with the form open and the typed values.
+    """
+    parsed_id = _parse_policy_id(policy_id) if policy_id not in (None, "") else None
+    original = (original_name or "").strip()
+    expected = {
+        "name": expected_name,
+        "address": expected_address,
+        "city": expected_city,
+        "state": expected_state,
+        "zip": expected_zip,
+        "email": expected_email,
+    }
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            saved = request.app.state.runtime.coi_query(
+                uow.session,
+                actor=context.actor,
+            ).edit_holder(
+                policy_id=parsed_id,
+                original_name=original,
+                name=name,
+                address=address,
+                city=city,
+                state=state,
+                zip_code=zip_code,
+                email=email,
+                expected=expected,
+            )
+            uow.commit()
+    except (ApplicationValidationError, ConflictError) as exc:
+        page = _load_page(
+            request,
+            context,
+            policy_id=parsed_id,
+            holders=(original,) if original else (),
+            mode="single",
+            query="",
+        )
+        vanished = page.selected_holder_record is None and bool(original)
+        detail = str(exc.detail)
+        # The service wording ("Prepare it again") is the assistant's; say it for the form.
+        if vanished:
+            detail = (
+                "Someone renamed or removed this holder after you opened the form. Your "
+                "entries are kept below so you can copy them; Cancel and choose the holder "
+                "again, or add it as a new holder."
+            )
+            # Keep the form on screen with what it showed, so the typed values survive.
+            page = replace(
+                page,
+                selected_holder_record=CoiHolderRecord(
+                    name=expected_name.strip() or original,
+                    address=expected_address.strip(),
+                    city=expected_city.strip(),
+                    state=expected_state.strip(),
+                    zip=expected_zip.strip(),
+                    email=expected_email.strip(),
+                ),
+            )
+        elif isinstance(exc, ConflictError):
+            detail = (
+                "Someone changed this holder after you opened the form. Your entries are "
+                "kept below; Cancel shows the saved details, or save again to replace them."
+            )
+        messages = (detail, *(item.message for item in exc.field_errors))
+        return _render_create_coi(
+            request,
+            context,
+            page,
+            notice="The holder was not saved. " + detail,
+            status_code=409 if isinstance(exc, ConflictError) else 422,
+            holder_edit_values=CoiHolderRecord(
+                name=name.strip(),
+                address=address.strip(),
+                city=city.strip(),
+                state=state.strip(),
+                zip=zip_code.strip(),
+                email=email.strip(),
+            ),
+            holder_edit_errors=messages,
+        )
+
+    return RedirectResponse(
+        create_coi_redirect_url(policy_id=parsed_id, holders=(saved.name,), mode="single"),
+        status_code=303,
+    )
+
+
 @router.post("/coi/create/compose-defaults", response_class=HTMLResponse)
 def create_coi_compose_defaults(
     request: Request,
@@ -764,12 +900,15 @@ def create_coi_compose_defaults(
     gl_personal_adv_limit: str = Form(""),
     gl_general_aggregate: str = Form(""),
     gl_products_aggregate: str = Form(""),
+    holder_source: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
     cleaned_mode = _normalize_mode(mode)
     holders = _holders_from_query(holder)
     holder_name = holders[0] if holders else ""
+    if cleaned_mode == "single" and is_own_name(holder_source):
+        coi_type = OWN_NAME_COI_TYPE
     coverage = parse_coverage_form(
         has_general_liability=has_general_liability,
         gl_limits_preset=gl_limits_preset,
@@ -812,6 +951,7 @@ def create_coi_compose_defaults(
             policy_id=parsed_id,
             holder_names=holders,
             mode=cleaned_mode,
+            holder_source=holder_source,
         )
     view = present_create_coi(
         CoiPageRead(
@@ -828,6 +968,7 @@ def create_coi_compose_defaults(
             holder_result_limit=page.holder_result_limit,
             search_results=page.search_results,
             compose=compose,
+            holder_source=page.holder_source,
         ),
         coi_type=coi_type,
     )
@@ -893,6 +1034,7 @@ def create_coi_preview(
     holder_zip: str = Form(""),
     holder_email: str = Form(""),
     holder_email_present: str = Form(""),
+    holder_source: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     """Render only the submitted selections; invalid selections leave no draft visible."""
@@ -955,13 +1097,16 @@ def create_coi_preview(
             parsed_id = url_policy_id
             if not preview_holder:
                 preview_holder = url_holders[0] if url_holders else ""
+            if not preview_holder and not holder_source:
+                holder_source = _holder_source_from_current_url(request)
+        own_name = cleaned_mode == "single" and is_own_name(holder_source)
         if parsed_id is None:
             missing_selection = True
             raise ApplicationValidationError(
                 "Select a policy to preview a certificate.",
                 field_errors=(FieldError("policy_id", "Required."),),
             )
-        if not preview_holder:
+        if not preview_holder and not own_name:
             missing_selection = True
             raise ApplicationValidationError(
                 "Select a certificate holder to preview a certificate.",
@@ -982,6 +1127,7 @@ def create_coi_preview(
                 vehicle_ids=vehicle_ids,
                 insured_overrides=insured_overrides,
                 holder_overrides=holder_overrides if cleaned_mode == "single" else None,
+                holder_source=COI_HOLDER_SOURCE_INSURED if own_name else "",
             )
             uow.commit()
         errors = outcome.validation.errors
@@ -1106,12 +1252,15 @@ def create_coi_generate(
     holder_email: str = Form(""),
     holder_email_present: str = Form(""),
     delivery_action: str = Form(""),
+    holder_source: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.COI_COMPOSE)),
 ):
     parsed_id = _parse_policy_id(policy_id)
     assert parsed_id is not None
     holders = _holders_from_query(holder)
     cleaned_mode = _normalize_mode(mode)
+    own_name = cleaned_mode == "single" and is_own_name(holder_source)
+    page_holder_source = COI_HOLDER_SOURCE_INSURED if own_name else ""
     wants_draft = (delivery_action or "").strip().lower() == "draft"
     if wants_draft:
         require_capability(context, Capability.GMAIL_CONNECT)
@@ -1177,14 +1326,15 @@ def create_coi_generate(
                     insured_overrides=insured_overrides,
                 )
             else:
-                if len(holders) != 1:
+                if len(holders) != 1 and not own_name:
                     raise ApplicationValidationError(
                         "Select exactly one certificate holder.",
                         field_errors=(FieldError("holder", "Required."),),
                     )
                 outcome = composition.generate_single(
                     policy_id=parsed_id,
-                    holder_name=holders[0],
+                    holder_name="" if own_name else holders[0],
+                    holder_source=page_holder_source,
                     coi_type=coi_type,
                     idempotency_key=key,
                     desc_font_size=font_size,
@@ -1213,6 +1363,7 @@ def create_coi_generate(
             mode=cleaned_mode,
             query="",
             validation_errors=tuple(messages),
+            holder_source=page_holder_source,
         )
         return _render_create_coi(
             request,
@@ -1234,6 +1385,7 @@ def create_coi_generate(
             query="",
             validation_errors=outcome.validation.errors,
             validation_warnings=outcome.validation.warnings,
+            holder_source=page_holder_source,
         )
         return _render_create_coi(
             request,
@@ -1293,6 +1445,7 @@ def create_coi_generate(
             mode=cleaned_mode,
             job_uuid=outcome.job.job_uuid,
             download=True,
+            holder_source=page_holder_source,
         ),
         status_code=303,
     )

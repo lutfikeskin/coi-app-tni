@@ -6,40 +6,64 @@ import subprocess
 import sys
 from pathlib import Path
 
-from core.coverage_ontology import POLICY_TYPE_CONSTRAINTS, is_coverage_allowed_for_policy_type
-from core.document_taxonomy import DOCUMENT_TYPES
-from modules.extraction.coverage_registry_minify import get_cached_registry_json
-from modules.extraction.product_profiles import (
+import pytest
+
+from policyextract.ontology.registry import (
+    POLICY_TYPE_CONSTRAINTS,
+    is_coverage_allowed_for_policy_type,
+)
+from policyextract.products.commercial_auto.ontology import COMMERCIAL_AUTO_CONSTRAINT
+from policyextract.products.commercial_auto.schema import COMMERCIAL_AUTO_FULL_POLICY_SCHEMA
+from policyextract.products.product_profiles import (
     COMMERCIAL_AUTO_PROFILE,
     get_product_profile,
     registered_product_types,
 )
-from modules.extraction.products.commercial_auto import (
-    COMMERCIAL_AUTO_CONSTRAINT,
-    COMMERCIAL_AUTO_FULL_POLICY_SCHEMA,
-)
-from modules.extraction.prompts import (
+from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
+from policyextract.prompting.prompts import (
     get_extract_all_prompt,
     get_extract_coi_prompt,
     get_extract_endorsement_prompt,
 )
-from modules.extraction.schemas import (
+from policyextract.prompting.schemas import (
     COI_SUMMARY_SCHEMA,
     COMPLETE_POLICY_SCHEMA,
     ENDORSEMENT_SCHEMA,
     build_complete_policy_schema,
 )
+from policyextract.taxonomy import DOCUMENT_TYPES
 
 # Approved coverage contract and shared COI rows; source goldens remain independently reviewed.
 EXPECTED_PARITY_HASHES = {
-    "full_prompt_unpinned": "326edb23640745fa9ecb8f8abbe5fecba4b4fb410f34de938e0bd85700a1f195",
-    "full_prompt_pinned_with_hint": "8e2687597dd0478d3abe0d7d126ec3ce457f951f29c4179202a305e88d77b417",
+    "full_prompt_unpinned": "6fe1cdf0b802a5b89bbe69e263bb111376dcd83e425f4aded3b5f6957bffc8d7",
+    "full_prompt_pinned_with_hint": "c4811a0329c8af957d29a5a192944668a27fec627ba2a772d6cdfc7a718f72ce",
     "coi_prompt_pinned_with_hint": "5f58dbccdd6ffa2d0e0459e239a85253effe2e157acf4d9c3fe379d61d43a34b",
     "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
-    "full_policy_schema": "1f09c63cd96ed886db4f05619cb0d4b881d6a9ad3bf8eb5425868627ff1cd8d0",
+    "full_policy_schema": "69f037c746fc1b049a1bc6e2c1f16e89bc9c182efaf6d18dd3299984d56d3dcd",
     "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
     "compact_registry": "0af72c7590480811b3dd98205647739b26840067a202c2e51f35bd534463b8f4",
+}
+
+# Freezes the Personal Auto request contract (prompts, schema, compact registry) so the
+# move of extraction code into the policyextract library can be checked for exact parity.
+# Update a hash only when that contract changes on purpose: copy the observed value from
+# the failing dict diff and state the reason in the pull request, which keeps the history.
+EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
+    "full_prompt_unpinned": "49891269582d3313b1bbc28c4870a12fe8b481cd6b90a004d19e3ed437f3bdd4",
+    "full_prompt_pinned_with_hint": "21c8851d964d9a4048a1ef4a2ea48486c11ddcb200fe69feb481329ebb7ac3ff",
+    "coi_prompt_pinned_with_hint": "4e77a55f4cd9bad83c46de7b2bebfe04ff051defadac2e45fa6511f2426ba5e2",
+    "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
+    "full_policy_schema": "43f9c318c36593e08f04b148763b495e02db2e9d22a970f6b14012e2251238fb",
+    "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
+}
+
+# Milestone 3d: the request-contract hashes grouped by product module. The values
+# are the dicts above, the same objects, so a product isolation test can check
+# one product's hashes while another product's module is edited.
+PARITY_HASHES_BY_PRODUCT = {
+    "commercial_auto": EXPECTED_PARITY_HASHES,
+    "personal_auto": EXPECTED_PERSONAL_AUTO_PARITY_HASHES,
 }
 
 
@@ -51,6 +75,70 @@ def _sha256_json(value: dict) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+
+
+def observed_parity_hashes(product: str) -> dict[str, str]:
+    """Hash one product's request contract, keyed like its frozen dict.
+
+    Each entry is computed the way the two per-product tests below compute it.
+    The prompt registry is read through the lru_cache, as those tests do, so a
+    caller that edits coverage data must clear ``get_cached_registry_json`` first.
+    """
+    profile = get_product_profile(product)
+    assert profile is not None, product
+    hashers = {
+        "full_prompt_unpinned": lambda: _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                scoped_policy_type=product,
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "full_prompt_pinned_with_hint": lambda: _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                user_policy_type=product,
+                carrier_hints_suffix="__HINT__",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "coi_prompt_pinned_with_hint": lambda: _sha256_text(
+            get_extract_coi_prompt(user_policy_type=product, carrier_hints_suffix="__HINT__")
+        ),
+        "endorsement_prompt_pinned_with_hint": lambda: _sha256_text(
+            get_extract_endorsement_prompt(
+                user_policy_type=product, carrier_hints_suffix="__HINT__"
+            )
+        ),
+        "full_policy_schema": lambda: _sha256_json(profile.response_schema("full_policy")),
+        "coi_schema": lambda: _sha256_json(COI_SUMMARY_SCHEMA),
+        "endorsement_schema": lambda: _sha256_json(ENDORSEMENT_SCHEMA),
+        "compact_registry": lambda: _sha256_text(get_cached_registry_json(product)),
+    }
+    return {key: hashers[key]() for key in PARITY_HASHES_BY_PRODUCT[product]}
+
+
+def test_parity_hashes_by_product_are_the_frozen_dicts():
+    assert set(PARITY_HASHES_BY_PRODUCT) == set(registered_product_types())
+    assert PARITY_HASHES_BY_PRODUCT["commercial_auto"] is EXPECTED_PARITY_HASHES
+    assert PARITY_HASHES_BY_PRODUCT["personal_auto"] is EXPECTED_PERSONAL_AUTO_PARITY_HASHES
+
+
+@pytest.mark.parametrize("product", sorted(PARITY_HASHES_BY_PRODUCT))
+def test_each_product_request_contract_matches_its_frozen_hashes(product):
+    assert observed_parity_hashes(product) == PARITY_HASHES_BY_PRODUCT[product]
+
+
+def test_observed_parity_hashes_see_a_change_in_one_product(monkeypatch):
+    from policyextract.prompting import schemas as library_schemas
+
+    properties = library_schemas.PERSONAL_AUTO_POLICY_SCHEMA["properties"]
+    monkeypatch.setitem(properties, "drivers", {**properties["drivers"], "description": "x"})
+    personal = observed_parity_hashes("personal_auto")
+    assert (
+        personal["full_policy_schema"] != EXPECTED_PERSONAL_AUTO_PARITY_HASHES["full_policy_schema"]
+    )
+    assert observed_parity_hashes("commercial_auto") == EXPECTED_PARITY_HASHES
 
 
 def test_auto_product_profiles_are_registered_and_scope_schemas():
@@ -166,45 +254,334 @@ def test_commercial_auto_request_contract_hashes_remain_frozen():
     )
 
 
+def test_personal_auto_request_contract_hashes_remain_frozen():
+    profile = get_product_profile("personal_auto")
+    assert profile is not None
+    registry = get_cached_registry_json("personal_auto")
+    observed = {
+        "full_prompt_unpinned": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                scoped_policy_type="personal_auto",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "full_prompt_pinned_with_hint": _sha256_text(
+            get_extract_all_prompt(
+                "__REGISTRY_PLACEHOLDER__",
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+                unreliable_fields=["__UNRELIABLE_FIELD__"],
+            )
+        ),
+        "coi_prompt_pinned_with_hint": _sha256_text(
+            get_extract_coi_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "endorsement_prompt_pinned_with_hint": _sha256_text(
+            get_extract_endorsement_prompt(
+                user_policy_type="personal_auto",
+                carrier_hints_suffix="__HINT__",
+            )
+        ),
+        "full_policy_schema": _sha256_json(profile.response_schema("full_policy")),
+        "compact_registry": _sha256_text(registry),
+    }
+    assert observed == EXPECTED_PERSONAL_AUTO_PARITY_HASHES
+
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
+_BATCH_C_LIBRARY_IMPORTS = (
+    "import policyextract._util.naic as naic\n"
+    "import policyextract._util.nullish as nullish\n"
+    "import policyextract._util.policy_number as policy_number\n"
+    "import policyextract._util.premium as premium\n"
+    "import policyextract._util.premium_audit as premium_audit\n"
+    "import policyextract._util.text as text\n"
+    "import policyextract._util.vehicle as vehicle\n"
+    "import policyextract.model._support as support\n"
+    "import policyextract.model.content as content\n"
+    "import policyextract.model.from_payload as from_payload\n"
+)
+
+_M3B_LEAF_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.coverage_backfill as coverage_backfill\n"
+    "import policyextract.pipeline.coverage_signal_audit as coverage_signal_audit\n"
+    "import policyextract.pipeline.coverage_text_candidates as coverage_text_candidates\n"
+    "import policyextract.pipeline.extraction_evidence as extraction_evidence\n"
+    "import policyextract.pipeline.extraction_postprocess as extraction_postprocess\n"
+    "import policyextract.pipeline.extraction_response as extraction_response\n"
+    "import policyextract.pipeline.extraction_types as extraction_types\n"
+    "import policyextract.pipeline.memo_text as memo_text\n"
+    "import policyextract.pipeline.policy_types as policy_types\n"
+    "import policyextract.pipeline.strategy as strategy\n"
+    "import policyextract.validation as validation\n"
+    "import policyextract.validation.personal_auto as personal_auto\n"
+    "import policyextract.validation.result as result\n"
+)
+
+_M3B_ASSEMBLY_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.canonical as canonical\n"
+    "import policyextract.pipeline.extraction_assembly as extraction_assembly\n"
+    "import policyextract.pipeline.gl_flat_limits as gl_flat_limits\n"
+    "import policyextract.pipeline.legacy_repairs as legacy_repairs\n"
+    "import policyextract.pipeline.memo_cargo_reefer as memo_cargo_reefer\n"
+    "import policyextract.pipeline.memo_physical_damage as memo_physical_damage\n"
+)
+
+_M3B_PRODUCT_LIBRARY_IMPORTS = (
+    "import policyextract.products.commercial_auto.schema as ca_schema\n"
+    "import policyextract.prompting.prompts as prompts\n"
+    "import policyextract.products.product_profiles as product_profiles\n"
+    "import policyextract.products.commercial_auto.profile as profile\n"
+    "import policyextract.products.commercial_auto.prompts as ca_prompts\n"
+    "import policyextract.products.commercial_auto.routing as routing\n"
+    "import policyextract.products.commercial_auto.validators as validators\n"
+    "import policyextract.products.commercial_auto.verification as verification\n"
+    "import policyextract.prompting.schemas as schemas\n"
+    "import policyextract.prompting.coverage_registry_minify as minify\n"
+    "import policyextract.products.commercial_auto.ontology as ca_ontology\n"
+    "import policyextract.ontology.registry as registry\n"
+)
+# Imported first on its own, each library module of the two cycles resolves the lazy
+# imports (the Commercial Auto schema, the profile's prompts, the registry's validators)
+# and loads no core, modules or utils package.
+_M3B_PRODUCT_LAZY_CHECK = (
+    "import policyextract.prompting.schemas as schemas\n"
+    "import policyextract.prompting.prompts as prompts\n"
+    "import policyextract.products.product_profiles as product_profiles\n"
+    "import policyextract.products.commercial_auto.ontology as ca_ontology\n"
+    "import policyextract.ontology.registry as registry\n"
+    "constraint = ca_ontology.COMMERCIAL_AUTO_CONSTRAINT\n"
+    "assert registry.POLICY_TYPE_CONSTRAINTS['commercial_auto'] is constraint\n"
+    "ca = product_profiles.get_product_profile('commercial_auto')\n"
+    "assert schemas.build_complete_policy_schema('commercial_auto') is (\n"
+    "    ca.response_schema('full_policy'))\n"
+    "assert ca.build_prompt('full_policy', registry_json='R')\n"
+    "assert prompts.get_extract_all_prompt('R', scoped_policy_type='commercial_auto')\n"
+    "pa = product_profiles.get_product_profile('personal_auto')\n"
+    "assert type(pa.validate_result({})).__name__ == 'ValidationResult'\n"
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+_M3B_PRODUCT_ENTRY_SCRIPTS = tuple(
+    f"import {module}\n" + _M3B_PRODUCT_LAZY_CHECK
+    for module in (
+        "policyextract.prompting.schemas",
+        "policyextract.prompting.prompts",
+        "policyextract.prompting.coverage_registry_minify",
+        "policyextract.products.product_profiles",
+        "policyextract.products.commercial_auto.schema",
+        "policyextract.products.commercial_auto.prompts",
+        "policyextract.products.commercial_auto.profile",
+        "policyextract.products.commercial_auto.validators",
+        "policyextract.products.commercial_auto.verification",
+    )
+)
+
+_M3B_ROUTING_LIBRARY_IMPORTS = (
+    "import policyextract.routing as routing\n"
+    "import policyextract.prompting.knowledge_base as knowledge_base\n"
+    "import policyextract.prompting.extraction_hints as hints\n"
+    "import policyextract.pipeline.extraction_invoke as invoke\n"
+    "import policyextract.pipeline.policy_types as policy_types\n"
+)
+# Imported first on its own, each library module resolves the policy type hint through
+# the lazily loaded product registry, builds the carrier context from the packaged hints
+# and loads no core, modules or utils package.
+_M3B_ROUTING_LAZY_CHECK = (
+    "import policyextract.routing as routing\n"
+    "import policyextract.prompting.extraction_hints as hints\n"
+    "import policyextract.prompting.knowledge_base as knowledge_base\n"
+    "class Processor:\n"
+    "    def early_page_text_lower(self):\n"
+    "        return 'commercial auto declarations progressive'\n"
+    "assert routing.infer_policy_type_hint(Processor()) == 'commercial_auto'\n"
+    "kb = knowledge_base.CarrierKnowledgeBase()\n"
+    "context = hints.build_carrier_context(\n"
+    "    kb, early_text_lower=Processor().early_page_text_lower(),\n"
+    "    doc_type='declarations_page', policy_type='commercial_auto',\n"
+    "    extraction_goal='full_policy')\n"
+    "assert context.matched_carrier == 'PROGRESSIVE', context\n"
+    "assert context.carrier_hint_block, context\n"
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+_M3B_ROUTING_ENTRY_SCRIPTS = tuple(
+    f"import {module}\n" + _M3B_ROUTING_LAZY_CHECK
+    for module in (
+        "policyextract.routing",
+        "policyextract.prompting.knowledge_base",
+        "policyextract.prompting.extraction_hints",
+        "policyextract.pipeline.extraction_invoke",
+    )
+)
+
+_M3B_RUNNER_PREP_LIBRARY_IMPORTS = (
+    "import policyextract._util.ids as ids\n"
+    "import policyextract.pipeline.cache_keys as cache_keys\n"
+)
+_M3B_SOFT_LIMIT_CHECK = (
+    "from modules.extraction import host_config, host_hooks, pipeline\n"
+    "assert host_hooks.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
+    "assert pipeline.SoftTimeLimitExceeded is host_config.SoftTimeLimitExceeded\n"
+    "print('ok')"
+)
+_M3B_RUNNER_LIBRARY_IMPORTS = (
+    "import policyextract.pipeline.runner as runner\n"
+    "import policyextract.pipeline.extraction_outcomes as outcomes\n"
+    "import policyextract.pipeline.cache_version as cache_version\n"
+)
+# The application entry points reach the adapter through entry.py and the package.
+_M3B_RUNNER_ENTRY_SCRIPTS = (
+    "import modules.extraction.entry\nimport modules.extraction.pipeline as p\n"
+    "import policyextract.pipeline.runner as runner\n"
+    "assert issubclass(p.ExtractionPipeline, runner.ExtractionPipeline)\n"
+    "assert modules.extraction.entry.ExtractionPipeline is p.ExtractionPipeline\n"
+    "print('ok')",
+    "import modules.extraction.pipeline as p\nimport modules.extraction.entry\n"
+    "assert modules.extraction.entry.ExtractionPipeline is p.ExtractionPipeline\n"
+    "print('ok')",
+    "import modules.extraction.host_hooks\nimport policyextract.pipeline.runner\n"
+    "import modules.extraction.pipeline\nprint('ok')",
+)
+
+# Milestone 3d step 2: the coverage views are generated from the catalog and the
+# product manifests by policyextract.registry. The catalog and the registry import
+# neither the ontology, the prompts nor the profiles, and whichever module is
+# imported first, POLICY_TYPE_CONSTRAINTS['commercial_auto'] stays the Commercial
+# Auto module object.
+_M3D_CONSTRAINT_IDENTITY_CHECK = (
+    "from policyextract.ontology.registry import POLICY_TYPE_CONSTRAINTS\n"
+    "from policyextract.products.commercial_auto.ontology import (\n"
+    "    COMMERCIAL_AUTO_ALLOWED_FAMILIES,\n"
+    "    COMMERCIAL_AUTO_CONSTRAINT,\n"
+    ")\n"
+    "assert POLICY_TYPE_CONSTRAINTS['commercial_auto'] is COMMERCIAL_AUTO_CONSTRAINT\n"
+    "assert COMMERCIAL_AUTO_CONSTRAINT['allowed_families'] is COMMERCIAL_AUTO_ALLOWED_FAMILIES\n"
+    "print('ok')"
+)
+_M3D_NOTHING_ELSE_LOADED = (
+    "import sys\n"
+    "loaded = sorted(\n"
+    "    m for m in sys.modules\n"
+    "    if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    "    or m.startswith(('policyextract.ontology', 'policyextract.prompting',\n"
+    "                     'policyextract.pipeline', 'policyextract.validation',\n"
+    "                     'policyextract.products.product_profiles',\n"
+    "                     'policyextract.products.commercial_auto.profile'))\n"
+    ")\n"
+    "assert not loaded, loaded\n"
+)
+_M3D_REGISTRY_SCRIPTS = (
+    (
+        "import policyextract.catalog.types\n"
+        "from policyextract.catalog import iter_families\n"
+        "assert len(iter_families()) == 8\n"
+        + _M3D_NOTHING_ELSE_LOADED
+        + "assert 'policyextract.registry' not in sys.modules\n"
+        + _M3D_CONSTRAINT_IDENTITY_CHECK
+    ),
+    (
+        "from policyextract.registry import default_registry\n"
+        "assert default_registry().enabled_product_ids() == "
+        "('personal_auto', 'commercial_auto')\n"
+        + _M3D_NOTHING_ELSE_LOADED
+        + _M3D_CONSTRAINT_IDENTITY_CHECK
+    ),
+    (
+        "import policyextract.products.commercial_auto.manifest\n"
+        "import policyextract.registry.legacy_views\n"
+        + _M3D_NOTHING_ELSE_LOADED
+        + "import policyextract.ontology.vocabulary\n"
+        + _M3D_CONSTRAINT_IDENTITY_CHECK
+    ),
+    (
+        "import policyextract.products.personal_auto.manifest\n"
+        "import policyextract.ontology.normalization\n"
+        "import policyextract.products.product_profiles\n" + _M3D_CONSTRAINT_IDENTITY_CHECK
+    ),
+    (
+        "import policyextract.products.commercial_auto.ontology\n"
+        "import policyextract.registry\n"
+        "import policyextract.pipeline.cache_version\n" + _M3D_CONSTRAINT_IDENTITY_CHECK
+    ),
+)
+
+
+_NO_APPLICATION_LOADED = (
+    "import sys\n"
+    "leaked = sorted(\n"
+    "    m for m in sys.modules if m.split('.')[0] in {'core', 'modules', 'utils'}\n"
+    ")\n"
+    "assert not leaked, leaked\n"
+    "print('ok')"
+)
+
+# Each script imports library modules in a fresh interpreter and checks that they
+# load no application package (core, modules, utils).
 _IMPORT_ISOLATION_SCRIPTS = (
-    "import core.coverage_ontology; print('ok')",
+    "import policyextract.ontology.registry; print('ok')",
+    # Batch A: taxonomy, contract and redaction.
     (
-        "import modules.extraction\n"
-        "import modules.extraction.product_profiles\n"
-        "from modules.extraction.products.commercial_auto.ontology "
-        "import COMMERCIAL_AUTO_CONSTRAINT\n"
-        "import core.coverage_ontology\n"
-        "assert (\n"
-        "    core.coverage_ontology.POLICY_TYPE_CONSTRAINTS['commercial_auto']\n"
-        "    is COMMERCIAL_AUTO_CONSTRAINT\n"
+        "import policyextract._redaction\n"
+        "import policyextract.contract\n"
+        "import policyextract.taxonomy\n" + _NO_APPLICATION_LOADED
+    ),
+    # Batch B: the coverage ontology package and the Commercial Auto product ontology.
+    (
+        "import policyextract.products.commercial_auto.ontology\n"
+        "import policyextract.ontology.registry\n"
+        "import policyextract.ontology.vocabulary\n"
+        "import policyextract.ontology.normalization\n"
+        "import policyextract.ontology.display\n"
+        "import policyextract.ontology.limits\n" + _NO_APPLICATION_LOADED
+    ),
+    # Batch C: the canonical content model and the small helpers.
+    _BATCH_C_LIBRARY_IMPORTS + _NO_APPLICATION_LOADED,
+    # Milestone 3a: the provider contracts and the result cache.
+    "import policyextract.hooks\nimport policyextract.providers.base\n" + _NO_APPLICATION_LOADED,
+    "import policyextract.pdf\n" + _NO_APPLICATION_LOADED,
+    _M3B_LEAF_LIBRARY_IMPORTS + _NO_APPLICATION_LOADED,
+    _M3B_ASSEMBLY_LIBRARY_IMPORTS + _NO_APPLICATION_LOADED,
+    _M3B_PRODUCT_LIBRARY_IMPORTS + _NO_APPLICATION_LOADED,
+    *_M3B_PRODUCT_ENTRY_SCRIPTS,
+    _M3B_ROUTING_LIBRARY_IMPORTS + _NO_APPLICATION_LOADED,
+    *_M3B_ROUTING_ENTRY_SCRIPTS,
+    (
+        _M3B_RUNNER_PREP_LIBRARY_IMPORTS + "import sys\n"
+        "assert ids.new_correlation_id('extract').startswith('extract_')\n"
+        "assert cache_keys.extraction_result_cache_scope(None) == 'auto'\n" + _NO_APPLICATION_LOADED
+    ),
+    "import modules.extraction.host_hooks\nimport modules.extraction.pipeline\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    "import modules.extraction.pipeline\nimport modules.extraction.host_hooks\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    "import modules.extraction.host_config\nimport modules.extraction.host_hooks\n"
+    + _M3B_SOFT_LIMIT_CHECK,
+    (
+        _M3B_RUNNER_LIBRARY_IMPORTS + "import sys\n"
+        "assert runner.ExtractionPipeline(object())._reraise == ()\n"
+        "leaked = sorted(\n"
+        "    m for m in sys.modules\n"
+        "    if m.split('.')[0] in {'core', 'modules', 'utils', 'celery', 'sqlalchemy', 'loguru'}\n"
         ")\n"
+        "assert not leaked, leaked\n"
         "print('ok')"
     ),
-    (
-        "import core.coverage_ontology\n"
-        "import modules.extraction\n"
-        "import modules.extraction.product_profiles\n"
-        "from modules.extraction.products.commercial_auto.ontology "
-        "import COMMERCIAL_AUTO_CONSTRAINT\n"
-        "assert (\n"
-        "    core.coverage_ontology.POLICY_TYPE_CONSTRAINTS['commercial_auto']\n"
-        "    is COMMERCIAL_AUTO_CONSTRAINT\n"
-        ")\n"
-        "print('ok')"
-    ),
-    (
-        "from modules.extraction.products.commercial_auto.ontology "
-        "import COMMERCIAL_AUTO_CONSTRAINT\n"
-        "import modules.extraction.product_profiles\n"
-        "import core.coverage_ontology\n"
-        "assert (\n"
-        "    core.coverage_ontology.POLICY_TYPE_CONSTRAINTS['commercial_auto']\n"
-        "    is COMMERCIAL_AUTO_CONSTRAINT\n"
-        ")\n"
-        "print('ok')"
-    ),
+    *_M3B_RUNNER_ENTRY_SCRIPTS,
+    *_M3D_REGISTRY_SCRIPTS,
 )
 
 
@@ -224,7 +601,7 @@ def _fresh_python(script: str) -> subprocess.CompletedProcess:
     )
 
 
-def test_coverage_ontology_import_is_isolated_from_extraction_package_init():
+def test_library_import_orders_load_no_application_package():
     for script in _IMPORT_ISOLATION_SCRIPTS:
         result = _fresh_python(script)
         assert result.returncode == 0, result.stderr
@@ -232,7 +609,7 @@ def test_coverage_ontology_import_is_isolated_from_extraction_package_init():
 
 
 def test_personal_auto_does_not_request_unevaluated_verification():
-    from modules.extraction.validation import ValidationResult
+    from policyextract.validation import ValidationResult
 
     profile = get_product_profile("personal_auto")
     payload = {

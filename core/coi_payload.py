@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from core.database import Policy
-from core.policy_limits import format_policy_limits, resolve_policy_limits
-from utils.naic_utils import resolve_naic_number
+from policyextract._util.naic import resolve_naic_number
+from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 

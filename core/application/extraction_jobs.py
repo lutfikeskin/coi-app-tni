@@ -78,11 +78,12 @@ from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
 from core.customer_resolver import CustomerResolver
 from core.database import AppUser, Artifact, ExtractionRun, Job, get_session
-from core.document_taxonomy import DOCUMENT_TYPES
 from core.extraction_service import ExtractionService
 from core.logger import logger
 from core.platform.config import DEFAULT_MAX_OUTSTANDING_JOBS_PER_USER
-from core.platform.pdf_sandbox import SandboxedPdf, UnsafePdfError, read_pdf
+from core.platform.pdf_sandbox import UnsafePdfError, read_pdf
+from policyextract.pdf.sandbox import SandboxedPdf
+from policyextract.taxonomy import DOCUMENT_TYPES
 
 try:
     from celery.exceptions import SoftTimeLimitExceeded
@@ -93,9 +94,9 @@ except ImportError:  # pragma: no cover - celery is optional for web-only instal
 
 
 from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
-from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
-from modules.extraction.schemas import CLASSIFICATION_SCHEMA
-from modules.extraction.validation import (
+from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.prompting.schemas import CLASSIFICATION_SCHEMA
+from policyextract.validation import (
     SystemReviewResult,
     derive_system_review_disposition,
     derive_system_review_from_payload,

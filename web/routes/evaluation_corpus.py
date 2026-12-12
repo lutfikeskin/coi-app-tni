@@ -36,7 +36,7 @@ from core.application.extraction_review import (
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
-from core.policy_limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
 from web.htmx import HTMX_VARY_HEADERS, is_htmx_request, wants_partial_page
 from web.pdfjs import pdfjs_available
 from web.presenters.evaluation_corpus import (

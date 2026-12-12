@@ -1,0 +1,78 @@
+{
+  "accounting_scopes": {
+    "in_transaction_after": 0,
+    "opened": 2
+  },
+  "api_usage": [],
+  "app_events": [],
+  "caller_session_in_transaction_after": false,
+  "calls": [
+    {
+      "returned": {
+        "latency_ms": "<int>",
+        "model": "gemini-3.1-flash-lite",
+        "provider_request_id": null,
+        "text": "{\"policy_type\": \"commercial_auto\"}",
+        "usage": null
+      }
+    }
+  ],
+  "log_lines": [],
+  "other_warnings": [],
+  "retries": {
+    "by_correlation": {},
+    "last_call": 0
+  },
+  "sdk": {
+    "client_constructions": [
+      {
+        "api_key": "synthetic-gemini-key",
+        "http_options": {
+          "timeout": 120000
+        },
+        "kwargs": [
+          "api_key",
+          "http_options"
+        ]
+      }
+    ],
+    "deletes": [],
+    "generate_calls": [
+      {
+        "config": {
+          "max_output_tokens": 32768,
+          "response_mime_type": "application/json",
+          "response_schema": {
+            "properties": {
+              "policy_number": {
+                "type": "STRING"
+              },
+              "vehicles": {
+                "items": {
+                  "type": "STRING"
+                },
+                "type": "ARRAY"
+              }
+            },
+            "required": [
+              "policy_number"
+            ],
+            "type": "OBJECT"
+          },
+          "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
+          "temperature": 0.0,
+          "thinking_config": {
+            "thinking_level": "MINIMAL"
+          }
+        },
+        "contents": [
+          "synthetic classification prompt"
+        ],
+        "model": "gemini-3.1-flash-lite",
+        "open_accounting_transactions": 0
+      }
+    ],
+    "uploads": []
+  },
+  "sleeps": []
+}

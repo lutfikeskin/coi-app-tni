@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from core.coverage_ontology import COVERAGE_REGISTRY
+from policyextract.ontology.registry import COVERAGE_REGISTRY
 
 COVERAGE_IDENTITY_FIELDS = ("coverage_code", "vehicle_vin", "hnoa_basis", "hnoa_attached_to")
 NULLISH_IDENTITY_VALUES = frozenset({"", "null", "none", "n/a", "na"})
@@ -103,8 +103,9 @@ def normalize_policy_field(field: str, value):
     on an otherwise equivalent COI fixture.
     """
     if field in {"effective_date", "expiration_date"}:
-        from core.application.policy_normalization import normalize_ingestion_dates
         from core.application.errors import ApplicationValidationError
+        from core.application.policy_normalization import normalize_ingestion_dates
+
         dates = {field: value}
         try:
             normalize_ingestion_dates(dates)
@@ -155,8 +156,7 @@ def _coverage_field_prefix(row: dict) -> str:
 
 def _has_specific_coverage_identity(row):
     return any(
-        _identity_value(row.get(field)) is not None
-        for field in COVERAGE_IDENTITY_FIELDS[1:]
+        _identity_value(row.get(field)) is not None for field in COVERAGE_IDENTITY_FIELDS[1:]
     )
 
 
@@ -380,9 +380,7 @@ def compare_coverage_details(
 def compare_coverage_limits(extracted, golden):
     checks = compare_coverage_details(extracted, golden)
     errors = [
-        check.message
-        for check in checks
-        if not check.matched and check.critical and check.message
+        check.message for check in checks if not check.matched and check.critical and check.message
     ]
     warnings = [
         check.message
@@ -420,9 +418,7 @@ def compare_extraction_details(
                 expected=gold_val,
                 actual=ext_val,
                 message=(
-                    None
-                    if matched
-                    else f"CRITICAL {field}: expected '{gold_val}' got '{ext_val}'"
+                    None if matched else f"CRITICAL {field}: expected '{gold_val}' got '{ext_val}'"
                 ),
             )
         )

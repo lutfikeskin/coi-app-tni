@@ -1,19 +1,25 @@
-<div class="history-changes" role="table" aria-label="{% if entry.compact %}Premium field changes{% else %}Changed fields{% endif %}">
-  <div class="history-change history-change-heading" role="row">
-    <strong role="columnheader">Field</strong><strong role="columnheader">Before</strong><strong role="columnheader">After</strong>
-  </div>
-  {% for change in entry.changes %}
-  <div class="history-change{% if not change.show_in_minimal %} history-change-raw-only{% endif %}" role="row"{% if not change.show_in_minimal %} data-minimal-hidden="true"{% endif %}>
-    <strong role="cell">{{ change.field }}</strong>
-    <span role="cell" class="history-cell">
-      <span class="history-value-minimal">{{ change.old_value }}</span>
-    </span>
-    <span role="cell" class="history-cell">
-      <span class="history-value-minimal">{{ change.new_value }}</span>
-    </span>
-  </div>
-  {% endfor %}
-</div>
+<table class="history-changes" aria-label="{% if entry.compact %}Premium field changes{% else %}Changed fields{% endif %}">
+  <thead>
+    <tr class="history-change history-change-heading">
+      <th scope="col">Field</th>
+      <th scope="col">Before</th>
+      <th scope="col">After</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for change in entry.changes %}
+    <tr class="history-change{% if not change.show_in_minimal %} history-change-raw-only{% endif %}"{% if not change.show_in_minimal %} data-minimal-hidden="true"{% endif %}>
+      <th scope="row">{{ change.field }}</th>
+      <td class="history-cell">
+        <span class="history-value-minimal">{{ change.old_value }}</span>
+      </td>
+      <td class="history-cell">
+        <span class="history-value-minimal">{{ change.new_value }}</span>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
 {% if not entry.has_minimal_changes %}
 <p class="history-minimal-empty">No readable changes in this entry.</p>
 {% endif %}

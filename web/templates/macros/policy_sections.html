@@ -6,7 +6,7 @@
 
 {% macro read_head(section_id, title, count=none, edit_href="", can_edit=false, notice=none, notice_tone="success") -%}
 <div class="policy-section-head">
-  <h2 id="{{ section_id }}-title">{{ title }}</h2>
+  <h2 id="{{ section_id }}-title" tabindex="-1">{{ title }}</h2>
   {% if count is not none %}<span class="policy-section-count">{{ count }}</span>{% endif %}
   {% if notice %}<span class="policy-section-saved is-{{ notice_tone }}" role="status">{% if notice_tone == "success" %}<span aria-hidden="true">✓ </span>{% endif %}{{ notice }}</span>{% endif %}
   {% if can_edit and edit_href %}
@@ -17,7 +17,7 @@
 
 {% macro edit_head(section_id, title, save_label, cancel_href, count=none) -%}
 <div class="policy-section-head is-editing">
-  <h2 id="{{ section_id }}-title">{{ title }}</h2>
+  <h2 id="{{ section_id }}-title" tabindex="-1">{{ title }}</h2>
   {% if count is not none %}<span class="policy-section-count">{{ count }}</span>{% endif %}
   <span class="policy-section-changes" data-section-changes>No changes</span>
   <a class="policy-section-cancel" href="{{ cancel_href }}" hx-get="{{ cancel_href }}" hx-target="closest [data-policy-section]" hx-swap="outerHTML" hx-disable="this" data-section-cancel>Cancel</a>

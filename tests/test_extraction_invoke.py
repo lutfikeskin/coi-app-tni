@@ -1,10 +1,7 @@
 from unittest.mock import MagicMock
 
-from modules.extraction.extraction_invoke import invoke_extraction
-from modules.extraction.provider import (
-    OpaqueDocumentReference,
-    StructuredGenerationResult,
-)
+from policyextract.pipeline.extraction_invoke import invoke_extraction
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
 
 
 def test_invoke_coi_summary_request_type():
@@ -65,9 +62,9 @@ def test_unknown_goal_falls_back_to_full_policy_dispatch():
 
 
 def test_invoke_uses_passed_commercial_auto_profile_without_provider_types():
-    from modules.extraction.extraction_contract import EXTRACTION_MODEL, THINKING_LEVEL
-    from modules.extraction.product_profiles import COMMERCIAL_AUTO_PROFILE
-    from modules.extraction.prompts import get_extract_all_prompt
+    from policyextract.contract import EXTRACTION_MODEL, THINKING_LEVEL
+    from policyextract.products.product_profiles import COMMERCIAL_AUTO_PROFILE
+    from policyextract.prompting.prompts import get_extract_all_prompt
 
     transport = MagicMock()
     transport.generate_structured.return_value = StructuredGenerationResult(text="{}")

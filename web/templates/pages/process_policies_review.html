@@ -8,14 +8,17 @@
       <button
         type="button"
         class="review-help-tip"
+        popovertarget="review-help-tip-text"
+        popovertargetaction="show"
+        interestfor="review-help-tip-text"
         aria-label="Review tip"
-        aria-describedby="review-help-tip-text"
+        aria-expanded="false"
       >
         <span class="review-help-tip-mark" aria-hidden="true">i</span>
-        <span id="review-help-tip-text" class="review-help-tip-popover" role="tooltip">
-          Check the PDF against the extracted fields, correct anything needed, then save.
-        </span>
       </button>
+      <div id="review-help-tip-text" class="ui-toggletip-popover" popover="hint" role="tooltip">
+        Check the PDF against the extracted fields, correct anything needed, then save.
+      </div>
     </div>
   </div>
 </header>

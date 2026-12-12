@@ -27,7 +27,7 @@
   </summary>
   <div class="assignment-group-policies">
     <table class="policy-table compact-table">
-      <thead><tr><th>Policy</th><th>Type</th><th>Term</th></tr></thead>
+      <thead><tr><th scope="col">Policy</th><th scope="col">Type</th><th scope="col">Term</th></tr></thead>
       <tbody>
       {% for p in group.policies %}
         <tr>
@@ -83,7 +83,7 @@
     {% endif %}
     <div class="assignment-create">
       <h3>Or add a new person</h3>
-      <div class="form-grid" aria-label="Create new servicing contact">
+      <div class="form-grid" role="group" aria-label="Create new servicing contact">
         <label for="new-customer-first-name">First name
           <input id="new-customer-first-name" type="text" name="new_customer_first_name" value="" autocomplete="given-name">
         </label>

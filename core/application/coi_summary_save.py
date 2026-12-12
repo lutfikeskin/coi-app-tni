@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
 import copy
+from typing import Any
 
 from core.application.errors import ApplicationValidationError, FieldError
-from core.application.policy_normalization import is_unset_policy_type
-
-from core.application.policy_service_support import clean_limit_text, clean_text, merge_coi_policy_rows
-from core.policy_limits import COI_ROW_FLAT_LIMIT_KEYS, has_general_liability_from_flat
+from core.application.policy_service_support import (
+    clean_limit_text,
+    clean_text,
+    merge_coi_policy_rows,
+)
+from core.policy_limits import COI_ROW_FLAT_LIMIT_KEYS
+from policyextract.ontology.limits import has_general_liability_from_flat
+from policyextract.pipeline.policy_types import is_unset_policy_type
 
 
 def flatten_reviewed_coi_summary(payload: dict[str, Any]) -> dict[str, Any]:
@@ -19,7 +23,9 @@ def flatten_reviewed_coi_summary(payload: dict[str, Any]) -> dict[str, Any]:
     if not has_summary_rows:
         return payload
     if len(group_coi_summary_policies(summary)) > 1:
-        raise ApplicationValidationError("This document contains multiple policies. Upload a separate document for each policy.")
+        raise ApplicationValidationError(
+            "This document contains multiple policies. Upload a separate document for each policy."
+        )
     flattened = dict(payload)
     flattened.pop("coi_summary", None)
     classification = flattened.get("classification")
@@ -77,15 +83,20 @@ def build_coi_summary_extraction_payload(
             "effective_date_confidence": merged_row.get("effective_date_confidence"),
             "expiration_date": merged_row.get("expiration_date"),
             "expiration_date_confidence": merged_row.get("expiration_date_confidence"),
-            "insured_name": clean_text(merged_row.get("insured_name")) or clean_text(insured_summary.get("name")),
+            "insured_name": clean_text(merged_row.get("insured_name"))
+            or clean_text(insured_summary.get("name")),
             "insured_name_confidence": merged_row.get("insured_name_confidence"),
             "insured_address": clean_text(insured_summary.get("address")),
             "insured_city": clean_text(insured_summary.get("city")),
-            "insured_state_code": clean_text(insured_summary.get("state_code") or insured_summary.get("state")),
+            "insured_state_code": clean_text(
+                insured_summary.get("state_code") or insured_summary.get("state")
+            ),
             "insured_zip": clean_text(insured_summary.get("zip")),
             "premium": clean_text(merged_row.get("premium")),
             "premium_confidence": merged_row.get("premium_confidence"),
-            "financial_responsibility_name": clean_text((summary.get("producer") or {}).get("name")),
+            "financial_responsibility_name": clean_text(
+                (summary.get("producer") or {}).get("name")
+            ),
             **flat_limits,
             "liability_limit_confidence": clean_text(limits.get("liability_limit_confidence")),
             "cargo_limit_confidence": clean_text(limits.get("cargo_limit_confidence")),
@@ -98,8 +109,12 @@ def build_coi_summary_extraction_payload(
                 or "auto" in str(merged_row.get("policy_type") or "").lower()
             ),
             "document_type": extraction_result.get("classification", {}).get("document_type"),
-            "classification_confidence": extraction_result.get("classification", {}).get("confidence"),
-            "classification_signals": extraction_result.get("classification", {}).get("signals", []),
+            "classification_confidence": extraction_result.get("classification", {}).get(
+                "confidence"
+            ),
+            "classification_signals": extraction_result.get("classification", {}).get(
+                "signals", []
+            ),
         },
         "vehicles": copy.deepcopy(extraction_result.get("vehicles", [])),
         "drivers": copy.deepcopy(extraction_result.get("drivers", [])),
@@ -115,19 +130,35 @@ def build_coi_summary_extraction_payload(
 
 def _validate_coi_policy_rows(rows: list[dict]) -> None:
     from core.application.policy_normalization import normalize_ingestion_dates
-    from core.coverage_normalization import parse_ingestion_amount
+    from policyextract.ontology.normalization import parse_ingestion_amount
+
     seen = {}
     for row in rows:
         # COI row types describe coverages (e.g. auto liability and cargo),
         # which may legitimately share one policy number.
-        facts = {name: row.get(name) for name in ("carrier_name", "underwriter_name", "naic_number", "insured_name", "effective_date", "expiration_date")}
+        facts = {
+            name: row.get(name)
+            for name in (
+                "carrier_name",
+                "underwriter_name",
+                "naic_number",
+                "insured_name",
+                "effective_date",
+                "expiration_date",
+            )
+        }
         try:
             normalize_ingestion_dates(facts)
         except ApplicationValidationError:
             # A single malformed date is editable; contradictory rows are not.
             pass
-        facts.update({f"limits.{name}": value for name, value in (row.get("limits") or {}).items()
-                      if name in COI_ROW_FLAT_LIMIT_KEYS})
+        facts.update(
+            {
+                f"limits.{name}": value
+                for name, value in (row.get("limits") or {}).items()
+                if name in COI_ROW_FLAT_LIMIT_KEYS
+            }
+        )
         for name, value in facts.items():
             if value is None or str(value).strip() == "":
                 continue
@@ -138,7 +169,12 @@ def _validate_coi_policy_rows(rows: list[dict]) -> None:
                 except ValueError:
                     pass
             if name in seen and seen[name] != normalized:
-                raise ApplicationValidationError("The selected certificate policy has conflicting source facts. Correct the source document before saving.", field_errors=[FieldError("policy_number", "Conflicting policy rows cannot be combined.")])
+                raise ApplicationValidationError(
+                    "The selected certificate policy has conflicting source facts. Correct the source document before saving.",
+                    field_errors=[
+                        FieldError("policy_number", "Conflicting policy rows cannot be combined.")
+                    ],
+                )
             seen[name] = normalized
 
 
@@ -149,11 +185,15 @@ def prepare_single_policy_extraction(payload: dict) -> dict:
         return copy.deepcopy(payload)
     groups = group_coi_summary_policies(summary)
     if len(groups) > 1:
-        raise ApplicationValidationError("This document contains multiple policies. Upload a separate document for each policy.")
+        raise ApplicationValidationError(
+            "This document contains multiple policies. Upload a separate document for each policy."
+        )
     if not groups:
         raise ApplicationValidationError("No policy number was extracted from this certificate.")
     key, rows = next(iter(groups.items()))
     selected = build_coi_summary_extraction_payload(key, rows, summary, payload)
     selected.pop("coi_summary", None)
-    selected["policy_data_source"] = (selected.get("classification") or {}).get("document_type") or "certificate_of_insurance"
+    selected["policy_data_source"] = (selected.get("classification") or {}).get(
+        "document_type"
+    ) or "certificate_of_insurance"
     return selected
