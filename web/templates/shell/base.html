@@ -202,7 +202,7 @@
   </div>
   {% if agent_visible %}{% include "fragments/agent_panel.html" %}{% endif %}
   <dialog id="app-confirm-dialog" class="app-confirm-dialog" role="alertdialog" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message">
-    <form method="dialog">
+    <form hx-boost="false" method="dialog">
       <div class="app-confirm-head">
         <h2 id="app-confirm-title">Confirm action</h2>
       </div>
