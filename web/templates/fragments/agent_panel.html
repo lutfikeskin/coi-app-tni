@@ -1,25 +1,26 @@
 {# In-app assistant. Rendered outside #main-content so boosted navigation keeps it open. #}
+{% import "macros/ui.html" as ui %}
 <button id="agent-launcher" class="agent-launcher" type="button" aria-controls="agent-panel"
   aria-expanded="false" data-agent-shortcut="Ctrl+/">
-  <span class="agent-launcher-mark" aria-hidden="true">✦</span>
-  <span>Assistant</span>
+  <span class="agent-launcher-mark" aria-hidden="true">{{ ui.icon('sparkles') }}</span>
+  <span class="visually-hidden">Open </span><span>Assistant</span>
 </button>
 
 <section id="agent-panel" class="agent-panel" role="dialog" aria-modal="false"
   aria-labelledby="agent-panel-title" hidden>
   <header class="agent-header">
     <button id="agent-history-toggle" class="agent-icon-button" type="button" aria-controls="agent-history"
-      aria-expanded="false" title="Conversations" aria-label="Show conversations">☰</button>
+      aria-expanded="false" title="Conversations" aria-label="Show conversations">{{ ui.icon('menu') }}</button>
     <div class="agent-heading">
       <h2 id="agent-panel-title">Assistant</h2>
       <p id="agent-session-title" class="agent-session-title">New conversation</p>
     </div>
     <button id="agent-new" class="agent-icon-button" type="button" title="New conversation"
-      aria-label="New conversation">＋</button>
+      aria-label="New conversation">{{ ui.icon('plus') }}</button>
     <button id="agent-expand" class="agent-icon-button" type="button" title="Wider panel"
-      aria-label="Toggle wider panel" aria-pressed="false">⤢</button>
+      aria-label="Toggle wider panel" aria-pressed="false">{{ ui.icon('expand') }}</button>
     <button id="agent-close" class="agent-icon-button" type="button" title="Close (Esc)"
-      aria-label="Close assistant">✕</button>
+      aria-label="Close assistant">{{ ui.icon('x') }}</button>
   </header>
 
   <nav id="agent-history" class="agent-history" aria-label="Conversations" hidden>
@@ -35,6 +36,7 @@
   </nav>
 
   <div id="agent-notice" class="agent-notice" role="status" aria-live="polite" hidden></div>
+  <div id="agent-error" class="agent-error" role="alert" hidden></div>
 
   <div id="agent-log" class="agent-log" role="log" aria-live="polite" aria-relevant="additions"
     aria-label="Conversation">
@@ -42,7 +44,7 @@
       <p class="agent-empty-title">Ask about customers, policies and certificates.</p>
       <p class="agent-empty-body">Answers come from this application's records. Anything that changes data,
         such as creating a COI, waits for your confirmation.</p>
-      <div class="agent-suggestions" aria-label="Suggestions">
+      <div class="agent-suggestions" role="group" aria-label="Suggestions">
         <button type="button" class="agent-suggestion" data-page="policy">Summarize this policy</button>
         <button type="button" class="agent-suggestion" data-page="policy">What changed on this policy recently?</button>
         <button type="button" class="agent-suggestion" data-page="customer">List this customer's policies</button>
@@ -56,12 +58,12 @@
   </div>
 
   <form id="agent-composer" class="agent-composer" hx-boost="false" novalidate>
-    <div id="agent-hints" class="agent-hints" aria-label="Worth a look" hidden></div>
+    <div id="agent-hints" class="agent-hints" role="group" aria-label="Worth a look" hidden></div>
     <div id="agent-context" class="agent-context" hidden>
       <span class="agent-context-label">Context</span>
       <span id="agent-context-text"></span>
       <button id="agent-context-clear" type="button" class="agent-context-clear"
-        aria-label="Do not use this page as context">✕</button>
+        aria-label="Do not use this page as context">{{ ui.icon('x') }}</button>
     </div>
     <label class="visually-hidden" for="agent-input">Message the assistant</label>
     <textarea id="agent-input" name="message" rows="2" maxlength="8000"

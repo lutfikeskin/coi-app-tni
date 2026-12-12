@@ -54,8 +54,8 @@ The current contract identity is defined in [`policyextract/contract.py`](../pol
 | Extraction model | `gemini-3.1-flash-lite` |
 | Thinking level | `minimal` |
 | Contract version | `2026.09.30.1` |
-| Library version | `0.1.0` (`policyextract.__version__`) |
-| Fingerprint | `67359b84c12432e1`. Derived from the values above, the digest of the packaged `policyextract/resources/carrier_hints.json` (kept byte-identical to `data/carrier_hints.json` by `tests/library/test_moved_knowledge.py`), and, since Milestone 4, `CATALOG_VERSION`, every enabled product's version, the classifier's `policy_type` enum in its order and its `document_type` enum sorted (both from `CLASSIFICATION_SCHEMA` in `policyextract/prompting/schemas.py`). A library, catalog or product version bump, or a new classifier policy type or document type, changes it; reordering the document types does not (`tests/library/test_contract_fingerprint.py`) |
+| Library version | `1.0.0` (`policyextract.__version__`) |
+| Fingerprint | `9afdc9c7db474d76`. Derived from the values above, the digest of the packaged `policyextract/resources/carrier_hints.json` (kept byte-identical to `data/carrier_hints.json` by `tests/library/test_moved_knowledge.py`), and, since Milestone 4, `CATALOG_VERSION`, every enabled product's version, the classifier's `policy_type` enum in its order and its `document_type` enum sorted (both from `CLASSIFICATION_SCHEMA` in `policyextract/prompting/schemas.py`). A library, catalog or product version bump, or a new classifier policy type or document type, changes it; reordering the document types does not (`tests/library/test_contract_fingerprint.py`) |
 
 Each durable `ExtractionRun` is created before a provider call when persistence is available. It records contract/model identity, route, goal, status, bounded step metadata, token/cost/latency totals, and optional saved entity links. It does not store raw PDFs, raw model responses, or sensitive policy values in run metadata. Provider usage is accounted in `api_usage` and grouped by correlation ID.
 

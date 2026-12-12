@@ -183,3 +183,30 @@ def test_a_card_replaced_in_the_same_reply_is_marked_at_once(agent_page, agent_s
     expect(replaced).to_be_visible()
     expect(cards.first.locator("button")).to_have_count(0)
     expect(cards.last.locator("button", has_text="Generate COI")).to_be_enabled(timeout=15_000)
+
+
+def test_escape_dismisses_history_before_closing_panel(agent_page, agent_server):
+    errors = attach_console_collector(agent_page)
+    agent_page.goto(f"{agent_server['base_url']}/dashboard")
+    if agent_page.locator("#agent-panel").is_hidden():
+        agent_page.click("#agent-launcher")
+    expect(agent_page.locator("#agent-panel")).to_be_visible()
+
+    history_toggle = agent_page.locator("#agent-history-toggle")
+    history_nav = agent_page.locator("#agent-history")
+    history_toggle.click()
+    expect(history_nav).to_be_visible()
+    expect(history_toggle).to_have_attribute("aria-expanded", "true")
+
+    # First Escape closes the history drawer only and keeps the assistant open.
+    agent_page.keyboard.press("Escape")
+    expect(history_nav).to_be_hidden()
+    expect(history_toggle).to_have_attribute("aria-expanded", "false")
+    expect(history_toggle).to_be_focused()
+    expect(agent_page.locator("#agent-panel")).to_be_visible()
+
+    # Second Escape closes the panel and returns focus to the launcher.
+    agent_page.keyboard.press("Escape")
+    expect(agent_page.locator("#agent-panel")).to_be_hidden()
+    expect(agent_page.locator("#agent-launcher")).to_be_focused()
+    assert not errors

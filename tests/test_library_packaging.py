@@ -42,7 +42,7 @@ PACKAGING_DIR = REPO_ROOT / "packaging" / "policyextract"
 LICENSE_TEXT = (
     "Proprietary. All rights reserved. License terms to be provided by the copyright holder.\n"
 )
-DIST_INFO = "policyextract-0.1.0.dist-info"
+DIST_INFO = "policyextract-1.0.0.dist-info"
 
 
 def _pyproject() -> dict:
@@ -327,7 +327,7 @@ def test_a_second_library_job_checks_the_newest_dependency_versions() -> None:
 
 def test_the_unconstrained_install_differs_only_by_the_lock(tmp_path) -> None:
     python = tmp_path / "python"
-    wheel = tmp_path / "policyextract-0.1.0-py3-none-any.whl"
+    wheel = tmp_path / "policyextract-1.0.0-py3-none-any.whl"
     locked = install_command(python, wheel)
     latest = install_command(python, wheel, constrained=False)
     assert locked[locked.index("-c") + 1] == str(LOCK_FILE)

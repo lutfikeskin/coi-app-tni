@@ -32,6 +32,9 @@
       var el = elements[i];
       if (!el || !el.name || el.disabled) continue;
       if (SKIPPED_NAMES[el.name] || isSaveOnly(el.name)) continue;
+      // Ignore newly cloned, still-empty collection rows until the user types
+      // into them so adding a row does not trigger a spurious autosave morph.
+      if (typeof el.closest === 'function' && el.closest('[data-new-row]')) continue;
       var tag = (el.tagName || '').toUpperCase();
       var type = (el.type || '').toLowerCase();
       if (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) {

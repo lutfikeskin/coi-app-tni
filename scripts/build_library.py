@@ -22,7 +22,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LIBRARY_SOURCE = REPO_ROOT / "policyextract"
 PACKAGING_DIR = REPO_ROOT / "packaging" / "policyextract"
-PACKAGING_FILES = ("pyproject.toml", "README.md", "LICENSE")
+PACKAGING_FILES = ("pyproject.toml", "README.md", "LICENSE", "CHANGELOG.md")
 BUILD_DIR = REPO_ROOT / "artifacts" / "library-build"
 DIST_DIR = BUILD_DIR / "dist"
 # hatchling looks for a .gitignore from the build folder up to the repository root,

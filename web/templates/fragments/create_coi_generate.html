@@ -15,11 +15,19 @@
       <button
         type="button"
         class="coi-type-hint"
+        popovertarget="coi-type-help"
+        popovertargetaction="show"
+        interestfor="coi-type-help"
         aria-label="About COI types"
-        title="Additional Insured: standard COI. Certificate Holder: drops the 'also listed as additional insured' clause and clears the ADDL INSD column. Lienholder: pick covered vehicles and replace Cargo with Comp/Coll deductibles."
+        aria-expanded="false"
       >?</button>
+      <div id="coi-type-help" class="ui-toggletip-popover" popover="hint" role="tooltip">
+        <p><strong>Additional Insured:</strong> standard COI.</p>
+        <p><strong>Certificate Holder:</strong> drops the “also listed as additional insured” clause and clears the ADDL INSD column.</p>
+        <p><strong>Lienholder:</strong> pick covered vehicles and replace Cargo with Comp/Coll deductibles.</p>
+      </div>
     </div>
-    <div class="coi-radio-row" role="radiogroup" aria-label="COI Type">
+    <div class="coi-radio-row">
       <label class="coi-radio-option">
         <input
           type="radio"
@@ -102,7 +110,7 @@
 
   {% if coi.mode == 'single' and coi.selected_holder_name %}
   <input type="hidden" name="holder_email_present" value="1">
-  <div class="coi-holder-fields-block" data-coi-reset-root aria-labelledby="create-coi-holder-fields-heading">
+  <section class="coi-holder-fields-block" data-coi-reset-root aria-labelledby="create-coi-holder-fields-heading">
     <div class="coi-subsection-heading">
       <h4 id="create-coi-holder-fields-heading">Holder fields (this certificate)</h4>
       <button
@@ -110,7 +118,7 @@
         class="coi-reset-link"
         data-coi-reset-section
         title="Reset holder fields from the selected library record"
-      >Reset</button>
+      >Reset<span class="visually-hidden"> holder fields</span></button>
     </div>
     <fieldset class="holder-overlay">
       <legend class="visually-hidden">Certificate holder fields</legend>
@@ -140,7 +148,7 @@
       <p class="section-empty">Ad-hoc edits here are not saved to the holder library.</p>
       {% endif %}
     </fieldset>
-  </div>
+  </section>
   {% endif %}
 
   <section class="coi-card coi-editor-section coi-insured-section" data-coi-reset-root aria-labelledby="create-coi-insured-heading">
@@ -151,7 +159,7 @@
         class="coi-reset-link"
         data-coi-reset-section
         title="Reset insured and carrier fields from the policy"
-      >Reset</button>
+      >Reset<span class="visually-hidden"> insured details</span></button>
     </div>
     <fieldset class="insured-overlay">
       <legend class="visually-hidden">Insured and carrier</legend>
