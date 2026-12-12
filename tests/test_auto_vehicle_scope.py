@@ -38,11 +38,14 @@ def test_unassigned_damage_requires_operator(name, count):
     assert not result.payload["coverages"][-1].get("vehicle_vin")
 
 
+@pytest.mark.parametrize("product", ["commercial_auto", "personal_auto"])
 @pytest.mark.parametrize("copies", [False, True])
-def test_memo_general_amounts_after_vehicle_list_stay_unassigned(copies):
-    fixture, request, reply = _fixture("commercial_auto_coi")
+@pytest.mark.parametrize("count", [1, 2])
+def test_memo_general_amounts_after_vehicle_list_stay_unassigned(product, copies, count):
+    _, request, reply = _fixture("commercial_auto_coi")
     reply["classification"]["document_type"] = "memorandum"
-    vins = ["1" * 17, "2" * 17]
+    reply["classification"]["policy_type"] = product
+    vins = ["1" * 17, "2" * 17][:count]
     reply["vehicles"] = [
         {"vin": vin, "make": "Test", "model": "Demo", "year": 2024} for vin in vins
     ]
@@ -65,11 +68,10 @@ def test_memo_general_amounts_after_vehicle_list_stay_unassigned(copies):
             "MEMORANDUM",
             "Active vehicles",
             *vins,
-            "Policy coverage summary",
             "Comprehensive Deductible $1000 Collision Deductible $2500",
         ]
     )
-    result = Extractor(provider).extract(pdf, product=fixture.product, document_type="memorandum")
+    result = Extractor(provider).extract(pdf, product=product, document_type="memorandum")
     assert not provider.unexpected and not provider.unused_responses()
     assert result.disposition.value == "REVIEW"
     assert [f.code for f in result.findings] == ["VEHICLE_ASSIGNMENT_REQUIRED"] * 2
@@ -79,6 +81,56 @@ def test_memo_general_amounts_after_vehicle_list_stay_unassigned(copies):
         if c["coverage_code"] in {"COMP", "COLL"}
     ]
     assert sorted(rows) == [("COLL", 2500, None), ("COMP", 1000, None)]
+
+
+@pytest.mark.parametrize("direct_row", [False, True])
+def test_memo_checks_provider_vehicle_link_against_document(direct_row):
+    fixture, request, reply = _fixture("commercial_auto_coi")
+    reply["classification"]["document_type"] = "memorandum"
+    vin = "1" * 17
+    reply["vehicles"] = [{"vin": vin, "make": "Test", "model": "Demo", "year": 2024}]
+    reply["coverages"].append(
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "limit_structure": "deductible_only",
+            "limits": {},
+            "deductible": 500,
+            "vehicle_vin": vin,
+        }
+    )
+    provider = ReplayProvider({request: [json.dumps(reply)]})
+    line = f"{vin} Comprehensive Deductible $500" if direct_row else "Memo summary"
+    result = Extractor(provider).extract(
+        build_text_pdf(["MEMORANDUM", line]), product=fixture.product, document_type="memorandum"
+    )
+    rows = [c for c in result.payload["coverages"] if c["coverage_code"] == "COMP"]
+    assert len(rows) == 1 and rows[0]["deductible"] == 500
+    assert rows[0]["vehicle_vin"] == (vin if direct_row else None)
+    assert result.disposition.value == ("PASS" if direct_row else "REVIEW")
+
+
+def test_legacy_document_label_cannot_bypass_vehicle_review():
+    from core.application.policy_normalization import validate_extraction_candidate
+
+    with pytest.raises(ApplicationValidationError) as exc:
+        validate_extraction_candidate(
+            {
+                "policy": {"policy_type": "commercial_auto", "document_type": "policy_declaration"},
+                "coverages": [{"coverage_code": "COMP", "deductible": 500}],
+            }
+        )
+    assert exc.value.field_errors[0].code == "VEHICLE_ASSIGNMENT_REQUIRED"
+
+
+def test_policy_summary_does_not_choose_one_vehicle_or_use_waiver_as_collision():
+    from policyextract.ontology.registry import summarize_physical_damage
+
+    rows = [
+        {"coverage_code": code, "family": "physical_damage", "deductible": amount}
+        for code, amount in (("COMP", 500), ("COMP", 1000), ("COLL_WAIVER", 250))
+    ]
+    assert summarize_physical_damage(rows) == {"comp": "Exists"}
 
 
 def _schedule():

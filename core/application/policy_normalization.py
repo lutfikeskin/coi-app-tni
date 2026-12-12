@@ -166,7 +166,10 @@ def validate_ingestion_amounts(payload: dict) -> None:
 
 def requires_review_correction(finding) -> bool:
     """An unassigned row can stay in a draft but cannot become a policy fact."""
-    return finding.severity == "ERROR" or finding.code == "VEHICLE_ASSIGNMENT_REQUIRED"
+    return finding.severity == "ERROR" or finding.code in {
+        "VEHICLE_ASSIGNMENT_REQUIRED",
+        "DUPLICATE_VIN",
+    }
 
 
 def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = True):
@@ -199,6 +202,15 @@ def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = Tru
     profile = get_product_profile(policy.get("policy_type"), policy.get("document_type"))
     if profile is not None:
         findings.extend(profile.validate_result(view).findings)
+    elif fallback := get_product_profile(policy.get("policy_type")):
+        # Legacy document labels can predate today's routing taxonomy. They
+        # still need a valid vehicle assignment before a coverage can be saved.
+        findings.extend(
+            item
+            for item in fallback.validate_result(view).findings
+            if item.code
+            in {"VEHICLE_ASSIGNMENT_REQUIRED", "BROKEN_VEHICLE_REFERENCE", "DUPLICATE_VIN"}
+        )
     result = ValidationResult(tuple(findings))
     errors = [
         FieldError(item.field_path.removeprefix("policy."), item.message, item.code)

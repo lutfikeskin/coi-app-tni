@@ -42,6 +42,12 @@ Commercial Auto and Personal Auto are registered product profiles. Commercial Au
 
 The extraction strategy selector currently records `ONE_SHOT` for every route. `TARGETED` is a reserved strategy type and does not activate a separate mapping pass. Product-owned targeted verification is a separate, bounded post-validation step and may make one provider call when the Commercial Auto validator identifies eligible identifiers or unresolved coverage values. A failed or unusable verification response leaves the assembled payload intact and still runs final deterministic validation.
 
+## Vehicle coverage review
+
+Commercial Auto and Personal Auto require a vehicle for APD, COMP, COLL, GAP, COLL_WAIVER, TOWING_STORAGE, RENTAL and TOWING. A missing link raises `VEHICLE_ASSIGNMENT_REQUIRED` and sends the extraction to review, even with a single vehicle. The reviewer can save a draft, choose the vehicle or copy a coverage to another vehicle and enter its own deductible. Final save rechecks the edited rows and rejects missing, duplicate or invalid vehicle references.
+
+On a memorandum, an identifiable vehicle row can supply the COMP or COLL deductible. A general amount after a vehicle list cannot establish the link. A provider assignment that cannot be confirmed from a readable schedule also needs human confirmation. This includes scans with no usable text and some tables with separate VIN and deductible lines. A generic APD row needs confirmation on a memorandum. The parser preserves separate amounts and the reviewer can check them against the original.
+
 ## Provider boundary and contract identity
 
 `StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers`). Gemini SDK objects are confined to `policyextract/providers/gemini.py` (`GeminiProvider`); `google-genai` is an optional dependency of the library, and `policyextract.providers` does not import the adapter. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, reports usage and asks for budget through a `UsageMeter` (`policyextract/hooks.py`), and retries retryable provider failures up to two times. `modules/extraction/gemini_transport.py`: its `GeminiTransport` builds the provider with a `DatabaseUsageMeter` (`modules/extraction/host_hooks.py`), which records usage and enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.

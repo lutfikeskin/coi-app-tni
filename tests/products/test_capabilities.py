@@ -69,7 +69,9 @@ LEGACY_HOLDERS: dict[str, frozenset[str]] = {
     # memo_cargo_reefer and the memorandum gate of legacy_repairs
     caps.MEMO_CARGO_REEFER: frozenset({"commercial_auto", "commercial_package"}),
     # memo_physical_damage and the memorandum gate of legacy_repairs
-    caps.MEMO_PHYSICAL_DAMAGE: frozenset({"commercial_auto", "commercial_package"}),
+    caps.MEMO_PHYSICAL_DAMAGE: frozenset(
+        {"commercial_auto", "commercial_package", "personal_auto"}
+    ),
     # _util.premium_audit.audit_premium_vs_fleet: ("commercial_auto", "commercial_package")
     caps.PREMIUM_FLEET_AUDIT: frozenset({"commercial_auto", "commercial_package"}),
 }

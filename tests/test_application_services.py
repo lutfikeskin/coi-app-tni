@@ -233,7 +233,8 @@ def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
             "expiration_date": "03/04/2027",
             "um_stacked_effective_limit": 1000000,
         },
-        "coverages": [{"coverage_code": "COMP", "deductible": 0}],
+        "vehicles": [{"vin": "1" * 17, "year": 2024}],
+        "coverages": [{"coverage_code": "COMP", "deductible": 0, "vehicle_vin": "1" * 17}],
         "compliance": {"additional_insured": True},
         "extraction_audit": {"ontology_notes": ["reviewed"]},
         "product_extensions": {"commercial_auto.test_marker": "retained"},
@@ -246,9 +247,17 @@ def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
         review.save_reviewed(invalid)
     assert mock_db_session.query(Policy).count() == 0
 
+    unassigned = copy.deepcopy(payload)
+    unassigned["coverages"][0].pop("vehicle_vin")
+    with pytest.raises(ApplicationValidationError) as error:
+        review.save_reviewed(unassigned)
+    assert any(item.code == "VEHICLE_ASSIGNMENT_REQUIRED" for item in error.value.field_errors)
+    assert mock_db_session.query(Policy).count() == 0
+
     assert review.save_reviewed(payload).success
     mock_db_session.expire_all()
     policy = mock_db_session.query(Policy).one()
+    assert policy.coverages[0].vehicle.vin == "1" * 17
     assert policy.effective_date.isoformat() == "2026-03-04"
     assert policy.coverages[0].deductible == 0
     extras = json.loads(policy.extraction_extras)
@@ -266,7 +275,7 @@ def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
     extras = json.loads(mock_db_session.query(Policy).one().extraction_extras)
     assert extras["compliance"] == payload["compliance"]
     assert extras["other_module"] == {"keep": True}
-    assert extras["coverages_ontology"][0]["vehicle_vin"] is None
+    assert extras["coverages_ontology"][0]["vehicle_vin"] == "1" * 17
     assert extras["product_extensions"] == payload["product_extensions"]
     preview = review.preview(payload)
     assert not preview.diff_preview["is_changed"]

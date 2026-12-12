@@ -472,27 +472,13 @@ def summarize_pip(coverages):
 
 
 def summarize_physical_damage(coverages):
-    """
-    Returns dict: {'comp': '500', 'coll': '1000'}
-    """
+    """Only a uniform, known deductible can be displayed as a single amount."""
     phys = [c for c in coverages if c.get("family") == CoverageFamily.PHYSICAL_DAMAGE]
-    res = {}
-
-    comp = next((c for c in phys if "COMP" in (c.get("coverage_code") or "")), None)
-    if comp:
-        ded = comp.get("deductible")
-        if ded is not None:
-            res["comp"] = f"{ded}"
-        else:
-            # Look for "full glass" or similar logic if we had flags, defaulting to just Exists
-            res["comp"] = "Exists"
-
-    coll = next((c for c in phys if "COLL" in (c.get("coverage_code") or "")), None)
-    if coll:
-        ded = coll.get("deductible")
-        if ded is not None:
-            res["coll"] = f"{ded}"
-        else:
-            res["coll"] = "Exists"
-
-    return res if res else None
+    summary = {}
+    for code in ("COMP", "COLL"):
+        values = [row.get("deductible") for row in phys if row.get("coverage_code") == code]
+        if values:
+            amount = values[0]
+            uniform = amount is not None and all(v == amount for v in values)
+            summary[code.lower()] = str(amount) if uniform else "Exists"
+    return summary or None

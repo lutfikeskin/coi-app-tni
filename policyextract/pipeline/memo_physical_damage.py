@@ -61,7 +61,7 @@ def extract_memo_physical_damage_schedule(
     amounts: dict[tuple[str, str | None], set[int]] = {}
     audit = []
     for page_index, lines in _page_lines(processor):
-        text = normalize_memo_collapsed_text("\n".join(lines))
+        text = "\n".join(normalize_memo_collapsed_text(line) for line in lines)
         hits = _vin_positions(text, known_vins)
         labels = sorted(
             (match.start(), match.end(), code, coerce_limit_int(match[1]))
@@ -73,7 +73,10 @@ def extract_memo_physical_damage_schedule(
         vin = None
         for start, end, code, amount in labels:
             group = [(pos, value) for pos, value in hits if previous_end <= pos < start]
-            if len(group) == 1 and not text[group[0][0] + len(group[0][1]) : start].strip(" -:|"):
+            explicit = len(group) == 1 and not text[group[0][0] + len(group[0][1]) : start].strip(
+                " -:|"
+            )
+            if explicit:
                 vin = group[0][1]
             elif group or code == previous_code or text[previous_end:start].strip(" -:|/"):
                 vin = None
@@ -87,6 +90,8 @@ def extract_memo_physical_damage_schedule(
                         "status": "vehicle_row" if vin else "assignment_required",
                     }
                 )
+            if not explicit:
+                vin = None
             previous_end, previous_code = end, code
 
     coverages = []
@@ -188,23 +193,31 @@ def apply_memo_physical_damage_repairs(
             return
 
     coverages = result.get("coverages") or []
-    if coverages:
-        existing = list(final.get("coverages") or [])
-        # If a general amount was copied across the fleet by the provider,
-        # require confirmation instead of keeping those speculative links.
-        unscoped = {
-            (r["coverage_code"], r["deductible"]) for r in coverages if not r["vehicle_vin"]
-        }
-        scoped = {(r["coverage_code"], r["vehicle_vin"]) for r in coverages if r["vehicle_vin"]}
-        existing = [
-            c
-            for c in existing
-            if not isinstance(c, dict)
-            or not (
-                (c.get("coverage_code"), coerce_limit_int(c.get("deductible"))) in unscoped
-                and (c.get("coverage_code"), normalize_vin(c.get("vehicle_vin"))) not in scoped
+    existing = []
+    supported = {
+        (r["coverage_code"], r["vehicle_vin"], r["deductible"])
+        for r in coverages
+        if r["vehicle_vin"]
+    }
+    # The model may repeat a general deductible on every VIN, even on a
+    # scanned memo with no usable local text. Keep all distinct financial
+    # facts but require the operator to confirm any unsupported assignment.
+    unassigned = []
+    for row in final.get("coverages") or ():
+        if isinstance(row, dict) and row.get("coverage_code") in {"COMP", "COLL", "APD"}:
+            key = (
+                row["coverage_code"],
+                normalize_vin(row.get("vehicle_vin")),
+                coerce_limit_int(row.get("deductible")),
             )
-        ]
+            if key not in supported:
+                row = {**row, "vehicle_vin": None}
+                if row in unassigned:
+                    continue
+                unassigned.append(row)
+        existing.append(row)
+
+    if coverages:
         existing_keys = {
             (
                 c.get("coverage_code"),
@@ -228,7 +241,7 @@ def apply_memo_physical_damage_repairs(
                     "source": row.get("_backfill_source"),
                 }
             )
-        final["coverages"] = existing
+    final["coverages"] = existing
 
     policy = final.setdefault("policy", {})
     if result.get("comp_deductible") and not policy.get("comp_deductible"):
