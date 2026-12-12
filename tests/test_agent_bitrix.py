@@ -2824,8 +2824,8 @@ def test_remote_steps_run_after_the_transaction_closed(world):
     assert seen == {"in_transaction": False}
 
 
-def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
-    _, ids, context, runtime, fake = world
+def _prepare_comment(world):
+    _, ids, context, runtime, _ = world
 
     async def stream(messages, info):
         if any(p.part_kind == "tool-return" for m in messages for p in m.parts):
@@ -2846,6 +2846,12 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
         return [event async for event in service.stream(admission, command)]
 
     action = next(e for e in asyncio.run(turn()) if e["type"] == "action.proposed")["action"]
+    return service, session, action
+
+
+def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
+    fake = world[4]
+    service, session, action = _prepare_comment(world)
     assert not [call for call in fake.calls if call[0] == "crm.timeline.comment.add"]
     result = asyncio.run(service.confirm_action(session["id"], action["id"], "c" * 20))
     assert result["action_status"] == "executed"
@@ -2858,6 +2864,51 @@ def test_comment_is_posted_only_after_confirmation_with_a_signature(world):
     assert labels["Linked policies"]
     assert action["summary"]["title"] == "Add this comment to the policy deal?"
     assert _remote_audits(world[0]) == [("success", action["id"], {"source": "assistant"})]
+
+
+@pytest.mark.parametrize(
+    "first_response", ["timeout", "gateway", "missing_id", "rate_limit", "denied"]
+)
+def test_comment_retries_only_an_explicit_rate_limit(world, monkeypatch, first_response):
+    import requests
+
+    engine, _, _, runtime, fake = world
+    service, session, action = _prepare_comment(world)
+    attempts = 0
+
+    def post(url, **kwargs):
+        nonlocal attempts
+        assert url.endswith("/crm.timeline.comment.add.json")
+        attempts += 1
+        if attempts > 1:
+            return _Response({"result": 991})
+        if first_response == "timeout":
+            raise requests.Timeout()
+        if first_response == "missing_id":
+            return _Response({})
+        if first_response == "gateway":
+            return _Response({}, 502)
+        if first_response == "denied":
+            return _Response({"error": "ACCESS_DENIED"}, 403)
+        return _Response({"error": "QUERY_LIMIT_EXCEEDED"}, 429)
+
+    monkeypatch.setattr(fake, "post", post)
+    runtime.agent.crm_client = lambda: BitrixClient(
+        WEBHOOK, http_session=fake, min_interval=0, retry_delays=(0,), sleep=lambda _: None
+    )
+    result = asyncio.run(service.confirm_action(session["id"], action["id"], "c" * 20))
+    if first_response == "rate_limit":
+        assert attempts == 2
+        assert result["action_status"] == "executed"
+    else:
+        assert attempts == 1
+        assert result["action_status"] == "failed"
+        if first_response == "denied":
+            assert result["error_code"] == "crm.unavailable"
+        else:
+            assert result["error_code"] == "agent.action_outcome_unknown"
+            assert "check the deal timeline" in result["text"].lower()
+            assert _remote_audits(engine) == [("unknown", action["id"], {"source": "assistant"})]
 
 
 def _remote_audits(engine):

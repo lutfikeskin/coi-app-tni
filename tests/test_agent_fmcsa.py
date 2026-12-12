@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
 import requests
 
+from core import business_time
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.registry import build_default_registry
 from core.application.artifact_storage import InMemoryArtifactStore
@@ -717,8 +718,8 @@ def test_policy_and_customer_resolution_with_tenant_scoping_and_no_name_leak(tmp
             policy_number="T2-POL-1",
             insured_name="Secret Tenant 2 Carrier",
             carrier_name="Northland",
-            effective_date=date.today() - timedelta(days=10),
-            expiration_date=date.today() + timedelta(days=355),
+            effective_date=business_time.today() - timedelta(days=10),
+            expiration_date=business_time.today() + timedelta(days=355),
             extraction_extras=json.dumps({"compliance": {"dot_number": "3456789"}}),
         )
         session.add(t2_policy)
@@ -951,8 +952,8 @@ def test_cross_tenant_and_unrelated_policies_are_never_loaded_from_sql(tmp_path,
             policy_number="T2-DOT-MATCH",
             insured_name="Other Tenant Trucking",
             carrier_name="Northland",
-            effective_date=date.today() - timedelta(days=5),
-            expiration_date=date.today() + timedelta(days=360),
+            effective_date=business_time.today() - timedelta(days=5),
+            expiration_date=business_time.today() + timedelta(days=360),
             extraction_extras=json.dumps({"compliance": {"dot_number": "3456789"}}),
         )
         session.add(t2_policy)
@@ -1072,8 +1073,8 @@ def test_short_needle_skips_book_sql_scan_and_book_scan_limit_reports_limitation
                     policy_number=f"EXTRA-DOT-{idx}",
                     insured_name="Rebber United Group LLC",
                     carrier_name="Progressive",
-                    effective_date=date.today() - timedelta(days=5),
-                    expiration_date=date.today() + timedelta(days=360),
+                    effective_date=business_time.today() - timedelta(days=5),
+                    expiration_date=business_time.today() + timedelta(days=360),
                     extraction_extras=json.dumps({"compliance": {"dot_number": "3456789"}}),
                 )
             )
@@ -1155,8 +1156,8 @@ def test_snapshot_and_normalize_handle_mixed_tags_no_prefix_and_commas(tmp_path,
             policy_number="P-1",
             insured_name="Carrier LLC",
             carrier_name="Progressive",
-            effective_date=date.today() - timedelta(days=5),
-            expiration_date=date.today() + timedelta(days=360),
+            effective_date=business_time.today() - timedelta(days=5),
+            expiration_date=business_time.today() + timedelta(days=360),
             extraction_extras=json.dumps(extras),
         )
 
@@ -1216,8 +1217,8 @@ def test_resolve_local_reports_omitted_stored_carrier_ids_above_batch_limit(tmp_
                     policy_number=f"BATCH-{i}",
                     insured_name="Rebber United Group LLC",
                     carrier_name="Progressive",
-                    effective_date=date.today() - timedelta(days=5),
-                    expiration_date=date.today() + timedelta(days=360),
+                    effective_date=business_time.today() - timedelta(days=5),
+                    expiration_date=business_time.today() + timedelta(days=360),
                     extraction_extras=json.dumps({"compliance": {"dot_number": d}}),
                 )
             )
@@ -1340,8 +1341,8 @@ def test_different_insurer_on_file_ignores_expired_and_replaced_policies(tmp_pat
                 policy_number="NL-EXPIRED-1",
                 insured_name="Rebber United Group LLC",
                 carrier_name="Northland",
-                effective_date=date.today() - timedelta(days=400),
-                expiration_date=date.today() - timedelta(days=35),
+                effective_date=business_time.today() - timedelta(days=400),
+                expiration_date=business_time.today() - timedelta(days=35),
                 extraction_extras=json.dumps({"compliance": {"dot_number": "3456789"}}),
             )
         )

@@ -22,7 +22,13 @@ from pydantic import AfterValidator, Field, field_validator, model_validator
 
 from core import business_time
 from core.application.agent import crm_people
-from core.application.agent.actions import ActionRequest, ActionResult, ActionSpec, fingerprint
+from core.application.agent.actions import (
+    ActionRequest,
+    ActionResult,
+    ActionSpec,
+    RemoteOutcomeUnknown,
+    fingerprint,
+)
 from core.application.agent.contracts import (
     Evidence,
     FeatureSpec,
@@ -2858,11 +2864,19 @@ def post_comment(call: ToolCall, request: ActionRequest) -> ActionResult:
         _bad("The stored proposal is invalid.", "agent.action_invalid")
     fields = {"ENTITY_ID": payload["deal_id"], "ENTITY_TYPE": "deal", "COMMENT": payload["comment"]}
     try:
-        res = call.runtime.agent.crm_client().call("crm.timeline.comment.add", {"fields": fields})
+        res = call.runtime.agent.crm_client().call(
+            "crm.timeline.comment.add", {"fields": fields}, retry_refused_only=True
+        )
     except BitrixApiError as exc:
-        raise ProviderUnavailableError(
-            "Bitrix did not accept the comment. Try again.", error_code="crm.unavailable"
-        ) from exc
+        if exc.code:
+            raise ProviderUnavailableError(
+                "Bitrix refused the comment.", error_code="crm.unavailable"
+            ) from exc
+        res = {}
+    if not res.get("result"):
+        raise RemoteOutcomeUnknown(
+            "Bitrix did not confirm the comment. Check the deal timeline before trying again."
+        )
     return ActionResult(
         message=f"Added the comment to Bitrix deal #{payload['deal_id']}.",
         evidence=[Evidence("crm_deal", payload["deal_id"])],

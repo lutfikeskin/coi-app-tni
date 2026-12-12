@@ -21,7 +21,7 @@ from core.application.policy_lifecycle import resolve_policy_status
 from core.application.policy_query import PolicyQueryService
 from core.database import Customer, Policy
 from integrations import fmcsa as _fmcsa
-from utils.policy_number_utils import normalize_policy_number_for_matching as _npn
+from policyextract._util.policy_number import normalize_policy_number_for_matching as _npn
 
 filings_query_limit = _fmcsa.filings_query_limit
 FMCSA_BATCH_LIMIT, FMCSA_RESULT_LIMIT, FMCSA_TOOL_DEADLINE_SECONDS = 10, 24_576, 15.0

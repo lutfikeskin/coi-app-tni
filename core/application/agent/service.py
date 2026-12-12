@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from core.application.agent import contracts, markdown
 from core.application.agent.access import require_agent_access
-from core.application.agent.actions import ActionRegistry, ActionRequest
+from core.application.agent.actions import ActionRegistry, ActionRequest, RemoteOutcomeUnknown
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.logs import log_failure
 from core.application.agent.prompt import build_instructions, instructions_hash, page_context_note
@@ -305,10 +305,13 @@ class AgentService:
                     "agent.action_failed",
                     "The action could not be completed.",
                 )
+            audit_uncertain = spec.remote and isinstance(exc, RemoteOutcomeUnknown)
             with suppress(Exception):
 
                 def settle_failed(store: AgentStore) -> None:
                     store.settle_action(action_id, ok=False, outcome=None, error_code=code)
+                    if audit_uncertain:
+                        self._audit_remote(store.db, spec.action_type, action_id, "unknown")
 
                 await self.work(settle_failed, commit=True, require_active=False)
 
