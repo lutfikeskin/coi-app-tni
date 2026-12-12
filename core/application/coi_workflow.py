@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
+from core.application.coi_physical_damage import selected_physical_damage
 from core.application.document_issuances import record_certificate_issuance
 from core.application.policy_persistence import PolicyPersistenceService
 from core.audit import AuditActor, AuditService
@@ -23,7 +24,6 @@ from modules.coi import COIGenerator
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS
 from modules.coi.holders import build_full_address
 from policyextract._util.ids import new_correlation_id
-from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 
@@ -115,9 +115,9 @@ class COIWorkflowService:
             )
             if not veh_str:
                 veh_str = "[Selected Vehicles]"
-            limits = format_policy_limits(resolve_policy_limits(policy))
-            comp = limits.get("comp_deductible") or "\u2014"
-            coll = limits.get("coll_deductible") or "\u2014"
+            selected = selected_physical_damage(policy, selected_vehicle_objs)
+            comp = selected.comp or "\u2014"
+            coll = selected.coll or "\u2014"
             holder_token = (holder_name or "").strip() or "[Certificate Holder Name]"
             desc_lines.append(
                 f"{holder_token} is also listed as a Loss Payee for {veh_str} "

@@ -121,6 +121,7 @@ def is_known_review_reason_code(code: Any) -> bool:
 # personal_auto) and always recognized when reading persisted review summaries.
 SHARED_EXTENDED_VALIDATION_CODES = register_validation_codes(
     (
+        "VEHICLE_ASSIGNMENT_REQUIRED",
         "MISSING_CARRIER_NAME",
         "MISSING_EFFECTIVE_DATE",
         "MISSING_EXPIRATION_DATE",

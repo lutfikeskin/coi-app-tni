@@ -210,6 +210,75 @@ def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
             assert uow.session.query(Policy).count() == 0
 
 
+def test_vehicle_assignment_required_before_review_save(monkeypatch, tmp_path):
+    from tests.test_extraction_jobs import (
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
+
+    db_path = tmp_path / "vehicle-review.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="op@example.com")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="vehicle-review")
+    payload = _saveable_payload()
+    payload["classification"]["document_type"] = "memorandum"
+    payload["policy"].update(policy_type="commercial_auto", document_type="memorandum")
+    vins = ["1" * 17, "2" * 17]
+    payload["vehicles"] = [
+        {"vin": vin, "make": "Test", "model": "Demo", "year": 2024} for vin in vins
+    ]
+    payload["coverages"] = [
+        {
+            "coverage_code": "COMP",
+            "deductible": 1000,
+            "family": "physical_damage",
+            "limits": {},
+            "limit_structure": "deductible_only",
+        }
+    ]
+    _execute_with_payload(engine, store, job_uuid, payload)
+    path = f"/policies/process/jobs/{job_uuid}"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        page = client.get(f"{path}/review")
+        assert page.status_code == 200
+        assert "Which vehicle is covered?" in page.text
+        assert "Copy to another vehicle" in page.text
+        assert all(f'<option value="{vin}"' in page.text for vin in vins)
+        base = {
+            "_csrf": session.csrf_token,
+            "expected_draft_version": "0",
+            "coverages_present": "1",
+            "vehicles_present": "1",
+            "vehicles.0.vin": vins[0],
+            "vehicles.1.vin": vins[1],
+            "coverages.0.coverage_code": "COMP",
+            "coverages.0.deductible": "1000",
+            "coverages.0.vehicle_vin": "",
+        }
+        draft = client.post(f"{path}/review/draft", data=base)
+        assert draft.status_code == 200
+        base["expected_draft_version"] = "1"
+        blocked = client.post(f"{path}/save", data={**base, "idempotency_key": "missing-link"})
+        assert blocked.status_code == 400
+        assert "Choose the vehicle covered by this row" in blocked.text
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
+        saved = client.post(
+            f"{path}/save",
+            data={**base, "idempotency_key": "confirmed", "coverages.0.vehicle_vin": vins[1]},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        assert [(row.vehicle.vin, row.deductible) for row in policy.coverages] == [(vins[1], 1000)]
+
+
 def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, tmp_path):
     from core.application.extraction_jobs import ExtractionJobService
     from core.application.job_operations import JobOperationsService

@@ -24,6 +24,7 @@ from core.application.coi_own_name import (
     insured_holder_record,
     is_own_name,
 )
+from core.application.coi_physical_damage import selected_physical_damage
 from core.application.coi_workflow import COIWorkflowService
 from core.application.dto.coi import (
     COI_DESC_FONT_DEFAULT,
@@ -364,6 +365,7 @@ class CoiQueryService:
         cargo_disabled = cleaned_type == "Lienholder"
         vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
         selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
+        damage = selected_physical_damage(policy, selected_objs) if cargo_disabled else None
         has_gl = coverage_include_default(
             getattr(policy, "has_general_liability", None),
             payload.get("general_liability_limit"),
@@ -412,8 +414,8 @@ class CoiQueryService:
             if has_meaningful_limit(payload.get("reefer_deductible"))
             else REEFER_DED_DEFAULT
         )
-        comp_ded = _money_display(payload.get("comp_deductible"))
-        coll_ded = _money_display(payload.get("coll_deductible"))
+        comp_ded = damage.comp if damage else ""
+        coll_ded = damage.coll if damage else ""
         naic_number = (
             resolve_naic_number(
                 explicit_naic=getattr(policy, "naic_number", None),
@@ -434,6 +436,8 @@ class CoiQueryService:
             has_reefer=has_reefer,
             reefer_limit=reefer_limit,
             reefer_deductible=reefer_ded,
+            damage_issue=damage.issue if damage else "",
+            damage_scheduled=bool(damage and damage.scheduled),
             comp_deductible=comp_ded,
             coll_deductible=coll_ded,
             description=description,
@@ -485,6 +489,7 @@ class CoiQueryService:
         cargo_disabled = cleaned_type == "Lienholder"
         vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
         selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
+        damage = selected_physical_damage(policy, selected_objs) if cargo_disabled else None
 
         cargo_enabled = bool(coverage.has_cargo) and not cargo_disabled
         reefer_enabled = bool(coverage.has_reefer) and cargo_enabled
@@ -540,8 +545,14 @@ class CoiQueryService:
             has_reefer=reefer_enabled,
             reefer_limit=coverage.reefer_limit,
             reefer_deductible=coverage.reefer_deductible,
-            comp_deductible=coverage.comp_deductible,
-            coll_deductible=coverage.coll_deductible,
+            damage_issue=damage.issue if damage else "",
+            damage_scheduled=bool(damage and damage.scheduled),
+            comp_deductible=damage.comp
+            if damage and damage.scheduled
+            else coverage.comp_deductible,
+            coll_deductible=damage.coll
+            if damage and damage.scheduled
+            else coverage.coll_deductible,
             description=desc,
             description_dirty=dirty_out,
             desc_font_size=font_size,

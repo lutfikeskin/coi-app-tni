@@ -53,11 +53,11 @@ VIN_B = "2T1BURHE5JC000001"
 SHORT_VIN = "AB12345"
 LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate")
 
-# sha256 of the serialized findings of every _matrix() payload, frozen at 0e296716
-# (before this step) on Python 3.12 and 3.14.
+# Re-frozen with VEHICLE_ASSIGNMENT_REQUIRED. Omitting just that warning
+# reproduces both original digests from 0e296716.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "bbc2460ab3418e5c4ed4df25c0fed075640d405862f03b49cb236242cd32bd85",
-    "personal_auto": "6bfe99f15238208ec6542cef58f03150d178b229a608b1bf5ea73973ca72b736",
+    "commercial_auto": "c818e6a5a19696c1f503464f43f99f3f0fbd1a3cb886faa4de737ce6e7ac8174",
+    "personal_auto": "aa2702fe1503a6a86f8b75ff301a70a26572382d60efc2f232a00f534b36d0c2",
 }
 
 

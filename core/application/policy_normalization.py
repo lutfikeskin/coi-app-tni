@@ -164,6 +164,11 @@ def validate_ingestion_amounts(payload: dict) -> None:
         raise ApplicationValidationError("Correct the coverage amounts.", field_errors=errors)
 
 
+def requires_review_correction(finding) -> bool:
+    """An unassigned row can stay in a draft but cannot become a policy fact."""
+    return finding.severity == "ERROR" or finding.code == "VEHICLE_ASSIGNMENT_REQUIRED"
+
+
 def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = True):
     """Enforce final extraction invariants, with no provider or database calls."""
     import copy
@@ -198,7 +203,7 @@ def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = Tru
     errors = [
         FieldError(item.field_path.removeprefix("policy."), item.message, item.code)
         for item in result.findings
-        if item.severity == "ERROR"
+        if requires_review_correction(item)
     ]
     if errors and raise_on_error:
         raise ApplicationValidationError(

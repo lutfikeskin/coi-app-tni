@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from typing import Any
 
 from policyextract._util.vehicle import normalize_vin
@@ -21,18 +20,11 @@ _COLL_DED_RE = re.compile(
     r"collision\s+deductible\s*\$?\s*([0-9][0-9,]*)",
     flags=re.IGNORECASE,
 )
-_STANZA_RE = re.compile(
-    r"comprehensive\s+deductible\s*\$?\s*[0-9][0-9,]*"
-    r".{0,40}?"
-    r"collision\s+deductible\s*\$?\s*[0-9][0-9,]*",
-    flags=re.IGNORECASE | re.DOTALL,
-)
 
 
-def _modal_amount(values: list[int]) -> int | None:
-    if not values:
-        return None
-    return Counter(values).most_common(1)[0][0]
+def _common_amount(values: set[int]) -> str | None:
+    """A mixed schedule does not have a single policy deductible."""
+    return _money_display(next(iter(values))) if len(values) == 1 else None
 
 
 def _vin_positions(text: str, known_vins: set[str]) -> list[tuple[int, str]]:
@@ -51,105 +43,70 @@ def _vin_positions(text: str, known_vins: set[str]) -> list[tuple[int, str]]:
     return found
 
 
-def _stanza_deductibles(text: str) -> list[tuple[int, int | None, int | None]]:
-    """Return (start_index, comp_ded, coll_ded) for each Comp+Coll stanza."""
-    stanzas: list[tuple[int, int | None, int | None]] = []
-    for match in _STANZA_RE.finditer(text):
-        block = match.group(0)
-        comp_match = _COMP_DED_RE.search(block)
-        coll_match = _COLL_DED_RE.search(block)
-        stanzas.append(
-            (
-                match.start(),
-                coerce_limit_int(comp_match.group(1)) if comp_match else None,
-                coerce_limit_int(coll_match.group(1)) if coll_match else None,
-            )
-        )
-    return stanzas
-
-
 def extract_memo_physical_damage_schedule(
     processor,
     vehicles: list[dict] | None = None,
 ) -> dict[str, Any]:
-    """Map VINs to Comp/Coll deductibles from ACTIVE VEHICLES schedule text.
+    """Accept a deductible on an explicit VIN row, never fan it out to a list.
 
-    Each deductible stanza applies to VINs that appear after the previous stanza
-    and at or before the current stanza start.
+    Keep unlabeled amounts as unassigned rows for the operator. Reset at page
+    boundaries. A second amount for the same vehicle/code is a disagreement,
+    not permission to silently replace the first one.
     """
     known_vins = {
         normalize_vin(v.get("vin"))
         for v in (vehicles or [])
         if isinstance(v, dict) and normalize_vin(v.get("vin"))
     }
-    if not known_vins:
-        return {"coverages": [], "comp_deductible": None, "coll_deductible": None}
-
-    vin_comp: dict[str, int] = {}
-    vin_coll: dict[str, int] = {}
-    audit: list[dict[str, Any]] = []
-
+    amounts: dict[tuple[str, str | None], set[int]] = {}
+    audit = []
     for page_index, lines in _page_lines(processor):
         text = normalize_memo_collapsed_text("\n".join(lines))
-        vin_hits = _vin_positions(text, known_vins)
-        stanzas = _stanza_deductibles(text)
-        if not vin_hits or not stanzas:
-            continue
+        hits = _vin_positions(text, known_vins)
+        labels = sorted(
+            (match.start(), match.end(), code, coerce_limit_int(match[1]))
+            for code, pattern in (("COMP", _COMP_DED_RE), ("COLL", _COLL_DED_RE))
+            for match in pattern.finditer(text)
+        )
+        previous_end = 0
+        previous_code = None
+        vin = None
+        for start, end, code, amount in labels:
+            group = [(pos, value) for pos, value in hits if previous_end <= pos < start]
+            if len(group) == 1 and not text[group[0][0] + len(group[0][1]) : start].strip(" -:|"):
+                vin = group[0][1]
+            elif group or code == previous_code or text[previous_end:start].strip(" -:|/"):
+                vin = None
+            # Only the adjacent second label of a pair can share the first one's VIN.
+            if amount is not None:
+                amounts.setdefault((code, vin), set()).add(amount)
+                audit.append(
+                    {
+                        "page_index": page_index,
+                        "coverage_code": code,
+                        "status": "vehicle_row" if vin else "assignment_required",
+                    }
+                )
+            previous_end, previous_code = end, code
 
-        prev_end = -1
-        for stanza_start, comp, coll in stanzas:
-            group = [vin for pos, vin in vin_hits if prev_end < pos < stanza_start]
-            # Include VINs that appear immediately before the stanza on the same
-            # glued line (pos can equal stanza_start only if mis-ordered; keep <).
-            if not group:
-                continue
-            for vin in group:
-                if comp is not None:
-                    vin_comp[vin] = comp
-                if coll is not None:
-                    vin_coll[vin] = coll
-            audit.append(
-                {
-                    "page_index": page_index,
-                    "vins": group,
-                    "comp_deductible": comp,
-                    "coll_deductible": coll,
-                }
-            )
-            prev_end = stanza_start
-
-    coverages: list[dict[str, Any]] = []
-    for vin in sorted(set(vin_comp) | set(vin_coll)):
-        if vin in vin_comp:
+    coverages = []
+    for (code, vin), values in amounts.items():
+        for amount in sorted(values):
             coverages.append(
                 {
-                    "coverage_code": "COMP",
+                    "coverage_code": code,
                     "family": "physical_damage",
                     "limit_structure": "deductible_only",
                     "limits": {},
-                    "deductible": vin_comp[vin],
-                    "vehicle_vin": vin,
+                    "deductible": amount,
+                    "vehicle_vin": vin if len(values) == 1 else None,
                     "_backfill_source": "memo.physical_damage_schedule",
                 }
             )
-        if vin in vin_coll:
-            coverages.append(
-                {
-                    "coverage_code": "COLL",
-                    "family": "physical_damage",
-                    "limit_structure": "deductible_only",
-                    "limits": {},
-                    "deductible": vin_coll[vin],
-                    "vehicle_vin": vin,
-                    "_backfill_source": "memo.physical_damage_schedule",
-                }
-            )
-
-    out: dict[str, Any] = {
-        "coverages": coverages,
-        "comp_deductible": _money_display(_modal_amount(list(vin_comp.values()))),
-        "coll_deductible": _money_display(_modal_amount(list(vin_coll.values()))),
-    }
+    out: dict[str, Any] = {"coverages": coverages}
+    for code in ("COMP", "COLL"):
+        totals = {r["deductible"] for r in coverages if r["coverage_code"] == code}
+        out[f"{code.lower()}_deductible"] = _common_amount(totals)
     if audit:
         out["_audit"] = audit
     return out
@@ -233,16 +190,32 @@ def apply_memo_physical_damage_repairs(
     coverages = result.get("coverages") or []
     if coverages:
         existing = list(final.get("coverages") or [])
+        # If a general amount was copied across the fleet by the provider,
+        # require confirmation instead of keeping those speculative links.
+        unscoped = {
+            (r["coverage_code"], r["deductible"]) for r in coverages if not r["vehicle_vin"]
+        }
+        scoped = {(r["coverage_code"], r["vehicle_vin"]) for r in coverages if r["vehicle_vin"]}
+        existing = [
+            c
+            for c in existing
+            if not isinstance(c, dict)
+            or not (
+                (c.get("coverage_code"), coerce_limit_int(c.get("deductible"))) in unscoped
+                and (c.get("coverage_code"), normalize_vin(c.get("vehicle_vin"))) not in scoped
+            )
+        ]
         existing_keys = {
             (
                 c.get("coverage_code"),
                 normalize_vin(c.get("vehicle_vin")),
+                coerce_limit_int(c.get("deductible")),
             )
             for c in existing
             if isinstance(c, dict)
         }
         for row in coverages:
-            key = (row.get("coverage_code"), normalize_vin(row.get("vehicle_vin")))
+            key = (row["coverage_code"], row["vehicle_vin"], row["deductible"])
             if key in existing_keys:
                 continue
             entry = {k: v for k, v in row.items() if k != "_backfill_source"}

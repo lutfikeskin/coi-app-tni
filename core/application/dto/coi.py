@@ -103,6 +103,8 @@ class CoiComposeDefaults:
     has_reefer: bool = False
     reefer_limit: str = ""
     reefer_deductible: str = ""
+    damage_issue: str = ""
+    damage_scheduled: bool = False
     comp_deductible: str = ""
     coll_deductible: str = ""
     description: str = ""

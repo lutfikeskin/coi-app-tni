@@ -29,6 +29,7 @@ from core.application.coi_own_name import (
     is_own_name,
     validate_own_name_holder,
 )
+from core.application.coi_physical_damage import resolve_lienholder_input
 from core.application.coi_query import normalize_holder_names
 from core.application.coi_workflow import (
     COIGeneratedInterest,
@@ -187,6 +188,8 @@ class CoiCompositionService:
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
         coverage_input = coverage or CoiCoverageFormInput()
+        if cleaned_type == "Lienholder":
+            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
         payload, holder = self._compose_payload_and_holder(
             policy=policy,
             holder=holder,
@@ -348,6 +351,8 @@ class CoiCompositionService:
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
         coverage_input = coverage or CoiCoverageFormInput()
+        if cleaned_type == "Lienholder":
+            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
         base_payload, _ = self._compose_payload_and_holder(
             policy=policy,
             holder=dict(resolved[0]),
@@ -451,6 +456,8 @@ class CoiCompositionService:
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
         coverage_input = coverage or CoiCoverageFormInput()
+        if cleaned_type == "Lienholder":
+            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
         payload, holder = self._compose_payload_and_holder(
             policy=policy,
             holder=holder,

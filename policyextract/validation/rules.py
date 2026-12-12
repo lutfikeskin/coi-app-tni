@@ -33,6 +33,7 @@ from policyextract.ontology.registry import (
     coverage_rejection_reason_code,
     is_coverage_allowed_for_policy_type,
 )
+from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
 
 from .result import ValidationFinding, ValidationResult
 
@@ -669,6 +670,17 @@ def validate_vehicle_references(
         row = coverage if isinstance(coverage, dict) else {}
         raw_vin = row.get("vehicle_vin")
         if not is_present(raw_vin):
+            code = row.get("coverage_code")
+            if isinstance(code, str) and code in VEHICLE_REQUIRED_CODES:
+                findings.append(
+                    finding(
+                        "VEHICLE_ASSIGNMENT_REQUIRED",
+                        f"coverages[{index}].vehicle_vin",
+                        f"coverage[{index}]",
+                        "Choose the vehicle covered by this row. Check the document before assigning it.",
+                        severity="WARNING",
+                    )
+                )
             continue
         reference = normalize_vin(raw_vin)
         if rules.pre_standard_vins:

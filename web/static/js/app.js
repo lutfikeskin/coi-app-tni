@@ -117,6 +117,30 @@
     }
   });
 
+  // Vehicle rows and their VINs can change without a server round trip.
+  // Keep stale selections visible so a deleted vehicle cannot silently rebind.
+  document.addEventListener('focusin', (event) => {
+    const select = event.target;
+    if (!select.matches('select[data-review-vehicle]')) return;
+    const selected = select.value;
+    const options = new Map();
+    select.form.querySelectorAll('[data-vehicle-row]').forEach((row) => {
+      const read = (key) => row.querySelector('[name$=".' + key + '"]')?.value.trim() || '';
+      const vin = read('vin').toUpperCase();
+      if (!vin) return;
+      const label = [read('year'), read('make'), read('model'), vin].filter(Boolean).join(' ');
+      options.set(vin, options.has(vin) ? null : label);
+    });
+    select.options.length = 1;
+    options.forEach((label, vin) => {
+      if (label) select.add(new Option(label, vin));
+    });
+    if (selected && !options.get(selected)) {
+      select.add(new Option(selected + ' (check VIN)', selected));
+    }
+    select.value = selected;
+  });
+
   const addEditorRow = ({
     addButton,
     editorSelector,
@@ -245,7 +269,8 @@
       });
       return;
     }
-    const addCoverage = event.target.closest('[data-add-coverage]');
+    const copyCoverage = event.target.closest('[data-copy-coverage]');
+    const addCoverage = event.target.closest('[data-add-coverage]') || copyCoverage;
     if (addCoverage) {
       addEditorRow({
         addButton: addCoverage,
@@ -258,6 +283,17 @@
         removeSelector: '[data-remove-coverage]',
         removeLabel: 'coverage',
       });
+      if (copyCoverage) {
+        const source = copyCoverage.closest('[data-coverage-row]');
+        const added = copyCoverage.closest('[data-coverage-editor]').querySelector('[data-coverage-rows]').lastElementChild;
+        added.querySelectorAll('[name]').forEach((input) => {
+          const key = input.name.split('.').pop();
+          if (key !== 'vehicle_vin') input.value = source.querySelector('[name$=".' + key + '"]').value;
+        });
+        const vehicle = added.querySelector('[data-review-vehicle]');
+        vehicle.focus();
+        vehicle.dispatchEvent(new Event('input', { bubbles: true }));
+      }
       return;
     }
     const removeCoverage = event.target.closest('[data-remove-coverage]');

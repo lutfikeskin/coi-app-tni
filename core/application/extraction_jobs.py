@@ -1759,7 +1759,10 @@ class ExtractionJobService:
                 hydrated["additional_interests"] = preview.prepared_candidate[
                     "additional_interests"
                 ]
-            from core.application.policy_normalization import validate_extraction_candidate
+            from core.application.policy_normalization import (
+                requires_review_correction,
+                validate_extraction_candidate,
+            )
 
             validation = validate_extraction_candidate(
                 preview.prepared_candidate, raise_on_error=False
@@ -1784,7 +1787,7 @@ class ExtractionJobService:
                     if not re.match(r"(vehicles|coverages)\[", path)
                 }
                 for item in validation.findings:
-                    if item.severity != "ERROR":
+                    if not requires_review_correction(item):
                         continue
                     path = item.field_path.removeprefix("policy.").replace(".limits.", ".")
                     match = re.fullmatch(r"(vehicles|coverages)\[(\d+)\]\.(.+)", path)

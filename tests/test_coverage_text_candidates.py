@@ -206,8 +206,8 @@ def test_apply_candidates_deduplicates_physical_damage_by_semantic_identity():
     apply_coverage_text_candidates(final, list(reversed(candidates)), "commercial_auto")
 
     rows = {(row["coverage_code"], row.get("vehicle_vin")): row for row in final["coverages"]}
-    assert rows[("COMP", "W1Y40BHY3NT108525")]["deductible"] == 1000
-    assert rows[("COLL", "W1Y40BHY3NT108525")]["deductible"] == 1000
+    assert rows[("COMP", None)]["deductible"] == 1000
+    assert rows[("COLL", None)]["deductible"] == 1000
     assert len(candidates) == 2  # Premium rows are no longer repair candidates.
 
 
@@ -398,7 +398,7 @@ def test_vinless_row_is_not_the_sole_vin_vehicle_row_when_there_are_more_vehicle
     comp_vins = [
         row.get("vehicle_vin") for row in final["coverages"] if row["coverage_code"] == "COMP"
     ]
-    assert comp_vins == [None, "W1Y40BHY3NT108525"]
+    assert comp_vins == [None, None]
 
 
 @pytest.mark.parametrize(("code", "candidate_code"), [("UM_BI", "UM_CSL"), ("UIM_BI", "UIM_CSL")])

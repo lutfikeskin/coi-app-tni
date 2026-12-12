@@ -99,12 +99,17 @@
       </label>
       {% if coi.compose.cargo_disabled %}
       <p class="section-empty">Cargo is disabled for Lienholder certificates (Comp/Coll use that box).</p>
+      {% if coi.compose.damage_issue %}
+      <p class="form-notice notice-error" role="alert">{{ coi.compose.damage_issue }}</p>
+      {% elif coi.compose.damage_scheduled %}
+      <p class="section-empty">Deductibles follow the selected vehicles. Correct the policy to change them.</p>
+      {% endif %}
       <div class="coi-coverage-nested">
         <label for="comp-deductible">Comp deductible
-          <input id="comp-deductible" type="text" name="comp_deductible" value="{{ coi.compose.comp_deductible }}">
+          <input id="comp-deductible" type="text" name="comp_deductible" value="{{ coi.compose.comp_deductible }}"{% if coi.compose.damage_scheduled %} readonly{% endif %}>
         </label>
         <label for="coll-deductible">Collision deductible
-          <input id="coll-deductible" type="text" name="coll_deductible" value="{{ coi.compose.coll_deductible }}">
+          <input id="coll-deductible" type="text" name="coll_deductible" value="{{ coi.compose.coll_deductible }}"{% if coi.compose.damage_scheduled %} readonly{% endif %}>
         </label>
       </div>
       {% else %}

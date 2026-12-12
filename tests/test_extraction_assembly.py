@@ -186,8 +186,8 @@ def test_assembly_repairs_progressive_candidates(monkeypatch):
     assert by_code["UIM_CSL"]["limits"] == {"combined_single_limit": 100000}
     assert by_code["COMP"]["deductible"] == 1000
     assert by_code["COLL"]["deductible"] == 1000
-    assert by_code["COMP"]["vehicle_vin"] == "W1Y40BHY3NT108525"
-    assert by_code["COLL"]["vehicle_vin"] == "W1Y40BHY3NT108525"
+    assert by_code["COMP"]["vehicle_vin"] is None
+    assert by_code["COLL"]["vehicle_vin"] is None
     assert by_code["RENTAL"]["limits"] == {"per_occurrence": 40}
     audit = result["extraction_audit"]["coverage_text_candidates"]
     assert {row["coverage_code"] for row in audit} >= {
@@ -340,10 +340,12 @@ def test_coi_summary_single_policy_enriches_memo_comp_coll_and_synthesizes_flats
     assert "CARGO_REEFER" in codes
     assert "AUTO_LIAB_CSL" in codes
     assert "MED_PAY" in codes
-    for row in result["coverages"]:
-        if row.get("coverage_code") in {"COMP", "COLL"}:
-            assert row.get("display_name")
-            assert row.get("vehicle_vin")
+    physical = [r for r in result["coverages"] if r["coverage_code"] in {"COMP", "COLL"}]
+    assert all(r.get("display_name") for r in physical)
+    assert {r.get("vehicle_vin") for r in physical} == {
+        None,
+        ctx.extracted_data["vehicles"][1]["vin"],
+    }
 
 
 def test_coi_summary_multi_policy_skips_shared_synthesize():

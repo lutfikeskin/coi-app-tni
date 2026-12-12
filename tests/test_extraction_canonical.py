@@ -2,31 +2,17 @@
 
 from core.extraction_canonical import canonicalize_extraction_payload
 from policyextract.ontology.limits import apply_derived_limit_display
-from policyextract.pipeline.canonical import bind_single_vehicle_coverage_vins
 
 
-def test_bind_single_vehicle_coverage_vins_attaches_physical_damage_rows():
-    coverages = [
-        {"coverage_code": "COMP", "family": "physical_damage", "deductible": 1000},
-        {"coverage_code": "COLL", "family": "physical_damage", "deductible": 1000},
-        {"coverage_code": "AUTO_LIAB_CSL", "family": "auto_liability"},
-    ]
-    vehicles = [{"vin": "W1Y40BHY3NT108525"}]
-
-    bind_single_vehicle_coverage_vins(coverages, vehicles)
-
-    assert coverages[0]["vehicle_vin"] == "W1Y40BHY3NT108525"
-    assert coverages[1]["vehicle_vin"] == "W1Y40BHY3NT108525"
-    assert "vehicle_vin" not in coverages[2]
-
-
-def test_bind_single_vehicle_coverage_vins_skips_multiple_vehicles():
-    coverages = [{"coverage_code": "COMP", "family": "physical_damage"}]
-    vehicles = [{"vin": "VIN1"}, {"vin": "VIN2"}]
-
-    bind_single_vehicle_coverage_vins(coverages, vehicles)
-
-    assert "vehicle_vin" not in coverages[0]
+def test_evaluation_does_not_manufacture_a_link_to_the_only_vehicle():
+    payload = {
+        "coverages": [
+            {"coverage_code": code, "family": "physical_damage", "deductible": 1000}
+            for code in ("COMP", "COLL")
+        ],
+        "vehicles": [{"vin": "1" * 17}],
+    }
+    assert canonicalize_extraction_payload(payload)["coverages"] == payload["coverages"]
 
 
 def test_apply_derived_limit_display_overwrites_flat_fields():

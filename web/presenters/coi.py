@@ -121,6 +121,8 @@ class CoiComposeView:
     has_reefer: bool
     reefer_limit: str
     reefer_deductible: str
+    damage_issue: str
+    damage_scheduled: bool
     comp_deductible: str
     coll_deductible: str
     description: str
@@ -864,6 +866,8 @@ def _present_compose(
         has_reefer=defaults.has_reefer,
         reefer_limit=defaults.reefer_limit,
         reefer_deductible=defaults.reefer_deductible,
+        damage_issue=defaults.damage_issue,
+        damage_scheduled=defaults.damage_scheduled,
         comp_deductible=defaults.comp_deductible,
         coll_deductible=defaults.coll_deductible,
         description=defaults.description,
