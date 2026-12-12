@@ -51,6 +51,7 @@ class CorpusJobView:
     carrier: str
     tier: str
     compare_mode: str
+    golden_version: str
 
 
 @dataclass(frozen=True)
@@ -104,9 +105,7 @@ def present_corpus_intake(
     max_bytes_label = f"{max_bytes // (1024 * 1024)} MiB"
     available = enabled and private_root_available
     note = (
-        f"Upload up to {CORPUS_UPLOAD_MAX_FILES} PDFs ({max_bytes_label} each) after choosing "
-        "product type, document type, carrier, scanned, and compare mode. "
-        "Uploads remain in the configured private holdout root."
+        "Group PDFs with the same product, document type and carrier. Saved cases stay in the private holdout folder."
         if available
         else (
             "Private corpus upload is unavailable until "
@@ -188,6 +187,7 @@ def present_corpus_job(detail: ExtractionJobDetail) -> CorpusJobView:
         carrier=str(corpus.get("carrier") or ""),
         tier=str(corpus.get("tier") or ""),
         compare_mode=str(corpus.get("compare_mode") or ""),
+        golden_version=str(detail.snapshot.result_summary.get("corpus_golden_sha256") or ""),
     )
 
 
@@ -206,6 +206,66 @@ class CorpusJsonPanes:
     expected_json: str
     diff_rows: tuple[CorpusDiffRow, ...]
     mismatch_count: int
+    outcome: str
+    extracted_fields: tuple[tuple[str, str], ...]
+    changes: tuple[tuple[str, str, str], ...]
+
+
+# Form field sets have no display order. Show identifiers before limits and details.
+_FIELD_ORDER = {
+    name: index
+    for index, name in enumerate(
+        (
+            "coverage_code",
+            "vehicle_vin",
+            "year",
+            "make",
+            "model",
+            "vin",
+            "full_name",
+            "license_number",
+            "name",
+            "interest_type",
+        )
+    )
+}
+
+
+def _display_fields(payload):
+    """Compare the fields the reviewer can edit, apart from model diagnostics."""
+    from core.application.extraction_review import (
+        REVIEW_POLICY_OVERRIDE_FIELDS,
+        coverage_drafts_from_payload,
+        driver_drafts_from_payload,
+        interest_drafts_from_payload,
+        vehicle_drafts_from_payload,
+    )
+
+    policy = payload.get("policy") or {}
+    fields = {}
+    for key, label, _ in REVIEW_POLICY_OVERRIDE_FIELDS:
+        value = policy.get(key)
+        if key == "naic_number" and not value:
+            value = policy.get("naic")
+        if value is not None and str(value).strip():
+            fields[label] = str(value).strip()
+    for title, rows in (
+        ("Coverage", coverage_drafts_from_payload(payload.get("coverages"))),
+        ("Vehicle", vehicle_drafts_from_payload(payload.get("vehicles"))),
+        ("Driver", driver_drafts_from_payload(payload.get("drivers"))),
+        (
+            "Interest",
+            interest_drafts_from_payload(
+                payload.get("additional_interests") or payload.get("interests")
+            ),
+        ),
+    ):
+        for index, row in enumerate(rows, 1):
+            for name in sorted(row, key=lambda key: (_FIELD_ORDER.get(key, 99), key)):
+                if row[name]:
+                    label = name.replace("_", " ").replace("vin", "VIN")
+                    fields[f"{title} {index} · {label}"] = row[name]
+    return fields
 
 
 def _fmt_json_value(value) -> str:
@@ -242,7 +302,15 @@ def present_corpus_json_panes(
         )
         for check in comparison.checks
     )
+    before, after = _display_fields(extracted_payload), _display_fields(expected_payload)
     return CorpusJsonPanes(
+        outcome=str((expected_payload.get("_meta") or {}).get("expected_disposition") or ""),
+        extracted_fields=tuple(before.items()),
+        changes=tuple(
+            (label, before.get(label, "—"), after.get(label, "—"))
+            for label in (before | after)
+            if before.get(label) != after.get(label)
+        ),
         extracted_json=json.dumps(extracted_payload, indent=2, default=str, sort_keys=True),
         expected_json=json.dumps(expected_payload, indent=2, default=str, sort_keys=True),
         diff_rows=rows,

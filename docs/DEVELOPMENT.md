@@ -77,6 +77,23 @@ ACCURACY_ALLOW_LIVE=1 python scripts/run_extraction_evaluation.py  # live; needs
 
 Private holdouts live outside the repository in the absolute directory named by
 `EXTRACTION_PRIVATE_ACCURACY_ROOT`; without it the admin corpus upload is off.
+
+In **Evaluation Corpus** (`/admin/evaluation-corpus`), upload PDFs grouped by
+product, document type and carrier. Open a ready case to compare **Extracted**
+with **My corrections**. **Changes** lists edits and **JSON** shows both payloads.
+Keep the golden faithful to the PDF. For example, if a two-vehicle memorandum
+lists one comprehensive deductible without identifying the vehicle, leave its
+VIN blank and select **REVIEW**. A customer confirmation belongs in the
+operational workflow. The optional `_meta.expected_disposition` label
+(`PASS`, `REVIEW`, or `BLOCK`) is currently for review, outside the accuracy score.
+
+**Save golden & next** writes the PDF, original `.extracted.json`, corrected
+`.json`, and `.manifest-stub.json` under the private root. It leaves policies
+and the evaluation manifest untouched. Use **View golden** to reopen a case.
+Updating a saved case requires confirmation and only replaces the corrected JSON.
+Keep documents from the same customer or policy together when separating
+development fixtures from unseen holdouts.
+
 To promote a reviewed, deidentified fixture, prepare an external bundle
 (`metadata.json` with `schema_version: "sanitized-bundle/v1"` and
 `deidentified: true`, `fixture.pdf`, `extracted.json`, `expected.json`), dry-run

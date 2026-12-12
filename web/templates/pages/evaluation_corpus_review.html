@@ -1,13 +1,12 @@
 {% extends "shell/base.html" %}
 {% block content %}
 <div class="corpus-review-page">
-  <header class="review-page-heading process-job-page-heading">
-    <a class="review-back-link" href="/admin/evaluation-corpus">← Back to Evaluation Corpus</a>
+  <header class="corpus-heading">
     <div>
-      <p class="page-kicker">Corpus review</p>
+      <a class="review-back-link" href="/admin/evaluation-corpus">← Evaluation Corpus</a>
       <h1>{{ review.filename }}</h1>
-      <p>Edit expected fields, compare pipeline JSON with golden JSON, then save files later. This page never writes a Policy.</p>
     </div>
+    <span class="status-badge status-{{ job.status }}">{{ "Golden saved" if job.status == "saved" else job.status_label }}</span>
   </header>
   {% include "fragments/evaluation_corpus_review.html" %}
 </div>

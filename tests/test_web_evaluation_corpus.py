@@ -425,12 +425,17 @@ def test_corpus_review_expected_json_updates_without_writing_policy(monkeypatch,
 
         expected = client.post(
             f"/admin/evaluation-corpus/jobs/{job_uuid}/expected",
-            data={"_csrf": admin.csrf_token, "insured_name": "Edited Golden Name"},
+            data={
+                "_csrf": admin.csrf_token,
+                "insured_name": "Edited Golden Name",
+                "expected_disposition": "REVIEW",
+            },
             headers={"X-CSRF-Token": admin.csrf_token, "HX-Request": "true"},
         )
         assert expected.status_code == 200
         assert "<html" not in expected.text
         assert "Edited Golden Name" in expected.text
+        assert "expected_disposition" in expected.text
         assert "Corpus Fixture" in expected.text
         assert 'id="corpus-json-panes"' in expected.text
 
@@ -504,7 +509,11 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
         save = client.post(
             f"/admin/evaluation-corpus/jobs/{job_uuid}/save",
-            data={"_csrf": admin.csrf_token, "insured_name": "Edited Golden Name"},
+            data={
+                "_csrf": admin.csrf_token,
+                "insured_name": "Edited Golden Name",
+                "expected_disposition": "REVIEW",
+            },
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
@@ -528,12 +537,17 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         assert golden["_meta"]["document_type"] == "declarations_page"
         assert golden["_meta"]["policy_type"] == "commercial_auto"
         assert golden["_meta"]["compare_mode"] == "structured"
+        assert golden["_meta"]["expected_disposition"] == "REVIEW"
+        assert "_meta" not in extracted
         assert golden["policy"]["insured_name"] == "Edited Golden Name"
         assert extracted["policy"]["insured_name"] == "Corpus Fixture"
         assert extracted != golden
         assert stub["tier"] == "private"
         assert stub["pdf_path"].endswith("dec_page.pdf")
 
+        url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
+        assert client.get(f"{url}/document").content == pdf_path.read_bytes()
+        assert client.get(f"/policies/process/jobs/{job_uuid}/document").status_code == 404
         first_pdf_before = pdf_path.read_bytes()
         first_golden_before = golden_path.read_bytes()
         second_job_uuid = _upload_corpus_job(
@@ -552,6 +566,9 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         second_golden = directory / "dec_page_2.json"
         assert second_golden.is_file()
 
+        second_source = directory / "dec_page_2.extracted.json"
+        original_files = [second_source, directory / "dec_page_2.pdf"]
+        timestamps = [path.stat().st_mtime_ns for path in original_files]
         second_replace = client.post(
             f"/admin/evaluation-corpus/jobs/{second_job_uuid}/save",
             data={
@@ -563,6 +580,7 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
             follow_redirects=False,
         )
         assert second_replace.status_code == 303
+        assert timestamps == [path.stat().st_mtime_ns for path in original_files]
         assert pdf_path.read_bytes() == first_pdf_before
         assert golden_path.read_bytes() == first_golden_before
         assert (
@@ -573,10 +591,113 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         after = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1")
         assert after.status_code == 200
         assert "Saved PDF" in after.text
+        assert 'value="Edited Golden Name"' in after.text
+        assert 'value="REVIEW" selected' in after.text
+        assert 'data-restore-value="Corpus Fixture"' in after.text
         with UnitOfWork(client.app.state.runtime.engine) as uow:
             assert uow.session.query(Policy).count() == 0
 
     assert manifest.read_bytes() == manifest_before
+
+
+def test_invalid_or_stale_corpus_edits_preserve_saved_case(monkeypatch, tmp_path):
+    db_path = tmp_path / "corpus-validation.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(*args, **kwargs):
+        return (
+            {
+                "document_type": "declarations_page",
+                "policy": {"insured_name": "Example"},
+                "coverages": [],
+                "extractable": True,
+            },
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+    admin = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
+        url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
+        headers = {"X-CSRF-Token": admin.csrf_token, "HX-Request": "true"}
+        form = {"_csrf": admin.csrf_token, "insured_name": "Example LLC", "golden_version": ""}
+        invalid = {
+            **form,
+            "coverages_present": "1",
+            "coverages.0.coverage_code": "COMP",
+            "coverages.0.deductible": "invalid",
+        }
+        for action, target in (("expected", "corpus-json-panes"), ("save", "corpus-feedback")):
+            result = client.post(f"{url}/{action}", data=invalid, headers=headers)
+            assert result.status_code == 422
+            assert f'id="{target}"' in result.text
+            assert "deductible" in result.text
+            bad_outcome = client.post(
+                f"{url}/{action}", data={**form, "expected_disposition": "invalid"}, headers=headers
+            )
+            assert bad_outcome.status_code == 422
+        assert not list((tmp_path / "private-corpus").rglob("*.json"))
+        saved = client.post(f"{url}/save", data=form, headers=headers)
+        assert saved.status_code == 204
+        assert saved.headers["HX-Redirect"] == "/admin/evaluation-corpus?all_saved=1"
+        golden = tmp_path / "private-corpus" / "progressive" / "declarations_page" / "dec_page.json"
+        before = golden.read_bytes()
+        for action, target in (("expected", "corpus-json-panes"), ("save", "corpus-feedback")):
+            stale = client.post(
+                f"{url}/{action}",
+                data={**form, "insured_name": "Old", "replace": "1"},
+                headers=headers,
+            )
+            assert stale.status_code == 409
+            assert "Reopen" in stale.text
+            assert f'id="{target}"' in stale.text
+        assert golden.read_bytes() == before
+        golden.write_text('{"policy":{"insured_name":"Wrong case"}}', encoding="utf-8")
+        reopened = client.get(url)
+        assert "missing or changed" in reopened.text
+        assert "Wrong case" not in reopened.text
+
+
+def test_corpus_can_label_a_non_extractable_snapshot(monkeypatch, tmp_path):
+    db_path = tmp_path / "corpus-block.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(*args, **kwargs):
+        return (
+            {"document_type": "declarations_page", "extractable": False},
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+    admin = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
+        url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
+        page = client.get(url)
+        assert 'name="expected_disposition" required' in page.text
+        assert 'name="insured_name"' not in page.text
+        saved = client.post(
+            f"{url}/save",
+            data={"_csrf": admin.csrf_token, "expected_disposition": "BLOCK"},
+            headers={"X-CSRF-Token": admin.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        golden = tmp_path / "private-corpus" / "progressive" / "declarations_page" / "dec_page.json"
+        payload = json.loads(golden.read_text(encoding="utf-8"))
+        assert payload["_meta"]["expected_disposition"] == "BLOCK"
+        assert payload["extractable"] is False
+        with UnitOfWork(client.app.state.runtime.engine) as uow:
+            assert uow.session.query(Policy).count() == 0
 
 
 def test_corpus_save_moves_on_to_the_next_document_to_review(monkeypatch, tmp_path):
