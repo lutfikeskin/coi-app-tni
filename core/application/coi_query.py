@@ -960,14 +960,32 @@ class CoiQueryService:
         if changed:
             try:
                 with self.session.begin_nested():
+                    # Another editor may have committed since the form check.
+                    # Refresh under a row lock before replacing the full record.
                     row = (
                         self.session.query(CoiHolder)
                         .filter_by(tenant_id=tenant_id, name_key=canonical.casefold())
+                        .populate_existing()
+                        .with_for_update()
                         .one_or_none()
                     )
                     if row is None:
+                        # Only a file seed may create a row. Never resurrect a
+                        # database holder that was just renamed or deleted.
+                        seeds = load_coi_holders(self.holders_path, tenant_id=tenant_id)
+                        latest = self._holder_record(canonical, companies=seeds)
+                        if latest is None:
+                            raise ConflictError(
+                                "The holder was renamed or removed after this was prepared.",
+                                error_code="coi.holder_changed",
+                            )
                         row = CoiHolder(tenant_id=tenant_id)
                         self.session.add(row)
+                    else:
+                        latest = {
+                            field: getattr(row, field).strip() for field in _HOLDER_EDIT_FIELDS
+                        }
+                    self._refuse_changed_holder(latest, current, _HOLDER_EDIT_FIELDS)
                     for field in _HOLDER_EDIT_FIELDS:
                         setattr(row, field, saved[field])
                     row.name_key = saved["name"].casefold()

@@ -258,6 +258,42 @@ def test_edit_holder_refuses_a_holder_changed_since_the_form_was_shown(world):
     assert _library(engine, holders)["Acme Logistics"]["address"] == "100 Dock St"
 
 
+@pytest.mark.parametrize("change", ["email", "rename"])
+def test_edit_refuses_a_concurrent_change_between_validation_and_save(world, monkeypatch, change):
+    engine, holders = world
+    _db_holder(engine)
+    session = _session(engine)
+    policy_id = _seed_policy(engine)
+    save = CoiQueryService._save_holder
+
+    def save_after_other_editor(self, **kwargs):
+        with UnitOfWork(engine) as other:
+            row = other.session.query(CoiHolder).one()
+            if change == "email":
+                row.email = "new@acme.example"
+            else:
+                row.name, row.name_key = "Acme West", "acme west"
+            other.commit()
+        return save(self, **kwargs)
+
+    monkeypatch.setattr(CoiQueryService, "_save_holder", save_after_other_editor)
+    with _client() as client:
+        client.cookies.set("coi_session", session.raw_token)
+        response = client.post(
+            "/coi/create/holders/edit",
+            data=_edit_form(session.csrf_token, policy_id, address="Stale edit"),
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 409
+    assert 'name="address" value="Stale edit"' in response.text
+    library = _library(engine, holders)
+    if change == "email":
+        assert library["Acme Logistics"] == {**ACME_STORED, "email": "new@acme.example"}
+    else:
+        assert set(library) == {"Acme West"}
+
+
 @pytest.mark.parametrize("change", ["renamed", "removed"])
 def test_edit_keeps_the_typed_values_when_the_holder_was_renamed_or_removed(world, change):
     engine, holders = world
