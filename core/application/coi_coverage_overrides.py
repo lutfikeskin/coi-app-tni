@@ -132,6 +132,15 @@ class CoiCoverageFormInput:
     has_non_trucking_liability: bool | None = None
     non_trucking_liability_limit: str = ""
     non_trucking_liability_label: str = ""
+    ntl_source: str = ""
+    gl_source: str = ""
+    include_physical_damage: bool = False
+
+    @property
+    def source_keys(self) -> dict[str, str]:
+        return {
+            kind: key for kind, key in (("gl", self.gl_source), ("ntl", self.ntl_source)) if key
+        }
 
 
 def apply_coi_coverage_overrides(
@@ -186,6 +195,7 @@ def coverage_fingerprint_fields(
     coverage: CoiCoverageFormInput,
     *,
     coi_type: str,
+    resolved_payload: Mapping[str, Any] | None = None,
 ) -> dict[str, object]:
     """Stable subset of coverage choices for job request_json / idempotency."""
     applied = apply_coi_coverage_overrides(coi_type=coi_type, coverage=coverage)
@@ -205,6 +215,21 @@ def coverage_fingerprint_fields(
     }
     for _key, payload_key, _label, _default in GL_CUSTOM_FIELD_SPECS:
         fingerprint[payload_key] = applied.get(payload_key) or ""
+    if coverage.source_keys:
+        fingerprint["coverage_sources"] = coverage.source_keys
+        # Snapshot the limits that will print, even when the preset inputs
+        # were hidden because a separate policy supplied the GL line.
+        if resolved_payload and coverage.gl_source:
+            fingerprint.update(has_general_liability=True, gl_limits_preset="")
+            for _, key, *_ in GL_CUSTOM_FIELD_SPECS:
+                fingerprint[key] = resolved_payload.get(key) or ""
+        if resolved_payload and coverage.ntl_source:
+            fingerprint["has_non_trucking_liability"] = True
+            fingerprint["non_trucking_liability_limit"] = resolved_payload[
+                "non_trucking_liability_limit"
+            ]
+    if coverage.include_physical_damage:
+        fingerprint["include_physical_damage"] = True
     return fingerprint
 
 
@@ -232,6 +257,9 @@ def parse_coverage_form(
     gl_personal_adv_limit: str = "",
     gl_general_aggregate: str = "",
     gl_products_aggregate: str = "",
+    ntl_source: str = "",
+    gl_source: str = "",
+    include_physical_damage: str = "",
 ) -> CoiCoverageFormInput:
     preset = (gl_limits_preset or "").strip() or GL_LIMITS_DEFAULT
     if preset not in WEB_GL_LIMITS_OPTIONS:
@@ -245,6 +273,9 @@ def parse_coverage_form(
         "gl_products_aggregate": (gl_products_aggregate or "").strip(),
     }
     return CoiCoverageFormInput(
+        gl_source=gl_source.strip(),
+        ntl_source=ntl_source.strip(),
+        include_physical_damage=parse_bool_form(include_physical_damage),
         has_general_liability=parse_bool_form(has_general_liability),
         gl_limits_preset=preset,
         gl_custom_values=gl_custom_values,

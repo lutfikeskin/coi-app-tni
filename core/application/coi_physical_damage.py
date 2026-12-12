@@ -19,7 +19,13 @@ class PhysicalDamageSelection:
 
 def selected_physical_damage(policy, vehicles) -> PhysicalDamageSelection:
     """Use the policy's own vehicle foreign keys. Never take the first matching row."""
-    rows = [row for row in policy.coverages or () if row.coverage_code in {"COMP", "COLL"}]
+    coverages = getattr(policy, "coverages", None) or ()
+    rows = [row for row in coverages if row.coverage_code in {"COMP", "COLL"}]
+    if any(row.coverage_code == "APD" and row.vehicle_id is None for row in coverages):
+        return PhysicalDamageSelection(
+            issue="Assign each physical damage row to a vehicle in the policy before issuing a certificate.",
+            scheduled=True,
+        )
     if not rows:
         # Preserve explicit manual entry for policies without a deductible schedule.
         return PhysicalDamageSelection()
@@ -67,5 +73,9 @@ def resolve_lienholder_input(
     if selected.issue:
         raise ApplicationValidationError(selected.issue)
     if not selected.scheduled:
+        if coverage.include_physical_damage:
+            raise ApplicationValidationError(
+                "Select a policy with assigned physical damage coverages."
+            )
         return coverage
     return replace(coverage, comp_deductible=selected.comp, coll_deductible=selected.coll)

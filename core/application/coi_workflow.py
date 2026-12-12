@@ -125,6 +125,24 @@ class COIWorkflowService:
             )
         return "\n".join(desc_lines)
 
+    def refresh_vehicle_description(
+        self, text: str, policy, coi_type: str, selected_vehicles, holder_name: str
+    ) -> str:
+        """Keep operator notes while refreshing the standard vehicle lines."""
+
+        def vehicle_line(line):
+            return line.lstrip().startswith(("Vehicle List:", "BAP symbols (")) or (
+                " is also listed as a Loss Payee for " in line and "with Comp Ded:" in line
+            )
+
+        current = self.default_description(policy, coi_type, selected_vehicles, holder_name)
+        required = [line for line in current.splitlines() if vehicle_line(line)]
+        existing = text.splitlines()
+        if [line for line in existing if vehicle_line(line)] == required:
+            return text
+        notes = [line for line in existing if not vehicle_line(line)]
+        return "\n".join([*required, *notes])
+
     def purge_expired_drafts(self) -> int:
         if self.session is None:
             raise ValueError("A database session is required to purge draft operations.")

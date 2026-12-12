@@ -103,6 +103,11 @@ class CoiComposeDefaults:
     has_reefer: bool = False
     reefer_limit: str = ""
     reefer_deductible: str = ""
+    ntl_options: tuple[tuple[str, str], ...] = ()
+    gl_options: tuple[tuple[str, str], ...] = ()
+    ntl_source: str = ""
+    gl_source: str = ""
+    include_physical_damage: bool = False
     damage_issue: str = ""
     damage_scheduled: bool = False
     comp_deductible: str = ""

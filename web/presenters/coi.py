@@ -121,6 +121,11 @@ class CoiComposeView:
     has_reefer: bool
     reefer_limit: str
     reefer_deductible: str
+    ntl_options: tuple[tuple[str, str], ...]
+    gl_options: tuple[tuple[str, str], ...]
+    ntl_source: str
+    gl_source: str
+    include_physical_damage: bool
     damage_issue: str
     damage_scheduled: bool
     comp_deductible: str
@@ -866,6 +871,11 @@ def _present_compose(
         has_reefer=defaults.has_reefer,
         reefer_limit=defaults.reefer_limit,
         reefer_deductible=defaults.reefer_deductible,
+        ntl_options=defaults.ntl_options,
+        gl_options=defaults.gl_options,
+        ntl_source=defaults.ntl_source,
+        gl_source=defaults.gl_source,
+        include_physical_damage=defaults.include_physical_damage,
         damage_issue=defaults.damage_issue,
         damage_scheduled=defaults.damage_scheduled,
         comp_deductible=defaults.comp_deductible,
@@ -876,7 +886,7 @@ def _present_compose(
         desc_font_size_options=COI_DESC_FONT_SIZES,
         cargo_disabled=defaults.cargo_disabled,
         vehicles=vehicles,
-        show_vehicles=cleaned_type == "Lienholder",
+        show_vehicles=cleaned_type == "Lienholder" or defaults.include_physical_damage,
         gl_custom_fields=gl_custom_fields,
         show_editor=True,
         warn_gl=defaults.has_general_liability and not defaults.extracted_has_general_liability,

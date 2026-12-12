@@ -396,3 +396,12 @@
   .coi-job-page .coi-gmail-table td { padding: 9px 6px; font-size: .78rem; }
   .coi-job-page .coi-gmail-table th { font-size: .66rem; }
 }
+
+.coi-source-choice {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 0.375rem;
+  text-overflow: ellipsis;
+}

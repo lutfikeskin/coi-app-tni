@@ -35,6 +35,10 @@
     
     "Insurer_Name_A": "Insurer_FullName_A[0]",
     "Insurer_NAIC_A": "Insurer_NAICCode_A[0]",
+    "Insurer_Name_B": "Insurer_FullName_B[0]",
+    "Insurer_NAIC_B": "Insurer_NAICCode_B[0]",
+    "Insurer_Name_C": "Insurer_FullName_C[0]",
+    "Insurer_NAIC_C": "Insurer_NAICCode_C[0]",
     
     "Document_Date": "Form_CompletionDate_A[0]",
     "Cargo_Box": "OtherPolicy_OtherPolicyDescription_A[0]",

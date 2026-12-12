@@ -48,6 +48,16 @@ Commercial Auto and Personal Auto require a vehicle for APD, COMP, COLL, GAP, CO
 
 On a memorandum, an identifiable vehicle row can supply the COMP or COLL deductible. A general amount after a vehicle list cannot establish the link. A provider assignment that cannot be confirmed from a readable schedule also needs human confirmation. This includes scans with no usable text and some tables with separate VIN and deductible lines. A generic APD row needs confirmation on a memorandum. The parser preserves separate amounts and the reviewer can check them against the original.
 
+## Using separately extracted policies on one certificate
+
+1. Open Create COI on the policy that carries the physical damage schedule. Choose the holder and certificate type.
+2. Select the additional Non-Trucking Liability policy and, if applicable, a General Liability policy. The choices show the recorded insurer, policy number, dates and limits. Each selection uses its own policy data. The policies keep their separate histories.
+3. Enable Physical Damage and choose the vehicles. Lienholder certificates already use the physical damage row. Check the preview before issuing.
+
+The policies must belong to the same tenant, customer and named insured, with compatible accounts and active, current terms. A supplemental NTL line needs an unambiguous limit and must cover the selected vehicles when it lists a schedule. A supplemental GL line needs occurrence and general aggregate limits. The form uses the recorded GL limits without applying a preset. A change to a selected policy version invalidates the selection and preview.
+
+Each certificate can display one set of physical damage deductibles. Use separate certificates for different coverage or deductible combinations. Cargo and physical damage use the same form row, so choose one per certificate. When primary auto liability uses the automobile row, the form prints supplemental NTL with its policy details in Remarks.
+
 ## Provider boundary and contract identity
 
 `StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers`). Gemini SDK objects are confined to `policyextract/providers/gemini.py` (`GeminiProvider`); `google-genai` is an optional dependency of the library, and `policyextract.providers` does not import the adapter. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, reports usage and asks for budget through a `UsageMeter` (`policyextract/hooks.py`), and retries retryable provider failures up to two times. `modules/extraction/gemini_transport.py`: its `GeminiTransport` builds the provider with a `DatabaseUsageMeter` (`modules/extraction/host_hooks.py`), which records usage and enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.
