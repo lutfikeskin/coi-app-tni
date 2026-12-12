@@ -35,6 +35,7 @@
           value="Additional Insured"
           form="create-coi-generate-form"
           {% if coi.coi_type == 'Additional Insured' %}checked{% endif %}
+          {% if coi.own_name %}disabled{% endif %}
           hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
@@ -65,6 +66,7 @@
           value="Lienholder"
           form="create-coi-generate-form"
           {% if coi.coi_type == 'Lienholder' %}checked{% endif %}
+          {% if coi.own_name %}disabled{% endif %}
           hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ coi.compose_reactive_action }}"
           hx-target="#create-coi-coverage-section"
           hx-swap="outerHTML"
@@ -74,6 +76,9 @@
         <span>Lienholder</span>
       </label>
     </div>
+    {% if coi.own_name %}
+    <p class="section-empty">A certificate in the insured's own name uses the Certificate Holder type.</p>
+    {% endif %}
     {% include "fragments/create_coi_lienholder_vehicles.html" %}
   </fieldset>
   {% endif %}
@@ -99,6 +104,9 @@
   <input type="hidden" name="holder" value="{{ selected }}">
   {% endfor %}
   <input type="hidden" name="mode" value="{{ coi.mode }}">
+  {% if coi.own_name %}
+  <input type="hidden" name="holder_source" value="{{ coi.holder_source }}">
+  {% endif %}
 
   {% if coi.mode == 'single' and coi.selected_holder_name %}
   <input type="hidden" name="holder_email_present" value="1">
@@ -134,7 +142,11 @@
           <input id="holder-email-overlay" type="text" inputmode="email" name="holder_email" value="{{ coi.compose.holder_email }}">
         </label>
       </div>
+      {% if coi.own_name %}
+      <p class="section-empty">Filled from the insured's name and mailing address on the policy. Edits here apply to this certificate only; a blank part stays blank.</p>
+      {% else %}
       <p class="section-empty">Ad-hoc edits here are not saved to the holder library.</p>
+      {% endif %}
     </fieldset>
   </section>
   {% endif %}

@@ -17,7 +17,6 @@ from core.application.coi_query import CoiQueryService
 from core.application.coi_workflow import validate_coi_generation
 from core.coi_payload import COIService
 from modules.coi import COIGenerator
-from modules.coi.generator import _build_other_policy_limit_plan
 from policyextract.ontology.limits import (
     apply_derived_limit_display,
     format_policy_limits,
@@ -51,8 +50,9 @@ from policyextract.pipeline.extraction_types import ExtractionContext
 from policyextract.products.commercial_auto.validators import validate_commercial_auto
 from reporting.acord_view import build_acord_view, build_acord_view_from_orm_policy
 
-NTL_MISSING_LIMIT_WARNING = (
-    "Non-Trucking Liability is on the policy but has no limit; it will be left off the certificate."
+NTL_MISSING_LIMIT_ERROR = (
+    "Non-Trucking Liability is on the policy but has no limit. "
+    "Add the limit to the policy before issuing a certificate."
 )
 
 
@@ -160,6 +160,9 @@ def _generate_unflattened_widgets(policy_data: dict, holder_data: dict) -> dict[
         "other_exp": "OtherPolicy_PolicyExpirationDate_A[0]",
         "addl_other": "CertificateOfInsurance_OtherPolicy_AdditionalInsuredCode_A[0]",
         "subr_other": "OtherPolicy_SubrogationWaivedCode_A[0]",
+        "auto_other_tick": "Vehicle_OtherCoveredAutoIndicator_A[0]",
+        "auto_other_name": "Vehicle_OtherCoveredAutoDescription_A[0]",
+        "auto_scheduled_tick": "Vehicle_ScheduledAutosIndicator_A[0]",
         "description": "CertificateOfLiabilityInsurance_ACORDForm_RemarkText_A[0]",
     }
     values: dict[str, str] = {}
@@ -645,21 +648,36 @@ def test_policy_limits_and_acord_view_isolate_ntl_from_primary_auto():
     assert raw_acord["acord_25_non_trucking_liability"]["limit"] == "$500,000 Occ"
 
 
+def _assert_ntl_in_auto_row(widgets, *, label, csl, policy_number, addl="Y"):
+    """NTL / Bobtail fills the Automobile Liability row through its blank "Other" box."""
+    assert widgets["auto_letter"] == "A"
+    assert widgets["auto_policy"] == policy_number
+    assert widgets["auto_eff"] == "01/01/2026"
+    assert widgets["auto_exp"] == "01/01/2027"
+    assert widgets["auto_csl"] == csl
+    assert widgets["addl_auto"] == addl
+    assert widgets["subr_auto"] == "N"
+    assert widgets["auto_other_tick"] not in ("", "Off")
+    assert widgets["auto_other_name"] == label
+    # The template ships SCHEDULED AUTOS ticked; an NTL certificate clears it.
+    assert widgets["auto_scheduled_tick"] in ("", "Off")
+
+
 @pytest.mark.parametrize(
-    ("code", "expected_label", "limit_kwargs", "expected_limit"),
+    ("code", "expected_label", "limit_kwargs", "expected_csl"),
     [
-        ("NTL", "Non-Trucking Liability", {"combined_single_limit": 1_000_000}, "$1,000,000 CSL"),
+        ("NTL", "Non-Trucking Liability", {"combined_single_limit": 1_000_000}, "$1,000,000"),
         ("BOBTAIL_LIAB", "Bobtail Liability", {"per_occurrence": 750_000}, "$750,000 Occ"),
         (
             "UNLADEN_LIAB",
             "Unladen Liability",
             {"combined_single_limit": 1_000_000},
-            "$1,000,000 CSL",
+            "$1,000,000",
         ),
     ],
 )
-def test_acord_25_routes_ntl_bobtail_unladen_to_other_policy_and_leaves_auto_blank(
-    code, expected_label, limit_kwargs, expected_limit
+def test_acord_25_puts_ntl_bobtail_unladen_in_the_auto_liability_other_box(
+    code, expected_label, limit_kwargs, expected_csl
 ):
     policy = _orm_policy(
         [
@@ -676,24 +694,65 @@ def test_acord_25_routes_ntl_bobtail_unladen_to_other_policy_and_leaves_auto_bla
     )
     widgets = _generate_unflattened_widgets(payload, _holder())
 
-    # Primary Commercial Auto Liability box MUST be completely blank.
-    assert widgets.get("auto_letter", "") == ""
-    assert widgets.get("auto_policy", "") == ""
-    assert widgets.get("auto_eff", "") == ""
-    assert widgets.get("auto_exp", "") == ""
-    assert widgets.get("auto_csl", "") == ""
-    assert widgets.get("addl_auto", "") == ""
-    assert widgets.get("subr_auto", "") == ""
+    _assert_ntl_in_auto_row(
+        widgets, label=expected_label, csl=expected_csl, policy_number="NTL-500"
+    )
+    # NTL no longer uses the bottom Other Policy row or Remarks.
+    for key in ("other_letter", "other_box", "other_limit", "other_policy", "addl_other"):
+        assert widgets.get(key, "") == ""
+    assert expected_label not in widgets.get("description", "")
 
-    # Other Policy row carries the NTL/Bobtail/Unladen coverage cleanly.
+
+def test_acord_25_certificate_holder_ntl_marks_addl_insd_n():
+    policy = _orm_policy(
+        [
+            _orm_coverage(
+                coverage_code="NTL",
+                family=CoverageFamily.NON_TRUCKING_LIABILITY,
+                combined_single_limit=1_000_000,
+            )
+        ],
+        policy_number="NTL-510",
+    )
+    payload = COIService.build_generation_payload(
+        policy, overrides={"coi_type": "Certificate Holder"}
+    )
+    widgets = _generate_unflattened_widgets(payload, _holder())
+    _assert_ntl_in_auto_row(
+        widgets,
+        label="Non-Trucking Liability",
+        csl="$1,000,000",
+        policy_number="NTL-510",
+        addl="N",
+    )
+
+
+def test_acord_25_ntl_with_cargo_keeps_cargo_on_the_other_policy_row():
+    policy = _orm_policy(
+        [
+            _orm_coverage(
+                coverage_code="NTL",
+                family=CoverageFamily.NON_TRUCKING_LIABILITY,
+                combined_single_limit=1_000_000,
+            )
+        ],
+        policy_number="NTL-600",
+    )
+    payload = {
+        **COIService.build_generation_payload(policy, overrides={"coi_type": "Additional Insured"}),
+        "has_cargo": True,
+        "cargo_limit": "100000",
+        "cargo_deductible": "1000",
+    }
+    widgets = _generate_unflattened_widgets(payload, _holder())
+
+    _assert_ntl_in_auto_row(
+        widgets, label="Non-Trucking Liability", csl="$1,000,000", policy_number="NTL-600"
+    )
     assert widgets["other_letter"] == "A"
-    assert widgets["other_box"] == expected_label
-    assert widgets["other_limit"] == expected_limit
-    assert widgets["other_policy"] == "NTL-500"
-    assert widgets["other_eff"] == "01/01/2026"
-    assert widgets["other_exp"] == "01/01/2027"
-    assert widgets["addl_other"] == "Y"
-    assert widgets["subr_other"] == "N"
+    assert widgets["other_box"] == "Motor Truck Cargo"
+    assert "$100,000 Cargo" in widgets["other_limit"]
+    assert "Non-Trucking" not in widgets.get("description", "")
 
 
 def test_acord_25_ntl_plus_physical_damage_standard_and_lienholder_cois():
@@ -718,51 +777,62 @@ def test_acord_25_ntl_plus_physical_damage_standard_and_lienholder_cois():
         policy_number="NTL-PD-200",
     )
 
-    # Standard (Additional Insured) COI: Auto Liability blank, Other Policy shows NTL.
+    # Standard (Additional Insured) COI: NTL in the auto row, Other Policy row unused.
     std_payload = COIService.build_generation_payload(
         policy, overrides={"coi_type": "Additional Insured"}
     )
     std_widgets = _generate_unflattened_widgets(std_payload, _holder())
-    assert std_widgets.get("auto_letter", "") == ""
-    assert std_widgets.get("auto_policy", "") == ""
-    assert std_widgets.get("auto_csl", "") == ""
-    assert std_widgets["other_letter"] == "A"
-    assert std_widgets["other_box"] == "Non-Trucking Liability"
-    assert std_widgets["other_limit"] == "$1,000,000 CSL"
-    assert std_widgets["other_policy"] == "NTL-PD-200"
+    _assert_ntl_in_auto_row(
+        std_widgets,
+        label="Non-Trucking Liability",
+        csl="$1,000,000",
+        policy_number="NTL-PD-200",
+    )
+    assert std_widgets.get("other_letter", "") == ""
+    assert std_widgets.get("other_box", "") == ""
 
-    # Lienholder COI: Auto Liability STILL blank, Other Policy shows Comp/Coll deductibles,
-    # AND Description of Operations explicitly discloses NTL so it is never silently dropped.
+    # Lienholder COI: NTL still in the auto row, Comp/Coll keeps the Other Policy row,
+    # and nothing about NTL is pushed into Remarks.
     lh_payload = COIService.build_generation_payload(policy, overrides={"coi_type": "Lienholder"})
     lh_widgets = _generate_unflattened_widgets(lh_payload, _holder())
-    assert lh_widgets.get("auto_letter", "") == ""
-    assert lh_widgets.get("auto_policy", "") == ""
-    assert lh_widgets.get("auto_csl", "") == ""
+    _assert_ntl_in_auto_row(
+        lh_widgets,
+        label="Non-Trucking Liability",
+        csl="$1,000,000",
+        policy_number="NTL-PD-200",
+    )
     assert lh_widgets["other_letter"] == "A"
     assert lh_widgets["other_box"] == "Comprehensive / Collision"
     assert "Comp Ded: $1,000" in lh_widgets["other_limit"]
     assert "Coll Ded: $2,500" in lh_widgets["other_limit"]
-    assert "Non-Trucking Liability: $1,000,000 CSL" in lh_widgets["description"]
-    assert "Policy #NTL-PD-200" in lh_widgets["description"]
-    assert "01/01/2026 - 01/01/2027" in lh_widgets["description"]
+    assert "Non-Trucking" not in lh_widgets.get("description", "")
 
 
-def test_other_policy_limit_plan_supports_ntl():
-    plan = _build_other_policy_limit_plan(
-        has_cargo=False,
-        has_reefer=False,
-        has_comp_coll=False,
-        cargo_limit="",
-        cargo_ded="",
-        reefer_limit="",
-        reefer_ded="",
-        comp_ded="",
-        coll_ded="",
-        has_ntl=True,
-        ntl_limit="$1,000,000 CSL",
+def test_acord_25_ntl_with_primary_auto_liability_goes_to_remarks():
+    """If the certificate also shows primary Auto Liability, that row keeps it."""
+    policy = _orm_policy(
+        [
+            _orm_coverage(
+                coverage_code="NTL",
+                family=CoverageFamily.NON_TRUCKING_LIABILITY,
+                combined_single_limit=1_000_000,
+            )
+        ],
+        policy_number="NTL-800",
     )
-    assert plan.use_split is False
-    assert plan.cargo_limit_field == "$1,000,000 CSL"
+    payload = {
+        **COIService.build_generation_payload(policy, overrides={"coi_type": "Additional Insured"}),
+        "has_auto_liability": True,
+        "liability_limit": "2000000",
+    }
+    widgets = _generate_unflattened_widgets(payload, _holder())
+
+    assert widgets["auto_csl"] == "$2,000,000"
+    assert widgets.get("auto_other_name", "") == ""
+    assert widgets.get("auto_other_tick", "") in ("", "Off")
+    assert widgets.get("other_box", "") == ""
+    assert "Non-Trucking Liability: $1,000,000 CSL" in widgets["description"]
+    assert "Policy #NTL-800" in widgets["description"]
 
 
 def test_coi_validation_and_query_defaults_respect_ntl_only_policy():
@@ -780,14 +850,12 @@ def test_coi_validation_and_query_defaults_respect_ntl_only_policy():
     assert errors == []
     assert "No coverage sections are selected." not in warnings
 
-    # A missing NTL limit cannot be fixed from the COI form, and the generator
-    # drops NTL without a limit, so it is a warning rather than a blocking error.
+    # NTL without a limit blocks the certificate; no limit is ever invented.
     missing_limit_payload = {**payload, "non_trucking_liability_limit": ""}
-    err2, warn2 = validate_coi_generation(
+    err2, _warn2 = validate_coi_generation(
         missing_limit_payload, _holder(), "Additional Insured", []
     )
-    assert not any("Non-Trucking Liability" in msg for msg in err2)
-    assert NTL_MISSING_LIMIT_WARNING in warn2
+    assert NTL_MISSING_LIMIT_ERROR in err2
 
     # Compose defaults must keep Primary Auto Liability unchecked even if ORM has_auto_liability=True.
     query_service = CoiQueryService(session=None)
@@ -817,7 +885,7 @@ def test_coi_validation_and_query_defaults_respect_ntl_only_policy():
     assert explicit["non_trucking_liability_label"] == "Bobtail Liability"
 
 
-def test_missing_ntl_limit_warns_and_is_left_off_the_certificate():
+def test_missing_ntl_limit_blocks_the_certificate():
     policy = _orm_policy(
         [
             _orm_coverage(
@@ -832,31 +900,62 @@ def test_missing_ntl_limit_warns_and_is_left_off_the_certificate():
         policy, overrides={"coi_type": "Additional Insured"}
     )
 
-    # A valid NTL row still validates cleanly and renders in the Other Policy row.
-    errors, warnings = validate_coi_generation(payload, _holder(), "Additional Insured", [])
+    # A valid NTL row validates cleanly.
+    errors, _warnings = validate_coi_generation(payload, _holder(), "Additional Insured", [])
     assert errors == []
-    assert NTL_MISSING_LIMIT_WARNING not in warnings
-    widgets = _generate_unflattened_widgets(payload, _holder())
-    assert widgets["other_box"] == "Non-Trucking Liability"
-    assert widgets["other_limit"] == "$1,000,000 CSL"
-    assert widgets["other_policy"] == "NTL-700"
 
-    # Without a limit, NTL is a warning, not a blocking error, and the
-    # certificate leaves it off instead of printing a blank limit.
+    # Without a limit, NTL is a blocking error, not a warning.
     for blank in ("", None, "N/A"):
         missing = {**payload, "non_trucking_liability_limit": blank}
         errors, warnings = validate_coi_generation(missing, _holder(), "Additional Insured", [])
-        assert errors == []
-        assert NTL_MISSING_LIMIT_WARNING in warnings
-        assert "NTL-700" not in " ".join(warnings)
+        assert NTL_MISSING_LIMIT_ERROR in errors
+        assert not any("Non-Trucking" in message for message in warnings)
+        assert "NTL-700" not in " ".join(errors)
 
-    missing = {**payload, "non_trucking_liability_limit": ""}
-    widgets = _generate_unflattened_widgets(missing, _holder())
-    assert widgets.get("other_box", "") == ""
-    assert widgets.get("other_limit", "") == ""
-    assert "Non-Trucking" not in widgets.get("description", "")
+    bobtail = {
+        **payload,
+        "non_trucking_liability_limit": "",
+        "non_trucking_liability_label": "Bobtail Liability",
+    }
+    errors, _ = validate_coi_generation(bobtail, _holder(), "Additional Insured", [])
+    assert errors == [
+        "Bobtail Liability is on the policy but has no limit. "
+        "Add the limit to the policy before issuing a certificate."
+    ]
 
     # Other missing limits keep blocking generation.
     cargo_missing = {**payload, "has_cargo": True, "cargo_limit": ""}
     errors, _ = validate_coi_generation(cargo_missing, _holder(), "Additional Insured", [])
     assert "Motor Truck Cargo is selected but cargo limit is missing." in errors
+
+
+@pytest.mark.parametrize("label", ["Non-Trucking Liability", "Bobtail Liability"])
+def test_flattened_certificate_fits_the_ntl_name_on_the_auto_other_line(label):
+    import fitz
+
+    policy = _orm_policy(
+        [
+            _orm_coverage(
+                coverage_code="NTL",
+                family=CoverageFamily.NON_TRUCKING_LIABILITY,
+                combined_single_limit=1_000_000,
+            )
+        ],
+        policy_number="NTL-900",
+    )
+    payload = {
+        **COIService.build_generation_payload(policy, overrides={"coi_type": "Additional Insured"}),
+        "non_trucking_liability_label": label,
+    }
+    pdf_bytes = COIGenerator(template_path="data/COI Example.pdf").generate_coi(payload, _holder())
+
+    doc = fitz.open("pdf", pdf_bytes)
+    try:
+        page = doc[0]
+        assert not list(page.widgets()), "the certificate should be flattened"
+        hits = page.search_for(label)
+    finally:
+        doc.close()
+    # The name sits whole inside the auto section's "Other" line (x 54-101 on the form).
+    assert len(hits) == 1
+    assert hits[0].x0 >= 53 and hits[0].x1 <= 102

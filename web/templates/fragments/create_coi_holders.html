@@ -56,7 +56,7 @@
 
   <div class="coi-holder-quickfill">
     {% if coi.mode != 'bulk' and coi.selected_holder_name %}
-    <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
+    <p id="coi-selected-holder" class="coi-selected-value">Selected holder: <strong>{{ coi.selected_holder_name }}</strong>{% if coi.own_name %} (the named insured, own name){% endif %}{% if coi.selected_holder_summary %} · {{ coi.selected_holder_summary }}{% endif %}</p>
     {% endif %}
     <label for="coi-holder-query">{% if coi.mode == 'bulk' %}Search holder library{% else %}Quick fill from holder library{% endif %}</label>
     <div class="coi-policy-search-row">
@@ -91,6 +91,71 @@
   </div>
 </div>
 
+{% if coi.own_name_href and not coi.own_name %}
+<a class="secondary-button coi-own-name-trigger" href="{{ coi.own_name_href }}" hx-get="{{ coi.own_name_href }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true" title="Make the insured on this policy the certificate holder, with the mailing address on the policy">Use the insured's own name</a>
+{% endif %}
+{% if coi.holder_edit %}
+{% set edit = coi.holder_edit %}
+<button type="button" class="secondary-button coi-edit-holder-trigger" popovertarget="edit-holder-popover">Edit holder in library</button>
+<div id="edit-holder-popover" class="coi-holder-popover{% if edit.is_open %} coi-holder-popover-inline{% endif %}" {% if not edit.is_open %}popover{% endif %} role="dialog" aria-labelledby="edit-holder-popover-heading">
+  <div class="coi-holder-popover-heading">
+    <div>
+      <p class="coi-step-label">Holder library</p>
+      <h3 id="edit-holder-popover-heading">Edit {{ edit.expected.name }}</h3>
+    </div>
+    {% if not edit.is_open %}
+    <button type="button" class="coi-popover-close" popovertarget="edit-holder-popover" popovertargetaction="hide" aria-label="Close edit holder dialog">×</button>
+    {% endif %}
+  </div>
+  {% if edit.errors %}
+  <div class="form-notice notice-error" role="alert">
+    <ul>
+      {% for message in edit.errors %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <form hx-boost="false" method="post" action="{{ edit.action }}" class="coi-add-holder-form coi-edit-holder-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="policy_id" value="{{ coi.selected_policy_id or '' }}">
+    <input type="hidden" name="original_name" value="{{ edit.expected.name }}">
+    <input type="hidden" name="expected_name" value="{{ edit.expected.name }}">
+    <input type="hidden" name="expected_address" value="{{ edit.expected.address }}">
+    <input type="hidden" name="expected_city" value="{{ edit.expected.city }}">
+    <input type="hidden" name="expected_state" value="{{ edit.expected.state }}">
+    <input type="hidden" name="expected_zip" value="{{ edit.expected.zip }}">
+    <input type="hidden" name="expected_email" value="{{ edit.expected.email }}">
+    <div class="coi-field-grid">
+      <label for="edit-holder-name">Holder name
+        <input id="edit-holder-name" type="text" name="name" value="{{ edit.values.name }}" required>
+      </label>
+      <label for="edit-holder-state">State
+        <input id="edit-holder-state" type="text" name="state" value="{{ edit.values.state }}" maxlength="2">
+      </label>
+      <label for="edit-holder-address">Address
+        <input id="edit-holder-address" type="text" name="address" value="{{ edit.values.address }}">
+      </label>
+      <label for="edit-holder-zip">Zip
+        <input id="edit-holder-zip" type="text" name="zip" value="{{ edit.values.zip }}">
+      </label>
+      <label for="edit-holder-city">City
+        <input id="edit-holder-city" type="text" name="city" value="{{ edit.values.city }}">
+      </label>
+      <label for="edit-holder-email">Email
+        <input id="edit-holder-email" type="text" inputmode="email" name="email" value="{{ edit.values.email }}">
+      </label>
+    </div>
+    <p class="section-empty">Saved to the holder library for future certificates. Certificates already issued keep the holder details they were issued with.</p>
+    <div class="button-row coi-holder-popover-actions">
+      {% if edit.is_open %}
+      <a class="secondary-button" href="{{ edit.cancel_href }}">Cancel</a>
+      {% else %}
+      <button type="button" class="secondary-button" popovertarget="edit-holder-popover" popovertargetaction="hide">Cancel</button>
+      {% endif %}
+      <button type="submit" class="primary-button">Save holder</button>
+    </div>
+  </form>
+</div>
+{% endif %}
 <button type="button" class="secondary-button coi-add-holder-trigger" command="show-modal" commandfor="add-holder-popover" data-dialog-open="add-holder-popover">Add new holder</button>
 <dialog id="add-holder-popover" class="coi-holder-popover" closedby="any" aria-labelledby="add-holder-popover-heading">
   <div class="coi-holder-popover-heading">

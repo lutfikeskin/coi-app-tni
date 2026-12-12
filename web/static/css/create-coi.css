@@ -94,7 +94,7 @@
 .coi-ops-subsection textarea { border-color: var(--control-line); border-radius: 7px; min-height: 110px; }
 .coi-policy-drivers { margin-top: 10px; padding-top: 12px; border-top: 1px solid #edf0f2; }
 .insured-overlay, .holder-overlay { min-width: 0; margin: 0; padding: 0; border: 0; }
-.coi-add-holder-trigger { justify-self: start; margin-top: 2px; border-radius: 7px; }
+.coi-add-holder-trigger, .coi-edit-holder-trigger, .coi-own-name-trigger { justify-self: start; margin-top: 2px; border-radius: 7px; }
 .coi-holder-popover { width: min(620px, calc(100vw - 32px)); max-height: min(760px, calc(100vh - 32px)); margin: auto; padding: 0; overflow: auto; border: 1px solid #d6dce2; border-radius: 12px; background: #fff; color: var(--ink); box-shadow: 0 20px 55px rgba(15,23,42,.22); }
 .coi-holder-popover::backdrop { background: rgba(15,23,42,.38); backdrop-filter: blur(2px); }
 .coi-holder-popover-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px 22px 14px; border-bottom: 1px solid #e7eaed; }
@@ -102,6 +102,8 @@
 .coi-popover-close { display: inline-grid; width: 36px; height: 36px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #eef2f5; color: #173a59; font: 600 1.35rem/1 var(--font-sans); cursor: pointer; }
 .coi-popover-close:hover { background: #dfe7ee; }
 .coi-holder-popover .coi-add-holder-form { padding: 20px 22px 22px; }
+.coi-holder-popover-inline { width: 100%; margin: 4px 0 0; box-shadow: none; }
+.coi-holder-popover > .form-notice { margin: 14px 22px 0; }
 .coi-holder-popover-actions { justify-content: flex-end; margin-top: 4px; }
 .coi-holder-popover-actions .primary-button,
 .coi-holder-popover-actions .secondary-button {
