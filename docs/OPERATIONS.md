@@ -571,3 +571,32 @@ The admin-only assistant is off by default (`AGENT_ENABLED=false`).
    proxy is buffering.
 5. To turn it off, set `AGENT_ENABLED=false` and restart the web service.
    Running replies stop and release their token reservation. Keep the tables.
+
+### Bitrix confirmations and carrier lookup
+
+Keep the bot and web service on the same schema. The bot tracks confirmation
+cards in `bitrix_bot_cards` so it can remove obsolete buttons. Only the requester
+can confirm a card in its original chat. If a Bitrix comment has an unknown
+outcome, check the deal timeline before trying again. The client retries a
+comment only when Bitrix explicitly rejects the attempt for a rate limit.
+
+The assistant can query FMCSA public data by USDOT number, MC number or
+company name. Check the source dates and any missing datasets before using
+a result. A filing alone does not establish current coverage. The optional
+`FMCSA_SOCRATA_APP_TOKEN` is described in [Configuration](CONFIGURATION.md).
+
+### Local Bitrix bot
+
+Use a separate hidden bot with its own webhook, token and bot ID. Two
+processes using one bot ID compete for its events. Copy `.env.devbot.example`
+to `.env.devbot` and follow its registration instructions. Keep
+`BITRIX_BOT_SUMMARY_HOUR=-1` to disable morning posts. A live CRM webhook
+allows real reads and confirmed writes even from the development bot.
+
+Start the local web app and bot in separate terminals using the same local
+database. Link the bot from the Bitrix chat page in a private conversation.
+
+```bash
+python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env.devbot
+python scripts/run_bitrix_bot.py --env-file .env.devbot
+```

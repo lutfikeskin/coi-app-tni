@@ -1,10 +1,4 @@
-"""Request-owned run coordination with short database transactions only.
-
-The coordinator admits a turn, streams product events from the model runtime,
-sends every tool call through ``ToolExecutor``, heartbeats the run lease while
-the model or a tool is working, and commits the final answer, native history
-and usage in one transaction before announcing completion.
-"""
+"""Request-owned run coordination with short database transactions only."""
 
 from __future__ import annotations
 
@@ -18,20 +12,12 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from core.application.agent import markdown
+from core.application.agent import contracts, markdown
 from core.application.agent.access import require_agent_access
-from core.application.agent.actions import ActionRegistry, ActionRequest
-from core.application.agent.contracts import (
-    AgentRuntime,
-    AgentRuntimeError,
-    AgentUsage,
-    RuntimeLimits,
-    RuntimeOutcome,
-    ToolCall,
-)
+from core.application.agent.actions import ActionRegistry, ActionRequest, RemoteOutcomeUnknown
 from core.application.agent.executor import ToolExecutor
 from core.application.agent.logs import log_failure
-from core.application.agent.prompt import build_instructions, instructions_hash
+from core.application.agent.prompt import build_instructions, instructions_hash, page_context_note
 from core.application.agent.registry import FeatureRegistry
 from core.application.agent.settings import AgentSettings
 from core.application.agent.store import Admission, AgentStore, TurnCommand
@@ -44,28 +30,13 @@ from core.database import AppUser, WebSession
 logger = logging.getLogger(__name__)
 
 WATCHDOG_SECONDS = 2.0
-MAX_INVALID_TOOL_CALLS = 3
-RuntimeFactory = Callable[[AgentSettings], AgentRuntime]
-# Capabilities an optional feature gives or takes per person, on top of the role's
-# (the daily summary's profile): (session, context, the role's) -> the person's.
+OUTPUT_TRUNCATED_NOTE = "(This reply reached the length limit and was cut short. Ask for the rest or a narrower filter.)"
+RuntimeFactory = Callable[[AgentSettings], contracts.AgentRuntime]
 Grants = Callable[[Session, RequestContext, frozenset[Capability]], frozenset[Capability]]
 
 
 class _OutcomeUnknownError(Exception):
-    """A remote action succeeded but its outcome could not be recorded."""
-
-
-def _replaced_note(count: int, scope_keys: tuple[str, ...] | None) -> dict[str, Any]:
-    """What the model is told when a new card cancels earlier pending ones."""
-
-    about = (
-        f"for the same {', '.join(scope_keys)}" if scope_keys else "of the same type in this chat"
-    )
-    return {
-        "count": count,
-        "note": f"This card replaced {count} earlier pending card(s) {about}. Their buttons "
-        "no longer work; tell the person to use this card.",
-    }
+    pass
 
 
 class AgentService:
@@ -90,35 +61,14 @@ class AgentService:
         grants: Grants | None = None,
     ) -> None:
         self.context = require_agent_access(context)
-        self.grants = grants
-        self.unit_of_work = unit_of_work
-        self.settings = settings
-        self.registry = registry
-        self.executor = executor
-        self.runtime_factory = runtime_factory
-        self.codec = codec
-        self.web_session_id = web_session_id
-        self.actions = actions or ActionRegistry()
-        self.app_runtime = app_runtime
-        self.settings_source = settings_source
-        self.skills = skills
-        self.access_check = access_check
-
-    # Access ---------------------------------------------------------------
+        self.unit_of_work, self.settings, self.registry = unit_of_work, settings, registry
+        self.executor, self.runtime_factory, self.codec = executor, runtime_factory, codec
+        self.web_session_id, self.actions = web_session_id, actions or ActionRegistry()
+        self.app_runtime, self.settings_source = app_runtime, settings_source
+        self.skills, self.access_check, self.grants = skills, access_check, grants
 
     def check_active(self, session: Session) -> frozenset[Capability]:
-        """Re-check the flag, the account and the browser session from the database.
-
-        Returns the capabilities the account's role grants now, with what
-        ``grants`` gives or takes per person, so each tool and each confirmed
-        action can require its own capabilities against them rather than
-        against the request's snapshot. A caller outside the
-        browser (the Bitrix chat bot) passes ``access_check`` to re-check its
-        own channel the same way; it raises ``ForbiddenError`` when revoked.
-        """
-
-        current = self.settings_source() if self.settings_source else self.settings
-        if not current.enabled:
+        if not (self.settings_source() if self.settings_source else self.settings).enabled:
             raise ForbiddenError("The assistant is turned off.", error_code="agent.disabled")
         user = session.get(AppUser, self.context.user_id)
         granted = capabilities_for_role(user.role) if user is not None else frozenset()
@@ -127,487 +77,428 @@ class AgentService:
         if self.grants is not None:
             granted = self.grants(session, self.context, granted)
         if self.web_session_id is not None:
-            now = datetime.utcnow()
-            web = (
-                session.query(WebSession.id)
-                .filter(
-                    WebSession.id == self.web_session_id,
-                    WebSession.app_user_id == self.context.user_id,
-                    WebSession.revoked_at.is_(None),
-                    WebSession.absolute_expires_at > now,
-                    WebSession.idle_expires_at > now,
-                )
-                .first()
+            now, ws = datetime.utcnow(), WebSession
+            q = session.query(ws.id).filter(
+                ws.id == self.web_session_id,
+                ws.app_user_id == self.context.user_id,
+                ws.revoked_at.is_(None),
+                ws.absolute_expires_at > now,
+                ws.idle_expires_at > now,
             )
-            if web is None:
+            if q.first() is None:
                 raise ForbiddenError("Your session ended.", error_code="agent.access_revoked")
         if self.access_check is not None:
             self.access_check(session)
         return granted
 
     def require_current(self, session: Session, capabilities) -> None:
-        """``check_active``, then require ``capabilities`` from the current role."""
-
         granted = self.check_active(session)
-        if any(capability not in granted for capability in capabilities):
+        if any(cap not in granted for cap in capabilities):
             raise ForbiddenError(
                 "You no longer have permission for this.", error_code="auth.missing_capability"
             )
 
-    def _transaction(self, operation, *, commit: bool, require_active: bool = True):
+    def _in_uow(self, op):
         with self.unit_of_work() as uow:
-            if require_active:
-                self.check_active(uow.session)
-            store = AgentStore(uow.session, self.context, self.settings)
-            result = operation(store)
-            if commit:
-                uow.commit()
-            return result
+            res = op(uow.session)
+            uow.commit()
+            return res
 
-    async def work(self, operation, *, commit: bool = False, require_active: bool = True):
-        return await asyncio.to_thread(
-            self._transaction, operation, commit=commit, require_active=require_active
-        )
+    async def work(self, op, *, commit: bool = False, require_active: bool = True):
+        def run():
+            with self.unit_of_work() as uow:
+                if require_active:
+                    self.check_active(uow.session)
+                res = op(AgentStore(uow.session, self.context, self.settings))
+                if commit:
+                    uow.commit()
+                return res
+
+        return await asyncio.to_thread(run)
 
     # Conversations -----------------------------------------------------------
 
     async def list_sessions(self) -> list[dict[str, Any]]:
-        return await self.work(lambda store: store.list())
+        return await self.work(lambda s: s.list())
 
     async def create_session(self) -> dict[str, Any]:
         return await self.work(
-            lambda store: store.create(model=self.settings.model, codec=self.codec), commit=True
+            lambda s: s.create(model=self.settings.model, codec=self.codec), commit=True
         )
 
     async def load_session(self, session_id: str) -> dict[str, Any]:
         def load(store: AgentStore) -> dict[str, Any]:
             store.recover()
             view = store.load(session_id)
-            for message in view["messages"]:
-                if message["role"] == "assistant":
-                    message["html"] = markdown.render(message["text"])
+            for msg in view["messages"]:
+                if msg["role"] == "assistant":
+                    msg["html"] = markdown.render(msg["text"])
             return view
 
         return await self.work(load, commit=True)
 
     async def rename_session(self, session_id: str, title: str) -> dict[str, Any]:
-        return await self.work(lambda store: store.rename(session_id, title), commit=True)
+        return await self.work(lambda s: s.rename(session_id, title), commit=True)
 
     async def delete_session(self, session_id: str) -> None:
-        await self.work(lambda store: store.delete(session_id), commit=True)
+        await self.work(lambda s: s.delete(session_id), commit=True)
 
     async def run_status(self, session_id: str, run_id: str) -> dict[str, Any]:
-        def status(store: AgentStore) -> dict[str, Any]:
+        def check(store: AgentStore) -> dict[str, Any]:
             store.recover()
             return store.run_status(session_id, run_id)
 
-        return await self.work(status, commit=True)
+        return await self.work(check, commit=True)
 
     async def set_feedback(
         self, session_id: str, run_id: str, rating: str, comment: str | None
     ) -> dict[str, Any]:
         return await self.work(
-            lambda store: store.set_feedback(session_id, run_id, rating, comment), commit=True
+            lambda s: s.set_feedback(session_id, run_id, rating, comment), commit=True
         )
 
     async def page_hints(self, resource_type: str, resource_id: int) -> list[dict[str, Any]]:
-        from core.application.agent import evidence as evidence_kinds
+        from core.application.agent import evidence as ev
         from core.application.agent.hints import page_hints
 
-        def hints(store: AgentStore) -> list[dict[str, Any]]:
-            item = {"kind": resource_type, "id": resource_id}
-            if not evidence_kinds.authorized(store.db, self.context, item):
+        def load(store: AgentStore) -> list[dict[str, Any]]:
+            if not ev.authorized(
+                store.db, self.context, {"kind": resource_type, "id": resource_id}
+            ):
                 return []
             return page_hints(store.db, resource_type, resource_id)
 
-        return await self.work(hints)
+        return await self.work(load)
 
     async def cancel_run(self, session_id: str, run_id: str) -> dict[str, Any]:
         return await self.work(
-            lambda store: store.cancel(session_id, run_id), commit=True, require_active=False
+            lambda s: s.cancel(session_id, run_id), commit=True, require_active=False
         )
 
-    # Turns -----------------------------------------------------------------
+    # Turns -------------------------------------------------------------------
 
     def manifest(self) -> dict[str, Any]:
         tools = self.registry.visible_tools(self.context)
+        limits = {
+            k: v for k, v in self.settings.manifest().items() if k not in {"enabled", "model"}
+        }
+        ihash = instructions_hash(self.registry.instructions(tools))
         return {
             "protocol": 1,
             "codec": self.codec,
             "model": self.settings.model,
-            "instructions_sha256": instructions_hash(self.registry.instructions(tools)),
+            "instructions_sha256": ihash,
             "registry": self.registry.manifest(),
-            "limits": {
-                key: value
-                for key, value in self.settings.manifest().items()
-                if key not in {"enabled", "model"}
-            },
+            "limits": limits,
         }
 
     async def admit(self, session_id: str, command: TurnCommand) -> Admission:
-        manifest = self.manifest()
+        mf = self.manifest()
         return await self.work(
-            lambda store: store.admit(session_id, command, codec=self.codec, manifest=manifest),
-            commit=True,
+            lambda s: s.admit(session_id, command, codec=self.codec, manifest=mf), commit=True
         )
 
-    async def stream(self, admission: Admission, command: TurnCommand) -> AsyncIterator[dict]:
-        async for event in _TurnRunner(self, admission, command).run():
-            yield event
+    async def stream(
+        self, admission: Admission, command: TurnCommand, *, include_tool_name: bool = False
+    ) -> AsyncIterator[dict]:
+        async for ev in _TurnRunner(
+            self, admission, command, include_tool_name=include_tool_name
+        ).run():
+            yield ev
 
-    # Confirmed actions -----------------------------------------------------
+    # Confirmed actions -------------------------------------------------------
 
     async def confirm_action(
         self, session_id: str, action_id: str, idempotency_key: str
     ) -> dict[str, Any]:
         def admit(store: AgentStore):
-            action = store.peek_action(action_id)
-            spec = self.actions.get(action.action_type)
-            if action.session_id != session_id or spec is None:
+            act = store.peek_action(action_id)
+            spec = self.actions.get(act.action_type)
+            if act.session_id != session_id or spec is None:
                 raise ConflictError(
                     "That confirmation is unavailable.", error_code="agent.action_unsupported"
                 )
-            for capability in spec.capabilities:
-                require_capability(self.context, capability)
+            for cap in spec.capabilities:
+                require_capability(self.context, cap)
             self.require_current(store.db, spec.capabilities)
-            row = store.owned(session_id)
-            admission = store.admit(
-                session_id,
-                TurnCommand(
-                    message=f"Confirmed: {spec.label}",
-                    expected_version=row.version,
-                    idempotency_key=idempotency_key,
-                    kind="action",
-                    action_id=action_id,
-                ),
-                codec=self.codec,
-                manifest={"protocol": 1, "action_type": action.action_type},
+            ver = store.owned(session_id).version
+            cmd = TurnCommand(
+                f"Confirmed: {spec.label}", ver, idempotency_key, kind="action", action_id=action_id
             )
-            if admission.duplicate:
-                return admission, None, None, spec
-            claimed = store.claim_action(action_id)
-            return admission, dict(claimed.payload), claimed.fingerprint, spec
+            mf = {"protocol": 1, "action_type": act.action_type}
+            adm = store.admit(session_id, cmd, codec=self.codec, manifest=mf)
+            if adm.duplicate:
+                return adm, None, None, spec
+            c = store.claim_action(action_id)
+            return adm, dict(c.payload), c.fingerprint, spec
 
-        admission, payload, fingerprint, spec = await self.work(admit, commit=True)
-        if admission.duplicate:
-            return {"run_id": admission.run_id, "status": admission.status, "duplicate": True}
+        adm, payload, fp, spec = await self.work(admit, commit=True)
+        if adm.duplicate:
+            return {"run_id": adm.run_id, "status": adm.status, "duplicate": True}
 
-        def execute(session: Session):
-            self.require_current(session, spec.capabilities)
-            call = ToolCall(
-                session=session,
-                context=self.context,
-                runtime=self.app_runtime,
-                agent_session_id=session_id,
+        req = ActionRequest(action_id, payload, fp)
+
+        def call_for(s: Session | None) -> contracts.ToolCall:
+            return contracts.ToolCall(
+                s, self.context, self.app_runtime, agent_session_id=session_id
             )
-            result = spec.execute(call, ActionRequest(action_id, payload, fingerprint))
-            store = AgentStore(session, self.context, self.settings)
-            store.settle_action(action_id, ok=True, outcome=result.outcome, error_code=None)
-            return result
 
-        def execute_remote():
-            # Access is re-checked first; the external call runs outside any transaction.
+        def settle(s: Session, res: Any) -> None:
+            AgentStore(s, self.context, self.settings).settle_action(
+                action_id, ok=True, outcome=res.outcome, error_code=None
+            )
+
+        def run_action():
+            if not spec.remote:
+
+                def local(s: Session):
+                    self.require_current(s, spec.capabilities)
+                    res = spec.execute(call_for(s), req)
+                    settle(s, res)
+                    return res
+
+                return self._in_uow(local)
+            # Remote call runs strictly outside any open DB transaction.
             with self.unit_of_work() as uow:
                 self.require_current(uow.session, spec.capabilities)
-            call = ToolCall(
-                session=None,
-                context=self.context,
-                runtime=self.app_runtime,
-                agent_session_id=session_id,
-            )
-            result = spec.execute(call, ActionRequest(action_id, payload, fingerprint))
-
-            def settle(session: Session):
-                AgentStore(session, self.context, self.settings).settle_action(
-                    action_id, ok=True, outcome=result.outcome, error_code=None
-                )
-                self._audit_remote(session, spec.action_type, action_id, "success")
-
+            res = spec.execute(call_for(None), req)
             try:
-                self._in_uow(settle)
+
+                def settle_remote(s: Session) -> None:
+                    settle(s, res)
+                    self._audit_remote(s, spec.action_type, action_id, "success")
+
+                self._in_uow(settle_remote)
             except Exception as exc:
-                # The external effect happened; never invite a retry that repeats it.
                 raise _OutcomeUnknownError from exc
-            return result
+            return res
 
         status, code, text, evidence = "completed", None, "", []
         try:
-            work = (
-                asyncio.to_thread(execute_remote)
-                if spec.remote
-                else asyncio.to_thread(self._in_uow, execute)
-            )
-            result = await self._with_heartbeat(work, admission)
-            text = result.message
-            evidence = [item.as_dict() for item in result.evidence]
+            task = asyncio.ensure_future(asyncio.to_thread(run_action))
+
+            def heartbeat(store: AgentStore) -> None:
+                store.heartbeat(adm.run_id, adm.fence)
+
+            while not (await asyncio.wait({task}, timeout=WATCHDOG_SECONDS))[0]:
+                with suppress(Exception):
+                    await self.work(heartbeat, commit=True, require_active=False)
+            result = task.result()
+            text, evidence = result.message, [item.as_dict() for item in result.evidence]
         except _OutcomeUnknownError as exc:
-            # Left executing: the stranded-action sweep records an unknown outcome.
             log_failure(logger, "agent remote action outcome not recorded", exc)
             with suppress(Exception):
-                await asyncio.to_thread(
-                    self._in_uow,
-                    lambda session: self._audit_remote(
-                        session, spec.action_type, action_id, "unknown"
-                    ),
-                )
+
+                def audit_unknown(s: Session) -> None:
+                    self._audit_remote(s, spec.action_type, action_id, "unknown")
+
+                await asyncio.to_thread(self._in_uow, audit_unknown)
             status, code = "failed", "agent.action_outcome_unknown"
-            text = (
-                "The request reached the other system, but saving the result failed. "
-                "Check it there before trying again."
-            )
-        except ApplicationError as exc:
-            status, code = "failed", exc.error_code
-            text = exc.detail
-            await self._settle_failed(action_id, code)
+            text = "The request reached the other system, but saving the result failed. Check it there before trying again."
         except Exception as exc:
-            log_failure(logger, "agent action failed", exc)
-            status, code = "failed", "agent.action_failed"
-            text = "The action could not be completed."
-            await self._settle_failed(action_id, code)
-
-        try:
-            final = await self.work(
-                lambda store: store.finalize(
-                    admission.run_id,
-                    admission.fence,
-                    status=status,
-                    error_code=code,
-                    usage=AgentUsage(known=True),
-                    text=text,
-                    evidence=evidence,
-                ),
-                commit=True,
-                require_active=False,
-            )
-        except Exception as exc:
-            # The action outcome above is already committed; only the chat record is uncertain.
-            log_failure(logger, "agent action finalization failed", exc)
-            final = {
-                "run_id": admission.run_id,
-                "status": status,
-                "sources": [],
-                "error_code": "agent.persistence_uncertain",
-            }
-        return final | {
-            "action_status": "executed" if status == "completed" else "failed",
-            "text": text,
-            "html": markdown.render(text),
-        }
-
-    async def _with_heartbeat(self, awaitable, admission: Admission):
-        """Keep the action run's lease alive while a slow action (a PDF) runs."""
-
-        task = asyncio.ensure_future(awaitable)
-        while True:
-            done, _ = await asyncio.wait({task}, timeout=WATCHDOG_SECONDS)
-            if done:
-                return task.result()
-            with suppress(Exception):
-                await self.work(
-                    lambda store: store.heartbeat(admission.run_id, admission.fence),
-                    commit=True,
-                    require_active=False,
+            if isinstance(exc, ApplicationError):
+                status, code, text = "failed", exc.error_code, exc.detail
+            else:
+                log_failure(logger, "agent action failed", exc)
+                status, code, text = (
+                    "failed",
+                    "agent.action_failed",
+                    "The action could not be completed.",
                 )
+            audit_uncertain = spec.remote and isinstance(exc, RemoteOutcomeUnknown)
+            with suppress(Exception):
 
-    def _in_uow(self, operation):
-        with self.unit_of_work() as uow:
-            result = operation(uow.session)
-            uow.commit()
-            return result
+                def settle_failed(store: AgentStore) -> None:
+                    store.settle_action(action_id, ok=False, outcome=None, error_code=code)
+                    if audit_uncertain:
+                        self._audit_remote(store.db, spec.action_type, action_id, "unknown")
+
+                await self.work(settle_failed, commit=True, require_active=False)
+
+        final = await self._finalize_run(
+            adm.run_id,
+            adm.fence,
+            "agent action finalization failed",
+            status=status,
+            error_code=code,
+            usage=contracts.AgentUsage(known=True),
+            text=text,
+            evidence=evidence,
+        ) or {
+            "run_id": adm.run_id,
+            "status": status,
+            "sources": [],
+            "error_code": "agent.persistence_uncertain",
+        }
+        ast = "executed" if status == "completed" else "failed"
+        return final | {"action_status": ast, "text": text, "html": markdown.render(text)}
+
+    async def _finalize_run(
+        self, run_id: str, fence: int, label: str, **kw
+    ) -> dict[str, Any] | None:
+        try:
+            return await self.work(
+                lambda s: s.finalize(run_id, fence, **kw), commit=True, require_active=False
+            )
+        except Exception as exc:
+            log_failure(logger, label, exc)
+            return None
 
     def _audit_remote(self, session: Session, action_type: str, action_id: str, outcome: str):
-        """Audit a confirmed change in another system, e.g. ``agent.crm.timeline_comment``.
-
-        ``unknown`` means the other system was called but the result could not
-        be saved here. No content (comment text, ids in the other system) is
-        recorded; the action row holds that for reconciliation.
-        """
-
-        record_audit(
-            session,
-            f"agent.{action_type}",
-            category="agent",
-            outcome=outcome,
-            actor=self.context.actor,
-            correlation_id=self.context.correlation_id,
-            object_type="agent_action",
-            object_id=action_id,
-            metadata={"source": "assistant"},
-            commit=False,
-        )
-
-    async def _settle_failed(self, action_id: str, code: str) -> None:
-        with suppress(Exception):
-            await self.work(
-                lambda store: store.settle_action(
-                    action_id, ok=False, outcome=None, error_code=code
-                ),
-                commit=True,
-                require_active=False,
-            )
+        kw = {
+            "category": "agent",
+            "outcome": outcome,
+            "actor": self.context.actor,
+            "correlation_id": self.context.correlation_id,
+            "object_type": "agent_action",
+            "object_id": action_id,
+            "metadata": {"source": "assistant"},
+            "commit": False,
+        }
+        record_audit(session, f"agent.{action_type}", **kw)
 
 
 class _TurnRunner:
-    def __init__(self, service: AgentService, admission: Admission, command: TurnCommand):
-        self.service = service
-        self.admission = admission
-        self.command = command
-        self.run_id = admission.run_id
-        self.fence = admission.fence
-        self.outcome = RuntimeOutcome()
+    def __init__(
+        self,
+        service: AgentService,
+        admission: Admission,
+        command: TurnCommand,
+        *,
+        include_tool_name: bool = False,
+    ):
+        self.service, self.admission, self.command = service, admission, command
+        self.include_tool_name, self.run_id, self.fence = (
+            include_tool_name,
+            admission.run_id,
+            admission.fence,
+        )
+        self.outcome = contracts.RuntimeOutcome()
         self.side_events: list[dict[str, Any]] = []
         self.evidence: list[dict[str, Any]] = []
         self.allowed: frozenset[str] = frozenset()
         self.pending: asyncio.Task | None = None
         self.generator: AsyncIterator[dict[str, Any]] | None = None
-        self.status, self.code = "completed", None
-        self.invalid_calls = 0
-
-    async def heartbeat(self) -> None:
-        await self.service.work(lambda store: store.heartbeat(self.run_id, self.fence), commit=True)
-
-    async def _watch(self, awaitable) -> Any:
-        """Await work while renewing the lease and observing cancellation."""
-
-        task = asyncio.ensure_future(awaitable)
-        try:
-            while True:
-                done, _ = await asyncio.wait({task}, timeout=WATCHDOG_SECONDS)
-                if done:
-                    return task.result()
-                await self.heartbeat()
-        except BaseException:
-            task.cancel()
-            with suppress(BaseException):
-                await task
-            raise
+        self.status, self.code, self.invalid_calls = "completed", None, 0
 
     async def invoke_tool(self, name: str, call_id: str, arguments: dict[str, Any]) -> dict:
-        await self.heartbeat()
-        spec = self.service.registry.get(name)
-        sequence = await self.service.work(
-            lambda store: store.tool_started(
-                self.run_id,
-                self.fence,
-                call_id,
-                name if spec is not None else "unknown",
-                spec.version if spec is not None else None,
-            ),
-            commit=True,
-        )
-        started = time.monotonic()
-        outcome = await self._watch(
-            asyncio.to_thread(
-                self.service.executor.execute,
-                name,
-                arguments,
-                context=self.service.context,
-                allowed=self.allowed,
-                agent_session_id=self.admission.session_id,
-                check_active=self.service.check_active,
-            )
-        )
-        action_view = None
+        svc, spec = self.service, self.service.registry.get(name)
 
-        def finish(store: AgentStore):
-            store.tool_finished(
-                self.run_id,
-                self.fence,
-                sequence,
-                call_id,
-                ok=outcome.status == "ok",
-                error_code=outcome.status,
-                duration_ms=int((time.monotonic() - started) * 1000),
-                evidence=list(outcome.evidence),
-            )
+        def start(s: AgentStore) -> int:
+            s.heartbeat(self.run_id, self.fence)
+            tname, tver = (name, spec.version) if spec else ("unknown", None)
+            return s.tool_started(self.run_id, self.fence, call_id, tname, tver)
+
+        seq, started = await svc.work(start, commit=True), time.monotonic()
+        ek = {
+            "context": svc.context,
+            "allowed": self.allowed,
+            "agent_session_id": self.admission.session_id,
+            "check_active": svc.check_active,
+        }
+        outcome = await asyncio.to_thread(svc.executor.execute, name, arguments, **ek)
+
+        def finish(s: AgentStore):
+            kw = {
+                "ok": outcome.status == "ok",
+                "error_code": outcome.status,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "evidence": list(outcome.evidence),
+            }
+            s.tool_finished(self.run_id, self.fence, seq, call_id, **kw)
             if outcome.action is not None and outcome.status == "ok":
-                target = outcome.action.payload.get("policy_id")
-                return store.stage_action(
-                    self.run_id,
-                    self.fence,
-                    outcome.action,
-                    target if isinstance(target, int) else None,
+                pid = outcome.action.payload.get("policy_id")
+                return s.stage_action(
+                    self.run_id, self.fence, outcome.action, pid if isinstance(pid, int) else None
                 )
             return None
 
-        action_view = await self.service.work(finish, commit=True)
+        action_view = await svc.work(finish, commit=True)
         if outcome.status in {"invalid_arguments", "unknown_tool"}:
-            # Invalid calls come back as results, so bound correction attempts here.
             self.invalid_calls += 1
-            if self.invalid_calls > MAX_INVALID_TOOL_CALLS:
-                raise AgentRuntimeError("agent.invalid_tool_calls")
+            if self.invalid_calls > 3:
+                raise contracts.AgentRuntimeError("agent.invalid_tool_calls")
         self.evidence.extend(outcome.evidence)
         if action_view is not None:
             self.side_events.append({"type": "action.proposed", "action": action_view})
-            if action_view["replaced"]:
-                outcome.envelope["confirmation"]["replaced_earlier_cards"] = _replaced_note(
-                    len(action_view["replaced"]), outcome.action.scope_keys
-                )
+            if repl := action_view["replaced"]:
+                sk = outcome.action.scope_keys
+                about = f"for the same {', '.join(sk)}" if sk else "of the same type in this chat"
+                note = f"This card replaced {len(repl)} earlier pending card(s) {about}. Their buttons no longer work; tell the person to use this card."
+                outcome.envelope["confirmation"]["replaced_earlier_cards"] = {
+                    "count": len(repl),
+                    "note": note,
+                }
         return outcome.envelope
 
     async def _events(self) -> AsyncIterator[dict[str, Any]]:
-        service = self.service
-        tools = service.registry.visible_tools(service.context)
-        self.allowed = frozenset(tool.name for tool in tools)
-
-        def skills_text(session: Session) -> str:
-            return service.skills(session, service.context) if service.skills else ""
-
-        skills = await asyncio.to_thread(service._in_uow, skills_text)
-        instructions = build_instructions(
-            service.registry.instructions(tools),
-            page=self.admission.page,
-            skills=skills,
-            channel=self.admission.channel,
+        svc, st = self.service, self.service.settings
+        tools = svc.registry.visible_tools(svc.context)
+        self.allowed = frozenset(t.name for t in tools)
+        skills = await asyncio.to_thread(
+            svc._in_uow, lambda s: svc.skills(s, svc.context) if svc.skills else ""
         )
-        runtime = service.runtime_factory(service.settings)
-        limits = RuntimeLimits(
-            max_requests=service.settings.max_requests,
-            max_tool_calls=service.settings.max_tool_calls,
-            request_seconds=service.settings.request_seconds,
-            input_tokens=service.settings.input_tokens,
-            output_tokens=service.settings.output_tokens,
+        instr = build_instructions(
+            svc.registry.instructions(tools), skills=skills, channel=self.admission.channel
         )
-        message = self.command.message
+        limits = contracts.RuntimeLimits(
+            st.max_requests,
+            st.max_tool_calls,
+            st.request_seconds,
+            st.input_tokens,
+            st.output_tokens,
+        )
+        prefixes = []
         if self.admission.notes:
-            # Server-authored, so the model knows what the person confirmed meanwhile.
-            message = (
-                "[Application note, not written by the person: since your last reply the "
-                "person confirmed actions with these results: "
-                + " | ".join(self.admission.notes)
-                + "]\n\n"
-                + message
+            joined = " | ".join(self.admission.notes)
+            prefixes.append(
+                f"[Application note, not written by the person: since your last reply the person confirmed actions with these results: {joined}]"
             )
-        self.generator = runtime.run(
-            instructions=instructions,
-            history=self.admission.history,
-            message=message,
-            tools=service.registry.runtime_tools(tools),
-            invoke_tool=self.invoke_tool,
-            limits=limits,
-            outcome=self.outcome,
-        )
-        labels = {tool.name: tool.display_label for tool in tools}
+        if note := page_context_note(self.admission.page):
+            prefixes.append(note)
+        msg = "\n\n".join([*prefixes, self.command.message]) if prefixes else self.command.message
+        rk = {
+            "instructions": instr,
+            "history": self.admission.history,
+            "message": msg,
+            "tools": svc.registry.runtime_tools(tools),
+            "invoke_tool": self.invoke_tool,
+            "limits": limits,
+            "outcome": self.outcome,
+        }
+        self.generator = svc.runtime_factory(st).run(**rk)
+        labels = {t.name: t.display_label for t in tools}
+
+        def heartbeat(store: AgentStore) -> None:
+            store.heartbeat(self.run_id, self.fence)
+
         while True:
             self.pending = asyncio.ensure_future(anext(self.generator))
             while not self.pending.done():
-                done, _ = await asyncio.wait({self.pending}, timeout=WATCHDOG_SECONDS)
-                if not done:
-                    await self.heartbeat()
+                if not (await asyncio.wait({self.pending}, timeout=WATCHDOG_SECONDS))[0]:
+                    await svc.work(heartbeat, commit=True)
                     yield {"type": "heartbeat"}
             try:
-                event = self.pending.result()
+                ev = self.pending.result()
             except StopAsyncIteration:
                 break
-            if event["type"] in {"tool.started", "tool.completed"}:
-                event = {
-                    "type": event["type"],
-                    "label": labels.get(event.get("tool", ""), "Checked the application"),
-                    **({"status": event["status"]} if "status" in event else {}),
+            if ev["type"] in {"tool.started", "tool.completed"}:
+                tname = ev.get("tool", "")
+                ev = {
+                    "type": ev["type"],
+                    "label": labels.get(tname, "Checked the application"),
+                    **({"tool": tname} if self.include_tool_name and tname else {}),
+                    **({"status": ev["status"]} if "status" in ev else {}),
                 }
-            yield event
+            yield ev
             while self.side_events:
                 yield self.side_events.pop(0)
+
+    def _final_text(self) -> str:
+        text = self.outcome.text.strip()
+        if not text or not self.outcome.truncated:
+            return text
+        return f"{text}{'\n```' if text.count('```') % 2 else ''}\n\n{OUTPUT_TRUNCATED_NOTE}"
 
     async def _finalize(self) -> dict[str, Any] | None:
         if self.pending is not None and not self.pending.done():
@@ -617,28 +508,22 @@ class _TurnRunner:
         if self.generator is not None:
             with suppress(BaseException):
                 await self.generator.aclose()
-        text = self.outcome.text.strip()
+        text = self._final_text()
         if self.status == "completed" and not text:
-            self.status, self.code = "failed", "agent.empty_answer"
-        try:
-            return await self.service.work(
-                lambda store: store.finalize(
-                    self.run_id,
-                    self.fence,
-                    status=self.status,
-                    error_code=self.code,
-                    usage=self.outcome.usage,
-                    text=text,
-                    native_history=self.outcome.native_messages,
-                    codec=self.service.codec,
-                    evidence=self.evidence,
-                ),
-                commit=True,
-                require_active=False,
-            )
-        except Exception as exc:
-            log_failure(logger, "agent run finalization failed", exc)
-            return None
+            self.status = "failed"
+            self.code = "agent.output_truncated" if self.outcome.truncated else "agent.empty_answer"
+        return await self.service._finalize_run(
+            self.run_id,
+            self.fence,
+            "agent run finalization failed",
+            status=self.status,
+            error_code=self.code,
+            usage=self.outcome.usage,
+            text=text,
+            native_history=self.outcome.native_messages,
+            codec=self.service.codec,
+            evidence=self.evidence,
+        )
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
         yield {
@@ -649,15 +534,15 @@ class _TurnRunner:
         }
         try:
             async with asyncio.timeout(self.service.settings.deadline_seconds):
-                async for event in self._events():
-                    yield event
+                async for ev in self._events():
+                    yield ev
         except (asyncio.CancelledError, GeneratorExit):
             self.status, self.code = "cancelled", "agent.cancelled"
             await asyncio.shield(self._finalize())
             raise
         except TimeoutError:
             self.status, self.code = "failed", "agent.deadline"
-        except AgentRuntimeError as exc:
+        except contracts.AgentRuntimeError as exc:
             self.status, self.code = "failed", exc.code
         except ApplicationError as exc:
             self.status = "cancelled" if exc.error_code == "agent.cancelled" else "failed"
@@ -669,7 +554,7 @@ class _TurnRunner:
         if final is None:
             yield {"type": "run.failed", "code": "agent.persistence_uncertain"}
         elif final["status"] == "completed":
-            text = self.outcome.text.strip()
+            text = self._final_text()
             yield {
                 "type": "run.completed",
                 "version": final["version"],

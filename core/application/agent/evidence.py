@@ -1,8 +1,4 @@
-"""Server-owned evidence: reauthorization and internal links.
-
-The model never writes URLs. The browser receives links built here, only for
-kinds this module knows and only after the record is checked for the caller.
-"""
+"""Server-owned evidence: reauthorization and internal links."""
 
 from __future__ import annotations
 
@@ -13,209 +9,182 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
-from core.application.authorization import Capability
+from core.application.authorization import Capability as Cap
 from core.application.context import RequestContext
 from core.database import Customer, Job, Policy
 
 
 @dataclass(frozen=True)
 class EvidenceKind:
-    capability: Capability
+    capability: Cap
     exists: Callable[[Session, RequestContext, Any], bool]
     link: Callable[[Any, dict[str, str]], str | None]
     label: str
-    describe: Callable[[Session, Any], str | None] = lambda session, identifier: None
-    # Leaves the app or opens a file: the panel opens it in a new tab.
+    describe: Callable[[Session, Any], str | None] = lambda _s, _i: None
     new_tab: bool = False
+    available: Callable[[Session, RequestContext, Any], bool] | None = None
 
 
-def _policy_name(session: Session, identifier: Any) -> str | None:
-    policy = session.get(Policy, identifier) if isinstance(identifier, int) else None
-    return policy.policy_number if policy is not None and policy.policy_number else None
+def _attr(model, attr: str):
+    return lambda s, i: (
+        (getattr(s.get(model, i), attr, None) or None) if isinstance(i, int) else None
+    )
 
 
-def _customer_name(session: Session, identifier: Any) -> str | None:
-    customer = session.get(Customer, identifier) if isinstance(identifier, int) else None
-    return customer.full_name if customer is not None and customer.full_name else None
+def _exists(model):
+    return lambda s, _c, i: isinstance(i, int) and s.get(model, i) is not None
 
 
-def _row_exists(model):
-    def check(session: Session, context: RequestContext, identifier: Any) -> bool:
-        return isinstance(identifier, int) and session.get(model, identifier) is not None
-
-    return check
+def _pos(_s: Session, _c: RequestContext, i: Any) -> bool:
+    return isinstance(i, int) and i > 0
 
 
-def _job_visible(session: Session, context: RequestContext, identifier: Any) -> bool:
-    if not isinstance(identifier, str) or not identifier:
+def _job(s: Session, ctx: RequestContext, i: Any) -> bool:
+    if not isinstance(i, str) or not i:
         return False
-    job = session.query(Job).filter(Job.job_uuid == identifier).one_or_none()
-    return job is not None and job.actor_user_id == context.user_id
+    job = s.query(Job).filter(Job.job_uuid == i).one_or_none()
+    return job is not None and job.actor_user_id == ctx.user_id
 
 
-def _skill_parts(identifier: Any) -> tuple[str, str] | None:
-    if not isinstance(identifier, str) or "@" not in identifier:
-        return None
-    key, digest = identifier.split("@", 1)
-    return key, digest
+def _skill_key(i: Any) -> str | None:
+    if isinstance(i, str) and "@" in i:
+        k, d = i.split("@", 1)
+        return k if k and d else None
+    return None
 
 
-def _skill_exists(session: Session, context: RequestContext, identifier: Any) -> bool:
+def _skill_ok(s: Session, ctx: RequestContext, i: Any) -> bool:
     from core.application.agent.skills import SkillService
 
-    parts = _skill_parts(identifier)
-    if parts is None:
+    if not (key := _skill_key(i)):
         return False
     try:
-        SkillService(session, context).get(parts[0])
+        SkillService(s, ctx).get(key)
+        return True
     except Exception:
         return False
-    return True
 
 
-def _letter_visible(kind: str):
-    def check(session: Session, context: RequestContext, identifier: Any) -> bool:
+def _letter(cap: Cap, kind: str, pfx: str, lbl: str) -> EvidenceKind:
+    def check(s: Session, ctx: RequestContext, i: Any) -> bool:
+        from core.application.letter_documents import LETTER_KINDS
+        from core.database import LetterPreview as LP
+
+        if not isinstance(i, str) or len(i) != 36 or kind not in LETTER_KINDS:
+            return False
+        row = s.query(LP).filter(LP.preview_uuid == i, LP.kind == kind).one_or_none()
+        # Keep expired/purged preview turns readable; liveness is checked separately.
+        return row is None or (ctx.user_id is not None and row.created_by_user_id == ctx.user_id)
+
+    def live(s: Session, ctx: RequestContext, i: Any) -> bool:
         from core.application.letter_documents import letter_preview_visible
 
-        return letter_preview_visible(
-            session, kind=kind, preview_uuid=identifier, user_id=context.user_id
-        )
+        return letter_preview_visible(s, kind=kind, preview_uuid=i, user_id=ctx.user_id)
 
-    return check
-
-
-def _letter_link(prefix: str):
-    def link(identifier: Any, params: dict[str, str]) -> str:
-        return f"{prefix}/artifact/{identifier}/download"
-
-    return link
+    return EvidenceKind(
+        cap, check, lambda i, _p: f"{pfx}/artifact/{i}/download", lbl, available=live
+    )
 
 
+def _k(cap: Cap, ex, url: str, lbl: str, desc=None, tab: bool = False) -> EvidenceKind:
+    d = desc or (lambda _s, _i: None)
+    return EvidenceKind(cap, ex, lambda i, _p: url.format(id=i), lbl, d, new_tab=tab)
+
+
+def _skill_url(i: Any, _p: Any) -> str:
+    return "/admin/assistant?" + urlencode({"tab": "skills", "skill": _skill_key(i) or ""})
+
+
+def _skill_authorized(_s: Session, _ctx: RequestContext, i: Any) -> bool:
+    # Skill evidence is recorded only after a filtered skill_load. Authorize by
+    # capability (checked by authorized()) and a well-formed id so editing,
+    # disabling or deleting a skill never hides past turns or blocks replay.
+    return _skill_key(i) is not None
+
+
+_pn, _po = _attr(Policy, "policy_number"), _exists(Policy)
+_cn, _co = _attr(Customer, "full_name"), _exists(Customer)
 KINDS: dict[str, EvidenceKind] = {
-    "policy": EvidenceKind(
-        Capability.POLICY_READ,
-        _row_exists(Policy),
-        lambda identifier, params: f"/database/policies/{identifier}",
-        "Policy {name}",
-        _policy_name,
+    "policy": _k(Cap.POLICY_READ, _po, "/database/policies/{id}", "Policy {name}", _pn),
+    "policy_history": _k(
+        Cap.POLICY_READ, _po, "/database/policies/{id}/history", "History {name}", _pn
     ),
-    "policy_history": EvidenceKind(
-        Capability.POLICY_READ,
-        _row_exists(Policy),
-        lambda identifier, params: f"/database/policies/{identifier}/history",
-        "History {name}",
-        _policy_name,
-    ),
-    "customer": EvidenceKind(
-        Capability.POLICY_READ,
-        _row_exists(Customer),
-        lambda identifier, params: f"/database/customers/{identifier}",
-        "{name}",
-        _customer_name,
-    ),
-    "coi_job": EvidenceKind(
-        Capability.COI_COMPOSE,
-        _job_visible,
-        lambda identifier, params: f"/coi/create/jobs/{identifier}/preview",
-        "View COI PDF",
-        new_tab=True,
-    ),
-    "coi_download": EvidenceKind(
-        Capability.COI_COMPOSE,
-        _job_visible,
-        lambda identifier, params: f"/coi/create/jobs/{identifier}/artifact",
-        "Download COI",
-    ),
-    "cancellation_letter": EvidenceKind(
-        Capability.CANCELLATION_COMPOSE,
-        _letter_visible("cancellation"),
-        _letter_link("/cancellation/create"),
+    "customer": _k(Cap.POLICY_READ, _co, "/database/customers/{id}", "{name}", _cn),
+    "coi_job": _k(Cap.COI_COMPOSE, _job, "/coi/create/jobs/{id}/preview", "View COI PDF", tab=True),
+    "coi_download": _k(Cap.COI_COMPOSE, _job, "/coi/create/jobs/{id}/artifact", "Download COI"),
+    "cancellation_letter": _letter(
+        Cap.CANCELLATION_COMPOSE,
+        "cancellation",
+        "/cancellation/create",
         "Download cancellation request",
     ),
-    "no_loss_letter": EvidenceKind(
-        Capability.NO_LOSS_COMPOSE,
-        _letter_visible("no_loss"),
-        _letter_link("/no-loss/create"),
-        "Download Statement of No Loss",
+    "no_loss_letter": _letter(
+        Cap.NO_LOSS_COMPOSE, "no_loss", "/no-loss/create", "Download Statement of No Loss"
     ),
     "skill": EvidenceKind(
-        Capability.AGENT_USE,
-        _skill_exists,
-        lambda identifier, params: (
-            "/admin/assistant?"
-            + urlencode({"tab": "skills", "skill": (_skill_parts(identifier) or ("",))[0]})
-        ),
+        Cap.AGENT_USE,
+        _skill_authorized,
+        _skill_url,
         "Skill {name}",
-        lambda session, identifier: (_skill_parts(identifier) or ("",))[0] or None,
+        lambda _s, i: _skill_key(i),
+        available=_skill_ok,
     ),
     # Live CRM records: existence is checked in Bitrix, not here; the internal
     # route redirects to the configured portal.
-    "crm_deal": EvidenceKind(
-        Capability.BITRIX_READ,
-        lambda session, context, identifier: isinstance(identifier, int) and identifier > 0,
-        lambda identifier, params: f"/agent/crm/deals/{identifier}",
-        "Bitrix deal {name}",
-        new_tab=True,
-    ),
-    "crm_service_request": EvidenceKind(
-        Capability.BITRIX_READ,
-        lambda session, context, identifier: isinstance(identifier, int) and identifier > 0,
-        lambda identifier, params: f"/agent/crm/deals/{identifier}",
+    "crm_deal": _k(Cap.BITRIX_READ, _pos, "/agent/crm/deals/{id}", "Bitrix deal {name}", tab=True),
+    "crm_service_request": _k(
+        Cap.BITRIX_READ,
+        _pos,
+        "/agent/crm/deals/{id}",
         "Service request #{name}",
-        lambda session, identifier: str(identifier),
-        new_tab=True,
+        lambda _s, i: str(i),
+        True,
     ),
-    "report_job": EvidenceKind(
-        Capability.DATABASE_EXPORT,
-        _job_visible,
-        lambda identifier, params: "/database/reports",
-        "Report",
-    ),
+    "report_job": _k(Cap.DATABASE_EXPORT, _job, "/database/reports", "Report"),
 }
 
 
 def normalize(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate known evidence, keeping first-seen order."""
-
-    seen: set[tuple[str, Any]] = set()
-    result = []
+    seen, out = set(), []
     for item in items:
-        kind, identifier = item.get("kind"), item.get("id")
-        if kind not in KINDS or (kind, identifier) in seen:
+        kind, ident = item.get("kind"), item.get("id")
+        if kind not in KINDS or (kind, ident) in seen:
             continue
-        seen.add((kind, identifier))
-        entry: dict[str, Any] = {"kind": kind, "id": identifier}
-        params = item.get("params")
-        if isinstance(params, dict):
-            entry["params"] = {str(key): str(value) for key, value in params.items()}
-        result.append(entry)
-    return result
+        seen.add((kind, ident))
+        entry: dict[str, Any] = {"kind": kind, "id": ident}
+        if isinstance(params := item.get("params"), dict):
+            entry["params"] = {str(k): str(v) for k, v in params.items()}
+        out.append(entry)
+    return out
 
 
 def authorized(session: Session, context: RequestContext, item: dict[str, Any]) -> bool:
-    kind = KINDS.get(item.get("kind", ""))
-    if kind is None or not context.has_capability(kind.capability):
-        return False
-    return kind.exists(session, context, item.get("id"))
+    k = KINDS.get(item.get("kind", ""))
+    return (
+        k is not None
+        and context.has_capability(k.capability)
+        and k.exists(session, context, item.get("id"))
+    )
 
 
-def links(session: Session, items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Display links for evidence that was already authorized."""
-
-    result = []
+def links(
+    session: Session, items: Iterable[dict[str, Any]], context: RequestContext
+) -> list[dict[str, Any]]:
+    out = []
     for item in items:
-        kind = KINDS[item["kind"]]
-        name = kind.describe(session, item["id"])
-        if not name and isinstance(item["id"], int):
-            name = f"#{item['id']}"
-        label = kind.label.format(name=name) if name else kind.label.format(name="").strip()
-        result.append(
+        k, ident = KINDS[item["kind"]], item["id"]
+        name = k.describe(session, ident) or (f"#{ident}" if isinstance(ident, int) else "")
+        lbl = k.label.format(name=name) if name else k.label.format(name="").strip()
+        live = True if k.available is None else k.available(session, context, ident)
+        href = k.link(ident, item.get("params") or {}) if live else None
+        out.append(
             {
                 "kind": item["kind"],
-                "id": item["id"],
-                "label": label,
-                "href": kind.link(item["id"], item.get("params") or {}),
-                "new_tab": kind.new_tab,
+                "id": ident,
+                "label": lbl,
+                "href": href,
+                "new_tab": k.new_tab if live else False,
+                "available": live,
             }
         )
-    return result
+    return out

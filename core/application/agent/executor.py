@@ -3,8 +3,8 @@
 Sequence per call: resolve a registered tool the caller may see, validate the
 arguments strictly, re-check access and capabilities, run the handler inside
 its own short unit of work, then return a bounded, JSON-safe envelope. A
-``read`` tool runs in a read-only PostgreSQL transaction; only ``prepare`` and
-``write`` tools may commit. The database session is closed before this
+``read`` tool runs in a read-only PostgreSQL transaction; only ``prepare``
+tools may commit. The database session is closed before this
 function returns, so it is never open while the model is working.
 """
 
@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -62,7 +62,6 @@ class ToolOutcome:
     evidence: tuple[dict[str, Any], ...] = ()
     action: PreparedAction | None = None
     effect: str = "read"
-    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def _json_default(value: Any) -> Any:
@@ -93,6 +92,15 @@ def _validation_details(exc: ValidationError) -> list[dict[str, str]]:
         {"field": ".".join(str(part) for part in error["loc"]) or "input", "problem": error["msg"]}
         for error in exc.errors(include_input=False, include_url=False)[:8]
     ]
+
+
+def configure_tool_transaction(session: Session, *, read_only: bool = True) -> None:
+    """Apply standard read-only and statement-timeout guards on PostgreSQL sessions."""
+
+    if session.get_bind().dialect.name == "postgresql":
+        if read_only:
+            session.execute(text("SET TRANSACTION READ ONLY"))
+        session.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
 
 
 class ToolExecutor:
@@ -164,10 +172,7 @@ class ToolExecutor:
     ) -> ToolResult:
         with self._unit_of_work() as uow:
             session = uow.session
-            if session.get_bind().dialect.name == "postgresql":
-                if spec.effect == "read":
-                    session.execute(text("SET TRANSACTION READ ONLY"))
-                session.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
+            configure_tool_transaction(session, read_only=spec.effect == "read")
             if check_active is not None:
                 # The role may have changed since the reply started: require this
                 # tool's capabilities from what the account holds now.

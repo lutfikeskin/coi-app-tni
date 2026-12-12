@@ -83,3 +83,31 @@ def test_assistant_tool_results_carry_eastern_times():
 
     assert _json_default(datetime(2026, 9, 29, 8, 15)) == "2026-09-29T04:15:00-04:00"
     assert _json_default(date(2026, 9, 29)) == "2026-09-29"
+
+
+def test_retention_failures_log_exception_type_without_text(tmp_path, monkeypatch, caplog):
+    """A1-09: plugin retention catch blocks use log_failure and never log exception text."""
+
+    from core.application.agent import plugin, store
+    from core.application.bitrix_bot import inbox
+    from core.platform.runtime import AppRuntime
+
+    engine = init_db(str(tmp_path / "retention-log.db"))
+    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+
+    def explode_inbox(_session):
+        raise RuntimeError("WHERE vin = '1FUJHHDR0LLLH1234' AND name = 'Rebber United'")
+
+    def explode_assistant(_session, _settings):
+        raise RuntimeError("WHERE policy_number = '9300217157' AND email = 'ops@example.com'")
+
+    monkeypatch.setattr(inbox, "purge", explode_inbox)
+    monkeypatch.setattr(store, "purge_agent_data", explode_assistant)
+    with caplog.at_level("ERROR", logger="worker.tasks"):
+        result = plugin.retention(runtime)
+    assert result == {"agent_purge_errors": 1, "bitrix_inbox_purge_errors": 1}
+    assert "jobs.cleanup_artifacts Bitrix inbox retention failed: RuntimeError" in caplog.text
+    assert "jobs.cleanup_artifacts assistant retention failed: RuntimeError" in caplog.text
+    assert "explode_inbox" in caplog.text and "explode_assistant" in caplog.text
+    for secret in ("1FUJHHDR0LLLH1234", "Rebber United", "9300217157", "ops@example.com"):
+        assert secret not in caplog.text

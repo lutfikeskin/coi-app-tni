@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from core.bitrix_bot_models import BitrixBotInbox, BitrixBotState
+from core.bitrix_bot_models import BitrixBotCard, BitrixBotInbox, BitrixBotState
 from integrations.bitrix.bot_client import BotEvent
 
 ROW_LEASE_SECONDS = 180  # longer than the assistant's 120-second reply deadline
@@ -329,5 +329,14 @@ def purge(session: Session, now: datetime | None = None) -> dict[str, int]:
         )
         .delete(synchronize_session=False)
     )
+    cards_deleted = (
+        session.query(BitrixBotCard)
+        .filter(BitrixBotCard.created_at < now - ROW_RETENTION)
+        .delete(synchronize_session=False)
+    )
     session.flush()
-    return {"bitrix_inbox_text_erased": int(erased or 0), "bitrix_inbox_deleted": int(deleted or 0)}
+    return {
+        "bitrix_inbox_text_erased": int(erased or 0),
+        "bitrix_inbox_deleted": int(deleted or 0),
+        "bitrix_cards_deleted": int(cards_deleted or 0),
+    }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import operator
 import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -675,6 +676,45 @@ class PolicyQueryService:
             return frozenset()
         return frozenset(int(row[0]) for row in self.session.execute(customer_ids))
 
+    def contact_point_customer_ids_many(
+        self, search_terms: list[str] | tuple[str, ...]
+    ) -> dict[str, frozenset[int]]:
+        """Batch contact-point lookup for several search terms in at most one query."""
+        term_keys: dict[str, list[tuple[str, str]]] = {}
+        all_keys: set[tuple[str, str]] = set()
+        for term in search_terms:
+            wanted = [
+                (k, v)
+                for k, v in (
+                    ("email", normalize_email(term)),
+                    ("phone", normalize_phone(term) if "@" not in term else None),
+                )
+                if v
+            ]
+            if wanted:
+                term_keys[term] = wanted
+                all_keys.update(wanted)
+        if not all_keys:
+            return {}
+        cond = or_(
+            *(
+                and_(PartyContactPoint.kind == k, PartyContactPoint.normalized_value == v)
+                for k, v in sorted(all_keys)
+            )
+        )
+        rows = self.session.execute(
+            select(Customer.id, PartyContactPoint.kind, PartyContactPoint.normalized_value)
+            .join(PartyContactPoint, PartyContactPoint.party_id == Customer.party_id)
+            .where(PartyContactPoint.ended_at.is_(None), cond)
+        ).all()
+        by_key: dict[tuple[str, str], set[int]] = {}
+        for cid, kind, val in rows:
+            by_key.setdefault((str(kind), str(val)), set()).add(int(cid))
+        return {
+            t: frozenset(cid for k in ks for cid in by_key.get(k, ()))
+            for t, ks in term_keys.items()
+        }
+
     @staticmethod
     def _contact_point_customer_ids_select(search_term: str):
         wanted = [
@@ -1320,6 +1360,37 @@ class PolicyQueryService:
                 page_size=page_size,
             )
         return self._list_revision_history(term, page=page, page_size=page_size)
+
+    @staticmethod
+    def _tenant_clause(tid: int, checks):
+        no_other = and_(*(~c for c in checks(operator.ne)))
+        return no_other if tid == 1 else and_(no_other, or_(*checks(operator.eq)))
+
+    @classmethod
+    def policy_tenant_clause(cls, tenant_id: int):
+        """SQL filter matching ``get_policy_tenant_id``: linked records match ``tenant_id``."""
+        tid = int(tenant_id)
+        return cls._tenant_clause(
+            tid,
+            lambda op: (
+                Policy.account.has(op(Account.tenant_id, tid)),
+                Policy.policy_term.has(op(PolicyTerm.tenant_id, tid)),
+                Policy.policy_master.has(op(PolicyMaster.tenant_id, tid)),
+                Policy.customer.has(Customer.account.has(op(Account.tenant_id, tid))),
+            ),
+        )
+
+    @classmethod
+    def customer_tenant_clause(cls, tenant_id: int):
+        """SQL filter keeping customers whose linked account/party match ``tenant_id``."""
+        tid = int(tenant_id)
+        return cls._tenant_clause(
+            tid,
+            lambda op: (
+                Customer.account.has(op(Account.tenant_id, tid)),
+                Customer.party.has(op(Party.tenant_id, tid)),
+            ),
+        )
 
     def get_policy_tenant_id(self, policy_id: int) -> int:
         policy, term, _ = self._resolve_policy_term_for_history(policy_id)
@@ -2041,25 +2112,48 @@ class PolicyQueryService:
         )
         return recent, int(total or 0), int(last_year or 0)
 
+    @classmethod
+    def customer_search_clause(cls, term: str):
+        """Customer search over one Customer row (mirrors ``customer_matches_term``)."""
+        t = cls._literal_policy_search_pattern(term)
+        return or_(
+            Customer.full_name.ilike(t, escape="\\"),
+            Customer.entities.any(CustomerEntity.entity_name.ilike(t, escape="\\")),
+            Customer.account.has(Account.display_name.ilike(t, escape="\\")),
+            Customer.party.has(
+                or_(
+                    Party.legal_name.ilike(t, escape="\\"),
+                    Party.display_name.ilike(t, escape="\\"),
+                    Party.aliases.any(PartyAlias.alias_text.ilike(t, escape="\\")),
+                )
+            ),
+        )
+
+    @classmethod
+    def customer_matches_term(cls, customer: Customer, term: str) -> bool:
+        """Whether a loaded Customer matches ``customer_search_clause(term)``."""
+        if not (needle := term.strip().casefold()):
+            return False
+        values = [
+            customer.full_name,
+            *(e.entity_name for e in customer.entities),
+            customer.account.display_name if customer.account else None,
+            *(
+                (
+                    customer.party.legal_name,
+                    customer.party.display_name,
+                    *(a.alias_text for a in customer.party.aliases),
+                )
+                if customer.party
+                else ()
+            ),
+        ]
+        return any(needle in str(v or "").casefold() for v in values)
+
     def _customer_query(self, term: str | None = None, *, orphan_filter: str = "active"):
         q = self.session.query(Customer)
         if term and str(term).strip():
-            # "%" and "_" in a name are literal characters, not wildcards.
-            t = self._literal_policy_search_pattern(term)
-            q = q.filter(
-                or_(
-                    Customer.full_name.ilike(t, escape="\\"),
-                    Customer.entities.any(CustomerEntity.entity_name.ilike(t, escape="\\")),
-                    Customer.account.has(Account.display_name.ilike(t, escape="\\")),
-                    Customer.party.has(
-                        or_(
-                            Party.legal_name.ilike(t, escape="\\"),
-                            Party.display_name.ilike(t, escape="\\"),
-                            Party.aliases.any(PartyAlias.alias_text.ilike(t, escape="\\")),
-                        )
-                    ),
-                )
-            )
+            q = q.filter(self.customer_search_clause(term))
         if orphan_filter == "active":
             q = q.filter(Customer.policies.any())
         elif orphan_filter == "orphans":

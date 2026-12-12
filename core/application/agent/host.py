@@ -6,9 +6,12 @@ lives here, so the core runtime imports none of it (see core/platform/plugins.py
 
 from __future__ import annotations
 
+import os
+from dataclasses import replace
 from typing import Any
 
 from core.application.agent.settings import AgentSettings
+from core.application.authorization import Capability
 from core.application.bitrix_bot.settings import BitrixBotSettings
 from core.application.context import RequestContext
 from core.platform.bitrix_config import resolve_bitrix_webhook_url
@@ -26,6 +29,7 @@ class AgentHost:
         self._registry = None
         self._actions = None
         self._model = None
+        self._fmcsa: tuple[str, Any] | None = None
 
     def current_settings(self) -> AgentSettings:
         """Re-read the flag so ``AGENT_ENABLED=false`` stops work without a deploy."""
@@ -75,6 +79,20 @@ class AgentHost:
             raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
         return BitrixClient(url, timeout=10, retry_delays=(1.0,))
 
+    def fmcsa_client(self):
+        """Shared FMCSA open-data client (reused for its in-process query cache).
+
+        ``FMCSA_SOCRATA_APP_TOKEN`` is optional; when absent, requests run
+        unauthenticated against Socrata open data.
+        """
+
+        from integrations.fmcsa import FmcsaClient
+
+        token = (os.environ.get("FMCSA_SOCRATA_APP_TOKEN") or "").strip()
+        if self._fmcsa is None or self._fmcsa[0] != token:
+            self._fmcsa = (token, FmcsaClient(app_token=token))
+        return self._fmcsa[1]
+
     def model_runtime(self, settings: AgentSettings):
         """A runtime over one shared model client, rebuilt only if provider, model or key change."""
 
@@ -92,6 +110,7 @@ class AgentHost:
         *,
         web_session_id: int | None,
         access_check=None,
+        omit_capabilities: frozenset[Capability] = frozenset(),
     ):
         from core.application.agent.executor import ToolExecutor
         from core.application.agent.service import AgentService
@@ -113,6 +132,15 @@ class AgentHost:
             grants = person_capabilities
             with runtime.unit_of_work() as uow:
                 context = person_context(uow.session, context)
+        if omit_capabilities:
+            context = replace(context, capabilities=context.capabilities - omit_capabilities)
+            base_grants = grants
+
+            def narrowed_grants(session, ctx, granted):
+                current = base_grants(session, ctx, granted) if base_grants is not None else granted
+                return current - omit_capabilities
+
+            grants = narrowed_grants
         return AgentService(
             unit_of_work=runtime.unit_of_work,
             settings=self.settings,

@@ -212,6 +212,7 @@ class AgentAction(Base):
             ondelete="CASCADE",
             name="fk_agent_actions_session_owner",
         ),
+        UniqueConstraint("tenant_id", "id", name="uq_agent_actions_tenant_id"),
         CheckConstraint(
             "status IN ('pending', 'executing', 'executed', 'failed', 'expired', 'cancelled')",
             name="ck_agent_actions_status",

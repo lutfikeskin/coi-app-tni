@@ -14,6 +14,7 @@ __pycache__/
 .env.*
 *.env
 !.env.example
+!.env.devbot.example
 .DS_Store
 
 # Local data, backups, and runtime output

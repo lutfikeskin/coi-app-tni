@@ -828,6 +828,25 @@ class CoiCompositionService:
         """Return the ready artifact's recorded sha256 without fetching its bytes."""
         return str(self._ready_artifact(job_uuid, require_pdf=require_pdf).sha256)
 
+    def ready_artifact_metadata(
+        self,
+        job_uuid: str,
+        *,
+        require_pdf: bool = False,
+    ) -> tuple[str, str, str, str, int, str]:
+        """Return (storage_key, filename, content_type, artifact_uuid, byte_count, sha256)
+        without fetching artifact bytes from storage."""
+
+        artifact = self._ready_artifact(job_uuid, require_pdf=require_pdf)
+        return (
+            str(artifact.storage_key),
+            str(artifact.filename),
+            str(artifact.content_type or "application/octet-stream"),
+            str(artifact.artifact_uuid),
+            int(artifact.byte_count),
+            str(artifact.sha256),
+        )
+
     def load_ready_artifact_bytes(
         self,
         job_uuid: str,

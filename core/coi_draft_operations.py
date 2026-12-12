@@ -120,6 +120,7 @@ def validate_recipients(raw: str | None) -> RecipientValidationResult:
 class COIDraftOperationService:
     def __init__(self, session: Session):
         self.session = session
+        self.provider_contacted = False
 
     def enqueue(
         self,
@@ -378,6 +379,7 @@ class COIDraftOperationService:
         account_email: str,
         gmail_service=None,
     ) -> COIEmailOperation:
+        self.provider_contacted = False
         operation = self.claim(operation_uuid)
         if operation is None:
             existing = self.get(operation_uuid)
@@ -395,7 +397,9 @@ class COIDraftOperationService:
         attempt_count = int(operation.attempt_count or 0)
         # Release the database transaction before the Gmail HTTP call.
         self.session.commit()
+        draft = None
         try:
+            self.provider_contacted = True
             draft = create_gmail_draft(
                 credentials_info=credentials_info,
                 sender_email=sender_email,
@@ -420,6 +424,8 @@ class COIDraftOperationService:
                 error_message=str(exc),
             )
         except GmailDraftError as exc:
+            if draft is None:
+                self.provider_contacted = False
             return self._mark(
                 operation,
                 status="failed",

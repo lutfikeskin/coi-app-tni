@@ -30,6 +30,7 @@ from core.application.agent.skills import (
     validate_skill_fields,
 )
 from core.application.authorization import Capability
+from core.application.errors import ConflictError
 
 ACTION_TYPE = "skill.save"
 MANAGE = (Capability.AGENT_USE, Capability.AGENT_SKILLS_MANAGE)
@@ -123,7 +124,7 @@ def skill_propose(call: ToolCall, args: SkillProposeInput) -> ToolResult:
 def save_skill(call: ToolCall, request: ActionRequest) -> ActionResult:
     payload = request.payload
     if fingerprint(payload) != request.fingerprint:
-        raise ValueError("Stored skill proposal does not match its fingerprint.")
+        raise ConflictError("The stored proposal is invalid.", error_code="agent.action_invalid")
     # Drafted text may come from an email or CRM record the assistant read, so it
     # never becomes a standing instruction until an admin has read it.
     skill = SkillService(call.session, call.context).create(

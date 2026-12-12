@@ -149,6 +149,7 @@ def test_every_assistant_module_is_listed_as_owned():
         "core.application.agent.daily_summary",
         "core.application.bitrix_bot.dispatcher",
         "integrations.agent.pydantic_runtime",
+        "integrations.fmcsa.client",
         "web.routes.assistant_admin",
         "worker.bitrix_bot",
     ):

@@ -67,7 +67,37 @@ def test_codes_are_found_however_they_are_written():
     assert codes_in("/link abcd-2345") == {"ABCD2345"}
     assert codes_in("is it ABCD 2345 or WXYZ9876?") == {"ABCD2345", "WXYZ9876"}
     assert codes_in("Generate COI #4821") <= {"GENERATE"}
-    assert codes_in("ABCD-23456 and XABCD-2345") == set()
+    assert codes_in("ABCD-23456") == set()
+    assert codes_in("XABCD-2345") == set()
+    assert "ABCD2345" not in codes_in("ABCD-23456 and XABCD-2345")
+
+
+def test_normalize_code_and_codes_in_agree_on_accepted_shapes(engine):
+    spellings = (
+        "abcd-2345",
+        "ABCD 2345",
+        "ABCD2345",
+        " abcd-2345 ",
+        "AB-CD-23-45",
+        "ABCD  2345",
+        "ABCD--2345",
+        "A-B-C-D-2-3-4-5",
+        "A B C D 2 3 4 5",
+    )
+    for spelling in spellings:
+        normalized = normalize_code(spelling)
+        assert normalized == "ABCD2345", spelling
+        assert normalized in codes_in(f"here is {spelling} thanks"), spelling
+    for rejected in ("ABCD-234", "ABCD-23456", "ABCD-23O5", "AB\tCD-2345", "AB_CD_23_45"):
+        assert normalize_code(rejected) is None, rejected
+        assert codes_in(rejected) == set(), rejected
+    admin = add_user(engine)
+    code, _ = _code_for(engine, admin)
+    raw = code.replace("-", "")
+    split_code = "-".join(raw[i : i + 2] for i in range(0, 8, 2))
+    assert normalize_code(split_code) == raw
+    assert raw in codes_in(f"is it {split_code}?")
+    assert _link(engine, "1295", split_code) == "linked"
 
 
 def test_a_code_links_once_and_is_stored_only_as_a_hash(engine):
