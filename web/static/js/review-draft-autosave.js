@@ -128,6 +128,10 @@
     if (isReviewSaveOnlyControl(event.target)) return;
     const form = event.target.closest('form[data-review-draft-autosave]');
     if (!form?.isConnected || !isDirtyLeaveForm(form) || reviewSaveInProgress) return;
+    // Do not autosave-morph while the user is still moving across fields inside
+    // a newly cloned, empty collection row (the server strips empty rows).
+    const next = event.relatedTarget;
+    if (next instanceof Element && next.closest('[data-new-row]')) return;
     cancelPendingReviewDraftAutosave();
     sendReviewDraftAutosave(form);
   });

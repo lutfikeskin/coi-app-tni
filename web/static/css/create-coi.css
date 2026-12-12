@@ -1,14 +1,12 @@
 /* Create COI page styles. */
 
-/* Dim labels whose control is locked (replaces the old inline opacity hack
-   and the CSP-blocked hx-on toggle; see data-enable-target in app.js).
-   Prefer [readonly] over :disabled so HTMX still serializes the value. */
+/* Dim labels whose control is locked without violating WCAG text contrast. */
 .coi-field-grid label:has(> input:disabled),
-.coi-field-grid label:has(> input[readonly]),
 .coi-field-grid label:has(> select:disabled),
 .coi-field-grid label:has(> textarea:disabled),
+.coi-field-grid label:has(> input[readonly]),
 .coi-field-grid label:has(> textarea[readonly]) {
-  opacity: .45;
+  color: var(--ink-muted);
 }
 
 /* Selected-value chip: real text for the chosen policy (never placeholder). */
@@ -93,7 +91,7 @@
 .coi-card-heading > div { min-width: 0; }
 .coi-subsection-heading h4 { color: var(--brand, #005aa9); }
 .coi-ops-subsection { border-top-color: #edf0f2; }
-.coi-ops-subsection textarea { border-color: #c7cdd4; border-radius: 7px; min-height: 110px; }
+.coi-ops-subsection textarea { border-color: var(--control-line); border-radius: 7px; min-height: 110px; }
 .coi-policy-drivers { margin-top: 10px; padding-top: 12px; border-top: 1px solid #edf0f2; }
 .insured-overlay, .holder-overlay { min-width: 0; margin: 0; padding: 0; border: 0; }
 .coi-add-holder-trigger { justify-self: start; margin-top: 2px; border-radius: 7px; }
@@ -126,7 +124,7 @@
 .coi-holder-popover-actions .primary-button:focus-visible,
 .coi-holder-popover-actions .secondary-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .coi-field-grid { gap: 10px 12px; }
-.coi-field-grid input, .coi-quickfill-form select, .coi-add-holder-form input, .coi-coverage-nested input, .coi-coverage-nested select, .insured-overlay input, .holder-overlay input, .gl-custom-fields input, .coi-ops-subsection textarea, .coi-combobox input[data-combobox-input] { border-color: #c7cdd4; border-radius: 7px; box-shadow: inset 0 1px 2px rgba(15,23,42,.025); }
+.coi-field-grid input, .coi-quickfill-form select, .coi-add-holder-form input, .coi-coverage-nested input, .coi-coverage-nested select, .insured-overlay input, .holder-overlay input, .gl-custom-fields input, .coi-ops-subsection textarea, .coi-combobox input[data-combobox-input] { border-color: var(--control-line); border-radius: 7px; box-shadow: inset 0 1px 2px rgba(15,23,42,.025); }
 .coi-coverages-section .coverage-toggles { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 12px; }
 .coi-coverage-row { padding: 2px 0 8px; border: 0; border-bottom: 1px solid #edf0f2; border-radius: 0; background: transparent; }
 .coi-coverage-row:last-child { padding-bottom: 2px; border-bottom: 0; }
@@ -185,13 +183,17 @@
 }
 
 /* Read-only / disabled form fields used for data pulled from the policy record. */
-.coi-compose-form input:disabled,
-.coi-compose-form input[readonly] {
+.coi-compose-form input:disabled {
   color: var(--ink-muted);
   background: var(--surface-sunken);
-  border-color: var(--border-soft);
+  border-color: var(--control-line);
   cursor: default;
-  pointer-events: none;
+}
+
+.coi-compose-form input[readonly] {
+  color: var(--ink-secondary);
+  background: var(--surface-sunken);
+  border-color: var(--control-line);
 }
 .coi-job-page .record-grid {
   display: grid;
@@ -380,7 +382,7 @@
 .coi-job-page .coi-gmail-inline-form input {
   min-height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--border, #dce2e7);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-md, 8px);
   font: inherit;
 }

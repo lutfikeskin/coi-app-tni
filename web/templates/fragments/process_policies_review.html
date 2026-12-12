@@ -41,7 +41,7 @@
   </form>
   {% endif %}
   {% else %}
-  <div class="review-context" aria-label="Document summary">
+  <div class="review-context" role="group" aria-label="Document summary">
     <span><strong>{{ review.document_type }}</strong> document</span>
     <span><strong>{{ review.policy_type }}</strong> policy</span>
     <span>Compare the extracted information with the document</span>
@@ -62,7 +62,7 @@
         {% if review.has_source_document %}<a href="{{ review.document_href }}#navpanes=0" target="_blank" rel="noopener">Open PDF</a>{% endif %}
       </div>
       {% if review.has_source_document %}
-      <div class="pdf-preview-frame" id="review-pdf-viewer" aria-label="Source document preview" data-pdf-viewer>
+      <div class="pdf-preview-frame" id="review-pdf-viewer" data-pdf-viewer>
         <iframe src="{{ review.document_href }}#navpanes=0" title="Uploaded policy PDF" width="100%" height="760" loading="lazy"></iframe>
       </div>
       {% else %}
@@ -92,7 +92,7 @@
         {% if review.diff_rows or review.duplicate_policy_href %}
         <div class="review-match-toolbar">
           {% if review.diff_rows %}
-          <button type="button" class="review-match-action review-match-action-diff secondary-button" popovertarget="review-diff-popover">
+          <button type="button" class="review-match-action review-match-action-diff secondary-button" command="show-modal" commandfor="review-diff-popover" data-dialog-open="review-diff-popover">
             View differences
             <span class="review-diff-count">{{ review.duplicate_change_count }} changed</span>
           </button>
@@ -104,10 +104,10 @@
         {% endif %}
 
         {% if review.diff_rows %}
-        <div id="review-diff-popover" class="review-diff-popover" popover role="dialog" aria-modal="true" aria-labelledby="review-diff-popover-heading">
+        <dialog id="review-diff-popover" class="review-diff-popover" closedby="any" aria-labelledby="review-diff-popover-heading">
           <div class="review-diff-popover-heading">
             <h3 id="review-diff-popover-heading">Differences</h3>
-            <button type="button" class="review-diff-popover-close" popovertarget="review-diff-popover" popovertargetaction="hide" aria-label="Close differences">×</button>
+            <button type="button" class="review-diff-popover-close" command="close" commandfor="review-diff-popover" data-dialog-close="review-diff-popover" aria-label="Close differences">×</button>
           </div>
           <div class="review-diff-popover-body">
             <p>These are the changes saving will make. Items marked “Will be removed” are missing from this review and will be deleted from the current policy.</p>
@@ -140,7 +140,7 @@
               {% endfor %}
             </div>
           </div>
-        </div>
+        </dialog>
         {% endif %}
 
         {% if review.can_save and review.has_existing_policy %}
@@ -243,7 +243,7 @@
                     data-pdf-jump="{{ field.evidence_page }}"
                     data-pdf-jump-target="review-pdf-viewer"
                     title="{{ field.evidence_snippet }}"
-                  >p.{{ field.evidence_page }}</button>
+                  >p.{{ field.evidence_page }}<span class="visually-hidden"> ({{ field.label }})</span></button>
                   {% endif %}
                   {% if field.edited %}
                   <button
@@ -251,7 +251,7 @@
                     class="field-restore-button"
                     data-restore-field="{{ field.name }}"
                     data-restore-value="{{ field.extracted_value }}"
-                  >Restore</button>
+                  >Restore<span class="visually-hidden"> {{ field.label }}</span></button>
                   {% endif %}
                 </div>
               </div>

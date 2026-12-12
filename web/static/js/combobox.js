@@ -1,24 +1,41 @@
-// Wave 2 split of app.js + Wave 3 APG combobox semantics. Load order in
-// web/templates/shell/base.html (all `defer`, document order) is the contract:
-// form-serialize -> upload -> combobox -> dirty-leave -> pdf-viewer -> app.
+// Searchable comboboxes (Create COI policy + holder, Cancellation, and No-Loss pickers).
+// Implements the WAI-ARIA APG combobox pattern: DOM focus stays in the text input while
+// Arrow keys move a highlighted active option exposed via aria-activedescendant and
+// data-highlighted="true". Options stay out of the Tab order (single tab stop).
 (() => {
-  // Searchable comboboxes (Create COI policy + holder pickers). The popup lists
-  // server-rendered option controls; this only toggles visibility, filters
-  // locally when data-combobox-filter is set, and adds keyboard navigation.
-  //
-  // Wave 3: APG combobox pattern — DOM focus stays in the text input while
-  // Arrow keys move a virtual active option exposed via aria-activedescendant.
-  // (Previously focus jumped into the option buttons, which broke typing flow
-  // and screen-reader context on every keystroke.)
   let comboboxUid = 0;
   const comboboxFor = (element) => element?.closest?.('[data-combobox]') || null;
 
+  const syncAriaControls = (combobox) => {
+    const input = combobox.querySelector('[data-combobox-input]');
+    if (!input) return;
+    const listbox = combobox.querySelector('[role="listbox"]');
+    if (listbox) {
+      if (!listbox.id) {
+        if (!combobox.dataset.comboboxUid) {
+          comboboxUid += 1;
+          combobox.dataset.comboboxUid = String(comboboxUid);
+        }
+        listbox.id = `coi-combobox-${combobox.dataset.comboboxUid}-listbox`;
+      }
+      input.setAttribute('aria-controls', listbox.id);
+    }
+  };
+
+  const clearHighlights = (combobox) => {
+    combobox.querySelectorAll('.coi-combobox-option[data-highlighted]').forEach((option) => {
+      option.removeAttribute('data-highlighted');
+    });
+  };
+
   const setComboboxOpen = (combobox, open) => {
     const input = combobox.querySelector('[data-combobox-input]');
+    syncAriaControls(combobox);
     combobox.classList.toggle('is-open', open);
     if (input) input.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) {
       delete combobox.dataset.activeIndex;
+      clearHighlights(combobox);
       if (input) input.removeAttribute('aria-activedescendant');
     }
   };
@@ -43,9 +60,10 @@
     return Number.isFinite(raw) ? raw : -1;
   };
 
-  const setActiveOption = (combobox, index) => {
+  const setActiveOption = (combobox, index, { scroll = true } = {}) => {
     const input = combobox.querySelector('[data-combobox-input]');
     const options = visibleOptions(combobox);
+    clearHighlights(combobox);
     if (!options.length || !input) {
       delete combobox.dataset.activeIndex;
       if (input) input.removeAttribute('aria-activedescendant');
@@ -55,18 +73,14 @@
     ensureOptionIds(combobox, options);
     const active = options[clamped];
     combobox.dataset.activeIndex = String(clamped);
+    active.setAttribute('data-highlighted', 'true');
     input.setAttribute('aria-activedescendant', active.id);
-    active.scrollIntoView({ block: 'nearest' });
+    if (scroll) active.scrollIntoView({ block: 'nearest' });
     return active;
   };
 
   const resetActiveOption = (combobox) => {
-    setActiveOption(combobox, 0);
-    if (!visibleOptions(combobox).length) {
-      const input = combobox.querySelector('[data-combobox-input]');
-      delete combobox.dataset.activeIndex;
-      if (input) input.removeAttribute('aria-activedescendant');
-    }
+    setActiveOption(combobox, 0, { scroll: false });
   };
 
   const filterComboboxOptions = (combobox) => {
@@ -89,6 +103,12 @@
     if (form) form.requestSubmit(button);
   };
 
+  const initAllComboboxes = () => {
+    document.querySelectorAll('[data-combobox]').forEach(syncAriaControls);
+  };
+
+  initAllComboboxes();
+
   document.body.addEventListener('focusin', (event) => {
     const combobox = comboboxFor(event.target);
     document.querySelectorAll('[data-combobox].is-open').forEach((open) => {
@@ -98,6 +118,25 @@
       filterComboboxOptions(combobox);
       setComboboxOpen(combobox, true);
       if (activeOptionIndex(combobox) < 0) resetActiveOption(combobox);
+    }
+  });
+
+  // Keep DOM focus in the combobox input when pressing an option so blur doesn't collapse the popup.
+  document.body.addEventListener('pointerdown', (event) => {
+    const option = event.target?.closest?.('.coi-combobox-option');
+    if (option && comboboxFor(option)) event.preventDefault();
+  });
+
+  // Keep pointer hover and keyboard virtual cursor synchronized.
+  document.body.addEventListener('pointermove', (event) => {
+    const option = event.target?.closest?.('.coi-combobox-option');
+    if (!option || option.disabled) return;
+    const combobox = comboboxFor(option);
+    if (!combobox || !combobox.classList.contains('is-open')) return;
+    const options = visibleOptions(combobox);
+    const index = options.indexOf(option);
+    if (index !== -1 && index !== activeOptionIndex(combobox)) {
+      setActiveOption(combobox, index, { scroll: false });
     }
   });
 
@@ -120,13 +159,14 @@
     resetActiveOption(combobox);
   });
 
-  // Server-rendered results replace the option list; re-anchor the virtual
-  // cursor so Enter/Arrows keep working against the fresh nodes.
+  // Server-rendered results replace the option list; re-anchor aria-controls and the virtual cursor.
   document.addEventListener('htmx:after:swap', (event) => {
+    initAllComboboxes();
     const target = document.getElementById(event.detail.ctx.target?.id) || event.detail.ctx.target;
     const list = target?.closest?.('[data-combobox-list]') || target?.querySelector?.('[data-combobox-list]');
     const combobox = list ? comboboxFor(list) : null;
     if (!combobox || !combobox.classList.contains('is-open')) return;
+    syncAriaControls(combobox);
     resetActiveOption(combobox);
   });
 
@@ -134,23 +174,37 @@
     const combobox = comboboxFor(event.target);
     if (!combobox) return;
     if (event.key === 'Escape') {
-      setComboboxOpen(combobox, false);
+      if (combobox.classList.contains('is-open')) {
+        event.preventDefault();
+        event.stopPropagation();
+        setComboboxOpen(combobox, false);
+        combobox.querySelector('[data-combobox-input]')?.focus();
+      }
       return;
     }
     const options = visibleOptions(combobox);
+    if (event.key === 'Enter' && event.target.hasAttribute?.('data-combobox-input')) {
+      if (event.isComposing) return;
+      event.preventDefault();
+      if (!options.length) return;
+      const current = activeOptionIndex(combobox);
+      submitComboboxOption(options[current >= 0 ? current : 0]);
+      return;
+    }
     if (!options.length) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
+      const wasOpen = combobox.classList.contains('is-open');
       setComboboxOpen(combobox, true);
-      setActiveOption(combobox, activeOptionIndex(combobox) + 1);
+      const next = !wasOpen || activeOptionIndex(combobox) < 0 ? 0 : activeOptionIndex(combobox) + 1;
+      setActiveOption(combobox, next);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
+      const wasOpen = combobox.classList.contains('is-open');
       setComboboxOpen(combobox, true);
-      setActiveOption(combobox, activeOptionIndex(combobox) <= 0 ? 0 : activeOptionIndex(combobox) - 1);
-    } else if (event.key === 'Enter' && event.target.hasAttribute?.('data-combobox-input')) {
-      event.preventDefault();
       const current = activeOptionIndex(combobox);
-      submitComboboxOption(options[current >= 0 ? current : 0]);
+      const next = !wasOpen || current < 0 ? options.length - 1 : Math.max(0, current - 1);
+      setActiveOption(combobox, next);
     }
   });
 })();

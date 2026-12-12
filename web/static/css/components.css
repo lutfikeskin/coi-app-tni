@@ -63,9 +63,9 @@
 }
 
 .notice-warning {
-  border-color: #e0c56a;
-  background: var(--warning-soft, #fff8e1);
-  color: #8a6a12;
+  border-color: #d9a74a;
+  background: var(--warning-soft, #fff2dd);
+  color: #734200;
 }
 
 .form-notice a {
@@ -85,7 +85,7 @@
 }
 
 /* Canonical primary (blue) button — match Database Search. */
-:where(.policy-filters button,
+:is(.policy-filters button,
   .customer-filters button,
   .report-builder button,
   .report-filters button,
@@ -96,13 +96,13 @@
   .button-primary,
   .primary-button,
   .report-actions .report-primary-action,
-  .report-actions .danger-action.report-primary-action,
   .process-job-status-actions .primary-button,
   .completion-actions .primary-button,
   .coi-holder-popover-actions .primary-button,
   .coi-generate-actions .primary-button,
   .coi-policy-search-row > button,
-  .coi-mode-toggle .primary-button) {
+  .coi-mode-toggle .primary-button),
+.report-actions .danger-action.report-primary-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -122,49 +122,7 @@
   cursor: pointer;
 }
 
-.policy-filters button,
-.customer-filters button,
-.report-builder button,
-.report-filters button,
-.dashboard-lookup button,
-.button-primary,
-.process-primary-action,
-.coi-primary-action,
-.report-primary-action,
-.primary-button,
-.report-actions .report-primary-action,
-.report-actions .danger-action.report-primary-action,
-.process-job-status-actions .primary-button,
-.completion-actions .primary-button,
-.coi-holder-popover-actions .primary-button,
-.coi-generate-actions .primary-button,
-.coi-policy-search-row>button,
-.coi-mode-toggle .primary-button {
-  color: #fff;
-  font-size: .78rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.policy-filters button:hover,
-.customer-filters button:hover,
-.report-builder button:hover,
-.report-filters button:hover,
-.dashboard-lookup button:hover,
-.button-primary:hover,
-.process-primary-action:hover,
-.coi-primary-action:hover,
-.report-primary-action:hover,
-.primary-button:hover,
-.report-actions .report-primary-action:hover,
-.report-actions .danger-action.report-primary-action:hover,
-.process-job-status-actions .primary-button:hover,
-.completion-actions .primary-button:hover,
-.coi-holder-popover-actions .primary-button:hover,
-.coi-generate-actions .primary-button:hover,
-.coi-policy-search-row>button:hover,
-.coi-mode-toggle .primary-button:hover,
-:where(.policy-filters button,
+:is(.policy-filters button,
   .customer-filters button,
   .report-builder button,
   .report-filters button,
@@ -173,13 +131,21 @@
   .coi-primary-action,
   .process-primary-action,
   .button-primary,
-  .primary-button):not(:disabled):hover {
+  .primary-button,
+  .report-actions .report-primary-action,
+  .process-job-status-actions .primary-button,
+  .completion-actions .primary-button,
+  .coi-holder-popover-actions .primary-button,
+  .coi-generate-actions .primary-button,
+  .coi-policy-search-row > button,
+  .coi-mode-toggle .primary-button):not(:disabled):not(.is-danger):hover,
+.report-actions .danger-action.report-primary-action:not(:disabled):hover {
   border-color: var(--brand-dark);
   background: var(--brand-dark);
   color: #fff;
 }
 
-:where(.policy-filters button,
+:is(.policy-filters button,
   .customer-filters button,
   .report-builder button,
   .report-filters button,
@@ -188,7 +154,15 @@
   .coi-primary-action,
   .process-primary-action,
   .button-primary,
-  .primary-button):not(:disabled):active {
+  .primary-button,
+  .report-actions .report-primary-action,
+  .process-job-status-actions .primary-button,
+  .completion-actions .primary-button,
+  .coi-holder-popover-actions .primary-button,
+  .coi-generate-actions .primary-button,
+  .coi-policy-search-row > button,
+  .coi-mode-toggle .primary-button):not(:disabled):not(.is-danger):active,
+.report-actions .danger-action.report-primary-action:not(:disabled):active {
   background: var(--brand-pressed);
   border-color: var(--brand-pressed);
   color: #fff;
@@ -621,4 +595,95 @@
 .ledger-button-link.is-danger:hover,
 .quiet-button.is-danger:hover {
   color: var(--signal-dark);
+}
+
+/* Shared accessible alertdialog confirmation modal (replaces window.confirm). */
+.app-confirm-dialog {
+  width: min(440px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+
+.app-confirm-dialog::backdrop {
+  background: rgba(15, 23, 42, .42);
+  backdrop-filter: blur(2px);
+}
+
+.app-confirm-head {
+  padding: 18px 20px 8px;
+}
+
+.app-confirm-head h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.app-confirm-message {
+  margin: 0;
+  padding: 0 20px 18px;
+  color: var(--ink-secondary);
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.app-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface-sunken);
+}
+
+/* Accessible toggletip popovers (COI types, Review tip). */
+.ui-toggletip-popover {
+  width: min(320px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  font: 500 .78rem/1.45 var(--font-body);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.ui-toggletip-popover p {
+  margin: 0 0 6px;
+}
+
+.ui-toggletip-popover p:last-child {
+  margin-bottom: 0;
+}
+
+.ui-toggletip-popover strong {
+  color: var(--ink-strong);
+}
+
+@supports (position-area: block-end) {
+  .ui-toggletip-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    margin-block-start: 6px;
+  }
+}
+
+/* WCAG 1.4.13: pressing Escape suppresses hovered/focused CSS tooltips. */
+.is-tip-dismissed .rail-popover,
+.is-tip-dismissed .admin-tip-pop {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
