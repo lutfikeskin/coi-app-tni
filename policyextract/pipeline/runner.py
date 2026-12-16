@@ -6,7 +6,8 @@ from policyextract._redaction import error_summary, short_hash
 from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
 from policyextract.contract import EXTRACTION_MODEL, extraction_contract_fingerprint
-from policyextract.errors import UnsupportedMediaError
+from policyextract.decision_routing import DECISION_MAX_DOCUMENT_BYTES, classify_by_decision
+from policyextract.errors import ProviderBudgetExceeded, UnsupportedMediaError
 from policyextract.hooks import (
     NullObserver,
     ResultCache,
@@ -276,12 +277,7 @@ class ExtractionPipeline:
                 processor=processor,
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
-                classify_fn=lambda: classify_policy(
-                    self._provider,
-                    uploaded_file=uploaded_file,
-                    correlation_id=ctx.correlation_id,
-                    on_response=lambda response: self._record_llm_usage(ctx, response),
-                ),
+                classify_fn=lambda: self._classify(ctx, uploaded_file),
             )
             ctx.classification = decision.classification
             extraction_goal = effective_extraction_goal(decision)
@@ -520,6 +516,26 @@ class ExtractionPipeline:
                 document_to_cleanup = uploaded_file
                 uploaded_file = None
                 self._cleanup_uploaded_document(ctx, document_to_cleanup)
+
+    def _classify(self, ctx: ExtractionContext, uploaded_file) -> dict:
+        """Classify with closed questions when enabled and certain, else with the LLM."""
+        call = {
+            "uploaded_file": uploaded_file,
+            "correlation_id": ctx.correlation_id,
+            "on_response": lambda response: self._record_llm_usage(ctx, response),
+        }
+        small_enough = len(ctx.file_bytes) <= DECISION_MAX_DOCUMENT_BYTES
+        if self._config.decision_routing and small_enough:
+            try:
+                classification = classify_by_decision(self._provider, **call)
+            except (*self._reraise, ProviderBudgetExceeded):
+                raise
+            except Exception as exc:
+                logger.warning(f"Decision classifier failed: {error_summary(exc)}")
+                classification = None
+            if classification is not None:
+                return classification
+        return classify_policy(self._provider, **call)
 
     def _cleanup_uploaded_document(self, ctx: ExtractionContext, uploaded_file) -> None:
         """Best-effort cleanup for one temporary provider document reference."""

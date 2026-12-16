@@ -318,7 +318,20 @@ def build_gemini_model(model_name: str, api_key: str) -> Model:
 
     if not api_key:
         raise contracts.AgentRuntimeError("agent.provider_unconfigured")
-    prov = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
+
+    class BetaProvider(GoogleProvider):
+        """google-genai 3 moved its default to v1; the assistant was verified on v1beta.
+
+        ``GoogleProvider`` takes no API version, and passing it a ready client would
+        drop the HTTP client and timeouts it sets up.
+        """
+
+        def _build_http_options(self, **kwargs):
+            options = super()._build_http_options(**kwargs)
+            options.api_version = "v1beta"
+            return options
+
+    prov = BetaProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
     return GoogleModel(model_name, provider=prov)
 
 

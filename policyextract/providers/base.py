@@ -112,6 +112,59 @@ class StructuredGenerationResult:
         return self.usage
 
 
+@dataclass(frozen=True, slots=True)
+class ChoiceQuestion:
+    """One closed question: pick an option id; ``options`` maps each id to when it applies."""
+
+    instructions: str
+    options: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "options", _frozen_mapping(self.options))
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionRequest:
+    """Closed questions about one document, answered without generated text.
+
+    ``last_page`` limits what is read to pages 1 to ``last_page``.
+    """
+
+    model: str
+    questions: Mapping[str, ChoiceQuestion]
+    document: OpaqueDocumentReference
+    last_page: int | None = None
+    request_type: str = "classification"
+    correlation_id: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "questions", MappingProxyType(dict(self.questions)))
+
+
+@dataclass(frozen=True, slots=True)
+class ChoiceAnswer:
+    """The chosen option id and its calibrated probability, from 0 to 1."""
+
+    choice: str
+    confidence: float
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionResult:
+    """One answer per question, under the request's question keys."""
+
+    answers: Mapping[str, ChoiceAnswer]
+    usage: TokenUsage | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+
+
+class DecisionProvider(Protocol):
+    """An optional capability: callers check for ``decide`` and work without it."""
+
+    def decide(self, request: DecisionRequest) -> DecisionResult: ...
+
+
 class StructuredGenerationProvider(Protocol):
     """The sole operation needed by extraction orchestration and routing."""
 
@@ -142,6 +195,11 @@ UsageMetadata = TokenUsage
 
 
 __all__ = [
+    "ChoiceAnswer",
+    "ChoiceQuestion",
+    "DecisionProvider",
+    "DecisionRequest",
+    "DecisionResult",
     "DocumentRef",
     "DocumentReference",
     "ExtractionProvider",

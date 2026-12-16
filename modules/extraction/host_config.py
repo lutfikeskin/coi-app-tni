@@ -18,7 +18,10 @@ except ImportError:  # pragma: no cover - celery is a runtime dependency of the 
 
 from core.application.pdf_upload import DEFAULT_MAX_PDF_BYTES, DEFAULT_MAX_PDF_PAGES
 from core.constants import GEMINI_MAX_OUTPUT_TOKENS
-from core.platform.config import gemini_request_timeout_seconds
+from core.platform.config import (
+    extraction_decision_routing_enabled,
+    gemini_request_timeout_seconds,
+)
 from core.platform.pdf_sandbox import PdfSandboxLimits
 from policyextract.config import ExtractorConfig
 
@@ -39,5 +42,6 @@ def app_extractor_config(env: Mapping[str, str] | None = None) -> ExtractorConfi
         pdf_sandbox_max_memory_mb=limits.max_memory_mb,
         request_timeout_seconds=gemini_request_timeout_seconds(env),
         max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
+        decision_routing=extraction_decision_routing_enabled(env),
         reraise=(SoftTimeLimitExceeded,),
     )

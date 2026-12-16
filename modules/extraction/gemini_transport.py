@@ -17,7 +17,7 @@ from typing import Any
 from core.application.usage_service import UsageService
 from core.constants import GEMINI_MAX_OUTPUT_TOKENS
 from core.logger import logger
-from core.platform.config import gemini_request_timeout_seconds
+from core.platform.config import extraction_inline_pdf_enabled, gemini_request_timeout_seconds
 from core.telemetry import TelemetryService
 from policyextract.providers.gemini import GeminiProvider
 
@@ -57,6 +57,7 @@ class GeminiTransport(GeminiProvider):
             max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
             client=client,
             daily_budget_usd=meter.daily_limit,
+            inline_documents=extraction_inline_pdf_enabled(),
             **deadline,
         )
         self.usage_service = usage_service

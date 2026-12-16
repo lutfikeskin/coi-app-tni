@@ -30,7 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gemini = ["google-genai>=2.25.0"]
+gemini = ["google-genai>=3.10.0"]
 # Reserved for the evaluation tooling of Milestone 5.
 eval = []
 

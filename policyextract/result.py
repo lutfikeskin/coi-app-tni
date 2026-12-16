@@ -113,8 +113,8 @@ class RoutingInfo:
 class Usage:
     """Provider usage of one ``extract`` call.
 
-    ``provider_calls`` counts structured generation requests sent to the provider
-    (failed ones included; uploads are not calls). Token counts are the sums the
+    ``provider_calls`` counts structured generation and decision requests sent to the
+    provider (failed ones included; uploads are not calls). Token counts are the sums the
     pipeline records. ``retries`` is the provider's retry count for this call's
     requests that returned a response, as the pipeline records it; a request that
     failed after retrying adds none. ``latency_ms`` is the wall-clock time of the whole ``extract`` call.

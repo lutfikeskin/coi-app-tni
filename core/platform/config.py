@@ -43,6 +43,21 @@ def gemini_request_timeout_seconds(env: Mapping[str, str] | None = None) -> int:
     )
 
 
+def extraction_decision_routing_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Classify uploads with the Decisions API before asking the routing model."""
+    return _flag(env, "EXTRACTION_DECISION_ROUTING")
+
+
+def extraction_inline_pdf_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Send PDFs inside Gemini requests instead of through the Files API."""
+    return _flag(env, "EXTRACTION_INLINE_PDF")
+
+
+def _flag(env: Mapping[str, str] | None, name: str) -> bool:
+    source = env if env is not None else os.environ
+    return (source.get(name) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _bounded_int(value: str | None, default: int, *, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value or "")

@@ -8,6 +8,11 @@ any provider SDK installed.
 """
 
 from policyextract.providers.base import (
+    ChoiceAnswer,
+    ChoiceQuestion,
+    DecisionProvider,
+    DecisionRequest,
+    DecisionResult,
     DocumentRef,
     DocumentReference,
     ExtractionProvider,
@@ -21,6 +26,11 @@ from policyextract.providers.base import (
 )
 
 __all__ = [
+    "ChoiceAnswer",
+    "ChoiceQuestion",
+    "DecisionProvider",
+    "DecisionRequest",
+    "DecisionResult",
     "DocumentRef",
     "DocumentReference",
     "ExtractionProvider",
