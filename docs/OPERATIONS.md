@@ -260,7 +260,7 @@ for it under `x-app-environment` as well, for example
 
 | Variable | Set to | Why |
 | --- | --- | --- |
-| `EXTRACTION_INLINE_PDF` | `true` | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. The default is off. After the deploy, process one sample PDF; set it to `false` and restart `web` and `worker` to go back. |
+| `EXTRACTION_INLINE_PDF` | `true` | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. The default is off. After the deploy, process one sample PDF; to go back, set it to `false` and run `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --no-build web worker` (`restart` keeps the old environment). |
 | `FMCSA_SOCRATA_APP_TOKEN` | a Socrata app token, or leave unset | Optional secret for the assistant's FMCSA carrier lookup, read by `web` and `bitrix-bot`. Without it the lookup works with stricter rate limits. |
 | `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
 
