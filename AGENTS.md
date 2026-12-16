@@ -15,6 +15,12 @@ explicit go-ahead. Railway is the maintainer's test environment, usually
 stopped; start it only when asked. Keep deployment and configuration
 host-neutral.
 
+The IT team receives environment variables from the maintainer by hand. When a
+change adds or changes one, update `deploy/env.production.example`,
+`.env.example` and "Variables to hand over" in `docs/OPERATIONS.md`, and
+remind the maintainer to send IT an updated env file with the release. IT's
+compose file lists variables one by one, so a new one needs a line there too.
+
 ## Checks
 
 CI runs these on every PR; run the focused tests while working and these

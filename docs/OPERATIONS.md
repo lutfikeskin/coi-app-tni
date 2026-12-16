@@ -239,10 +239,30 @@ alias dc='docker compose --env-file .env.production -f deploy/docker-compose.pro
 
 1. Back up the database (see Backups).
 2. Check out the release (`git pull`).
-3. `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`. `migrate`
+3. Add the variables listed under "Variables to hand over" to
+   `.env.production`. `git pull` does not change that file.
+4. `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`. `migrate`
    applies new migrations before the application containers restart; the site
    is briefly unavailable while `web` restarts.
-4. `dc ps` shows every service running and `web` healthy.
+5. `dc ps` shows every service running and `web` healthy.
+
+### Variables to hand over
+
+Variables added since the GitLab version of 2026-11-05 (`f44ab4a`). The
+maintainer sends the IT team an updated env file with the release, then empties
+this list.
+
+The IT team's own compose file (`.gitlab/coi-app-tni/files/docker-compose.yml` on
+the mirror's `ci_master` branch) names every variable it passes on. A variable that
+is only in Vault or the env file never reaches the containers: ask IT to add a line
+for it under `x-app-environment` as well, for example
+`EXTRACTION_INLINE_PDF: "${EXTRACTION_INLINE_PDF:-false}"`.
+
+| Variable | Set to | Why |
+| --- | --- | --- |
+| `EXTRACTION_INLINE_PDF` | `true` | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. The default is off. After the deploy, process one sample PDF; to go back, set it to `false` and run `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --no-build web worker` (`restart` keeps the old environment). |
+| `FMCSA_SOCRATA_APP_TOKEN` | a Socrata app token, or leave unset | Optional secret for the assistant's FMCSA carrier lookup, read by `web` and `bitrix-bot`. Without it the lookup works with stricter rate limits. |
+| `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
 
 ### Rolling back
 
