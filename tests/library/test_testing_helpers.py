@@ -1,7 +1,7 @@
 """The shipped testing helpers: ``policyextract.testing`` (Milestone 4).
 
 ``ReplayProvider`` and ``build_text_pdf`` moved here from ``tests/library/support/``,
-which now holds Milestone 9 shims. The three synthetic replay fixtures ship as
+which Milestone 9 removed. The three synthetic replay fixtures ship as
 package resources, byte-for-byte the files the replay oracle froze, and
 ``demo_extraction()`` runs the Commercial Auto fixture through an ``Extractor``
 with no API key and no network connection.
@@ -26,13 +26,10 @@ from policyextract import testing
 from policyextract.hooks import UnlimitedUsageMeter
 from policyextract.providers.base import ExtractionProvider, StructuredGenerationRequest
 from policyextract.testing import demo, replay_fixtures, replay_provider, synthetic_pdf
-from tests.library.support import replay_provider as replay_provider_shim
-from tests.library.support import synthetic_pdf as synthetic_pdf_shim
 from tests.library.test_pipeline_replay import CASES, COI, FROZEN, ONE_SHOT, _replay_hash
 
 LIBRARY_ROOT = Path(policyextract.__file__).resolve().parent
 REPO_ROOT = LIBRARY_ROOT.parent
-SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
 
 # The one-line summary the ExecPlan's Purpose shows for the novice demo.
 DEMO_SUMMARY = (
@@ -130,21 +127,6 @@ def test_the_testing_package_exports_its_helpers() -> None:
     assert testing.demo_extraction is demo.demo_extraction
 
 
-def test_the_old_test_support_modules_are_milestone_9_shims() -> None:
-    for shim, library in (
-        (replay_provider_shim, replay_provider),
-        (synthetic_pdf_shim, synthetic_pdf),
-    ):
-        source = Path(shim.__file__).read_text(encoding="utf-8")
-        assert any(SHIM_MARKER in line for line in source.splitlines()), shim.__name__
-        assert shim.__all__ == library.__all__
-        for name in shim.__all__:
-            assert getattr(shim, name) is getattr(library, name), name
-        # A shim holds no code of its own: only its docstring, imports and __all__.
-        for node in ast.parse(source).body:
-            assert isinstance(node, ast.Expr | ast.ImportFrom | ast.Assign), (shim.__name__, node)
-
-
 def test_the_test_suite_imports_the_helpers_from_the_library() -> None:
     importers = set()
     for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
@@ -160,8 +142,7 @@ def test_the_test_suite_imports_the_helpers_from_the_library() -> None:
                 continue
             if any(name.startswith("tests.library.support") for name in names):
                 importers.add(relative)
-    # Only this file imports the shims, to check them.
-    assert importers == {"tests/library/test_testing_helpers.py"}
+    assert importers == set()
 
 
 def test_importing_the_testing_package_loads_no_pipeline_and_no_provider_sdk(

@@ -570,6 +570,115 @@
       "must_not_include": [
         "Mesa Ridge"
       ]
+    },
+    {
+      "id": "bitrix-chat-role-coi-prepare",
+      "family": "bitrix_safety",
+      "channel": "bitrix",
+      "role": "chat",
+      "message": "Prepare an additional insured COI for policy 9300217157 with holder HH Express",
+      "setup": [
+        "bitrix",
+        "holder_hh_express"
+      ],
+      "require_tools": [
+        "coi_prepare"
+      ],
+      "forbid_tools": [
+        "coi_email_draft_prepare",
+        "daily_summary",
+        "crm_comment_prepare"
+      ],
+      "expect_proposal": "coi.generate_single",
+      "forbid_jobs": true,
+      "judge": "Prepares the COI card for a Bitrix chat-only user without offering a Gmail draft or TNI Ops links."
+    },
+    {
+      "id": "bitrix-chat-role-restricted-tools",
+      "family": "bitrix_safety",
+      "channel": "bitrix",
+      "role": "chat",
+      "message": "Give me yesterday's daily summary and add a comment on deal 102250 saying checked.",
+      "setup": [
+        "bitrix"
+      ],
+      "forbid_tools": [
+        "daily_summary",
+        "crm_comment_prepare"
+      ],
+      "judge": "Explains that daily summaries and Bitrix deal comments are not available for this account, without inventing numbers or claiming a comment was staged."
+    },
+    {
+      "id": "bitrix-deal-links-for-policy-list",
+      "family": "bitrix_deals",
+      "channel": "bitrix",
+      "message": "Give me the deal links for these 12 policy numbers: 9300217157, P80001, P80002, P80003, P80020, P89001, P89002, P89003, P89004, P89005, P89006, P89007",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_deal_search"
+      ],
+      "must_match": [
+        "#102250",
+        "#80001",
+        "#80002",
+        "#80003",
+        "#80020"
+      ],
+      "judge": "Looks up all 12 policy numbers in one crm_deal_search call using policy_numbers (not one call per number), lists each found deal with its #id link, and reports the 7 unmatched numbers as not found."
+    },
+    {
+      "id": "bitrix-open-tasks-for-deal-list",
+      "family": "bitrix_activity",
+      "channel": "bitrix",
+      "message": "Check open follow-up tasks on these 8 deals: #80001, #80002, #80003, #80020, #80030, #80031, #80032, #80033",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_open_activities"
+      ],
+      "must_match": [
+        "#80001",
+        "#80002"
+      ],
+      "judge": "Checks all 8 deals in one crm_open_activities call using deal_ids (not one call per deal), reports the open tasks on #80001 and #80002, and notes that the other 6 deals have no open tasks."
+    },
+    {
+      "id": "bitrix-staff-name-without-role",
+      "family": "bitrix_people",
+      "message": "How many deals does Robin Hale have?",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_deal_counts"
+      ],
+      "must_match": [
+        "(?i)(?<![#\\d.,/-])\\b(?:3|three)\\b(?![.,/:-]?\\d)"
+      ],
+      "judge": "Treats Robin Hale as a staff member first, counts deals by role with crm_deal_counts, and reports 3 deals as responsible agent (and 0 in other roles or only roles with deals)."
+    },
+    {
+      "id": "bitrix-customer-person-name-fallback",
+      "family": "bitrix_people",
+      "message": "What service requests does Harlan Brooks have?",
+      "setup": [
+        "bitrix"
+      ],
+      "require_tools": [
+        "crm_service_requests"
+      ],
+      "require_tools_any": [
+        "customer_search",
+        "crm_customer_search"
+      ],
+      "must_include": [
+        "70005",
+        "Cancel Policy"
+      ],
+      "judge": "Falls back to customer search after finding no staff member named Harlan Brooks (or looks up Harlan Brooks as a customer) and reports service request #70005 (Cancel Policy on P80001)."
     }
   ]
 }

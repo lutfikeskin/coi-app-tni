@@ -44,7 +44,7 @@
   {% endif %}
 
   {% if coi_job.artifact_ready and coi_job.previewable %}
-  <div class="pdf-preview-frame" aria-label="Certificate preview">
+  <div class="pdf-preview-frame" role="region" aria-label="Certificate preview">
     <object data="{{ coi_job.preview_href }}#navpanes=0" type="application/pdf" width="100%" height="640">
       <p>Preview is unavailable in this browser. <a hx-boost="false" href="{{ coi_job.download_href }}">Download the PDF</a>.</p>
     </object>

@@ -11,109 +11,93 @@ import asyncio
 import copy
 import importlib
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pydantic_ai
 from pydantic_ai import Agent, RunContext, Tool
-from pydantic_ai.capabilities import RaiseContentFilterError
-from pydantic_ai.exceptions import (
-    ContentFilterError,
-    ModelAPIError,
-    ModelHTTPError,
-    UnexpectedModelBehavior,
-    UsageLimitExceeded,
-)
-from pydantic_ai.messages import (
-    FunctionToolCallEvent,
-    FunctionToolResultEvent,
-    ModelMessagesTypeAdapter,
-    PartDeltaEvent,
-    PartStartEvent,
-    TextPart,
-    TextPartDelta,
-    ToolReturnPart,
-)
-from pydantic_ai.models import Model
+from pydantic_ai import exceptions as pai_exc
+from pydantic_ai import messages as pai_msg
+from pydantic_ai.capabilities import AbstractCapability, RaiseContentFilterError
+from pydantic_ai.models import Model, ModelRequestContext
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_core import ValidationError as CoreValidationError
 
-from core.application.agent.contracts import (
-    AgentRuntimeError,
-    AgentUsage,
-    InvokeTool,
-    RuntimeLimits,
-    RuntimeOutcome,
-    RuntimeTool,
-)
+from core.application.agent import contracts
 
 CODEC = "pydantic_ai.messages.v1"
-# The service owns its output; no first-run promotional banner on stdout.
 pydantic_ai.BANNER_ENABLED = False
-# The service owns retries (SDK retries are off): one retry for transient errors.
-# 529 is Anthropic's "overloaded".
-PROVIDER_ATTEMPTS = 2
+PROVIDER_ATTEMPTS, RETRY_DELAY_SECONDS = 2, 1.5
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504, 529})
-RETRY_DELAY_SECONDS = 1.5
-
-
-def encode_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
-    return ModelMessagesTypeAdapter.dump_python(list(messages), mode="json")
-
-
-def decode_messages(payload: Sequence[dict[str, Any]]) -> list[Any]:
-    try:
-        return ModelMessagesTypeAdapter.validate_python(list(payload))
-    except (CoreValidationError, TypeError, ValueError) as exc:
-        raise AgentRuntimeError("agent.history_incompatible") from exc
-
-
-def counts_tokens_first(model: Model) -> bool:
-    """Whether ``model`` can count a request's input tokens before sending it.
-
-    Gemini and Anthropic implement ``count_tokens``; the
-    per-request input limit is then enforced before a request is sent (and
-    billed), not only after the provider reports its usage.
-    """
-
-    return type(model).count_tokens is not Model.count_tokens
-
-
-# pydantic-ai functions that run before a request is sent (the token count is
-# made inside _apply_before_model_request since 2.55). If the library renames
-# them, a failure there is treated as in flight and charged: the safe side.
+FINAL_STEP_NOTE = (
+    "[Application note, not written by the person: this is the final step of this reply "
+    "and no more tool calls are available. Answer with what you have found so far, and "
+    "state clearly what you could not check or finish.]"
+)
+# Functions that run before any request is sent (safe side: renames default to charged).
 _BEFORE_SENDING = frozenset(
     {
         "_prepare_request",
         "_prepare_resume_request",
         "_apply_before_model_request",
         "check_before_tool_call",
+        "before_tool_execute",
     }
 )
+_RUNTIME_ERROR_MAP = {
+    pai_exc.UsageLimitExceeded: "agent.budget_exceeded",
+    pai_exc.ContentFilterError: "agent.provider_refusal",
+    TimeoutError: "agent.provider_timeout",
+    pai_exc.UnexpectedModelBehavior: "agent.model_no_answer",
+}
+ANTHROPIC_SETTINGS = {
+    "anthropic_thinking": {
+        "type": "adaptive",
+        "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+    },
+    "anthropic_effort": "low",
+    "anthropic_cache_tool_definitions": True,
+    "anthropic_cache_instructions": True,
+    "anthropic_cache": True,
+}
+# Explicit so ANTHROPIC_BASE_URL in the environment cannot redirect traffic.
+ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+
+
+def encode_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
+    return pai_msg.ModelMessagesTypeAdapter.dump_python(list(messages), mode="json")
+
+
+def decode_messages(payload: Sequence[dict[str, Any]]) -> list[Any]:
+    try:
+        return pai_msg.ModelMessagesTypeAdapter.validate_python(list(payload))
+    except (CoreValidationError, TypeError, ValueError) as exc:
+        raise contracts.AgentRuntimeError("agent.history_incompatible") from exc
+
+
+def counts_tokens_first(model: Model) -> bool:
+    return type(model).count_tokens is not Model.count_tokens
 
 
 def _refused_before_sending(exc: BaseException) -> bool:
-    traceback = exc.__traceback__
-    while traceback is not None:
-        if traceback.tb_frame.f_code.co_name in _BEFORE_SENDING:
+    tb = exc.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_name in _BEFORE_SENDING:
             return True
-        traceback = traceback.tb_next
+        tb = tb.tb_next
     return False
 
 
 def _errors(module: str, *names: str) -> tuple[type[BaseException], ...]:
-    """Exception classes from an SDK, or none when its extra is not installed."""
-
     try:
         loaded = importlib.import_module(module)
-    except ImportError:  # pragma: no cover - every extra is installed here
+    except ImportError:  # pragma: no cover
         return ()
-    return tuple(getattr(loaded, name) for name in names)
+    return tuple(getattr(loaded, n) for n in names)
 
 
 def _caused_by(exc: BaseException, types: tuple[type[BaseException], ...]) -> bool:
-    """Whether one of ``types`` is on ``exc``'s cause chain (explicit or implicit)."""
-
     cause = exc.__cause__ or exc.__context__
     for _ in range(5):
         if cause is None:
@@ -125,72 +109,84 @@ def _caused_by(exc: BaseException, types: tuple[type[BaseException], ...]) -> bo
 
 
 def _never_connected(exc: BaseException) -> bool:
-    """Whether a ``ModelAPIError`` failed before a connection was made (nothing was sent)."""
-
-    refused = (
+    t = (
         *_errors("httpx", "ConnectError", "ConnectTimeout"),
         *_errors("httpx2", "ConnectError", "ConnectTimeout"),
     )
-    return _caused_by(exc, refused)
+    return _caused_by(exc, t)
 
 
-def _timed_out(exc: BaseException) -> bool:
-    """Whether a ``ModelAPIError`` was a request timeout.
+def _runtime_code(exc: BaseException) -> str | None:
+    if hit := next((c for cls, c in _RUNTIME_ERROR_MAP.items() if isinstance(exc, cls)), None):
+        return hit
+    if isinstance(exc, pai_exc.ModelHTTPError):
+        return (
+            "agent.provider_busy" if exc.status_code in (429, 529) else "agent.provider_unavailable"
+        )
+    if isinstance(exc, pai_exc.ModelAPIError):
+        t = (TimeoutError, *_errors("anthropic", "APITimeoutError"))
+        return "agent.provider_timeout" if _caused_by(exc, t) else "agent.provider_unavailable"
+    return None
 
-    Pydantic AI maps the Anthropic SDK's ``APITimeoutError`` to a
-    plain ``ModelAPIError``; the original error stays on the cause chain.
-    """
 
-    timeouts = (
-        TimeoutError,
-        *_errors("anthropic", "APITimeoutError"),
-    )
-    return _caused_by(exc, timeouts)
+class _FinalStepCapability(AbstractCapability[Any]):
+    """Make the last allowed request text-only (``tool_choice='none'``) to return a partial answer."""
 
+    def __init__(self, max_requests: int, max_tool_calls: int) -> None:
+        self._max_requests, self._max_tool_calls = max_requests, max_tool_calls
 
-def _tool_status(part: Any) -> str:
-    if isinstance(part, ToolReturnPart):
-        content = part.content
-        if isinstance(content, dict) and content.get("status") not in (None, "ok"):
-            return "failed"
-        return "completed"
-    return "failed"
+    async def before_model_request(
+        self, ctx: RunContext[Any], req: ModelRequestContext
+    ) -> ModelRequestContext:
+        if not req.model_request_parameters.function_tools or (
+            ctx.usage.requests < self._max_requests - 1
+            and ctx.usage.tool_calls < self._max_tool_calls
+        ):
+            return req
+        req.model_settings = ModelSettings(**{**(req.model_settings or {}), "tool_choice": "none"})
+        msgs = list(req.messages)
+        if msgs and isinstance(msgs[-1], pai_msg.ModelRequest):
+            msgs[-1] = replace(
+                msgs[-1], parts=[*msgs[-1].parts, pai_msg.UserPromptPart(FINAL_STEP_NOTE)]
+            )
+            req.messages = msgs
+        return req
+
+    async def before_tool_execute(
+        self, ctx: RunContext[Any], *, call: Any, tool_def: Any, args: Any
+    ) -> Any:
+        if ctx.usage.requests >= self._max_requests:
+            raise pai_exc.UsageLimitExceeded(
+                f"The next tool call would exceed the request_limit of {self._max_requests}"
+            )
+        return args
 
 
 class PydanticAIRuntime:
-    """Runs one user turn with a fresh ``Agent`` over the supplied tools."""
-
     codec = CODEC
 
     def __init__(self, model: Model, model_settings: ModelSettings | None = None) -> None:
-        self._model = model
-        # Provider-specific settings; the budget limits below always take precedence.
-        self._model_settings = model_settings or ModelSettings()
-        # One extra count call per model request, so an oversized request is
-        # refused before it is sent. Models without counting (test fakes) skip it.
+        self._model, self._model_settings = model, model_settings or ModelSettings()
         self._count_tokens_first = counts_tokens_first(model)
-        # Claude's stop_reason "refusal" can follow streamed text: the turn ends
-        # rather than showing the partial text as an answer. Other providers keep
-        # pydantic-ai's default (an empty filtered response is an error).
         self._capabilities = [RaiseContentFilterError()] if model.system == "anthropic" else []
 
-    def _tools(self, tools: Sequence[RuntimeTool], invoke_tool: InvokeTool) -> list[Tool]:
+    def _tools(
+        self, tools: Sequence[contracts.RuntimeTool], invoke_tool: contracts.InvokeTool
+    ) -> list[Tool]:
         built = []
-        for spec in tools:
+        for s in tools:
 
-            async def call(ctx: RunContext[None], _name: str = spec.name, **arguments: Any):
-                return await invoke_tool(_name, ctx.tool_call_id or "", arguments)
+            async def call(ctx: RunContext[None], _name: str = s.name, **args: Any):
+                return await invoke_tool(_name, ctx.tool_call_id or "", args)
 
-            built.append(
-                Tool.from_schema(
-                    call,
-                    name=spec.name,
-                    description=spec.description,
-                    json_schema=spec.parameters,
-                    takes_ctx=True,
-                    sequential=True,
-                )
-            )
+            kw = {
+                "name": s.name,
+                "description": s.description,
+                "json_schema": s.parameters,
+                "takes_ctx": True,
+                "sequential": True,
+            }
+            built.append(Tool.from_schema(call, **kw))
         return built
 
     async def run(
@@ -199,204 +195,147 @@ class PydanticAIRuntime:
         instructions: str,
         history: Sequence[dict[str, Any]],
         message: str,
-        tools: Sequence[RuntimeTool],
-        invoke_tool: InvokeTool,
-        limits: RuntimeLimits,
-        outcome: RuntimeOutcome,
+        tools: Sequence[contracts.RuntimeTool],
+        invoke_tool: contracts.InvokeTool,
+        limits: contracts.RuntimeLimits,
+        outcome: contracts.RuntimeOutcome,
     ) -> AsyncIterator[dict[str, Any]]:
+        caps = [
+            *self._capabilities,
+            _FinalStepCapability(limits.max_requests, limits.max_tool_calls),
+        ]
         agent = Agent(
             self._model,
             instructions=instructions,
             tools=self._tools(tools, invoke_tool),
             output_type=str,
             retries=1,
-            capabilities=self._capabilities,
+            capabilities=caps,
         )
         usage = RunUsage()
-        settings = ModelSettings(
-            **{
-                # A copy per turn: nested provider settings are never shared.
-                **copy.deepcopy(self._model_settings),
-                "max_tokens": limits.output_tokens,
-                "timeout": float(limits.request_seconds),
-                "parallel_tool_calls": False,
-            }
-        )
-        usage_limits = UsageLimits(
+        extra = {
+            "max_tokens": limits.output_tokens,
+            "timeout": float(limits.request_seconds),
+            "parallel_tool_calls": False,
+        }
+        settings = ModelSettings(**{**copy.deepcopy(self._model_settings), **extra})
+        ulim = UsageLimits(
             request_limit=limits.max_requests,
             tool_calls_limit=limits.max_tool_calls,
             per_request_input_tokens_limit=limits.input_tokens,
             count_tokens_before_request=self._count_tokens_first,
         )
-        # Whether a request may be in flight with usage the provider never
-        # reported; the store then charges one more request for it.
         in_flight = True
         try:
             try:
                 for attempt in range(PROVIDER_ATTEMPTS):
-                    started = False
-                    in_flight = True
+                    started, in_flight = False, True
                     try:
+                        hist = decode_messages(history)
                         async with agent.run_stream_events(
                             message,
-                            message_history=decode_messages(history),
+                            message_history=hist,
                             usage=usage,
-                            usage_limits=usage_limits,
+                            usage_limits=ulim,
                             model_settings=settings,
                         ) as events:
-                            async for event in events:
+                            async for ev in events:
                                 started = True
-                                mapped = self._map(event, outcome)
-                                if mapped is not None:
+                                if (mapped := self._map(ev, outcome)) is not None:
                                     yield mapped
                         break
-                    except ModelHTTPError as exc:
-                        # Retry once, and only before anything happened: no text and no tool.
-                        if (
-                            started
-                            or attempt + 1 >= PROVIDER_ATTEMPTS
-                            or exc.status_code not in RETRYABLE_STATUS
-                        ):
+                    except (pai_exc.ModelHTTPError, pai_exc.ModelAPIError) as exc:
+                        is_http = isinstance(exc, pai_exc.ModelHTTPError)
+                        if not is_http and not _never_connected(exc):
                             raise
-                        # A failed count sent nothing; keep that known while
-                        # waiting, in case the run is stopped before the retry.
-                        in_flight = not _refused_before_sending(exc)
-                        await asyncio.sleep(RETRY_DELAY_SECONDS)
-                    except ModelAPIError as exc:
-                        # A connection that was never made sent nothing: not in
-                        # flight, and retried once like a transient HTTP error.
-                        if not _never_connected(exc):
+                        if not is_http:
+                            in_flight = False
+                        retryable = (
+                            not started
+                            and attempt + 1 < PROVIDER_ATTEMPTS
+                            and (not is_http or exc.status_code in RETRYABLE_STATUS)
+                        )
+                        if not retryable:
                             raise
-                        in_flight = False
-                        if started or attempt + 1 >= PROVIDER_ATTEMPTS:
-                            raise
+                        if is_http:
+                            in_flight = not _refused_before_sending(exc)
                         await asyncio.sleep(RETRY_DELAY_SECONDS)
             except BaseException as exc:
-                # Anything raised before a request is sent (the token count
-                # failing or over its limit, the request or tool-call limit)
-                # leaves nothing unreported in flight.
                 if _refused_before_sending(exc):
                     in_flight = False
                 raise
-        except AgentRuntimeError:
+        except contracts.AgentRuntimeError:
             raise
-        except UsageLimitExceeded as exc:
-            raise AgentRuntimeError("agent.budget_exceeded") from exc
-        except ContentFilterError as exc:
-            raise AgentRuntimeError("agent.provider_refusal") from exc
-        except TimeoutError as exc:
-            raise AgentRuntimeError("agent.provider_timeout") from exc
-        except UnexpectedModelBehavior as exc:
-            # For example an empty or thinking-only final response after retries.
-            raise AgentRuntimeError("agent.model_no_answer") from exc
-        except ModelHTTPError as exc:
-            busy = exc.status_code in (429, 529)
-            code = "agent.provider_busy" if busy else "agent.provider_unavailable"
-            raise AgentRuntimeError(code) from exc
-        except ModelAPIError as exc:
-            code = "agent.provider_timeout" if _timed_out(exc) else "agent.provider_unavailable"
-            raise AgentRuntimeError(code) from exc
+        except Exception as exc:
+            if (code := _runtime_code(exc)) is not None:
+                raise contracts.AgentRuntimeError(code) from exc
+            raise
         finally:
-            outcome.usage = AgentUsage(
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                requests=usage.requests,
-                attempted=in_flight,
+            outcome.usage = contracts.AgentUsage(
+                usage.input_tokens, usage.output_tokens, usage.requests, attempted=in_flight
             )
 
     @staticmethod
-    def _map(event: Any, outcome: RuntimeOutcome) -> dict[str, Any] | None:
-        if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
-            if event.part.content:
-                return {"type": "assistant.delta", "text": event.part.content}
-            return None
-        if isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
-            if event.delta.content_delta:
-                return {"type": "assistant.delta", "text": event.delta.content_delta}
-            return None
-        if isinstance(event, FunctionToolCallEvent):
+    def _map(ev: Any, outcome: contracts.RuntimeOutcome) -> dict[str, Any] | None:
+        if isinstance(ev, pai_msg.PartStartEvent) and isinstance(ev.part, pai_msg.TextPart):
+            return {"type": "assistant.delta", "text": ev.part.content} if ev.part.content else None
+        if isinstance(ev, pai_msg.PartDeltaEvent) and isinstance(ev.delta, pai_msg.TextPartDelta):
+            return (
+                {"type": "assistant.delta", "text": ev.delta.content_delta}
+                if ev.delta.content_delta
+                else None
+            )
+        if isinstance(ev, pai_msg.FunctionToolCallEvent):
             return {
                 "type": "tool.started",
-                "tool": event.part.tool_name,
-                "call_id": event.part.tool_call_id,
+                "tool": ev.part.tool_name,
+                "call_id": ev.part.tool_call_id,
             }
-        if isinstance(event, FunctionToolResultEvent):
+        if isinstance(ev, pai_msg.FunctionToolResultEvent):
+            p = ev.part
+            bad = isinstance(p.content, dict) and p.content.get("status") not in (None, "ok")
+            ok = isinstance(p, pai_msg.ToolReturnPart) and not bad
             return {
                 "type": "tool.completed",
-                "tool": event.part.tool_name,
-                "call_id": event.part.tool_call_id,
-                "status": _tool_status(event.part),
+                "tool": p.tool_name,
+                "call_id": p.tool_call_id,
+                "status": "completed" if ok else "failed",
             }
-        if getattr(event, "event_kind", None) == "agent_run_result":
-            result = event.result
-            outcome.text = str(result.output or "")
-            outcome.native_messages = encode_messages(result.new_messages())
-            return None
+        if getattr(ev, "event_kind", None) == "agent_run_result":
+            res = ev.result
+            outcome.text = str(res.output or "")
+            outcome.truncated = (
+                getattr(getattr(res, "response", None), "finish_reason", None) == "length"
+            )
+            outcome.native_messages = encode_messages(res.new_messages())
         return None
 
 
 def build_gemini_model(model_name: str, api_key: str) -> Model:
-    """One Gemini client, with SDK retries off: the service owns retries.
-
-    Build it once per process and share it across turns, so turns reuse the
-    client's connection pool instead of opening (and leaking) a new one each.
-    """
-
     from google.genai.types import HttpRetryOptions
     from pydantic_ai.models.google import GoogleModel
     from pydantic_ai.providers.google import GoogleProvider
 
     if not api_key:
-        raise AgentRuntimeError("agent.provider_unconfigured")
-    provider = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
-    return GoogleModel(model_name, provider=provider)
-
-
-# Claude (Haiku 5.5 and later) thinks adaptively; effort sets how much. Thinking
-# counts toward max_tokens, and low effort keeps it inside the per-request output
-# budget. Earlier turns' thinking blocks are bound to the prompt that produced
-# them; the date in the instructions changes at midnight and the oldest turns
-# leave the replayed history, so a later turn asks Claude to drop blocks whose
-# prefix changed instead of rejecting the request.
-# Caching: tools and instructions get their own breakpoints, and the automatic
-# breakpoint follows the growing tool loop, so each step of a turn reads the
-# previous step's prefix from cache.
-ANTHROPIC_SETTINGS = {
-    "anthropic_thinking": {
-        "type": "adaptive",
-        "block_binding": {"prefix_mismatch_behavior": "drop_block"},
-    },
-    "anthropic_effort": "low",
-    "anthropic_cache_tool_definitions": True,
-    "anthropic_cache_instructions": True,
-    "anthropic_cache": True,
-}
-# Explicit, so an ANTHROPIC_BASE_URL in the environment cannot send customer
-# data (and the API key) to another host.
-ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+        raise contracts.AgentRuntimeError("agent.provider_unconfigured")
+    prov = GoogleProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
+    return GoogleModel(model_name, provider=prov)
 
 
 def build_anthropic_model(model_name: str, api_key: str) -> Model:
-    """One Anthropic client, with SDK retries off: the service owns retries.
-
-    Like the other models, build it once per process and share it across turns.
-    """
-
     from pydantic_ai.models.anthropic import AnthropicModel
     from pydantic_ai.providers.anthropic import AnthropicProvider
 
     if not api_key:
-        raise AgentRuntimeError("agent.provider_unconfigured")
-    provider = AnthropicProvider(api_key=api_key, base_url=ANTHROPIC_BASE_URL)
-    provider.client.max_retries = 0
-    return AnthropicModel(model_name, provider=provider)
+        raise contracts.AgentRuntimeError("agent.provider_unconfigured")
+    prov = AnthropicProvider(api_key=api_key, base_url=ANTHROPIC_BASE_URL)
+    prov.client.max_retries = 0
+    return AnthropicModel(model_name, provider=prov)
 
 
 def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, ModelSettings]:
-    """The shared model for ``AGENT_PROVIDER`` and the settings every turn sends it."""
-
     if provider == "gemini":
         return build_gemini_model(model_name, api_key), ModelSettings()
     if provider == "anthropic":
         return build_anthropic_model(model_name, api_key), ModelSettings(**ANTHROPIC_SETTINGS)
-    raise AgentRuntimeError("agent.provider_unconfigured")
+    raise contracts.AgentRuntimeError("agent.provider_unconfigured")

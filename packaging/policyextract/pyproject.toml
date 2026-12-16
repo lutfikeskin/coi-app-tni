@@ -1,7 +1,7 @@
 # Packaging manifest of the policyextract wheel. It holds no tool configuration
 # beyond the build backend's version source ([tool.hatch.version] below): Ruff
 # stays configured only by ruff.toml at the repository root.
-# scripts/build_library.py copies this file, README.md, LICENSE and policyextract/
+# scripts/build_library.py copies this file, README.md, LICENSE, CHANGELOG.md and policyextract/
 # into artifacts/library-build/ and builds there.
 
 [build-system]
@@ -25,8 +25,8 @@ classifiers = [
 ]
 # Lower bounds are the versions pinned in requirements.lock.
 dependencies = [
-    "filelock>=3.32.5",
-    "pypdf>=6.18.0",
+    "filelock>=4.3.3",
+    "pypdf>=7.3.1",
 ]
 
 [project.optional-dependencies]

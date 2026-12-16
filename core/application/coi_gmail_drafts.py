@@ -223,6 +223,7 @@ class CoiGmailDraftService:
         Replaying the same attachment and recipients reuses the draft operation.
         An ambiguous result must be reconciled before another draft is created.
         """
+        self.draft_operations.provider_contacted = False
         detail, pdf_bytes, filename = self.resolve_single_pdf(job_uuid)
         defaults = self.composition.gmail_recipient_defaults(job_uuid)
         if recipient_text is None:

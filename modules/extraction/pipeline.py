@@ -1,24 +1,21 @@
 """The application's extraction pipeline: the library runner wired to the app's hooks.
 
-The runner lives in ``policyextract.pipeline.runner``. This partial shim keeps the
+The runner lives in ``policyextract.pipeline.runner``. This module keeps the
 application's constructor, ``ExtractionPipeline(session, *, provider, usage_service)``,
 and ``run(..., actor_user_id=...)``, and wires in the application's parts: the
 configuration from ``app_extractor_config()`` (the Celery soft time limit included),
 the database run observer, the usage service's pricing, the sandboxed PDF reader of
 ``modules.extraction.pdf_ops`` and the local ``ExtractionCache``. It also keeps the
 ``process_pdf`` compatibility wrapper.
-Remove in Milestone 9 of the extraction library ExecPlan.
 """
 
 from __future__ import annotations
 
 from core.application.usage_service import UsageService
-from core.platform.pdf_sandbox import SandboxedPdf
-from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
 from policyextract.hooks import RunObserver, UsageMeter
+from policyextract.pdf.sandbox import SandboxedPdf
 from policyextract.pipeline import runner
-from policyextract.pipeline.cache_keys import extraction_result_cache_scope
 from policyextract.providers.base import ExtractionProvider
 
 from .extraction_local_cache import ExtractionCache
@@ -31,8 +28,6 @@ __all__ = [
     "ExtractionPipeline",
     "PdfProcessor",
     "SoftTimeLimitExceeded",
-    "extraction_result_cache_scope",
-    "new_correlation_id",
     "process_pdf",
 ]
 

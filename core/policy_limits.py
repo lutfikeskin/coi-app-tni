@@ -1,8 +1,6 @@
 """Policy limit helpers that read or write ORM policy objects.
 
-The database-free limit resolution lives in policyextract.ontology.limits. Its
-names are re-exported here for compatibility.
-Remove in Milestone 9 of the extraction library ExecPlan.
+The database-free limit resolution lives in policyextract.ontology.limits.
 """
 
 from __future__ import annotations
@@ -10,47 +8,20 @@ from __future__ import annotations
 from typing import Any
 
 from policyextract.ontology.limits import (
-    COVERAGE_FLAG_POLICY_KEYS,
     FLAT_LIMIT_POLICY_KEYS,
     GL_FLAT_REPAIR_FIELDS,
-    LimitSlot,
-    PolicyLimitView,
     _flat_limit_text,
-    apply_derived_limit_display,
-    coverage_to_dict,
     coverages_to_dict_list,
-    derive_legacy_gl_flat_fields,
     derive_limit_fields_for_diff,
-    derive_policy_limit_display,
-    format_policy_limits,
-    has_general_liability_from_flat,
-    numeric_limit_amount,
-    resolve_limits_from_coverages,
     resolve_policy_limits,
 )
 from policyextract.ontology.normalization import coerce_limit_int
 
 __all__ = [
     "COI_ROW_FLAT_LIMIT_KEYS",
-    "COVERAGE_FLAG_POLICY_KEYS",
-    "FLAT_LIMIT_POLICY_KEYS",
-    "GL_FLAT_REPAIR_FIELDS",
-    "LimitSlot",
-    "PolicyLimitView",
-    "apply_derived_limit_display",
     "build_limit_field_diff_changes",
-    "coverage_to_dict",
-    "coverages_to_dict_list",
     "derive_coverage_flags",
-    "derive_legacy_gl_flat_fields",
-    "derive_limit_fields_for_diff",
-    "derive_policy_limit_display",
-    "format_policy_limits",
-    "has_general_liability_from_flat",
-    "numeric_limit_amount",
     "overlay_coi_policy_row",
-    "resolve_limits_from_coverages",
-    "resolve_policy_limits",
 ]
 
 

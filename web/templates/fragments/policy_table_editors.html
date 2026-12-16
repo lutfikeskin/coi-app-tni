@@ -38,9 +38,9 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro more_toggle(collection, row, hint="") -%}
+{% macro more_toggle(collection, row, who="", hint="") -%}
 <button type="button" class="pe-more-toggle" data-row-more aria-expanded="{{ 'true' if row and row.more_open else 'false' }}"
-  {% if row %}aria-controls="{{ collection }}-{{ row.index }}-more"{% endif %}{% if hint %} title="Also recorded: {{ hint }}"{% endif %}>More{% if hint %}<span class="pe-more-dot" aria-hidden="true"></span><span class="visually-hidden"> (also recorded: {{ hint }})</span>{% endif %}</button>
+  {% if row %}aria-controls="{{ collection }}-{{ row.index }}-more"{% endif %}{% if hint %} title="Also recorded: {{ hint }}"{% endif %}>More{% if who %}<span class="visually-hidden"> fields for {{ who }}</span>{% endif %}{% if hint %}<span class="pe-more-dot" aria-hidden="true"></span><span class="visually-hidden"> (also recorded: {{ hint }})</span>{% endif %}</button>
 {%- endmacro %}
 
 {# --- Coverages ------------------------------------------------------------ #}
@@ -63,7 +63,7 @@
       {% for field in limit_fields %}{{ slot("coverages", row, field, who, "e.g. ACV" if field == "limit_descriptor" else "—", "is-num") }}{% endfor %}
     </span>
     <span class="pe-cell">{{ slot("coverages", row, "deductible", who, "—", "is-num") }}</span>
-    {{ more_toggle("coverages", row, row.more_hint if row else "") }}
+    {{ more_toggle("coverages", row, who, row.more_hint if row else "") }}
     <button type="button" class="pe-remove" data-remove-coverage aria-label="Remove coverage{% if row %} {{ n }}{% endif %}"><span aria-hidden="true">×</span></button>
   </div>
   <div class="pe-more" data-row-more-panel{% if row %} id="coverages-{{ row.index }}-more"{% endif %}{% if not (row and row.more_open) %} hidden{% endif %}>
@@ -103,7 +103,7 @@
     <span class="pe-cell pe-pair">{{ text_input("vehicles", row, "make", who, "is-strong", "Make") }}{{ text_input("vehicles", row, "model", who, "is-strong", "Model") }}</span>
     <span class="pe-cell">{{ text_input("vehicles", row, "type", who, "", "Type") }}</span>
     <span class="pe-cell">{{ text_input("vehicles", row, "vin", who, "", "VIN", mono=true) }}</span>
-    {{ more_toggle("vehicles", row, row.more_hint if row else "") }}
+    {{ more_toggle("vehicles", row, who, row.more_hint if row else "") }}
     <button type="button" class="pe-remove remove-vehicle" data-remove-vehicle aria-label="Remove vehicle{% if row %} {{ n }}{% endif %}"><span aria-hidden="true">×</span></button>
   </div>
   <div class="pe-more" data-row-more-panel{% if row %} id="vehicles-{{ row.index }}-more"{% endif %}{% if not (row and row.more_open) %} hidden{% endif %}>

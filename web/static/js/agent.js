@@ -22,6 +22,7 @@
   const stopButton = $('agent-stop');
   const activity = $('agent-activity');
   const notice = $('agent-notice');
+  const errorNotice = $('agent-error');
   const historyNav = $('agent-history');
   const historyToggle = $('agent-history-toggle');
   const sessionList = $('agent-session-list');
@@ -42,7 +43,8 @@
     'agent.disabled': 'The assistant is turned off.',
     'agent.access_revoked': 'Your access to the assistant ended. Sign in again.',
     'agent.deadline': 'The reply took too long and was stopped. Try a narrower question.',
-    'agent.budget_exceeded': 'The question needed too many steps. Try a narrower question.',
+    'agent.budget_exceeded': 'That needed more lookup steps than one answer allows; try asking for fewer items at a time.',
+    'agent.output_truncated': 'The reply reached the length limit before it could finish. Try asking for fewer items at a time.',
     'agent.provider_unavailable': 'The AI service is unavailable right now. Try again shortly.',
     'agent.provider_timeout': 'The AI service did not answer in time. Try again.',
     'agent.provider_refusal': 'The AI service declined to answer this request.',
@@ -90,6 +92,26 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ICON_PATHS = {
+    edit: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z'],
+    trash: ['M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6'],
+    'thumb-up': ['M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zm0 0 3.2-6.5A1.5 1.5 0 0 1 13 5.2V9h5.6a2 2 0 0 1 2 2.3l-1.1 7A2 2 0 0 1 17.5 20H7'],
+    'thumb-down': ['M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1zm0 0-3.2 6.5A1.5 1.5 0 0 1 11 18.8V15H5.4a2 2 0 0 1-2-2.3l1.1-7A2 2 0 0 1 6.5 4H17'],
+  };
+  const iconSvg = (name) => {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'nav-icon-svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    for (const d of ICON_PATHS[name] || []) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    }
+    return svg;
+  };
   const friendly = (code, fallback) => MESSAGES[code] || fallback || 'Something went wrong. Try again.';
 
   async function api(method, url, body) {
@@ -117,7 +139,20 @@
   }
 
   function showNotice(text, isError = false) {
-    if (!text) { notice.hidden = true; notice.textContent = ''; return; }
+    if (!text) {
+      notice.hidden = true;
+      notice.textContent = '';
+      if (errorNotice) { errorNotice.hidden = true; errorNotice.textContent = ''; }
+      return;
+    }
+    if (isError && errorNotice) {
+      notice.hidden = true;
+      notice.textContent = '';
+      errorNotice.textContent = text;
+      errorNotice.hidden = false;
+      return;
+    }
+    if (errorNotice) { errorNotice.hidden = true; errorNotice.textContent = ''; }
     notice.textContent = text;
     notice.classList.toggle('is-error', isError);
     notice.hidden = false;
@@ -185,6 +220,12 @@
     if (!sources || !sources.length) return;
     const wrap = el('div', 'agent-sources');
     for (const source of sources) {
+      if (source.available === false) {
+        const badge = el('span', 'agent-source is-unavailable', `${source.label} (unavailable)`);
+        badge.title = 'This link is no longer available.';
+        wrap.appendChild(badge);
+        continue;
+      }
       // Internal paths only: reject protocol-relative and scheme URLs.
       if (!source.href || !source.href.startsWith('/') || source.href.startsWith('//')) continue;
       const link = el('a', 'agent-source', source.label);
@@ -254,9 +295,21 @@
     for (const id of ids || []) {
       const card = log.querySelector(`.agent-action[data-action-id="${CSS.escape(id)}"]`);
       if (!card || card.classList.contains('is-settled')) continue;
-      card.querySelector('.agent-row')?.remove();
+      const row = card.querySelector('.agent-row');
+      const hadFocus = row && row.contains(document.activeElement);
+      row?.remove();
       card.classList.add('is-settled');
       card.appendChild(el('p', 'agent-action-status', 'Replaced by a newer proposal.'));
+      if (hadFocus) input.focus({ preventScroll: true });
+    }
+  }
+
+  function expirePendingCards(turn) {
+    for (const card of turn.querySelectorAll('.agent-action:not(.is-settled)')) {
+      card.querySelector('.agent-row')?.remove();
+      card.classList.add('is-settled');
+      card.appendChild(el('p', 'agent-action-status', 'This proposal expired. Ask again to prepare it.'));
+      card.appendChild(prepareAgainButton());
     }
   }
 
@@ -278,10 +331,13 @@
     if (Number.isNaN(delay)) return;
     window.setTimeout(() => {
       if (!row.isConnected || card.classList.contains('is-settled')) return;
+      const hadFocus = row.contains(document.activeElement);
       row.remove();
       card.classList.add('is-settled');
       card.appendChild(el('p', 'agent-action-status', 'This proposal expired.'));
-      card.appendChild(prepareAgainButton());
+      const retryBtn = prepareAgainButton();
+      card.appendChild(retryBtn);
+      if (hadFocus) retryBtn.focus({ preventScroll: true });
     }, Math.max(0, delay));
   }
 
@@ -290,39 +346,90 @@
     if (answerNode && navigator.clipboard) {
       const copy = el('button', 'agent-feedback-button', 'Copy');
       copy.type = 'button';
-      copy.setAttribute('aria-label', 'Copy answer');
       copy.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(answerNode.innerText);
           copy.textContent = 'Copied';
+          showNotice('Answer copied to clipboard.');
         } catch (_) {
           copy.textContent = 'Copy failed';
+          showNotice('Could not copy answer to clipboard.', true);
         }
       });
       row.appendChild(copy);
     }
     const sessionId = state.sessionId;
-    const choose = async (rating) => {
-      let comment = null;
-      if (rating === 'down') {
-        comment = window.prompt('What was wrong? (optional, seen by assistant admins)') || null;
-      }
+    const submitFeedback = async (rating, comment = null) => {
       try {
         await api('POST', `/agent/sessions/${sessionId}/runs/${runId}/feedback`, { rating, comment });
-        for (const button of row.querySelectorAll('button')) {
+        for (const button of row.querySelectorAll('button[data-rating]')) {
           button.setAttribute('aria-pressed', String(button.dataset.rating === rating));
         }
+        showNotice('Feedback saved.');
       } catch (error) {
         showNotice(friendly(error.code, error.message), true);
       }
     };
-    for (const [rating, symbol, label] of [['up', '👍', 'Helpful'], ['down', '👎', 'Not helpful']]) {
-      const button = el('button', 'agent-feedback-button', symbol);
+    const openDownFeedbackForm = (downButton) => {
+      const existing = container.querySelector('.agent-feedback-form');
+      if (existing) {
+        existing.remove();
+        downButton.focus();
+        return;
+      }
+      const form = el('form', 'agent-feedback-form');
+      form.setAttribute('hx-boost', 'false');
+      const fieldId = `agent-fb-${runId}`;
+      const label = el('label', '', 'What was wrong? (optional, seen by assistant admins)');
+      label.htmlFor = fieldId;
+      const textarea = el('textarea', '');
+      textarea.id = fieldId;
+      textarea.rows = 2;
+      textarea.maxLength = 500;
+      const actions = el('div', 'agent-row');
+      const saveBtn = el('button', 'primary-button', 'Submit feedback');
+      saveBtn.type = 'submit';
+      const cancelBtn = el('button', 'secondary-button', 'Cancel');
+      cancelBtn.type = 'button';
+      const dismiss = () => {
+        form.remove();
+        downButton.focus();
+      };
+      cancelBtn.addEventListener('click', dismiss);
+      form.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          dismiss();
+        }
+      });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const comment = textarea.value.trim() || null;
+        form.remove();
+        await submitFeedback('down', comment);
+        downButton.focus();
+      });
+      actions.append(saveBtn, cancelBtn);
+      form.append(label, textarea, actions);
+      container.appendChild(form);
+      textarea.focus();
+      scrollDown();
+    };
+    for (const [rating, iconName, label] of [['up', 'thumb-up', 'Helpful'], ['down', 'thumb-down', 'Not helpful']]) {
+      const button = el('button', 'agent-feedback-button');
       button.type = 'button';
       button.dataset.rating = rating;
       button.setAttribute('aria-label', label);
       button.setAttribute('aria-pressed', String(current === rating));
-      button.addEventListener('click', () => choose(rating));
+      button.appendChild(iconSvg(iconName));
+      button.addEventListener('click', () => {
+        if (rating === 'down') openDownFeedbackForm(button);
+        else {
+          container.querySelector('.agent-feedback-form')?.remove();
+          submitFeedback('up', null);
+        }
+      });
       row.appendChild(button);
     }
     container.appendChild(row);
@@ -400,16 +507,19 @@
     for (const session of sessions) {
       const item = el('li');
       if (session.id === state.sessionId) item.classList.add('is-current');
-      const open = el('button', 'agent-session-open', session.title);
+      const open = el('button', 'agent-session-open');
       open.type = 'button';
-      open.addEventListener('click', () => { openSession(session.id); toggleHistory(false); });
-      const rename = el('button', 'agent-icon-button', '✎');
+      open.append(el('span', 'visually-hidden', 'Open '), document.createTextNode(session.title));
+      open.addEventListener('click', () => { openSession(session.id); toggleHistory(false); input.focus(); });
+      const rename = el('button', 'agent-icon-button');
       rename.type = 'button';
       rename.setAttribute('aria-label', `Rename ${session.title}`);
+      rename.appendChild(iconSvg('edit'));
       rename.addEventListener('click', () => startRename(session));
-      const remove = el('button', 'agent-icon-button', '🗑');
+      const remove = el('button', 'agent-icon-button');
       remove.type = 'button';
       remove.setAttribute('aria-label', `Delete ${session.title}`);
+      remove.appendChild(iconSvg('trash'));
       remove.addEventListener('click', () => deleteSession(session));
       item.append(open, rename, remove);
       sessionList.appendChild(item);
@@ -478,11 +588,23 @@
   }
 
   async function deleteSession(session) {
-    if (!window.confirm(`Delete "${session.title}"? This cannot be undone.`)) return;
+    const message = `Delete "${session.title}"? This cannot be undone.`;
+    const confirmed = window.TNIConfirm
+      ? await window.TNIConfirm({
+        title: 'Delete conversation?',
+        message,
+        confirmLabel: 'Delete',
+        danger: true,
+      })
+      : window.confirm(message);
+    if (!confirmed) return;
     try {
       await api('DELETE', `/agent/sessions/${session.id}`);
       if (session.id === state.sessionId) startNew();
       await listSessions();
+      const firstOpen = sessionList.querySelector('.agent-session-open');
+      if (firstOpen instanceof HTMLElement) firstOpen.focus();
+      else historyToggle.focus();
     } catch (error) {
       showNotice(friendly(error.code, error.message), true);
     }
@@ -497,11 +619,15 @@
 
   // ---------- streaming ----------
   function setBusy(busy) {
+    const sendHadFocus = busy && document.activeElement === sendButton;
+    const stopHadFocus = !busy && document.activeElement === stopButton;
     state.busy = busy;
     sendButton.disabled = busy;
     stopButton.hidden = !busy;
     input.readOnly = busy;
     if (!busy) activity.textContent = '';
+    if (sendHadFocus) stopButton.focus({ preventScroll: true });
+    else if (stopHadFocus) input.focus({ preventScroll: true });
   }
 
   async function* readEvents(response) {
@@ -618,12 +744,14 @@
           case 'run.cancelled':
             finished = true;
             if (!answer.textContent) answer.remove();
+            expirePendingCards(turn);
             turn.appendChild(el('div', 'agent-error-line', 'Stopped.'));
             break;
           case 'run.failed':
             finished = true;
             // Text streamed before a refusal is not an answer; it is not saved either.
             if (!answer.textContent || data.code === 'agent.provider_refusal') answer.remove();
+            expirePendingCards(turn);
             turn.appendChild(el('div', 'agent-error-line', friendly(data.code)));
             break;
           default:
@@ -633,8 +761,12 @@
         turn.querySelectorAll('.agent-action').forEach((card) => turn.appendChild(card));
         scrollDown();
       }
-      if (!finished) turn.appendChild(el('div', 'agent-error-line', friendly('agent.interrupted')));
+      if (!finished) {
+        expirePendingCards(turn);
+        turn.appendChild(el('div', 'agent-error-line', friendly('agent.interrupted')));
+      }
     } catch (error) {
+      expirePendingCards(turn);
       if (error.name === 'AbortError') {
         turn.appendChild(el('div', 'agent-error-line', 'Stopped.'));
       } else {
@@ -684,9 +816,12 @@
         return;
       }
       card.classList.add('is-settled');
-      button.parentElement.remove();
+      const row = button.parentElement;
+      const hadFocus = row && row.contains(document.activeElement);
+      row?.remove();
       card.appendChild(el('p', 'agent-action-status',
         result.action_status === 'executed' ? 'Done.' : 'This action failed.'));
+      if (hadFocus) input.focus({ preventScroll: true });
       if (typeof result.version === 'number') state.version = result.version;
       const turn = newTurn(null);
       const node = el('div', result.action_status === 'executed' ? 'agent-message is-assistant' : 'agent-message is-notice');
@@ -698,21 +833,24 @@
       button.textContent = 'Try again';
       showNotice(friendly(error.code, error.message), true);
       if (error.code && error.code.startsWith('agent.action_')) {
-        button.parentElement.remove();
+        const row = button.parentElement;
+        const hadFocus = row && row.contains(document.activeElement);
+        row?.remove();
         card.classList.add('is-settled');
+        if (hadFocus) input.focus({ preventScroll: true });
       }
     }
   }
 
   // ---------- open / close ----------
-  function openPanel() {
+  function openPanel({ focusInput = true } = {}) {
     panel.hidden = false;
     launcher.setAttribute('aria-expanded', 'true');
     remember({ open: true });
     refreshContext();
     const { sessionId } = recall();
     if (sessionId && !state.sessionId) openSession(sessionId);
-    input.focus();
+    if (focusInput) input.focus();
   }
 
   function closePanel() {
@@ -722,7 +860,7 @@
     launcher.focus();
   }
 
-  launcher.addEventListener('click', openPanel);
+  launcher.addEventListener('click', () => openPanel({ focusInput: true }));
   $('agent-close').addEventListener('click', closePanel);
   $('agent-new').addEventListener('click', () => { if (!state.busy) startNew(); });
   historyToggle.addEventListener('click', () => toggleHistory());
@@ -736,8 +874,12 @@
     state.useContext = false;
     contextChip.hidden = true;
     refreshHints();
+    input.focus();
   });
-  $('agent-rename-cancel').addEventListener('click', () => { renameForm.hidden = true; });
+  $('agent-rename-cancel').addEventListener('click', () => {
+    renameForm.hidden = true;
+    historyToggle.focus();
+  });
   renameForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const id = renameForm.dataset.sessionId;
@@ -749,6 +891,7 @@
       }
       renameForm.hidden = true;
       await listSessions();
+      historyToggle.focus();
     } catch (error) {
       showNotice(friendly(error.code, error.message), true);
     }
@@ -775,12 +918,25 @@
     });
   }
   panel.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !renameForm.contains(event.target)) closePanel();
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!renameForm.hidden) {
+      renameForm.hidden = true;
+      historyToggle.focus();
+      return;
+    }
+    if (!historyNav.hidden) {
+      toggleHistory(false);
+      historyToggle.focus();
+      return;
+    }
+    closePanel();
   });
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === '/') {
       event.preventDefault();
-      if (panel.hidden) openPanel(); else closePanel();
+      if (panel.hidden) openPanel({ focusInput: true }); else closePanel();
     }
   });
   document.addEventListener('htmx:after:history:push', refreshContext);
@@ -793,5 +949,5 @@
     expandButton.setAttribute('aria-pressed', 'true');
   }
   refreshContext();
-  if (saved.open) openPanel();
+  if (saved.open) openPanel({ focusInput: false });
 })();

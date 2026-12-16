@@ -9,7 +9,7 @@
     <button type="button" data-ledger-density="compact" aria-pressed="true">Compact</button>
     <button type="button" data-ledger-density="comfortable" aria-pressed="false">Comfortable</button>
   </div>
-  <a class="ledger-switch{% if ledger.grouped %} is-on{% endif %}" aria-label="Group by expiration, {{ 'on' if ledger.grouped else 'off' }}"
+  <a class="ledger-switch{% if ledger.grouped %} is-on{% endif %}" role="switch" aria-checked="{{ 'true' if ledger.grouped else 'false' }}" aria-label="Group by expiration"
      href="{{ ledger.group_toggle_href }}" hx-get="{{ ledger.group_toggle_href }}" hx-target="#policy-results"
      hx-swap="outerHTML" hx-push-url="true"><span class="ledger-switch-track" aria-hidden="true"></span>Group</a>
 </div>

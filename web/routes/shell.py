@@ -86,7 +86,7 @@ NAV_ITEMS = (
         "/admin/assistant",
         Capability.AGENT_SKILLS_MANAGE,
         "admin",
-        "activity",
+        "sparkles",
         needs_agent=True,
     ),
 )

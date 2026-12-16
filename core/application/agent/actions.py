@@ -16,6 +16,13 @@ from typing import Any
 
 from core.application.agent.contracts import Evidence, ToolCall
 from core.application.authorization import Capability
+from core.application.errors import ProviderUnavailableError
+
+
+class RemoteOutcomeUnknown(ProviderUnavailableError):
+    """The remote write may have succeeded. Record the uncertainty when settling it."""
+
+    default_error_code = "agent.action_outcome_unknown"
 
 
 @dataclass(frozen=True)

@@ -307,7 +307,8 @@ def test_a_day_counts_the_sheets_and_bitrix_and_formats_one_card(day):
     ]
     assert data["certificates_issued"] == 2
 
-    card = data["card"]
+    assert "card" not in data
+    card = ds.format_card(data)
     assert card.startswith("**Daily summary: Fri, Oct 23, 2026**")
     assert "**Intakes: 3** (Ayaz 2, Anwar 1)" in card
     assert "- New 2, returning 1" in card
@@ -368,7 +369,8 @@ def test_open_requests_and_renewals_are_as_of_now(day):
     assert len(by_day) == 31 and by_day["2026-10-29"] == 1 and by_day["2026-11-15"] == 1
     assert by_day["2026-11-01"] == 0  # its renewal is recorded
 
-    card = data["card"]
+    assert "card" not in data
+    card = ds.format_card(data)
     assert "- Open now: 4, 2 of them open 3+ working days" in card
     assert (
         "- Open by responsible: Unassigned 2 (1 waiting), Dana Wells 1, Roberta Nash 1 (1 waiting)"
@@ -445,7 +447,7 @@ def test_a_part_reads_and_shows_only_that_part(
     assert len(texts) == len(pages)
     for text, title in zip(texts, pages, strict=True):
         assert title in text, title
-    assert "COIs issued" not in data["card"]
+    assert "card" not in data and "COIs issued" not in ds.format_card(data)
 
 
 def _ccm_portal(fake, monkeypatch):
@@ -501,7 +503,8 @@ def test_the_ccm_report_reads_the_sheets_and_the_open_bitrix_deals(day, monkeypa
     }
     assert "total" in data["ccm"]["follow_ups"] and "total" in data["ccm"]["quoted_not_moved"]
 
-    card = data["card"]
+    assert "card" not in data
+    card = ds.format_card(data)
     assert card.startswith("**CCM report: Fri, Oct 23, 2026**")
     assert "- Intakes: 3 on the day, 19 this month" in card
     assert "- Sales: 1 ($6,841) on the day, 6 ($30,841) this month, conversion 32%" in card
@@ -606,6 +609,50 @@ def test_a_bitrix_time_counts_on_its_eastern_day(moved, eastern_day):
     assert ds._eastern_day(moved) == eastern_day
 
 
+def test_ccm_report_counts_same_day_portal_midnight_quotes(day, monkeypatch):
+    """Same-day date-only quote dates (00:00+03:00) count in CCM quoted_not_moved."""
+
+    world, fake, _ = day
+    _ccm_portal(fake, monkeypatch)
+    fake.extra_deals.append(
+        {
+            "id": 200012,
+            "categoryId": 0,
+            "title": "Same Day Quote",
+            "stageId": "NEW",
+            "assignedById": 544,
+            "createdTime": "2026-10-23T14:30:00+03:00",
+            QUOTED_AT_FIELD: "2026-10-23T00:00:00+03:00",
+        }
+    )
+    outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "ccm"})
+    assert outcome.status == "ok", outcome.envelope
+    quoted = outcome.envelope["data"]["ccm"]["quoted_not_moved"]
+    assert quoted["total"] == 1
+    assert quoted["by_person"] == [{"name": "Roberta Nash", "count": 1}]
+
+
+def test_empty_profile_timezone_falls_back_to_portal_zone(day, monkeypatch):
+    """Empty TIME_ZONE from Bitrix profile means the portal default (UTC+3), not Eastern."""
+
+    world, fake, _ = day
+    answer = FakeBitrix.answer
+
+    def empty_tz(self, method, payload):
+        if method == "profile":
+            return {"result": {"ID": "1", "TIME_ZONE": ""}}
+        return answer(self, method, payload)
+
+    monkeypatch.setattr(FakeBitrix, "answer", empty_tz)
+    monkeypatch.setattr(ds, "_ZONES", {})
+    execute(world, "daily_summary", {"day_from": DAY})
+    listed = [payload for method, payload in fake.calls if method == "crm.item.list"]
+    quoted = next(p["filter"] for p in listed if f">={QUOTED_AT_FIELD}" in p["filter"])
+    # Portal midnight in UTC+3 is 00:00:00, not shifted by -7 hours to Eastern.
+    assert quoted[f">={QUOTED_AT_FIELD}"] == "2026-10-23T00:00:00"
+    assert quoted[f"<{QUOTED_AT_FIELD}"] == "2026-10-24T00:00:00"
+
+
 def test_the_bitrix_parts_stay_when_the_sheets_are_not_connected(day, monkeypatch):
     world, _, _ = day
 
@@ -619,9 +666,10 @@ def test_the_bitrix_parts_stay_when_the_sheets_are_not_connected(day, monkeypatc
     data = outcome.envelope["data"]
     assert outcome.status == "ok"
     assert data["intakes"] == {"unavailable": "The sales sheets are not connected."}
+    assert "card" not in data
     assert (
         "**Intakes and sales:** not available. The sales sheets are not connected."
-        in (data["card"])
+        in ds.format_card(data)
     )
     assert data["quoted"]["total"] == 2
 
@@ -631,8 +679,43 @@ def test_the_sheets_stay_when_bitrix_does_not_answer(day):
     fake.fail = True
     data = execute(world, "daily_summary", {"day_from": DAY}).envelope["data"]
     assert data["intakes"]["total"] == 3
-    assert "**Quoted:** not available." in data["card"]
-    assert "**Service requests:** not available." in data["card"]
+    assert "card" not in data
+    card = ds.format_card(data)
+    assert "**Quoted:** not available." in card
+    assert "**Service requests:** not available." in card
+
+
+def test_failed_user_lookups_show_user_id_instead_of_unassigned(day, monkeypatch):
+    """When user.get fails, real Bitrix user ids show as 'User #<id>', never 'Unassigned'."""
+
+    world, fake, _ = day
+    fake.refused.add("user.get")
+    outcome = execute(world, "daily_summary", {"day_from": DAY, "with_trend": True})
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["quoted"]["by_person"] == [
+        {"name": "User #172", "count": 1},
+        {"name": "User #646", "count": 1},
+    ]
+    assert {d["person"] for d in data["quoted"]["deals"]} == {"User #172", "User #646"}
+    assert data["canceled"]["by_person"] == [{"name": "User #544", "count": 1}]
+    assert data["rejected"]["by_person"] == [{"name": "User #646", "count": 1}]
+    assert [r["name"] for r in data["service_requests"]["closed_by_responsible"]] == [
+        "User #544",
+        "User #646",
+    ]
+    assert data["service_requests"]["failed"][0]["responsible"] == "User #544"
+    # Open requests include genuinely unassigned ones (kept as Unassigned) and failed lookups.
+    open_names = {r["name"] for r in data["service_requests"]["open_now"]["by_responsible"]}
+    assert open_names == {"Unassigned", "User #544", "User #646"}
+    assert {r["name"] for r in data["trend"]["quotes_by_agent"]} == {"User #172", "User #646"}
+
+    # CCM pipeline also distinguishes failed user lookups from unassigned deals.
+    _ccm_portal(fake, monkeypatch)
+    ccm_data = execute(world, "daily_summary", {"day_from": DAY, "part": "ccm"}).envelope["data"]
+    pipeline_names = {r["name"] for r in ccm_data["ccm"]["pipeline"]["by_person"]}
+    assert "User #544" in pipeline_names
+    assert "User #7" in pipeline_names
 
 
 def _chat_member(engine, profile=None, bitrix_user_id="77"):
@@ -724,7 +807,8 @@ def test_an_agent_manager_gets_the_intake_total_but_no_sales_or_team_figures(day
         {"request_id": 70012, "title": "Failed Request", "subject": "Request documents"}
     ]
 
-    card = data["card"]
+    assert "card" not in data
+    card = ds.format_card(data)
     assert "**Intakes: 3**" in card
     hidden_names = ("Keily", "Riley", "Jennie", "Anwar", "Ayaz")
     for hidden in ("Sales", "premium", "By CCM", "By responsible", "Open by", *hidden_names):
@@ -1018,6 +1102,53 @@ def test_a_bigquery_refusal_is_a_safe_error():
         client.query("SELECT 1")
 
 
+def test_bigquery_http_200_warnings_in_errors_field_return_rows():
+    """BigQuery HTTP 200 ``errors`` can hold non-fatal warnings; keep returning rows."""
+
+    class Session:
+        def request(self, method, url, **kwargs):
+            body = {
+                "jobComplete": True,
+                "errors": [{"reason": "warning", "message": "Non-fatal warning"}],
+                "schema": {"fields": [{"name": "n", "type": "INTEGER"}]},
+                "rows": [{"f": [{"v": "4"}]}],
+            }
+            return SimpleNamespace(status_code=200, json=lambda: body)
+
+    client = BigQueryClient("p", location="EU", session=Session())
+    assert client.query("SELECT 4 AS n") == [{"n": 4}]
+
+
+def test_bigquery_query_keeps_http_timeout_above_server_timeout_ms():
+    answers = [
+        {"jobComplete": False, "jobReference": {"jobId": "job1"}},
+        {"jobComplete": True, "schema": {"fields": []}, "rows": []},
+    ]
+    calls = []
+    now = [0.0]
+
+    class Session:
+        def request(self, method, url, **kwargs):
+            calls.append((method, kwargs))
+            now[0] += 5.0
+            body = answers.pop(0)
+            return SimpleNamespace(status_code=200, json=lambda: body)
+
+    client = BigQueryClient(
+        "p", location="EU", session=Session(), timeout=20.0, clock=lambda: now[0]
+    )
+    assert client.query("SELECT 1") == []
+    assert len(calls) == 2
+    post_timeout_ms = calls[0][1]["json"]["timeoutMs"]
+    post_http_timeout = calls[0][1]["timeout"]
+    assert post_timeout_ms < 20_000
+    assert post_http_timeout > post_timeout_ms / 1000.0
+    get_timeout_ms = calls[1][1]["params"]["timeoutMs"]
+    get_http_timeout = calls[1][1]["timeout"]
+    assert get_timeout_ms <= 5_000
+    assert get_http_timeout > get_timeout_ms / 1000.0
+
+
 def test_only_listed_records_become_links_and_card_text_stays_inert():
     links = {"200001": "https://tni.bitrix24.com/crm/deal/details/200001/"}
     (message,) = linked_card(
@@ -1026,3 +1157,773 @@ def test_only_listed_records_become_links_and_card_text_stays_inert():
     assert "[url=https://tni.bitrix24.com/crm/deal/details/200001/]#200001[/url]" in message
     assert "#999" in message and "details/999" not in message
     assert "[url=hxxps" not in message and "(url=hxxps://evil.example)Click(/url)" in message
+
+
+def stock_large_day(engine, fake, monkeypatch):
+    """A busy week with full-cap deal, request, renewal and breakdown lists."""
+
+    from core.database import Policy
+
+    long_title = "Commercial Auto Fleet Renewal Prospect Transportation Group LLC"
+    deals = []
+    moves = []
+    move_id = 5000
+    for idx in range(30):
+        agent_id = 1000 + (idx % 18)
+        mgr_id = 2000 + (idx % 18)
+        # Quoted
+        qid = 310_000 + idx
+        deals.append(
+            {
+                "id": qid,
+                "categoryId": 0,
+                "title": f"{long_title} Quoted #{idx:02d}",
+                "stageId": "18",
+                "assignedById": mgr_id,
+                AGENT: agent_id,
+            }
+        )
+        moves.append(
+            {
+                "ID": move_id,
+                "OWNER_ID": qid,
+                "STAGE_ID": "18",
+                "CREATED_TIME": "2026-10-23T10:00:00-04:00",
+            }
+        )
+        move_id += 1
+        # Canceled
+        cid = 320_000 + idx
+        deals.append(
+            {
+                "id": cid,
+                "categoryId": 0,
+                "title": f"{long_title} Canceled #{idx:02d}",
+                "stageId": "LOSE",
+                "assignedById": mgr_id,
+            }
+        )
+        moves.append(
+            {
+                "ID": move_id,
+                "OWNER_ID": cid,
+                "STAGE_ID": "LOSE",
+                "CREATED_TIME": "2026-10-23T11:00:00-04:00",
+            }
+        )
+        move_id += 1
+        # Rejected
+        jid = 330_000 + idx
+        deals.append(
+            {
+                "id": jid,
+                "categoryId": 0,
+                "title": f"{long_title} Rejected #{idx:02d}",
+                "stageId": "JUNK",
+                "assignedById": mgr_id,
+            }
+        )
+        moves.append(
+            {
+                "ID": move_id,
+                "OWNER_ID": jid,
+                "STAGE_ID": "JUNK",
+                "CREATED_TIME": "2026-10-23T12:00:00-04:00",
+            }
+        )
+        move_id += 1
+        # Failed service request
+        rid = 340_000 + idx
+        deals.append(
+            {
+                "id": rid,
+                "categoryId": 6,
+                "title": f"{long_title} Failed Request #{idx:02d}",
+                "stageId": "C6:LOSE",
+                "assignedById": mgr_id,
+                SUBJECT: 1,
+                "createdTime": "2026-10-20T09:00:00+03:00",
+            }
+        )
+        moves.append(
+            {
+                "ID": move_id,
+                "OWNER_ID": rid,
+                "STAGE_ID": "C6:LOSE",
+                "CREATED_TIME": "2026-10-23T14:00:00-04:00",
+            }
+        )
+        move_id += 1
+    fake.extra_deals = deals
+    fake.stage_history = moves
+
+    class BusyFunnel:
+        def query(self, sql, params=None):
+            if "in_month" in sql and "v_intakes_clean" in sql:
+                return [
+                    {
+                        "ccm": f"CCM Person {i:02d}",
+                        "source_group": f"Marketing Source {i:02d}",
+                        "on_days": True,
+                        "in_month": True,
+                        "n": 4,
+                    }
+                    for i in range(20)
+                ]
+            if "in_month" in sql and "v_sales_clean" in sql:
+                return [
+                    {
+                        "ccm": f"CCM Person {i:02d}",
+                        "on_days": True,
+                        "in_month": True,
+                        "n": 2,
+                        "premium": Decimal(14500),
+                    }
+                    for i in range(20)
+                ]
+            if "UNION ALL" in sql:
+                return [
+                    {
+                        "kind": "intake",
+                        "day": date(2026, 10, 17 + (i % 7)),
+                        "ccm": f"CCM Person {i:02d}",
+                        "n": 5,
+                        "premium": None,
+                    }
+                    for i in range(20)
+                ] + [
+                    {
+                        "kind": "sale",
+                        "day": date(2026, 10, 17 + (i % 7)),
+                        "ccm": f"CCM Person {i:02d}",
+                        "n": 2,
+                        "premium": Decimal(12500),
+                    }
+                    for i in range(20)
+                ]
+            if "v_intakes_clean" in sql:
+                return [
+                    {
+                        "team": f"Team {i % 5}",
+                        "ccm": f"CCM Person {i:02d}",
+                        "source_group": f"Marketing Source {i:02d}",
+                        "returning_customer": i % 2 == 0,
+                        "n": 4,
+                    }
+                    for i in range(20)
+                ]
+            if "v_sales_clean" in sql:
+                return [
+                    {
+                        "team": f"Team {i % 5}",
+                        "ccm": f"CCM Person {i:02d}",
+                        "carrier": f"National Commercial Insurance Carrier {i:02d}",
+                        "product_group": f"Commercial Product {i:02d}",
+                        "canceled": False,
+                        "n": 2,
+                        "premium": Decimal(14500),
+                    }
+                    for i in range(20)
+                ]
+            return [{"copied_ms": 1792888929883}]
+
+    monkeypatch.setattr(ds, "funnel_client", lambda settings: BusyFunnel())
+    with UnitOfWork(engine) as uow:
+        for idx in range(18):
+            uow.session.add(
+                Policy(
+                    policy_number=f"BUSY-{idx:04d}",
+                    insured_name=f"Heavy Haul Logistics Transport Corp #{idx:02d}",
+                    business_name=f"Heavy Haul Logistics Transport Corp #{idx:02d}",
+                    carrier_name=f"Progressive Commercial Insurance #{idx:02d}",
+                    policy_type="commercial_auto",
+                    status="active",
+                    effective_date=date(2025, 10, 29),
+                    expiration_date=date(2026, 10, 29),
+                    bitrix_deal_id=str(350_000 + idx),
+                    bitrix_responsible_agent_name=f"Renewal Agent {idx:02d}",
+                )
+            )
+        uow.commit()
+
+
+def test_large_synthetic_day_stays_compact_for_model_and_full_for_direct_summary(day, monkeypatch):
+    """A busy week fits under the 32 KiB model limit while direct_summary renders the full card."""
+
+    world, fake, _ = day
+    engine, _, admin, runtime, _ = world
+    stock_large_day(engine, fake, monkeypatch)
+
+    # Model-facing tool call: full counts and breakdowns, capped itemized lists, no card.
+    outcome = execute(
+        world, "daily_summary", {"day_from": "2026-10-17", "day_to": DAY, "with_trend": True}
+    )
+    assert outcome.status == "ok", outcome.envelope
+    raw_size = len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8"))
+    assert raw_size <= 32_768
+    data = outcome.envelope["data"]
+    assert "card" not in data
+    assert data["quoted"]["total"] == 30 and len(data["quoted"]["deals"]) == ds.MODEL_LIST_LIMIT
+    assert data["canceled"]["total"] == 30 and len(data["canceled"]["deals"]) == ds.MODEL_LIST_LIMIT
+    assert data["rejected"]["total"] == 30 and len(data["rejected"]["deals"]) == ds.MODEL_LIST_LIMIT
+    assert len(data["service_requests"]["failed"]) == ds.MODEL_LIST_LIMIT
+    assert len(data["renewals"]["policies"]) == ds.MODEL_LIST_LIMIT
+    # Every person and group remains in the breakdowns so follow-up questions never miss anyone.
+    assert len(data["intakes"]["by_ccm"]) == 20
+    assert len(data["sales"]["by_ccm"]) == 20
+    assert len(data["quoted"]["by_person"]) == 18
+    assert len(data["canceled"]["by_person"]) == 18
+    assert len(data["service_requests"]["closed_by_responsible"]) == 18
+    assert len(data["renewals"]["by_agent"]) == 20  # 18 busy agents + Robin Hale + Unassigned
+    assert len(data["trend"]["by_ccm"]) == 20
+    assert len(data["trend"]["quotes_by_agent"]) == 18
+
+    # CCM report through the model also keeps every person.
+    ccm_outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "ccm"})
+    assert ccm_outcome.status == "ok", ccm_outcome.envelope
+    ccm_size = len(json.dumps(ccm_outcome.envelope, ensure_ascii=False).encode("utf-8"))
+    assert ccm_size <= 32_768
+    assert "card" not in ccm_outcome.envelope["data"]
+    assert len(ccm_outcome.envelope["data"]["ccm"]["sheets"]["by_ccm"]) == 20
+    assert len(ccm_outcome.envelope["data"]["ccm"]["pipeline"]["by_person"]) == 18
+
+    # Direct /summary path: renders the full card (25 deals/section, 15 renewals) without overflow.
+    service = runtime.agent.service(admin, web_session_id=None)
+    direct = ds.direct_summary(
+        service, {"day_from": "2026-10-17", "day_to": DAY, "with_trend": True}
+    )
+    assert direct.status == "ok", direct.envelope
+    full = direct.envelope["data"]
+    assert len(full["quoted"]["deals"]) == ds.LIST_LIMIT
+    assert len(full["canceled"]["deals"]) == ds.LIST_LIMIT
+    assert len(full["rejected"]["deals"]) == ds.LIST_LIMIT
+    assert len(full["service_requests"]["failed"]) == ds.LIST_LIMIT
+    assert len(full["renewals"]["policies"]) == ds.RENEWAL_LIST_LIMIT
+    assert "card" in full and full["card"].startswith("**Daily summary:")
+    assert "- and 5 more" in full["card"]
+    assert "#310029" in full["card"] and "#310005" in full["card"]
+
+
+def test_40_person_week_with_trend_stays_under_limit_with_others_row(day, monkeypatch):
+    """At 40 people per breakdown on a 7-day trend summary, top 25 + 'others' fits under 32 KiB."""
+
+    from core.database import Policy
+
+    world, fake, _ = day
+    engine = world[0]
+    people = 40
+    deals = []
+    moves = []
+    move_id = 9000
+    deal_id = 400_000
+
+    def add_deal(item, stage_id, moved_at):
+        nonlocal move_id, deal_id
+        deal_id += 1
+        item["id"] = deal_id
+        deals.append(item)
+        if stage_id is not None:
+            move_id += 1
+            moves.append(
+                {
+                    "ID": move_id,
+                    "OWNER_ID": deal_id,
+                    "STAGE_ID": stage_id,
+                    "CREATED_TIME": moved_at,
+                }
+            )
+
+    for idx in range(people):
+        agent_id = 1000 + idx
+        mgr_id = 2000 + idx
+        # Top 25 people get 2 deals each; the remaining 15 get 1 each.
+        copies = 2 if idx < 25 else 1
+        for copy in range(copies):
+            add_deal(
+                {
+                    "categoryId": 0,
+                    "title": f"Quoted Deal {idx:02d}-{copy}",
+                    "stageId": "18",
+                    "assignedById": mgr_id,
+                    AGENT: agent_id,
+                },
+                "18",
+                "2026-10-23T10:00:00-04:00",
+            )
+            add_deal(
+                {
+                    "categoryId": 0,
+                    "title": f"Canceled Deal {idx:02d}-{copy}",
+                    "stageId": "LOSE",
+                    "assignedById": mgr_id,
+                },
+                "LOSE",
+                "2026-10-23T11:00:00-04:00",
+            )
+            add_deal(
+                {
+                    "categoryId": 0,
+                    "title": f"Rejected Deal {idx:02d}-{copy}",
+                    "stageId": "JUNK",
+                    "assignedById": mgr_id,
+                },
+                "JUNK",
+                "2026-10-23T12:00:00-04:00",
+            )
+        # Closed requests: everyone gets 1 failed; top 25 also get 1 succeeded.
+        add_deal(
+            {
+                "categoryId": 6,
+                "title": f"Failed Request {idx:02d}",
+                "stageId": "C6:LOSE",
+                "assignedById": mgr_id,
+                SUBJECT: 1,
+                "createdTime": "2026-10-20T09:00:00+03:00",
+            },
+            "C6:LOSE",
+            "2026-10-23T14:00:00-04:00",
+        )
+        if idx < 25:
+            add_deal(
+                {
+                    "categoryId": 6,
+                    "title": f"Won Request {idx:02d}",
+                    "stageId": "C6:WON",
+                    "assignedById": mgr_id,
+                    SUBJECT: 2,
+                    "createdTime": "2026-10-20T09:00:00+03:00",
+                },
+                "C6:WON",
+                "2026-10-23T15:00:00-04:00",
+            )
+        # Open requests now: 1 waiting per person (2 for top 25).
+        for copy in range(copies):
+            add_deal(
+                {
+                    "categoryId": 6,
+                    "title": f"Open Request {idx:02d}-{copy}",
+                    "stageId": "C6:EXECUTING",
+                    "assignedById": mgr_id,
+                    "createdTime": "2026-10-16T10:00:00+03:00",
+                },
+                None,
+                None,
+            )
+
+    fake.extra_deals = deals
+    fake.stage_history = moves
+
+    class FortyFunnel:
+        def query(self, sql, params=None):
+            if "UNION ALL" in sql:
+                return [
+                    {
+                        "kind": "intake",
+                        "day": date(2026, 10, 17 + (i % 7)),
+                        "ccm": f"CCM Person {i:02d}",
+                        "n": people - i,
+                        "premium": None,
+                    }
+                    for i in range(people)
+                ] + [
+                    {
+                        "kind": "sale",
+                        "day": date(2026, 10, 17 + (i % 7)),
+                        "ccm": f"CCM Person {i:02d}",
+                        "n": people - i,
+                        "premium": Decimal((people - i) * 1000),
+                    }
+                    for i in range(people)
+                ]
+            if "v_intakes_clean" in sql:
+                return [
+                    {
+                        "team": f"Team {i % 8}",
+                        "ccm": f"CCM Person {i:02d}",
+                        "source_group": f"Marketing Source {i:02d}",
+                        "returning_customer": i % 2 == 0,
+                        "n": people - i,
+                    }
+                    for i in range(people)
+                ]
+            if "v_sales_clean" in sql:
+                return [
+                    {
+                        "team": f"Team {i % 8}",
+                        "ccm": f"CCM Person {i:02d}",
+                        "carrier": f"Commercial Insurance Carrier {i:02d}",
+                        "product_group": f"Commercial Product {i:02d}",
+                        "canceled": False,
+                        "n": people - i,
+                        "premium": Decimal((people - i) * 1000),
+                    }
+                    for i in range(people)
+                ]
+            return [{"copied_ms": 1792888929883}]
+
+    monkeypatch.setattr(ds, "funnel_client", lambda settings: FortyFunnel())
+    with UnitOfWork(engine) as uow:
+        for idx in range(people):
+            uow.session.add(
+                Policy(
+                    policy_number=f"FORTY-{idx:04d}",
+                    insured_name=f"Fleet Logistics Corp #{idx:02d}",
+                    business_name=f"Fleet Logistics Corp #{idx:02d}",
+                    carrier_name=f"Progressive Commercial #{idx:02d}",
+                    policy_type="commercial_auto",
+                    status="active",
+                    effective_date=date(2025, 10, 29),
+                    expiration_date=date(2026, 10, 29),
+                    bitrix_deal_id=str(450_000 + idx),
+                    bitrix_responsible_agent_name=f"Renewal Agent {idx:02d}",
+                )
+            )
+        uow.commit()
+
+    outcome = execute(
+        world, "daily_summary", {"day_from": "2026-10-17", "day_to": DAY, "with_trend": True}
+    )
+    assert outcome.status == "ok", outcome.envelope
+    raw_size = len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8"))
+    assert raw_size <= 32_768
+
+    data = outcome.envelope["data"]
+    assert "card" not in data
+    # Remaining 15 CCMs have counts 15, 14, ..., 1 -> sum = 120, premium = 120,000.
+    assert len(data["intakes"]["by_ccm"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert data["intakes"]["by_ccm"][0]["name"] == "CCM Person 00"
+    assert data["intakes"]["by_ccm"][-1] == {"name": "15 others", "others": 15, "count": 120}
+
+    assert len(data["sales"]["by_ccm"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert data["sales"]["by_ccm"][-1] == {
+        "name": "15 others",
+        "others": 15,
+        "count": 120,
+        "premium": "120000",
+    }
+
+    assert len(data["quoted"]["by_person"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert data["quoted"]["by_person"][-1] == {"name": "15 others", "others": 15, "count": 15}
+
+    assert len(data["service_requests"]["closed_by_responsible"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert data["service_requests"]["closed_by_responsible"][-1] == {
+        "name": "15 others",
+        "others": 15,
+        "count": 15,
+        "succeeded": 0,
+        "failed": 15,
+        "median_hours": None,
+    }
+
+    assert len(data["trend"]["by_ccm"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert data["trend"]["by_ccm"][-1] == {
+        "name": "15 others",
+        "others": 15,
+        "intakes": 120,
+        "sales": 120,
+        "premium": "120000",
+    }
+    assert len(data["trend"]["quotes_by_agent"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert data["trend"]["quotes_by_agent"][-1] == {"name": "15 others", "others": 15, "count": 15}
+
+    # Limitation tells the model it can request a single part to see everyone.
+    assert any("single part" in note for note in outcome.envelope["limitations"])
+
+    # Calling with a single part returns all 40 people without folding into "others".
+    intakes_only = execute(
+        world,
+        "daily_summary",
+        {"day_from": "2026-10-17", "day_to": DAY, "part": "intakes"},
+    )
+    assert intakes_only.status == "ok", intakes_only.envelope
+    assert len(intakes_only.envelope["data"]["intakes"]["by_ccm"]) == people
+
+
+def test_daily_summary_shares_one_bitrix_client_sequentially(day):
+    """All Bitrix calls in one summary share a single client and never race across threads."""
+
+    import threading
+
+    world, fake, _ = day
+    runtime = world[3]
+    real_factory = runtime.agent.crm_client
+    created = []
+    in_flight = threading.Lock()
+    overlaps = 0
+    real_post = fake.post
+
+    def serialized_post(url, json=None, timeout=None, **kwargs):
+        nonlocal overlaps
+        if not in_flight.acquire(blocking=False):
+            overlaps += 1
+            in_flight.acquire()
+        try:
+            return real_post(url, json=json, timeout=timeout, **kwargs)
+        finally:
+            in_flight.release()
+
+    fake.post = serialized_post
+
+    def counting_factory():
+        client = real_factory()
+        created.append(client)
+        return client
+
+    runtime.agent.crm_client = counting_factory
+
+    outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "all"})
+    assert outcome.status == "ok", outcome.envelope
+    assert len(created) == 1
+    assert overlaps == 0
+    assert outcome.envelope["data"]["service_requests"]["opened"] >= 0
+
+    created.clear()
+    ccm_outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "ccm"})
+    assert ccm_outcome.status == "ok", ccm_outcome.envelope
+    assert len(created) == 1
+    assert overlaps == 0
+
+    # Independent failure isolation still holds when stage history is refused: opened stays ok.
+    created.clear()
+    fake.refused.add("crm.stagehistory.list")
+    partial = execute(world, "daily_summary", {"day_from": DAY, "part": "requests"})
+    assert partial.status == "ok", partial.envelope
+    assert len(created) == 1
+    assert "opened" in partial.envelope["data"]["service_requests"]
+    assert "closed_unavailable" in partial.envelope["data"]["service_requests"]
+
+
+def test_daily_summary_surfaces_incomplete_flags_in_limitations(day, monkeypatch):
+    """History, open-request and CCM pipeline truncation all surface in limitations."""
+
+    from core.application.agent.daily_summary import ccm
+
+    world, fake, _ = day
+    engine, ids, _, runtime, _ = world
+
+    # 1. crm_part["incomplete"] with with_trend=False must appear in limitations.
+    monkeypatch.setattr(ds, "HISTORY_LIMIT", 1)
+    outcome = execute(world, "daily_summary", {"day_from": DAY, "with_trend": False})
+    assert outcome.status == "ok", outcome.envelope
+    assert "trend" not in outcome.envelope["data"]
+    assert any(
+        "stage-history or quote-date reads hit the 1-record limit" in note
+        for note in outcome.envelope["limitations"]
+    )
+    monkeypatch.setattr(ds, "HISTORY_LIMIT", 1000)
+
+    # 2. open_now["incomplete"] appears in limitations (and hides per-person phrasing from
+    # agent_manager profiles).
+    monkeypatch.setattr(ds, "OPEN_LIMIT", 1)
+    req_outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "requests"})
+    assert req_outcome.envelope["data"]["service_requests"]["open_now"]["incomplete"] is True
+    assert any(
+        "Open service requests exceeded the 1-record limit" in note
+        and "per-person breakdowns" in note
+        for note in req_outcome.envelope["limitations"]
+    )
+    manager = _chat_member(engine, "agent_manager", bitrix_user_id="91")
+    mgr_outcome = execute(
+        (engine, ids, manager, runtime, fake),
+        "daily_summary",
+        {"day_from": DAY, "part": "requests"},
+    )
+    open_notes = [
+        note
+        for note in mgr_outcome.envelope["limitations"]
+        if "Open service requests exceeded the 1-record limit" in note
+    ]
+    assert open_notes and all("per-person" not in note for note in open_notes)
+    monkeypatch.setattr(ds, "OPEN_LIMIT", 1000)
+
+    # 3. CCM pipeline["incomplete"] appears in limitations.
+    _ccm_portal(fake, monkeypatch)
+    monkeypatch.setattr(ccm, "PIPELINE_LIMIT", 1)
+    monkeypatch.setattr(ds, "PIPELINE_LIMIT", 1)
+    ccm_outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "ccm"})
+    assert ccm_outcome.envelope["data"]["ccm"]["pipeline"]["incomplete"] is True
+    assert any(
+        "Open General pipeline deals exceeded the 1-record limit" in note
+        for note in ccm_outcome.envelope["limitations"]
+    )
+
+
+def test_ccm_report_with_50_managers_folds_past_25_and_fits_under_32kib(day, monkeypatch):
+    """part='ccm' with 50 managers folds breakdowns past 25 into 'others' so it fits 32 KiB."""
+
+    world, fake, _ = day
+    _, _, admin, runtime, _ = world
+    _ccm_portal(fake, monkeypatch)
+    managers = 50
+    stage_ids = ("NEW", "PREPARATION", "18")
+    deals = []
+    staff = []
+    activities = []
+    deal_id = 500_000
+    act_id = 600_000
+    for idx in range(managers):
+        uid = str(3000 + idx)
+        staff.append(
+            {
+                "ID": uid,
+                "NAME": f"Manager{idx:02d}",
+                "LAST_NAME": f"LongSurname{idx:02d}",
+                "WORK_POSITION": "CCM",
+            }
+        )
+        # Top 25 managers hold 6 open deals (2 per stage, 1 idle); remaining 25 hold 3 (1 per
+        # stage, 1 idle).
+        per_stage = 2 if idx < 25 else 1
+        for s_idx, stage_id in enumerate(stage_ids):
+            for copy in range(per_stage):
+                deal_id += 1
+                deals.append(
+                    {
+                        "id": deal_id,
+                        "categoryId": 0,
+                        "title": f"CCM Deal {idx:02d}-{s_idx}-{copy}",
+                        "stageId": stage_id,
+                        "assignedById": int(uid),
+                        "updatedTime": (
+                            "2026-10-01T10:00:00+03:00"
+                            if s_idx == 0 and copy == 0
+                            else "2026-10-25T10:00:00+03:00"
+                        ),
+                        "createdTime": "2026-10-20T10:00:00+03:00",
+                        QUOTED_AT_FIELD: "2026-10-22T00:00:00+03:00"
+                        if stage_id == "NEW" and copy == 0
+                        else "",
+                    }
+                )
+        act_id += 1
+        activities.append(
+            {
+                "ID": act_id,
+                "OWNER_TYPE_ID": 2,
+                "OWNER_ID": deal_id,
+                "SUBJECT": f"Follow up {idx:02d}",
+                "COMPLETED": "N",
+                "DEADLINE": "2026-10-20T10:00:00-04:00",
+                "RESPONSIBLE_ID": int(uid),
+                "PROVIDER_ID": "CRM_TODO",
+            }
+        )
+    fake.extra_deals = deals
+    fake.activities = activities
+    monkeypatch.setattr(test_agent_bitrix, "STAFF", staff)
+
+    class FiftyCcmFunnel:
+        def query(self, sql, params=None):
+            if "in_month" in sql and "v_intakes_clean" in sql:
+                return [
+                    {
+                        "ccm": f"CCM Manager {i:02d}",
+                        "source_group": f"Channel Source {s}",
+                        "on_days": s == 0,
+                        "in_month": True,
+                        "n": (managers - i) + s,
+                    }
+                    for i in range(managers)
+                    for s in range(3)
+                ]
+            if "in_month" in sql and "v_sales_clean" in sql:
+                return [
+                    {
+                        "ccm": f"CCM Manager {i:02d}",
+                        "on_days": True,
+                        "in_month": True,
+                        "n": 2 if i < 25 else 1,
+                        "premium": Decimal(10_000 if i < 25 else 5_000),
+                    }
+                    for i in range(managers)
+                ]
+            return [{"copied_ms": 1792888929883}]
+
+    monkeypatch.setattr(ds, "funnel_client", lambda settings: FiftyCcmFunnel())
+
+    outcome = execute(world, "daily_summary", {"day_from": DAY, "part": "ccm"})
+    assert outcome.status == "ok", outcome.envelope
+    raw_size = len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8"))
+    assert raw_size <= 32_768
+
+    ccm_data = outcome.envelope["data"]["ccm"]
+    # Sheets: top 25 + 25 others row.
+    sheets_rows = ccm_data["sheets"]["by_ccm"]
+    assert len(sheets_rows) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    others_sheet = sheets_rows[-1]
+    assert others_sheet["name"] == "25 others" and others_sheet["others"] == 25
+    assert others_sheet["sales"] == 25 and others_sheet["sales_month"] == 25
+    assert others_sheet["premium"] == "125000" and others_sheet["premium_month"] == "125000"
+    assert others_sheet["sources"] is None
+    assert others_sheet["conversion"] == round(100 * 25 / others_sheet["intakes_month"])
+
+    # Pipeline: top 25 + 25 others row (remaining 25 managers x 3 deals = 75 deals, 25 idle).
+    pipe_rows = ccm_data["pipeline"]["by_person"]
+    assert len(pipe_rows) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    others_pipe = pipe_rows[-1]
+    assert others_pipe["name"] == "25 others" and others_pipe["others"] == 25
+    assert others_pipe["count"] == 75 and others_pipe["idle"] == 25
+    assert others_pipe["stages"] == [
+        {"name": "New lead", "count": 25},
+        {"name": "Quoting", "count": 25},
+        {"name": "Quoted", "count": 25},
+    ]
+
+    # Follow-ups and quoted_not_moved also fold past 25.
+    assert len(ccm_data["follow_ups"]["by_person"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert ccm_data["follow_ups"]["by_person"][-1]["others"] == 25
+    assert len(ccm_data["quoted_not_moved"]["by_person"]) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert ccm_data["quoted_not_moved"]["by_person"][-1]["others"] == 25
+
+    # Limitations explain the folding without telling the model to re-call part='ccm'.
+    folded_notes = [n for n in outcome.envelope["limitations"] if "'others'" in n]
+    assert folded_notes
+    assert "/summary ccm" in folded_notes[0]
+    assert "call daily_summary with a single part" not in folded_notes[0]
+
+    # Direct /summary path keeps all 50 managers unfolded.
+    service = runtime.agent.service(admin, web_session_id=None)
+    direct = ds.direct_summary(service, {"day_from": DAY, "part": "ccm"})
+    assert direct.status == "ok", direct.envelope
+    assert len(direct.envelope["data"]["ccm"]["sheets"]["by_ccm"]) == managers
+    assert len(direct.envelope["data"]["ccm"]["pipeline"]["by_person"]) == managers
+
+
+def test_single_part_shows_everyone_when_it_fits_and_folds_when_over_budget(day, monkeypatch):
+    """Non-CCM single parts keep everyone when under budget, and fold to fit when oversized."""
+
+    world, _, _ = day
+    people = 40
+
+    class ManyIntakesFunnel:
+        def query(self, sql, params=None):
+            if "v_intakes_clean" in sql:
+                return [
+                    {
+                        "team": f"Team {i % 4}",
+                        "ccm": f"Intake Manager {i:02d}",
+                        "source_group": f"Source {i:02d}",
+                        "returning_customer": False,
+                        "n": people - i,
+                    }
+                    for i in range(people)
+                ]
+            if "v_sales_clean" in sql:
+                return []
+            return [{"copied_ms": 1792888929883}]
+
+    monkeypatch.setattr(ds, "funnel_client", lambda settings: ManyIntakesFunnel())
+
+    # Under budget: all 40 people returned unfolded.
+    fits = execute(world, "daily_summary", {"day_from": DAY, "part": "intakes"})
+    assert fits.status == "ok", fits.envelope
+    assert len(fits.envelope["data"]["intakes"]["by_ccm"]) == people
+
+    # Over budget: folds to top 25 + 'others' and explains why in limitations.
+    monkeypatch.setattr(ds, "MODEL_SINGLE_PART_BUDGET", 500)
+    tight = execute(world, "daily_summary", {"day_from": DAY, "part": "intakes"})
+    assert tight.status == "ok", tight.envelope
+    rows = tight.envelope["data"]["intakes"]["by_ccm"]
+    assert len(rows) == ds.MODEL_BREAKDOWN_LIMIT + 1
+    assert rows[-1] == {"name": "15 others", "others": 15, "count": 120}
+    assert any("to fit the response size limit" in n for n in tight.envelope["limitations"])

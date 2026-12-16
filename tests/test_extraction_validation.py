@@ -4,11 +4,9 @@ from copy import deepcopy
 
 import pytest
 
-from modules.extraction.product_profiles import get_product_profile
-from modules.extraction.products.commercial_auto.validators import (
-    validate_commercial_auto,
-)
-from modules.extraction.validation import (
+from policyextract.products.commercial_auto.validators import validate_commercial_auto
+from policyextract.products.product_profiles import get_product_profile
+from policyextract.validation import (
     ValidationFinding,
     ValidationResult,
     build_validation_metadata,

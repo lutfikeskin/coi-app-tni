@@ -1,15 +1,14 @@
 """Shared canonical collection snapshots and signatures for policy comparison.
 
-is_nullish and normalize_nullish_value live in policyextract._util.nullish and are
-re-exported here for compatibility. Remove in Milestone 9 of the extraction library ExecPlan.
+is_nullish and normalize_nullish_value live in policyextract._util.nullish.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from core.coverage_normalization import coerce_limit_int
 from policyextract._util.nullish import is_nullish, normalize_nullish_value
+from policyextract.ontology.normalization import coerce_limit_int
 from utils.text_utils import normalize_string
 
 __all__ = [
@@ -21,9 +20,7 @@ __all__ = [
     "coverage_record_from_row",
     "driver_compare_sig",
     "driver_record_from_row",
-    "is_nullish",
     "normalize_driver_record",
-    "normalize_nullish_value",
     "policy_collection_payload",
     "sig_bool",
     "vehicle_compare_sig",

@@ -10,7 +10,7 @@ from sqlalchemy.orm.exc import NoResultFound
 from core import business_time
 from core.application.authorization import Capability
 from core.application.context import RequestContext
-from core.extraction_contract import EXTRACTION_MODEL, ROUTING_MODEL
+from policyextract.contract import EXTRACTION_MODEL, ROUTING_MODEL
 from web.routes.shell import build_shell_context
 from web.security.authorization import require_http_capability, require_recent_http_capability
 

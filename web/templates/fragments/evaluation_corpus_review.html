@@ -21,7 +21,7 @@
     </div>
   </div>
   {% else %}
-  <div class="review-context" aria-label="Document summary">
+  <div class="review-context" role="group" aria-label="Document summary">
     <span><strong>{{ job.document_type or review.document_type }}</strong> document</span>
     <span><strong>{{ job.policy_type or review.policy_type }}</strong> product</span>
     <span>Carrier <strong>{{ job.carrier or "—" }}</strong></span>
@@ -35,7 +35,7 @@
         {% if review.has_source_document %}<a href="{{ review.document_href }}#navpanes=0" target="_blank" rel="noopener">Open PDF</a>{% endif %}
       </div>
       {% if review.has_source_document %}
-      <div class="pdf-preview-frame" id="review-pdf-viewer" aria-label="Source document preview" data-pdf-viewer>
+      <div class="pdf-preview-frame" id="review-pdf-viewer" data-pdf-viewer>
         <iframe src="{{ review.document_href }}#navpanes=0" title="Uploaded policy PDF" width="100%" height="760" loading="lazy"></iframe>
       </div>
       {% else %}
@@ -63,7 +63,7 @@
                 <label class="review-field-label" for="review-field-{{ field.name }}">{{ field.label }}</label>
                 <div class="review-field-meta">
                   {% if field.edited %}
-                  <button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}">Restore</button>
+                  <button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}">Restore<span class="visually-hidden"> {{ field.label }}</span></button>
                   {% endif %}
                 </div>
               </div>

@@ -1,15 +1,12 @@
 """Tests for coverage dict ↔ ORM persistence helpers."""
 
 import math
+
 import pytest
 
-from core.coverage_persistence import (
-    append_coverage_from_dict,
-    clone_coverage_row,
-    coverage_to_dict,
-    norm_vin,
-)
+from core.coverage_persistence import append_coverage_from_dict, clone_coverage_row, norm_vin
 from core.database import Coverage, Policy, Vehicle
+from policyextract.ontology.limits import coverage_to_dict
 
 
 def test_coverage_to_dict_includes_limit_descriptor():
@@ -56,15 +53,32 @@ def test_append_coverage_from_dict_treats_nan_limits_as_missing():
     assert policy.coverages[0].deductible is None
 
 
-@pytest.mark.parametrize("code", ["APD", "COMP", "COLL", "NTL", "GAP", "COLL_WAIVER", "TOWING_STORAGE", "TRAILER_INTERCHANGE_COMP", "TRAILER_INTERCHANGE_COLL"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "APD",
+        "COMP",
+        "COLL",
+        "NTL",
+        "GAP",
+        "COLL_WAIVER",
+        "TOWING_STORAGE",
+        "TRAILER_INTERCHANGE_COMP",
+        "TRAILER_INTERCHANGE_COLL",
+    ],
+)
 def test_documented_limits_validate_and_survive_mapping(code):
-    from core.coverage_normalization import enrich_coverage_from_registry
-    from core.coverage_ontology import validate_coverage
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
+    from policyextract.ontology.registry import validate_coverage
 
-    row = enrich_coverage_from_registry({
-        "coverage_code": code, "limits": {"per_occurrence": 66000},
-        "deductible": 1000, "vehicle_vin": "1HGCM82633A004352",
-    })
+    row = enrich_coverage_from_registry(
+        {
+            "coverage_code": code,
+            "limits": {"per_occurrence": 66000},
+            "deductible": 1000,
+            "vehicle_vin": "1HGCM82633A004352",
+        }
+    )
     assert validate_coverage(row) == (True, None)
     policy = Policy(policy_number="SOURCE-LIMIT")
     vehicle = Vehicle(vin=row["vehicle_vin"])

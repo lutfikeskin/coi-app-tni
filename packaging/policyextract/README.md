@@ -14,7 +14,7 @@ It is an internal library, not a product. The license is a placeholder; see
 
 Python 3.11 or newer. Install a wheel into your project's virtual environment:
 
-    python -m pip install "policyextract-0.1.0-py3-none-any.whl[gemini]"
+    python -m pip install "policyextract-1.0.0-py3-none-any.whl[gemini]"
 
 The `gemini` extra installs `google-genai`, which the Gemini provider needs. Without
 it the library still imports and the testing helpers below still run.
@@ -69,7 +69,8 @@ provider.
 ## Pin a version
 
 Pin the exact version, never a range: a new version can change prompts, schemas
-and the contract fingerprint, and so the results.
+and the contract fingerprint, and so the results. `CHANGELOG.md`, in the source
+distribution, lists what each version changed and its contract fingerprint.
 
 Releases are published by CI when the maintainer pushes a tag named
 `policyextract-v<version>`: the release workflow checks that the tag names the
@@ -77,12 +78,12 @@ library's version, builds the wheel and sdist, checks them in a clean
 environment and attaches them to a GitHub release of that tag, with their
 SHA-256 sums in the release notes and in `SHA256SUMS.txt`. Nothing is published
 without such a tag. Download the wheel of the
-release you want (for example with `gh release download policyextract-v0.1.0
+release you want (for example with `gh release download policyextract-v1.0.0
 --repo <owner>/<repo> --pattern "*.whl"`), check its SHA-256 (`python -m pip hash
 <wheel>`) against the release notes, keep it where your build can reach it, and
 pin it by file name in your requirements:
 
-    policyextract[gemini] @ https://<your-artifact-host>/policyextract-0.1.0-py3-none-any.whl
+    policyextract[gemini] @ https://<your-artifact-host>/policyextract-1.0.0-py3-none-any.whl
 
 Do not add `--hash` to that one line: a single hash puts pip in hash-checking
 mode for the whole install, which then refuses every dependency that is not also
@@ -122,6 +123,9 @@ version produced a result.
   redaction first. In a program that configures no logging, Python prints the
   library's warnings and errors (a response that does not parse, a refused PDF, a
   budget refusal) to stderr; configure the `policyextract` logger to route or
-  silence them. The library is written not to log document text, policy numbers,
-  VINs, names or addresses; tests that prove this with sentinel values come in a
-  later version.
+  silence them. The library does not log document text, policy numbers, VINs,
+  names or addresses: `tests/library/test_data_handling.py` runs the shipped
+  fixtures with sentinel values and finds none of them in any log record or
+  observer event. The same tests run each fixture with network connections
+  refused, and check that a run without a cache leaves no file in the working,
+  home or temporary directory.

@@ -241,15 +241,17 @@ class BitrixClient:
         payload: dict[str, Any] | None = None,
         *,
         retry_refused_only: bool = False,
+        retry: bool = True,
     ) -> dict[str, Any]:
-        """Call ``method``, retrying transient failures.
+        """Call ``method``, retrying transient failures unless ``retry=False``.
 
         ``retry_refused_only`` is for calls that must not run twice (posting a
         chat message): they are retried only when Bitrix refused them for its
         rate limit, never after a timeout or a gateway error, when the first
         attempt may already have taken effect.
         """
-        for delay in (*self.retry_delays, None):
+        delays = self.retry_delays if retry else ()
+        for delay in (*delays, None):
             try:
                 return self._call_once(method, payload)
             except _RetryableBitrixError as exc:

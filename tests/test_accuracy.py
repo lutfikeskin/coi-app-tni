@@ -8,7 +8,6 @@ from accuracy_config import (
     VARIABLE_COUNT_TOLERANCE,
 )
 
-from core.coverage_ontology import COVERAGE_REGISTRY, validate_coverage
 from core.extraction_canonical import canonicalize_extraction_payload
 from core.extraction_compare import (
     LIMIT_FIELDS,
@@ -17,6 +16,7 @@ from core.extraction_compare import (
     get_compare_mode,
 )
 from modules.extraction import process_pdf
+from policyextract.ontology.registry import COVERAGE_REGISTRY, validate_coverage
 
 DATA_DIR = Path("tests/data")
 

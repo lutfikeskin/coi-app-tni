@@ -26,6 +26,7 @@ AGENT_OWNED = (
     "core.application.bitrix_bot",
     "integrations.agent",
     "integrations.bigquery",
+    "integrations.fmcsa",
     *AGENT_MODELS,
     *AGENT_ROUTERS,
     "worker.bitrix_bot",

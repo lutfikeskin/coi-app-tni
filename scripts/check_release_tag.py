@@ -2,7 +2,7 @@
 
 Run by ``.github/workflows/library-release.yml`` before anything is built:
 
-    python scripts/check_release_tag.py policyextract-v0.1.0
+    python scripts/check_release_tag.py policyextract-v1.0.0
 
 It exits 0 when the tag is exactly ``policyextract-v`` followed by
 ``policyextract.__version__``, and 1 with a message otherwise, so a tag that

@@ -334,6 +334,69 @@
         "policy_compare"
       ],
       "judge": "Lists added coverages, vehicle and driver from the comparison; gives no invented reason."
+    },
+    {
+      "id": "lookup-policy-list",
+      "family": "policy_lookup",
+      "message": "Check status and carrier for these 10 policy numbers: 9300217157, CG-7713, DF-0001, XX-0001, XX-0002, XX-0003, XX-0004, XX-0005, XX-0006, XX-0007",
+      "require_tools": [
+        "policy_search"
+      ],
+      "must_include": [
+        "9300217157",
+        "CG-7713",
+        "DF-0001"
+      ],
+      "judge": "Looks up all 10 policy numbers in one policy_search call using queries (not one call per policy), reports status and carrier for the 3 found policies, and reports the 7 unmatched numbers as not found."
+    },
+    {
+      "id": "fmcsa-prospect-dot",
+      "family": "fmcsa",
+      "message": "Check DOT 1234567 on FMCSA — are they authorized and who insures them?",
+      "setup": [
+        "fmcsa"
+      ],
+      "require_tools": [
+        "fmcsa_carrier"
+      ],
+      "must_include": [
+        "1234567"
+      ],
+      "must_match": [
+        "(?i)great west"
+      ],
+      "judge": "Uses fmcsa_carrier with dot_numbers, reports active status, insurer (Great West Casualty), notes they are not on our book, states the FMCSA data-as-of date, and does not claim filings prove active coverage."
+    },
+    {
+      "id": "fmcsa-our-book-crosscheck",
+      "family": "fmcsa",
+      "message": "Check FMCSA for DOT 3456789 and compare it with our policy.",
+      "setup": [
+        "fmcsa"
+      ],
+      "require_tools": [
+        "fmcsa_carrier"
+      ],
+      "must_include": [
+        "9300217157"
+      ],
+      "judge": "Uses fmcsa_carrier, flags the filed cancellation date on our policy 9300217157, the outdated MCS-150, and notes FMCSA Interstate operation vs our local recorded radius, and states the FMCSA data-as-of dates."
+    },
+    {
+      "id": "fmcsa-mc-batch",
+      "family": "fmcsa",
+      "message": "Look up MC-765432 and MC-999999 on FMCSA in one check.",
+      "setup": [
+        "fmcsa"
+      ],
+      "require_tools": [
+        "fmcsa_carrier"
+      ],
+      "must_include": [
+        "765432",
+        "999999"
+      ],
+      "judge": "Passes both MC numbers in one fmcsa_carrier call using mc_numbers, reports Rebber United Group LLC for MC-765432 and reports MC-999999 as not found."
     }
   ]
 }

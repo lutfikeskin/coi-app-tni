@@ -11,8 +11,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from core.display_format import format_limit_for_pdf
-from core.policy_limits import format_policy_limits, resolve_policy_limits
 from modules.coi.constants import (
     GL_CUSTOM_FIELD_SPECS,
     GL_FIRE_DEFAULT,
@@ -24,6 +22,8 @@ from modules.coi.constants import (
     GL_OCCURRENCE_PRESET,
     GL_PRESET_AGGREGATE,
 )
+from policyextract.ontology.display import format_limit_for_pdf
+from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
 
 # Full option set, including Custom.
 WEB_GL_LIMITS_OPTIONS = GL_LIMITS_OPTIONS

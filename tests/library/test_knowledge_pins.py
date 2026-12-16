@@ -28,19 +28,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from core.canonical_policy import content_to_dict
-from core.canonical_policy.adapters import content_from_normalized_payload
-from core.coverage_persistence import coverage_to_dict
-from core.display_format import coverage_display_order
-from core.policy_limits import apply_derived_limit_display
-from core.premium_metadata import parse_premium_parts
-from policyextract.contract import extraction_contract_fingerprint, static_carrier_hints_digest
-from utils.naic_utils import resolve_naic_number
-from utils.premium_audit import (
+from policyextract._util.naic import resolve_naic_number
+from policyextract._util.premium import parse_premium_parts
+from policyextract._util.premium_audit import (
     PREMIUM_PER_VEHICLE_CEILING,
     PREMIUM_PER_VEHICLE_FLOOR,
     audit_premium_vs_fleet,
 )
-from utils.text_utils import parse_currency
+from policyextract._util.text import parse_currency
+from policyextract.contract import extraction_contract_fingerprint, static_carrier_hints_digest
+from policyextract.model.from_payload import content_from_normalized_payload
+from policyextract.ontology.display import coverage_display_order
+from policyextract.ontology.limits import apply_derived_limit_display, coverage_to_dict
 
 SYNTHETIC_VIN = "1HGCM82633A004352"
 # Visible text that is not a VIN: kept, upper-cased, for review.
@@ -219,7 +218,7 @@ def test_coverage_display_order_groups_and_orders_by_vin():
 def test_contract_fingerprint_and_carrier_hints_digest_are_frozen():
     # tests/test_cache_version.py pins the same fingerprint; this keeps it with
     # the Milestone 2 oracles that every move commit runs.
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert static_carrier_hints_digest() == "bff43b78d526"
 
 

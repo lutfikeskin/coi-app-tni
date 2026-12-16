@@ -114,7 +114,7 @@ In the Google Cloud project that owns the OAuth client:
 | `PORT` | `8080` | Listen port (read by `scripts/start.sh`). |
 | `WEB_SESSION_ABSOLUTE_HOURS` | `8` | Maximum session lifetime (max 168). |
 | `WEB_SESSION_IDLE_MINUTES` | `60` | Idle timeout (max 1440). |
-| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up (see SECURITY.md). |
+| `WEB_RECENT_AUTH_MINUTES` | `15` | How long a sign-in counts as recent (max 120). Settings actions that change user access, reset usage, or purge retained data send an older session through sign-in again. Enable "Session age claims" in Google Auth Platform so Google reports the real sign-in time; without it a signed-in Google account passes the step-up (see [`SECURITY.md`](SECURITY.md#authentication-and-sessions)). |
 | `WEB_MUTATION_RATE_LIMIT` | `60` | Write requests allowed per user per minute. Shared across web workers only when `REDIS_URL` is set. |
 | `WEB_AUTH_RATE_LIMIT` | `20` | Anonymous `GET /auth/login` and `/auth/callback` requests allowed per client address per minute. Each sign-in start writes a row, so this bounds that table alongside the scheduled purge. |
 | `WEB_REQUIRE_GOOGLE_AUTH_TIME` | `false` | When `true`, a Google sign-in that does not report `auth_time` is never treated as recent: the session starts outside the recent-auth window, and a step-up re-sign-in without the claim is refused. Turn on after enabling "Session age claims" for the OAuth app. |
@@ -123,8 +123,9 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_REPORT_SYNC_ROW_LIMIT` | `500` | Reports larger than this run as background jobs. |
 | `WEB_REPORT_SYNC_BYTE_LIMIT` | `5000000` | Same, by output size. |
 | `WEB_ASSET_VERSION` | `dev` | Cache-busting token for static files; set to the release/commit ID on each deploy. Railway fills it from `RAILWAY_GIT_COMMIT_SHA` when unset; every other host must set it. |
+| `WEB_NOTIFICATION_POLL_SECONDS` | `120` | How often an open, visible tab refreshes the notification bell (30 to 3600). |
 | `AUTO_APPROVED_DOMAINS` | empty | Comma-separated email domains whose users are approved automatically on first sign-in. Others wait for admin approval. |
-| `VIN_DECODE_ENABLED` | `true` | Look up vehicle model and body class through the public NHTSA vPIC API when extraction leaves them blank. This sends full VINs to NHTSA (see SECURITY.md). Set to `false` to keep VINs in-house; missing models then stay blank. |
+| `VIN_DECODE_ENABLED` | `true` | Look up vehicle model and body class through the public NHTSA vPIC API when extraction leaves them blank. This sends full VINs to NHTSA (see [`SECURITY.md`](SECURITY.md#jobs-and-external-providers)). Set to `false` to keep VINs in-house; missing models then stay blank. |
 
 ## Background jobs
 
@@ -186,16 +187,17 @@ Size PostgreSQL `max_connections` for
 | `LEAD_FUNNEL_BIGQUERY_LOCATION` | `EU` | The dataset's location. |
 | `LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON` | empty | **Secret.** The whole JSON text of a service account key, or of a person's own Google login: the `application_default_credentials.json` that `gcloud auth application-default login` writes (on Windows in `%APPDATA%\gcloud`). The account needs BigQuery Data Viewer on the dataset and BigQuery Job User on the project, and no Google Drive access, because the summary reads the native copies, not the sheets. A person's login stops working when it is revoked (`gcloud auth application-default revoke`) or the account is suspended, and it carries that person's whole Google Cloud access, not only this dataset. Other kinds of credential file are refused. Empty: Google's application default credentials (local development after `gcloud auth application-default login`). |
 | `COI_HOLDERS_PATH` | empty | Optional path to a private certificate-holder library file merged with the `coi_holders` table. Holders normally live in the table only. |
+| `FMCSA_SOCRATA_APP_TOKEN` | empty | **Secret (optional).** Socrata app token for FMCSA open-data queries (`data.transportation.gov`, used by the assistant's `fmcsa_carrier` tool). Empty still works unauthenticated with stricter Socrata rate limits. Read by `web` and `bitrix-bot`. |
 
 ## In-app assistant
 
-Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
+Off by default. Activation steps: [Turning on the in-app assistant](OPERATIONS.md#turning-on-the-in-app-assistant).
 
 | Variable | Default | Description |
 |---|---|---|
 | `AGENT_ENABLED` | `false` | Turns the admin-only assistant on. Production startup then requires `AGENT_MODEL` and the provider's API key (`GEMINI_API_KEY` or `ANTHROPIC_API_KEY`) on the web service. Setting it back to `false` takes effect when the web service restarts (some hosts restart it on a variable change; with docker compose, run `up -d`); running replies then stop. |
 | `AGENT_PROVIDER` | `gemini` | Model provider for the assistant: `gemini` or `anthropic`. |
-| `AGENT_MODEL` | empty | Model name for the assistant, e.g. `gemini-3.1-flash-lite` or `gpt-6-luna`. Changing it starts new conversations. |
+| `AGENT_MODEL` | empty | Model name for the assistant, e.g. `gemini-3.1-flash-lite` (`AGENT_PROVIDER=gemini`) or `claude-haiku-5-5` (`AGENT_PROVIDER=anthropic`). Changing it starts new conversations. |
 | `AGENT_MAX_REQUESTS`, `AGENT_MAX_TOOL_CALLS`, `AGENT_DEADLINE_SECONDS`, `AGENT_REQUEST_SECONDS`, `AGENT_INPUT_TOKENS`, `AGENT_OUTPUT_TOKENS` | 8, 12, 120, 30, 24000 (48000 with `anthropic`), 2048 | Per-reply limits. Values outside the validated bounds fail startup. |
 | `AGENT_DAILY_TOKENS`, `AGENT_TENANT_CONCURRENCY`, `AGENT_TURNS_PER_MINUTE`, `AGENT_HISTORY_TURNS` | 2000000 (4000000 with `anthropic`), 4, 6, 12 | Deployment token budget, concurrent replies, per-user message rate and replayed turns. |
 | `AGENT_USER_DAILY_TOKENS` | half of `AGENT_DAILY_TOKENS` | Tokens one user may use per US Eastern day (charged, plus the reservation of a running reply), so no single account can use up the deployment budget. Must be between one reply's reservation (`AGENT_MAX_REQUESTS` × (`AGENT_INPUT_TOKENS` + `AGENT_OUTPUT_TOKENS`), 208,384 by default and 400,384 with `anthropic`, whose default `AGENT_INPUT_TOKENS` is doubled; a value set for another provider can be too small after a switch) and `AGENT_DAILY_TOKENS`; the default is never below one reservation. |
@@ -204,7 +206,7 @@ Off by default. Details and activation steps: [`IN_APP_AGENT.md`](IN_APP_AGENT.m
 ## Bitrix chat bot
 
 Optional. The `bitrix-bot` role answers staff in Bitrix24 chat with the
-in-app assistant (feature details in [`IN_APP_AGENT.md`](IN_APP_AGENT.md)).
+in-app assistant.
 Give it the same environment as `web`, including the `AGENT_*` variables, the
 provider's API key and `BITRIX_WEBHOOK_URL` (the CRM tools use it), plus the
 variables below. Run exactly one instance.

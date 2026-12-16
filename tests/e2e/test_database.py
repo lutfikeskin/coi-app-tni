@@ -54,7 +54,7 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         vin.fill("WD4PF1CD7KP100001")
         expect(vehicles.locator("[data-section-changes]")).to_have_text("1 change")
         # One section at a time: the other Edit links are inert while this one is open.
-        expect(coverages.locator("[data-section-edit]")).to_have_attribute("aria-disabled", "")
+        expect(coverages.locator("[data-section-edit]")).to_have_attribute("aria-disabled", "true")
         measurement = vin.evaluate("""element => {
             const style = getComputedStyle(element);
             const context = document.createElement('canvas').getContext('2d');
@@ -64,8 +64,8 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         }""")
         assert measurement["text"] <= measurement["available"], (width, measurement)
         admin_page.screenshot(path=str(tmp_path / f"vehicle-editor-{width}.png"), caret="initial")
-        admin_page.once("dialog", lambda dialog: dialog.accept())
         vehicles.get_by_role("link", name="Cancel", exact=True).click()
+        admin_page.locator("#app-confirm-dialog").get_by_role("button", name="Discard").click()
         expect(vehicles.locator("[data-section-edit]")).to_be_focused()
         expect(vin).to_have_count(0)
 
@@ -100,11 +100,11 @@ def test_policy_detail_opens_seeded_policy(admin_page, base_url, e2e_seed, e2e_e
         coverages.get_by_role("button", name="Add coverage", exact=True).click()
         expect(coverages.locator("[data-coverage-row]")).to_have_count(existing + 1)
         # Declining the discard prompt keeps the editor and its rows.
-        admin_page.once("dialog", lambda dialog: dialog.dismiss())
         coverages.get_by_role("link", name="Cancel", exact=True).click()
+        admin_page.locator("#app-confirm-dialog").get_by_role("button", name="Keep editing").click()
         expect(coverages.locator("[data-coverage-row]")).to_have_count(existing + 1)
-        admin_page.once("dialog", lambda dialog: dialog.accept())
         coverages.get_by_role("link", name="Cancel", exact=True).click()
+        admin_page.locator("#app-confirm-dialog").get_by_role("button", name="Discard").click()
         expect(coverages.get_by_role("link", name="Edit coverages")).to_be_visible()
         expect(coverages.locator("[data-coverage-row]")).to_have_count(0)
     # Use a revision-backed fixture for writes; the list fixture is legacy history.

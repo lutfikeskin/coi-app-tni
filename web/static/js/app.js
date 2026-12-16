@@ -117,101 +117,205 @@
     }
   });
 
+  const addEditorRow = ({
+    addButton,
+    editorSelector,
+    templateSelector,
+    rowsSelector,
+    fieldPrefix,
+    idPrefix,
+    focusSelector,
+    removeSelector,
+    removeLabel,
+  }) => {
+    const editor = addButton.closest(editorSelector);
+    const template = editor?.querySelector(templateSelector);
+    const rows = editor?.querySelector(rowsSelector);
+    if (!template || !rows) return;
+    const indexes = [...editor.querySelectorAll(`[name^="${fieldPrefix}."]`)]
+      .map((input) => Number(input.name.split('.')[1]))
+      .filter(Number.isFinite);
+    const index = indexes.length ? Math.max(...indexes) + 1 : 0;
+    const fragment = template.content.cloneNode(true);
+    const newRow = fragment.firstElementChild;
+    if (newRow instanceof HTMLElement) {
+      newRow.dataset.newRow = '1';
+      const morePanel = newRow.querySelector('[data-row-more-panel]');
+      const moreToggle = newRow.querySelector('[data-row-more]');
+      if (morePanel instanceof HTMLElement && !morePanel.id) {
+        morePanel.id = `${fieldPrefix}-${index}-more`;
+      }
+      if (moreToggle instanceof HTMLElement && morePanel instanceof HTMLElement && morePanel.id) {
+        moreToggle.setAttribute('aria-controls', morePanel.id);
+      }
+      const removeBtn = newRow.querySelector(removeSelector);
+      if (
+        removeBtn instanceof HTMLElement
+        && !removeBtn.hasAttribute('aria-label')
+        && !removeBtn.querySelector('.visually-hidden')
+      ) {
+        const sr = document.createElement('span');
+        sr.className = 'visually-hidden';
+        sr.textContent = ` ${removeLabel} ${index + 1}`;
+        removeBtn.append(sr);
+      }
+    }
+    fragment.querySelectorAll('[data-field]').forEach((control) => {
+      const field = control.dataset.field;
+      control.name = `${fieldPrefix}.${index}.${field}`;
+      control.removeAttribute('data-field');
+      if (!control.id) {
+        const controlId = `${idPrefix}-${index}-${field}`;
+        control.id = controlId;
+        const label = control.closest('.review-field')?.querySelector('label')
+          || control.closest('label');
+        if (label instanceof HTMLLabelElement && !label.htmlFor) {
+          label.htmlFor = controlId;
+        }
+      }
+    });
+    rows.append(fragment);
+    rows.lastElementChild?.querySelector(focusSelector)?.focus();
+  };
+
+  const removeEditorRow = ({ removeButton, rowSelector, editorSelector, removeSelector, addSelector }) => {
+    const row = removeButton.closest(rowSelector);
+    const editor = removeButton.closest(editorSelector);
+    if (!row) return;
+    const siblingRows = editor ? [...editor.querySelectorAll(rowSelector)] : [];
+    const idx = siblingRows.indexOf(row);
+    const nextRow = siblingRows[idx + 1] || siblingRows[idx - 1] || null;
+    row.remove();
+    const target = nextRow?.querySelector(removeSelector)
+      || nextRow?.querySelector('input, select, textarea, button')
+      || editor?.querySelector(addSelector);
+    if (target instanceof HTMLElement) target.focus();
+  };
+
   document.body.addEventListener('click', (event) => {
-    const addButton = event.target.closest('[data-add-vehicle]');
-    if (addButton) {
-      const form = addButton.closest('[data-vehicle-editor]');
-      const template = form?.querySelector('[data-vehicle-template]');
-      const rows = form?.querySelector('[data-vehicle-rows]');
-      if (!template || !rows) return;
-      const indexes = [...form.querySelectorAll('input[name^="vehicles."]')]
-        .map((input) => Number(input.name.split('.')[1]))
-        .filter(Number.isFinite);
-      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
-      const fragment = template.content.cloneNode(true);
-      fragment.querySelectorAll('[data-field]').forEach((input) => {
-        input.name = `vehicles.${index}.${input.dataset.field}`;
-        input.removeAttribute('data-field');
+    const addVehicle = event.target.closest('[data-add-vehicle]');
+    if (addVehicle) {
+      addEditorRow({
+        addButton: addVehicle,
+        editorSelector: '[data-vehicle-editor]',
+        templateSelector: '[data-vehicle-template]',
+        rowsSelector: '[data-vehicle-rows]',
+        fieldPrefix: 'vehicles',
+        idPrefix: 'vehicle',
+        focusSelector: 'input',
+        removeSelector: '[data-remove-vehicle]',
+        removeLabel: 'vehicle',
       });
-      rows.append(fragment);
-      rows.lastElementChild?.querySelector('input')?.focus();
       return;
     }
-    const removeButton = event.target.closest('[data-remove-vehicle]');
-    if (removeButton) {
-      removeButton.closest('[data-vehicle-row]')?.remove();
+    const removeVehicle = event.target.closest('[data-remove-vehicle]');
+    if (removeVehicle) {
+      removeEditorRow({
+        removeButton: removeVehicle,
+        rowSelector: '[data-vehicle-row]',
+        editorSelector: '[data-vehicle-editor]',
+        removeSelector: '[data-remove-vehicle]',
+        addSelector: '[data-add-vehicle]',
+      });
       return;
     }
     const addDriver = event.target.closest('[data-add-driver]');
     if (addDriver) {
-      const form = addDriver.closest('[data-driver-editor]');
-      const template = form?.querySelector('[data-driver-template]');
-      const rows = form?.querySelector('[data-driver-rows]');
-      if (!template || !rows) return;
-      const indexes = [...form.querySelectorAll('input[name^="drivers."]')]
-        .map((input) => Number(input.name.split('.')[1]))
-        .filter(Number.isFinite);
-      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
-      const fragment = template.content.cloneNode(true);
-      fragment.querySelectorAll('[data-field]').forEach((input) => {
-        input.name = `drivers.${index}.${input.dataset.field}`;
-        input.removeAttribute('data-field');
+      addEditorRow({
+        addButton: addDriver,
+        editorSelector: '[data-driver-editor]',
+        templateSelector: '[data-driver-template]',
+        rowsSelector: '[data-driver-rows]',
+        fieldPrefix: 'drivers',
+        idPrefix: 'driver',
+        focusSelector: 'input',
+        removeSelector: '[data-remove-driver]',
+        removeLabel: 'driver',
       });
-      rows.append(fragment);
-      rows.lastElementChild?.querySelector('input')?.focus();
       return;
     }
     const removeDriver = event.target.closest('[data-remove-driver]');
     if (removeDriver) {
-      removeDriver.closest('[data-driver-row]')?.remove();
+      removeEditorRow({
+        removeButton: removeDriver,
+        rowSelector: '[data-driver-row]',
+        editorSelector: '[data-driver-editor]',
+        removeSelector: '[data-remove-driver]',
+        addSelector: '[data-add-driver]',
+      });
       return;
     }
     const addCoverage = event.target.closest('[data-add-coverage]');
     if (addCoverage) {
-      const form = addCoverage.closest('[data-coverage-editor]');
-      const template = form?.querySelector('[data-coverage-template]');
-      const rows = form?.querySelector('[data-coverage-rows]');
-      if (!template || !rows) return;
-      const indexes = [...form.querySelectorAll('[name^="coverages."]')]
-        .map((input) => Number(input.name.split('.')[1]))
-        .filter(Number.isFinite);
-      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
-      const fragment = template.content.cloneNode(true);
-      fragment.querySelectorAll('[data-field]').forEach((input) => {
-        input.name = `coverages.${index}.${input.dataset.field}`;
-        input.removeAttribute('data-field');
+      addEditorRow({
+        addButton: addCoverage,
+        editorSelector: '[data-coverage-editor]',
+        templateSelector: '[data-coverage-template]',
+        rowsSelector: '[data-coverage-rows]',
+        fieldPrefix: 'coverages',
+        idPrefix: 'coverage',
+        focusSelector: 'select, input',
+        removeSelector: '[data-remove-coverage]',
+        removeLabel: 'coverage',
       });
-      rows.append(fragment);
-      rows.lastElementChild?.querySelector('select, input')?.focus();
       return;
     }
     const removeCoverage = event.target.closest('[data-remove-coverage]');
     if (removeCoverage) {
-      removeCoverage.closest('[data-coverage-row]')?.remove();
+      removeEditorRow({
+        removeButton: removeCoverage,
+        rowSelector: '[data-coverage-row]',
+        editorSelector: '[data-coverage-editor]',
+        removeSelector: '[data-remove-coverage]',
+        addSelector: '[data-add-coverage]',
+      });
       return;
     }
     const addInterest = event.target.closest('[data-add-interest]');
     if (addInterest) {
-      const form = addInterest.closest('[data-interest-editor]');
-      const template = form?.querySelector('[data-interest-template]');
-      const rows = form?.querySelector('[data-interest-rows]');
-      if (!template || !rows) return;
-      const indexes = [...form.querySelectorAll('[name^="interests."]')]
-        .map((input) => Number(input.name.split('.')[1]))
-        .filter(Number.isFinite);
-      const index = indexes.length ? Math.max(...indexes) + 1 : 0;
-      const fragment = template.content.cloneNode(true);
-      fragment.querySelectorAll('[data-field]').forEach((input) => {
-        input.name = `interests.${index}.${input.dataset.field}`;
-        input.removeAttribute('data-field');
+      addEditorRow({
+        addButton: addInterest,
+        editorSelector: '[data-interest-editor]',
+        templateSelector: '[data-interest-template]',
+        rowsSelector: '[data-interest-rows]',
+        fieldPrefix: 'interests',
+        idPrefix: 'interest',
+        focusSelector: 'input, select',
+        removeSelector: '[data-remove-interest]',
+        removeLabel: 'interest',
       });
-      rows.append(fragment);
-      rows.lastElementChild?.querySelector('input, select')?.focus();
       return;
     }
     const removeInterest = event.target.closest('[data-remove-interest]');
-    if (removeInterest) removeInterest.closest('[data-interest-row]')?.remove();
+    if (removeInterest) {
+      removeEditorRow({
+        removeButton: removeInterest,
+        rowSelector: '[data-interest-row]',
+        editorSelector: '[data-interest-editor]',
+        removeSelector: '[data-remove-interest]',
+        addSelector: '[data-add-interest]',
+      });
+    }
   });
+
+  // Once the user enters a value into a newly cloned row, promote it so
+  // autosave includes and persists it normally.
+  const promoteNewRowIfPopulated = (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const row = target.closest('[data-new-row]');
+    if (!row) return;
+    const controls = row.querySelectorAll('input, select, textarea');
+    const hasValue = [...controls].some((el) => {
+      if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+        return el.checked;
+      }
+      return String(el.value || '').trim() !== '';
+    });
+    if (hasValue) delete row.dataset.newRow;
+  };
+  document.body.addEventListener('input', promoteNewRowIfPopulated);
+  document.body.addEventListener('change', promoteNewRowIfPopulated);
 
   // Range sliders that mirror their value into a sibling <output> (CSP forbids
   // inline oninput handlers).
@@ -321,6 +425,10 @@
     root.querySelectorAll('input, textarea, select').forEach((el) => {
       if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
         el.checked = el.defaultChecked;
+      } else if (el instanceof HTMLSelectElement) {
+        Array.from(el.options).forEach((option) => {
+          option.selected = option.defaultSelected;
+        });
       } else {
         el.value = el.defaultValue;
       }
@@ -329,16 +437,159 @@
     });
   });
 
-  // Forms marked data-confirm ask first (deny a user, delete a skill). Capture
-  // phase, so declining stops HTMX before it builds a request, and a native
-  // post never leaves the page.
+  // Shared accessible confirmation modal (alertdialog) replacing blocking
+  // window.confirm() for async actions (data-confirm forms, section discard,
+  // assistant session deletion).
+  let pendingConfirmResolve = null;
+  window.TNIConfirm = ({
+    title = 'Confirm action',
+    message = 'Are you sure you want to continue?',
+    confirmLabel = 'Confirm',
+    cancelLabel = 'Cancel',
+    danger = false,
+  } = {}) => {
+    const dialog = document.getElementById('app-confirm-dialog');
+    if (!(dialog instanceof HTMLDialogElement) || typeof dialog.showModal !== 'function') {
+      return Promise.resolve(window.confirm(message));
+    }
+    if (dialog.open) {
+      dialog.close('cancel');
+    }
+    const titleEl = dialog.querySelector('#app-confirm-title');
+    const msgEl = dialog.querySelector('#app-confirm-message');
+    const cancelBtn = dialog.querySelector('[data-confirm-cancel]');
+    const acceptBtn = dialog.querySelector('[data-confirm-accept]');
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    if (cancelBtn) cancelBtn.textContent = cancelLabel;
+    if (acceptBtn) {
+      acceptBtn.textContent = confirmLabel;
+      acceptBtn.classList.toggle('is-danger', Boolean(danger));
+    }
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog.returnValue = '';
+    return new Promise((resolve) => {
+      if (pendingConfirmResolve) {
+        pendingConfirmResolve(false);
+        pendingConfirmResolve = null;
+      }
+      pendingConfirmResolve = resolve;
+      const finish = () => {
+        const confirmed = dialog.returnValue === 'confirm';
+        dialog.returnValue = '';
+        const done = pendingConfirmResolve;
+        pendingConfirmResolve = null;
+        if (done) done(confirmed);
+        if (!confirmed && opener && opener.isConnected && document.activeElement === document.body) {
+          opener.focus({ preventScroll: true });
+        }
+      };
+      dialog.addEventListener('close', finish, { once: true });
+      dialog.showModal();
+    });
+  };
+
+  // Native <dialog> progressive enhancement: browsers without Invoker Commands
+  // (command/commandfor) use data-dialog-open / data-dialog-close, and browsers
+  // without closedby="any" get pointerdown+pointerup backdrop light-dismiss.
+  const supportsCommandFor = () =>
+    typeof HTMLButtonElement !== 'undefined' && 'commandForElement' in HTMLButtonElement.prototype;
+  const supportsClosedBy = () =>
+    typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
+  const dialogOpeners = new WeakMap();
+
+  document.body.addEventListener('click', (event) => {
+    const openTrigger = event.target?.closest?.('[data-dialog-open]');
+    if (openTrigger instanceof HTMLElement) {
+      const dialog = document.getElementById(openTrigger.getAttribute('data-dialog-open') || '');
+      if (dialog instanceof HTMLDialogElement) {
+        dialogOpeners.set(dialog, openTrigger);
+        if (!supportsCommandFor() || openTrigger.getAttribute('command') !== 'show-modal') {
+          event.preventDefault();
+          if (!dialog.open) dialog.showModal();
+        }
+      }
+      return;
+    }
+    const closeTrigger = event.target?.closest?.('[data-dialog-close]');
+    if (closeTrigger instanceof HTMLElement) {
+      const dialog = document.getElementById(closeTrigger.getAttribute('data-dialog-close') || '')
+        || closeTrigger.closest('dialog');
+      if (dialog instanceof HTMLDialogElement) {
+        if (!supportsCommandFor() || closeTrigger.getAttribute('command') !== 'close') {
+          event.preventDefault();
+          if (dialog.open) dialog.close();
+        }
+      }
+    }
+  });
+
+  document.addEventListener('close', (event) => {
+    const dialog = event.target;
+    if (!(dialog instanceof HTMLDialogElement)) return;
+    const opener = dialogOpeners.get(dialog);
+    if (!opener) return;
+    queueMicrotask(() => {
+      if (opener.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true });
+      }
+    });
+  }, true);
+
+  let dialogBackdropDown = null;
+  const pointOutsideRect = (rect, x, y) =>
+    x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
+
+  document.addEventListener('pointerdown', (event) => {
+    if (supportsClosedBy()) return;
+    const dialog = event.target;
+    if (!(dialog instanceof HTMLDialogElement) || !dialog.open) return;
+    if (dialog.getAttribute('closedby') !== 'any') return;
+    if (pointOutsideRect(dialog.getBoundingClientRect(), event.clientX, event.clientY)) {
+      dialogBackdropDown = dialog;
+    } else {
+      dialogBackdropDown = null;
+    }
+  });
+
+  document.addEventListener('pointerup', (event) => {
+    if (supportsClosedBy() || !dialogBackdropDown) return;
+    const dialog = dialogBackdropDown;
+    dialogBackdropDown = null;
+    if (event.target !== dialog || !dialog.open) return;
+    if (pointOutsideRect(dialog.getBoundingClientRect(), event.clientX, event.clientY)) {
+      dialog.close();
+    }
+  });
+
+  // Forms marked data-confirm ask first via #app-confirm-dialog (deny a user,
+  // delete a skill). Capture phase stops HTMX / native submission until
+  // confirmed, then resubmits once with confirmBypass set.
   document.addEventListener('submit', (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
-    if (!window.confirm(form.dataset.confirm)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
+    if (form.dataset.confirmBypass === '1') {
+      delete form.dataset.confirmBypass;
+      return;
     }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const submitter = event.submitter instanceof HTMLElement ? event.submitter : null;
+    const label = submitter?.textContent?.trim() || 'Confirm';
+    window.TNIConfirm({
+      title: form.dataset.confirmTitle || label,
+      message: form.dataset.confirm,
+      confirmLabel: form.dataset.confirmLabel || label,
+      danger: true,
+    }).then((confirmed) => {
+      if (!confirmed || !form.isConnected) return;
+      form.dataset.confirmBypass = '1';
+      if (submitter && submitter.isConnected && submitter.form === form) {
+        form.requestSubmit(submitter);
+      } else {
+        form.requestSubmit();
+      }
+    });
   }, true);
 
   // Rows with more detail (audit events, skills): the row's toggle button
@@ -392,8 +643,181 @@
 
   const closeFallbackPopover = (popover, trigger) => {
     popover.classList.remove('popover-fallback-open');
-    if (trigger instanceof HTMLElement) trigger.focus();
+    popover.dispatchEvent(new CustomEvent('app:popover-close'));
+    if (trigger instanceof HTMLElement) {
+      if (popover.classList.contains('ui-toggletip-popover')) {
+        trigger.setAttribute('aria-expanded', 'false');
+      }
+      trigger.focus();
+    }
   };
+
+  // Downgrade popover="hint" to popover="auto" on browsers without hint support
+  // so popovertarget still opens toggletips reliably.
+  const supportsHintPopover = (() => {
+    if (typeof document === 'undefined') return false;
+    const probe = document.createElement('div');
+    probe.popover = 'hint';
+    return probe.popover === 'hint';
+  })();
+
+  const upgradeHintPopovers = (root = document) => {
+    if (supportsHintPopover) return;
+    root.querySelectorAll('[popover="hint"]').forEach((el) => {
+      el.setAttribute('popover', 'auto');
+    });
+  };
+  upgradeHintPopovers();
+  document.addEventListener('htmx:after:swap', () => upgradeHintPopovers());
+  if (!supportsHintPopover) {
+    document.addEventListener('beforetoggle', (event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.getAttribute('popover') === 'hint') {
+        target.popover = 'auto';
+      }
+    }, true);
+  }
+
+  const positionToggletip = (popover, trigger) => {
+    if (!(popover instanceof HTMLElement) || !(trigger instanceof HTMLElement)) return;
+    if (typeof CSS !== 'undefined' && CSS.supports?.('position-area: block-end')) {
+      const rect = popover.getBoundingClientRect();
+      // If browser anchored it implicitly, keep CSS positioning; otherwise position below trigger.
+      if (rect.top !== 0 || rect.left !== 0) return;
+    }
+    const anchor = trigger.getBoundingClientRect();
+    const box = popover.getBoundingClientRect();
+    const edge = 12;
+    const gap = 6;
+    const left = Math.min(Math.max(edge, anchor.left), Math.max(edge, window.innerWidth - box.width - edge));
+    const spaceBelow = window.innerHeight - anchor.bottom - gap - edge;
+    const top = spaceBelow >= box.height
+      ? anchor.bottom + gap
+      : Math.max(edge, anchor.top - box.height - gap);
+    popover.style.top = `${Math.round(top)}px`;
+    popover.style.left = `${Math.round(left)}px`;
+  };
+
+  document.addEventListener('toggle', (event) => {
+    const popover = event.target;
+    if (!(popover instanceof HTMLElement) || !popover.classList.contains('ui-toggletip-popover')) return;
+    const trigger = document.querySelector(`[popovertarget="${CSS.escape(popover.id)}"]`);
+    const isOpen = event.newState === 'open';
+    if (trigger instanceof HTMLElement) {
+      trigger.setAttribute('aria-expanded', String(isOpen));
+      if (isOpen) {
+        popover.style.removeProperty('top');
+        popover.style.removeProperty('left');
+        positionToggletip(popover, trigger);
+      }
+    }
+  }, true);
+
+  // Interest Invokers fallback for [interestfor] toggletips: hover + keyboard
+  // focus open the hint popover, moving pointer onto the tooltip keeps it open
+  // (WCAG 1.4.13 Hoverable), and Escape dismisses it.
+  const supportsInterestFor = () =>
+    typeof HTMLButtonElement !== 'undefined' && 'interestForElement' in HTMLButtonElement.prototype;
+  const interestTimers = new WeakMap();
+  const clearInterestTimer = (el) => {
+    const id = interestTimers.get(el);
+    if (id) {
+      clearTimeout(id);
+      interestTimers.delete(el);
+    }
+  };
+  const showInterestTip = (trigger) => {
+    if (!popoverApiPresent() || supportsInterestFor()) return;
+    const tip = document.getElementById(trigger.getAttribute('interestfor') || '');
+    if (!(tip instanceof HTMLElement) || !tip.hasAttribute('popover')) return;
+    clearInterestTimer(tip);
+    if (tip.matches(':popover-open')) return;
+    interestTimers.set(tip, setTimeout(() => {
+      try {
+        tip.showPopover({ source: trigger });
+      } catch {
+        try { tip.showPopover(); } catch { /* ignore */ }
+      }
+      positionToggletip(tip, trigger);
+    }, 150));
+  };
+  const scheduleHideInterestTip = (tip, trigger) => {
+    if (!popoverApiPresent() || supportsInterestFor()) return;
+    if (!(tip instanceof HTMLElement) || !tip.matches(':popover-open')) return;
+    if (tip.dataset.pinnedByClick === '1') return;
+    clearInterestTimer(tip);
+    interestTimers.set(tip, setTimeout(() => {
+      if (trigger?.matches(':hover') || trigger?.matches(':focus-visible') || tip.matches(':hover')) return;
+      try { tip.hidePopover(); } catch { /* ignore */ }
+    }, 180));
+  };
+
+  document.addEventListener('pointerenter', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const trigger = event.target.closest('[interestfor]');
+    if (trigger instanceof HTMLElement) {
+      showInterestTip(trigger);
+      return;
+    }
+    const tip = event.target.closest('.ui-toggletip-popover');
+    if (tip instanceof HTMLElement) clearInterestTimer(tip);
+  }, true);
+
+  document.addEventListener('pointerleave', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const trigger = event.target.closest('[interestfor]');
+    if (trigger instanceof HTMLElement) {
+      const tip = document.getElementById(trigger.getAttribute('interestfor') || '');
+      if (tip) scheduleHideInterestTip(tip, trigger);
+      return;
+    }
+    const tip = event.target.closest('.ui-toggletip-popover');
+    if (tip instanceof HTMLElement) {
+      const opener = document.querySelector(`[interestfor="${CSS.escape(tip.id)}"]`);
+      scheduleHideInterestTip(tip, opener instanceof HTMLElement ? opener : null);
+    }
+  }, true);
+
+  document.addEventListener('focusin', (event) => {
+    const trigger = event.target instanceof Element ? event.target.closest('[interestfor]') : null;
+    if (trigger instanceof HTMLElement) showInterestTip(trigger);
+  });
+
+  document.addEventListener('focusout', (event) => {
+    const trigger = event.target instanceof Element ? event.target.closest('[interestfor]') : null;
+    if (trigger instanceof HTMLElement) {
+      const tip = document.getElementById(trigger.getAttribute('interestfor') || '');
+      if (tip) scheduleHideInterestTip(tip, trigger);
+    }
+  });
+
+  document.body.addEventListener('click', (event) => {
+    const trigger = event.target?.closest?.('[popovertarget][interestfor]');
+    if (!(trigger instanceof HTMLElement)) return;
+    const tip = document.getElementById(trigger.getAttribute('popovertarget') || '');
+    if (tip instanceof HTMLElement) {
+      tip.dataset.pinnedByClick = '1';
+      tip.addEventListener('toggle', (e) => {
+        if (e.newState === 'closed') delete tip.dataset.pinnedByClick;
+      }, { once: true });
+    }
+  }, true);
+
+  // WCAG 1.4.13 Dismissible: Escape suppresses hovered/focused CSS tooltips
+  // (.rail-popover in collapsed rail and .admin-tip-pop on Bitrix status).
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('.rail a:hover, .rail summary:hover, .rail button:hover, .rail a:focus-visible, .rail summary:focus-visible, .rail button:focus-visible, .admin-tip-wrap:hover, .admin-tip-wrap:focus-within').forEach((host) => {
+      host.classList.add('is-tip-dismissed');
+    });
+  });
+
+  const clearDismissedTip = (event) => {
+    const host = event.target instanceof Element ? event.target.closest('.is-tip-dismissed') : null;
+    if (host) host.classList.remove('is-tip-dismissed');
+  };
+  document.addEventListener('pointerleave', clearDismissedTip, true);
+  document.addEventListener('focusout', clearDismissedTip, true);
 
   document.body.addEventListener('click', (event) => {
     if (popoverApiPresent()) return;

@@ -11,7 +11,6 @@ from core.application.coi_workflow import (
     safe_coi_pdf_filename,
 )
 from core.coi_payload import COIService
-from core.display_format import format_limit_for_pdf
 from modules.coi import COIGenerator
 from modules.coi.generator import (
     _build_other_policy_limit_plan,
@@ -24,6 +23,7 @@ from modules.coi.generator import (
     _load_template_bytes,
     _split_insured_name,
 )
+from policyextract.ontology.display import format_limit_for_pdf
 
 
 def _base_policy(**overrides):

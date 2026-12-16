@@ -1,8 +1,9 @@
 """Unit tests for memorandum cargo/reefer and physical-damage text repairs."""
 
-from modules.extraction.memo_cargo_reefer import extract_memo_cargo_reefer_limits
-from modules.extraction.memo_physical_damage import extract_memo_physical_damage_schedule
 from fixtures.memo_cgl_collapsed_text import KIMPHO_MEMO_CGL_COLLAPSED_PAGE
+
+from policyextract.pipeline.memo_cargo_reefer import extract_memo_cargo_reefer_limits
+from policyextract.pipeline.memo_physical_damage import extract_memo_physical_damage_schedule
 
 
 class StubPdfProcessor:

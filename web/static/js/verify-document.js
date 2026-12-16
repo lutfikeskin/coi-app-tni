@@ -31,26 +31,6 @@
     if (event.target === verifyInput()) syncSelection();
   });
 
-  // upload.js appends dropped files; this picker checks one file at a time.
-  document.addEventListener('drop', (event) => {
-    const input = verifyInput();
-    if (!input || !event.target.closest?.('[data-verify-form] [data-upload-dropzone]')) return;
-    input.value = '';
-    window.setTimeout(() => {
-      if (input.files && input.files.length > 1) {
-        const transfer = new DataTransfer();
-        transfer.items.add(input.files[0]);
-        input.files = transfer.files;
-      }
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    }, 0);
-  }, true);
-
-  document.addEventListener('click', (event) => {
-    if (!event.target.closest?.('[data-verify-form] [data-upload-clear], [data-verify-form] [data-upload-remove]')) return;
-    window.setTimeout(syncSelection, 0);
-  });
-
   document.addEventListener('htmx:after:swap', () => {
     if (!document.querySelector('#verify-result[data-verify-status]')) return;
     markStale(false);

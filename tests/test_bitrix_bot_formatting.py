@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from core.application.bitrix_bot.formatting import (
     ReplyLink,
+    _inline,
     inert,
     markdown_to_bbcode,
     to_bitrix,
@@ -79,6 +80,14 @@ def test_a_single_huge_line_is_cut_hard():
 
 def test_empty_answer_still_sends_something():
     assert to_bitrix("") == ["(No answer text.)"]
+
+
+def test_nul_characters_are_stripped_before_placeholder_substitution():
+    assert inert("a\x00b") == "ab"
+    assert _inline("\x000\x00 and `code`") == "0 and code"
+    assert markdown_to_bbcode("\x000\x00") == "0"
+    assert markdown_to_bbcode("`a` and \x001\x00") == "a and 1"
+    assert to_bitrix("\x000\x00") == ["0"]
 
 
 def test_a_structured_answer_keeps_its_bold_line_labels_bullets_and_groups():

@@ -22,7 +22,8 @@ from policyextract.registry import default_registry
 
 # cc67e3fbebde2be4 -> 67359b84c12432e1 when the classifier's document types joined the
 # fingerprint (maintainer answer 3 of 2026-12-04), measured on Python 3.12 and 3.14.
-FROZEN_FINGERPRINT = "67359b84c12432e1"
+# 67359b84c12432e1 -> 9afdc9c7db474d76 when the library reached 1.0.0 (Milestone 9).
+FROZEN_FINGERPRINT = "9afdc9c7db474d76"
 
 
 def test_the_fingerprint_is_frozen() -> None:
@@ -30,7 +31,7 @@ def test_the_fingerprint_is_frozen() -> None:
 
 
 def test_the_versioned_parts_are_the_catalog_products_and_classifier_enums() -> None:
-    assert contract.LIBRARY_VERSION == "0.1.0"
+    assert contract.LIBRARY_VERSION == "1.0.0"
     assert contract._catalog_and_product_versions() == (
         "1.0.0",
         "commercial_auto=1.0.0,personal_auto=1.0.0",

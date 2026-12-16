@@ -2,16 +2,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from modules.extraction.document_routing import (
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.routing import (
     effective_extraction_goal,
     infer_document_type_hint,
     infer_policy_type_hint,
     resolve_routing,
     routing_needs_llm_classifier,
-)
-from modules.extraction.provider import (
-    OpaqueDocumentReference,
-    StructuredGenerationResult,
 )
 
 
@@ -36,7 +33,7 @@ def stub_pdf_processor():
 
 
 def test_classify_policy_uses_neutral_request_and_opaque_context_references():
-    from modules.extraction.document_routing import classify_policy
+    from policyextract.routing import classify_policy
 
     transport = MagicMock()
     transport.generate_structured.return_value = StructuredGenerationResult(
@@ -453,7 +450,7 @@ class TestResolveRoutingLlmPath:
 
 class TestEffectiveExtractionGoal:
     def test_returns_taxonomy_goal(self):
-        from modules.extraction.document_routing import RoutingDecision
+        from policyextract.routing import RoutingDecision
 
         decision = RoutingDecision(
             classification={"document_type": "certificate_of_insurance"},
@@ -510,7 +507,7 @@ class TestCommercialAutoModuleRouting:
         assert decision.skip_reason == "user_pinned"
 
     def test_module_text_hints_cover_extractable_commercial_auto_goals(self, stub_pdf_processor):
-        from modules.extraction.product_profiles import get_product_profile
+        from policyextract.products.product_profiles import get_product_profile
 
         cases = [
             ("commercial auto declarations page named insured", "declarations_page", "full_policy"),

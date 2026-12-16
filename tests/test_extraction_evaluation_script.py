@@ -45,8 +45,8 @@ from modules.extraction.evaluation import cli as evaluation_script
 from modules.extraction.evaluation import contract as evaluation_contract
 from modules.extraction.evaluation import live_runner as evaluation_live
 from modules.extraction.evaluation import report as evaluation_report
-from modules.extraction.product_profiles import registered_product_types
 from policyextract.catalog import CATALOG_VERSION
+from policyextract.products.product_profiles import registered_product_types
 from policyextract.registry import default_registry
 
 
@@ -513,7 +513,7 @@ def test_markdown_labels_correction_burden_as_golden_reference_proxy():
 
 
 def test_contract_identity_includes_cache_version_with_extraction_contract():
-    from core.extraction_contract import EXTRACTION_CONTRACT_VERSION
+    from policyextract.contract import EXTRACTION_CONTRACT_VERSION
 
     identity = _contract_identity()
 

@@ -128,19 +128,18 @@ import pytest
 from core.application.usage_service import UsageService
 from core.database import ExtractionRun
 from core.platform.pdf_sandbox import read_pdf
-from modules.extraction.extraction_contract import EXTRACTION_MODEL
-from modules.extraction.knowledge_base import CarrierKnowledgeBase
 from modules.extraction.pdf_ops import PdfProcessor
 from modules.extraction.pipeline import ExtractionPipeline
-from modules.extraction.product_profiles import registered_product_types
-from modules.extraction.products.commercial_auto.verification import (
+from policyextract.contract import EXTRACTION_MODEL
+from policyextract.products.commercial_auto.verification import (
     TARGETED_VERIFICATION_REQUEST_TYPE,
     TARGETED_VERIFICATION_RESPONSE_SCHEMA,
 )
-from modules.extraction.prompts import CLASSIFY_POLICY_PROMPT
-from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationRequest
-from modules.extraction.schemas import CLASSIFICATION_SCHEMA
-from modules.extraction.validation import derive_system_review_from_payload
+from policyextract.products.product_profiles import registered_product_types
+from policyextract.prompting.knowledge_base import CarrierKnowledgeBase
+from policyextract.prompting.prompts import CLASSIFY_POLICY_PROMPT
+from policyextract.prompting.schemas import CLASSIFICATION_SCHEMA
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationRequest
 from policyextract.testing.replay_fixtures import (
     REPLAY_FIXTURE_NAMES,
     replay_fixture,
@@ -153,6 +152,7 @@ from policyextract.testing.replay_provider import (
     ReplayProvider,
 )
 from policyextract.testing.synthetic_pdf import build_text_pdf
+from policyextract.validation import derive_system_review_from_payload
 
 # The fixtures only these tests use. The three the library ships (Milestone 4) are
 # read from policyextract/testing/fixtures/ through replay_fixture_text.

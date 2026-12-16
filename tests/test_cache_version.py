@@ -1,22 +1,22 @@
 """Tests for extraction cache version derivation."""
 
-from core.extraction_contract import extraction_contract_fingerprint
-from modules.extraction.cache_version import CACHE_VERSION, _assembly_content_hash
+from policyextract.contract import extraction_contract_fingerprint
+from policyextract.pipeline.cache_version import CACHE_VERSION, _assembly_content_hash
 
 
 def test_m8_keeps_semantic_fingerprint_but_rotates_assembly_cache_identity():
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert CACHE_VERSION != "v_auto_c1c03eb8"
 
 
 def test_m9_validation_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert _assembly_content_hash() != "aa7caad9"
     assert CACHE_VERSION != "v_auto_37e3ecc0"
 
 
 def test_m12_strategy_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert _assembly_content_hash() != "96487427"
     assert CACHE_VERSION != "v_auto_f54b2ea2"
 
@@ -33,7 +33,7 @@ def test_m12_strategy_rotates_only_derived_cache_identity():
 def test_m4_reader_limits_rotate_only_derived_cache_identity():
     from policyextract.pipeline.cache_version import product_module_identity
 
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert CACHE_VERSION not in {
         "v_auto_fee159f3",
         "v_auto_0c9b85a2",
@@ -47,10 +47,11 @@ def test_m4_reader_limits_rotate_only_derived_cache_identity():
 # product versions and the classifier's policy types. Measured on Python 3.12 and
 # 3.14: 75db43f33b818935 -> cc67e3fbebde2be4 (library 0.1.0, catalog 1.0.0,
 # commercial_auto 1.0.0, personal_auto 1.0.0). The classifier's document types then
-# moved it to 67359b84c12432e1 (the next test).
+# moved it to 67359b84c12432e1 (the next test), and the library's 1.0.0 release
+# (Milestone 9) to 9afdc9c7db474d76 with CACHE_VERSION unchanged.
 def test_m4_fingerprint_names_the_library_catalog_and_product_versions():
     assert extraction_contract_fingerprint() != "75db43f33b818935"
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
 
 
 # Milestone 4, maintainer answer 3 (2026-12-04): the fingerprint also names the
@@ -61,7 +62,7 @@ def test_m4_fingerprint_names_the_classifier_document_types():
     from policyextract.pipeline.cache_version import product_module_identity
 
     assert extraction_contract_fingerprint() not in {"75db43f33b818935", "cc67e3fbebde2be4"}
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert CACHE_VERSION != "v_auto_786a1127"
     # v_f6a8956e before PR #171 reached this branch (the last test in this file).
     assert product_module_identity("commercial_auto")["cache_version"] == "v_a9f37efc"
@@ -79,7 +80,7 @@ def test_assembly_content_hash_is_stable_hex():
 
 
 def test_cache_identity_includes_extraction_strategy_contract():
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
 
     assert any(path.name == "strategy.py" for path in _ASSEMBLY_HASH_FILES)
 
@@ -90,8 +91,8 @@ def test_cache_identity_includes_extraction_strategy_contract():
 def test_cache_identity_includes_the_pdf_reader():
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
     from policyextract.pdf import ops
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
 
     assert Path(ops.__file__).resolve() in {path.resolve() for path in _ASSEMBLY_HASH_FILES}
 
@@ -102,7 +103,7 @@ def test_cache_identity_includes_the_pdf_reader():
 def test_cache_identity_includes_capability_lookup():
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
     from policyextract.registry import capabilities
 
     lookup = Path(capabilities.__file__).resolve()
@@ -119,7 +120,7 @@ def test_cache_identity_includes_the_policy_text_hint_matcher():
     import ast
     from pathlib import Path
 
-    from modules.extraction.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
     from policyextract.products import product_profiles
     from policyextract.registry import text_hints
 
@@ -145,12 +146,12 @@ def test_cache_identity_includes_the_policy_text_hint_matcher():
 # schema, prompts, ontology, profile and routing modules and the Personal Auto
 # validator (personal_auto.py) were listed in the shared files.
 def test_commercial_auto_module_inputs_are_in_its_product_digest():
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
         _compute_cache_version,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
 
     shared = (*_ASSEMBLY_HASH_FILES, *_VERIFICATION_HASH_FILES)
     assert {path.name for path in shared if path.parent.name == "commercial_auto"} == set()
@@ -177,8 +178,7 @@ def test_commercial_auto_module_inputs_are_in_its_product_digest():
 # removable Milestone 9 shim. Before, the last assertion was
 # {"personal_auto.py", "validators.py", "profile.py"} <= personal_auto.
 def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_shared():
-    from modules.extraction.cache_version import _VERIFICATION_HASH_FILES
-    from policyextract.pipeline.cache_version import _product_hash_files
+    from policyextract.pipeline.cache_version import _VERIFICATION_HASH_FILES, _product_hash_files
 
     names = {path.name for path in _VERIFICATION_HASH_FILES}
     assert {"product_profiles.py", "result.py"} <= names
@@ -199,11 +199,11 @@ def test_personal_auto_validation_is_in_its_product_digest_and_profiles_stay_sha
 def test_the_old_personal_auto_validator_path_is_an_unhashed_removable_shim():
     from pathlib import Path
 
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
     from policyextract.products.personal_auto import validators
     from policyextract.products.personal_auto.profile import PERSONAL_AUTO_PROFILE
     from policyextract.products.product_profiles import registered_product_types
@@ -237,11 +237,11 @@ def test_a_profile_can_still_name_code_outside_its_package(monkeypatch):
 
 
 def test_no_product_module_file_is_in_the_shared_file_lists():
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
     from policyextract.products.product_profiles import registered_product_types
 
     shared = set(_ASSEMBLY_HASH_FILES) | set(_VERIFICATION_HASH_FILES)
@@ -286,11 +286,11 @@ _SHIM_MARKER = "Remove in Milestone 9 of the extraction library ExecPlan."
 def test_cache_identity_hashes_code_not_compatibility_shims():
     from pathlib import Path
 
-    from modules.extraction.cache_version import (
+    from policyextract.pipeline.cache_version import (
         _ASSEMBLY_HASH_FILES,
         _VERIFICATION_HASH_FILES,
+        _product_hash_files,
     )
-    from policyextract.pipeline.cache_version import _product_hash_files
     from policyextract.products.product_profiles import registered_product_types
 
     repo_root = Path(__file__).resolve().parents[1]
@@ -374,7 +374,7 @@ def test_cache_identity_rotates_when_a_catalog_definition_changes(monkeypatch):
 def test_commercial_auto_coverage_rules_rotate_only_derived_cache_identity():
     from policyextract.pipeline.cache_version import product_module_identity
 
-    assert extraction_contract_fingerprint() == "67359b84c12432e1"
+    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert CACHE_VERSION != "v_auto_b8d93257"
     assert product_module_identity("commercial_auto")["cache_version"] == "v_a9f37efc"
     assert product_module_identity("personal_auto")["cache_version"] == "v_2de2e038"

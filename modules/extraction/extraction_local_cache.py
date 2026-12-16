@@ -1,10 +1,8 @@
 """Local JSON extraction cache: the app's settings around the library's file cache.
 
 The file store is policyextract.hooks.FileResultCache, which takes its directory
-and TTL only as arguments; DEFAULT_CACHE_TTL_HOURS is re-exported from there and
-extraction_result_cache_scope from policyextract.pipeline.cache_keys for
-compatibility.
-Remove in Milestone 9 of the extraction library ExecPlan.
+and TTL only as arguments; DEFAULT_CACHE_TTL_HOURS comes from there and
+extraction_result_cache_scope from policyextract.pipeline.cache_keys.
 
 This module reads the environment, builds the cache key from CACHE_VERSION, the
 selection scope and the document hash, and keeps the ExtractionCache interface the
@@ -15,16 +13,9 @@ import os
 import tempfile
 
 from policyextract.hooks import DEFAULT_CACHE_TTL_HOURS, FileResultCache
-from policyextract.pipeline.cache_keys import extraction_result_cache_scope
+from policyextract.pipeline.cache_version import CACHE_VERSION
 
-from .cache_version import CACHE_VERSION
-
-__all__ = [
-    "DEFAULT_CACHE_TTL_HOURS",
-    "ExtractionCache",
-    "cache_ttl_hours",
-    "extraction_result_cache_scope",
-]
+__all__ = ["ExtractionCache", "cache_ttl_hours"]
 
 
 def cache_ttl_hours() -> float:
