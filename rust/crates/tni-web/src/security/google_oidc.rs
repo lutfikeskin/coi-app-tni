@@ -413,11 +413,11 @@ EN2lc60kkrzXeS36phAgFhmlZ/Fv1Dd2olVJlG8Jug9Gagigg7C1oCEt1Nv+Yp8f
 4VWzoEH0y3MXlzHNEdym4yFQm9WpgOXBHiM7bhGmBM95I7dPGhxcRcjq63F8vjIo
 IHeL6e7WpWqGI4lTM9c2UY5Q
 -----END PRIVATE KEY-----
-#";
+"#;
 
     const TEST_JWKS_JSON: &str = r#"
 {"keys":[{"kty":"RSA","kid":"test-kid-1","use":"sig","alg":"RS256","n":"qkFOMoWtFs4fUo3dePd9rMwJrRkseGdm856walR-yoSgR8dWb9drq40eNKo3ou0RkQKFgCrK-C_Dv0-vSr5h3WnGQoHjdiZxaQ6g6xzU4-J81LmtfB5bKpFE6eI_uo-xkPsBGTsDwhSbxwtejm7Nge8EIGmvKYI38aIivJzg36_x_fybY1ndNgNMbu_ZtHLIr2gLEvJRSpB8UY-pX4Hc7TlBkDUyI46r0opAeoNuq-yQmW8xCiT0oUZ_X7w3OEX1TBudMBlG_SsrrCZua69AxppKXA0BT3cwpH1DxDLRaLGlDRi0AUVFjKp5wy2F6PR-bOgGM4C9o-csdLIvudhbRw","e":"AQAB"}]}
-#";
+"#;
 
     fn test_config() -> GoogleOidcConfig {
         GoogleOidcConfig {
