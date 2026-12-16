@@ -50,9 +50,9 @@ Measured on 2026-12-16 over 28 private documents, three interleaved rounds, two 
 
 | Arm | Correct fields | Median | p95 | Cost per document |
 | --- | --- | --- | --- | --- |
-| Files API, routing model | 1824/1887 (96.7%) | 8.2 s | 10.4 s | $0.0026 |
-| Inline PDF, routing model | 1824/1887 (96.7%) | 4.5 s | 6.3 s | $0.0027 |
-| Inline PDF, decision routing | 1824/1887 (96.7%) | 4.4 s | 6.4 s | $0.0024 |
+| Files API, routing model | 1821/1875 (97.1%) | 8.1 s | 11.3 s | $0.0026 |
+| Inline PDF, routing model | 1821/1875 (97.1%) | 4.8 s | 7.9 s | $0.0027 |
+| Inline PDF, decision routing | 1821/1875 (97.1%) | 4.6 s | 7.7 s | $0.0025 |
 
 Nearly all of the gain is the inline PDF. Decisions answered 14 of the 19 documents that need a classifier; the other 5 fell back.
 
