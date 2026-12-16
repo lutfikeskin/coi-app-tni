@@ -6,7 +6,7 @@ from policyextract._redaction import error_summary, short_hash
 from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
 from policyextract.contract import EXTRACTION_MODEL, extraction_contract_fingerprint
-from policyextract.decision_routing import classify_by_decision
+from policyextract.decision_routing import DECISION_MAX_DOCUMENT_BYTES, classify_by_decision
 from policyextract.errors import ProviderBudgetExceeded, UnsupportedMediaError
 from policyextract.hooks import (
     NullObserver,
@@ -524,7 +524,8 @@ class ExtractionPipeline:
             "correlation_id": ctx.correlation_id,
             "on_response": lambda response: self._record_llm_usage(ctx, response),
         }
-        if self._config.decision_routing:
+        small_enough = len(ctx.file_bytes) <= DECISION_MAX_DOCUMENT_BYTES
+        if self._config.decision_routing and small_enough:
             try:
                 classification = classify_by_decision(self._provider, **call)
             except (*self._reraise, ProviderBudgetExceeded):

@@ -44,7 +44,7 @@ The extraction strategy selector currently records `ONE_SHOT` for every route. `
 
 ### Decision routing and inline PDFs (experimental, off by default)
 
-With `EXTRACTION_DECISION_ROUTING=true` the classifier step asks the Decisions API (`gemini-decision-2`) two closed questions about pages 1 and 2 (`policyextract/decision_routing.py`, questions in `policyextract/prompting/decision_questions.py`). The answer is used only when both probabilities are at least 0.85 and neither is "unknown"; otherwise, or when the call fails, the routing model classifies as before. The call gets one attempt and 10 seconds, and is metered like any other. With `EXTRACTION_INLINE_PDF=true` the adapter sends the PDF in each request and makes no Files API call.
+With `EXTRACTION_DECISION_ROUTING=true` the classifier step asks the Decisions API (`gemini-decision-2`) two closed questions about pages 1 and 2 (`policyextract/decision_routing.py`, questions in `policyextract/prompting/decision_questions.py`). The answer is used only when both probabilities are at least 0.85 and neither is "unknown"; otherwise, or when the call fails, the routing model classifies as before. The call gets one attempt and 10 seconds, and is metered like any other. PDFs over 5 MB skip it. With `EXTRACTION_INLINE_PDF=true` the adapter sends the PDF in each request and makes no Files API call.
 
 Measured on 2026-12-16 over 28 private documents, three interleaved rounds, two at a time, against labels made by agents and not by people:
 

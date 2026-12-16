@@ -26,6 +26,10 @@ DECISION_LAST_PAGE = 2
 # measure again before using another DECISION_MODEL.
 DECISION_MIN_CONFIDENCE = 0.85
 
+# The PDF may travel inside the request. Sending a larger one could use up the call's
+# deadline, so the routing model classifies it directly.
+DECISION_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+
 DECISION_SIGNAL = "decision_classifier"
 
 _UNKNOWN = "unknown"

@@ -331,6 +331,14 @@ def test_a_failed_decision_asks_the_routing_model() -> None:
     assert data["classification"]["policy_type"] == "bop"
 
 
+def test_a_large_document_goes_straight_to_the_routing_model(monkeypatch) -> None:
+    monkeypatch.setattr("policyextract.pipeline.runner.DECISION_MAX_DOCUMENT_BYTES", 10)
+    provider = DecidingProvider({"classification": [_LLM_QUOTE]})
+    data, _, _ = _run(provider)
+    assert provider.decisions == []
+    assert data["classification"]["policy_type"] == "bop"
+
+
 class SoftLimit(Exception):
     pass
 
