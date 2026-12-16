@@ -107,6 +107,18 @@ ALLOWED: dict[tuple[str, str], tuple[dict[str, int], str]] = {
         },
         _CLASSIFIER,
     ),
+    ("prompting/decision_questions.py", "CLASSIFICATION_QUESTIONS"): (
+        {
+            "personal_auto": 1,
+            "commercial_auto": 1,
+            "general_liability": 1,
+            "bop": 1,
+            "commercial_package": 1,
+            "umbrella": 1,
+            "motor_truck_cargo": 1,
+        },
+        _CLASSIFIER,
+    ),
     ("prompting/schemas.py", "CLASSIFICATION_SCHEMA"): (
         {
             "personal_auto": 1,

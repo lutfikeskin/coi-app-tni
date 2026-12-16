@@ -13,6 +13,7 @@ and ``policyextract.providers`` never imports this module.
 
 from __future__ import annotations
 
+import base64
 import math
 import os
 import tempfile
@@ -38,6 +39,9 @@ from policyextract.config import ExtractorConfig
 from policyextract.errors import ProviderBudgetExceeded
 from policyextract.hooks import UnlimitedUsageMeter, UsageMeter
 from policyextract.providers.base import (
+    ChoiceAnswer,
+    DecisionRequest,
+    DecisionResult,
     DocumentReference,
     OpaqueDocumentReference,
     StructuredGenerationRequest,
@@ -51,6 +55,14 @@ _DEFAULT_CONFIG = ExtractorConfig()
 
 _DELETE_MAX_RETRIES = 2
 _DELETE_RETRY_BACKOFF_SECONDS = 0.5
+
+# The API accepts 50 MB of PDF in a request, base64 included in the 100 MB request cap.
+# Larger documents go through the Files API.
+INLINE_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024
+
+# A decision answers in about a second and its caller has a fallback, so a stalled
+# one is abandoned long before the extraction deadline.
+_DECISION_TIMEOUT_SECONDS = 10.0
 
 _SDK_TYPES_LOCK = threading.Lock()
 _sdk_types_built = False
@@ -105,6 +117,10 @@ class GeminiProvider:
     meter's ``refused`` when it has one. ``daily_budget_usd`` is only the amount the
     budget-refusal message and event report.
 
+    With ``inline_documents`` a PDF up to ``INLINE_DOCUMENT_MAX_BYTES`` is sent inside
+    each request instead of through the Files API. That saves the upload and delete
+    round trips and leaves no remote file to clean up.
+
     One provider may be shared across threads: the SDK's types are built once before
     the first client or request, the per-correlation retry totals are guarded by a
     lock, and ``last_call_retries`` reports the most recent call made by the calling
@@ -120,6 +136,7 @@ class GeminiProvider:
         max_output_tokens: int = _DEFAULT_CONFIG.max_output_tokens,
         client=None,
         daily_budget_usd: float | None = None,
+        inline_documents: bool = False,
     ):
         # The SDK reads a zero timeout as "no deadline", so a value that rounds to
         # 0 ms (or is negative, NaN or infinite) is refused rather than sent.
@@ -133,13 +150,21 @@ class GeminiProvider:
             # stalled provider cannot hold a worker past the task time limit.
             client = genai.Client(
                 api_key=api_key,
-                http_options=types.HttpOptions(timeout=int(request_timeout_seconds * 1000)),
+                http_options=types.HttpOptions(
+                    timeout=int(request_timeout_seconds * 1000),
+                    # This adapter owns retries. Unset, the SDK makes one attempt at
+                    # generate_content but up to five at decisions.create.
+                    retry_options=types.HttpRetryOptions(attempts=1),
+                ),
             )
 
         self._client = client
         self._usage_meter = usage_meter if usage_meter is not None else UnlimitedUsageMeter()
         self._max_output_tokens = max_output_tokens
         self._daily_budget_usd = daily_budget_usd
+        self._decision_timeout_seconds = min(request_timeout_seconds, _DECISION_TIMEOUT_SECONDS)
+        self._inline_documents = inline_documents
+        # A token maps to an SDK file, or to the PDF bytes of an inline document.
         self._documents: dict[str, Any] = {}
         self._call_state = threading.local()
         self._retries_lock = threading.Lock()
@@ -175,7 +200,14 @@ class GeminiProvider:
         return f"{prefix}_{uuid.uuid4().hex}"
 
     def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference:
-        """Upload bytes and return an opaque adapter-owned document reference."""
+        """Hold the PDF for this run's requests and return an opaque reference to it.
+
+        An inline document stays in this process; any other is uploaded.
+        """
+        if self._inline_documents and len(file_bytes) <= INLINE_DOCUMENT_MAX_BYTES:
+            reference = OpaqueDocumentReference(self._new_reference("document"))
+            self._documents[reference.token] = bytes(file_bytes)
+            return reference
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             tmp.write(file_bytes)
             tmp_path = tmp.name
@@ -198,6 +230,9 @@ class GeminiProvider:
         sdk_file = self._documents.get(document.token)
         if sdk_file is None:
             return
+        if isinstance(sdk_file, bytes):
+            self._documents.pop(document.token, None)
+            return
         attempt = 0
         while True:
             try:
@@ -217,7 +252,7 @@ class GeminiProvider:
         the pipeline logs it when cleanup fails so the file can be swept.
         """
         sdk_file = self._documents.get(document.token)
-        if sdk_file is None:
+        if sdk_file is None or isinstance(sdk_file, bytes):
             return None
         name = getattr(sdk_file, "name", None)
         return str(name)[:120] if name else None
@@ -273,7 +308,10 @@ class GeminiProvider:
 
         contents: list[Any] = []
         if request.document is not None:
-            contents.append(self._documents[request.document.token])
+            document = self._documents[request.document.token]
+            if isinstance(document, bytes):
+                document = types.Part.from_bytes(data=document, mime_type="application/pdf")
+            contents.append(document)
         contents.append(request.prompt)
         return contents, config
 
@@ -288,17 +326,14 @@ class GeminiProvider:
             total_tokens=getattr(usage_metadata, "total_token_count", 0) or 0,
         )
 
-    def generate_structured(
-        self, request: StructuredGenerationRequest
-    ) -> StructuredGenerationResult:
-        """Execute one neutral request while preserving baseline accounting."""
-        correlation_id = request.correlation_id or new_correlation_id("llm")
+    def _reserve(self, model: str, request_type: str, correlation_id: str) -> object:
+        """Reserve budget for one call, or report the refusal and raise."""
         # Check-and-reserve in one transaction so concurrent workers cannot all
         # pass the budget check; the provider call itself runs with no
         # accounting transaction open.
         reservation_id = self._usage_meter.reserve(
-            model=request.model,
-            request_type=request.request_type,
+            model=model,
+            request_type=request_type,
             correlation_id=correlation_id,
         )
         if reservation_id is None:
@@ -308,8 +343,8 @@ class GeminiProvider:
             refused = getattr(self._usage_meter, "refused", None)
             if refused is not None:
                 refused(
-                    model=request.model,
-                    request_type=request.request_type,
+                    model=model,
+                    request_type=request_type,
                     correlation_id=correlation_id,
                     message=message,
                 )
@@ -319,13 +354,21 @@ class GeminiProvider:
                 correlation_id=correlation_id,
                 status="budget_blocked",
                 metadata={
-                    "model": request.model,
-                    "request_type": request.request_type,
+                    "model": model,
+                    "request_type": request_type,
                     "budget": self._daily_budget_usd,
                 },
                 message=message,
             )
             raise GeminiTransportError(message)
+        return reservation_id
+
+    def generate_structured(
+        self, request: StructuredGenerationRequest
+    ) -> StructuredGenerationResult:
+        """Execute one neutral request while preserving baseline accounting."""
+        correlation_id = request.correlation_id or new_correlation_id("llm")
+        reservation_id = self._reserve(request.model, request.request_type, correlation_id)
 
         try:
             contents, config = self._sdk_request_parts(request)
@@ -451,6 +494,109 @@ class GeminiProvider:
             provider_request_id=provider_request_id,
             model=request.model,
             latency_ms=elapsed_ms,
+        )
+
+    def _decision_body(self, request: DecisionRequest) -> dict[str, Any]:
+        document = self._documents[request.document.token]
+        block: dict[str, Any] = {"type": "document", "mime_type": "application/pdf"}
+        if isinstance(document, bytes):
+            block["data"] = base64.b64encode(document).decode("ascii")
+        else:
+            block["uri"] = document.uri
+        if request.last_page is not None:
+            # Setting ``processing`` alone would drop the text layer, so name both.
+            block["processing"] = {
+                "page_options": {
+                    "start_page": 1,
+                    "end_page": request.last_page,
+                    "content_layers": ["page_image", "page_text"],
+                }
+            }
+        return {
+            "model": request.model,
+            "input": [block],
+            "questions": {
+                key: {
+                    "type": "choice",
+                    "instructions": question.instructions,
+                    "criteria": dict(question.options),
+                }
+                for key, question in request.questions.items()
+            },
+        }
+
+    def decide(self, request: DecisionRequest) -> DecisionResult:
+        """Answer closed questions with the Decisions API, in one attempt.
+
+        There is no retry: every caller has another way to get its answer, which
+        costs less time than waiting for a second attempt.
+        """
+        correlation_id = request.correlation_id or new_correlation_id("llm")
+        self._call_state.retries = 0
+        reservation_id = self._reserve(request.model, request.request_type, correlation_id)
+        try:
+            body = self._decision_body(request)
+        except Exception:
+            # Nothing was sent to the provider; give the budget back.
+            self._usage_meter.release(reservation_id)
+            raise
+        started_at = time.perf_counter()
+        try:
+            response = self._client.decisions.create(
+                **body,
+                # Only v1beta serves decisions; the SDK's default, v1, answers 404.
+                api_version="v1beta",
+                timeout=self._decision_timeout_seconds,
+            )
+            answers = {
+                key: ChoiceAnswer(
+                    choice=response.answers[key].choice,
+                    confidence=float(response.answers[key].confidence),
+                )
+                for key in request.questions
+            }
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+            self._usage_meter.settle(
+                reservation_id,
+                model=request.model,
+                usage=None,
+                request_type=request.request_type,
+                correlation_id=correlation_id,
+                status="failure",
+                error_message=self._error_summary(exc),
+                latency_ms=elapsed_ms,
+            )
+            raise
+        elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+        counted = getattr(response, "usage", None)
+        input_tokens = getattr(counted, "total_input_tokens", 0) or 0
+        usage = TokenUsage(input_tokens=input_tokens, total_tokens=input_tokens)
+        self._usage_meter.settle(
+            reservation_id,
+            model=request.model,
+            usage=usage,
+            request_type=request.request_type,
+            correlation_id=correlation_id,
+            status="success",
+            latency_ms=elapsed_ms,
+        )
+        log_event(
+            "llm_usage",
+            correlation_id=correlation_id,
+            status="success",
+            duration_ms=elapsed_ms,
+            metadata={
+                "model": request.model,
+                "request_type": request.request_type,
+                "input_tokens": usage.input_tokens,
+                "cached_tokens": 0,
+                "output_tokens": 0,
+                "retries": 0,
+            },
+        )
+        return DecisionResult(
+            answers=answers, usage=usage, model=request.model, latency_ms=elapsed_ms
         )
 
 

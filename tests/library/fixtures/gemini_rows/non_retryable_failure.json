@@ -58,6 +58,9 @@
       {
         "api_key": "synthetic-gemini-key",
         "http_options": {
+          "retry_options": {
+            "attempts": 1
+          },
           "timeout": 120000
         },
         "kwargs": [

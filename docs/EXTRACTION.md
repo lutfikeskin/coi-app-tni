@@ -42,6 +42,25 @@ Commercial Auto and Personal Auto are registered product profiles. Commercial Au
 
 The extraction strategy selector currently records `ONE_SHOT` for every route. `TARGETED` is a reserved strategy type and does not activate a separate mapping pass. Product-owned targeted verification is a separate, bounded post-validation step and may make one provider call when the Commercial Auto validator identifies eligible identifiers or unresolved coverage values. A failed or unusable verification response leaves the assembled payload intact and still runs final deterministic validation.
 
+### Decision routing and inline PDFs (experimental, off by default)
+
+With `EXTRACTION_DECISION_ROUTING=true` the classifier step asks the Decisions API (`gemini-decision-2`) two closed questions about pages 1 and 2 (`policyextract/decision_routing.py`, questions in `policyextract/prompting/decision_questions.py`). The answer is used only when both probabilities are at least 0.85 and neither is "unknown"; otherwise, or when the call fails, the routing model classifies as before. The call gets one attempt and 10 seconds, and is metered like any other. With `EXTRACTION_INLINE_PDF=true` the adapter sends the PDF in each request and makes no Files API call.
+
+Measured on 2026-12-16 over 28 private documents, three interleaved rounds, two at a time, against labels made by agents and not by people:
+
+| Arm | Correct fields | Median | p95 | Cost per document |
+| --- | --- | --- | --- | --- |
+| Files API, routing model | 1824/1887 (96.7%) | 8.2 s | 10.4 s | $0.0026 |
+| Inline PDF, routing model | 1824/1887 (96.7%) | 4.5 s | 6.3 s | $0.0027 |
+| Inline PDF, decision routing | 1824/1887 (96.7%) | 4.4 s | 6.4 s | $0.0024 |
+
+Nearly all of the gain is the inline PDF. Decisions answered 14 of the 19 documents that need a classifier; the other 5 fell back.
+
+Two wider uses of Decisions were tried outside the repository and rejected:
+
+- **Finding coverages** with yes/no questions: 97.0% agreement at the best threshold, against 98.8% for the extraction model. It flagged one of the extraction model's nine coverage errors.
+- **Extracting the whole policy** by choosing among candidates found in the page text: 0.8 s per document, but 91% to 93% of fields on 10 documents it was not tuned on, against 96% for the pipeline on the same documents. It cannot read scanned pages.
+
 ## Provider boundary and contract identity
 
 `StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers` and by `modules/extraction/provider.py`). Gemini SDK objects are confined to `policyextract/providers/gemini.py` (`GeminiProvider`); `google-genai` is an optional dependency of the library, and `policyextract.providers` does not import the adapter. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, reports usage and asks for budget through a `UsageMeter` (`policyextract/hooks.py`), and retries retryable provider failures up to two times. `modules/extraction/gemini_transport.py` is a partial shim: its `GeminiTransport` builds the provider with a `DatabaseUsageMeter` (`modules/extraction/host_hooks.py`), which records usage and enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.

@@ -190,7 +190,21 @@ class _CallProvider:
         self._record = record
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
+        attribute = getattr(self._inner, name)
+        return self._counted(attribute) if name == "decide" else attribute
+
+    def _counted(self, decide):
+        """``decide`` is optional, so it is wrapped only when the provider has it.
+
+        Its failure is not recorded: the runner then asks the routing model.
+        """
+
+        def counted(request):
+            with self._record.lock:
+                self._record.provider_calls += 1
+            return decide(request)
+
+        return counted
 
     def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference:
         try:

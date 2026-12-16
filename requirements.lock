@@ -106,7 +106,7 @@ google-auth-httplib2==0.4.2
     # via google-api-python-client
 google-auth-oauthlib==1.4.1
     # via -r requirements.txt
-google-genai==2.25.0
+google-genai==3.10.0
     # via
     #   -r requirements.txt
     #   pydantic-ai-slim

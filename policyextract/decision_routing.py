@@ -1,0 +1,63 @@
+"""Classify a document with closed questions instead of a generated answer.
+
+An optional, faster replacement for ``routing.classify_policy``. It answers only when
+it is sure: a low probability, an "unknown" or a provider without ``decide`` returns
+None, and the caller asks the language model as before.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from policyextract.prompting.decision_questions import CLASSIFICATION_QUESTIONS
+from policyextract.providers.base import (
+    DecisionRequest,
+    DecisionResult,
+    OpaqueDocumentReference,
+)
+
+DECISION_MODEL = "gemini-decision-2"
+
+# Titles, parties and the coverage schedule are on the first pages. Later pages hold
+# forms and endorsements, which made the answers slower and no better.
+DECISION_LAST_PAGE = 2
+
+# Both answers must reach this probability. Probabilities are calibrated per model:
+# measure again before using another DECISION_MODEL.
+DECISION_MIN_CONFIDENCE = 0.85
+
+DECISION_SIGNAL = "decision_classifier"
+
+_UNKNOWN = "unknown"
+
+
+def classify_by_decision(
+    provider,
+    *,
+    uploaded_file: OpaqueDocumentReference | None,
+    correlation_id: str | None = None,
+    on_response: Callable[[DecisionResult], None] | None = None,
+) -> dict | None:
+    """The classification when both answers are certain enough, else None."""
+    decide = getattr(provider, "decide", None)
+    if not callable(decide) or uploaded_file is None:
+        return None
+    result = decide(
+        DecisionRequest(
+            model=DECISION_MODEL,
+            questions=CLASSIFICATION_QUESTIONS,
+            document=uploaded_file,
+            last_page=DECISION_LAST_PAGE,
+            correlation_id=correlation_id,
+        )
+    )
+    if on_response is not None:
+        on_response(result)
+    answers = [result.answers[key] for key in CLASSIFICATION_QUESTIONS]
+    if any(a.choice == _UNKNOWN or a.confidence < DECISION_MIN_CONFIDENCE for a in answers):
+        return None
+    return {
+        **{key: result.answers[key].choice for key in CLASSIFICATION_QUESTIONS},
+        "confidence": "high",
+        "signals": [DECISION_SIGNAL],
+    }

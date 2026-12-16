@@ -39,6 +39,9 @@ class ExtractorConfig:
     # Ceiling on structured output (core/constants.py GEMINI_MAX_OUTPUT_TOKENS).
     # Only the default of GeminiProvider(max_output_tokens=...), like the deadline.
     max_output_tokens: int = 32768
+    # Classify with closed questions (policyextract.decision_routing) before asking the
+    # routing model. Needs a provider with ``decide``; without one nothing changes.
+    decision_routing: bool = False
     # Carrier hints file; None means the packaged copy.
     carrier_hints_path: str | None = None
     # Used from Milestone 5 of the extraction library ExecPlan.
