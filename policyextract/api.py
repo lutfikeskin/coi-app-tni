@@ -194,15 +194,16 @@ class _CallProvider:
         return self._counted(attribute) if name == "decide" else attribute
 
     def _counted(self, decide):
-        """``decide`` is optional, so it is wrapped only when the provider has it.
-
-        Its failure is not recorded: the runner then asks the routing model.
-        """
+        """``decide`` is optional, so it is wrapped only when the provider has it."""
 
         def counted(request):
             with self._record.lock:
                 self._record.provider_calls += 1
-            return decide(request)
+            try:
+                return decide(request)
+            except Exception as exc:
+                self._record.provider_exception = exc
+                raise
 
         return counted
 
@@ -290,7 +291,7 @@ def _record_cache(pipeline: Any, record: _CallRecord, user_product: str | None) 
 
 # --- result building ------------------------------------------------------------------
 
-_ROUTING_SOURCES = {"text_hints": "text_hint", "llm": "classifier"}
+_ROUTING_SOURCES = {"text_hints": "text_hint", "llm": "classifier", "decision": "classifier"}
 _PRODUCT_SOURCES = frozenset({"user", "text_hint", "classifier", "fallback"})
 # "Not given": the goal comes from the routing step, or from the document type.
 _UNSET: Any = object()

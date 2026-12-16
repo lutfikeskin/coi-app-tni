@@ -1580,6 +1580,8 @@ _LIBRARY_MODULES_WITHOUT_A_PAIR = {
     # The legacy stubs' scope blocks, cut out of the paired prompting.prompts;
     # tests/products/test_legacy_stub_prompts.py covers them.
     "policyextract.products.legacy_stubs.prompts": "moved out of prompting.prompts",
+    # The classifier's closed questions. tests/library/test_decisions.py covers them.
+    "policyextract.prompting.decision_questions": "new, never an application module",
 }
 
 

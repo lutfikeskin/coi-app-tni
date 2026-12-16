@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from policyextract._logging import logger
 from policyextract.contract import ROUTING_MODEL, THINKING_LEVEL
+from policyextract.decision_routing import DECISION_SIGNAL
 from policyextract.pdf.ops import PdfProcessor
 from policyextract.pipeline.extraction_response import parse_json_response
 from policyextract.pipeline.policy_types import is_unset_policy_type
@@ -288,7 +289,8 @@ def resolve_routing(
             policy_type == "unknown" or confidence == "low"
         ):
             scoped_policy_type = policy_type_hint
-        skip_reason = "llm"
+        decided = DECISION_SIGNAL in (classification.get("signals") or [])
+        skip_reason = "decision" if decided else "llm"
 
     classification = _pin_user_document_type(classification, user_document_type)
     classification, scoped_policy_type = _resolve_unset_policy_type(

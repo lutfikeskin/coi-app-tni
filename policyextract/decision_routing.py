@@ -53,9 +53,12 @@ def classify_by_decision(
     )
     if on_response is not None:
         on_response(result)
-    answers = [result.answers[key] for key in CLASSIFICATION_QUESTIONS]
-    if any(a.choice == _UNKNOWN or a.confidence < DECISION_MIN_CONFIDENCE for a in answers):
-        return None
+    for key, question in CLASSIFICATION_QUESTIONS.items():
+        answer = result.answers[key]
+        if answer.choice == _UNKNOWN or answer.choice not in question.options:
+            return None
+        if answer.confidence < DECISION_MIN_CONFIDENCE:
+            return None
     return {
         **{key: result.answers[key].choice for key in CLASSIFICATION_QUESTIONS},
         "confidence": "high",

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -201,6 +205,52 @@ def test_the_sdk_client_makes_one_attempt(monkeypatch) -> None:
     assert built.call_args.kwargs["http_options"].retry_options.attempts == 1
 
 
+def test_the_real_sdk_request_reaches_the_beta_endpoint_once(monkeypatch) -> None:
+    """The fallback hides a rejected request, so check what the SDK really sends."""
+    seen: list[tuple[str, dict]] = []
+    replies = [
+        (200, {"answers": {"kind": {"type": "choice", "choice": "a", "confidence": 0.9}}}),
+        (503, {"error": {"code": 503, "message": "synthetic"}}),
+    ]
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["content-length"]))
+            seen.append((self.path, json.loads(body)))
+            status, reply = replies[min(len(seen), len(replies)) - 1]
+            payload = json.dumps(reply).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_args):
+            pass
+
+    # Not HTTPServer: it looks up its host name, which can take half a minute.
+    server = TCPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    try:
+        provider = gemini.GeminiProvider("synthetic-key", inline_documents=True)
+        document = provider.upload_document(PDF)
+        assert provider.decide(_question_request(document, last_page=2)).answers == {
+            "kind": ChoiceAnswer("a", 0.9)
+        }
+        with pytest.raises(Exception, match="503"):
+            provider.decide(_question_request(document))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert [path for path, _ in seen] == ["/v1beta/decisions"] * 2
+    sent = seen[0][1]
+    assert sent["model"] == DECISION_MODEL
+    assert base64.b64decode(sent["input"][0]["data"]) == PDF
+    assert sent["input"][0]["processing"]["page_options"]["end_page"] == 2
+
+
 # --- routing ----------------------------------------------------------------------------
 
 
@@ -260,6 +310,8 @@ def test_a_certain_decision_replaces_the_routing_model() -> None:
         {"policy": ("commercial_auto", DECISION_MIN_CONFIDENCE - 0.01)},
         {"document": ("unknown", 0.99)},
         {"policy": ("unknown", 0.99)},
+        {"document": (None, 0.99)},
+        {"document": ("binder", 0.99)},
     ],
 )
 def test_an_uncertain_decision_asks_the_routing_model(answers) -> None:
@@ -317,3 +369,38 @@ def test_the_extractor_counts_a_decision_as_a_provider_call() -> None:
         build_text_pdf(["Synthetic page without routing hints"])
     )
     assert result.usage.provider_calls == 1
+    assert result.routing.product_source == "classifier"
+
+
+def test_the_extractor_reports_a_refused_decision_as_a_budget_error() -> None:
+    from policyextract import Extractor
+
+    provider = DecidingProvider({})
+    provider.error = ProviderBudgetExceeded("synthetic refusal")
+    with pytest.raises(ProviderBudgetExceeded):
+        Extractor(provider, config=ExtractorConfig(decision_routing=True)).extract(
+            build_text_pdf(["Synthetic page without routing hints"])
+        )
+
+
+def test_the_run_records_that_a_decision_routed_it() -> None:
+    from policyextract.hooks import NullObserver
+
+    class Steps(NullObserver):
+        def __init__(self) -> None:
+            self.sources: list[str] = []
+
+        def run_reference(self, run) -> int:
+            return 1
+
+        def step(self, run, name, status, *, metadata=None, duration_ms=None) -> None:
+            if name == "routing":
+                self.sources.append(metadata["routing_source"])
+
+    observer = Steps()
+    ExtractionPipeline(
+        DecidingProvider({}),
+        observer=observer,
+        config=ExtractorConfig(decision_routing=True),
+    ).run(build_text_pdf(["Synthetic page without routing hints"]))
+    assert observer.sources == ["decision"]
