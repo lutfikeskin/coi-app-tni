@@ -8,7 +8,9 @@ wrapper (environment limits, its error classes) is tested through
 from __future__ import annotations
 
 import ast
+import copy
 import ctypes
+import importlib.util
 import io
 import json
 import logging
@@ -21,6 +23,14 @@ from pathlib import Path
 
 import pypdf
 import pytest
+from pypdf import _cmap
+from pypdf.generic import (
+    ArrayObject,
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject,
+    NumberObject,
+)
 
 from policyextract import errors
 from policyextract.config import ExtractorConfig
@@ -47,6 +57,129 @@ def _blank_pdf(pages: int) -> bytes:
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
+
+
+def _full_range_cmap(*, shift: int = 0) -> bytes:
+    """A ``/ToUnicode`` map of all 65,536 two-byte codes, in 256 ``bfrange`` rows.
+
+    ``shift`` changes the high byte of what each code reads as, so "A" (0x0041)
+    reads U+0141 with ``shift=1``.
+    """
+    rows = [b"<%02X00> <%02XFF> <%02X00>\n" % (high, high, high ^ shift) for high in range(256)]
+    blocks = [rows[start : start + 100] for start in range(0, 256, 100)]
+    return b"".join(
+        b"%d beginbfrange\n%sendbfrange\n" % (len(block), b"".join(block)) for block in blocks
+    )
+
+
+def _mapped_fonts_pdf(cmaps: list[bytes], *, pages: int) -> bytes:
+    """``pages`` pages that share one composite font per entry of ``cmaps``.
+
+    Each page shows one line per font, encoded as two-byte codes.
+    """
+    writer = pypdf.PdfWriter()
+    fonts = DictionaryObject()
+    for index, cmap in enumerate(cmaps):
+        stream = DecodedStreamObject()
+        stream.set_data(cmap)
+        descendant = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/CIDFontType2"),
+                NameObject("/BaseFont"): NameObject("/Synthetic"),
+                NameObject("/DW"): NumberObject(500),
+            }
+        )
+        fonts[NameObject(f"/F{index}")] = writer._add_object(
+            DictionaryObject(
+                {
+                    NameObject("/Type"): NameObject("/Font"),
+                    NameObject("/Subtype"): NameObject("/Type0"),
+                    NameObject("/BaseFont"): NameObject("/Synthetic"),
+                    NameObject("/Encoding"): NameObject("/Identity-H"),
+                    NameObject("/ToUnicode"): writer._add_object(stream.flate_encode()),
+                    NameObject("/DescendantFonts"): ArrayObject([writer._add_object(descendant)]),
+                }
+            )
+        )
+    for number in range(pages):
+        page = writer.add_blank_page(width=612, height=792)
+        content = DecodedStreamObject()
+        content.set_data(
+            b"\n".join(
+                b"BT /F%d 10 Tf 40 %d Td <%s> Tj ET"
+                % (
+                    index,
+                    750 - 14 * index,
+                    f"PAGE {number} FONT {index}".encode("utf-16-be").hex().encode(),
+                )
+                for index in range(len(cmaps))
+            )
+        )
+        page[NameObject("/Contents")] = writer._add_object(content)
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _simple_font_pdf(*, pages: int) -> bytes:
+    """Pages sharing a one-byte font whose map covers only code 0x41 ("A" reads "Z")."""
+    writer = pypdf.PdfWriter()
+    stream = DecodedStreamObject()
+    stream.set_data(b"1 beginbfchar\n<41> <005A>\nendbfchar\n")
+    font = writer._add_object(
+        DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+                NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+                NameObject("/ToUnicode"): writer._add_object(stream),
+            }
+        )
+    )
+    for _ in range(pages):
+        page = writer.add_blank_page(width=612, height=792)
+        content = DecodedStreamObject()
+        content.set_data(b"BT /F0 10 Tf 40 750 Td (A LIMIT) Tj ET")
+        page[NameObject("/Contents")] = writer._add_object(content)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F0"): font})}
+        )
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _in_process_text(pdf: bytes) -> list[str]:
+    """What pypdf itself reads, without the child's character map cache."""
+    return [page.extract_text() for page in pypdf.PdfReader(io.BytesIO(pdf)).pages]
+
+
+def _counting_child(tmp_path: Path, setup: str = "") -> tuple[Path, Path]:
+    """The real child program, writing how often pypdf parsed a map to a file."""
+    count_file = tmp_path / "parses"
+    script = _fake_child(
+        tmp_path,
+        f"""
+        import importlib.util
+        from pypdf import _cmap
+        parse, calls = _cmap._parse_to_unicode, []
+        def counted(font):
+            calls.append(1)
+            return parse(font)
+        _cmap._parse_to_unicode = counted
+        spec = importlib.util.spec_from_file_location("child", {str(CHILD)!r})
+        child = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(child)
+        {setup}
+        status = child.main()
+        open({str(count_file)!r}, "w").write(str(len(calls)))
+        sys.exit(status)
+        """,
+    )
+    return script, count_file
 
 
 def _encrypted_pdf() -> bytes:
@@ -103,6 +236,112 @@ def test_library_reads_a_text_pdf_like_pypdf_in_process() -> None:
     assert processor.get_page_count() == 1
     assert processor.early_page_text() == expected[0]
     assert len(processor.get_dimensions()) == 1
+
+
+def test_a_large_character_map_is_parsed_once_for_the_whole_document(tmp_path: Path) -> None:
+    # pypdf parses every font's /ToUnicode map again on every page. Four fonts on three
+    # pages were 12 parses; two of the fonts have equal maps, so three are needed.
+    plain = _full_range_cmap()
+    cmaps = [plain, _full_range_cmap(shift=1), plain, _full_range_cmap(shift=2)]
+    pdf = _mapped_fonts_pdf(cmaps, pages=3)
+    expected = _in_process_text(pdf)
+    script, count_file = _counting_child(tmp_path)
+
+    document = read_pdf(pdf, _child_script=script)
+
+    assert [page.text for page in document.pages] == expected
+    assert count_file.read_text() == "3"
+    # Fonts that map the same codes differently keep their own text.
+    shifted = "".join(chr(ord(char) + 0x100) for char in "PAGE 2 FONT 1")
+    assert expected[2].splitlines()[:3] == ["PAGE 2 FONT 0", shifted, "PAGE 2 FONT 2"]
+
+
+def test_character_maps_past_the_cache_budget_are_parsed_again(tmp_path: Path) -> None:
+    # The kept maps are bounded, so a PDF full of large maps reads as before instead of
+    # running into the memory limit. One full map fits in this budget, two do not.
+    pdf = _mapped_fonts_pdf([_full_range_cmap(), _full_range_cmap(shift=1)], pages=3)
+    script, count_file = _counting_child(tmp_path, "child._CMAP_CACHE_BYTES = 20_000_000")
+
+    document = read_pdf(pdf, _child_script=script)
+
+    assert [page.text for page in document.pages] == _in_process_text(pdf)
+    assert count_file.read_text() == "4"
+
+
+@pytest.mark.parametrize(
+    "pdf",
+    [
+        pytest.param(_simple_font_pdf(pages=3), id="simple-font"),
+        pytest.param(_mapped_fonts_pdf([b""], pages=2), id="empty-map"),
+        pytest.param(
+            _mapped_fonts_pdf([b"1 beginbfrange\n<00> <zz> <0041>\nendbfrange"], pages=2),
+            id="broken-map",
+        ),
+        pytest.param(
+            # More mappings than pypdf accepts: the page has no text, on every page.
+            _mapped_fonts_pdf([_full_range_cmap() * 2], pages=2),
+            id="refused-map",
+        ),
+    ],
+)
+def test_cached_character_maps_do_not_change_the_text(pdf: bytes) -> None:
+    expected = []
+    for page in pypdf.PdfReader(io.BytesIO(pdf)).pages:
+        try:
+            expected.append(page.extract_text())
+        except pypdf.errors.PyPdfError:
+            expected.append("")
+
+    assert [page.text for page in read_pdf(pdf).pages] == expected
+
+
+def test_reading_a_page_does_not_change_the_character_map_pages_share(monkeypatch) -> None:
+    # The child gives every page the same parsed map. If a pypdf version starts to edit
+    # a font's map while it reads text, the maps must be copied again.
+    parse = _cmap._parse_to_unicode
+    parsed = []
+
+    def recording(font):
+        result = parse(font)
+        parsed.append((result, copy.deepcopy(result)))
+        return result
+
+    monkeypatch.setattr(_cmap, "_parse_to_unicode", recording)
+    _in_process_text(_mapped_fonts_pdf([_full_range_cmap()], pages=1))
+    _in_process_text(_simple_font_pdf(pages=1))
+
+    assert len(parsed) == 2
+    assert all(result == before for result, before in parsed)
+
+
+def test_a_changed_pypdf_is_read_without_the_character_map_cache(monkeypatch) -> None:
+    # The cache wraps a private pypdf function. A version that changes or drops it must
+    # still be read: what the function returns passes through, and nothing is installed
+    # when it is gone. monkeypatch puts pypdf's own function back.
+    spec = importlib.util.spec_from_file_location("sandbox_child_under_test", CHILD)
+    child = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(child)
+    stream = DecodedStreamObject()
+    stream.set_data(b"1 beginbfchar\n<41> <005A>\nendbfchar\n")
+    font = DictionaryObject({NameObject("/ToUnicode"): stream})
+
+    calls = []
+
+    def changed(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "another result"
+
+    monkeypatch.setattr(_cmap, "_parse_to_unicode", changed)
+    child._parse_character_maps_once()
+    assert _cmap._parse_to_unicode is not changed
+    assert _cmap._parse_to_unicode(font) == "another result"
+    assert _cmap._parse_to_unicode(font, 1, option=2) == "another result"
+    assert _cmap._parse_to_unicode(ft=font) == "another result"
+    assert calls == [((font,), {}), ((font, 1), {"option": 2}), ((), {"ft": font})]
+
+    monkeypatch.delattr(_cmap, "_parse_to_unicode")
+    child._parse_character_maps_once()
+    assert not hasattr(_cmap, "_parse_to_unicode")
 
 
 def test_processor_reads_through_its_override_point_once() -> None:
