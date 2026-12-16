@@ -239,10 +239,22 @@ alias dc='docker compose --env-file .env.production -f deploy/docker-compose.pro
 
 1. Back up the database (see Backups).
 2. Check out the release (`git pull`).
-3. `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`. `migrate`
+3. Add the variables listed under "Variables to hand over" to
+   `.env.production`. `git pull` does not change that file.
+4. `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --build`. `migrate`
    applies new migrations before the application containers restart; the site
    is briefly unavailable while `web` restarts.
-4. `dc ps` shows every service running and `web` healthy.
+5. `dc ps` shows every service running and `web` healthy.
+
+### Variables to hand over
+
+Variables added since the last env file was sent to the IT team. The maintainer
+sends them an updated file with the release, then empties this list.
+
+| Variable | Set to | Why |
+| --- | --- | --- |
+| `EXTRACTION_INLINE_PDF` | `true` | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. The default is off. After the deploy, process one sample PDF; set it to `false` and restart `web` and `worker` to go back. |
+| `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
 
 ### Rolling back
 
