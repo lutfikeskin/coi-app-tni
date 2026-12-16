@@ -72,6 +72,7 @@
       {
         "api_key": "synthetic-gemini-key",
         "http_options": {
+          "api_version": "v1beta",
           "retry_options": {
             "attempts": 1
           },

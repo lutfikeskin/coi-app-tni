@@ -197,12 +197,14 @@ def test_decide_is_refused_without_budget() -> None:
     client.decisions.create.assert_not_called()
 
 
-def test_the_sdk_client_makes_one_attempt(monkeypatch) -> None:
-    """Unset, the SDK retries decisions.create up to five times on its own."""
+def test_the_sdk_client_makes_one_attempt_on_v1beta(monkeypatch) -> None:
+    """Unset, the SDK retries decisions.create up to five times and defaults to v1."""
     built = MagicMock()
     monkeypatch.setattr(gemini.genai, "Client", built)
     gemini.GeminiProvider("synthetic-key")
-    assert built.call_args.kwargs["http_options"].retry_options.attempts == 1
+    options = built.call_args.kwargs["http_options"]
+    assert options.retry_options.attempts == 1
+    assert options.api_version == "v1beta"
 
 
 def test_the_real_sdk_request_reaches_the_beta_endpoint_once(monkeypatch) -> None:

@@ -703,6 +703,18 @@ def test_runtime_refuses_a_missing_api_key(provider):
     assert caught.value.code == "agent.provider_unconfigured"
 
 
+def test_the_gemini_model_keeps_v1beta_and_the_provider_timeouts():
+    """google-genai 3 moved the SDK's default API version to v1."""
+    from integrations.agent.pydantic_runtime import build_gemini_model
+
+    model = build_gemini_model("some-model", "synthetic-key")
+    options = model.client._api_client._http_options
+    assert options.api_version == "v1beta"
+    assert options.retry_options.attempts == 1
+    assert options.timeout
+    assert model.system == "google"
+
+
 def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch):
     from dataclasses import replace
 

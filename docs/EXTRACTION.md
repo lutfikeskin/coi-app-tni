@@ -112,7 +112,7 @@ The provider is an object the caller builds with its own key (`GeminiProvider(ap
 | `disposition` | `PASS`, `REVIEW` or `BLOCK`, from `derive_system_review_from_payload`; never from model confidence. |
 | `findings` | The payload's validation findings in stored order, each with `code`, `severity`, `field_path`, `entity_key` and a static `message`. When the validation metadata is missing or malformed (no product validator ran), one system finding says so. |
 | `routing` | `product` (None when unknown), `document_type`, `goal` (`full_policy`, `coi_summary`, `endorsement_summary`, or None for a skipped document), `product_source` and `classifier_disagreement` (both defined below the table). |
-| `usage` | This call's `provider_calls` (failed requests included, uploads not), `input_tokens`, `output_tokens`, `cached_input_tokens`, `retries` (for the requests that returned a response, as the pipeline records them) and the wall-clock `latency_ms` of the whole call. |
+| `usage` | This call's `provider_calls` (decision and failed requests included, uploads not), `input_tokens`, `output_tokens`, `cached_input_tokens`, `retries` (for the requests that returned a response, as the pipeline records them) and the wall-clock `latency_ms` of the whole call. |
 | `contract` | The `ContractIdentity` the result was produced under (see "Contract identity"). |
 | `policy` | The canonical content model, `content_from_normalized_payload(payload)`, for the `full_policy` goal; None for other goals or a payload the model refuses. |
 | `product_data` | Reserved for product-specific result sections. Always None today. |

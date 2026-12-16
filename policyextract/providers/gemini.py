@@ -64,6 +64,8 @@ INLINE_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024
 # one is abandoned long before the extraction deadline.
 _DECISION_TIMEOUT_SECONDS = 10.0
 
+_API_VERSION = "v1beta"
+
 _SDK_TYPES_LOCK = threading.Lock()
 _sdk_types_built = False
 
@@ -151,6 +153,9 @@ class GeminiProvider:
             client = genai.Client(
                 api_key=api_key,
                 http_options=types.HttpOptions(
+                    # google-genai 3 moved its default to v1. Extraction was measured on
+                    # v1beta, and only v1beta serves decisions.
+                    api_version=_API_VERSION,
                     timeout=int(request_timeout_seconds * 1000),
                     # This adapter owns retries. Unset, the SDK makes one attempt at
                     # generate_content but up to five at decisions.create.
@@ -544,8 +549,8 @@ class GeminiProvider:
         try:
             response = self._client.decisions.create(
                 **body,
-                # Only v1beta serves decisions; the SDK's default, v1, answers 404.
-                api_version="v1beta",
+                # Named here too: an injected client may default to v1, which answers 404.
+                api_version=_API_VERSION,
                 timeout=self._decision_timeout_seconds,
             )
             answers = {

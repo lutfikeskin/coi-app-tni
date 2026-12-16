@@ -177,7 +177,8 @@ class _CallProvider:
 
     Every attribute the runner reads (``retries_for``, ``last_call_retries``,
     ``delete_document``, an optional ``provider_file_name``) is the provider's own;
-    only ``upload_document`` and ``generate_structured`` are observed. Retries are
+    only ``upload_document``, ``generate_structured`` and an optional ``decide`` are
+    observed. Retries are
     not counted here: the runner adds ``last_call_retries`` to its usage after each
     response it receives, and ``Usage.retries`` is that count. Reading the
     provider here as well would count a request refused before it reached the
