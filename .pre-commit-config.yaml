@@ -5,3 +5,12 @@ repos:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
+  # Catches an edited migration before the commit; CI's Lint job checks it again.
+  - repo: local
+    hooks:
+      - id: alembic-immutable
+        name: existing Alembic migrations are unchanged
+        entry: python scripts/check_alembic_immutable.py --staged
+        language: system
+        pass_filenames: false
+        files: ^alembic/versions/
