@@ -5,12 +5,12 @@ from typing import ClassVar
 from sqlalchemy.orm import Session
 
 from core.policy_limits import build_limit_field_diff_changes
+from policyextract._util.nullish import normalize_nullish_value
 
 from .collection_compare import (
     additional_interest_compare_sig,
     coverage_compare_sig,
     driver_compare_sig,
-    normalize_nullish_value,
     vehicle_compare_sig,
 )
 from .database import Policy

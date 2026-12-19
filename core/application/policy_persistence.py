@@ -88,14 +88,11 @@ from core.database import (
 from core.history_service import HistoryService
 from core.insured_entity import is_organization_name
 from core.logger import logger
-from core.premium_metadata import (
-    PREMIUM_SOURCE_BITRIX,
-    PREMIUM_SOURCE_MANUAL,
-    parse_premium_parts,
-)
+from core.premium_metadata import PREMIUM_SOURCE_BITRIX, PREMIUM_SOURCE_MANUAL
 from core.telemetry import TelemetryService, private_hash
+from policyextract._util.policy_number import normalize_policy_number_for_matching
+from policyextract._util.premium import parse_premium_parts
 from utils.naic_utils import normalize_policy_naic_fields
-from utils.policy_number_utils import normalize_policy_number_for_matching
 from utils.vehicle_display import normalize_vehicle_record
 
 
@@ -610,7 +607,9 @@ class PolicyPersistenceService:
         if not policy_number:
             return False, "Policy number is required."
 
-        existing = self._queries.get_policy_by_number(policy_number)
+        existing = self._queries.get_policy_by_number(
+            policy_number, policy_payload.get("carrier_name")
+        )
         if existing:
             self._record_policy_event(
                 "policy_save_skipped_duplicate",
@@ -659,7 +658,7 @@ class PolicyPersistenceService:
 
     def save_policy_object(self, policy: Policy, *, commit: bool = True):
         """Low-level save; prefer save_manual_policy_from_payload for UI manual entry."""
-        existing = self._queries.get_policy_by_number(policy.policy_number)
+        existing = self._queries.get_policy_by_number(policy.policy_number, policy.carrier_name)
         if existing:
             self._record_policy_event(
                 "policy_save_skipped_duplicate",
@@ -746,8 +745,11 @@ class PolicyPersistenceService:
                 commit=False,
                 review_identity=review_identity,
             )
+            # Pass the carrier: a GEICO number printed with or without "-00" is
+            # saved under the stored form, which a number-only lookup misses.
             new_policy = self._queries.get_policy_by_number(
-                extraction_result["policy"]["policy_number"]
+                extraction_result["policy"]["policy_number"],
+                extraction_result["policy"].get("carrier_name"),
             )
             if not new_policy:
                 return saved_result

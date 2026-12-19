@@ -129,6 +129,25 @@ def _read_holders_file(path: Path) -> list[dict[str, Any]]:
     return data
 
 
+def holder_file_name_keys(path: str | Path | None = None, *, tenant_id: int = 1) -> frozenset[str]:
+    """Case-folded names the legacy holders file contributes to ``tenant_id``'s library.
+
+    The file seeds tenant 1 only, as ``load_coi_holders`` reads it.
+    """
+    if tenant_id != 1:
+        return frozenset()
+    holders_path = Path(path) if path is not None else DEFAULT_HOLDERS_PATH
+    try:
+        records = _read_holders_file(holders_path)
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(
+        name.casefold()
+        for raw in records
+        if isinstance(raw, dict) and (name := str(raw.get("name", "")).strip())
+    )
+
+
 def load_coi_holders(
     path: str | Path | None = None,
     *,

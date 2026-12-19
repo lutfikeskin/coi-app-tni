@@ -11,13 +11,9 @@ from core.constants import (
     GEMINI_RESERVED_COST_PER_CALL,
 )
 from core.database import ApiUsage, get_session
-from modules.extraction.extraction_contract import (
-    EXTRACTION_MODEL,
-    ROUTING_MODEL,
-    THINKING_LEVEL,
-)
 from modules.extraction.gemini_transport import GeminiTransport
-from modules.extraction.provider import (
+from policyextract.contract import EXTRACTION_MODEL, ROUTING_MODEL, THINKING_LEVEL
+from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationRequest,
     TokenUsage,
@@ -87,7 +83,7 @@ def test_transport_constructs_client_only_when_not_injected():
 
     assert transport._client is injected
 
-    with patch("modules.extraction.gemini_transport.genai.Client") as client_cls:
+    with patch("policyextract.providers.gemini.genai.Client") as client_cls:
         created = GeminiTransport(api_key="test-key", usage_service=usage)
 
     client_cls.assert_called_once()
@@ -100,12 +96,12 @@ def test_transport_constructs_client_only_when_not_injected():
 def test_transport_request_timeout_is_configurable(monkeypatch):
     usage = FakeUsageService()
 
-    with patch("modules.extraction.gemini_transport.genai.Client") as client_cls:
+    with patch("policyextract.providers.gemini.genai.Client") as client_cls:
         GeminiTransport(api_key="test-key", usage_service=usage, request_timeout_seconds=7)
     assert client_cls.call_args.kwargs["http_options"].timeout == 7_000
 
     monkeypatch.setenv("GEMINI_REQUEST_TIMEOUT_SECONDS", "45")
-    with patch("modules.extraction.gemini_transport.genai.Client") as client_cls:
+    with patch("policyextract.providers.gemini.genai.Client") as client_cls:
         GeminiTransport(api_key="test-key", usage_service=usage)
     assert client_cls.call_args.kwargs["http_options"].timeout == 45_000
 
@@ -186,7 +182,7 @@ def test_generate_retries_retryable_failures_with_baseline_backoff():
     ]
     transport = GeminiTransport(client=client, usage_service=usage)
 
-    with patch("modules.extraction.gemini_transport.time.sleep") as sleep:
+    with patch("policyextract.providers.gemini.time.sleep") as sleep:
         result = transport.generate_structured(_request(correlation_id="corr-retry"))
 
     assert result.text == "{}"
@@ -229,7 +225,7 @@ def test_failure_summary_keeps_class_and_code_but_not_text():
     transport = GeminiTransport(client=client, usage_service=usage)
 
     with (
-        patch("modules.extraction.gemini_transport.log_event") as log_event,
+        patch("policyextract.providers.gemini.log_event") as log_event,
         pytest.raises(ProviderError),
     ):
         transport.generate_structured(_request(correlation_id="corr-summary"))
@@ -252,8 +248,8 @@ def test_retry_metadata_records_error_class_not_text():
     transport._record_telemetry = MagicMock()
 
     with (
-        patch("modules.extraction.gemini_transport.time.sleep"),
-        patch("modules.extraction.gemini_transport.log_event") as log_event,
+        patch("policyextract.providers.gemini.time.sleep"),
+        patch("policyextract.providers.gemini.log_event") as log_event,
     ):
         transport.generate_structured(_request(correlation_id="corr-retry-meta"))
 
@@ -278,7 +274,7 @@ def test_delete_document_keeps_reference_until_provider_confirms():
     assert transport.provider_file_name(document) == "files/uploaded"
 
     client.files.delete.side_effect = [RuntimeError("503 unavailable"), RuntimeError("500"), None]
-    with patch("modules.extraction.gemini_transport.time.sleep") as sleep:
+    with patch("policyextract.providers.gemini.time.sleep") as sleep:
         transport.delete_document(document)
     assert client.files.delete.call_count == 4  # 1 + two retryable failures + success
     assert [call.args[0] for call in sleep.call_args_list] == [0.5, 1.0]
@@ -293,7 +289,7 @@ def test_delete_document_gives_up_after_two_retries():
     document = transport.upload_document(b"pdf")
     client.files.delete.side_effect = RuntimeError("503 unavailable")
 
-    with patch("modules.extraction.gemini_transport.time.sleep"), pytest.raises(RuntimeError):
+    with patch("policyextract.providers.gemini.time.sleep"), pytest.raises(RuntimeError):
         transport.delete_document(document)
 
     assert client.files.delete.call_count == 3

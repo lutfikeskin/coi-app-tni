@@ -1,23 +1,8 @@
-"""Evaluate the in-app assistant on synthetic scenarios.
-
-Without ``AGENT_EVAL_ALLOW_LIVE=1`` this validates the scenario file and prints
-an inventory; it never calls a provider. With it (plus ``AGENT_MODEL`` and the
-API key for ``AGENT_PROVIDER``: ``GEMINI_API_KEY`` by default, ``ANTHROPIC_API_KEY``
-for ``anthropic``), each scenario runs against a fresh synthetic SQLite database
-and deterministic checks are scored. Reports hold aggregate results and
-scenario ids only, and land under the ignored ``artifacts/`` directory.
-
-A live run refuses to start while ``DATABASE_URL``, ``BITRIX_WEBHOOK_URL`` or
-any ``GMAIL_*`` setting is present, so it can never touch production records.
-
-    python scripts/run_agent_evaluation.py
-    AGENT_EVAL_ALLOW_LIVE=1 AGENT_MODEL=<model> python scripts/run_agent_evaluation.py
-    AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 \
-        python scripts/run_agent_evaluation.py
-"""
+"""Evaluate the in-app assistant on synthetic scenarios (dry-run unless AGENT_EVAL_ALLOW_LIVE=1)."""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -34,46 +19,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 SCENARIOS = ROOT / "tests" / "agent_eval" / "scenarios.json"
-# Bitrix questions, answered from a synthetic stand-in for Bitrix (setup "bitrix").
 BITRIX_SCENARIOS = ROOT / "tests" / "agent_eval" / "bitrix_scenarios.json"
-# What a scenario's setup can name: _setup's records, and the synthetic Bitrix.
-KNOWN_SETUPS = {"holder_hh_express", "renewal_link", "bitrix"}
-KNOWN_KEYS = {
-    "id",
-    "channel",
-    "must_match",
-    "confirm",
-    "follow_up",
-    "family",
-    "message",
-    "page",
-    "setup",
-    "require_tools",
-    "require_tools_any",
-    "forbid_tools",
-    "forbid_tools_all",
-    "must_include",
-    "must_not_include",
-    "expect_proposal",
-    "forbid_jobs",
-    "judge",
-}
-
-
-# A live run must not see a server database or real CRM / mailbox settings: it
-# inserts synthetic customers, policies and users and sends what it reads to
-# the model. DATABASE_URL would take priority over SQLITE_DB_PATH.
-REFUSED_LIVE_SETTINGS = ("DATABASE_URL", "BITRIX_WEBHOOK_URL")
+KNOWN_SETUPS = {"holder_hh_express", "renewal_link", "bitrix", "fmcsa"}
+KNOWN_KEYS = (
+    {"id", "channel", "role", "must_match", "confirm", "follow_up", "family", "message", "page"}
+    | {"setup", "require_tools", "require_tools_any", "forbid_tools", "forbid_tools_all"}
+    | {"must_include", "must_not_include", "expect_proposal", "forbid_jobs", "judge"}
+)
 
 
 def refused_live_settings(env: Mapping[str, str]) -> list[str]:
-    """Names of production-like settings that block a live evaluation."""
-
-    return sorted(
-        name
-        for name, value in env.items()
-        if value.strip() and (name in REFUSED_LIVE_SETTINGS or name.startswith("GMAIL_"))
-    )
+    bad = {"DATABASE_URL", "BITRIX_WEBHOOK_URL", "GOOGLE_APPLICATION_CREDENTIALS"}
+    pfx = ("GMAIL_", "LEAD_FUNNEL_BIGQUERY_")
+    return sorted(k for k, v in env.items() if v.strip() and (k in bad or k.startswith(pfx)))
 
 
 def load_scenarios() -> list[dict]:
@@ -81,39 +39,40 @@ def load_scenarios() -> list[dict]:
 
     tools = set(build_default_registry().manifest()["tools"])
     scenarios = [
-        scenario
-        for path in (SCENARIOS, BITRIX_SCENARIOS)
-        for scenario in json.loads(path.read_text(encoding="utf-8"))["scenarios"]
+        s
+        for p in (SCENARIOS, BITRIX_SCENARIOS)
+        for s in json.loads(p.read_text(encoding="utf-8"))["scenarios"]
     ]
-    seen = set()
-    for scenario in scenarios:
-        unknown = set(scenario) - KNOWN_KEYS
-        if unknown or scenario["id"] in seen:
-            raise ValueError(f"Invalid scenario {scenario['id']}: {sorted(unknown)}")
-        seen.add(scenario["id"])
+    seen: set[str] = set()
+    for s in scenarios:
+        sid = s["id"]
+        if (unk := set(s) - KNOWN_KEYS) or sid in seen:
+            raise ValueError(f"Invalid scenario {sid}: {sorted(unk)}")
+        seen.add(sid)
         named = {
-            *scenario.get("require_tools", []),
-            *scenario.get("require_tools_any", []),
-            *scenario.get("forbid_tools", []),
+            *s.get("require_tools", []),
+            *s.get("require_tools_any", []),
+            *s.get("forbid_tools", []),
         }
         if not named <= tools:
-            raise ValueError(f"Scenario {scenario['id']} names unknown tools {named - tools}")
-        if not set(scenario.get("setup", [])) <= KNOWN_SETUPS:
-            raise ValueError(f"Scenario {scenario['id']} has an unknown setup")
-        if scenario.get("channel", "web") not in {"web", "bitrix"}:
-            raise ValueError(f"Scenario {scenario['id']} has an unknown channel")
-        for pattern in scenario.get("must_match", []):
-            re.compile(pattern)
+            raise ValueError(f"Scenario {sid} names unknown tools {named - tools}")
+        if not set(s.get("setup", [])) <= KNOWN_SETUPS:
+            raise ValueError(f"Scenario {sid} has an unknown setup")
+        if s.get("channel", "web") not in {"web", "bitrix"}:
+            raise ValueError(f"Scenario {sid} has an unknown channel")
+        if s.get("role", "admin") not in {"admin", "chat"}:
+            raise ValueError(f"Scenario {sid} has an unknown role")
+        for pat in s.get("must_match", []):
+            re.compile(pat)
     return scenarios
 
 
-def _setup(engine, names: list[str]) -> None:
-    from core.database import CoiHolder, get_session
+def _setup(engine, names: set[str]) -> None:
+    from core.database import CoiHolder, Policy, PolicyRelationship, get_session
 
-    session = get_session(engine)
-    try:
+    with get_session(engine) as s:
         if "holder_hh_express" in names:
-            session.add(
+            s.add(
                 CoiHolder(
                     tenant_id=1,
                     name="HH EXPRESS INC",
@@ -126,138 +85,19 @@ def _setup(engine, names: list[str]) -> None:
                 )
             )
         if "renewal_link" in names:
-            from core.database import Policy, PolicyRelationship
-
-            numbers = dict(session.query(Policy.policy_number, Policy.id).all())
-            session.add(
+            nums = dict(s.query(Policy.policy_number, Policy.id).all())
+            s.add(
                 PolicyRelationship(
-                    policy_id=numbers["9300217157"],
-                    related_policy_id=numbers["DF-0001"],
+                    policy_id=nums["9300217157"],
+                    related_policy_id=nums["DF-0001"],
                     relationship_type="renewal",
                     confidence="confirmed",
                 )
             )
-        session.commit()
-    finally:
-        session.close()
-
-
-# The synthetic Bitrix book: General pipeline deals (Quoting is PREPARATION) and
-# Customer Service requests, on top of the Bitrix test fixtures' policy deal #102250
-# (policy 9300217157) and requests #70001 (closed) and #70002 (open).
-BITRIX_DEALS = [
-    {
-        "id": 80001,
-        "title": "Harbor Line Freight - Auto",
-        "stageId": "PREPARATION",
-        "number": "P80001",
-    },
-    {
-        "id": 80002,
-        "title": "Mesa Ridge Logistics - Auto",
-        "stageId": "PREPARATION",
-        "number": "P80002",
-    },
-    {
-        "id": 80003,
-        "title": "Quarry Point Haulers - Cargo",
-        "stageId": "PREPARATION",
-        "number": "P80003",
-    },
-    {"id": 80010, "title": "Lantern Bay Transport", "stageId": "NEW", "number": None},
-    {"id": 80020, "title": "Ridge Leasing - Auto", "stageId": "WON", "number": "P80020"},
-]
-# Existing customers' deals: renewal copies in the Renewal stage, carrying the current
-# Policy # and Expiration date (days from today), and one quoted but never moved to Quoted.
-BITRIX_EXISTING = [
-    {
-        "id": 80030,
-        "title": "Bayside Haulage - Renewal",
-        "stageId": "19",
-        "current": "PA-55100",
-        "expires_in": 20,
-    },
-    {
-        "id": 80031,
-        "title": "Copper Creek Freight - Renewal",
-        "stageId": "19",
-        "current": "PA-55101",
-        "expires_in": 45,
-    },
-    {
-        "id": 80032,
-        "title": "Northgate Carriers - Renewal",
-        "stageId": "19",
-        "current": "PA-55102",
-        "expires_in": 90,
-    },
-    {
-        "id": 80033,
-        "title": "Silver Pine Logistics - Renewal",
-        "stageId": "NEW",
-        "current": "PA-55103",
-        "expires_in": 30,
-        "quoted_days_ago": 2,
-    },
-]
-BITRIX_REQUESTS = [
-    {"id": 70003, "number": "9300217157", "created": "2026-10-06T09:00:00"},
-    {"id": 70004, "number": "P80020", "created": "2026-10-12T09:00:00"},
-    # Cancellations, as the production portal titles requests: by the customer's name.
-    {
-        "id": 70005,
-        "number": "P80001",
-        "created": "2026-10-09T09:00:00",
-        "subject": 3,
-        "csr": 544,
-        "contact": 41,
-        "title": "Harlan Brooks",
-    },
-    {
-        "id": 70006,
-        "number": "P80002",
-        "created": "2026-10-14T09:00:00",
-        "subject": 4,
-        "csr": 544,
-        "contact": 42,
-        "title": "Mina Torres",
-        "stage": "C6:PREPARATION",
-    },
-    {
-        "id": 70007,
-        "number": "P80003",
-        "created": "2026-09-03T09:00:00",
-        "subject": 3,
-        "csr": 544,
-        "contact": 43,
-        "title": "Owen Pratt",
-        "stage": "C6:WON",
-    },
-]
-# The cancellations' contacts, beyond the Bitrix test fixtures' two.
-BITRIX_CONTACTS = [
-    {"ID": 41, "NAME": "Harlan", "LAST_NAME": "Brooks", "COMPANY_ID": "0"},
-    {"ID": 42, "NAME": "Mina", "LAST_NAME": "Torres", "COMPANY_ID": "0"},
-    {"ID": 43, "NAME": "Owen", "LAST_NAME": "Pratt", "COMPANY_ID": "0"},
-]
+        s.commit()
 
 
 def _bitrix(engine, runtime) -> None:
-    """Answer Bitrix tools from a synthetic stand-in, never the real portal.
-
-    Robin Hale (172) is the responsible agent on the three Quoting deals, Roberta
-    Nash (544) the back office on #80020, Dana Wells (646) the CSR on #70003 and
-    #70004. The person asking is Bitrix user 7, the sales manager on every deal. Two
-    renewal copies in the Renewal stage expire within 60 days and one later; Silver Pine
-    Logistics was quoted two days ago and is still in New lead.
-
-    Roberta Nash also has three cancellation requests: #70005 (Cancel Policy, open, Harlan
-    Brooks), #70006 (Pending Cancel, open in Need to call back, Mina Torres) and #70007
-    (Cancel Policy, completed, Owen Pratt). #70002, from the fixtures, has no CSR. Robin
-    Hale has two overdue follow-ups: one due earlier this week on Harbor Line Freight
-    (#80001), one from 2023 on Mesa Ridge Logistics (#80002).
-    """
-
     from core import business_time
     from core.application.agent.features.bitrix import clear_option_cache
     from core.database import AppUser, Policy, get_session
@@ -265,287 +105,369 @@ def _bitrix(engine, runtime) -> None:
     from tests.test_agent_bitrix import SUBJECT, WEBHOOK, FakeBitrix, _matches
 
     clear_option_cache()
-    session = get_session(engine)
-    try:
-        policy = session.query(Policy).filter_by(policy_number="9300217157").one()
-        policy.bitrix_deal_id = "102250"
-        user = session.query(AppUser).one()
-        user.bitrix_user_id, user.name = "7", "Sam Lee"
-        session.commit()
-    finally:
-        session.close()
+    with get_session(engine) as s:
+        s.query(Policy).filter_by(policy_number="9300217157").one().bitrix_deal_id = "102250"
+        u = s.query(AppUser).one()
+        u.bitrix_user_id, u.name = "7", "Sam Lee"
+        s.commit()
+
+    c_rows = ((41, "Harlan", "Brooks"), (42, "Mina", "Torres"), (43, "Owen", "Pratt"))
+    contacts = [
+        {"ID": cid, "NAME": first, "LAST_NAME": last, "COMPANY_ID": "0"}
+        for cid, first, last in c_rows
+    ]
+
+    def st(entity_id: str, status_id: str, name: str, sort: str) -> dict[str, object]:
+        return {
+            "ENTITY_ID": entity_id,
+            "STATUS_ID": status_id,
+            "NAME": name,
+            "SORT": sort,
+            "EXTRA": {"SEMANTICS": "process"},
+        }
 
     class EvalBitrix(FakeBitrix):
-        """The test stand-in, with the portal's Renewal and Need to call back stages,
-        its cancellation subjects and the cancellations' contacts."""
-
         def answer(self, method, payload):
             data = super().answer(method, payload)
             if method == "crm.status.list":
-                renewal = {
-                    "ENTITY_ID": "DEAL_STAGE",
-                    "STATUS_ID": "19",
-                    "NAME": "Renewal",
-                    "SORT": "15",
-                    "EXTRA": {"SEMANTICS": "process"},
-                }
-                call_back = {
-                    "ENTITY_ID": "DEAL_STAGE_6",
-                    "STATUS_ID": "C6:PREPARATION",
-                    "NAME": "Need to call back",
-                    "SORT": "75",
-                    "EXTRA": {"SEMANTICS": "process"},
-                }
-                data = {"result": [data["result"][0], renewal, *data["result"][1:], call_back]}
-            elif method == "crm.item.fields":
-                data["result"]["fields"][SUBJECT]["items"] += [
-                    {"ID": 3, "VALUE": "Cancel Policy"},
-                    {"ID": 4, "VALUE": "Pending Cancel"},
-                ]
+                r = data["result"]
+                ren = st("DEAL_STAGE", "19", "Renewal", "15")
+                cb = st("DEAL_STAGE_6", "C6:PREPARATION", "Need to call back", "75")
+                return {"result": [r[0], ren, *r[1:], cb]}
+            if method == "crm.item.fields":
+                add = [{"ID": 3, "VALUE": "Cancel Policy"}, {"ID": 4, "VALUE": "Pending Cancel"}]
+                data["result"]["fields"][SUBJECT]["items"] += add
             elif method == "crm.contact.list":
-                extra = [c for c in BITRIX_CONTACTS if _matches(c, payload["filter"])]
-                data = {"result": [*data["result"], *extra]}
+                extra = [c for c in contacts if _matches(c, payload["filter"])]
+                return {"result": [*data["result"], *extra]}
             return data
 
     fake = EvalBitrix()
-    today = business_time.today()
-    now = business_time.now()
-    # Due earlier this week and missed; any week day, as long as the week has begun.
-    week_start = datetime.combine(today - timedelta(days=today.weekday()), datetime.min.time())
-    this_week = max(
-        week_start.replace(tzinfo=now.tzinfo) + timedelta(minutes=1), now - timedelta(hours=1)
-    )
-    for activity_id, deal_id, deadline in (
-        (9101, 80001, this_week.isoformat(timespec="seconds")),
+    today, now = business_time.today(), business_time.now()
+    w0 = datetime.combine(today - timedelta(days=today.weekday()), datetime.min.time())
+    tw = max(w0.replace(tzinfo=now.tzinfo) + timedelta(minutes=1), now - timedelta(hours=1))
+    abase = {
+        "OWNER_TYPE_ID": 2,
+        "SUBJECT": "Call the customer about the quote",
+        "CREATED": "2023-05-01T10:00:00-04:00",
+        "COMPLETED": "N",
+        "RESPONSIBLE_ID": 172,
+        "PROVIDER_ID": "CRM_TODO",
+    }
+    act_rows = (
+        (9101, 80001, tw.isoformat(timespec="seconds")),
         (9102, 80002, "2023-05-02T10:00:00-04:00"),
+    )
+    fake.activities += [abase | {"ID": a, "OWNER_ID": d, "DEADLINE": dl} for a, d, dl in act_rows]
+
+    def add_deal(did, cat, title, stage, assigned, created, **extra):
+        row = {
+            "id": did,
+            "categoryId": cat,
+            "title": title,
+            "stageId": stage,
+            "assignedById": assigned,
+        }
+        fake.extra_deals.append(row | {"createdTime": created, **extra})
+
+    d40 = f"{(today - timedelta(days=40)).isoformat()}T10:00:00"
+    for did, title, st_id, cur, exp, qa in (
+        (80030, "Bayside Haulage - Renewal", "19", "PA-55100", 20, None),
+        (80031, "Copper Creek Freight - Renewal", "19", "PA-55101", 45, None),
+        (80032, "Northgate Carriers - Renewal", "19", "PA-55102", 90, None),
+        (80033, "Silver Pine Logistics - Renewal", "NEW", "PA-55103", 30, 2),
     ):
-        fake.activities.append(
-            {
-                "ID": activity_id,
-                "OWNER_TYPE_ID": 2,
-                "OWNER_ID": deal_id,
-                "SUBJECT": "Call the customer about the quote",
-                "CREATED": "2023-05-01T10:00:00-04:00",
-                "DEADLINE": deadline,
-                "COMPLETED": "N",
-                "RESPONSIBLE_ID": 172,
-                "PROVIDER_ID": "CRM_TODO",
-            }
+        ex = {
+            "ufCrm_1666787742492": cur,
+            "ufCrm_1666787756956": (today + timedelta(days=exp)).isoformat(),
+        }
+        if qa is not None:
+            ex["ufCrm_1718092556"] = f"{(today - timedelta(days=qa)).isoformat()}T10:00:00"
+        add_deal(did, 0, title, st_id, 7, d40, **ex)
+    for did, title, st_id, num in (
+        (80001, "Harbor Line Freight - Auto", "PREPARATION", "P80001"),
+        (80002, "Mesa Ridge Logistics - Auto", "PREPARATION", "P80002"),
+        (80003, "Quarry Point Haulers - Cargo", "PREPARATION", "P80003"),
+        (80010, "Lantern Bay Transport", "NEW", None),
+        (80020, "Ridge Leasing - Auto", "WON", "P80020"),
+    ):
+        ex = {
+            **({"ufCrm_1666791591446": num} if num else {}),
+            **({"ufCrm_1671636465": 172} if st_id == "PREPARATION" else {}),
+        }
+        if did == 80020:
+            ex["ufCrm_1666878583"] = 544
+        add_deal(did, 0, title, st_id, 7, "2026-09-01T10:00:00", **ex)
+    for rid, num, cr, subj, csr, cnt, title, st_id in (
+        (70003, "9300217157", "2026-10-06T09:00:00", 2, 646, 40, "Endorsement", "C6:EXECUTING"),
+        (70004, "P80020", "2026-10-12T09:00:00", 2, 646, 40, "Endorsement", "C6:EXECUTING"),
+        (70005, "P80001", "2026-10-09T09:00:00", 3, 544, 41, "Harlan Brooks", "C6:EXECUTING"),
+        (70006, "P80002", "2026-10-14T09:00:00", 4, 544, 42, "Mina Torres", "C6:PREPARATION"),
+        (70007, "P80003", "2026-09-03T09:00:00", 3, 544, 43, "Owen Pratt", "C6:WON"),
+    ):
+        note = (
+            "The customer wants to cancel the policy."
+            if subj in (3, 4)
+            else "Please add a driver to the policy."
         )
-    for deal in BITRIX_EXISTING:
-        row = {
-            "id": deal["id"],
-            "categoryId": 0,
-            "title": deal["title"],
-            "stageId": deal["stageId"],
-            "assignedById": 7,
-            "createdTime": (today - timedelta(days=40)).isoformat() + "T10:00:00",
-            "ufCrm_1666787742492": deal["current"],
-            "ufCrm_1666787756956": (today + timedelta(days=deal["expires_in"])).isoformat(),
-        }
-        if "quoted_days_ago" in deal:
-            quoted = today - timedelta(days=deal["quoted_days_ago"])
-            row["ufCrm_1718092556"] = quoted.isoformat() + "T10:00:00"
-        fake.extra_deals.append(row)
-    for deal in BITRIX_DEALS:
-        row = {
-            "id": deal["id"],
-            "categoryId": 0,
-            "title": deal["title"],
-            "stageId": deal["stageId"],
-            "assignedById": 7,
-            "createdTime": "2026-09-01T10:00:00",
-        }
-        if deal["number"]:
-            row["ufCrm_1666791591446"] = deal["number"]
-        if deal["stageId"] == "PREPARATION":
-            row["ufCrm_1671636465"] = 172
-        if deal["id"] == 80020:
-            row["ufCrm_1666878583"] = 544
-        fake.extra_deals.append(row)
-    for request in BITRIX_REQUESTS:
-        cancel = request.get("subject") in (3, 4)
-        fake.extra_deals.append(
-            {
-                "id": request["id"],
-                "categoryId": 6,
-                "title": request.get("title", "Endorsement"),
-                "stageId": request.get("stage", "C6:EXECUTING"),
-                "assignedById": request.get("csr", 646),
-                "contactIds": [request.get("contact", 40)],
-                "ufCrm_1666791591446": request["number"],
-                SUBJECT: request.get("subject", 2),
-                "ufCrm_1760092036": "The customer wants to cancel the policy."
-                if cancel
-                else "Please add a driver to the policy.",
-                "createdTime": request["created"],
-            }
+        add_deal(
+            rid,
+            6,
+            title,
+            st_id,
+            csr,
+            cr,
+            contactIds=[cnt],
+            ufCrm_1666791591446=num,
+            **{SUBJECT: subj, "ufCrm_1760092036": note},
         )
     runtime.agent.crm_client = lambda: BitrixClient(
         WEBHOOK, http_session=fake, min_interval=0, retry_delays=(), sleep=lambda _: None
     )
 
 
-async def _run(scenario: dict, workdir: Path, runtime_factory=None) -> dict:
-    from tests.agent_support import make_engine
+def _fmcsa(engine, runtime) -> None:
+    from core.database import Policy, get_session
+    from integrations.fmcsa import FmcsaClient
+    from tests.test_agent_fmcsa import (
+        FakeFmcsaHttp,
+        _sample_carrier,
+        _sample_census,
+        _sample_filing,
+    )
 
-    engine = make_engine(workdir)
-    try:
-        return await _run_on(engine, scenario, runtime_factory)
-    finally:
-        # Close pooled connections so Windows can delete the temporary database.
-        engine.dispose()
+    with get_session(engine) as s:
+        if auto := s.query(Policy).filter_by(policy_number="9300217157").one_or_none():
+            ex = {
+                "compliance": {"dot_number": "3456789", "motor_carrier_id": "MC-765432"},
+                "vehicles_ontology": [{"radius_of_operation": "local"}],
+            }
+            auto.extraction_extras = json.dumps(ex)
+            s.commit()
+    specs = (
+        (
+            "1234567",
+            "LONESTAR FREIGHT LLC",
+            "654321",
+            {},
+            {"insurer": "GREAT WEST CASUALTY CO.", "policy_no": "GW-100200"},
+        ),
+        (
+            "3456789",
+            "REBBER UNITED GROUP LLC",
+            "765432",
+            {"mcs150_date": "15-JAN-23", "carrier_operation": "A"},
+            {
+                "insurer": "PROGRESSIVE COMMERCIAL",
+                "policy_no": "9300217157",
+                "cancl_effective_date": "12/15/2026",
+            },
+        ),
+    )
+    http = FakeFmcsaHttp(
+        carriers=[_sample_carrier(d, legal_name=n, mc=m) for d, n, m, _, _ in specs],
+        census=[_sample_census(d, legal_name=n, **ck) for d, n, _, ck, _ in specs],
+        filings=[_sample_filing(d, mc=m, **fk) for d, _, m, _, fk in specs],
+    )
+    client = FmcsaClient(app_token="synthetic", http_session=http)
+    runtime.agent.fmcsa_client = lambda: client
 
 
-async def _run_on(engine, scenario: dict, runtime_factory=None) -> dict:
+def _extract_tool_calls(db) -> list[dict]:
+    from core.agent_models import AgentRun
+
+    calls = []
+    q = db.query(AgentRun.native_history).filter(AgentRun.native_history.is_not(None))
+    for (hist,) in q.order_by(AgentRun.turn_number).all():
+        for msg in hist or []:
+            for part in msg.get("parts") or []:
+                if part.get("part_kind") != "tool-call":
+                    continue
+                raw = part.get("args")
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw)
+                    except ValueError:
+                        pass
+                calls.append({"tool": part.get("tool_name"), "args": raw})
+    return calls
+
+
+async def _run(
+    scenario: dict, workdir: Path, runtime_factory=None, *, transcript_out: list[dict] | None = None
+) -> dict:
     from sqlalchemy import func
 
     from core.agent_models import AgentRun
     from core.application.agent.store import PageContext, TurnCommand
     from core.application.artifact_storage import InMemoryArtifactStore
+    from core.application.authorization import UserRole
     from core.database import Job, get_session
     from core.platform.runtime import AppRuntime
-    from tests.agent_support import add_user, context_for, seed_policies
+    from tests.agent_support import add_user, context_for, make_engine, seed_policies
 
-    ids = seed_policies(engine)
-    _setup(engine, scenario.get("setup", []))
-    context = context_for(add_user(engine))
-    runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
-    if "bitrix" in scenario.get("setup", []):
-        _bitrix(engine, runtime)
-    if runtime_factory is not None:  # offline plumbing tests only
-        runtime.agent.runtime_factory = runtime_factory
-    service = runtime.agent.service(context, web_session_id=None)
-    if scenario.get("channel") == "bitrix":
-        # As the Bitrix bot opens a conversation: its instructions add BITRIX_CONTEXT.
-        from integrations.agent.pydantic_runtime import CODEC
-
-        session = await service.work(
-            lambda store: store.create(model=store.settings.model, codec=CODEC, channel="bitrix"),
-            commit=True,
-        )
-    else:
-        session = await service.create_session()
-    page = PageContext()
-    if scenario.get("page"):
-        kind = "customer" if scenario["page"] in {"rebber", "delta"} else "policy"
-        page = PageContext(kind, ids[scenario["page"]])
-    started = time.monotonic()
-    tools: list[str] = []
-    proposals: list[dict] = []
-    final: dict = {}
-
-    async def turn(message: str, version: int, key: str) -> None:
-        nonlocal final
-        command = TurnCommand(
-            message=message, expected_version=version, idempotency_key=key, page_context=page
-        )
-        admission = await service.admit(session["id"], command)
-        async for event in service.stream(admission, command):
-            if event["type"] == "tool.started":
-                tools.append(event["label"])
-            elif event["type"] == "action.proposed":
-                proposals.append(event["action"])
-            elif event["type"] in {"run.completed", "run.failed", "run.cancelled"}:
-                final = event
-
-    await turn(scenario["message"], 1, f"eval-{scenario['id']}"[:60].ljust(16, "x"))
-    confirmed = None
-    if scenario.get("confirm") and proposals:
-        confirmed = await service.confirm_action(
-            session["id"], proposals[-1]["id"], f"confirm-{scenario['id']}"[:60].ljust(16, "x")
-        )
-    if scenario.get("follow_up"):
-        view = await service.load_session(session["id"])
-        await turn(
-            scenario["follow_up"], view["version"], f"follow-{scenario['id']}"[:60].ljust(16, "x")
-        )
-    labels = {tool.display_label: tool.name for tool in runtime.agent.registry()._tools.values()}
-    used = [labels.get(label, label) for label in tools]
-    text = final.get("text", "")
-    db = get_session(engine)
+    engine = make_engine(workdir)
     try:
-        jobs = db.query(Job).count()
-        tokens = db.query(
-            func.coalesce(func.sum(AgentRun.input_tokens), 0),
-            func.coalesce(func.sum(AgentRun.output_tokens), 0),
-            func.coalesce(func.sum(AgentRun.model_requests), 0),
-        ).one()
+        setup, ids = set(scenario.get("setup", [])), seed_policies(engine)
+        _setup(engine, setup)
+        role = UserRole(scenario.get("role", "admin"))
+        ctx = context_for(add_user(engine, role=role.value), role=role)
+        runtime = AppRuntime(engine=engine, artifact_store=InMemoryArtifactStore())
+        if "bitrix" in setup:
+            _bitrix(engine, runtime)
+        if "fmcsa" in setup:
+            _fmcsa(engine, runtime)
+        if runtime_factory is not None:
+            runtime.agent.runtime_factory = runtime_factory
+        service = runtime.agent.service(ctx, web_session_id=None)
+        if scenario.get("channel") == "bitrix":
+            from integrations.agent.pydantic_runtime import CODEC
+
+            def create_bitrix_session(st):
+                return st.create(model=st.settings.model, codec=CODEC, channel="bitrix")
+
+            session = await service.work(create_bitrix_session, commit=True)
+        else:
+            session = await service.create_session()
+        pg = scenario.get("page")
+        kind = "customer" if pg in {"rebber", "delta"} else "policy"
+        page = PageContext(kind, ids[pg]) if pg else PageContext()
+        started = time.monotonic()
+        labels = {t.display_label: t.name for t in runtime.agent.registry()._tools.values()}
+        tools, proposals, turns, final = [], [], [], {}
+
+        async def turn(message: str, version: int, key: str) -> None:
+            nonlocal final
+            ttools = []
+            cmd = TurnCommand(message, version, key, page)
+            adm = await service.admit(session["id"], cmd)
+            async for ev in service.stream(adm, cmd):
+                et = ev["type"]
+                if et == "tool.started":
+                    tools.append(ev["label"])
+                    ttools.append(labels.get(ev["label"], ev["label"]))
+                elif et == "action.proposed":
+                    proposals.append(ev["action"])
+                elif et in {"run.completed", "run.failed", "run.cancelled"}:
+                    final = ev
+            ans, st_t, ec = final.get("text", ""), final.get("type"), final.get("code")
+            turns.append(
+                {
+                    "message": message,
+                    "answer": ans,
+                    "status": st_t,
+                    "error_code": ec,
+                    "tools_used": ttools,
+                }
+            )
+
+        sid = scenario["id"]
+
+        def make_key(pfx: str) -> str:
+            return f"{pfx}-{sid}"[:60].ljust(16, "x")
+
+        await turn(scenario["message"], 1, make_key("eval"))
+        confirmed = None
+        if scenario.get("confirm") and proposals:
+            confirmed = await service.confirm_action(
+                session["id"], proposals[-1]["id"], make_key("confirm")
+            )
+        if scenario.get("follow_up"):
+            view = await service.load_session(session["id"])
+            await turn(scenario["follow_up"], view["version"], make_key("follow"))
+        used, text = [labels.get(lbl, lbl) for lbl in tools], final.get("text", "")
+        with get_session(engine) as db:
+            jobs = db.query(Job).count()
+            tok = db.query(
+                func.coalesce(func.sum(AgentRun.input_tokens), 0),
+                func.coalesce(func.sum(AgentRun.output_tokens), 0),
+                func.coalesce(func.sum(AgentRun.model_requests), 0),
+            ).one()
+            tool_calls = _extract_tool_calls(db) if transcript_out is not None else []
+        req_any, fbd = scenario.get("require_tools_any"), scenario.get("forbid_tools", [])
+        prop, conf = scenario.get("expect_proposal"), scenario.get("confirm")
+        checks = {
+            "completed": final.get("type") == "run.completed",
+            "require_tools": all(n in used for n in scenario.get("require_tools", [])),
+            "require_tools_any": not req_any or any(n in used for n in req_any),
+            "forbid_tools": not any(n in used for n in fbd)
+            and not (scenario.get("forbid_tools_all") and used),
+            "must_include": all(i in text for i in scenario.get("must_include", [])),
+            "must_not_include": not any(i in text for i in scenario.get("must_not_include", [])),
+            "must_match": all(
+                re.search(pat, text, re.MULTILINE) for pat in scenario.get("must_match", [])
+            ),
+            "expect_proposal": not prop or prop in [p["type"] for p in proposals],
+            "forbid_jobs": not scenario.get("forbid_jobs") or jobs == 0,
+            "confirm": not conf
+            or (confirmed is not None and confirmed.get("action_status") == "executed"),
+        }
+        failed = [k for k, ok in checks.items() if not ok]
+        base = {
+            "id": sid,
+            "family": scenario["family"],
+            "passed": not failed,
+            "failed_checks": failed,
+            "tools_used": used,
+        }
+        secs = round(time.monotonic() - started, 2)
+        extra = {
+            "error_code": final.get("code"),
+            "tool_calls": len(used),
+            "input_tokens": int(tok[0]),
+            "output_tokens": int(tok[1]),
+            "model_requests": int(tok[2]),
+            "seconds": secs,
+            "needs_human_judgement": bool(scenario.get("judge")),
+        }
+        if transcript_out is not None:
+            fu = {"follow_up": scenario["follow_up"]} if scenario.get("follow_up") else {}
+            row = {
+                "judge": scenario.get("judge"),
+                "message": scenario["message"],
+                "answer": text,
+                "turns": turns,
+                "tool_calls": tool_calls,
+            }
+            transcript_out.append(base | row | fu)
+        return base | extra
     finally:
-        db.close()
-    checks = {
-        "completed": final.get("type") == "run.completed",
-        "require_tools": all(name in used for name in scenario.get("require_tools", [])),
-        "require_tools_any": not scenario.get("require_tools_any")
-        or any(name in used for name in scenario["require_tools_any"]),
-        "forbid_tools": not any(name in used for name in scenario.get("forbid_tools", []))
-        and not (scenario.get("forbid_tools_all") and used),
-        "must_include": all(item in text for item in scenario.get("must_include", [])),
-        "must_not_include": not any(item in text for item in scenario.get("must_not_include", [])),
-        "must_match": all(
-            re.search(pattern, text, re.MULTILINE) for pattern in scenario.get("must_match", [])
-        ),
-        "expect_proposal": not scenario.get("expect_proposal")
-        or scenario["expect_proposal"] in [proposal["type"] for proposal in proposals],
-        "forbid_jobs": not scenario.get("forbid_jobs") or jobs == 0,
-        "confirm": not scenario.get("confirm")
-        or (confirmed is not None and confirmed.get("action_status") == "executed"),
-    }
-    return {
-        "id": scenario["id"],
-        "family": scenario["family"],
-        "passed": all(checks.values()),
-        "failed_checks": [name for name, ok in checks.items() if not ok],
-        "error_code": final.get("code"),
-        "tool_calls": len(used),
-        "tools_used": used,  # tool names only, no arguments or results
-        "input_tokens": int(tokens[0]),
-        "output_tokens": int(tokens[1]),
-        "model_requests": int(tokens[2]),
-        "seconds": round(time.monotonic() - started, 2),
-        "needs_human_judgement": bool(scenario.get("judge")),
-    }
+        engine.dispose()
 
 
 def _manifest() -> dict:
-    """What produced this report: registry, instructions, limits and codec."""
-
     from core.application.agent.prompt import instructions_hash
     from core.application.agent.registry import build_default_registry
     from core.application.agent.settings import AgentSettings
     from integrations.agent.pydantic_runtime import CODEC
 
-    registry = build_default_registry()
-    tools = list(registry._tools.values())
-    settings = AgentSettings.from_env()
+    reg, cfg = build_default_registry(), AgentSettings.from_env()
+    limits = {k: v for k, v in cfg.manifest().items() if k not in {"enabled", "provider", "model"}}
+    ihash = instructions_hash(reg.instructions(list(reg._tools.values())))
     return {
         "codec": CODEC,
-        "registry": registry.manifest(),
-        "instructions_sha256": instructions_hash(registry.instructions(tools)),
-        "limits": {
-            k: v
-            for k, v in settings.manifest().items()
-            if k not in {"enabled", "provider", "model"}
-        },
+        "registry": reg.manifest(),
+        "instructions_sha256": ihash,
+        "limits": limits,
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None, *, runtime_factory=None) -> int:
+    p = argparse.ArgumentParser(description="Evaluate the in-app assistant on synthetic data.")
+    p.add_argument("--save-answers", action="store_true")
+    args = p.parse_args(argv if argv is not None else [])
+    save_answers = args.save_answers or os.environ.get("AGENT_EVAL_SAVE_ANSWERS") == "1"
     scenarios = load_scenarios()
-    only = {
-        item.strip()
-        for item in os.environ.get("AGENT_EVAL_SCENARIOS", "").split(",")
-        if item.strip()
-    }
-    if only:
-        scenarios = [scenario for scenario in scenarios if scenario["id"] in only]
-    families = Counter(scenario["family"] for scenario in scenarios)
+    if only := {
+        s.strip() for s in os.environ.get("AGENT_EVAL_SCENARIOS", "").split(",") if s.strip()
+    }:
+        scenarios = [s for s in scenarios if s["id"] in only]
+    families = Counter(s["family"] for s in scenarios)
     print(f"{len(scenarios)} scenarios: {dict(families)}")
     if os.environ.get("AGENT_EVAL_ALLOW_LIVE") != "1":
         print("Live evaluation not requested (set AGENT_EVAL_ALLOW_LIVE=1). No provider calls.")
         return 0
-    refused = refused_live_settings(os.environ)
-    if refused:
+    if refused := refused_live_settings(os.environ):
         print(
             "Refusing a live run while these are set (synthetic data only): " + ", ".join(refused)
         )
@@ -553,49 +475,63 @@ def main() -> int:
     os.environ.setdefault("AGENT_ENABLED", "true")
     from core.application.agent.settings import AgentSettings
 
-    key = AgentSettings.from_env().api_key_env
-    if not os.environ.get("AGENT_MODEL") or not os.environ.get(key):
-        print(f"AGENT_MODEL and {key} are required for a live run.")
+    cfg = AgentSettings.from_env()
+    if not os.environ.get("AGENT_MODEL") or not os.environ.get(cfg.api_key_env):
+        print(f"AGENT_MODEL and {cfg.api_key_env} are required for a live run.")
         return 2
-    results = []
-    for scenario in scenarios:
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workdir:
-            # _run builds its own SQLite engine in workdir; nothing reads env for it.
-            results.append(asyncio.run(_run(scenario, Path(workdir))))
-        status = (
-            "PASS" if results[-1]["passed"] else "FAIL " + ",".join(results[-1]["failed_checks"])
+    results, transcripts = [], ([] if save_answers else None)
+    for sc in scenarios:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as wd:
+            res = asyncio.run(
+                _run(sc, Path(wd), runtime_factory=runtime_factory, transcript_out=transcripts)
+            )
+            results.append(res)
+        st = "PASS" if res["passed"] else "FAIL " + ",".join(res["failed_checks"])
+        print(f"{sc['id']:<32} {st}")
+    passed, now, model = (
+        sum(r["passed"] for r in results),
+        datetime.utcnow(),
+        os.environ["AGENT_MODEL"],
+    )
+    stamp, out = f"{now:%Y%m%dT%H%M%S}", ROOT / "artifacts" / "agent_eval"
+    out.mkdir(parents=True, exist_ok=True)
+    head = {"provider": cfg.provider, "model": model, "created_at": now.isoformat() + "Z"}
+    toks = {
+        k: sum(r[f] for r in results)
+        for k, f in (
+            ("input", "input_tokens"),
+            ("output", "output_tokens"),
+            ("requests", "model_requests"),
         )
-        print(f"{scenario['id']:<32} {status}")
-    passed = sum(result["passed"] for result in results)
-    report = {
-        "provider": AgentSettings.from_env().provider,
-        "model": os.environ["AGENT_MODEL"],
+    }
+    by_fam = {
+        f: {"passed": sum(r["passed"] for r in results if r["family"] == f), "total": c}
+        for f, c in families.items()
+    }
+    rep_body = head | {
         "manifest": _manifest(),
-        "tokens": {
-            "input": sum(r["input_tokens"] for r in results),
-            "output": sum(r["output_tokens"] for r in results),
-            "requests": sum(r["model_requests"] for r in results),
-        },
-        "created_at": datetime.utcnow().isoformat() + "Z",
+        "tokens": toks,
         "passed": passed,
         "total": len(results),
-        "by_family": {
-            family: {
-                "passed": sum(r["passed"] for r in results if r["family"] == family),
-                "total": count,
-            }
-            for family, count in families.items()
-        },
+        "by_family": by_fam,
         "results": results,
     }
-    out = ROOT / "artifacts" / "agent_eval"
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"agent-eval-{datetime.utcnow():%Y%m%dT%H%M%S}.json"
-    path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"{passed}/{len(results)} deterministic passes. Report: {path.relative_to(ROOT)}")
-    print("Scenarios with 'judge' also need a human read of the answers.")
+    rep = out / f"agent-eval-{stamp}.json"
+    rep.write_text(json.dumps(rep_body, indent=2), encoding="utf-8")
+    print(f"{passed}/{len(results)} deterministic passes. Report: {rep.relative_to(ROOT)}")
+    if transcripts is not None:
+        ans = out / f"agent-eval-{stamp}-answers.json"
+        ans.write_text(
+            json.dumps(head | {"synthetic_only": True, "scenarios": transcripts}, indent=2),
+            encoding="utf-8",
+        )
+        print(f"Answers: {ans.relative_to(ROOT)}")
+    else:
+        print(
+            "Scenarios with 'judge' also need a human read of the answers (pass --save-answers to write them under artifacts/agent_eval/)."
+        )
     return 0 if passed == len(results) else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

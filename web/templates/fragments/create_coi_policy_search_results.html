@@ -1,15 +1,14 @@
-{% if coi.search_results %}
-<ul class="coi-combobox-options" role="listbox" aria-label="Matching policies">
+<ul id="create-coi-search-listbox" class="coi-combobox-options" role="listbox" aria-label="Matching policies"{% if not coi.search_results %} hidden{% endif %}>
   {% for policy in coi.search_results %}
   <li role="presentation">
-    <form hx-boost="false" method="post" action="{{ policy.select_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ policy.select_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
+    <form role="none" hx-boost="false" method="post" action="{{ policy.select_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ policy.select_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="policy_id" value="{{ policy.policy_id }}">
       {% for selected in coi.selected_holder_names %}
       <input type="hidden" name="holder" value="{{ selected }}">
       {% endfor %}
       <input type="hidden" name="mode" value="{{ coi.mode }}">
-      <button type="submit" role="option" class="coi-combobox-option{% if coi.selected_policy_id == policy.policy_id %} is-selected{% endif %}" aria-selected="{{ 'true' if coi.selected_policy_id == policy.policy_id else 'false' }}">
+      <button type="submit" role="option" tabindex="-1" class="coi-combobox-option{% if coi.selected_policy_id == policy.policy_id %} is-selected{% endif %}" aria-selected="{{ 'true' if coi.selected_policy_id == policy.policy_id else 'false' }}">
         <strong>{{ policy.policy_number }}</strong>
         <span>{{ policy.insured_name }} · {{ policy.carrier }} · {{ policy.status }}</span>
       </button>
@@ -17,9 +16,10 @@
   </li>
   {% endfor %}
 </ul>
+{% if coi.search_results %}
 {% if coi.search_query and coi.search_total > coi.search_results | length %}
-<p class="coi-combobox-more" role="note">Showing {{ coi.search_results | length }} of {{ coi.search_total }} matches. Keep typing to narrow the list.</p>
+<p class="coi-combobox-more" role="status" aria-live="polite">Showing {{ coi.search_results | length }} of {{ coi.search_total }} matches. Keep typing to narrow the list.</p>
 {% endif %}
 {% else %}
-<p class="coi-combobox-empty" aria-live="polite">No policies match{% if coi.search_query %} “{{ coi.search_query }}”{% endif %}.</p>
+<p class="coi-combobox-empty" role="status" aria-live="polite">No policies match{% if coi.search_query %} “{{ coi.search_query }}”{% endif %}.</p>
 {% endif %}

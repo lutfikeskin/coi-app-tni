@@ -1,4 +1,4 @@
-<div id="create-coi-operations-section" class="coi-ops-subsection" aria-labelledby="create-coi-ops-heading"{% if operations_oob %} hx-swap-oob="outerHTML"{% endif %}>
+<section id="create-coi-operations-section" class="coi-ops-subsection" aria-labelledby="create-coi-ops-heading"{% if operations_oob %} hx-swap-oob="outerHTML"{% endif %}>
   <div class="coi-subsection-heading">
     <h4 id="create-coi-ops-heading">Operations Description</h4>
     <button
@@ -10,7 +10,7 @@
       hx-include="#create-coi-generate-form, #create-coi-type-radios"
       hx-vals='{"reset_description": "1"}'
       title="Reset description from policy defaults"
-    >Reset</button>
+    >Reset<span class="visually-hidden"> operations description</span></button>
   </div>
   <label for="coi-description" class="visually-hidden">Operations description</label>
   <textarea id="coi-description" name="description" rows="6" data-coi-description-input>{{ coi.compose.description }}</textarea>
@@ -35,4 +35,4 @@
       {% endfor %}
     </datalist>
   </label>
-</div>
+</section>

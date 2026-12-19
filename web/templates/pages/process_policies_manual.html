@@ -10,14 +10,14 @@
 <p><a href="{{ manual_entry.back_href }}">Back to Process Policies</a></p>
 
 {% if manual_entry.error %}
-<p class="form-notice notice-warning" role="status">{{ manual_entry.error }}</p>
+<p class="form-notice notice-warning" role="alert">{{ manual_entry.error }}</p>
 {% endif %}
 
-<form hx-boost="false" method="post" action="{{ manual_entry.action }}" class="review-save-form" data-dirty-leave-guard>
+<form hx-boost="false" method="post" action="{{ manual_entry.action }}" class="review-save-form" data-dirty-leave data-dirty-leave-message="You have unsaved manual policy details. Leave without saving?">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
   <section class="record-section" aria-labelledby="manual-entry-fields-heading">
-    <div class="section-heading"><h3 id="manual-entry-fields-heading">Policy details</h3></div>
+    <div class="section-heading"><h2 id="manual-entry-fields-heading">Policy details</h2></div>
     <div class="policy-editor">
       {% for field in manual_entry.fields %}
       <label class="{% if field.error %}has-error{% endif %}">
@@ -27,7 +27,7 @@
           name="{{ field.name }}"
           value="{{ field.value }}"
           {% if field.name in ('policy_number', 'insured_name') %}required{% endif %}
-          {% if field.error %}aria-describedby="error-{{ field.name }}"{% endif %}
+          {% if field.error %}aria-invalid="true" aria-describedby="error-{{ field.name }}"{% endif %}
         >
         {% if field.error %}<span class="field-error" id="error-{{ field.name }}" role="alert">{{ field.error }}</span>{% endif %}
       </label>

@@ -39,11 +39,13 @@ CODE_LENGTH = 8
 CODE_TTL = timedelta(minutes=10)
 
 LinkOutcome = Literal["linked", "invalid", "taken", "not_allowed"]
-# Anything shaped like a code, written as "ABCD-2345", "ABCD 2345" or "ABCD2345".
-# A lookahead, so "link ABCD-2345" yields both "link ABCD" and "ABCD-2345".
-_CODE_SHAPE = re.compile(
-    r"(?<![0-9A-Z])(?=([0-9A-Z]{4}[- ]?[0-9A-Z]{4})(?![0-9A-Z]))", re.IGNORECASE
-)
+# Anything shaped like a code: 8 characters from CODE_ALPHABET with optional
+# spaces or hyphens anywhere between them ("ABCD-2345", "ABCD  2345", "AB-CD-23-45").
+# Shared by normalize_code and codes_in so every spelling that could link (or be
+# read in a group and retyped) is cancelled at once.
+_CODE_PATTERN = rf"[{CODE_ALPHABET}](?:[- ]*[{CODE_ALPHABET}]){{{CODE_LENGTH - 1}}}"
+_CODE_SHAPE = re.compile(rf"(?<![0-9A-Z])(?=({_CODE_PATTERN})(?![0-9A-Z]))", re.IGNORECASE)
+_CODE_EXACT = re.compile(rf"^{_CODE_PATTERN}$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -54,12 +56,12 @@ class LinkStatus:
 
 
 def normalize_code(value: str) -> str | None:
-    """``abcd-2345`` and ``ABCD 2345`` both become ``ABCD2345``; anything else is None."""
+    """``abcd-2345``, ``ABCD 2345`` and ``AB-CD-23-45`` become ``ABCD2345``; anything else is None."""
 
-    cleaned = "".join(character for character in value.upper() if character not in "- ")
-    if len(cleaned) != CODE_LENGTH or any(ch not in CODE_ALPHABET for ch in cleaned):
+    stripped = value.strip().upper()
+    if _CODE_EXACT.fullmatch(stripped) is None:
         return None
-    return cleaned
+    return stripped.replace("-", "").replace(" ", "")
 
 
 def codes_in(text: str) -> frozenset[str]:

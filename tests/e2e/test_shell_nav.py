@@ -191,3 +191,56 @@ def test_streamlit_visual_shell_reflows_without_page_overflow(admin_page, base_u
     assert metrics["overflow"] <= 1
     if width >= 821:
         assert metrics["pageOverflowY"] <= 1
+
+
+def test_collapsed_rail_flyouts_and_geometry_stay_within_rail(admin_page, base_url):
+    admin_page.set_viewport_size({"width": 1280, "height": 640})
+    admin_page.goto(f"{base_url}/dashboard")
+    admin_page.evaluate("localStorage.removeItem('tni.nav.collapsed')")
+    admin_page.reload()
+
+    # Ctrl+B toggles collapsed icon rail cleanly.
+    admin_page.keyboard.press("Control+b")
+    expect(admin_page.locator("body")).to_have_class("nav-collapsed")
+    expect(admin_page.locator(".rail-brand-toggle")).to_be_focused()
+
+    # Settings & Log out stay inside the 68px rail width and 640px viewport height.
+    bounds = admin_page.evaluate(
+        """() => {
+          const rail = document.querySelector('#shell-nav').getBoundingClientRect();
+          const actions = [...document.querySelectorAll('.identity-actions a, .identity-actions button')]
+            .map(el => el.getBoundingClientRect());
+          return {
+            railRight: rail.right,
+            viewportHeight: window.innerHeight,
+            maxRight: Math.max(...actions.map(r => r.right)),
+            maxBottom: Math.max(...actions.map(r => r.bottom)),
+          };
+        }"""
+    )
+    assert bounds["maxRight"] <= bounds["railRight"] + 1
+    assert bounds["maxBottom"] <= bounds["viewportHeight"]
+
+    # Clicking Create Documents while collapsed opens the floating flyout with reachable links.
+    summary = admin_page.locator(".nav-group > summary")
+    summary.click()
+    coi_link = admin_page.locator('.nav-group-children a[href="/coi/create"]')
+    expect(coi_link).to_be_visible()
+
+    # Escape closes the flyout and returns focus to the Create Documents trigger.
+    admin_page.keyboard.press("Escape")
+    expect(coi_link).to_be_hidden()
+    expect(summary).to_be_focused()
+
+    # Clicking a flyout destination navigates and closes the flyout.
+    summary.click()
+    expect(coi_link).to_be_visible()
+    coi_link.click()
+    admin_page.wait_for_url("**/coi/create")
+    expect(coi_link).to_be_hidden()
+
+    # Hovering Open Sidebar renders crisp white tooltip text (not muted gray).
+    brand = admin_page.locator(".rail-brand-toggle")
+    brand.hover()
+    tip_color = brand.locator(".rail-popover").evaluate("el => getComputedStyle(el).color")
+    assert tip_color == "rgb(255, 255, 255)"

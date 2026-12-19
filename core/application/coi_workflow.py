@@ -18,11 +18,12 @@ from core.coi_draft_operations import COIDraftOperationService, validate_recipie
 from core.coi_payload import COIService
 from core.collection_compare import additional_interest_compare_sig
 from core.database import DocumentIssuance, Policy
-from core.policy_limits import format_policy_limits, resolve_policy_limits
-from core.telemetry import TelemetryService, new_correlation_id
+from core.telemetry import TelemetryService
 from modules.coi import COIGenerator
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS
 from modules.coi.holders import build_full_address
+from policyextract._util.ids import new_correlation_id
+from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 
@@ -63,6 +64,8 @@ class COIGeneratedInterest:
     state: str = ""
     zip_code: str = ""
     interest_type: str = "Certificate Holder"
+    # Issued to the named insured itself: an issuance, not an interest on the policy.
+    own_name: bool = False
 
 
 @dataclass(frozen=True)
@@ -484,6 +487,18 @@ def validate_coi_generation(
             errors.append("General Liability is selected but limits are missing.")
     if p_data.get("has_auto_liability") and not has_meaningful_limit(p_data.get("liability_limit")):
         errors.append("Automobile Liability is selected but auto combined-single limit is missing.")
+    if p_data.get("has_non_trucking_liability") and not has_meaningful_limit(
+        p_data.get("non_trucking_liability_limit")
+    ):
+        # Never certify NTL without a limit, and never invent one. The COI form has
+        # no NTL limit input, so the fix is to add the limit to the policy.
+        ntl_label = clean_coi_text(p_data.get("non_trucking_liability_label")) or (
+            "Non-Trucking Liability"
+        )
+        errors.append(
+            f"{ntl_label} is on the policy but has no limit. "
+            "Add the limit to the policy before issuing a certificate."
+        )
     if p_data.get("has_cargo") and not has_meaningful_limit(p_data.get("cargo_limit")):
         errors.append("Motor Truck Cargo is selected but cargo limit is missing.")
     if p_data.get("has_reefer"):
@@ -517,6 +532,7 @@ def validate_coi_generation(
     if not (
         p_data.get("has_general_liability")
         or p_data.get("has_auto_liability")
+        or p_data.get("has_non_trucking_liability")
         or p_data.get("has_cargo")
     ):
         warnings.append("No coverage sections are selected.")

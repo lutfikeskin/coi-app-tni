@@ -703,6 +703,18 @@ def test_runtime_refuses_a_missing_api_key(provider):
     assert caught.value.code == "agent.provider_unconfigured"
 
 
+def test_the_gemini_model_keeps_v1beta_and_the_provider_timeouts():
+    """google-genai 3 moved the SDK's default API version to v1."""
+    from integrations.agent.pydantic_runtime import build_gemini_model
+
+    model = build_gemini_model("some-model", "synthetic-key")
+    options = model.client._api_client._http_options
+    assert options.api_version == "v1beta"
+    assert options.retry_options.attempts == 1
+    assert options.timeout
+    assert model.system == "google"
+
+
 def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch):
     from dataclasses import replace
 
@@ -739,3 +751,190 @@ def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch)
         assert app.agent.api_key(claude) == "claude-key"
     finally:
         engine.dispose()
+
+
+def test_last_allowed_request_disables_tools_and_returns_partial_answer():
+    """F07: a turn needing 10 lookups finishes cleanly on request 8 instead of failing."""
+    from pydantic_ai.messages import UserPromptPart
+
+    from integrations.agent.pydantic_runtime import FINAL_STEP_NOTE
+
+    steps: list[tuple[int, str | None, bool]] = []
+    wanted = list(range(1, 11))
+
+    async def ten_lookups(messages, info: AgentInfo):
+        step = len(steps) + 1
+        tool_choice = (info.model_settings or {}).get("tool_choice")
+        has_note = any(
+            isinstance(part, UserPromptPart) and part.content == FINAL_STEP_NOTE
+            for part in messages[-1].parts
+        )
+        steps.append((step, tool_choice, has_note))
+        if tool_choice == "none":
+            yield f"Checked {step - 1} of 10 policies; ask for the remaining {10 - (step - 1)}."
+            return
+        next_id = wanted[step - 1]
+        yield {0: DeltaToolCall(name="policy_get", json_args=json.dumps({"policy_id": next_id}))}
+
+    limits = RuntimeLimits(
+        max_requests=8,
+        max_tool_calls=12,
+        request_seconds=10,
+        input_tokens=10_000,
+        output_tokens=500,
+    )
+    runtime = PydanticAIRuntime(FunctionModel(stream_function=ten_lookups))
+    _, outcome, calls = _collect(runtime, limits=limits)
+    assert outcome.usage.requests == 8
+    assert len(calls) == 7
+    assert outcome.text == "Checked 7 of 10 policies; ask for the remaining 3."
+    assert all(tc is None and not has_note for _, tc, has_note in steps[:-1])
+    assert steps[-1] == (8, "none", True)
+    # The final-step note is request-only and must not pollute replayed native history.
+    assert FINAL_STEP_NOTE not in json.dumps(outcome.native_messages)
+
+
+def test_tool_call_limit_also_triggers_final_step_answer():
+    """F07: reaching max_tool_calls before max_requests switches to a text-only final step."""
+    steps: list[str | None] = []
+
+    async def many_lookups(messages, info: AgentInfo):
+        tool_choice = (info.model_settings or {}).get("tool_choice")
+        steps.append(tool_choice)
+        if tool_choice == "none":
+            yield f"Checked {len(steps) - 1} items before hitting the tool cap."
+            return
+        yield {0: DeltaToolCall(name="policy_get", json_args=json.dumps({"policy_id": len(steps)}))}
+
+    limits = RuntimeLimits(
+        max_requests=8,
+        max_tool_calls=3,
+        request_seconds=10,
+        input_tokens=10_000,
+        output_tokens=500,
+    )
+    _, outcome, calls = _collect(
+        PydanticAIRuntime(FunctionModel(stream_function=many_lookups)), limits=limits
+    )
+    assert len(calls) == 3
+    assert outcome.usage.requests == 4
+    assert steps == [None, None, None, "none"]
+    assert "3 items" in outcome.text
+
+
+def test_a_model_ignoring_tool_choice_none_on_the_final_request_cannot_run_another_tool():
+    """F07: a rogue tool call on the last request is blocked before running and not overcharged."""
+
+    async def always_call(messages, info: AgentInfo):
+        yield {0: DeltaToolCall(name="policy_get", json_args='{"policy_id": 1}')}
+
+    tight = RuntimeLimits(
+        max_requests=2,
+        max_tool_calls=10,
+        request_seconds=10,
+        input_tokens=10_000,
+        output_tokens=500,
+    )
+    calls: list[tuple] = []
+
+    async def invoke(name, call_id, arguments):
+        calls.append((name, call_id, arguments))
+        return {"status": "ok", "data": {"id": arguments.get("policy_id")}}
+
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in PydanticAIRuntime(FunctionModel(stream_function=always_call)).run(
+            instructions="You are a test.",
+            history=[],
+            message="hi",
+            tools=[TOOL],
+            invoke_tool=invoke,
+            limits=tight,
+            outcome=outcome,
+        ):
+            pass
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        asyncio.run(main())
+    assert caught.value.code == "agent.budget_exceeded"
+    assert len(calls) == 1
+    assert outcome.usage.requests == 2
+    assert outcome.usage.attempted is False
+
+
+def _anthropic_tool_sse(tool_name: str, args_json: str, *, call_id: str = "tu_1") -> bytes:
+    events = [
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_tool",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-5-5",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {"input_tokens": 9, "output_tokens": 1},
+            },
+        },
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": call_id, "name": tool_name, "input": {}},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "input_json_delta", "partial_json": args_json},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+            "usage": {"output_tokens": 5},
+        },
+        {"type": "message_stop"},
+    ]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+def test_anthropic_final_step_keeps_tools_and_sets_tool_choice_none(monkeypatch):
+    """F07: Anthropic requires tool definitions alongside tool_use history, so final step uses tool_choice=none."""
+    from integrations.agent.pydantic_runtime import FINAL_STEP_NOTE
+
+    requests = []
+    handler = _anthropic_handler(
+        requests,
+        (200, _anthropic_tool_sse("policy_get", '{"policy_id": 7}')),
+        (200, _anthropic_sse("Checked policy 7; stopped before the rest.", "end_turn")),
+    )
+    tight = RuntimeLimits(
+        max_requests=2,
+        max_tool_calls=10,
+        request_seconds=10,
+        input_tokens=10_000,
+        output_tokens=500,
+    )
+    _, outcome, calls = _collect(_anthropic_runtime(monkeypatch, handler), limits=tight)
+    assert len(calls) == 1
+    assert outcome.text == "Checked policy 7; stopped before the rest."
+    assert outcome.truncated is False
+    sent = [json.loads(req.content) for req in requests if req.url.path == "/v1/messages"]
+    assert len(sent) == 2
+    assert sent[0]["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+    assert sent[1]["tool_choice"] == {"type": "none"}
+    assert [tool["name"] for tool in sent[1]["tools"]] == ["policy_get"]
+    last_blocks = sent[1]["messages"][-1]["content"]
+    assert any(block.get("text") == FINAL_STEP_NOTE for block in last_blocks)
+
+
+def test_anthropic_max_tokens_sets_truncated_without_losing_text(monkeypatch):
+    """F05: stop_reason='max_tokens' maps to finish_reason='length' and sets outcome.truncated."""
+    requests = []
+    handler = _anthropic_handler(
+        requests, (200, _anthropic_sse("1. Policy A\n2. Policy B — cut mid", "max_tokens"))
+    )
+    _, outcome, _ = _collect(_anthropic_runtime(monkeypatch, handler))
+    assert outcome.text == "1. Policy A\n2. Policy B — cut mid"
+    assert outcome.truncated is True

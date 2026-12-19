@@ -6,7 +6,7 @@ from pathlib import Path
 
 def _load_coverage_backfill():
     root = Path(__file__).resolve().parents[1]
-    path = root / "modules" / "extraction" / "coverage_backfill.py"
+    path = root / "policyextract" / "pipeline" / "coverage_backfill.py"
     spec = importlib.util.spec_from_file_location("coverage_backfill", path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None

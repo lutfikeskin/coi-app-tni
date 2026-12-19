@@ -8,7 +8,6 @@ from functools import lru_cache
 import pypdf
 
 from core import business_time
-from core.display_format import format_limit_for_pdf
 from core.logger import logger
 from modules.coi.constants import (
     CARGO_BOX_LABEL,
@@ -16,6 +15,7 @@ from modules.coi.constants import (
     REEFER_BOX_SUFFIX,
     REEFER_LIMIT_LABEL,
 )
+from policyextract.ontology.display import format_limit_for_pdf
 
 
 def _gl_acord_indicators(has_gl: bool) -> dict[str, str]:
@@ -44,6 +44,72 @@ def _format_cargo_left_lines(cargo_limit: str, cargo_ded: str) -> tuple[str, str
 
 def _format_reefer_right_text(reefer_limit: str, reefer_ded: str) -> str:
     return f"{reefer_limit} {REEFER_LIMIT_LABEL}\n{reefer_ded} Ded"
+
+
+def _format_ntl_limit_text(raw_limit: str, clean_limit_fn) -> str:
+    """Format Non-Trucking / Bobtail / Unladen limit for ACORD 25 Other / Remarks."""
+    cleaned = clean_limit_fn(raw_limit)
+    if not cleaned:
+        return ""
+    raw_lower = str(raw_limit or "").lower()
+    if "csl" in raw_lower:
+        return f"{cleaned} CSL"
+    if "occ" in raw_lower:
+        return f"{cleaned} Occ"
+    if "agg" in raw_lower:
+        return f"{cleaned} Agg"
+    return cleaned
+
+
+def _format_ntl_csl_text(raw_limit: str, clean_limit_fn) -> str:
+    """NTL limit for the Automobile Liability Combined Single Limit box.
+
+    The box already says "combined single limit", so a CSL limit is written bare;
+    an occurrence or aggregate limit keeps its basis so it is not read as a CSL.
+    """
+    display = _format_ntl_limit_text(raw_limit, clean_limit_fn)
+    return display.removesuffix(" CSL")
+
+
+# The Automobile Liability section's blank "Other" line (first column), which
+# NTL / Bobtail uses: tick its box and write the coverage name beside it.
+AUTO_OTHER_INDICATOR_FIELD = "F[0].P1[0].Vehicle_OtherCoveredAutoIndicator_A[0]"
+AUTO_OTHER_DESCRIPTION_FIELD = "F[0].P1[0].Vehicle_OtherCoveredAutoDescription_A[0]"
+# The ACORD 25 template ships with SCHEDULED AUTOS ticked.
+AUTO_SCHEDULED_INDICATOR_FIELD = "F[0].P1[0].Vehicle_ScheduledAutosIndicator_A[0]"
+AUTO_OTHER_DESCRIPTION_MAX_FONT_SIZE = 8.0
+
+
+def _fit_font_size(text: str, width: float, max_size: float) -> float:
+    """Largest Helvetica size (at most ``max_size``) that fits ``text`` on one line."""
+    import fitz
+
+    unit = fitz.get_text_length(text, fontname="helv", fontsize=1)
+    if unit <= 0:
+        return max_size
+    # Leave room for the widget's 1pt border padding on each side.
+    return round(min(max_size, max(width - 4, 1) / unit), 1)
+
+
+def _format_ntl_description_line(
+    ntl_label: str,
+    ntl_limit_display: str,
+    policy_number: str,
+    effective_date_str: str,
+    expiration_date_str: str,
+) -> str:
+    """Build an explicit Remarks disclosure when Other Policy holds Comp/Coll or Cargo."""
+    line = f"{ntl_label}: {ntl_limit_display}"
+    details: list[str] = []
+    if policy_number:
+        details.append(f"Policy #{policy_number}")
+    if effective_date_str and expiration_date_str:
+        details.append(f"{effective_date_str} - {expiration_date_str}")
+    elif effective_date_str or expiration_date_str:
+        details.append(effective_date_str or expiration_date_str)
+    if details:
+        line = f"{line} ({', '.join(details)})"
+    return line
 
 
 @dataclass(frozen=True)
@@ -501,6 +567,33 @@ class COIGenerator:
                 if not has_cargo:
                     has_reefer = False
 
+            raw_ntl_limit = policy_data.get("non_trucking_liability_limit", "")
+            ntl_limit_display = _format_ntl_limit_text(raw_ntl_limit, clean_limit)
+            ntl_label = (
+                str(policy_data.get("non_trucking_liability_label") or "").strip()
+                or "Non-Trucking Liability"
+            )
+            want_ntl = policy_data.get("has_non_trucking_liability")
+            if want_ntl is None:
+                has_ntl = bool(ntl_limit_display)
+            else:
+                has_ntl = bool(want_ntl) and bool(ntl_limit_display)
+
+            # NTL / Bobtail goes in the Automobile Liability row: its "Other" box is
+            # ticked with the coverage name, and the limit fills Combined Single Limit.
+            # When the certificate also shows primary Auto Liability, that row is taken,
+            # so NTL is disclosed in Remarks instead.
+            ntl_in_auto = has_ntl and not has_auto
+            ntl_in_description = has_ntl and has_auto
+            auto_row = has_auto or ntl_in_auto
+            has_other = has_cargo or has_comp_coll
+            if ntl_in_auto:
+                auto_csl = _format_ntl_csl_text(raw_ntl_limit, clean_limit)
+            elif has_auto:
+                auto_csl = clean_limit(policy_data.get("liability_limit", ""))
+            else:
+                auto_csl = ""
+
             # Split left/right layout only when Reefer Breakdown is included.
             other_policy_plan = _build_other_policy_limit_plan(
                 has_cargo=has_cargo,
@@ -532,6 +625,21 @@ class COIGenerator:
             if holder_data.get("description"):
                 desc_lines.append(holder_data.get("description"))
 
+            if ntl_in_description:
+                ntl_desc_line = _format_ntl_description_line(
+                    ntl_label=ntl_label,
+                    ntl_limit_display=ntl_limit_display,
+                    policy_number=str(policy_data.get("policy_number") or "").strip(),
+                    effective_date_str=fmt_date(policy_data.get("effective_date")),
+                    expiration_date_str=fmt_date(policy_data.get("expiration_date")),
+                )
+                existing_desc_lower = "\n".join(desc_lines).lower()
+                if not (
+                    ntl_label.lower() in existing_desc_lower
+                    and ntl_limit_display.lower() in existing_desc_lower
+                ):
+                    desc_lines.append(ntl_desc_line)
+
             # Preserve natural section breaks only; let the PDF field auto-wrap within its bounds
             wrapped_lines = []
             for line in desc_lines:
@@ -543,13 +651,22 @@ class COIGenerator:
             }
 
             fields["F[0].P1[0].GeneralLiability_InsurerLetterCode_A[0]"] = "A" if has_gl else ""
-            fields["F[0].P1[0].Vehicle_InsurerLetterCode_A[0]"] = "A" if has_auto else ""
+            fields["F[0].P1[0].Vehicle_InsurerLetterCode_A[0]"] = "A" if auto_row else ""
+            if ntl_in_auto:
+                fields[AUTO_OTHER_INDICATOR_FIELD] = "/1"
+                fields[AUTO_OTHER_DESCRIPTION_FIELD] = ntl_label
+                fields[AUTO_SCHEDULED_INDICATOR_FIELD] = "/Off"
 
-            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = (
-                "A" if (has_cargo or has_comp_coll) else ""
-            )
+            fields["F[0].P1[0].OtherPolicy_InsurerLetterCode_A[0]"] = "A" if has_other else ""
 
             insured_block = _layout_insured_block(policy_data)
+
+            if has_cargo:
+                other_box_label = _format_cargo_box_label(has_cargo, has_reefer)
+            elif has_comp_coll:
+                other_box_label = "Comprehensive / Collision"
+            else:
+                other_box_label = ""
 
             data_map = {
                 "Insurer_Name_A": policy_data.get("carrier_name", ""),
@@ -563,16 +680,14 @@ class COIGenerator:
                 "Limit_GL_PersonalAdv": gl_limits["personal_adv"],
                 "Limit_GL_GeneralAggregate": gl_limits["general_aggregate"],
                 "Limit_GL_ProductsAgg": gl_limits["products_agg"],
-                "PolicyNumber_Auto": policy_data.get("policy_number", "") if has_auto else "",
+                "PolicyNumber_Auto": policy_data.get("policy_number", "") if auto_row else "",
                 "EffectiveDate_Auto": fmt_date(policy_data.get("effective_date"))
-                if has_auto
+                if auto_row
                 else "",
                 "ExpirationDate_Auto": fmt_date(policy_data.get("expiration_date"))
-                if has_auto
+                if auto_row
                 else "",
-                "Limit_Auto_Combined": clean_limit(policy_data.get("liability_limit", ""))
-                if has_auto
-                else "",
+                "Limit_Auto_Combined": auto_csl,
                 **insured_block,
                 "Insured_City": policy_data.get("insured_city", ""),
                 "Insured_State": policy_data.get("insured_state_code", ""),
@@ -583,30 +698,20 @@ class COIGenerator:
                 "Holder_State": holder_data.get("state", ""),
                 "Holder_Zip": holder_data.get("zip", ""),
                 "Holder_Description": full_description,
-                "Cargo_Box": (
-                    _format_cargo_box_label(has_cargo, has_reefer)
-                    if has_cargo
-                    else ("Comprehensive / Collision" if has_comp_coll else "")
-                ),
+                "Cargo_Box": other_box_label,
                 "Cargo_Limit": cargo_limit_field,
-                "Cargo_Effective": fmt_date(policy_data.get("effective_date"))
-                if (has_cargo or has_comp_coll)
-                else "",
-                "Cargo_Expires": fmt_date(policy_data.get("expiration_date"))
-                if (has_cargo or has_comp_coll)
-                else "",
-                "Cargo_PolicyNumber": policy_data.get("policy_number", "")
-                if (has_cargo or has_comp_coll)
-                else "",
+                "Cargo_Effective": fmt_date(policy_data.get("effective_date")) if has_other else "",
+                "Cargo_Expires": fmt_date(policy_data.get("expiration_date")) if has_other else "",
+                "Cargo_PolicyNumber": policy_data.get("policy_number", "") if has_other else "",
                 # ADDL INSD column codes — "N" for Certificate Holder rows, "Y" otherwise.
                 "AddlInsd_GL": addl_y if has_gl else "",
-                "AddlInsd_Auto": addl_y if has_auto else "",
-                "AddlInsd_Other": addl_y if (has_cargo or has_comp_coll) else "",
+                "AddlInsd_Auto": addl_y if auto_row else "",
+                "AddlInsd_Other": addl_y if has_other else "",
                 "AddlInsd_Excess": "",
                 # SUBR WVD column — "N" when coverage is selected; blank when omitted.
                 "SubrWvd_GL": "N" if has_gl else "",
-                "SubrWvd_Auto": "N" if has_auto else "",
-                "SubrWvd_Other": "N" if (has_cargo or has_comp_coll) else "",
+                "SubrWvd_Auto": "N" if auto_row else "",
+                "SubrWvd_Other": "N" if has_other else "",
                 **_gl_acord_indicators(has_gl),
             }
 
@@ -637,7 +742,16 @@ class COIGenerator:
                         ):
                             widget.text_fontsize = desc_font_size
                             widget.update()
-                            break
+                        elif ntl_in_auto and _widget_name_matches(
+                            wname, AUTO_OTHER_DESCRIPTION_FIELD.removeprefix("F[0].P1[0].")
+                        ):
+                            # The coverage-name line is narrow; shrink the name to fit.
+                            widget.text_fontsize = _fit_font_size(
+                                ntl_label,
+                                widget.rect.width,
+                                AUTO_OTHER_DESCRIPTION_MAX_FONT_SIZE,
+                            )
+                            widget.update()
 
                 if use_split_other_policy_limits:
                     _apply_other_policy_limit_layout(

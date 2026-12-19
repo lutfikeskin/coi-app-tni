@@ -1,14 +1,6 @@
-"""Owner-scoped agent persistence in short transactions. Callers commit.
+"""Owner-scoped agent persistence in short transactions (callers commit).
 
-Admission serializes on the tenant's ``agent_budgets`` row, so the concurrency
-cap, rate limit and daily token reservation hold across every web process.
-Partial unique indexes additionally allow one running run per session and per
-user. Every write from a running turn carries the run's ``fence``; a process
-whose lease expired cannot write or finalize.
-
-Row locks are always taken in the same order: the conversation
-(``agent_sessions``), then the budget, then runs. Admission, finalization and
-the retention sweep follow it, so they cannot deadlock one another.
+Row lock order everywhere: agent_sessions -> agent_budgets -> agent_runs.
 """
 
 from __future__ import annotations
@@ -18,54 +10,28 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from sqlalchemy import delete, func, null, or_, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from core import agent_models as m
 from core import business_time
-from core.agent_models import (
-    AgentAction,
-    AgentBudget,
-    AgentMessage,
-    AgentRun,
-    AgentSession,
-    AgentToolCall,
-)
-from core.application.agent import evidence as evidence_kinds
+from core.application.agent import evidence as ev_kinds
 from core.application.agent.access import require_agent_access
 from core.application.agent.contracts import AgentUsage, PreparedAction
 from core.application.agent.settings import AgentSettings
 from core.application.context import RequestContext
-from core.application.errors import (
-    ApplicationValidationError,
-    ConflictError,
-    ResourceNotFoundError,
-)
+from core.application.errors import ApplicationValidationError, ConflictError, ResourceNotFoundError
 from core.database import Policy
 from core.telemetry import TelemetryService
 
-LEASE_SECONDS = 30
-ACTIONS_PER_MINUTE = 10
-_SAFE_LABEL = re.compile(r"[^A-Za-z0-9 ./-]")
-MAX_SESSIONS_PER_USER = 100
-LOADED_RUNS = 40
-# PostgreSQL: an admission that waits longer than this for a row lock answers
-# "busy" instead of queueing behind another transaction.
-ADMISSION_LOCK_TIMEOUT_MS = 2000
-# SQLSTATEs for lock_timeout (lock_not_available) and deadlock_detected.
-_LOCK_WAIT_FAILURES = frozenset({"55P03", "40P01"})
+Sess, Run, Msg = m.AgentSession, m.AgentRun, m.AgentMessage
+Tool, Act, Budget = m.AgentToolCall, m.AgentAction, m.AgentBudget
 
-
-def _busy() -> ConflictError:
-    return ConflictError("The assistant is busy. Try again.", error_code="agent.busy")
-
-
-def _lock_wait_failed(exc: DBAPIError) -> bool:
-    orig = exc.orig
-    code = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
-    return code in _LOCK_WAIT_FAILURES
+LEASE_SECONDS, ACTIONS_PER_MINUTE, MAX_SESSIONS_PER_USER = 30, 10, 100
+ADMISSION_LOCK_TIMEOUT_MS, PURGE_BATCH, PURGE_MAX_BATCHES = 2000, 500, 20
 
 
 @dataclass(frozen=True)
@@ -84,14 +50,15 @@ class TurnCommand:
     action_id: str | None = None
 
     def digest(self) -> str:
-        payload = {
+        p = self.page_context
+        body = {
             "message": self.message,
             "kind": self.kind,
             "action_id": self.action_id,
-            "page": [self.page_context.resource_type, self.page_context.resource_id],
+            "page": [p.resource_type, p.resource_id],
             "protocol": 1,
         }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -112,280 +79,235 @@ def hash_key(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def title_from_message(message: str) -> str:
-    cleaned = " ".join(message.split())
-    if len(cleaned) <= 64:
-        return cleaned
-    shortened = cleaned[:61].rsplit(" ", 1)[0]
-    return (shortened or cleaned[:61]).rstrip(".,:;!?") + "..."
+def _deny(code: str, msg: str) -> NoReturn:
+    raise ConflictError(msg, error_code=f"agent.{code}")
+
+
+def _adjust_budget(budget: Budget | None, run: Run, charged: int) -> None:
+    if budget is not None and budget.day == business_time.eastern_date(run.created_at):
+        budget.charged_tokens = max(0, budget.charged_tokens - (run.charged_tokens - charged))
+    run.charged_tokens = charged
+
+
+def _close_children(
+    s: Session,
+    run_id: str,
+    code: str,
+    tenant_id: int,
+    *,
+    user_id: int | None = None,
+    expire_actions: bool = True,
+) -> None:
+    s.query(Tool).filter_by(run_id=run_id, status="started").update(
+        {"status": "cancelled", "error_code": code}, synchronize_session=False
+    )
+    if expire_actions:
+        f: dict[str, Any] = {"tenant_id": tenant_id, "run_id": run_id, "status": "pending"}
+        if user_id is not None:
+            f["user_id"] = user_id
+        s.query(Act).filter_by(**f).update(
+            {"status": "expired", "payload": None, "error_code": code}, synchronize_session=False
+        )
 
 
 class AgentStore:
     def __init__(self, session: Session, context: RequestContext, settings: AgentSettings) -> None:
-        self.db = session
+        self.db, self.settings = session, settings
         self.context = require_agent_access(context)
-        self.settings = settings
-        self.tenant_id = int(context.tenant_id)
-        self.user_id = int(context.user_id)
+        self.tenant_id, self.user_id = int(context.tenant_id), int(context.user_id)
 
-    # Sessions -------------------------------------------------------------
+    def _q(self, model, *, by_user: bool = True, **filt):
+        f: dict[str, Any] = {"tenant_id": self.tenant_id, **filt}
+        if by_user:
+            f["user_id"] = self.user_id
+        return self.db.query(model).filter_by(**f)
 
-    def owned(self, session_id: str, *, lock: bool = False) -> AgentSession:
-        query = self.db.query(AgentSession).filter_by(
-            id=session_id, tenant_id=self.tenant_id, user_id=self.user_id
-        )
-        if lock:
-            query = query.with_for_update()
-        row = query.one_or_none()
-        if row is None:
-            raise ResourceNotFoundError("Conversation is unavailable.")
+    def _one(self, model, err_msg: str, *, lock: bool = False, by_user: bool = True, **filt):
+        q = self._q(model, by_user=by_user, **filt)
+        if (row := (q.with_for_update() if lock else q).one_or_none()) is None:
+            raise ResourceNotFoundError(err_msg)
         return row
 
+    def _add(self, row):
+        self.db.add(row)
+        self.db.flush()
+        return row
+
+    def _links(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return ev_kinds.links(self.db, ev_kinds.normalize(items), self.context)
+
+    # Sessions ----------------------------------------------------------------
+
+    def owned(self, session_id: str, *, lock: bool = False) -> Sess:
+        return self._one(Sess, "Conversation is unavailable.", lock=lock, id=session_id)
+
     @staticmethod
-    def summary(row: AgentSession) -> dict[str, Any]:
+    def summary(r: Sess) -> dict[str, Any]:
+        t = r.title or "New conversation"
         return {
-            "id": row.id,
-            "version": row.version,
-            "status": row.status,
-            "title": row.title or "New conversation",
-            "updated_at": row.updated_at,
+            "id": r.id,
+            "version": r.version,
+            "status": r.status,
+            "title": t,
+            "updated_at": r.updated_at,
         }
 
     def create(self, *, model: str, codec: str, channel: str = "web") -> dict[str, Any]:
         self._budget_lock()
-        count = (
-            self.db.query(func.count(AgentSession.id))
-            .filter_by(tenant_id=self.tenant_id, user_id=self.user_id)
-            .scalar()
-        )
-        if int(count or 0) >= MAX_SESSIONS_PER_USER:
-            raise ConflictError(
-                "Delete an old conversation before starting another.",
-                error_code="agent.session_limit",
-            )
-        row = AgentSession(
+        if (
+            int(self._q(Sess).with_entities(func.count(Sess.id)).scalar() or 0)
+            >= MAX_SESSIONS_PER_USER
+        ):
+            _deny("session_limit", "Delete an old conversation before starting another.")
+        row = Sess(
             tenant_id=self.tenant_id,
             user_id=self.user_id,
-            version=1,
-            status="active",
             model=model,
             codec=codec,
             channel=channel,
         )
-        self.db.add(row)
-        self.db.flush()
-        return self.summary(row)
+        return self.summary(self._add(row))
 
     def list(self) -> list[dict[str, Any]]:
-        rows = (
-            self.db.query(AgentSession)
-            .filter_by(tenant_id=self.tenant_id, user_id=self.user_id)
-            .order_by(AgentSession.updated_at.desc(), AgentSession.id.desc())
-            .limit(MAX_SESSIONS_PER_USER)
-            .all()
-        )
-        return [self.summary(row) for row in rows]
+        q = self._q(Sess).order_by(Sess.updated_at.desc(), Sess.id.desc())
+        return [self.summary(r) for r in q.limit(MAX_SESSIONS_PER_USER).all()]
 
     def rename(self, session_id: str, title: str) -> dict[str, Any]:
-        row = self.owned(session_id, lock=True)
-        row.title = title
-        row.title_set_at = row.updated_at = datetime.utcnow()
-        row.version += 1
+        r = self.owned(session_id, lock=True)
+        r.title, r.title_set_at, r.updated_at, r.version = (
+            title,
+            (now := datetime.utcnow()),
+            now,
+            r.version + 1,
+        )
         self.db.flush()
-        return self.summary(row)
+        return self.summary(r)
 
     def delete(self, session_id: str) -> None:
         row = self.owned(session_id, lock=True)
+        if self.db.query(Run.id).filter_by(session_id=row.id, status="running").first():
+            _deny("busy", "Stop the running reply first.")
+        cond = or_(Act.status == "executing", Act.error_code == "agent.action_outcome_unknown")
         if (
-            self.db.query(AgentRun.id).filter_by(session_id=row.id, status="running").first()
-            is not None
-        ):
-            raise ConflictError("Stop the running reply first.", error_code="agent.busy")
-        # A confirmed action that is still executing, or whose remote effect may
-        # have happened without being recorded, is the only record of what was
-        # done; keep it for reconciliation (retention removes it later).
-        unresolved = (
-            self.db.query(AgentAction.id)
-            .filter(
-                AgentAction.session_id == row.id,
-                AgentAction.tenant_id == self.tenant_id,
-                or_(
-                    AgentAction.status == "executing",
-                    AgentAction.error_code == "agent.action_outcome_unknown",
-                ),
-            )
+            self._q(Act, by_user=False, session_id=row.id)
+            .filter(cond)
+            .with_entities(Act.id)
             .first()
-        )
-        if unresolved is not None:
-            raise ConflictError(
-                "A confirmed action in this conversation is still running or has an unknown "
-                "outcome, so the conversation is kept. Check the action in the other system.",
-                error_code="agent.action_unresolved",
-            )
-        # Explicit child deletes: SQLite development databases do not enforce cascades.
-        for model in (AgentMessage, AgentToolCall, AgentAction, AgentRun):
+        ):
+            msg = "A confirmed action in this conversation is still running or has an unknown outcome, so the conversation is kept. Check the action in the other system."
+            _deny("action_unresolved", msg)
+        for model in (Msg, Tool, Act, Run):
             self.db.execute(delete(model).where(model.session_id == row.id))
-        self.db.execute(delete(AgentSession).where(AgentSession.id == row.id))
+        self.db.execute(delete(Sess).where(Sess.id == row.id))
 
-    # Authorization of stored content -------------------------------------
+    # Authorization & loading -------------------------------------------------
 
-    def _expired(self, run: AgentRun) -> bool:
+    def _expired(self, run: Run) -> bool:
         return run.created_at < datetime.utcnow() - timedelta(days=self.settings.content_days)
 
-    def _run_permitted(self, run: AgentRun) -> bool:
+    def _run_permitted(self, run: Run) -> bool:
         if self._expired(run):
             return False
-        return all(
-            evidence_kinds.authorized(self.db, self.context, item) for item in run.evidence or []
-        )
+        return all(ev_kinds.authorized(self.db, self.context, i) for i in run.evidence or [])
 
     def load(self, session_id: str) -> dict[str, Any]:
-        row = self.owned(session_id)
-        now = datetime.utcnow()
-        runs = (
-            self.db.query(AgentRun)
-            .filter_by(session_id=row.id, tenant_id=self.tenant_id)
-            .order_by(AgentRun.turn_number.desc())
-            .limit(LOADED_RUNS)
-            .all()
+        row, now = self.owned(session_id), datetime.utcnow()
+        rq = self._q(Run, by_user=False, session_id=row.id).order_by(Run.turn_number.desc())
+        runs = list(reversed(rq.limit(40).all()))
+        allowed = {r.id for r in runs if self._run_permitted(r)}
+        mq = self.db.query(Msg).filter(
+            Msg.session_id == row.id, Msg.run_id.in_(allowed), Msg.content.is_not(None)
         )
-        runs.reverse()
-        allowed = {run.id for run in runs if self._run_permitted(run)}
-        messages = (
-            self.db.query(AgentMessage)
-            .filter(
-                AgentMessage.session_id == row.id,
-                AgentMessage.run_id.in_(allowed),
-                AgentMessage.content.is_not(None),
-            )
-            .order_by(AgentMessage.sequence)
-            .all()
-        )
-        actions = (
-            self.db.query(AgentAction)
-            .filter(
-                AgentAction.session_id == row.id,
-                AgentAction.tenant_id == self.tenant_id,
-                AgentAction.user_id == self.user_id,
-                AgentAction.run_id.in_(allowed),
-            )
-            .order_by(AgentAction.created_at)
-            .all()
-        )
+        msgs = mq.order_by(Msg.sequence).all()
+        aq = self._q(Act, session_id=row.id).filter(Act.run_id.in_(allowed))
         by_run: dict[str, list[dict[str, Any]]] = {}
-        for action in actions:
-            if action.status == "pending" and action.expires_at <= now:
-                action.status, action.payload = "expired", None
-            by_run.setdefault(action.run_id, []).append(self.action_view(action))
+        for act in aq.order_by(Act.created_at).all():
+            if act.status == "pending" and act.expires_at <= now:
+                act.status, act.payload = "expired", None
+            by_run.setdefault(act.run_id, []).append(self.action_view(act))
         evidence: list[dict[str, Any]] = []
         run_views = []
-        for run in runs:
-            permitted = run.id in allowed
-            run_evidence = evidence_kinds.normalize(run.evidence or []) if permitted else []
-            evidence.extend(run_evidence)
+        for r in runs:
+            ok, exp = r.id in allowed, self._expired(r)
+            run_ev = ev_kinds.normalize(r.evidence or []) if ok else []
+            evidence.extend(run_ev)
             run_views.append(
                 {
-                    "id": run.id,
-                    "turn": run.turn_number,
-                    "kind": run.kind,
-                    "status": run.status,
-                    "error_code": run.error_code,
-                    "expired": self._expired(run),
-                    "feedback": run.feedback,
-                    "withheld": not permitted and not self._expired(run),
-                    "sources": evidence_kinds.links(self.db, run_evidence),
-                    "actions": by_run.get(run.id, []),
+                    "id": r.id,
+                    "turn": r.turn_number,
+                    "kind": r.kind,
+                    "status": r.status,
+                    "error_code": r.error_code,
+                    "expired": exp,
+                    "feedback": r.feedback,
+                    "withheld": not ok and not exp,
+                    "sources": ev_kinds.links(self.db, run_ev, self.context),
+                    "actions": by_run.get(r.id, []),
                 }
             )
-        result = self.summary(row)
-        result.update(
-            messages=[
-                {"run_id": message.run_id, "role": message.role, "text": message.content}
-                for message in messages
-            ],
-            runs=run_views,
-            sources=evidence_kinds.links(self.db, evidence_kinds.normalize(evidence)),
-            withheld=any(view["withheld"] for view in run_views),
-        )
-        return result
-
-    @staticmethod
-    def action_view(action: AgentAction) -> dict[str, Any]:
-        return {
-            "id": action.id,
-            "type": action.action_type,
-            "status": action.status,
-            "summary": action.summary if action.status == "pending" else None,
-            "expires_at": action.expires_at,
-            "outcome": action.outcome,
-            "error_code": action.error_code,
+        view_msgs = [{"run_id": x.run_id, "role": x.role, "text": x.content} for x in msgs]
+        return self.summary(row) | {
+            "messages": view_msgs,
+            "runs": run_views,
+            "sources": self._links(evidence),
+            "withheld": any(v["withheld"] for v in run_views),
         }
 
-    def replay_history(self, row: AgentSession, codec: str) -> list[dict[str, Any]]:
-        """Complete prior turns for the model, newest last, within a byte budget."""
+    @staticmethod
+    def action_view(a: Act) -> dict[str, Any]:
+        return {
+            "id": a.id,
+            "type": a.action_type,
+            "status": a.status,
+            "summary": a.summary if a.status == "pending" else None,
+            "expires_at": a.expires_at,
+            "outcome": a.outcome,
+            "error_code": a.error_code,
+        }
 
+    def replay_history(self, row: Sess, codec: str) -> list[dict[str, Any]]:
         if self.settings.history_turns == 0:
             return []
-        runs = (
-            self.db.query(AgentRun)
-            .filter_by(session_id=row.id, tenant_id=self.tenant_id, kind="message")
-            .filter(AgentRun.status == "completed", AgentRun.native_history.is_not(None))
-            .order_by(AgentRun.turn_number.desc())
-            .limit(self.settings.history_turns)
-            .all()
-        )
-        budget = self.settings.history_bytes
-        batches: list[list[dict[str, Any]]] = []
-        used = 0
-        for run in runs:
+        q = self._q(Run, by_user=False, session_id=row.id, kind="message")
+        q = q.filter(Run.status == "completed", Run.native_history.is_not(None))
+        batches, used = [], 0
+        for run in q.order_by(Run.turn_number.desc()).limit(self.settings.history_turns).all():
             if run.codec != codec:
-                raise ConflictError(
-                    "This conversation was created by an older assistant version. "
-                    "Start a new conversation.",
-                    error_code="agent.history_incompatible",
+                _deny(
+                    "history_incompatible",
+                    "This conversation was created by an older assistant version. Start a new conversation.",
                 )
             if not self._run_permitted(run):
-                raise ConflictError(
-                    "This conversation refers to records you can no longer open. "
-                    "Start a new conversation.",
-                    error_code="agent.history_withheld",
+                _deny(
+                    "history_withheld",
+                    "This conversation refers to records you can no longer open. Start a new conversation.",
                 )
             size = len(json.dumps(run.native_history, ensure_ascii=False).encode("utf-8"))
-            if used + size > budget:
+            if used + size > self.settings.history_bytes:
                 break
             used += size
             batches.append(list(run.native_history))
-        batches.reverse()
-        return [message for batch in batches for message in batch]
+        return [msg for batch in reversed(batches) for msg in batch]
 
-    # Admission -------------------------------------------------------------
+    # Admission ---------------------------------------------------------------
 
-    def _budget_lock(self) -> AgentBudget:
-        changed = self.db.execute(
-            update(AgentBudget)
-            .where(AgentBudget.tenant_id == self.tenant_id)
-            .values(version=AgentBudget.version + 1)
-        ).rowcount
-        if not changed:
+    def _budget_lock(self) -> Budget:
+        q = (
+            update(Budget)
+            .where(Budget.tenant_id == self.tenant_id)
+            .values(version=Budget.version + 1)
+        )
+        if not self.db.execute(q).rowcount:
             try:
                 with self.db.begin_nested():
-                    self.db.add(
-                        AgentBudget(
-                            tenant_id=self.tenant_id,
-                            day=business_time.today(),
-                            charged_tokens=0,
-                            version=1,
-                        )
-                    )
+                    self.db.add(Budget(tenant_id=self.tenant_id, day=business_time.today()))
             except IntegrityError as exc:
-                raise _busy() from exc
-        return (
-            self.db.query(AgentBudget).filter_by(tenant_id=self.tenant_id).populate_existing().one()
-        )
+                raise ConflictError(
+                    "The assistant is busy. Try again.", error_code="agent.busy"
+                ) from exc
+        return self._q(Budget, by_user=False).populate_existing().one()
 
     def recover(self) -> int:
-        """Mark runs whose owner stopped heartbeating as interrupted."""
-
         now = datetime.utcnow()
         count = interrupt_expired_runs(self.db, self.settings, now, tenant_id=self.tenant_id)
         expire_stranded_actions(self.db, now, tenant_id=self.tenant_id)
@@ -393,307 +315,208 @@ class AgentStore:
         return count
 
     def resolve_page(self, page: PageContext) -> dict[str, Any] | None:
-        if page.resource_type is None and page.resource_id is None:
+        rt, rid = page.resource_type, page.resource_id
+        if rt is None and rid is None:
             return None
-        if page.resource_type not in {"policy", "customer"} or page.resource_id is None:
+        if rt not in {"policy", "customer"} or rid is None:
             raise ApplicationValidationError("The page context is not supported.")
-        item = {"kind": page.resource_type, "id": page.resource_id}
-        if not evidence_kinds.authorized(self.db, self.context, item):
+        if not ev_kinds.authorized(self.db, self.context, {"kind": rt, "id": rid}):
             return None
-        # Only identifiers reach the instructions; names are extraction-derived text.
-        if page.resource_type == "policy":
-            policy = self.db.get(Policy, page.resource_id)
-            number = _SAFE_LABEL.sub("", str(policy.policy_number or ""))[:40]
-            label = f"policy {number or '#' + str(policy.id)}"
+        if rt == "policy":
+            pol = self.db.get(Policy, rid)
+            num = re.sub(r"[^A-Za-z0-9 ./-]", "", str(pol.policy_number or ""))[:40]
+            label = f"policy {num or '#' + str(pol.id)}"
         else:
-            label = f"customer #{page.resource_id}"
-        return {
-            "resource_type": page.resource_type,
-            "resource_id": page.resource_id,
-            "label": label,
-        }
-
-    def _bound_lock_waits(self) -> None:
-        if self.db.get_bind().dialect.name == "postgresql":
-            self.db.execute(text(f"SET LOCAL lock_timeout = '{ADMISSION_LOCK_TIMEOUT_MS}ms'"))
+            label = f"customer #{rid}"
+        return {"resource_type": rt, "resource_id": rid, "label": label}
 
     def admit(
-        self,
-        session_id: str,
-        command: TurnCommand,
-        *,
-        codec: str,
-        manifest: dict[str, Any],
+        self, session_id: str, command: TurnCommand, *, codec: str, manifest: dict[str, Any]
     ) -> Admission:
-        """Admit one turn, or return the run an earlier identical request admitted.
-
-        Everything that concerns only this conversation (idempotency, version,
-        page context, history replay and action notes) runs under the
-        conversation's row lock alone. The tenant-wide budget lock is taken last,
-        for the concurrency, rate and budget checks and the inserts, so one
-        user's long history never holds up everyone else's admission. On
-        PostgreSQL a lock wait longer than ``ADMISSION_LOCK_TIMEOUT_MS`` (or a
-        deadlock) answers ``agent.busy``.
-        """
-
-        self._bound_lock_waits()
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(text(f"SET LOCAL lock_timeout = '{ADMISSION_LOCK_TIMEOUT_MS}ms'"))
         try:
             return self._admit(session_id, command, codec=codec, manifest=manifest)
         except DBAPIError as exc:
-            if _lock_wait_failed(exc):
-                raise _busy() from exc
+            code = getattr(exc.orig, "pgcode", None) or getattr(exc.orig, "sqlstate", None)
+            if code in {"55P03", "40P01"}:
+                raise ConflictError(
+                    "The assistant is busy. Try again.", error_code="agent.busy"
+                ) from exc
             raise
 
     def _admit(
-        self,
-        session_id: str,
-        command: TurnCommand,
-        *,
-        codec: str,
-        manifest: dict[str, Any],
+        self, session_id: str, command: TurnCommand, *, codec: str, manifest: dict[str, Any]
     ) -> Admission:
         row = self.owned(session_id, lock=True)
-        digest = command.digest()
-        key = hash_key(command.idempotency_key)
-        prior = (
-            self.db.query(AgentRun).filter_by(session_id=row.id, idempotency_key=key).one_or_none()
-        )
-        if prior is not None:
+        digest, key = command.digest(), hash_key(command.idempotency_key)
+        if (
+            prior := self.db.query(Run)
+            .filter_by(session_id=row.id, idempotency_key=key)
+            .one_or_none()
+        ):
             if prior.request_digest != digest:
-                raise ConflictError(
+                _deny(
+                    "idempotency_conflict",
                     "This request key was already used for a different message.",
-                    error_code="agent.idempotency_conflict",
                 )
-            return Admission(
-                run_id=prior.id,
-                session_id=row.id,
-                status=prior.status,
-                version=row.version,
-                duplicate=True,
-            )
+            return Admission(prior.id, row.id, prior.status, row.version, duplicate=True)
+        is_msg = command.kind == "message"
         if row.status != "active":
-            raise ConflictError("This conversation is closed.", error_code="agent.closed")
-        # Confirmations do not depend on the transcript version.
-        if command.kind == "message" and row.version != command.expected_version:
-            raise ConflictError(
-                "The conversation changed. Reload it before sending.",
-                error_code="agent.stale_version",
-            )
-        if command.kind == "message" and (row.model != self.settings.model or row.codec != codec):
-            raise ConflictError(
-                "The assistant was updated. Start a new conversation.",
-                error_code="agent.config_changed",
-            )
+            _deny("closed", "This conversation is closed.")
+        if is_msg and row.version != command.expected_version:
+            _deny("stale_version", "The conversation changed. Reload it before sending.")
+        if is_msg and (row.model != self.settings.model or row.codec != codec):
+            _deny("config_changed", "The assistant was updated. Start a new conversation.")
         page = self.resolve_page(command.page_context)
-        history = self.replay_history(row, codec) if command.kind == "message" else []
-        notes = self.action_notes(row) if command.kind == "message" else ()
+        history = self.replay_history(row, codec) if is_msg else []
+        notes = self.action_notes(row) if is_msg else ()
 
-        # Tenant-wide checks last: the budget row serializes every admission.
+        # Take tenant budget lock last so long history reads never block other users.
         budget = self._budget_lock()
         self.recover()
-        running = self.db.query(AgentRun).filter_by(tenant_id=self.tenant_id, status="running")
+        running = self._q(Run, by_user=False, status="running")
         if running.filter_by(user_id=self.user_id).first() is not None:
-            raise ConflictError("A reply is already running.", error_code="agent.busy")
+            _deny("busy", "A reply is already running.")
         if running.count() >= self.settings.tenant_concurrency:
-            raise ConflictError(
-                "The assistant is busy. Try again shortly.", error_code="agent.busy"
-            )
+            _deny("busy", "The assistant is busy. Try again shortly.")
         now = datetime.utcnow()
-        recent = (
-            self.db.query(func.count(AgentRun.id))
-            .filter(
-                AgentRun.tenant_id == self.tenant_id,
-                AgentRun.user_id == self.user_id,
-                AgentRun.kind == "message",  # confirmations are not messages
-                AgentRun.created_at > now - timedelta(minutes=1),
-            )
-            .scalar()
-        )
-        if command.kind == "message" and int(recent or 0) >= self.settings.turns_per_minute:
-            raise ConflictError("Too many messages. Wait a minute.", error_code="agent.rate_limit")
-        confirmations = (
-            self.db.query(func.count(AgentRun.id))
-            .filter(
-                AgentRun.tenant_id == self.tenant_id,
-                AgentRun.user_id == self.user_id,
-                AgentRun.kind == "action",
-                AgentRun.created_at > now - timedelta(minutes=1),
-            )
-            .scalar()
-        )
-        if command.kind == "action" and int(confirmations or 0) >= ACTIONS_PER_MINUTE:
-            raise ConflictError(
-                "Too many confirmations. Wait a minute.", error_code="agent.rate_limit"
-            )
-        if budget.day != business_time.eastern_date(now):
-            budget.day = business_time.eastern_date(now)
-            budget.charged_tokens = sum(run.reserved_tokens for run in running.all())
-        reservation = self.settings.reservation_tokens if command.kind == "message" else 0
-        if reservation and budget.charged_tokens + reservation > self.settings.daily_tokens:
-            raise ConflictError(
-                "The assistant's daily usage limit was reached.", error_code="agent.daily_limit"
-            )
-        if reservation and self._user_charged_today(now) + reservation > (
-            self.settings.user_daily_limit
+        rq = self._q(Run, kind=command.kind).filter(Run.created_at > now - timedelta(minutes=1))
+        cap = self.settings.turns_per_minute if is_msg else ACTIONS_PER_MINUTE
+        if (
+            command.kind in {"message", "action"}
+            and int(rq.with_entities(func.count(Run.id)).scalar() or 0) >= cap
         ):
-            raise ConflictError(
-                "You reached your daily assistant limit. It resets at midnight Eastern time.",
-                error_code="agent.user_daily_limit",
+            _deny(
+                "rate_limit",
+                "Too many messages. Wait a minute."
+                if is_msg
+                else "Too many confirmations. Wait a minute.",
             )
-        turn_number = (
-            self.db.query(func.max(AgentRun.turn_number)).filter_by(session_id=row.id).scalar() or 0
-        ) + 1
-        row.version += 1
-        row.updated_at = now
-        if not row.title and command.kind == "message":
-            row.title, row.title_set_at = title_from_message(command.message), now
-        budget.charged_tokens += reservation
-        run = AgentRun(
-            tenant_id=self.tenant_id,
-            user_id=self.user_id,
-            session_id=row.id,
-            turn_number=turn_number,
-            kind=command.kind,
-            idempotency_key=key,
-            request_digest=digest,
-            status="running",
-            fence=1,
-            lease_expires_at=now + timedelta(seconds=LEASE_SECONDS),
-            cancel_requested=False,
-            page_context=page,
-            evidence=[{"kind": page["resource_type"], "id": page["resource_id"]}] if page else [],
-            manifest=manifest,
-            reserved_tokens=reservation,
-            charged_tokens=reservation,
-            model_requests=0,
-            tool_calls=0,
-            created_at=now,
+        today = business_time.eastern_date(now)
+        if budget.day != today:
+            budget.day, budget.charged_tokens = today, sum(r.reserved_tokens for r in running.all())
+        resv = self.settings.reservation_tokens if is_msg else 0
+        if resv and budget.charged_tokens + resv > self.settings.daily_tokens:
+            _deny("daily_limit", "The assistant's daily usage limit was reached.")
+        since = business_time.start_of_day_utc(today)
+        uq = self._q(Run).filter(Run.created_at >= since)
+        user_today = int(
+            uq.with_entities(func.coalesce(func.sum(Run.charged_tokens), 0)).scalar() or 0
         )
-        self.db.add(run)
-        self.db.flush()
+        if resv and user_today + resv > self.settings.user_daily_limit:
+            _deny(
+                "user_daily_limit",
+                "You reached your daily assistant limit. It resets at midnight Eastern time.",
+            )
+        turn_no = (
+            self.db.query(func.max(Run.turn_number)).filter_by(session_id=row.id).scalar() or 0
+        ) + 1
+        row.version, row.updated_at = row.version + 1, now
+        if not row.title and is_msg:
+            c = " ".join(command.message.split())
+            row.title = (
+                c if len(c) <= 64 else (c[:61].rsplit(" ", 1)[0] or c[:61]).rstrip(".,:;!?") + "..."
+            )
+            row.title_set_at = now
+        budget.charged_tokens += resv
+        ev = [{"kind": page["resource_type"], "id": page["resource_id"]}] if page else []
+        run = self._add(
+            Run(
+                tenant_id=self.tenant_id,
+                user_id=self.user_id,
+                session_id=row.id,
+                turn_number=turn_no,
+                kind=command.kind,
+                idempotency_key=key,
+                request_digest=digest,
+                lease_expires_at=now + timedelta(seconds=LEASE_SECONDS),
+                page_context=page,
+                evidence=ev,
+                manifest=manifest,
+                reserved_tokens=resv,
+                charged_tokens=resv,
+                created_at=now,
+            )
+        )
         self.append_message(run, "user", command.message)
         return Admission(
-            run_id=run.id,
-            session_id=row.id,
-            status="running",
-            version=row.version,
-            duplicate=False,
-            fence=run.fence,
-            history=history,
-            page=page,
-            notes=notes,
-            channel=row.channel or "web",
+            run.id,
+            row.id,
+            "running",
+            row.version,
+            False,
+            run.fence,
+            history,
+            page,
+            notes,
+            row.channel or "web",
         )
 
-    def _user_charged_today(self, now: datetime) -> int:
-        """This user's tokens since midnight Eastern: charged, plus open reservations.
-
-        A running run's ``charged_tokens`` is its reservation until it ends, so
-        one sum covers both. Called under the budget lock, which serializes
-        admissions; ``ix_agent_runs_user_created`` serves the query.
-        """
-
-        since = business_time.start_of_day_utc(business_time.eastern_date(now))
-        total = (
-            self.db.query(func.coalesce(func.sum(AgentRun.charged_tokens), 0))
-            .filter(
-                AgentRun.tenant_id == self.tenant_id,
-                AgentRun.user_id == self.user_id,
-                AgentRun.created_at >= since,
-            )
-            .scalar()
-        )
-        return int(total or 0)
-
-    def action_notes(self, row: AgentSession) -> tuple[str, ...]:
-        """Outcomes of confirmations since the last message turn, for the model."""
-
-        last_message = (
-            self.db.query(func.max(AgentRun.turn_number))
-            .filter_by(session_id=row.id, kind="message")
-            .scalar()
-            or 0
-        )
-        runs = (
-            self.db.query(AgentRun)
-            .filter(
-                AgentRun.session_id == row.id,
-                AgentRun.kind == "action",
-                AgentRun.turn_number > last_message,
-                AgentRun.status.in_(("completed", "failed")),
-            )
-            .order_by(AgentRun.turn_number)
-            .all()
+    def action_notes(self, row: Sess) -> tuple[str, ...]:
+        qmax = self.db.query(func.max(Run.turn_number)).filter_by(session_id=row.id, kind="message")
+        last_msg = qmax.scalar() or 0
+        q = self.db.query(Run).filter(
+            Run.session_id == row.id,
+            Run.kind == "action",
+            Run.turn_number > last_msg,
+            Run.status.in_(("completed", "failed")),
         )
         notes = []
-        for run in runs:
-            outcome = (
-                self.db.query(AgentMessage.content)
-                .filter(AgentMessage.run_id == run.id, AgentMessage.role != "user")
-                .order_by(AgentMessage.sequence.desc())
-                .limit(1)
-                .scalar()
+        for r in q.order_by(Run.turn_number).all():
+            mq = self.db.query(Msg.content).filter(Msg.run_id == r.id, Msg.role != "user")
+            out = mq.order_by(Msg.sequence.desc()).limit(1).scalar()
+            atype = (r.manifest or {}).get("action_type", "action")
+            notes.append(
+                f"{atype} {'succeeded' if r.status == 'completed' else 'failed'}: {(out or '')[:300]}"
             )
-            action_type = (run.manifest or {}).get("action_type", "action")
-            state = "succeeded" if run.status == "completed" else "failed"
-            notes.append(f"{action_type} {state}: {(outcome or '')[:300]}")
         return tuple(notes)
 
-    # Running turn ----------------------------------------------------------
+    # Running turn ------------------------------------------------------------
 
-    def active_run(self, run_id: str, fence: int) -> AgentRun:
-        run = (
-            self.db.query(AgentRun)
-            .filter_by(id=run_id, tenant_id=self.tenant_id, user_id=self.user_id)
-            .with_for_update()
-            .one_or_none()
-        )
+    def active_run(self, run_id: str, fence: int) -> Run:
+        run = self._q(Run, id=run_id).with_for_update().one_or_none()
         if run is None or run.fence != fence or run.status != "running":
-            raise ConflictError("This reply is no longer active.", error_code="agent.interrupted")
+            _deny("interrupted", "This reply is no longer active.")
         return run
 
     def heartbeat(self, run_id: str, fence: int) -> None:
         run = self.active_run(run_id, fence)
         if run.cancel_requested:
-            raise ConflictError("Stopped.", error_code="agent.cancelled")
+            _deny("cancelled", "Stopped.")
         run.lease_expires_at = datetime.utcnow() + timedelta(seconds=LEASE_SECONDS)
 
-    def append_message(self, run: AgentRun, role: str, content: str) -> str:
-        sequence = (
-            self.db.query(func.max(AgentMessage.sequence))
-            .filter_by(session_id=run.session_id)
-            .scalar()
-            or 0
+    def append_message(self, run: Run, role: str, content: str) -> str:
+        seq = (
+            self.db.query(func.max(Msg.sequence)).filter_by(session_id=run.session_id).scalar() or 0
         ) + 1
-        message = AgentMessage(
+        msg = Msg(
             tenant_id=self.tenant_id,
             session_id=run.session_id,
             run_id=run.id,
-            sequence=sequence,
+            sequence=seq,
             role=role,
             content=content,
         )
-        self.db.add(message)
-        self.db.flush()
-        return message.id
+        return self._add(msg).id
 
     def tool_started(
         self, run_id: str, fence: int, call_id: str, name: str, version: int | None
     ) -> int:
         run = self.active_run(run_id, fence)
         run.tool_calls += 1
-        self.db.add(
-            AgentToolCall(
+        cid = hash_key(f"{run.id}:{call_id}:{run.tool_calls}")
+        self._add(
+            Tool(
                 tenant_id=self.tenant_id,
                 session_id=run.session_id,
                 run_id=run.id,
-                call_id=hash_key(f"{run.id}:{call_id}:{run.tool_calls}"),
+                call_id=cid,
                 tool_name=name,
                 tool_version=version,
                 status="started",
             )
         )
-        self.db.flush()
         return run.tool_calls
 
     def tool_finished(
@@ -709,69 +532,47 @@ class AgentStore:
         evidence: list[dict[str, Any]],
     ) -> None:
         run = self.active_run(run_id, fence)
-        call = (
-            self.db.query(AgentToolCall)
-            .filter_by(run_id=run.id, call_id=hash_key(f"{run.id}:{call_id}:{sequence}"))
-            .one()
+        cid = hash_key(f"{run.id}:{call_id}:{sequence}")
+        call = self.db.query(Tool).filter_by(run_id=run.id, call_id=cid).one()
+        call.status, call.error_code, call.duration_ms = (
+            ("completed" if ok else "failed"),
+            (None if ok else error_code),
+            duration_ms,
         )
-        call.status = "completed" if ok else "failed"
-        call.error_code = None if ok else error_code
-        call.duration_ms = duration_ms
         if evidence:
-            run.evidence = evidence_kinds.normalize([*(run.evidence or []), *evidence])
+            run.evidence = ev_kinds.normalize([*(run.evidence or []), *evidence])
 
     def stage_action(
         self, run_id: str, fence: int, action: PreparedAction, target_policy_id: int | None
     ) -> dict[str, Any]:
-        run = self.active_run(run_id, fence)
-        now = datetime.utcnow()
-        # A newer proposal supersedes older pending ones of the same type about the
-        # same thing (``scope_keys``); the caller tells the model which it replaced.
-        pending = (
-            self.db.query(AgentAction)
-            .filter_by(
+        run, now = self.active_run(run_id, fence), datetime.utcnow()
+        pending = self._q(
+            Act, session_id=run.session_id, action_type=action.action_type, status="pending"
+        ).all()
+        sk = action.scope_keys
+        replaced = [
+            o
+            for o in pending
+            if sk is None or all((o.payload or {}).get(k) == action.payload.get(k) for k in sk)
+        ]
+        for o in replaced:
+            o.status, o.payload = "cancelled", None
+        row = self._add(
+            Act(
                 tenant_id=self.tenant_id,
                 user_id=self.user_id,
                 session_id=run.session_id,
+                run_id=run.id,
                 action_type=action.action_type,
-                status="pending",
+                summary=action.summary,
+                payload=action.payload,
+                fingerprint=action.fingerprint,
+                target_policy_id=target_policy_id,
+                expires_at=now + timedelta(seconds=action.expires_in_seconds),
+                created_at=now,
             )
-            .all()
         )
-        replaced = [
-            older
-            for older in pending
-            if action.scope_keys is None
-            or all(
-                (older.payload or {}).get(key) == action.payload.get(key)
-                for key in action.scope_keys
-            )
-        ]
-        for older in replaced:
-            older.status, older.payload = "cancelled", None
-        row = AgentAction(
-            tenant_id=self.tenant_id,
-            user_id=self.user_id,
-            session_id=run.session_id,
-            run_id=run.id,
-            action_type=action.action_type,
-            action_version=1,
-            status="pending",
-            summary=action.summary,
-            payload=action.payload,
-            fingerprint=action.fingerprint,
-            target_policy_id=target_policy_id,
-            expires_at=now + timedelta(seconds=action.expires_in_seconds),
-            created_at=now,
-        )
-        self.db.add(row)
-        self.db.flush()
-        return {**self.action_view(row), "replaced": [older.id for older in replaced]}
-
-    def _close_tool_calls(self, run_id: str, code: str) -> None:
-        self.db.query(AgentToolCall).filter_by(run_id=run_id, status="started").update(
-            {"status": "cancelled", "error_code": code}, synchronize_session=False
-        )
+        return {**self.action_view(row), "replaced": [o.id for o in replaced]}
 
     def finalize(
         self,
@@ -786,44 +587,54 @@ class AgentStore:
         codec: str | None = None,
         evidence: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        # Same lock order as admission: conversation, budget, then the run.
-        session_id = (
-            self.db.query(AgentRun.session_id)
-            .filter_by(id=run_id, tenant_id=self.tenant_id, user_id=self.user_id)
-            .scalar()
+        if (sid := self._q(Run, id=run_id).with_entities(Run.session_id).scalar()) is None:
+            _deny("interrupted", "This reply is no longer active.")
+        session, budget, run = (
+            self.owned(sid, lock=True),
+            self._budget_lock(),
+            self.active_run(run_id, fence),
         )
-        if session_id is None:
-            raise ConflictError("This reply is no longer active.", error_code="agent.interrupted")
-        session = self.owned(session_id, lock=True)
-        budget = self._budget_lock()
-        run = self.active_run(run_id, fence)
         if run.cancel_requested and status != "completed":
             status, error_code = "cancelled", "agent.cancelled"
-        now = datetime.utcnow()
-        message_id = None
+        now, msg_id = datetime.utcnow(), None
         if status == "completed" and run.kind == "message":
-            message_id = self.append_message(run, "assistant", text or "(No answer text.)")
-            run.native_history = native_history
-            run.codec = codec
+            msg_id = self.append_message(run, "assistant", text or "(No answer text.)")
+            run.native_history, run.codec = native_history, codec
         elif run.kind == "action" and text:
-            role = "assistant" if status == "completed" else "notice"
-            message_id = self.append_message(run, role, text)
+            msg_id = self.append_message(
+                run, "assistant" if status == "completed" else "notice", text
+            )
         if evidence:
-            run.evidence = evidence_kinds.normalize([*(run.evidence or []), *evidence])
-        run.status, run.error_code, run.completed_at = status, error_code, now
-        run.model_requests = usage.requests
+            run.evidence = ev_kinds.normalize([*(run.evidence or []), *evidence])
+        run.status, run.error_code, run.completed_at, run.model_requests = (
+            status,
+            error_code,
+            now,
+            usage.requests,
+        )
         if usage.known:
             if usage.requests:
                 run.input_tokens, run.output_tokens = usage.input_tokens, usage.output_tokens
-            charged = self._charge(status, usage)
-            # Releases the unused reservation, or adds spend beyond it.
-            if budget.day == business_time.eastern_date(run.created_at):
-                budget.charged_tokens = max(
-                    0, budget.charged_tokens - (run.charged_tokens - charged)
-                )
-            run.charged_tokens = charged
-        self._close_tool_calls(run.id, error_code or "agent.interrupted")
+            _adjust_budget(budget, run, self._charge(status, usage))
+        exp_act = status != "completed" and run.kind == "message"
+        _close_children(
+            self.db,
+            run.id,
+            error_code or "agent.interrupted",
+            self.tenant_id,
+            user_id=self.user_id,
+            expire_actions=exp_act,
+        )
         session.updated_at = now
+        meta = {
+            "error_code": error_code,
+            "kind": run.kind,
+            "model_requests": run.model_requests,
+            "tool_calls": run.tool_calls,
+            "input_tokens": run.input_tokens,
+            "output_tokens": run.output_tokens,
+        }
+        dur = int((now - run.created_at).total_seconds() * 1000)
         TelemetryService(self.db).record_event(
             "agent.run.finished",
             category="agent",
@@ -831,32 +642,24 @@ class AgentStore:
             object_type="agent_run",
             object_id=run.id,
             correlation_id=self.context.correlation_id,
-            duration_ms=int((now - run.created_at).total_seconds() * 1000),
-            metadata={
-                "error_code": error_code,
-                "kind": run.kind,
-                "model_requests": run.model_requests,
-                "tool_calls": run.tool_calls,
-                "input_tokens": run.input_tokens,
-                "output_tokens": run.output_tokens,
-            },
+            duration_ms=dur,
+            metadata=meta,
             commit=False,
         )
         self.db.flush()
+        auth_ev = [
+            i
+            for i in ev_kinds.normalize(run.evidence or [])
+            if ev_kinds.authorized(self.db, self.context, i)
+        ]
+        srcs = ev_kinds.links(self.db, auth_ev, self.context)
         return {
             "run_id": run.id,
             "status": status,
             "error_code": error_code,
-            "message_id": message_id,
+            "message_id": msg_id,
             "version": session.version,
-            "sources": evidence_kinds.links(
-                self.db,
-                [
-                    item
-                    for item in evidence_kinds.normalize(run.evidence or [])
-                    if evidence_kinds.authorized(self.db, self.context, item)
-                ],
-            ),
+            "sources": srcs,
         }
 
     def _charge(self, status: str, usage: AgentUsage) -> int:
@@ -871,7 +674,6 @@ class AgentStore:
         response larger than the per-request limits), and the budget must record
         what was actually spent. ``finalize`` adds any excess to the budget row.
         """
-
         if not usage.requests and not usage.attempted:
             return 0
         if status == "completed" or not usage.attempted:
@@ -881,237 +683,160 @@ class AgentStore:
         one_request = self.settings.input_tokens + self.settings.output_tokens
         return usage.total_tokens + one_request
 
-    def run_status(self, session_id: str, run_id: str) -> dict[str, Any]:
+    def _get_run(
+        self, session_id: str, run_id: str, *, lock: bool = False, check_user: bool = False
+    ) -> Run:
         self.owned(session_id)
-        run = (
-            self.db.query(AgentRun)
-            .filter_by(id=run_id, session_id=session_id, tenant_id=self.tenant_id)
-            .one_or_none()
+        return self._one(
+            Run,
+            "That reply is unavailable.",
+            lock=lock,
+            by_user=check_user,
+            id=run_id,
+            session_id=session_id,
         )
-        if run is None:
-            raise ResourceNotFoundError("That reply is unavailable.")
-        return {"id": run.id, "status": run.status, "error_code": run.error_code}
+
+    def run_status(self, session_id: str, run_id: str) -> dict[str, Any]:
+        r = self._get_run(session_id, run_id)
+        return {"id": r.id, "status": r.status, "error_code": r.error_code}
 
     def run_reply(self, session_id: str, run_id: str) -> dict[str, Any]:
-        """A finished run's answer and sources, for a channel re-sending a reply it may have lost.
-
-        The text and sources are withheld, as in ``load``, when the run refers
-        to records the user can no longer open or its content has expired.
-        """
-
-        status = self.run_status(session_id, run_id)
-        run = self.db.get(AgentRun, run_id)
-        text, sources = "", []
+        run = self._get_run(session_id, run_id)
+        text, sources, actions = "", [], []
         if run.status == "completed" and self._run_permitted(run):
-            message = (
-                self.db.query(AgentMessage)
-                .filter(
-                    AgentMessage.run_id == run.id,
-                    AgentMessage.role == "assistant",
-                    AgentMessage.content.is_not(None),
-                )
-                .order_by(AgentMessage.sequence.desc())
-                .first()
+            mq = self.db.query(Msg).filter(
+                Msg.run_id == run.id, Msg.role == "assistant", Msg.content.is_not(None)
             )
-            text = message.content if message is not None else ""
-            sources = evidence_kinds.links(self.db, evidence_kinds.normalize(run.evidence or []))
-        return status | {"text": text, "sources": sources}
+            msg = mq.order_by(Msg.sequence.desc()).first()
+            text, sources = (
+                (msg.content if msg is not None else ""),
+                self._links(run.evidence or []),
+            )
+            aq = self._q(Act, session_id=run.session_id, run_id=run.id, status="pending")
+            pending = (
+                aq.filter(Act.expires_at > datetime.utcnow()).order_by(Act.created_at, Act.id).all()
+            )
+            actions = [self.action_view(r) for r in pending]
+        return {
+            "id": run.id,
+            "status": run.status,
+            "error_code": run.error_code,
+            "text": text,
+            "sources": sources,
+            "actions": actions,
+        }
 
     def set_feedback(
         self, session_id: str, run_id: str, rating: str, comment: str | None
     ) -> dict[str, Any]:
-        self.owned(session_id)
-        run = (
-            self.db.query(AgentRun)
-            .filter_by(
-                id=run_id, session_id=session_id, tenant_id=self.tenant_id, user_id=self.user_id
-            )
-            .one_or_none()
-        )
-        if run is None or run.status != "completed" or run.kind != "message":
+        run = self._get_run(session_id, run_id, check_user=True)
+        if run.status != "completed" or run.kind != "message":
             raise ResourceNotFoundError("That answer is unavailable.")
-        run.feedback = rating
+        run.feedback, run.feedback_at = rating, datetime.utcnow()
         run.feedback_comment = (comment or "").strip()[:500] or None
-        run.feedback_at = datetime.utcnow()
         self.db.flush()
         return {"run_id": run.id, "feedback": run.feedback}
 
     def cancel(self, session_id: str, run_id: str) -> dict[str, Any]:
-        self.owned(session_id)
-        run = (
-            self.db.query(AgentRun)
-            .filter_by(id=run_id, session_id=session_id, tenant_id=self.tenant_id)
-            .with_for_update()
-            .one_or_none()
-        )
-        if run is None:
-            raise ResourceNotFoundError("That reply is unavailable.")
+        run = self._get_run(session_id, run_id, lock=True)
         if run.status == "running":
             run.cancel_requested = True
         return {"id": run.id, "status": run.status, "cancel_requested": run.cancel_requested}
 
-    # Actions ---------------------------------------------------------------
+    # Actions -----------------------------------------------------------------
 
-    def peek_action(self, action_id: str) -> AgentAction:
-        action = (
-            self.db.query(AgentAction)
-            .filter_by(id=action_id, tenant_id=self.tenant_id, user_id=self.user_id)
-            .one_or_none()
+    def peek_action(self, action_id: str) -> Act:
+        return self._one(Act, "That confirmation is unavailable.", id=action_id)
+
+    def claim_action(self, action_id: str) -> Act:
+        act, now = (
+            self._one(Act, "That confirmation is unavailable.", lock=True, id=action_id),
+            datetime.utcnow(),
         )
-        if action is None:
-            raise ResourceNotFoundError("That confirmation is unavailable.")
-        return action
-
-    def claim_action(self, action_id: str) -> AgentAction:
-        """Lock a pending, unexpired action owned by the caller and mark it executing."""
-
-        action = (
-            self.db.query(AgentAction)
-            .filter_by(id=action_id, tenant_id=self.tenant_id, user_id=self.user_id)
-            .with_for_update()
-            .one_or_none()
-        )
-        if action is None:
-            raise ResourceNotFoundError("That confirmation is unavailable.")
-        if action.status == "pending" and action.expires_at <= datetime.utcnow():
-            action.status, action.payload = "expired", None
+        if act.status == "pending" and act.expires_at <= now:
+            act.status, act.payload = "expired", None
             self.db.flush()
-        if action.status != "pending" or action.payload is None:
-            raise ConflictError(
+        if act.status != "pending" or act.payload is None:
+            _deny(
+                f"action_{act.status}",
                 "This proposal is no longer pending. Ask the assistant to prepare it again.",
-                error_code=f"agent.action_{action.status}",
             )
-        action.status = "executing"
-        action.confirmed_at = datetime.utcnow()
+        act.status, act.confirmed_at = "executing", now
         self.db.flush()
-        return action
+        return act
 
     def settle_action(
-        self,
-        action_id: str,
-        *,
-        ok: bool,
-        outcome: dict[str, Any] | None,
-        error_code: str | None,
-    ) -> AgentAction:
-        action = (
-            self.db.query(AgentAction)
-            .filter_by(id=action_id, tenant_id=self.tenant_id, user_id=self.user_id)
-            .with_for_update()
-            .one()
+        self, action_id: str, *, ok: bool, outcome: dict[str, Any] | None, error_code: str | None
+    ) -> Act:
+        act = self._one(Act, "That confirmation is unavailable.", lock=True, id=action_id)
+        act.status, act.outcome, act.error_code = (
+            ("executed" if ok else "failed"),
+            outcome,
+            error_code,
         )
-        action.status = "executed" if ok else "failed"
-        action.outcome = outcome
-        action.error_code = error_code
-        action.executed_at = datetime.utcnow()
-        action.payload = None
+        act.executed_at, act.payload = datetime.utcnow(), None
         self.db.flush()
-        return action
+        return act
 
 
-STRANDED_ACTION_MINUTES = 15
-
-
-def interrupted_charge(run: AgentRun, settings: AgentSettings) -> int:
-    """Tokens an interrupted run keeps: what it recorded plus at most one request.
-
-    Its process died without reporting usage, so one request may have been in
-    flight. Not capped at the reservation, as in ``AgentStore._charge``. The
-    request size comes from the limits the run was admitted under (its
-    manifest), since the recovering process may run with different settings.
-    A run that reserved nothing (a confirmation) never called a model.
-    """
-
+def interrupted_charge(run: Run, settings: AgentSettings) -> int:
     if not run.reserved_tokens:
         return 0
-    limits = (run.manifest or {}).get("limits") or {}
-    one_request = int(limits.get("input_tokens") or settings.input_tokens) + int(
-        limits.get("output_tokens") or settings.output_tokens
+    lim = (run.manifest or {}).get("limits") or {}
+    one = int(lim.get("input_tokens") or settings.input_tokens) + int(
+        lim.get("output_tokens") or settings.output_tokens
     )
-    recorded = (run.input_tokens or 0) + (run.output_tokens or 0)
-    return recorded + one_request
+    return (run.input_tokens or 0) + (run.output_tokens or 0) + one
 
 
 def interrupt_expired_runs(
     session: Session, settings: AgentSettings, now: datetime, *, tenant_id: int | None = None
 ) -> int:
-    """Interrupt runs whose lease expired and release the rest of their reservation.
-
-    Locks the tenant's budget row before its run rows, the order ``admit`` and
-    ``finalize`` use, so the refund cannot race a concurrent admission. Callers
-    must not lock a conversation row after this (conversations come first).
-    """
-
-    tenants = session.query(AgentRun.tenant_id).filter(
-        AgentRun.status == "running", AgentRun.lease_expires_at <= now
-    )
+    q = session.query(Run.tenant_id).filter(Run.status == "running", Run.lease_expires_at <= now)
     if tenant_id is not None:
-        tenants = tenants.filter(AgentRun.tenant_id == tenant_id)
+        q = q.filter(Run.tenant_id == tenant_id)
     count = 0
-    for (tenant,) in tenants.distinct().order_by(AgentRun.tenant_id):
+    for (tenant,) in q.distinct().order_by(Run.tenant_id):
         session.execute(
-            update(AgentBudget)
-            .where(AgentBudget.tenant_id == tenant)
-            .values(version=AgentBudget.version + 1)
+            update(Budget).where(Budget.tenant_id == tenant).values(version=Budget.version + 1)
         )
-        budget = session.query(AgentBudget).filter_by(tenant_id=tenant).populate_existing().first()
-        expired = (
-            session.query(AgentRun)
-            .filter(
-                AgentRun.tenant_id == tenant,
-                AgentRun.status == "running",
-                AgentRun.lease_expires_at <= now,
-            )
-            .with_for_update()
-            .all()
+        budget = session.query(Budget).filter_by(tenant_id=tenant).populate_existing().first()
+        eq = session.query(Run).filter(
+            Run.tenant_id == tenant, Run.status == "running", Run.lease_expires_at <= now
         )
+        expired = eq.with_for_update().all()
         for run in expired:
             run.status, run.error_code, run.completed_at = "interrupted", "agent.interrupted", now
             run.fence += 1
-            session.query(AgentToolCall).filter_by(run_id=run.id, status="started").update(
-                {"status": "cancelled", "error_code": "agent.interrupted"},
-                synchronize_session=False,
-            )
-            charged = interrupted_charge(run, settings)
-            # Only the day the reservation was booked still holds it.
-            if budget is not None and budget.day == business_time.eastern_date(run.created_at):
-                budget.charged_tokens = max(
-                    0, budget.charged_tokens - (run.charged_tokens - charged)
-                )
-            run.charged_tokens = charged
+            _close_children(session, run.id, "agent.interrupted", tenant)
+            _adjust_budget(budget, run, interrupted_charge(run, settings))
         count += len(expired)
     return count
 
 
 def expire_stranded_actions(session: Session, now: datetime, *, tenant_id: int | None = None):
-    """An action still executing long after confirmation lost its process.
-
-    Its effect may or may not have happened, so it is marked failed with an
-    unknown outcome rather than retried; the payload stays for reconciliation.
-    """
-
-    query = session.query(AgentAction).filter(
-        AgentAction.status == "executing",
-        AgentAction.confirmed_at <= now - timedelta(minutes=STRANDED_ACTION_MINUTES),
+    q = session.query(Act).filter(
+        Act.status == "executing", Act.confirmed_at <= now - timedelta(minutes=15)
     )
     if tenant_id is not None:
-        query = query.filter(AgentAction.tenant_id == tenant_id)
-    return query.update(
+        q = q.filter(Act.tenant_id == tenant_id)
+    return q.update(
         {"status": "failed", "error_code": "agent.action_outcome_unknown"},
         synchronize_session=False,
     )
 
 
-PURGE_BATCH = 500
-PURGE_MAX_BATCHES = 20
-
-
-def _delete_runs(session: Session, run_ids: list[str]) -> int:
-    for model in (AgentMessage, AgentToolCall, AgentAction):
-        session.query(model).filter(model.run_id.in_(run_ids)).delete(synchronize_session=False)
-    return (
-        session.query(AgentRun).filter(AgentRun.id.in_(run_ids)).delete(synchronize_session=False)
-    )
+def _drain(session: Session, fetch_q, children, parent) -> int:
+    deleted = 0
+    for _ in range(PURGE_MAX_BATCHES):
+        if not (ids := [row_id for (row_id,) in fetch_q.limit(PURGE_BATCH)]):
+            break
+        for model, col in children:
+            session.query(model).filter(col.in_(ids)).delete(synchronize_session=False)
+        deleted += (
+            session.query(parent).filter(parent.id.in_(ids)).delete(synchronize_session=False)
+        )
+    return deleted
 
 
 def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | None = None):
@@ -1128,100 +853,66 @@ def purge_agent_data(session: Session, settings: AgentSettings, now: datetime | 
     (interrupting locks the budget row). Empty conversations, deleted after
     their actions, hold no runs, so no confirmation can be waiting on them.
     """
-
     now = now or datetime.utcnow()
-    content_cutoff = now - timedelta(days=settings.content_days)
+    cut, mcut = (
+        now - timedelta(days=settings.content_days),
+        now - timedelta(days=settings.metadata_days),
+    )
+
+    def upd(q, vals):
+        return q.update(vals, synchronize_session=False)
+
     # Conversation rows first: confirming an action locks its conversation and
     # then the action, so writing actions before titles could deadlock.
-    # Titles are content (usually the first message, or a name the user typed)
-    # and expire from the time they were set, whether or not the conversation
-    # is still in use. The panel shows "New conversation" for an erased title.
-    titles_erased = (
-        session.query(AgentSession)
-        .filter(
-            AgentSession.title.is_not(None),
-            func.coalesce(AgentSession.title_set_at, AgentSession.created_at) < content_cutoff,
-        )
-        .update({"title": None, "title_set_at": None}, synchronize_session=False)
+    titles = upd(
+        session.query(Sess).filter(
+            Sess.title.is_not(None), func.coalesce(Sess.title_set_at, Sess.created_at) < cut
+        ),
+        {"title": None, "title_set_at": None},
     )
-    expired_actions = (
-        session.query(AgentAction)
-        .filter(AgentAction.status == "pending", AgentAction.expires_at <= now)
-        .update({"status": "expired", "payload": None}, synchronize_session=False)
+    exp_act = upd(
+        session.query(Act).filter(Act.status == "pending", Act.expires_at <= now),
+        {"status": "expired", "payload": None},
     )
-    # request_digest is set on every admitted run and cleared only here, so it
-    # marks the runs whose content is still present. JSON columns are set to
-    # SQL NULL (not JSON null) so the same check works for them.
-    old_runs = session.query(AgentRun.id).filter(
-        AgentRun.created_at < content_cutoff,
-        AgentRun.status != "running",
-        AgentRun.request_digest.is_not(None),
+    old = session.query(Run.id).filter(
+        Run.created_at < cut, Run.status != "running", Run.request_digest.is_not(None)
     )
-    erased = (
-        session.query(AgentMessage)
-        .filter(AgentMessage.run_id.in_(old_runs), AgentMessage.content.is_not(None))
-        .update({"content": None}, synchronize_session=False)
+    erased = upd(
+        session.query(Msg).filter(Msg.run_id.in_(old), Msg.content.is_not(None)), {"content": None}
     )
-    session.query(AgentAction).filter(AgentAction.run_id.in_(old_runs)).update(
-        {"payload": null(), "summary": null(), "outcome": null()}, synchronize_session=False
+    upd(
+        session.query(Act).filter(Act.run_id.in_(old)),
+        {"payload": null(), "summary": null(), "outcome": null()},
     )
-    runs_erased = (
-        session.query(AgentRun)
-        .filter(AgentRun.id.in_(old_runs))
-        .update(
-            {
-                "page_context": null(),
-                "evidence": null(),
-                "native_history": null(),
-                "request_digest": None,
-                "feedback_comment": None,
-            },
-            synchronize_session=False,
-        )
+    blank = {
+        "page_context": null(),
+        "evidence": null(),
+        "native_history": null(),
+        "request_digest": None,
+        "feedback_comment": None,
+    }
+    runs_erased = upd(session.query(Run).filter(Run.id.in_(old)), blank)
+    old_rq = (
+        session.query(Run.id)
+        .filter(Run.created_at < mcut, Run.status != "running")
+        .order_by(Run.created_at)
     )
-    metadata_cutoff = now - timedelta(days=settings.metadata_days)
-    deleted_runs = 0
-    for _ in range(PURGE_MAX_BATCHES):
-        doomed = [
-            run_id
-            for (run_id,) in session.query(AgentRun.id)
-            .filter(AgentRun.created_at < metadata_cutoff, AgentRun.status != "running")
-            .order_by(AgentRun.created_at)
-            .limit(PURGE_BATCH)
-        ]
-        if not doomed:
-            break
-        deleted_runs += _delete_runs(session, doomed)
-    sessions_deleted = 0
-    for _ in range(PURGE_MAX_BATCHES):
-        empty_sessions = [
-            session_id
-            for (session_id,) in session.query(AgentSession.id)
-            .filter(
-                AgentSession.updated_at < metadata_cutoff,
-                ~AgentSession.id.in_(session.query(AgentRun.session_id)),
-            )
-            .limit(PURGE_BATCH)
-        ]
-        if not empty_sessions:
-            break
-        session.query(AgentAction).filter(AgentAction.session_id.in_(empty_sessions)).delete(
-            synchronize_session=False
-        )
-        sessions_deleted += (
-            session.query(AgentSession)
-            .filter(AgentSession.id.in_(empty_sessions))
-            .delete(synchronize_session=False)
-        )
+    del_runs = _drain(
+        session, old_rq, ((Msg, Msg.run_id), (Tool, Tool.run_id), (Act, Act.run_id)), Run
+    )
+    old_sq = session.query(Sess.id).filter(
+        Sess.updated_at < mcut, ~Sess.id.in_(session.query(Run.session_id))
+    )
+    del_sess = _drain(session, old_sq, ((Act, Act.session_id),), Sess)
     stale = interrupt_expired_runs(session, settings, now)
     expire_stranded_actions(session, now)
     session.flush()
     return {
         "runs_interrupted": stale,
-        "actions_expired": expired_actions,
+        "actions_expired": exp_act,
         "messages_erased": erased,
         "runs_erased": runs_erased,
-        "titles_erased": titles_erased,
-        "runs_deleted": deleted_runs,
-        "sessions_deleted": sessions_deleted,
+        "titles_erased": titles,
+        "runs_deleted": del_runs,
+        "sessions_deleted": del_sess,
     }

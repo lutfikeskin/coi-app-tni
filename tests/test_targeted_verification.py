@@ -6,8 +6,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
-from modules.extraction.products.commercial_auto.verification import (
+from policyextract.pipeline.cache_version import product_module_identity
+from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from policyextract.products.commercial_auto.verification import (
     MAX_VERIFICATION_TARGETS,
     TARGETED_VERIFICATION_REQUEST_TYPE,
     VerificationTarget,
@@ -15,12 +16,12 @@ from modules.extraction.products.commercial_auto.verification import (
     eligible_verification_targets,
     parse_and_apply_targeted_verification,
 )
-from modules.extraction.provider import (
+from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationResult,
     TokenUsage,
 )
-from modules.extraction.validation import ValidationFinding, ValidationResult
+from policyextract.validation import ValidationFinding, ValidationResult
 
 VALID_VIN = "1HGCM82633A004352"
 
@@ -158,7 +159,7 @@ def test_verification_request_requires_the_uploaded_document():
 
 def test_cache_hit_resets_current_usage_without_losing_prior_correction_provenance():
     from modules.extraction.pipeline import ExtractionPipeline
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cached = {
         "verification": {
@@ -207,7 +208,7 @@ def _processor():
 
 
 def _decision():
-    from modules.extraction.document_routing import RoutingDecision
+    from policyextract.routing import RoutingDecision
 
     return RoutingDecision(
         classification={
@@ -226,29 +227,29 @@ def _pipeline_patches(cache, processor, assembled, profile, *, initial_response=
     return [
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
-        patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
-        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
-        patch("modules.extraction.pipeline.get_product_profile", return_value=profile),
+        patch("policyextract.pipeline.runner.resolve_routing", return_value=_decision()),
+        patch("policyextract.pipeline.runner.routing_needs_llm_classifier", return_value=False),
+        patch("policyextract.pipeline.runner.get_product_profile", return_value=profile),
         patch(
-            "modules.extraction.pipeline.build_carrier_context",
+            "policyextract.pipeline.runner.build_carrier_context",
             return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
         ),
         patch(
-            "modules.extraction.pipeline.invoke_extraction",
+            "policyextract.pipeline.runner.invoke_extraction",
             return_value=initial_response or StructuredGenerationResult(text="{}"),
         ),
-        patch("modules.extraction.pipeline.parse_json_response", return_value={"policy": {}}),
-        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
-        patch("modules.extraction.pipeline.assemble_extraction_result", return_value=assembled),
-        patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
-        patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
-        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
+        patch("policyextract.pipeline.runner.parse_json_response", return_value={"policy": {}}),
+        patch("policyextract.pipeline.runner.apply_parsed_extraction", return_value=None),
+        patch("policyextract.pipeline.runner.assemble_extraction_result", return_value=assembled),
+        patch("policyextract.pipeline.runner.collect_coverage_text_signals", return_value=[]),
+        patch("policyextract.pipeline.runner.audit_coverage_signal_gaps", return_value=[]),
+        patch("policyextract.pipeline.runner.build_field_evidence", return_value={}),
     ]
 
 
 class _CountingCommercialAutoProfile:
     def __init__(self):
-        from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+        from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
         self.validation_calls = 0
         self._profile = COMMERCIAL_AUTO_PROFILE
@@ -308,7 +309,7 @@ def _run_profiled_pipeline(
 
 def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_session):
     from modules.extraction.pipeline import ExtractionPipeline
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     cache = MagicMock()
     cache.get.return_value = None
@@ -438,7 +439,7 @@ def test_initial_and_verifier_usage_totals_and_verifier_telemetry_persisted(
 ):
     from core.application.usage_service import UsageService
     from core.database import ExtractionRun
-    from core.extraction_contract import EXTRACTION_MODEL
+    from policyextract.contract import EXTRACTION_MODEL
 
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
@@ -516,6 +517,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
     cached["policy"]["policy_number"] = "POL-1"
     cached["policy"]["naic_number"] = "12345"
     cached["vehicles"][0]["vin"] = VALID_VIN
+    # A cached result carries the identity of the product module that wrote it
+    # (Milestone 3d); without it the runner treats the entry as a miss.
+    cached["product_module"] = product_module_identity("commercial_auto")
     cached["verification"] = {
         "used_in_current_run": True,
         "status": "corrected",
@@ -577,9 +581,9 @@ def test_full_cache_hit_skips_provider_and_resets_current_verifier_usage(
 
 
 def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
-    from modules.extraction.extraction_types import ExtractionContext
-    from modules.extraction.pipeline import ExtractionPipeline
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
+    from policyextract.pipeline.extraction_types import ExtractionContext
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class CountingProfile:
         def __init__(self):
@@ -603,8 +607,9 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     transport.retries_for.return_value = 0
     transport.generate_structured.side_effect = RuntimeError("offline test transport")
     pipeline._provider = transport
-    pipeline.run_service = MagicMock()
-    pipeline.usage_service = MagicMock()
+    pipeline._reraise = (SoftTimeLimitExceeded,)
+    pipeline._observer = MagicMock()
+    pipeline._usage_meter = MagicMock()
     context = ExtractionContext(
         file_bytes=b"", file_hash="m11-provider-failure", correlation_id="corr-provider-failure"
     )
@@ -631,9 +636,9 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
 
 
 def test_request_build_failure_keeps_initial_result_and_revalidates():
-    from modules.extraction.extraction_types import ExtractionContext
-    from modules.extraction.pipeline import ExtractionPipeline
-    from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+    from modules.extraction.pipeline import ExtractionPipeline, SoftTimeLimitExceeded
+    from policyextract.pipeline.extraction_types import ExtractionContext
+    from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
 
     class BrokenRequestProfile:
         def __init__(self):
@@ -656,8 +661,9 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
     provider.last_call_retries.return_value = 0
     pipeline = object.__new__(ExtractionPipeline)
     pipeline._provider = provider
-    pipeline.run_service = MagicMock()
-    pipeline.usage_service = MagicMock()
+    pipeline._reraise = (SoftTimeLimitExceeded,)
+    pipeline._observer = MagicMock()
+    pipeline._usage_meter = MagicMock()
     context = ExtractionContext(
         file_bytes=b"",
         file_hash="m11-request-failure",
@@ -689,7 +695,7 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
 def test_coverage_verification_replaces_only_target_rows_and_checks_vehicle_identity():
     import json
 
-    from core.coverage_normalization import enrich_coverage_from_registry
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
 
     other_vin = "1HGCM82633A004353"
     rows = [
@@ -741,7 +747,7 @@ def test_coverage_verification_replaces_only_target_rows_and_checks_vehicle_iden
 def test_state_form_verification_uses_registry_and_keeps_rejection_provenance():
     import json
 
-    from core.coverage_normalization import enrich_coverage_from_registry
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
 
     payload = {
         "policy": {},

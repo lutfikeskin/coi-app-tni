@@ -1,10 +1,10 @@
-from modules.extraction.extraction_response import (
+from policyextract.pipeline.extraction_postprocess import apply_parsed_extraction
+from policyextract.pipeline.extraction_response import (
     normalize_coi_result,
     normalize_endorsement_result,
     parse_json_response,
 )
-from modules.extraction.extraction_postprocess import apply_parsed_extraction
-from modules.extraction.extraction_types import ExtractionContext
+from policyextract.pipeline.extraction_types import ExtractionContext
 
 
 class TestParseJsonResponse:
@@ -23,8 +23,10 @@ class TestParseJsonResponse:
 
 class TestNormalizeCoiResult:
     def test_preserves_separate_source_motorist_rows(self):
-        rows = [{"coverage_code": code, "limits": {"combined_single_limit": 50000}}
-                for code in ("UM_CSL", "UIM_CSL")]
+        rows = [
+            {"coverage_code": code, "limits": {"combined_single_limit": 50000}}
+            for code in ("UM_CSL", "UIM_CSL")
+        ]
         result = normalize_coi_result({"coverages": rows}, {"policy_type": "commercial_auto"})
         assert result["coverages"] == rows
 
@@ -143,7 +145,6 @@ class TestNormalizeCoiResult:
         assert ctx.classification["document_type"] == "declarations_page"
         assert ctx.classification["policy_type"] == "commercial_auto"
         assert ctx.classification_warnings
-
 
 
 class TestApplyParsedExtraction:

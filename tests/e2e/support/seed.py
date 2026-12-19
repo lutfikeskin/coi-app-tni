@@ -344,6 +344,10 @@ def seed_e2e_database(
         )
         session.add(run)
         session.flush()
+        run_id = int(run.id)
+        # The real pipeline commits its own run; the executor never commits this
+        # session, so an uncommitted run would vanish and the review could not save.
+        session.commit()
         payload = {
             "document_type": "policy",
             "classification": {
@@ -363,7 +367,7 @@ def seed_e2e_database(
             "coverages": [],
             "vehicles": [],
             "drivers": [],
-            "_extraction_run_id": int(run.id),
+            "_extraction_run_id": run_id,
             "_source_document_sha256": sha,
         }
         return (payload, {"source": "e2e"}, None)

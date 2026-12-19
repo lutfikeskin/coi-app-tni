@@ -6,3 +6,7 @@ pytest-playwright>=0.6
 axe-playwright-python>=0.1
 ruff>=0.16,<1
 pre-commit>=4,<5
+# Validates the policyextract result JSON Schema in tests/library.
+jsonschema>=4.18,<5
+# Builds the policyextract wheel (scripts/build_library.py).
+build>=1.2,<2

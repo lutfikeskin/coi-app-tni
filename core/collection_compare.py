@@ -1,37 +1,31 @@
-"""Shared canonical collection snapshots and signatures for policy comparison."""
+"""Shared canonical collection snapshots and signatures for policy comparison.
+
+is_nullish and normalize_nullish_value live in policyextract._util.nullish.
+"""
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
-from core.coverage_normalization import coerce_limit_int
+from policyextract._util.nullish import is_nullish, normalize_nullish_value
+from policyextract.ontology.normalization import coerce_limit_int
 from utils.text_utils import normalize_string
 
-_TEXTUAL_NULLS = frozenset({"", "<na>", "n/a", "na", "nan", "none", "null"})
-
-
-def is_nullish(value: Any) -> bool:
-    """Return True for UI/database missing-value representations without pandas."""
-    if value is None:
-        return True
-    if isinstance(value, str):
-        return value.strip().casefold() in _TEXTUAL_NULLS
-    if isinstance(value, float):
-        return math.isnan(value)
-    try:
-        comparison = value != value  # noqa: PLR0124 - NaN check for non-float scalars
-    except Exception:  # pragma: no cover - defensive for third-party scalar types
-        return False
-    try:
-        return bool(comparison)
-    except (TypeError, ValueError):
-        return False
-
-
-def normalize_nullish_value(value: Any) -> Any | None:
-    """Convert null-like editor values to None while preserving real scalar values."""
-    return None if is_nullish(value) else value
+__all__ = [
+    "additional_interest_compare_sig",
+    "additional_interest_record_from_row",
+    "coverage_compare_sig",
+    "coverage_identity",
+    "coverage_identity_from_sig",
+    "coverage_record_from_row",
+    "driver_compare_sig",
+    "driver_record_from_row",
+    "normalize_driver_record",
+    "policy_collection_payload",
+    "sig_bool",
+    "vehicle_compare_sig",
+    "vehicle_record_from_row",
+]
 
 
 def _display_value(value: Any) -> Any | None:

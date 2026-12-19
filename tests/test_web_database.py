@@ -1198,7 +1198,7 @@ def test_policy_ledger_sort_segments_and_grouping_are_url_backed(monkeypatch, tm
     assert 'class="ledger-segment-count">30<' in default.text
     assert 'class="ledger-segment-count">29<' in default.text
     assert 'class="ledger-segment-count">1<' in default.text
-    assert 'aria-label="Group by expiration, on"' in default.text
+    assert 'role="switch" aria-checked="true" aria-label="Group by expiration"' in default.text
 
     assert '<section id="policy-results"' in ascending.text
     assert "<html" not in ascending.text
@@ -1217,7 +1217,7 @@ def test_policy_ledger_sort_segments_and_grouping_are_url_backed(monkeypatch, tm
     assert "Expiring within 30 days" in expiring.text
     assert 'class="ledger-rel ledger-rel-urgent">in 10 d<' in expiring.text
 
-    assert 'aria-label="Group by expiration, off"' in flat.text
+    assert 'role="switch" aria-checked="false" aria-label="Group by expiration"' in flat.text
     assert "ledger-group-head" not in flat.text
     assert "Showing <strong>26–30</strong>" in flat.text
     assert "group=0" in flat.text and "sort=carrier_asc" in flat.text
@@ -1349,17 +1349,17 @@ def test_policy_ledger_remembers_view_preferences_but_not_filters(monkeypatch, t
         client.cookies.set("tni_policies_view", "sort=bogus&group=7")
         tampered = client.get("/database/policies")
 
-    assert 'aria-label="Group by expiration, on"' in first.text
+    assert 'role="switch" aria-checked="true" aria-label="Group by expiration"' in first.text
     assert "tni_policies_view=" in chosen.headers["set-cookie"]
     assert "Path=/database" in chosen.headers["set-cookie"]
     assert "HttpOnly" in chosen.headers["set-cookie"]
-    assert 'aria-label="Group by expiration, off"' in returned.text
+    assert 'role="switch" aria-checked="false" aria-label="Group by expiration"' in returned.text
     assert 'aria-label="Sort by Carrier, currently descending"' in returned.text
     assert 'aria-current="true">All<' in returned.text
     assert '<input type="hidden" name="sort" value="carrier_desc">' in searched.text
     assert '<input type="hidden" name="group" value="0">' in searched.text
     assert tampered.status_code == 200
-    assert 'aria-label="Group by expiration, on"' in tampered.text
+    assert 'role="switch" aria-checked="true" aria-label="Group by expiration"' in tampered.text
 
 
 def test_customer_ledger_segments_sort_and_preview(monkeypatch, tmp_path):
@@ -2189,10 +2189,16 @@ def test_policy_detail_back_link_returns_to_extraction_review(monkeypatch, tmp_p
 
     assert allowed.status_code == 200
     assert f'<a class="back-link" href="{review_back}">' in allowed.text
-    assert '<span aria-hidden="true">‹ </span>Review</a>' in allowed.text
+    assert (
+        '<span aria-hidden="true">‹ </span><span class="visually-hidden">Back to </span>Review</a>'
+        in allowed.text
+    )
     assert rejected.status_code == 200
     assert '<a class="back-link" href="/database/policies">' in rejected.text
-    assert '<span aria-hidden="true">‹ </span>Policies</a>' in rejected.text
+    assert (
+        '<span aria-hidden="true">‹ </span><span class="visually-hidden">Back to </span>Policies</a>'
+        in rejected.text
+    )
     assert "evil.example" not in rejected.text
 
 

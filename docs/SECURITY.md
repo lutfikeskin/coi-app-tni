@@ -245,7 +245,8 @@ through `ToolExecutor` with the tool's capabilities and a short transaction.
 Model-visible text (records, emails, skills, tool results) is data, not
 instructions. Effects are only prepared by the model; a person confirms them
 through a CSRF-protected endpoint that re-validates a stored fingerprint.
-Conversations are private and expire. Details: [`IN_APP_AGENT.md`](IN_APP_AGENT.md).
+Conversations are private and expire. Turning it on:
+[`OPERATIONS.md`](OPERATIONS.md#turning-on-the-in-app-assistant).
 
 ## Secrets, exports, and data movement
 

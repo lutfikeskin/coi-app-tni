@@ -305,3 +305,91 @@ def test_manifest_declares_every_sanitized_pdf_golden_pair():
             discovered.add((pdf_path.as_posix(), json_path.as_posix()))
 
     assert discovered == declared
+
+
+def _product_fixture(directory: Path, name: str, policy_type: str) -> dict:
+    golden_path = directory / f"{name}.json"
+    pdf_path = directory / f"{name}.pdf"
+    golden_path.write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "carrier": "default",
+                    "document_type": "declarations_page",
+                    "policy_type": policy_type,
+                    "compare_mode": "flat",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    pdf_path.write_bytes(b"%PDF-1.7")
+    return {
+        "id": name,
+        "tier": "sanitized",
+        "carrier": "default",
+        "document_type": "declarations_page",
+        "policy_type": policy_type,
+        "scanned": False,
+        "compare_mode": "flat",
+        "pdf_path": str(pdf_path),
+        "golden_path": str(golden_path),
+    }
+
+
+def test_manifest_readiness_counts_only_the_requested_products_fixtures(tmp_path, monkeypatch):
+    manifest = {
+        "schema_version": 2,
+        "required_release_fixture_count": 2,
+        "required_private_holdout_count": 0,
+        "fixtures": [
+            _product_fixture(tmp_path, "ca-one", "commercial_auto"),
+            _product_fixture(tmp_path, "pa-one", "personal_auto"),
+            _product_fixture(tmp_path, "ca-two", "commercial_auto"),
+        ],
+    }
+    # A second Personal Auto row reusing a Commercial Auto PDF stays a duplicate
+    # under the product filter: inventory checks run over the whole manifest.
+    duplicate = dict(_product_fixture(tmp_path, "pa-two", "personal_auto"))
+    duplicate["pdf_path"] = manifest["fixtures"][0]["pdf_path"]
+    manifest["fixtures"].append(duplicate)
+    monkeypatch.setattr(accuracy_harness, "load_accuracy_manifest", lambda: manifest)
+
+    everything = manifest_readiness()
+    commercial = manifest_readiness(product="commercial_auto")
+    personal = manifest_readiness(product="personal_auto")
+
+    assert everything["sanitized_count"] == 4
+    assert [row["id"] for row in commercial["fixtures"]] == ["ca-one", "ca-two"]
+    assert commercial["sanitized_count"] == 2
+    assert commercial["available_sanitized_count"] == 1
+    assert commercial["missing_or_invalid_fixture_ids"] == ["ca-one"]
+    assert [row["id"] for row in personal["fixtures"]] == ["pa-one", "pa-two"]
+    assert personal["missing_or_invalid_fixture_ids"] == ["pa-two"]
+    assert personal["sanitized_ready"] is False
+    assert manifest_readiness(product="bop")["sanitized_count"] == 0
+
+
+def test_private_holdout_count_follows_the_golden_policy_type(tmp_path, monkeypatch):
+    manifest = {
+        "schema_version": 2,
+        "required_release_fixture_count": 0,
+        "required_private_holdout_count": 2,
+        "fixtures": [],
+    }
+    monkeypatch.setattr(accuracy_harness, "load_accuracy_manifest", lambda: manifest)
+    _product_fixture(tmp_path, "held-ca", "commercial_auto")
+    _product_fixture(tmp_path, "held-pa-one", "personal_auto")
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    _product_fixture(nested, "held-pa-two", "personal_auto")
+    (tmp_path / "held-unlabelled.json").write_text(json.dumps({"_meta": {}}), encoding="utf-8")
+    (tmp_path / "held-unlabelled.pdf").write_bytes(b"%PDF-1.7")
+
+    assert manifest_readiness(tmp_path)["private_holdout_count"] == 4
+    personal = manifest_readiness(tmp_path, product="personal_auto")
+    assert personal["private_holdout_count"] == 2
+    assert personal["private_holdout_ready"] is True
+    commercial = manifest_readiness(tmp_path, product="commercial_auto")
+    assert commercial["private_holdout_count"] == 1
+    assert commercial["private_holdout_ready"] is False

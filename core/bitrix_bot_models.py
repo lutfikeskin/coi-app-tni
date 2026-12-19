@@ -12,12 +12,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -160,3 +162,38 @@ class BitrixBotState(Base):
     last_poll_at = Column(DateTime, nullable=True)
     summary_post_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class BitrixBotCard(Base):
+    """A confirmation card message the bot posted in Bitrix for an ``AgentAction``.
+
+    Kept so the bot can remove the card's keyboard and append its final outcome
+    once the action is confirmed, refused, expired or replaced.
+    """
+
+    __tablename__ = "bitrix_bot_cards"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "action_id"],
+            ["agent_actions.tenant_id", "agent_actions.id"],
+            ondelete="CASCADE",
+            name="fk_bitrix_bot_cards_action",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "action_id",
+            "bitrix_message_id",
+            name="uq_bitrix_bot_cards_action_message",
+        ),
+        CheckConstraint("tenant_id > 0", name="ck_bitrix_bot_cards_tenant"),
+        CheckConstraint("bitrix_message_id > 0", name="ck_bitrix_bot_cards_message_id"),
+        Index("ix_bitrix_bot_cards_tenant_action", "tenant_id", "action_id"),
+        Index("ix_bitrix_bot_cards_created", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, nullable=False, default=1)
+    action_id = Column(String(36), nullable=False)
+    dialog_id = Column(String(32), nullable=False)
+    bitrix_message_id = Column(BigInteger, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.config
+import re
 import sys
 from pathlib import Path
 
@@ -83,14 +84,23 @@ def test_start_script_passes_the_uvicorn_log_config():
     assert "--log-config deploy/uvicorn-logging.json" in script
 
 
-def _loguru_streams(service_role: str | None) -> tuple[str, str]:
+_LOGURU_CODE = (
+    "from core.logger import logger; logger.info('INFO-LINE'); logger.warning('WARN-LINE')"
+)
+# The extraction library logs through stdlib logging; core.logger bridges it to loguru.
+_LIBRARY_CODE = (
+    "import logging; import core.logger; library = logging.getLogger('policyextract'); "
+    "library.info('LIB-INFO'); library.warning('LIB-WARN')"
+)
+
+
+def _loguru_streams(service_role: str | None, code: str = _LOGURU_CODE) -> tuple[str, str]:
     import os
     import subprocess
 
     env = {key: value for key, value in os.environ.items() if key != "SERVICE_ROLE"}
     if service_role:
         env["SERVICE_ROLE"] = service_role
-    code = "from core.logger import logger; logger.info('INFO-LINE'); logger.warning('WARN-LINE')"
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
@@ -115,6 +125,30 @@ def test_service_processes_split_loguru_by_level():
 
     assert "INFO-LINE" in stdout and "WARN-LINE" not in stdout
     assert "WARN-LINE" in stderr and "INFO-LINE" not in stderr
+
+
+def _without_colors(text: str) -> str:
+    # loguru colors console lines when it believes the stream is a terminal.
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
+def test_cli_processes_keep_library_logs_off_stdout():
+    stdout, stderr = map(_without_colors, _loguru_streams(None, _LIBRARY_CODE))
+
+    assert stdout == ""
+    # The loguru console format, naming the library's caller, not the logging module.
+    assert "| INFO     | __main__:<module>:1 - LIB-INFO" in stderr
+    assert "| WARNING  | __main__:<module>:1 - LIB-WARN" in stderr
+    assert stderr.count("LIB-INFO") == 1 and stderr.count("LIB-WARN") == 1
+
+
+def test_service_processes_split_library_logs_by_level():
+    stdout, stderr = map(_without_colors, _loguru_streams("worker", _LIBRARY_CODE))
+
+    assert "| INFO     | __main__:<module>:1 - LIB-INFO" in stdout
+    assert "LIB-WARN" not in stdout
+    assert "| WARNING  | __main__:<module>:1 - LIB-WARN" in stderr
+    assert "LIB-INFO" not in stderr
 
 
 def test_access_log_filter_drops_query_strings_from_the_request_line():

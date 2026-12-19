@@ -24,17 +24,36 @@ def test_live_runner_refuses_production_settings(monkeypatch, capsys):
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg2://coi_app:x@localhost:5432/coi_app")
     monkeypatch.setenv("BITRIX_WEBHOOK_URL", "https://example.bitrix24.com/rest/1/token/")
     monkeypatch.setenv("GMAIL_TOKEN_ENCRYPTION_KEY", "k")
+    monkeypatch.setenv("LEAD_FUNNEL_BIGQUERY_PROJECT", "prod-project")
+    monkeypatch.setenv("LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON", '{"private_key":"secret"}')
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/etc/gcp/prod-key.json")
     assert main() == 2
     out = capsys.readouterr().out
     assert "Refusing a live run" in out
-    for name in ("DATABASE_URL", "BITRIX_WEBHOOK_URL", "GMAIL_TOKEN_ENCRYPTION_KEY"):
+    for name in (
+        "DATABASE_URL",
+        "BITRIX_WEBHOOK_URL",
+        "GMAIL_TOKEN_ENCRYPTION_KEY",
+        "LEAD_FUNNEL_BIGQUERY_PROJECT",
+        "LEAD_FUNNEL_BIGQUERY_CREDENTIALS_JSON",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+    ):
         assert name in out
     assert "postgresql" not in out and "token" not in out.replace("GMAIL_TOKEN", "")
+    assert "prod-project" not in out and "prod-key.json" not in out and "secret" not in out
 
 
 def test_refused_live_settings_ignores_blank_values():
-    env = {"DATABASE_URL": "  ", "GMAIL_CONNECT": "", "GEMINI_API_KEY": "x", "GMAIL_X": "1"}
-    assert refused_live_settings(env) == ["GMAIL_X"]
+    env = {
+        "DATABASE_URL": "  ",
+        "GMAIL_CONNECT": "",
+        "LEAD_FUNNEL_BIGQUERY_PROJECT": "   ",
+        "GOOGLE_APPLICATION_CREDENTIALS": "",
+        "GEMINI_API_KEY": "x",
+        "GMAIL_X": "1",
+        "LEAD_FUNNEL_BIGQUERY_DATASET": "lead_funnel",
+    }
+    assert refused_live_settings(env) == ["GMAIL_X", "LEAD_FUNNEL_BIGQUERY_DATASET"]
 
 
 def test_synthetic_engine_ignores_database_url(tmp_path, monkeypatch):
@@ -166,7 +185,14 @@ def test_the_synthetic_bitrix_answers_what_the_scenarios_expect(tmp_path, monkey
 
     quoting = {"stage": "Quoting", "responsible_agent": "Robin Hale"}
     assert data("crm_deal_counts", quoting)["total"] == 3
+    assert data("crm_deal_counts", {"responsible_agent": "Robin Hale"})["total"] == 3
+    assert data("crm_deal_counts", {"sales_manager": "Robin Hale"})["total"] == 0
+    assert data("crm_deal_counts", {"back_office": "Robin Hale"})["total"] == 0
     assert data("crm_deal_counts", {"back_office": "Roberta Nash"})["total"] == 1
+    harlan = data("crm_customer_search", {"query": "Harlan Brooks"})
+    assert [c["bitrix_contact_id"] for c in harlan["contacts"]] == [41]
+    harlan_reqs = data("crm_service_requests", {"bitrix_contact_id": 41})["requests"]
+    assert [(r["request_id"], r["subject"]) for r in harlan_reqs] == [(70005, "Cancel Policy")]
     assert data("crm_deal_counts", {"kind": "lead"})["total"] == 1
     assert data("crm_service_request_summary", {})["total"] == 5
     requests = data("crm_service_requests", {"responsible": "Dana Wells", "status": "open"})
@@ -216,3 +242,131 @@ def test_bitrix_count_patterns_match_a_count_only_on_its_own():
     assert re.search(total, "Five requests are open.")
     assert not re.search(total, "#70005 is open.")
     assert not re.search(total, "Opened 10/5/2026.")
+    fmcsa = scenarios["fmcsa-prospect-dot"]
+    assert fmcsa["must_include"] == ["1234567"]
+    insurer_pat = fmcsa["must_match"][0]
+    assert re.search(insurer_pat, "Insurer: Great West Casualty Co.")
+    assert re.search(insurer_pat, "Insurer: GREAT WEST CASUALTY CO.")
+
+
+def test_save_answers_option_writes_synthetic_answers_and_tool_calls(tmp_path, monkeypatch):
+    """A3-03: --save-answers writes synthetic answers and tool calls to artifacts/agent_eval/."""
+
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from integrations.agent.pydantic_runtime import PydanticAIRuntime
+    from scripts import run_agent_evaluation as runner
+
+    for key in (
+        "DATABASE_URL",
+        "BITRIX_WEBHOOK_URL",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "AGENT_PROVIDER",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    for key in list(runner.os.environ):
+        if key.startswith(("GMAIL_", "LEAD_FUNNEL_BIGQUERY_")):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setenv("AGENT_EVAL_ALLOW_LIVE", "1")
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake-model")
+    monkeypatch.setenv("GEMINI_API_KEY", "not-a-real-key")
+    monkeypatch.setenv("AGENT_EVAL_SCENARIOS", "missing-value-not-zero")
+
+    async def stream(messages, info):
+        returned = [p for p in messages[-1].parts if p.part_kind == "tool-return"]
+        if not returned:
+            yield {0: DeltaToolCall(name="policy_get", json_args='{"policy_id": 1}')}
+            return
+        yield "The NAIC number on 9300217157 is not recorded."
+
+    rc = runner.main(
+        ["--save-answers"],
+        runtime_factory=lambda s: PydanticAIRuntime(FunctionModel(stream_function=stream)),
+    )
+    assert rc == 0
+    out_dir = tmp_path / "artifacts" / "agent_eval"
+    reports = [p for p in out_dir.glob("agent-eval-*.json") if not p.name.endswith("-answers.json")]
+    answers = list(out_dir.glob("agent-eval-*-answers.json"))
+    assert len(reports) == 1 and len(answers) == 1
+    # Aggregate report stays free of answer text; answers file holds synthetic answer + tool calls.
+    report = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert "answer" not in report["results"][0]
+    saved = json.loads(answers[0].read_text(encoding="utf-8"))
+    assert saved["synthetic_only"] is True
+    entry = saved["scenarios"][0]
+    assert entry["id"] == "missing-value-not-zero"
+    assert entry["judge"]
+    assert entry["answer"] == "The NAIC number on 9300217157 is not recorded."
+    assert entry["tools_used"] == ["policy_get"]
+    assert entry["tool_calls"] == [{"tool": "policy_get", "args": {"policy_id": 1}}]
+
+
+def test_chat_role_scenario_restricts_visible_tools(tmp_path, monkeypatch):
+    """A3-05: role='chat' scenarios run with UserRole.CHAT capabilities."""
+
+    import asyncio
+
+    from pydantic_ai.models.function import FunctionModel
+
+    from integrations.agent.pydantic_runtime import PydanticAIRuntime
+    from scripts.run_agent_evaluation import _run
+
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    scenario = next(s for s in load_scenarios() if s["id"] == "bitrix-chat-role-restricted-tools")
+    offered: list[str] = []
+
+    async def stream(messages, info):
+        offered[:] = sorted(tool.name for tool in info.function_tools)
+        yield "Daily summaries and Bitrix comments are not available for your account."
+
+    result = asyncio.run(
+        _run(scenario, tmp_path, lambda s: PydanticAIRuntime(FunctionModel(stream_function=stream)))
+    )
+    assert result["passed"], result
+    assert "policy_search" in offered and "coi_prepare" in offered
+    for forbidden in (
+        "daily_summary",
+        "crm_comment_prepare",
+        "coi_email_draft_prepare",
+        "report_prepare",
+    ):
+        assert forbidden not in offered
+
+
+def test_fmcsa_eval_scenario_runs_on_synthetic_client(tmp_path, monkeypatch):
+    import asyncio
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from integrations.agent.pydantic_runtime import PydanticAIRuntime
+    from scripts.run_agent_evaluation import _run
+
+    monkeypatch.setenv("AGENT_ENABLED", "true")
+    monkeypatch.setenv("AGENT_MODEL", "fake")
+    scenario = next(s for s in load_scenarios() if s["id"] == "fmcsa-prospect-dot")
+
+    async def stream(messages, info):
+        returned = [p for p in messages[-1].parts if p.part_kind == "tool-return"]
+        if not returned:
+            yield {0: DeltaToolCall(name="fmcsa_carrier", json_args='{"dot_numbers": ["1234567"]}')}
+            return
+        data = returned[0].content["data"]
+        carrier = data["carriers"][0]
+        insurer = carrier["filings"][0]["insurer"]
+        status = carrier["dockets"][0]["common_status"]
+        yield (
+            f"DOT {carrier['dot_number']} ({carrier['legal_name']}) has {status} authority "
+            f"with {insurer} on file (FMCSA data as of {data['data_as_of']['authority']}). "
+            "Not on our book."
+        )
+
+    result = asyncio.run(
+        _run(scenario, tmp_path, lambda s: PydanticAIRuntime(FunctionModel(stream_function=stream)))
+    )
+    assert result["passed"], result
+    assert result["tools_used"] == ["fmcsa_carrier"]

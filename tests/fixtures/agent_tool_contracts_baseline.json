@@ -1,0 +1,3337 @@
+{
+  "business_overview": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Portfolio snapshot: policies by status, and for active policies the types, carriers, vehicles, premium, upcoming expirations; recent updates.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "OverviewInput",
+      "type": "object"
+    },
+    "label": "Checked the book of business",
+    "result_byte_limit": 16384
+  },
+  "coi_email_draft_prepare": {
+    "capabilities": [
+      "coi.compose",
+      "gmail.connect",
+      "policy.read"
+    ],
+    "description": "After a certificate is generated, offer this to the person. Prepares a Gmail draft (never sent) with the COI attached, to the holder's library email. Needs the job id and the person's connected Gmail.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "job_uuid": {
+          "description": "Generated COI job id from the confirmation.",
+          "maxLength": 36,
+          "minLength": 36,
+          "title": "Job Uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_uuid"
+      ],
+      "title": "EmailDraftInput",
+      "type": "object"
+    },
+    "label": "Prepared a Gmail draft",
+    "result_byte_limit": 16384
+  },
+  "coi_holder_add": {
+    "capabilities": [
+      "coi.compose",
+      "policy.read"
+    ],
+    "description": "Propose a new certificate holder with a complete street address, city, two-letter state and ZIP for the person to confirm. Search first.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "description": "Street address.",
+          "maxLength": 200,
+          "minLength": 3,
+          "title": "Address",
+          "type": "string"
+        },
+        "city": {
+          "maxLength": 80,
+          "minLength": 2,
+          "title": "City",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 2,
+          "title": "Name",
+          "type": "string"
+        },
+        "not_a_duplicate": {
+          "default": false,
+          "description": "Set true only after the person said the similar holders returned earlier are different companies.",
+          "title": "Not A Duplicate",
+          "type": "boolean"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Id"
+        },
+        "state": {
+          "description": "Two-letter state code.",
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "State",
+          "type": "string"
+        },
+        "zip": {
+          "description": "ZIP or ZIP+4.",
+          "maxLength": 10,
+          "minLength": 5,
+          "title": "Zip",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "city",
+        "state",
+        "zip"
+      ],
+      "title": "HolderAddInput",
+      "type": "object"
+    },
+    "label": "Proposed a certificate holder",
+    "result_byte_limit": 16384
+  },
+  "coi_holder_search": {
+    "capabilities": [
+      "coi.compose",
+      "policy.read"
+    ],
+    "description": "Search the certificate holder library. Every word of the query must appear in the holder's name, street, city, state or ZIP; case and punctuation are ignored. Pass several at once with queries (up to 30).",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 8,
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Policy the certificate is for, when known.",
+          "title": "Policy Id"
+        },
+        "queries": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 30 holder queries to look up together in one call.",
+          "title": "Queries"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Words from the holder's name, street, city, state or ZIP. Every word must match; case and punctuation are ignored.",
+          "title": "Query"
+        }
+      },
+      "title": "HolderSearchInput",
+      "type": "object"
+    },
+    "label": "Searched certificate holders",
+    "result_byte_limit": 16384
+  },
+  "coi_holder_update": {
+    "capabilities": [
+      "coi.compose",
+      "policy.read"
+    ],
+    "description": "Propose a new street address, city, two-letter state and ZIP for a holder already in the library, for the person to confirm. The name and email stay.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "description": "The holder keeps its name and email; only the address changes.",
+      "properties": {
+        "address": {
+          "description": "Street address.",
+          "maxLength": 200,
+          "minLength": 3,
+          "title": "Address",
+          "type": "string"
+        },
+        "city": {
+          "maxLength": 80,
+          "minLength": 2,
+          "title": "City",
+          "type": "string"
+        },
+        "name": {
+          "description": "Exact holder name from coi_holder_search.",
+          "maxLength": 120,
+          "minLength": 2,
+          "title": "Name",
+          "type": "string"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Id"
+        },
+        "state": {
+          "description": "Two-letter state code.",
+          "maxLength": 2,
+          "minLength": 2,
+          "title": "State",
+          "type": "string"
+        },
+        "zip": {
+          "description": "ZIP or ZIP+4.",
+          "maxLength": 10,
+          "minLength": 5,
+          "title": "Zip",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "city",
+        "state",
+        "zip"
+      ],
+      "title": "HolderUpdateInput",
+      "type": "object"
+    },
+    "label": "Proposed a holder address change",
+    "result_byte_limit": 16384
+  },
+  "coi_issuance_history": {
+    "capabilities": [
+      "coi.compose",
+      "policy.read"
+    ],
+    "description": "Which certificates or letters were issued, to whom, when and how. Filter by policy, holder, document kind, delivery channel and day window; without a policy or holder it covers the last 30 days.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "enum": [
+                "single_pdf",
+                "bulk_zip",
+                "gmail_draft",
+                "bulk_gmail_draft",
+                "bitrix_upload"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How it was delivered: single_pdf (downloaded PDF), bulk_zip, gmail_draft, bulk_gmail_draft or bitrix_upload.",
+          "title": "Channel"
+        },
+        "days": {
+          "anyOf": [
+            {
+              "maximum": 365,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only the last N days. Without a policy_id or holder the window is 30 days; with one, all history unless given.",
+          "title": "Days"
+        },
+        "document_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "certificate",
+                "no_loss",
+                "cancellation"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Kind"
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Holder name or words from it.",
+          "title": "Holder"
+        },
+        "limit": {
+          "default": 15,
+          "maximum": 40,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Id"
+        }
+      },
+      "title": "IssuanceInput",
+      "type": "object"
+    },
+    "label": "Checked certificate history",
+    "result_byte_limit": 16384
+  },
+  "coi_job_list": {
+    "capabilities": [
+      "coi.compose",
+      "policy.read"
+    ],
+    "description": "Certificates you generated, newest first, with their job_uuid for coi_prepare from_job_uuid or coi_email_draft_prepare. Filter by policy, holder and start date.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "holder": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Words from the holder's name.",
+          "title": "Holder"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Id"
+        },
+        "since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only certificates generated on or after it.",
+          "title": "Since"
+        }
+      },
+      "title": "JobListInput",
+      "type": "object"
+    },
+    "label": "Listed generated certificates",
+    "result_byte_limit": 16384
+  },
+  "coi_prepare": {
+    "capabilities": [
+      "coi.compose",
+      "policy.read"
+    ],
+    "description": "Validate one COI for a policy and a library holder and show the person a confirmation card. Coverages come from the policy, as on the Create COI page. Does not create the PDF.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "coi_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "Additional Insured",
+                "Certificate Holder",
+                "Lienholder"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Default Additional Insured, or the earlier certificate's type with from_job_uuid.",
+          "title": "Coi Type"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 1500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Description of operations. Omit to use the standard wording.",
+          "title": "Description"
+        },
+        "from_job_uuid": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "minLength": 36,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "job_uuid from coi_job_list to reissue or start from an earlier certificate: its type, vehicles and wording are copied unless given here.",
+          "title": "From Job Uuid"
+        },
+        "holder_name": {
+          "description": "Exact holder name from coi_holder_search.",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Holder Name",
+          "type": "string"
+        },
+        "policy_id": {
+          "exclusiveMinimum": 0,
+          "title": "Policy Id",
+          "type": "integer"
+        },
+        "vehicle_ids": {
+          "description": "vehicle_id values from policy_get (vehicles section) when the certificate is for some vehicles only: the Vehicle List then names only these. Omit to list every vehicle on the policy. Lienholder needs at least one.",
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 60,
+          "title": "Vehicle Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "policy_id",
+        "holder_name"
+      ],
+      "title": "CoiPrepareInput",
+      "type": "object"
+    },
+    "label": "Prepared a certificate",
+    "result_byte_limit": 16384
+  },
+  "crm_comment_prepare": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.manage",
+      "bitrix.read"
+    ],
+    "description": "Draft a timeline comment on a deal for the person to confirm.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "deal_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix deal id.",
+          "title": "Deal Id"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application policy id.",
+          "title": "Policy Id"
+        },
+        "text": {
+          "description": "Plain-text comment to add to the deal. No links or [tags].",
+          "maxLength": 1000,
+          "minLength": 3,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "CommentInput",
+      "type": "object"
+    },
+    "label": "Drafted a Bitrix comment",
+    "result_byte_limit": 16384
+  },
+  "crm_customer_activity": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "What was last done for a customer: activities and comments merged from their Bitrix deals, the service requests on their policies, and their contacts and company, newest first, each tagged with its source. Takes an application customer or policy, or a Bitrix company or contact.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "bitrix_company_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix company id from crm_customer_search.",
+          "title": "Bitrix Company Id"
+        },
+        "bitrix_contact_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix contact id from crm_customer_search.",
+          "title": "Bitrix Contact Id"
+        },
+        "customer_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application customer id: all their policies.",
+          "title": "Customer Id"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application policy id.",
+          "title": "Policy Id"
+        }
+      },
+      "title": "CustomerActivityInput",
+      "type": "object"
+    },
+    "label": "Read customer activity",
+    "result_byte_limit": 24576
+  },
+  "crm_customer_search": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Find Bitrix companies and contacts by name, phone or email (up to 10 each) with their policy deals (or leads, with kind), for customers not found in the application. Their service requests come from crm_service_requests.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 254,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An email address, matched whole against companies' and contacts' emails.",
+          "title": "Email"
+        },
+        "kind": {
+          "default": "policy",
+          "description": "Which deals to list. policy: General pipeline deals with a New policy # (sold policies). existing: an existing customer's deal, with the current Policy # and no New policy # yet; renewal copies are among them, so for renewals filter by the Renewal stage. lead: neither number. any: all three.",
+          "enum": [
+            "policy",
+            "existing",
+            "lead",
+            "any"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A phone number in any format, matched against companies' and contacts' phones.",
+          "title": "Phone"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 3,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Company name, or a contact's first, last or full name (or part of it).",
+          "title": "Query"
+        }
+      },
+      "title": "CustomerSearchInput",
+      "type": "object"
+    },
+    "label": "Searched Bitrix customers",
+    "result_byte_limit": 24576
+  },
+  "crm_deal_contacts": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "The deal's company and contacts (name, role, masked email and phone).",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "deal_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix deal id.",
+          "title": "Deal Id"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application policy id.",
+          "title": "Policy Id"
+        }
+      },
+      "title": "DealRef",
+      "type": "object"
+    },
+    "label": "Read Bitrix contacts",
+    "result_byte_limit": 16384
+  },
+  "crm_deal_counts": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Live count of General pipeline deals (policy deals, existing-customer deals, leads or all), filtered by stage, status, sales manager, responsible agent, back office, carrier, created, closed or expiration dates, quoted but not moved, and inactivity, optionally per stage, person, carrier or month.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "back_office": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Responsible back office: \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Back Office"
+        },
+        "carrier": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the carrier name.",
+          "title": "Carrier"
+        },
+        "closed_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: closed on or after (Bitrix's close date).",
+          "title": "Closed From"
+        },
+        "closed_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: closed on or before (Bitrix's close date).",
+          "title": "Closed To"
+        },
+        "created_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: created on or after.",
+          "title": "Created From"
+        },
+        "created_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: created on or before.",
+          "title": "Created To"
+        },
+        "expires_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: the current policy (Expiration date) expires on or after.",
+          "title": "Expires From"
+        },
+        "expires_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: the current policy (Expiration date) expires on or before.",
+          "title": "Expires To"
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "enum": [
+                "stage",
+                "sales_manager",
+                "responsible_agent",
+                "back_office",
+                "carrier",
+                "created_month",
+                "closed_month"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Count per stage, person, carrier, or month created or closed. Months cover at most 24; without dates, the last 12.",
+          "title": "Group By"
+        },
+        "inactive_days": {
+          "anyOf": [
+            {
+              "maximum": 3650,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only deals not changed in Bitrix for at least this many days.",
+          "title": "Inactive Days"
+        },
+        "kind": {
+          "default": "any",
+          "description": "policy: General pipeline deals with a New policy # (sold policies). existing: an existing customer's deal, with the current Policy # and no New policy # yet; renewal copies are among them, so for renewals filter by the Renewal stage. lead: neither number. any: all three.",
+          "enum": [
+            "policy",
+            "existing",
+            "lead",
+            "any"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "quoted_not_moved": {
+          "default": false,
+          "description": "Only deals with a quote date (Quoted [data/time]) that are still in an open stage before Quoted: quoted, but not moved to Quoted.",
+          "title": "Quoted Not Moved",
+          "type": "boolean"
+        },
+        "responsible_agent": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Responsible agent: \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Responsible Agent"
+        },
+        "sales_manager": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sales manager: \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Sales Manager"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of a General stage name (e.g. Renewal, Quoted, Canceled policy). Omit status when giving a specific stage.",
+          "title": "Stage"
+        },
+        "status": {
+          "default": "any",
+          "description": "Stage status: open, won (sold), lost (Rejected/Not interested/Expired), canceled (Canceled policy), or any.",
+          "enum": [
+            "open",
+            "won",
+            "lost",
+            "canceled",
+            "any"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "title": "DealCountsInput",
+      "type": "object"
+    },
+    "label": "Counted Bitrix deals",
+    "result_byte_limit": 24576
+  },
+  "crm_deal_get": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Read a live Bitrix deal: stage and stage status, premium, carrier, people, its linked policies, and where their synced copies differ from the deal. Pass several at once with deal_ids (up to 30).",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "deal_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix deal id.",
+          "title": "Deal Id"
+        },
+        "deal_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 30 Bitrix deal ids to read together in one call.",
+          "title": "Deal Ids"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application policy id.",
+          "title": "Policy Id"
+        }
+      },
+      "title": "DealGetInput",
+      "type": "object"
+    },
+    "label": "Read Bitrix deal",
+    "result_byte_limit": 24576
+  },
+  "crm_deal_list": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "List General pipeline deals with the same filters as crm_deal_counts, a page at a time, with the total that match.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "back_office": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Responsible back office: \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Back Office"
+        },
+        "carrier": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the carrier name.",
+          "title": "Carrier"
+        },
+        "closed_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: closed on or after (Bitrix's close date).",
+          "title": "Closed From"
+        },
+        "closed_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: closed on or before (Bitrix's close date).",
+          "title": "Closed To"
+        },
+        "created_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: created on or after.",
+          "title": "Created From"
+        },
+        "created_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: created on or before.",
+          "title": "Created To"
+        },
+        "expires_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: the current policy (Expiration date) expires on or after.",
+          "title": "Expires From"
+        },
+        "expires_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: the current policy (Expiration date) expires on or before.",
+          "title": "Expires To"
+        },
+        "inactive_days": {
+          "anyOf": [
+            {
+              "maximum": 3650,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only deals not changed in Bitrix for at least this many days.",
+          "title": "Inactive Days"
+        },
+        "kind": {
+          "default": "any",
+          "description": "policy: General pipeline deals with a New policy # (sold policies). existing: an existing customer's deal, with the current Policy # and no New policy # yet; renewal copies are among them, so for renewals filter by the Renewal stage. lead: neither number. any: all three.",
+          "enum": [
+            "policy",
+            "existing",
+            "lead",
+            "any"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quoted_not_moved": {
+          "default": false,
+          "description": "Only deals with a quote date (Quoted [data/time]) that are still in an open stage before Quoted: quoted, but not moved to Quoted.",
+          "title": "Quoted Not Moved",
+          "type": "boolean"
+        },
+        "responsible_agent": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Responsible agent: \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Responsible Agent"
+        },
+        "sales_manager": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sales manager: \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Sales Manager"
+        },
+        "sort": {
+          "default": "newest",
+          "description": "least_recently_updated lists the longest idle first; expiring_soonest orders by the current policy's Expiration date.",
+          "enum": [
+            "newest",
+            "recently_updated",
+            "least_recently_updated",
+            "expiring_soonest"
+          ],
+          "title": "Sort",
+          "type": "string"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of a General stage name (e.g. Renewal, Quoted, Canceled policy). Omit status when giving a specific stage.",
+          "title": "Stage"
+        },
+        "status": {
+          "default": "any",
+          "description": "Stage status: open, won (sold), lost (Rejected/Not interested/Expired), canceled (Canceled policy), or any.",
+          "enum": [
+            "open",
+            "won",
+            "lost",
+            "canceled",
+            "any"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "title": "DealListInput",
+      "type": "object"
+    },
+    "label": "Listed Bitrix deals",
+    "result_byte_limit": 24576
+  },
+  "crm_deal_search": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Find General pipeline deals by one query (policy number or title, up to 10) or up to 30 policy_numbers in one call (never one call per number); policy deals unless kind says existing, lead or any, with linked policies. Not for counting: use crm_deal_counts or crm_deal_list.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "default": "policy",
+          "description": "policy: General pipeline deals with a New policy # (sold policies). existing: an existing customer's deal, with the current Policy # and no New policy # yet; renewal copies are among them, so for renewals filter by the Renewal stage. lead: neither number. any: all three.",
+          "enum": [
+            "policy",
+            "existing",
+            "lead",
+            "any"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "policy_numbers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 30 policy numbers to look up together in one call.",
+          "title": "Policy Numbers"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 3,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One policy number or part of the deal title.",
+          "title": "Query"
+        }
+      },
+      "title": "DealSearchInput",
+      "type": "object"
+    },
+    "label": "Searched Bitrix deals",
+    "result_byte_limit": 24576
+  },
+  "crm_deal_timeline": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Recent activities, comments and stage changes on a deal, each section with a cursor for older entries, and its open activities however old.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "activities_before": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For older activities: more.activities_before from the previous answer.",
+          "title": "Activities Before"
+        },
+        "comments_before": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For older comments: more.comments_before from the previous answer.",
+          "title": "Comments Before"
+        },
+        "deal_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix deal id.",
+          "title": "Deal Id"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application policy id.",
+          "title": "Policy Id"
+        },
+        "stage_history_before": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For older stage changes: more.stage_history_before from the previous answer.",
+          "title": "Stage History Before"
+        }
+      },
+      "title": "TimelineInput",
+      "type": "object"
+    },
+    "label": "Read Bitrix timeline",
+    "result_byte_limit": 24576
+  },
+  "crm_open_activities": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Open (not completed) Bitrix activities: for a responsible person (\"me\", a name or any), overdue only, due within some days or due between two days, optionally on one deal or several with deal_ids (up to 30); earliest deadline first, a page at a time, with the total.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "by_responsible": {
+          "default": false,
+          "description": "Also count the matching activities per person, such as overdue tasks per CCM, among Bitrix's active staff and the people this application knows.",
+          "title": "By Responsible",
+          "type": "boolean"
+        },
+        "deal_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only this deal's activities: a policy deal, lead or service request.",
+          "title": "Deal Id"
+        },
+        "deal_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 30 deal ids to check open activities on together in one call.",
+          "title": "Deal Ids"
+        },
+        "due_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only activities due on or after this day (US Eastern). With overdue_only, the ones missed since then, such as this week's.",
+          "title": "Due From"
+        },
+        "due_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only activities due on or before this day.",
+          "title": "Due To"
+        },
+        "due_within_days": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only activities due within this many days, overdue ones included.",
+          "title": "Due Within Days"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "overdue_only": {
+          "default": false,
+          "description": "Only activities past their deadline (do not combine with due_within_days, which already includes overdue; may combine with due_from/due_to).",
+          "title": "Overdue Only",
+          "type": "boolean"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "responsible": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "any",
+          "description": "\"me\" (the person asking), part of a name, a Bitrix user id, or \"any\"/null.",
+          "title": "Responsible"
+        }
+      },
+      "title": "OpenActivitiesInput",
+      "type": "object"
+    },
+    "label": "Listed open follow-ups",
+    "result_byte_limit": 24576
+  },
+  "crm_premium_status": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Last Bitrix premium sync, match statuses, and policies whose CRM premium differs from the recorded premium.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 15,
+          "maximum": 40,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "title": "PremiumStatusInput",
+      "type": "object"
+    },
+    "label": "Checked Bitrix premium sync",
+    "result_byte_limit": 24576
+  },
+  "crm_service_request_summary": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Agency-wide count of customer service requests (open, closed or all, optionally between dates or for one CSR): total, counts by stage, by subject and optionally by CSR, and the newest few without their text. For one customer's requests use crm_service_requests.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "by_responsible": {
+          "default": false,
+          "description": "Also count per CSR, among the Bitrix users this application knows.",
+          "title": "By Responsible",
+          "type": "boolean"
+        },
+        "closed_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only requests closed (completed or failed) on or after this date. Sets status to closed.",
+          "title": "Closed Since"
+        },
+        "closed_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only requests closed on or before this date. Sets status to closed.",
+          "title": "Closed To"
+        },
+        "created_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only requests opened on or after this date.",
+          "title": "Created Since"
+        },
+        "created_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: only requests opened on or before this date, such as the last day of last month.",
+          "title": "Created To"
+        },
+        "limit": {
+          "default": 5,
+          "description": "How many of the newest matching requests to list.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "oldest_first": {
+          "default": false,
+          "description": "List the oldest matching requests instead of the newest, such as the requests open longest.",
+          "title": "Oldest First",
+          "type": "boolean"
+        },
+        "responsible": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only requests of this CSR (the request's Responsible): \"me\" (the person asking), part of a name, or a Bitrix user id.",
+          "title": "Responsible"
+        },
+        "status": {
+          "default": "open",
+          "description": "open: still in progress. closed: completed, failed or cancelled.",
+          "enum": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "title": "ServiceRequestSummaryInput",
+      "type": "object"
+    },
+    "label": "Summarized service requests",
+    "result_byte_limit": 24576
+  },
+  "crm_service_requests": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read"
+    ],
+    "description": "Customer service requests for a policy, a policy deal, all of a customer's policies or a Bitrix company or contact, or across the agency by CSR, subject, stage, status, created dates or unassigned: title (usually the customer), contact, subject, description, source, result, stage, open or closed; a page at a time, with the total.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "bitrix_company_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix company id from crm_customer_search: requests on its policy deals.",
+          "title": "Bitrix Company Id"
+        },
+        "bitrix_contact_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix contact id from crm_customer_search: requests with this contact.",
+          "title": "Bitrix Contact Id"
+        },
+        "created_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: opened on or after.",
+          "title": "Created From"
+        },
+        "created_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: opened on or before.",
+          "title": "Created To"
+        },
+        "customer_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application customer id: requests on all their policies.",
+          "title": "Customer Id"
+        },
+        "deal_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bitrix policy deal id.",
+          "title": "Deal Id"
+        },
+        "limit": {
+          "default": 10,
+          "description": "Rows per page (1 to 20).",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Application policy id.",
+          "title": "Policy Id"
+        },
+        "responsible": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only requests of this CSR (the request's Responsible): \"me\" (the person asking), part of a name, or a Bitrix user id. On its own, all their requests.",
+          "title": "Responsible"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of a Customer Service stage name (e.g. New, Need to call back, In process, Presenting updates). Use status='open' for all open stages.",
+          "title": "Stage"
+        },
+        "status": {
+          "default": "all",
+          "enum": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the request subject: every subject containing it, so cancel matches Cancel Policy, Pending Cancel and Send cancelation forms for signature.",
+          "title": "Subject"
+        },
+        "unassigned": {
+          "default": false,
+          "description": "Only requests whose CSR is not one of Bitrix's active staff: nobody, or someone who left.",
+          "title": "Unassigned",
+          "type": "boolean"
+        }
+      },
+      "title": "ServiceRequestsInput",
+      "type": "object"
+    },
+    "label": "Read customer service requests",
+    "result_byte_limit": 24576
+  },
+  "customer_get": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Read one customer's account, policy counts by status, certificate counts, a page of their policies (optionally one status) and, on request, their masked email and phone.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "customer_id": {
+          "exclusiveMinimum": 0,
+          "title": "Customer Id",
+          "type": "integer"
+        },
+        "include_contacts": {
+          "default": false,
+          "description": "Also return the email and phone, masked (j\u2026@example.com, \u20260100). Only when the person asks.",
+          "title": "Include Contacts",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 15,
+          "maximum": 40,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "Page of the customer's policies.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "active",
+                "expired",
+                "future",
+                "canceled",
+                "lapsed",
+                "non_renewed",
+                "replaced",
+                "rescinded",
+                "inactive"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only list the customer's policies with this status ('inactive': anything not active or future). Counts always cover all of them.",
+          "title": "Status"
+        }
+      },
+      "required": [
+        "customer_id"
+      ],
+      "title": "CustomerGetInput",
+      "type": "object"
+    },
+    "label": "Read customer",
+    "result_byte_limit": 16384
+  },
+  "customer_search": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Find customer records by name, account, alias or entity. Returns candidates; with no match it says whether customers without policies or unlinked policies carry the name. Pass several at once with queries (up to 30).",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_without_policies": {
+          "default": false,
+          "description": "Also return customers that have no policies.",
+          "title": "Include Without Policies",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "queries": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 30 customer or company names to look up together in one call.",
+          "title": "Queries"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Customer, business, account, alias or entity name. Partial text is allowed.",
+          "title": "Query"
+        }
+      },
+      "title": "CustomerSearchInput",
+      "type": "object"
+    },
+    "label": "Searched customers",
+    "result_byte_limit": 16384
+  },
+  "daily_summary": {
+    "capabilities": [
+      "agent.use",
+      "bitrix.read",
+      "daily_summary.read"
+    ],
+    "description": "Summary of a working day (default yesterday; on Monday, Friday to Sunday): counts, breakdowns and short sample lists for intakes and sales from the sheets, deals quoted, canceled policies, rejected deals, service requests opened and closed (succeeded or failed, per responsible), renewals and certificates issued.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "day_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: the first day. Default yesterday; on a Monday, Friday.",
+          "title": "Day From"
+        },
+        "day_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD: the last day, at most 7 days in all. Default day_from, or Sunday when the default starts on Friday.",
+          "title": "Day To"
+        },
+        "part": {
+          "default": "all",
+          "description": "One part instead of the whole summary: intakes (and sales), quotes (quotes, cancellations, rejections), requests (service requests: opened, closed, open now, time to close), renewals (to do in the next 30 days), or ccm: the CCM report (each CCM's intakes, sales, month-to-date conversion and sources from the sheets, and their open Bitrix deals by stage, idle deals, overdue follow-ups and quotes not moved to Quoted).",
+          "enum": [
+            "all",
+            "intakes",
+            "quotes",
+            "requests",
+            "renewals",
+            "ccm"
+          ],
+          "title": "Part",
+          "type": "string"
+        },
+        "with_trend": {
+          "default": false,
+          "description": "Also each of the 7 days ending on day_to, for charts.",
+          "title": "With Trend",
+          "type": "boolean"
+        }
+      },
+      "title": "DailySummaryInput",
+      "type": "object"
+    },
+    "label": "Summarize the day",
+    "result_byte_limit": 32768
+  },
+  "fmcsa_carrier": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Look up motor carriers in FMCSA open data (legacy L&I and new Motus registration, SMS census and safety BASIC alerts, out-of-service orders, revocations, and insurance filings) for any prospect or client, and automatically cross-check against our policies when matched. Pass up to 10 dot_numbers, mc_numbers, or policy_ids in one call, or a company name (+ optional 2-letter state), or a customer_id.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "customer_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customer Id"
+        },
+        "dot_numbers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dot Numbers"
+        },
+        "mc_numbers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mc Numbers"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "policy_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 10,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Ids"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "maxLength": 2,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        }
+      },
+      "title": "FmcsaCarrierInput",
+      "type": "object"
+    },
+    "label": "Checked FMCSA carrier",
+    "result_byte_limit": 24576
+  },
+  "letter_cancellation_prepare": {
+    "capabilities": [
+      "cancellation.compose",
+      "policy.read"
+    ],
+    "description": "Prepare a cancellation request letter for a policy and show a confirmation card.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "cancellation_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD the policy is cancelled. Defaults to today.",
+          "title": "Cancellation Date"
+        },
+        "policy_id": {
+          "exclusiveMinimum": 0,
+          "title": "Policy Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "title": "CancellationLetterInput",
+      "type": "object"
+    },
+    "label": "Prepared a cancellation request",
+    "result_byte_limit": 16384
+  },
+  "letter_no_loss_prepare": {
+    "capabilities": [
+      "no_loss.compose",
+      "policy.read"
+    ],
+    "description": "Prepare a Statement of No Loss for a policy and show a confirmation card.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "cancellation_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, only when the statement should mention a cancellation.",
+          "title": "Cancellation Date"
+        },
+        "policy_id": {
+          "exclusiveMinimum": 0,
+          "title": "Policy Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "title": "NoLossLetterInput",
+      "type": "object"
+    },
+    "label": "Prepared a Statement of No Loss",
+    "result_byte_limit": 16384
+  },
+  "policies_expiring": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Active policies expiring from today through the next N days (up to 365), soonest first, each with any recorded renewal.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "default": 30,
+          "description": "Window from today, inclusive.",
+          "maximum": 365,
+          "minimum": 1,
+          "title": "Days",
+          "type": "integer"
+        },
+        "exclude_renewed": {
+          "default": false,
+          "description": "Leave out policies whose renewal is already recorded in the application.",
+          "title": "Exclude Renewed",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 40,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        }
+      },
+      "title": "ExpiringInput",
+      "type": "object"
+    },
+    "label": "Listed expiring policies",
+    "result_byte_limit": 24576
+  },
+  "policy_compare": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Compare a policy with its prior term (renewal) or another policy: summary fields, coverage limits, vehicles and drivers added or removed.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "other_policy_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Policy to compare with. Omit to use the recorded prior term (renewal, rewrite or replaced policy); refused when policy_id has itself been renewed, since the renewal is then the newer policy.",
+          "title": "Other Policy Id"
+        },
+        "policy_id": {
+          "description": "The newer policy (for example the renewal).",
+          "exclusiveMinimum": 0,
+          "title": "Policy Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "title": "PolicyCompareInput",
+      "type": "object"
+    },
+    "label": "Compared policies",
+    "result_byte_limit": 24576
+  },
+  "policy_counts": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Count policies and sum their USD premium, optionally grouped by status, carrier, policy type, state, agent, sales manager or month. Takes the same filters as policy_list.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "canceled_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive. Effective date of a cancellation recorded in this application; canceled policies only.",
+          "title": "Canceled From"
+        },
+        "canceled_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Canceled To"
+        },
+        "carrier": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of carrier name.",
+          "title": "Carrier"
+        },
+        "created_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive. Day the record was added to this application (US Eastern), not the sale date.",
+          "title": "Created From"
+        },
+        "created_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Created To"
+        },
+        "customer_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customer Id"
+        },
+        "effective_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Effective From"
+        },
+        "effective_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Effective To"
+        },
+        "expiration_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Expiration From"
+        },
+        "expiration_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Expiration To"
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "enum": [
+                "status",
+                "carrier",
+                "policy_type",
+                "state",
+                "responsible_agent",
+                "sales_manager",
+                "effective_month",
+                "expiration_month"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Also count per value of this field. Omit for totals only.",
+          "title": "Group By"
+        },
+        "policy_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "personal_auto",
+                "commercial_auto",
+                "general_liability",
+                "bop",
+                "commercial_package",
+                "umbrella",
+                "motor_truck_cargo",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Recorded policy type. 'unknown' also matches policies with no type.",
+          "title": "Policy Type"
+        },
+        "query": {
+          "default": "",
+          "description": "Optional search text, matched on the fields policy_search lists. It never matches policy type: use policy_type.",
+          "maxLength": 200,
+          "title": "Query",
+          "type": "string"
+        },
+        "responsible_agent": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the responsible agent's name.",
+          "title": "Responsible Agent"
+        },
+        "sales_manager": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the sales manager's name.",
+          "title": "Sales Manager"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Two-letter state of the insured's address (the policy's recorded state when the address has none).",
+          "title": "State"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "active",
+                "expired",
+                "future",
+                "canceled",
+                "lapsed",
+                "non_renewed",
+                "replaced",
+                "rescinded",
+                "expiring",
+                "inactive"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lifecycle status, or 'expiring' (active, ends within 60 days) or 'inactive' (anything not active or future).",
+          "title": "Status"
+        }
+      },
+      "title": "PolicyCountsInput",
+      "type": "object"
+    },
+    "label": "Counted policies",
+    "result_byte_limit": 24576
+  },
+  "policy_get": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Read the CURRENT recorded policy, by section, with its recorded prior and renewal policy ids. VINs show their last 6 characters; contact emails and phone are masked and name their source.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 15,
+          "description": "Rows per list section.",
+          "maximum": 40,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "Page for list sections.",
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "policy_id": {
+          "description": "Application policy id from policy_search.",
+          "exclusiveMinimum": 0,
+          "title": "Policy Id",
+          "type": "integer"
+        },
+        "sections": {
+          "description": "Which parts to read. Omitted sections are not retrieved.",
+          "items": {
+            "enum": [
+              "summary",
+              "coverages",
+              "vehicles",
+              "drivers",
+              "additional_interests",
+              "contacts"
+            ],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Sections",
+          "type": "array"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "title": "PolicyGetInput",
+      "type": "object"
+    },
+    "label": "Read policy",
+    "result_byte_limit": 24576
+  },
+  "policy_history": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Read recorded changes to a policy with before/after values, source and time. Does not explain why a change happened.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "policy_id": {
+          "exclusiveMinimum": 0,
+          "title": "Policy Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy_id"
+      ],
+      "title": "PolicyHistoryInput",
+      "type": "object"
+    },
+    "label": "Read policy history",
+    "result_byte_limit": 24576
+  },
+  "policy_list": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "List policies filtered by search text, status, carrier, policy type, state, agent, sales manager, customer or date ranges, with a sort.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "canceled_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive. Effective date of a cancellation recorded in this application; canceled policies only.",
+          "title": "Canceled From"
+        },
+        "canceled_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Canceled To"
+        },
+        "carrier": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of carrier name.",
+          "title": "Carrier"
+        },
+        "created_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive. Day the record was added to this application (US Eastern), not the sale date.",
+          "title": "Created From"
+        },
+        "created_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Created To"
+        },
+        "customer_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customer Id"
+        },
+        "effective_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Effective From"
+        },
+        "effective_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Effective To"
+        },
+        "expiration_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Expiration From"
+        },
+        "expiration_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "YYYY-MM-DD, inclusive.",
+          "title": "Expiration To"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 40,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "policy_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "personal_auto",
+                "commercial_auto",
+                "general_liability",
+                "bop",
+                "commercial_package",
+                "umbrella",
+                "motor_truck_cargo",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Recorded policy type. 'unknown' also matches policies with no type.",
+          "title": "Policy Type"
+        },
+        "query": {
+          "default": "",
+          "description": "Optional search text, matched on the fields policy_search lists. It never matches policy type: use policy_type.",
+          "maxLength": 200,
+          "title": "Query",
+          "type": "string"
+        },
+        "responsible_agent": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the responsible agent's name.",
+          "title": "Responsible Agent"
+        },
+        "sales_manager": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Part of the sales manager's name.",
+          "title": "Sales Manager"
+        },
+        "sort": {
+          "default": "relevance",
+          "description": "'relevance': best match for the query, else most recently updated. 'updated_desc': most recently updated, even with a query. Premium sorts list policies without a stored USD amount last.",
+          "enum": [
+            "relevance",
+            "updated_desc",
+            "policy_number_asc",
+            "insured_name_asc",
+            "expiration_asc",
+            "expiration_desc",
+            "effective_asc",
+            "effective_desc",
+            "created_asc",
+            "created_desc",
+            "premium_asc",
+            "premium_desc",
+            "carrier_asc"
+          ],
+          "title": "Sort",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Two-letter state of the insured's address (the policy's recorded state when the address has none).",
+          "title": "State"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "enum": [
+                "active",
+                "expired",
+                "future",
+                "canceled",
+                "lapsed",
+                "non_renewed",
+                "replaced",
+                "rescinded",
+                "expiring",
+                "inactive"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lifecycle status, or 'expiring' (active, ends within 60 days) or 'inactive' (anything not active or future).",
+          "title": "Status"
+        }
+      },
+      "title": "PolicyListInput",
+      "type": "object"
+    },
+    "label": "Listed policies",
+    "result_byte_limit": 24576
+  },
+  "policy_search": {
+    "capabilities": [
+      "policy.read"
+    ],
+    "description": "Find policies. Matches policy number (dashes and spaces ignored), insured and business name, insured street, city and ZIP, a whole two-letter state, carrier, underwriter, VIN, driver name, additional interest name or type, servicing customer name and email, Bitrix contact email, sales manager, responsible agent, and an exact phone number or email of the servicing customer. It does not match policy type, DOT or MC numbers; to filter or count by type, carrier, state, agent or dates use policy_list or policy_counts. Returns candidates with total_matches. Search with the full VIN, email or phone the person typed, or a VIN's last characters. Pass several at once with queries (up to 30).",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 10,
+          "maximum": 25,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "queries": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Up to 30 search terms (such as policy numbers or VINs) to look up together in one call.",
+          "title": "Queries"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Search text; partial text is allowed.",
+          "title": "Query"
+        }
+      },
+      "title": "PolicySearchInput",
+      "type": "object"
+    },
+    "label": "Searched policies",
+    "result_byte_limit": 24576
+  },
+  "report_prepare": {
+    "capabilities": [
+      "database.export",
+      "policy.read"
+    ],
+    "description": "Prepare an XLSX or CSV report for confirmation: expiring policies (optionally one carrier), customer directory, full policy database, policy search results, additional interests, or certificates issued between two dates.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "carrier": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For expiring_policies: only carriers whose name contains this.",
+          "title": "Carrier"
+        },
+        "date_from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For certificate_issuances: first day, YYYY-MM-DD (default 30 days before date_to).",
+          "title": "Date From"
+        },
+        "date_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For certificate_issuances: last day, YYYY-MM-DD (default today). At most 366 days in all.",
+          "title": "Date To"
+        },
+        "days": {
+          "anyOf": [
+            {
+              "maximum": 180,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For expiring_policies: policies expiring within this many days (default 30). The report runs for 30, 60, 90 or 120 days: other values are rounded up, above 120 down to 120, and the card says so.",
+          "title": "Days"
+        },
+        "interest_name": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For additional_interests: only interests whose name contains this.",
+          "title": "Interest Name"
+        },
+        "interest_type": {
+          "anyOf": [
+            {
+              "maxLength": 60,
+              "minLength": 2,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For additional_interests: only this type, e.g. Additional Insured, Certificate Holder, Lienholder or Loss Payee.",
+          "title": "Interest Type"
+        },
+        "kind": {
+          "enum": [
+            "expiring_policies",
+            "customer_directory",
+            "full_policy_database",
+            "search_results",
+            "additional_interests",
+            "certificate_issuances"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "report_format": {
+          "default": "xlsx",
+          "enum": [
+            "xlsx",
+            "csv"
+          ],
+          "title": "Report Format",
+          "type": "string"
+        },
+        "search_term": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For search_results. Matched as one piece of text, as on the Database page, against policy number (dashes and spaces ignored), insured and business name, insured street, city and ZIP, a whole two-letter state, carrier, underwriter, VIN, driver name, additional interest name or type, servicing customer name and email, Bitrix contact email, sales manager, responsible agent, and an exact phone number or email of the servicing customer. It does not match policy type, DOT or MC numbers.",
+          "title": "Search Term"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "ReportPrepareInput",
+      "type": "object"
+    },
+    "label": "Prepared a report",
+    "result_byte_limit": 16384
+  },
+  "skill_load": {
+    "capabilities": [
+      "agent.use"
+    ],
+    "description": "Load a skill's steps by key.",
+    "effect": "read",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "Skill key from the catalog.",
+          "maxLength": 64,
+          "minLength": 3,
+          "title": "Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "SkillLoadInput",
+      "type": "object"
+    },
+    "label": "Opened a skill",
+    "result_byte_limit": 16384
+  },
+  "skill_propose": {
+    "capabilities": [
+      "agent.skills.manage",
+      "agent.use"
+    ],
+    "description": "Draft a new reusable skill (guide or workflow) for the person to review and save.",
+    "effect": "prepare",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "description": "One sentence: when to use this skill.",
+          "maxLength": 300,
+          "minLength": 10,
+          "title": "Description",
+          "type": "string"
+        },
+        "instructions": {
+          "description": "Numbered steps in plain language that use the available tools.",
+          "maxLength": 6000,
+          "minLength": 20,
+          "title": "Instructions",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key"
+        },
+        "kind": {
+          "default": "workflow",
+          "enum": [
+            "guide",
+            "workflow"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "minLength": 3,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "instructions"
+      ],
+      "title": "SkillProposeInput",
+      "type": "object"
+    },
+    "label": "Drafted a skill",
+    "result_byte_limit": 16384
+  }
+}
