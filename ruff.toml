@@ -1,5 +1,7 @@
 # Ruff lint + format configuration for the whole repo.
-# The project has no pyproject.toml; this file is the single source of truth.
+# The only pyproject.toml is the library's packaging manifest in
+# packaging/policyextract/, which holds no Ruff settings; this file is the
+# single source of truth.
 
 target-version = "py312"
 line-length = 100
@@ -19,13 +21,18 @@ extend-exclude = [
 ]
 
 [lint]
+# A bare "# noqa" hides every rule on its line; name the rule code instead.
+extend-select = ["PGH004"]
 # Ruff 0.16's curated default select is in force; we only subtract rules that
 # conflict with deliberate project design.
 ignore = [
     # Broad excepts are intentional job-isolation boundaries in workers/jobs.
     "BLE001",
-    # Naive datetimes are deliberate: SQLite storage with local-time semantics.
-    "DTZ",
+    # Naive UTC timestamps are deliberate (datetime.utcnow() is the storage form).
+    # "Today" and wall-clock "now" must come from core.business_time instead, so
+    # DTZ002 (datetime.today), DTZ005 (bare datetime.now) and DTZ011 (date.today)
+    # stay enabled: servers run in UTC and the business day is US Eastern.
+    "DTZ001", "DTZ003", "DTZ004", "DTZ006", "DTZ007", "DTZ012", "DTZ901",
     # Long messages are split across lines on purpose inside lists and tuples.
     "ISC004",
     # Multi-line text built with str.join reads better than one long f-string.

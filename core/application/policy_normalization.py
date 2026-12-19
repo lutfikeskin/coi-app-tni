@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
 import re
+from datetime import date, datetime
 
 from core.application.errors import ApplicationValidationError, FieldError
-from core.coverage_normalization import parse_ingestion_amount
-from core.policy_limits import (
+from core.canonical_policy import _canonical_value
+from core.policy_limits import overlay_coi_policy_row
+from policyextract.ontology.limits import (
     COVERAGE_FLAG_POLICY_KEYS,
     FLAT_LIMIT_POLICY_KEYS,
     derive_legacy_gl_flat_fields,
-    overlay_coi_policy_row,
 )
-from modules.extraction.coverage_backfill import apply_flat_limit_edits
-from core.canonical_policy import _canonical_value
+from policyextract.ontology.normalization import parse_ingestion_amount
+from policyextract.pipeline.coverage_backfill import apply_flat_limit_edits
 
 
 def normalize_ingestion_dates(policy: dict) -> None:
@@ -24,7 +24,13 @@ def normalize_ingestion_dates(policy: dict) -> None:
         if value is None or (isinstance(value, str) and not value.strip()):
             policy[key] = None
             continue
-        parsed = value.date() if isinstance(value, datetime) else value if isinstance(value, date) else None
+        parsed = (
+            value.date()
+            if isinstance(value, datetime)
+            else value
+            if isinstance(value, date)
+            else None
+        )
         if parsed is None and isinstance(value, str):
             for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%m/%d/%y"):
                 try:
@@ -38,13 +44,15 @@ def normalize_ingestion_dates(policy: dict) -> None:
                 except ValueError:
                     pass
         if parsed is None:
-            raise ApplicationValidationError("Correct the policy date.", field_errors=[FieldError(key, "Enter a valid date.")])
+            raise ApplicationValidationError(
+                "Correct the policy date.", field_errors=[FieldError(key, "Enter a valid date.")]
+            )
         policy[key] = parsed.isoformat()
 
 
 def adapt_extraction_coverages(payload: dict) -> None:
     """Adapt a private extraction copy; never backfill an explicit replacement."""
-    from core.policy_limits import derive_policy_limit_display
+    from policyextract.ontology.limits import derive_policy_limit_display
 
     validate_ingestion_amounts(payload)
     if not payload.get("coverages") and not payload.get("_coverage_edits_resolved"):
@@ -58,18 +66,30 @@ def adapt_extraction_coverages(payload: dict) -> None:
 
 def normalize_flat_amount(key: str, value):
     """Normalize one editable summary using the live monetary input contract."""
-    if value is None or str(value).strip().casefold() in {"", "included", "exists", "statutory", "unlimited", "n/a", "none", "null", "-"}:
+    if value is None or str(value).strip().casefold() in {
+        "",
+        "included",
+        "exists",
+        "statutory",
+        "unlimited",
+        "n/a",
+        "none",
+        "null",
+        "-",
+    }:
         return value
     try:
-        text = re.sub(r"\s+(?:CSL|Occ(?:urrence)?)$", "", str(value).strip(), flags=re.I)
+        text = re.sub(r"\s+(?:CSL|Occ(?:urrence)?)$", "", str(value).strip(), flags=re.IGNORECASE)
         if key == "cargo_limit":
-            text = re.sub(r"\s+Cargo\s+w\s*/$", "", text, flags=re.I)
+            text = re.sub(r"\s+Cargo\s+w\s*/$", "", text, flags=re.IGNORECASE)
         if key.endswith("deductible"):
-            text = re.sub(r"\s+Deductible$", "", text, flags=re.I)
+            text = re.sub(r"\s+Deductible$", "", text, flags=re.IGNORECASE)
         parts = text.split("/")
         permitted_parts = (
-            {1, 2, 3} if key in {"liability_limit", "um_uim_limit"}
-            else {1, 2} if key in {"general_liability_limit", "gl_occurrence_limit"}
+            {1, 2, 3}
+            if key in {"liability_limit", "um_uim_limit"}
+            else {1, 2}
+            if key in {"general_liability_limit", "gl_occurrence_limit"}
             else {1}
         )
         if len(parts) not in permitted_parts:
@@ -79,7 +99,9 @@ def normalize_flat_amount(key: str, value):
             raise ValueError("Enter complete monetary amounts.")
         return "/".join(str(amount) for amount in amounts)
     except ValueError as exc:
-        raise ApplicationValidationError("Correct the coverage amounts.", field_errors=[FieldError(key, str(exc))]) from exc
+        raise ApplicationValidationError(
+            "Correct the coverage amounts.", field_errors=[FieldError(key, str(exc))]
+        ) from exc
 
 
 def validate_ingestion_amounts(payload: dict) -> None:
@@ -89,8 +111,17 @@ def validate_ingestion_amounts(payload: dict) -> None:
         if not isinstance(row, dict):
             raise ApplicationValidationError("Coverage rows must be objects.")
         limits = row.get("limits") or {}
-        for key in ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate", "deductible",
-                    "limit_per_person", "limit_per_accident", "limit_property_damage"):
+        for key in (
+            "per_person",
+            "per_accident",
+            "per_occurrence",
+            "combined_single_limit",
+            "aggregate",
+            "deductible",
+            "limit_per_person",
+            "limit_per_accident",
+            "limit_property_damage",
+        ):
             for container in (row, limits):
                 if key not in container:
                     continue
@@ -101,14 +132,25 @@ def validate_ingestion_amounts(payload: dict) -> None:
     # Structured rows make the flat summaries display-only.
     if not payload.get("coverages") and not payload.get("_coverage_edits_resolved"):
         policy = payload.get("policy") or {}
-        cargo = re.fullmatch(r"(.+?)\s+Cargo\s+w\s*/\s*(.+?)\s+Deductible", str(policy.get("cargo_limit") or ""), re.I)
+        cargo = re.fullmatch(
+            r"(.+?)\s+Cargo\s+w\s*/\s*(.+?)\s+Deductible",
+            str(policy.get("cargo_limit") or ""),
+            re.IGNORECASE,
+        )
         if cargo:
             try:
                 limit = normalize_flat_amount("cargo_limit", cargo[1])
                 deductible = normalize_flat_amount("cargo_deductible", cargo[2])
                 supplied = normalize_flat_amount("cargo_deductible", policy.get("cargo_deductible"))
                 if supplied not in (None, "", deductible):
-                    raise ApplicationValidationError("Conflicting cargo deductibles.", field_errors=[FieldError("cargo_deductible", "The cargo limit text and deductible disagree.")])
+                    raise ApplicationValidationError(
+                        "Conflicting cargo deductibles.",
+                        field_errors=[
+                            FieldError(
+                                "cargo_deductible", "The cargo limit text and deductible disagree."
+                            )
+                        ],
+                    )
                 policy.update(cargo_limit=limit, cargo_deductible=deductible)
             except ApplicationValidationError as exc:
                 errors.extend(exc.field_errors)
@@ -125,17 +167,25 @@ def validate_ingestion_amounts(payload: dict) -> None:
 def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = True):
     """Enforce final extraction invariants, with no provider or database calls."""
     import copy
-    from core.coverage_normalization import enrich_coverage_from_registry
-    from core.coverage_persistence import coverage_to_dict
-    from modules.extraction.product_profiles import get_product_profile
-    from modules.extraction.validation import ValidationFinding, ValidationResult
+
+    from policyextract.ontology.limits import coverage_to_dict
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
+    from policyextract.products.product_profiles import get_product_profile
+    from policyextract.validation import ValidationFinding, ValidationResult
 
     policy = candidate["policy"]
     findings = []
     effective, expiration = policy.get("effective_date"), policy.get("expiration_date")
     if effective and expiration and effective >= expiration:
-        findings.append(ValidationFinding("ERROR", "INVALID_DATE_RANGE", "policy.effective_date", None,
-                                          "Effective date must precede expiration date."))
+        findings.append(
+            ValidationFinding(
+                "ERROR",
+                "INVALID_DATE_RANGE",
+                "policy.effective_date",
+                None,
+                "Effective date must precede expiration date.",
+            )
+        )
     view = copy.deepcopy(candidate)
     view["coverages"] = []
     for row in candidate.get("coverages") or []:
@@ -145,11 +195,17 @@ def validate_extraction_candidate(candidate: dict, *, raise_on_error: bool = Tru
     if profile is not None:
         findings.extend(profile.validate_result(view).findings)
     result = ValidationResult(tuple(findings))
-    errors = [FieldError(item.field_path.removeprefix("policy."), item.message, item.code)
-              for item in result.findings if item.severity == "ERROR"]
+    errors = [
+        FieldError(item.field_path.removeprefix("policy."), item.message, item.code)
+        for item in result.findings
+        if item.severity == "ERROR"
+    ]
     if errors and raise_on_error:
-        raise ApplicationValidationError("Correct the extraction before saving.", field_errors=errors)
+        raise ApplicationValidationError(
+            "Correct the extraction before saving.", field_errors=errors
+        )
     return result if profile is not None or findings else None
+
 
 ACCOUNT_TYPE_BY_POLICY = {
     "personal_auto": "Personal",
@@ -162,12 +218,6 @@ ACCOUNT_TYPE_BY_POLICY = {
     "unknown": "Commercial",
 }
 
-_UNSET_POLICY_TYPE_TOKENS = frozenset({"", "unknown"})
-
-
-def is_unset_policy_type(value: str | None) -> bool:
-    return str(value or "").strip().lower() in _UNSET_POLICY_TYPE_TOKENS
-
 
 def format_policy_type_label(value: str | None) -> str:
     raw = str(value or "").strip()
@@ -175,10 +225,13 @@ def format_policy_type_label(value: str | None) -> str:
         return "Unclassified"
     return raw.replace("_", " ").title()
 
-EXISTING_POLICY_STATUSES = frozenset({
-    "exact_policy_match",
-    "exact_number_carrier_conflict",
-})
+
+EXISTING_POLICY_STATUSES = frozenset(
+    {
+        "exact_policy_match",
+        "exact_number_carrier_conflict",
+    }
+)
 
 
 def overlay_coi_summary_limits_into_policy(extraction_result: dict) -> None:
@@ -194,9 +247,7 @@ def overlay_coi_summary_limits_into_policy(extraction_result: dict) -> None:
     selected = None
     if policy_number:
         matches = [
-            row
-            for row in policies
-            if str(row.get("policy_number") or "").strip() == policy_number
+            row for row in policies if str(row.get("policy_number") or "").strip() == policy_number
         ]
         if len(matches) == 1:
             selected = matches[0]

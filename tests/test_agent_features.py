@@ -156,7 +156,7 @@ def test_builtin_skills_load_and_appear_in_the_catalog(world):
     assert outcome.envelope["evidence"][0]["kind"] == "skill"
     assert outcome.envelope["evidence"][0]["id"].startswith("coi-request-email@")
     with UnitOfWork(engine) as uow:
-        (link,) = evidence_links(uow.session, outcome.envelope["evidence"])
+        (link,) = evidence_links(uow.session, outcome.envelope["evidence"], context)
     # The link opens that skill on the admin Skills tab.
     assert link["href"] == "/admin/assistant?tab=skills&skill=coi-request-email"
     assert execute(world, "skill_load", {"key": "does-not-exist"}).status == "not_found"
@@ -591,6 +591,7 @@ def test_search_results_report_says_what_it_matches():
     description = ReportPrepareInput.model_json_schema()["properties"]["search_term"]
     text = str(description)
     assert "policy number" in text and "VIN" in text and "carrier" in text
+    assert "driver name" in text and "two-letter state" in text
 
 
 def test_skills_that_name_a_tool_the_caller_cannot_use_are_left_out(world):
@@ -613,3 +614,371 @@ def test_skills_that_name_a_tool_the_caller_cannot_use_are_left_out(world):
     assert "crm-follow-up" not in catalog
     # Words that look like tool names but are not registered tools do not hide a skill.
     assert "insurance-glossary" in catalog and "renewal-check" in catalog
+
+
+def test_coi_request_email_skill_is_visible_to_chat_role_without_gmail_tool(world):
+    engine, _, context, _ = world
+    chat = context_for(context.user_id, UserRole.CHAT)
+    with UnitOfWork(engine) as uow:
+        catalog = skill_catalog_text(uow.session, chat)
+    assert "- coi-request-email (workflow):" in catalog
+    body = builtin_skills()["coi-request-email"].body
+    assert "coi_email_draft_prepare" not in body
+    assert "coi_holder_update" in body
+
+
+def test_builtin_skills_match_channel_paging_and_summary_rules():
+    skills = builtin_skills()
+    renewal_follow_up = skills["renewal-follow-up"].body
+    assert "page on while has_more" not in renewal_follow_up
+    assert "offer the next page" in renewal_follow_up
+    assert "a deal with no open follow-up" in renewal_follow_up
+    assert "deal_ids" in renewal_follow_up
+    assert "never one call per deal" in renewal_follow_up
+
+    renewal_check = skills["renewal-check"].body
+    assert "Present a table" not in renewal_check
+    assert "bullets" in renewal_check
+
+
+def test_renewal_skills_use_when_and_titles_distinguish_app_list_from_bitrix_pipeline(world):
+    """Pin renewal-check vs renewal-follow-up titles and use_when descriptions."""
+    skills = builtin_skills()
+    rc = skills["renewal-check"]
+    rf = skills["renewal-follow-up"]
+
+    assert "application records" in rc.title.lower()
+    assert "application's records" in rc.description
+    assert "what changed at renewal" in rc.description
+    assert "renewal-follow-up" in rc.description
+
+    assert "bitrix" in rf.title.lower() and "needing work" in rf.title.lower()
+    assert "Bitrix Renewal-stage deals" in rf.description
+    assert "renewal pipeline" in rf.description
+    assert (
+        "need work" in rf.description
+        and "follow-up" in rf.description
+        and "chasing" in rf.description
+    )
+
+    engine, _, context, runtime = world
+    executor = ToolExecutor(build_default_registry(), lambda: UnitOfWork(engine), runtime)
+    for key, expected in (("renewal-check", rc.description), ("renewal-follow-up", rf.description)):
+        outcome = executor.execute("skill_load", {"key": key}, context=context, allowed=ALL)
+        assert outcome.status == "ok", outcome.envelope
+        assert outcome.envelope["data"]["use_when"] == expected
+
+
+def test_skill_load_refuses_skills_naming_tools_hidden_from_caller(world):
+    from core.application.authorization import Capability
+
+    engine, _, context, runtime = world
+    with UnitOfWork(engine) as uow:
+        SkillService(uow.session, context).create(
+            key="crm-secret-steps",
+            kind="workflow",
+            title="CRM secret steps",
+            description="Use when a deal needs a live check.",
+            body="1. Read the deal with crm_deal_get.\n2. Report the stage.",
+        )
+        uow.commit()
+    limited = _context_without(world, Capability.BITRIX_READ, Capability.DAILY_SUMMARY_READ)
+    executor = ToolExecutor(build_default_registry(), lambda: UnitOfWork(engine), runtime)
+    for key in ("bitrix-questions", "daily-summary", "crm-secret-steps"):
+        outcome = executor.execute("skill_load", {"key": key}, context=limited, allowed=ALL)
+        assert outcome.status == "not_found", (key, outcome.envelope)
+    allowed_outcome = executor.execute(
+        "skill_load", {"key": "insurance-glossary"}, context=limited, allowed=ALL
+    )
+    assert allowed_outcome.status == "ok"
+
+
+def test_tampered_report_and_skill_fingerprints_return_action_invalid_conflict(world):
+    from core.agent_models import AgentAction
+    from core.application.agent.actions import ActionRequest
+    from core.application.agent.contracts import ToolCall
+    from core.application.agent.features import reports as reports_feature
+    from core.application.agent.features import skills as skills_feature
+    from core.application.errors import ConflictError
+
+    engine, _, context, runtime = world
+    with UnitOfWork(engine) as uow:
+        call = ToolCall(session=uow.session, context=context, runtime=runtime)
+        bad = ActionRequest(
+            action_id="a" * 36, payload={"kind": "customer_directory"}, fingerprint="0" * 64
+        )
+        for handler in (reports_feature.generate_report, skills_feature.save_skill):
+            with pytest.raises(ConflictError) as caught:
+                handler(call, bad)
+            assert caught.value.error_code == "agent.action_invalid"
+
+    def corrupt_fingerprint():
+        with UnitOfWork(engine) as uow:
+            action = uow.session.query(AgentAction).one()
+            action.fingerprint = "0" * 64
+            uow.commit()
+
+    result, _ = run_and_confirm(
+        world,
+        "report_prepare",
+        {"kind": "customer_directory"},
+        before_confirm=corrupt_fingerprint,
+    )
+    assert result["action_status"] == "failed"
+    assert result["error_code"] == "agent.action_invalid"
+    assert "invalid" in result["text"].lower()
+
+
+def test_disabling_or_deleting_an_agency_skill_keeps_history_readable_and_replayable(world):
+    from core.application.agent import evidence as evidence_kinds
+    from core.application.authorization import Capability
+
+    engine, _, context, runtime = world
+    with UnitOfWork(engine) as uow:
+        created = SkillService(uow.session, context).create(
+            key="agency-check",
+            kind="workflow",
+            title="Agency check",
+            description="Use when checking a policy record.",
+            body="1. Call policy_search to find the policy.\n2. Confirm the status.",
+        )
+        editable = SkillService(uow.session, context).create(
+            key="agency-edit-check",
+            kind="workflow",
+            title="Agency edit check",
+            description="Use when checking a policy record.",
+            body="1. Call policy_search to find the policy.\n2. Confirm the status.",
+        )
+        uow.commit()
+
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(
+            stream_function=one_tool_stream(
+                "skill_load", {"key": "agency-check"}, final="Followed agency check."
+            )
+        )
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+
+    async def turn(svc, sess_id, message, version, key):
+        cmd = TurnCommand(message=message, expected_version=version, idempotency_key=key)
+        admission = await svc.admit(sess_id, cmd)
+        return [event async for event in svc.stream(admission, cmd)]
+
+    asyncio.run(turn(service, session["id"], "Run the agency check", 1, "a" * 20))
+    live_view = asyncio.run(service.load_session(session["id"]))
+    assert live_view["withheld"] is False
+    live_skill = next(s for s in live_view["runs"][0]["sources"] if s["kind"] == "skill")
+    assert live_skill["available"] is True
+    assert live_skill["href"] == "/admin/assistant?tab=skills&skill=agency-check"
+
+    # Disabling the agency skill marks its link unavailable without hiding the turn or blocking replay.
+    with UnitOfWork(engine) as uow:
+        SkillService(uow.session, context).set_status(created.id, "disabled")
+        uow.commit()
+    disabled_view = asyncio.run(service.load_session(session["id"]))
+    assert disabled_view["withheld"] is False
+    assert disabled_view["runs"][0]["withheld"] is False
+    assert any(m["text"] == "Followed agency check." for m in disabled_view["messages"])
+    dead_skill = next(s for s in disabled_view["runs"][0]["sources"] if s["kind"] == "skill")
+    assert dead_skill["available"] is False and dead_skill["href"] is None
+
+    async def plain_stream(messages, info):
+        yield "Still working."
+
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(stream_function=plain_stream)
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    asyncio.run(turn(service, session["id"], "Follow up", disabled_view["version"], "b" * 20))
+
+    # Deleting the agency skill also keeps history readable and replayable.
+    with UnitOfWork(engine) as uow:
+        SkillService(uow.session, context).delete(created.id)
+        uow.commit()
+    deleted_view = asyncio.run(service.load_session(session["id"]))
+    assert deleted_view["withheld"] is False
+    assert any(m["text"] == "Followed agency check." for m in deleted_view["messages"])
+    asyncio.run(turn(service, session["id"], "Follow up again", deleted_view["version"], "c" * 20))
+
+    # Editing a skill later to name a tool another caller lacks must not hide their past
+    # turn or block replay; only its source link becomes unavailable.
+    without_bitrix = _context_without(world, Capability.BITRIX_READ)
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(
+            stream_function=one_tool_stream(
+                "skill_load", {"key": editable.key}, final="Followed editable skill."
+            )
+        )
+    )
+    limited_service = runtime.agent.service(without_bitrix, web_session_id=None)
+    edit_session = asyncio.run(limited_service.create_session())
+    asyncio.run(turn(limited_service, edit_session["id"], "Run editable skill", 1, "d" * 20))
+
+    with UnitOfWork(engine) as uow:
+        SkillService(uow.session, context).update(
+            editable.id,
+            title="Agency edit check",
+            description="Use when checking a live Bitrix deal.",
+            body="1. Call crm_deal_get to inspect the deal.",
+            kind="workflow",
+        )
+        uow.commit()
+
+    after_edit = asyncio.run(limited_service.load_session(edit_session["id"]))
+    assert after_edit["withheld"] is False
+    assert any(m["text"] == "Followed editable skill." for m in after_edit["messages"])
+    edited_source = next(s for s in after_edit["runs"][0]["sources"] if s["kind"] == "skill")
+    assert edited_source["available"] is False and edited_source["href"] is None
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(stream_function=plain_stream)
+    )
+    limited_service = runtime.agent.service(without_bitrix, web_session_id=None)
+    asyncio.run(
+        turn(limited_service, edit_session["id"], "Continue chat", after_edit["version"], "e" * 20)
+    )
+
+    # Capability and well-formed id checks still apply to skill evidence.
+    without_agent = _context_without(world, Capability.AGENT_USE)
+    with UnitOfWork(engine) as uow:
+        assert not evidence_kinds.authorized(
+            uow.session,
+            without_agent,
+            {"kind": "skill", "id": "agency-edit-check@abcdef1234567890"},
+        )
+        assert not evidence_kinds.authorized(
+            uow.session, context, {"kind": "skill", "id": "agency-edit-check@"}
+        )
+        assert not evidence_kinds.authorized(
+            uow.session, context, {"kind": "skill", "id": "@abcdef1234567890"}
+        )
+
+
+def test_evidence_links_requires_context_and_letter_auth_rejects_missing_user_id(world):
+    from datetime import datetime, timedelta
+
+    from core.application.agent import evidence as evidence_kinds
+    from core.application.context import RequestContext
+    from core.database import LetterPreview
+
+    engine, ids, context, _ = world
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(TypeError):
+            evidence_links(uow.session, [{"kind": "policy", "id": ids["auto"]}])  # type: ignore[call-arg]
+        preview_uuid = "11111111-1111-1111-1111-111111111111"
+        uow.session.add(
+            LetterPreview(
+                preview_uuid=preview_uuid,
+                kind="cancellation",
+                storage_key="letters/cancellation/test.pdf",
+                filename="test.pdf",
+                byte_count=10,
+                sha256="0" * 64,
+                policy_id=ids["auto"],
+                insured_name="Test",
+                correlation_id="corr-1",
+                created_by_user_id=None,
+                created_at=datetime.utcnow(),
+                expires_at=datetime.utcnow() + timedelta(hours=1),
+            )
+        )
+        uow.session.flush()
+        anonymous_admin = RequestContext(role=UserRole.ADMIN, tenant_id=1)
+        assert not evidence_kinds.authorized(
+            uow.session, anonymous_admin, {"kind": "cancellation_letter", "id": preview_uuid}
+        )
+        assert not evidence_kinds.authorized(
+            uow.session, context, {"kind": "cancellation_letter", "id": preview_uuid}
+        )
+
+
+def test_expired_or_purged_letter_preview_marks_link_unavailable_without_hiding_turn(world):
+    from datetime import datetime, timedelta
+
+    from core.application.authorization import Capability
+    from core.application.letter_documents import LetterDocumentService
+    from core.database import LetterPreview
+
+    engine, ids, context, runtime = world
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(
+            stream_function=one_tool_stream(
+                "letter_cancellation_prepare",
+                {"policy_id": ids["auto"], "cancellation_date": "2026-10-01"},
+            )
+        )
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    session = asyncio.run(service.create_session())
+    cmd = TurnCommand(message="Cancel letter", expected_version=1, idempotency_key="k" * 20)
+
+    async def first_turn():
+        admission = await service.admit(session["id"], cmd)
+        return [event async for event in service.stream(admission, cmd)]
+
+    events = asyncio.run(first_turn())
+    action_id = next(e for e in events if e["type"] == "action.proposed")["action"]["id"]
+    confirmed = asyncio.run(service.confirm_action(session["id"], action_id, "c" * 20))
+    assert confirmed["action_status"] == "executed"
+
+    # Expire the 1-hour preview: the confirmation turn stays visible with an unavailable link.
+    from core.application.agent import evidence as evidence_kinds
+
+    with UnitOfWork(engine) as uow:
+        preview = uow.session.query(LetterPreview).one()
+        preview_uuid = str(preview.preview_uuid)
+        stranger = context_for(context.user_id + 999)
+        assert not evidence_kinds.authorized(
+            uow.session, stranger, {"kind": "cancellation_letter", "id": preview_uuid}
+        )
+        preview.expires_at = datetime.utcnow() - timedelta(minutes=1)
+        uow.commit()
+    expired_view = asyncio.run(service.load_session(session["id"]))
+    assert expired_view["withheld"] is False
+    action_run = expired_view["runs"][-1]
+    assert action_run["kind"] == "action" and action_run["withheld"] is False
+    assert any("is ready" in m["text"] for m in expired_view["messages"])
+    letter_source = next(s for s in action_run["sources"] if s["kind"] == "cancellation_letter")
+    assert letter_source["available"] is False and letter_source["href"] is None
+    policy_source = next(s for s in action_run["sources"] if s["kind"] == "policy")
+    assert policy_source["available"] is True and policy_source["href"]
+
+    # Follow-up message turn replays cleanly too.
+    async def follow_up(messages, info):
+        yield "Done."
+
+    runtime.agent.runtime_factory = lambda settings: PydanticAIRuntime(
+        FunctionModel(stream_function=follow_up)
+    )
+    service = runtime.agent.service(context, web_session_id=None)
+    next_cmd = TurnCommand(
+        message="Anything else?",
+        expected_version=expired_view["version"],
+        idempotency_key="n" * 20,
+    )
+    admission = asyncio.run(service.admit(session["id"], next_cmd))
+    assert admission.run_id
+
+    # Purging the expired LetterPreview row still leaves the confirmation turn visible.
+    with UnitOfWork(engine) as uow:
+        deleted, errors = LetterDocumentService(
+            uow.session, runtime.artifact_store(), actor=context.actor
+        ).purge_expired()
+        uow.commit()
+    assert (deleted, errors) == (1, 0)
+    purged_view = asyncio.run(service.load_session(session["id"]))
+    assert purged_view["withheld"] is False
+    purged_action_run = next(r for r in purged_view["runs"] if r["kind"] == "action")
+    assert purged_action_run["withheld"] is False
+    purged_source = next(
+        s for s in purged_action_run["sources"] if s["kind"] == "cancellation_letter"
+    )
+    assert purged_source["available"] is False and purged_source["href"] is None
+
+    # Losing cancellation.compose still withholds the confirmation turn.
+    without_cancel = _context_without(world, Capability.CANCELLATION_COMPOSE)
+    restricted = runtime.agent.service(without_cancel, web_session_id=None)
+    restricted_view = asyncio.run(restricted.load_session(session["id"]))
+    restricted_action = next(r for r in restricted_view["runs"] if r["kind"] == "action")
+    assert restricted_action["withheld"] is True and restricted_view["withheld"] is True

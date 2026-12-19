@@ -290,7 +290,9 @@
   padding: 4px 8px;
   border-radius: 6px;
 }
-.coi-alt .coi-add-holder-trigger {
+.coi-alt .coi-add-holder-trigger,
+.coi-alt .coi-edit-holder-trigger,
+.coi-alt .coi-own-name-trigger {
   margin-top: 10px;
 }
 

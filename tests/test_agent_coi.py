@@ -1189,3 +1189,390 @@ def test_gmail_draft_guidance_is_in_the_tool_description_not_the_feature_instruc
     assert "coi_email_draft_prepare" not in coi_feature.INSTRUCTIONS
     spec = next(t for t in coi_feature.FEATURE.tools if t.name == "coi_email_draft_prepare")
     assert spec.description.startswith("After a certificate is generated, offer this")
+
+
+def test_coi_confirm_handlers_reject_bad_fingerprint_with_conflict_error(world):
+    from core.application.agent.actions import ActionRequest
+    from core.application.agent.contracts import ToolCall
+    from core.application.agent.features import coi as coi_feature
+    from core.platform.unit_of_work import UnitOfWork
+
+    bad = ActionRequest(action_id="a" * 36, payload={"name": "X"}, fingerprint="0" * 64)
+    with UnitOfWork(world.engine) as uow:
+        call = ToolCall(session=uow.session, context=world.context, runtime=world.runtime)
+        for handler in (
+            coi_feature.add_confirmed_holder,
+            coi_feature.update_confirmed_holder,
+            coi_feature.create_confirmed_draft,
+        ):
+            with pytest.raises(ConflictError) as caught:
+                handler(call, bad)
+            assert caught.value.error_code == "agent.action_invalid"
+
+
+def _prepare_gmail_draft(world, monkeypatch):
+    import json as _json
+
+    from core.application import coi_gmail_drafts
+
+    service, session, _, proposed = _prepare(world)
+    generated = asyncio.run(
+        service.confirm_action(session["id"], proposed[0]["action"]["id"], "c" * 20)
+    )
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+
+    async def draft(messages, info):
+        if any(p.part_kind == "tool-return" for m in messages[-1:] for p in m.parts):
+            yield "Draft ready to confirm."
+            return
+        yield {
+            0: DeltaToolCall(
+                name="coi_email_draft_prepare", json_args=_json.dumps({"job_uuid": job_uuid})
+            )
+        }
+
+    _gmail_connected(monkeypatch)
+    drafter = world.service(draft)
+    view = asyncio.run(drafter.load_session(session["id"]))
+    events = asyncio.run(
+        _turn(drafter, session["id"], "Draft the email", "d" * 20, view["version"])
+    )
+    card = next(e for e in events if e["type"] == "action.proposed")["action"]
+    monkeypatch.setattr(
+        coi_gmail_drafts,
+        "resolve_gmail_credentials",
+        lambda *a, **k: ({"token": "x"}, "admin@example.com", ""),
+    )
+    return drafter, session, card
+
+
+def test_gmail_draft_runs_as_remote_action_and_guards_settle_failure(world, monkeypatch):
+    from core.application.agent.features import coi as coi_feature
+    from core.application.agent.store import AgentStore
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+    from core.database import AuditEvent
+
+    spec = next(a for a in coi_feature.ACTIONS if a.action_type == coi_feature.DRAFT_ACTION_TYPE)
+    assert spec.remote is True
+
+    drafter, session, card = _prepare_gmail_draft(world, monkeypatch)
+
+    class Result:
+        status, operation_uuid = "succeeded", "op-1"
+
+    monkeypatch.setattr(CoiGmailDraftService, "create_or_resume_single", lambda *a, **k: Result())
+
+    def broken_settle(self, *args, **kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(AgentStore, "settle_action", broken_settle)
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert result["error_code"] == "agent.action_outcome_unknown"
+    db = get_session(world.engine)
+    try:
+        assert db.get(AgentAction, card["id"]).status == "executing"
+        audits = db.query(AuditEvent).filter_by(action="agent.coi.gmail_draft").all()
+        assert [(a.outcome, a.object_id, a.metadata_json) for a in audits] == [
+            ("unknown", card["id"], {"source": "assistant"})
+        ]
+    finally:
+        db.close()
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(drafter.delete_session(session["id"]))
+    assert caught.value.error_code == "agent.action_unresolved"
+
+
+def test_ambiguous_gmail_draft_outcome_preserves_conversation(world, monkeypatch):
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+    from core.database import AuditEvent
+
+    drafter, session, card = _prepare_gmail_draft(world, monkeypatch)
+
+    class Ambiguous:
+        status, operation_uuid = "ambiguous", "op-ambiguous"
+
+    monkeypatch.setattr(
+        CoiGmailDraftService, "create_or_resume_single", lambda *a, **k: Ambiguous()
+    )
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert result["action_status"] == "failed"
+    assert result["error_code"] == "agent.action_outcome_unknown"
+    db = get_session(world.engine)
+    try:
+        stored = db.get(AgentAction, card["id"])
+        assert (stored.status, stored.error_code) == ("failed", "agent.action_outcome_unknown")
+        audits = db.query(AuditEvent).filter_by(action="agent.coi.gmail_draft").all()
+        assert [(a.outcome, a.object_id, a.metadata_json) for a in audits] == [
+            ("unknown", card["id"], {"source": "assistant"})
+        ]
+    finally:
+        db.close()
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(drafter.delete_session(session["id"]))
+    assert caught.value.error_code == "agent.action_unresolved"
+
+
+def test_pre_gmail_failure_is_plain_failure_and_allows_delete(world, monkeypatch):
+    from core import coi_draft_operations
+    from core.application.coi_gmail_drafts import CoiGmailDraftService
+    from core.database import AuditEvent
+
+    drafter, session, card = _prepare_gmail_draft(world, monkeypatch)
+    gmail_calls = []
+    monkeypatch.setattr(
+        coi_draft_operations,
+        "create_gmail_draft",
+        lambda **kwargs: gmail_calls.append(kwargs) or {"id": "draft-1"},
+    )
+
+    def broken_pdf_read(self, job_uuid):
+        raise RuntimeError("artifact storage unavailable")
+
+    monkeypatch.setattr(CoiGmailDraftService, "resolve_single_pdf", broken_pdf_read)
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert gmail_calls == []
+    assert result["action_status"] == "failed"
+    assert result["error_code"] == "agent.action_failed"
+    assert "reached Gmail" not in result["text"]
+    db = get_session(world.engine)
+    try:
+        stored = db.get(AgentAction, card["id"])
+        assert (stored.status, stored.error_code) == ("failed", "agent.action_failed")
+        assert db.query(AuditEvent).filter_by(action="agent.coi.gmail_draft").all() == []
+    finally:
+        db.close()
+    asyncio.run(drafter.delete_session(session["id"]))
+
+
+def test_post_gmail_commit_failure_records_unknown_outcome_and_keeps_conversation(
+    world, monkeypatch
+):
+    from core import coi_draft_operations
+    from core.coi_draft_operations import COIDraftOperationService
+    from core.database import AuditEvent
+
+    drafter, session, card = _prepare_gmail_draft(world, monkeypatch)
+    gmail_calls = []
+
+    def fake_gmail_draft(**kwargs):
+        gmail_calls.append(kwargs)
+        return {"id": "draft-1", "message": {"id": "msg-1"}}
+
+    def db_drop_after_gmail(self, *args, **kwargs):
+        raise RuntimeError("connection closed after Gmail created draft")
+
+    monkeypatch.setattr(coi_draft_operations, "create_gmail_draft", fake_gmail_draft)
+    monkeypatch.setattr(COIDraftOperationService, "_mark", db_drop_after_gmail)
+    result = asyncio.run(drafter.confirm_action(session["id"], card["id"], "e" * 20))
+    assert len(gmail_calls) == 1
+    assert result["action_status"] == "failed"
+    assert result["error_code"] == "agent.action_outcome_unknown"
+    assert "reached Gmail" in result["text"]
+    db = get_session(world.engine)
+    try:
+        stored = db.get(AgentAction, card["id"])
+        assert (stored.status, stored.error_code) == ("failed", "agent.action_outcome_unknown")
+        audits = db.query(AuditEvent).filter_by(action="agent.coi.gmail_draft").all()
+        assert [(a.outcome, a.object_id, a.metadata_json) for a in audits] == [
+            ("unknown", card["id"], {"source": "assistant"})
+        ]
+    finally:
+        db.close()
+    with pytest.raises(ConflictError) as caught:
+        asyncio.run(drafter.delete_session(session["id"]))
+    assert caught.value.error_code == "agent.action_unresolved"
+
+
+def test_holder_search_list_loads_library_once_keeps_order_and_reports_not_found(
+    world, monkeypatch
+):
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.application.coi_query import CoiQueryService
+    from core.platform.unit_of_work import UnitOfWork
+
+    for n in range(1, 10):
+        _holder(
+            world.engine,
+            name=f"Broker Logistics {n:02d} LLC",
+            address=f"{100 + n} Main St" if n != 5 else "",
+            city="Dallas" if n != 5 else "",
+            state="TX" if n != 5 else "",
+            zip="75201" if n != 5 else "",
+            email=f"secret-broker-{n:02d}@example.com",
+        )
+    _holder(world.engine)  # HH EXPRESS INC
+
+    load_calls = 0
+    original_load = CoiQueryService._load_companies
+
+    def counted_load(self, *, policy_id=None):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(self, policy_id=policy_id)
+
+    monkeypatch.setattr(CoiQueryService, "_load_companies", counted_load)
+
+    requested = [
+        "H&H Express TN",
+        "Missing Broker 1",
+        "Broker Logistics 01",
+        "Broker Logistics 02",
+        "Broker Logistics 05",  # incomplete address
+        "secret-broker-01@example.com",  # emails must not match
+        "Broker Logistics 03",
+        "Broker Logistics 04",
+        "Broker Logistics 06",
+        "Missing Broker 2",
+        "Broker Logistics 07",
+        "Broker Logistics 08",
+    ]
+    assert len(requested) == 12
+    registry = build_default_registry()
+    executor = ToolExecutor(registry, lambda: UnitOfWork(world.engine), world.runtime)
+    outcome = executor.execute(
+        "coi_holder_search",
+        {"queries": requested},
+        context=world.context,
+        allowed={"coi_holder_search"},
+    )
+    assert outcome.status == "ok", outcome.envelope
+    assert load_calls == 1
+    data = outcome.envelope["data"]
+    assert (data["requested"], data["returned"], data["found"], data["not_found"]) == (12, 12, 9, 3)
+    assert data["omitted"] == 0 and outcome.envelope["has_more"] is False
+    expected_queries = [
+        "s…@example.com" if q == "secret-broker-01@example.com" else q for q in requested
+    ]
+    assert [row["query"] for row in data["results"]] == expected_queries
+
+    by_query = {row["query"]: row for row in data["results"]}
+    assert by_query["H&H Express TN"]["holders"][0]["name"] == "HH EXPRESS INC"
+    assert by_query["H&H Express TN"]["holders"][0]["complete_address"] is True
+    assert by_query["Broker Logistics 05"]["holders"][0]["complete_address"] is False
+    assert by_query["s…@example.com"]["status"] == "not_found"
+    assert by_query["Missing Broker 1"] == {
+        "query": "Missing Broker 1",
+        "status": "not_found",
+        "total_matches": 0,
+        "holders": [],
+    }
+
+
+def test_holder_search_list_caps_oversized_results_within_byte_limit(world):
+    import json
+
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.platform.unit_of_work import UnitOfWork
+
+    requested: list[str] = []
+    for n in range(1, 31):
+        code = f"BIGH{n:03d}"
+        requested.append(code)
+        for copy in range(3):
+            _holder(
+                world.engine,
+                name=f"{code}-{copy} Continental Freight Brokerage Services Group",
+                address=f"{1000 + n} Long Industrial Boulevard Building {copy} Suite 500",
+                city="Chattanooga Metropolitan",
+                state="TN",
+                zip="37412",
+            )
+    registry = build_default_registry()
+    executor = ToolExecutor(registry, lambda: UnitOfWork(world.engine), world.runtime)
+    outcome = executor.execute(
+        "coi_holder_search",
+        {"queries": requested},
+        context=world.context,
+        allowed={"coi_holder_search"},
+    )
+    assert outcome.status == "ok", outcome.envelope
+    data = outcome.envelope["data"]
+    assert data["requested"] == 30
+    assert data["omitted"] > 0
+    assert data["returned"] + data["omitted"] == 30
+    assert outcome.envelope["has_more"] is True
+    assert len(json.dumps(outcome.envelope, ensure_ascii=False).encode("utf-8")) <= 16_384
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"query": "HH Express", "queries": ["HH Express"]},
+        {"queries": []},
+        {"queries": [f"H{n:02d}" for n in range(31)]},
+        {"queries": ["HH Express", "   "]},
+        {"queries": ["A" * 121]},
+        {"queries": [12345]},
+    ],
+)
+def test_holder_search_list_validation_rejects_bad_inputs(world, args):
+    from core.application.agent.executor import ToolExecutor
+    from core.application.agent.registry import build_default_registry
+    from core.platform.unit_of_work import UnitOfWork
+
+    registry = build_default_registry()
+    executor = ToolExecutor(registry, lambda: UnitOfWork(world.engine), world.runtime)
+    outcome = executor.execute(
+        "coi_holder_search",
+        args,
+        context=world.context,
+        allowed={"coi_holder_search"},
+    )
+    assert outcome.status == "invalid_arguments", outcome.envelope
+
+
+def test_coi_prepare_reissue_with_empty_description_keeps_copied_wording(world):
+    """B1: description='' on a reissue from from_job_uuid keeps the earlier custom wording."""
+    _holder(world.engine)
+    custom_text = "Certificate holder is included as Additional Insured per written contract."
+    service, session, cards, _ = _one_call(
+        world,
+        "coi_prepare",
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "HH EXPRESS INC",
+            "description": custom_text,
+        },
+        "r" * 20,
+    )
+    generated = asyncio.run(service.confirm_action(session["id"], cards[0]["id"], "s" * 20))
+    job_uuid = next(s["id"] for s in generated["sources"] if s["kind"] == "coi_job")
+
+    reissue = _run_tool(
+        world,
+        "coi_prepare",
+        {
+            "policy_id": world.ids["auto"],
+            "holder_name": "HH EXPRESS INC",
+            "from_job_uuid": job_uuid,
+            "description": "",
+        },
+    )
+    assert reissue.status == "ok", reissue.envelope
+    assert reissue.envelope["data"]["copied_from_job"]["wording"] == "copied custom"
+    assert reissue.action is not None
+    assert reissue.action.payload["description"] == custom_text
+
+
+def test_coi_tool_specs_declare_explicit_capabilities_and_effects():
+    """S6: COI tool capabilities and effects are declared per tool, not inferred from names."""
+    from core.application.agent.features import coi as coi_feature
+
+    expected = {
+        "coi_holder_search": (coi_feature.COI_CAPABILITIES, "read"),
+        "coi_holder_add": (coi_feature.COI_CAPABILITIES, "prepare"),
+        "coi_holder_update": (coi_feature.COI_CAPABILITIES, "prepare"),
+        "coi_issuance_history": (coi_feature.COI_CAPABILITIES, "read"),
+        "coi_job_list": (coi_feature.COI_CAPABILITIES, "read"),
+        "coi_email_draft_prepare": (coi_feature.DRAFT_CAPABILITIES, "prepare"),
+        "coi_prepare": (coi_feature.COI_CAPABILITIES, "prepare"),
+    }
+    assert len(coi_feature._TOOLS) == len(expected)
+    for row in coi_feature._TOOLS:
+        name, _, _, _, _, caps, eff = row
+        assert (caps, eff) == expected[name]
+    for spec in coi_feature.FEATURE.tools:
+        assert (spec.capabilities, spec.effect) == expected[spec.name]

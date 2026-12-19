@@ -6,7 +6,7 @@ from datetime import date
 
 from core import business_time
 from core.database import Policy, PolicyMaster, PolicyTerm
-from utils.policy_number_utils import normalize_policy_number_for_master_key
+from policyextract._util.policy_number import normalize_policy_number_for_master_key
 
 DEFAULT_TENANT_ID = 1
 _STATUS_ALIASES = {

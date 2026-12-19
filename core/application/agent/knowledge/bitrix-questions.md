@@ -27,18 +27,31 @@ People. Each takes "me", part of a name, or a Bitrix user id.
 - responsible_agent: the agent on the deal; with the CSR, quotes the renewal.
 - back_office: the Responsible backoffice.
 - responsible on a service request: its CSR.
+- Staff first, customers second: when a question about deals, quotes, renewals, service
+  requests, tasks or counts names a person, treat the name as a staff member first (a staff
+  name maps to many deals by role, while a customer name usually maps to one company's few
+  deals). Pass it to the role field of crm_deal_counts / crm_deal_list (sales_manager,
+  responsible_agent, back_office), crm_service_requests / crm_service_request_summary
+  (responsible), or crm_open_activities (responsible); those tools resolve names among
+  Bitrix's active staff and the people this application knows. When the question does not
+  say the role, count or list per role (one call per role, or group_by where it fits) and
+  report each role that has deals. Only when no staff member matches (the tool's
+  unknown-person refusal), search customers (customer_search, then crm_customer_search).
 
 Which tool for which question.
-- One deal by policy number or title: crm_deal_search (kind any also finds the
-  renewal copy carrying the same number in its current Policy #), then crm_deal_get.
+- One deal by policy number or title: crm_deal_search with query (kind any also finds the
+  renewal copy carrying the same number in its current Policy #), then crm_deal_get (or
+  several deals at once with deal_ids). For several policy numbers, pass them all in one
+  crm_deal_search call with policy_numbers, never one call per number.
 - "How many": crm_deal_counts, with group_by for one count per stage, person, carrier or
   month. "Which": crm_deal_list. Never count by listing.
 - Renewals by expiration: stage Renewal with expires_from and expires_to, sorted
   expiring_soonest.
 - Quoted but not moved to Quoted: quoted_not_moved.
-- Follow-up tasks: crm_open_activities (tasks on deals are to-dos), overdue_only and
-  by_responsible for overdue tasks per person. due_from and due_to limit the deadline to
-  some days; with overdue_only, the tasks due then and missed ("missed this week").
+- Follow-up tasks: crm_open_activities (tasks on deals are to-dos; pass several deals at
+  once with deal_ids), overdue_only and by_responsible for overdue tasks per person.
+  due_from and due_to limit the deadline to some days; with overdue_only, the tasks due
+  then and missed ("missed this week").
 - Service requests: crm_service_requests lists them, for one customer, or across the
   agency by subject, stage, status, created dates, CSR or unassigned. Part of a subject
   is enough: cancel finds Cancel Policy, Pending Cancel and the cancelation forms. Each

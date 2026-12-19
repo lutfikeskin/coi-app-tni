@@ -229,7 +229,7 @@ def bitrix_chat_summary_profile(
     request: Request,
     user_id: int,
     profile: str = Form(""),
-    context: RequestContext = Depends(require_http_capability(Capability.ADMIN_USERS)),
+    context: RequestContext = Depends(require_recent_http_capability(Capability.ADMIN_USERS)),
 ):
     """Choose which daily summary this linked person gets (or the default)."""
 

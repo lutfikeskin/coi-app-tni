@@ -6,8 +6,9 @@ processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
-Railway is the current production host; the company plans to self-host on its
-own private servers later, so these instructions stay host-neutral. The
+Production runs on the company's own servers, deployed by the company IT team
+from a GitLab mirror of this repository. Railway is a test environment whose
+services are usually stopped. These instructions stay host-neutral. The
 repository does not contain deployment credentials or a record of the
 current hosting environment. Verify the target service environment before
 running any command that connects to a database, broker, or bucket.
@@ -133,8 +134,8 @@ keep every log line on stderr because several print JSON reports on stdout.
 
 ### Railway service settings
 
-The repository keeps no Railway configuration file. Railway stops reading
-`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and never
+The repository keeps no Railway configuration file. Railway stopped reading
+`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and does not
 reads its newer `.railway/` authoring files during a deploy, so these settings
 live on each service (Settings in the Railway dashboard, or
 `serviceInstanceUpdate` through `railway api`):
@@ -294,6 +295,24 @@ manual deploy job, run
 container, sign in with Google, then switch DNS. Keep the Railway services
 until the new host has served real traffic.
 
+### Variables to hand over
+
+Variables added since the GitLab version of 2026-11-05 (`f44ab4a`). The
+maintainer sends the IT team an updated env file with the release, then empties
+this list.
+
+The IT team's own compose file (`.gitlab/coi-app-tni/files/docker-compose.yml` on
+the mirror's `ci_master` branch) names every variable it passes on. A variable that
+is only in Vault or the env file never reaches the containers: ask IT to add a line
+for it under `x-app-environment` as well, for example
+`EXTRACTION_INLINE_PDF: "${EXTRACTION_INLINE_PDF:-false}"`.
+
+| Variable | Set to | Why |
+| --- | --- | --- |
+| `EXTRACTION_INLINE_PDF` | `true` | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. The default is off. After the deploy, process one sample PDF; to go back, set it to `false` in the runtime values and recreate `web` and `worker` with the current image (`docker compose restart` keeps the old environment). |
+| `FMCSA_SOCRATA_APP_TOKEN` | a Socrata app token, or leave unset | Optional secret for the assistant's FMCSA carrier lookup, read by `web` and `bitrix-bot`. Without it the lookup works with stricter rate limits. |
+| `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
+
 ## Database and schema changes
 
 Alembic owns the PostgreSQL schema. Apply reviewed migrations with
@@ -307,7 +326,7 @@ it must not be used on PostgreSQL.
 
 Before a schema release, test the empty database upgrade and the supported
 current database baseline. Keep provider calls outside open database
-transactions and verify the invariants documented in [`DATABASE.md`](DATABASE.md).
+transactions.
 
 ### Legacy imports and revision backfill
 
@@ -418,7 +437,8 @@ uploads unscanned; development and test use the allow-all scanner. Run clamd
 signatures updated; readiness does not check it.
 
 After the scan the worker reads the PDF once, in a child process
-(`core/platform/pdf_sandbox.py`) started from the worker's own interpreter with
+(`policyextract/pdf/sandbox.py`, limits read in `core/platform/pdf_sandbox.py`)
+started from the worker's own interpreter with
 no application environment: a compressed or crafted PDF cannot hold the worker
 past `PDF_SANDBOX_TIMEOUT_SECONDS` (default 60, also its CPU-time limit) or, on
 Linux, grow past `PDF_SANDBOX_MAX_MEMORY_MB` (default 1024). A PDF that does is
@@ -470,3 +490,59 @@ sanitized audit, job, and correlation evidence. Keep malicious uploads
 quarantined and inaccessible. For an authorization bypass or data disclosure,
 disable the affected workflow while the issue is investigated. See
 [`SECURITY.md`](SECURITY.md) for the control requirements.
+
+## Tenancy
+
+The web application runs with a default tenant context as a single-tenant
+deployment. Tenant columns and constraints exist in the domain, but they do not
+yet establish complete multi-tenant isolation across every legacy path: don't
+host a second agency on the same deployment.
+
+## Turning on the in-app assistant
+
+The admin-only assistant is off by default (`AGENT_ENABLED=false`).
+
+1. Run `alembic upgrade head`.
+2. Confirm that the provider's data-processing terms (Google for `gemini`,
+   Anthropic for `anthropic`) cover customer data in chats.
+3. Run the live evaluation on synthetic data from a shell without
+   `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*` (the script refuses to
+   start while any is set and builds its own SQLite database per scenario):
+   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=gemini-3.1-flash-lite GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`,
+   or `AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 ANTHROPIC_API_KEY=... python scripts/run_agent_evaluation.py`.
+   Read the answers for scenarios marked `judge`.
+4. Set `AGENT_ENABLED=true`, `AGENT_PROVIDER`, `AGENT_MODEL` and the provider's
+   API key on the web service (see [`CONFIGURATION.md`](CONFIGURATION.md)) and
+   redeploy. Replies should stream word by word; if they arrive at once, the
+   proxy is buffering.
+5. To turn it off, set `AGENT_ENABLED=false` and restart the web service.
+   Running replies stop and release their token reservation. Keep the tables.
+
+### Bitrix confirmations and carrier lookup
+
+Keep the bot and web service on the same schema. The bot tracks confirmation
+cards in `bitrix_bot_cards` so it can remove obsolete buttons. Only the requester
+can confirm a card in its original chat. If a Bitrix comment has an unknown
+outcome, check the deal timeline before trying again. The client retries a
+comment only when Bitrix explicitly rejects the attempt for a rate limit.
+
+The assistant can query FMCSA public data by USDOT number, MC number or
+company name. Check the source dates and any missing datasets before using
+a result. A filing alone does not establish current coverage. The optional
+`FMCSA_SOCRATA_APP_TOKEN` is described in [Configuration](CONFIGURATION.md).
+
+### Local Bitrix bot
+
+Use a separate hidden bot with its own webhook, token and bot ID. Two
+processes using one bot ID compete for its events. Copy `.env.devbot.example`
+to `.env.devbot` and follow its registration instructions. Keep
+`BITRIX_BOT_SUMMARY_HOUR=-1` to disable morning posts. A live CRM webhook
+allows real reads and confirmed writes even from the development bot.
+
+Start the local web app and bot in separate terminals using the same local
+database. Link the bot from the Bitrix chat page in a private conversation.
+
+```bash
+python -m uvicorn web.app:create_app --factory --host 127.0.0.1 --port 8080 --env-file .env.devbot
+python scripts/run_bitrix_bot.py --env-file .env.devbot
+```

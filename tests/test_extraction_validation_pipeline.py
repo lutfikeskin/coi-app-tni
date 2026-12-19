@@ -4,10 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from core.database import ExtractionRun
-from modules.extraction.document_routing import RoutingDecision
 from modules.extraction.pipeline import ExtractionPipeline
-from modules.extraction.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
-from modules.extraction.provider import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.pipeline.cache_version import product_module_identity
+from policyextract.products.commercial_auto.profile import COMMERCIAL_AUTO_PROFILE
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.routing import RoutingDecision
 
 
 def _processor():
@@ -45,27 +46,28 @@ def _common_patches(cache, processor, transport, *, assembled_classification=Non
     return [
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
-        patch("modules.extraction.pipeline.resolve_routing", return_value=_decision()),
-        patch("modules.extraction.pipeline.routing_needs_llm_classifier", return_value=False),
+        patch("policyextract.pipeline.runner.resolve_routing", return_value=_decision()),
+        patch("policyextract.pipeline.runner.routing_needs_llm_classifier", return_value=False),
         patch(
-            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+            "policyextract.pipeline.runner.get_product_profile",
+            return_value=COMMERCIAL_AUTO_PROFILE,
         ),
-        patch("modules.extraction.pipeline.get_cached_registry_json", return_value="{}"),
+        patch("policyextract.pipeline.runner.get_cached_registry_json", return_value="{}"),
         patch(
-            "modules.extraction.pipeline.build_carrier_context",
+            "policyextract.pipeline.runner.build_carrier_context",
             return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
         ),
         patch(
-            "modules.extraction.pipeline.invoke_extraction",
+            "policyextract.pipeline.runner.invoke_extraction",
             return_value=StructuredGenerationResult(text="{}"),
         ),
         patch(
-            "modules.extraction.pipeline.parse_json_response",
+            "policyextract.pipeline.runner.parse_json_response",
             return_value={"policy": {}},
         ),
-        patch("modules.extraction.pipeline.apply_parsed_extraction", return_value=None),
+        patch("policyextract.pipeline.runner.apply_parsed_extraction", return_value=None),
         patch(
-            "modules.extraction.pipeline.assemble_extraction_result",
+            "policyextract.pipeline.runner.assemble_extraction_result",
             return_value={
                 "classification": assembled_classification or _decision().classification,
                 "policy": {},
@@ -74,9 +76,9 @@ def _common_patches(cache, processor, transport, *, assembled_classification=Non
                 "extraction_audit": {},
             },
         ),
-        patch("modules.extraction.pipeline.collect_coverage_text_signals", return_value=[]),
-        patch("modules.extraction.pipeline.audit_coverage_signal_gaps", return_value=[]),
-        patch("modules.extraction.pipeline.build_field_evidence", return_value={}),
+        patch("policyextract.pipeline.runner.collect_coverage_text_signals", return_value=[]),
+        patch("policyextract.pipeline.runner.audit_coverage_signal_gaps", return_value=[]),
+        patch("policyextract.pipeline.runner.build_field_evidence", return_value={}),
     ]
 
 
@@ -157,6 +159,9 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
         "coverages": [],
         "vehicles": [],
         "extraction_audit": {},
+        # A cached result carries the identity of the product module that wrote it
+        # (Milestone 3d); without it the runner treats the entry as a miss.
+        "product_module": product_module_identity("commercial_auto"),
     }
     cache = MagicMock()
     cache.get.return_value = cached
@@ -168,7 +173,8 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
         patch(
-            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+            "policyextract.pipeline.runner.get_product_profile",
+            return_value=COMMERCIAL_AUTO_PROFILE,
         ),
     ):
         data, usage, error = pipeline.run(
@@ -205,6 +211,9 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
         "coverages": [],
         "vehicles": [],
         "extraction_audit": {},
+        # A cached result carries the identity of the product module that wrote it
+        # (Milestone 3d); without it the runner treats the entry as a miss.
+        "product_module": product_module_identity("commercial_auto"),
     }
     cache = MagicMock()
     cache.get.return_value = cached
@@ -216,7 +225,8 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
         patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
         patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
         patch(
-            "modules.extraction.pipeline.get_product_profile", return_value=COMMERCIAL_AUTO_PROFILE
+            "policyextract.pipeline.runner.get_product_profile",
+            return_value=COMMERCIAL_AUTO_PROFILE,
         ),
     ):
         data, usage, error = pipeline.run(b"%PDF-validation", force_refresh=False)

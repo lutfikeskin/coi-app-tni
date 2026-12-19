@@ -11,23 +11,28 @@
   <dl class="metric-grid" aria-label="Portfolio summary">
     <div>
       <dt>Total policies</dt>
-      <dd>{{ dashboard.total_policies }}</dd><a href="/database/policies">Browse all policies</a>
+      <dd>{{ dashboard.total_policies }}</dd>
+      <dd class="metric-sub"><a href="/database/policies">Browse all policies</a></dd>
     </div>
     <div>
       <dt>Active policies</dt>
-      <dd>{{ dashboard.active_policies }}</dd><a href="/database/policies?status=active">View active policies</a>
+      <dd>{{ dashboard.active_policies }}</dd>
+      <dd class="metric-sub"><a href="/database/policies?status=active">View active policies</a></dd>
     </div>
     <div class="metric-urgent">
       <dt>Expiring ≤ 30 d</dt>
-      <dd>{{ dashboard.expiring_soon_count }}</dd><span>Immediate review queue</span>
+      <dd>{{ dashboard.expiring_soon_count }}</dd>
+      <dd class="metric-sub">Immediate review queue</dd>
     </div>
     <div>
       <dt>Vehicles insured</dt>
-      <dd>{{ dashboard.total_vehicles }}</dd><span>Across the portfolio</span>
+      <dd>{{ dashboard.total_vehicles }}</dd>
+      <dd class="metric-sub">Across the portfolio</dd>
     </div>
     <div class="metric-highlight">
       <dt>Recorded premium</dt>
-      <dd>{{ dashboard.total_premium }}</dd><span>Parsed from policy records</span>
+      <dd>{{ dashboard.total_premium }}</dd>
+      <dd class="metric-sub">Parsed from policy records</dd>
     </div>
   </dl>
 
@@ -76,8 +81,8 @@
         <span class="dashboard-panel-meta">{{ dashboard.total_policies }} total</span>
       </div>
       {% if dashboard.carrier_bars %}<ol class="carrier-bars">{% for bar in dashboard.carrier_bars %}<li><a
-            href="{{ bar.href }}"><span>{{ bar.label }}</span><strong>{{ bar.count }}</strong><progress max="100"
-              value="{{ bar.width_percent }}">{{ bar.width_percent }}%</progress></a></li>{% endfor %}</ol>{% else %}<p
+            href="{{ bar.href }}"><span>{{ bar.label }}</span><strong>{{ bar.count }}</strong><meter min="0" max="100"
+              value="{{ bar.width_percent }}" aria-label="{{ bar.label }} share ({{ bar.width_percent }}%)">{{ bar.width_percent }}%</meter></a></li>{% endfor %}</ol>{% else %}<p
         class="dashboard-empty">Carrier information is not available yet.</p>{% endif %}
     </section>
     <section class="dashboard-section analytics-panel" aria-labelledby="timeline-title">
@@ -89,8 +94,8 @@
         <span class="dashboard-panel-meta">Next 6 months</span>
       </div>
       {% if dashboard.timeline_bars %}<ol class="timeline-bars">{% for bar in dashboard.timeline_bars %}<li><strong>{{
-            bar.count }}</strong><progress max="100" value="{{ bar.height_percent }}">{{ bar.height_percent
-            }}%</progress><span>{{ bar.label }}</span></li>{% endfor %}</ol>{% else %}<p class="dashboard-empty">No
+            bar.count }}</strong><meter min="0" max="100" value="{{ bar.height_percent }}" aria-label="{{ bar.label }} expirations ({{ bar.count }})">{{ bar.height_percent
+            }}%</meter><span>{{ bar.label }}</span></li>{% endfor %}</ol>{% else %}<p class="dashboard-empty">No
         expiration dates are available for the next six months.</p>{% endif %}
     </section>
   </div>
@@ -125,7 +130,7 @@
       {% if dashboard.lookup_results %}<ul class="lookup-results" aria-live="polite">{% for policy in
         dashboard.lookup_results %}<li>
           <div><a href="{{ policy.detail_href }}">{{ policy.policy_number }}</a><span>{{ policy.insured_name }} · {{
-              policy.carrier }}</span></div><a class="coi-shortcut" href="{{ policy.coi_href }}">Open Create COI</a>
+              policy.carrier }}</span></div><a class="coi-shortcut" href="{{ policy.coi_href }}">Open Create COI<span class="visually-hidden"> for {{ policy.policy_number }}</span></a>
         </li>{% endfor %}</ul>
       {% else %}<p class="dashboard-empty" aria-live="polite">No policies match “{{ dashboard.lookup_query }}”.</p>{%
       endif %}

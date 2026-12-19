@@ -215,6 +215,46 @@ def test_the_page_lets_admins_choose_each_persons_summary(links_web, monkeypatch
     assert refused.status_code == 403
 
 
+def test_summary_profile_changes_need_a_recent_sign_in_while_removal_stays_easy(
+    links_web, monkeypatch
+):
+    from datetime import datetime, timedelta
+
+    from core.application.web_sessions import WebSessionService
+    from core.database import AppUser
+
+    engine, client = links_web
+    admin = _session(engine)
+    client.cookies.set("coi_session", admin.raw_token)
+    monkeypatch.setattr("web.routes.bitrix_chat._bitrix_name", lambda request, uid: "Ayse Agent")
+    client.post("/bitrix-chat/members", data={"_csrf": admin.csrf_token, "bitrix_user_id": "42"})
+    member = _member_id(engine, "42")
+
+    with UnitOfWork(engine) as uow:
+        admin_user = uow.session.query(AppUser).filter_by(role="admin").one()
+        stale = WebSessionService(uow.session).create(
+            int(admin_user.id), authenticated_at=datetime.utcnow() - timedelta(minutes=600)
+        )
+        uow.commit()
+    client.cookies.set("coi_session", stale.raw_token)
+    refused = client.post(
+        f"/bitrix-chat/summary/{member}",
+        data={"_csrf": stale.csrf_token, "profile": "full"},
+        headers={"Accept": "application/json"},
+    )
+    assert refused.status_code == 403
+    assert refused.json()["error_code"] == "auth.reauthentication_required"
+    with UnitOfWork(engine) as uow:
+        assert (
+            uow.session.query(BitrixBotLink).filter_by(user_id=member).one().summary_profile is None
+        )
+
+    # Member removal is a revocation and does not require re-authentication.
+    removed = client.post(f"/bitrix-chat/members/{member}/remove", data={"_csrf": stale.csrf_token})
+    assert removed.status_code == 200
+    assert "Removed. The bot no longer answers them." in removed.text
+
+
 def test_the_morning_post_switch_is_on_until_an_admin_turns_it_off(links_engine):
     engine = links_engine
     admin = _admin_linked(engine)

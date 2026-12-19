@@ -1,0 +1,835 @@
+"""Product-neutral validation rules that the product validators compose.
+
+Each rule reads an assembled result and appends ``ValidationFinding`` objects; none
+changes the result or reads a provider, document text or persistence. A product
+validator passes a ``ProductRules`` that says how the product differs (Milestone 3d
+Phase 3, design note step 6). The differences are kept as parameters, not unified:
+Personal Auto's from PR #164 (more required fields, date-format findings, the
+pre-1981 VIN rule, the family and limit-structure checks only when present, the
+narrower coverage identity) stay exactly as they were.
+
+The messages are static. A finding explains a rule without echoing policy values,
+document text or provider responses.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+from policyextract._util.naic import normalize_naic
+from policyextract._util.vehicle import normalize_vin, parse_vehicle_year
+from policyextract.ontology.registry import (
+    COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
+    COVERAGE_REASON_FAMILY_MISMATCH,
+    COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS,
+    COVERAGE_REASON_MISSING_CODE,
+    COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE,
+    COVERAGE_REASON_STRUCTURE_MISMATCH,
+    COVERAGE_REASON_UNKNOWN_CODE,
+    COVERAGE_REGISTRY,
+    coverage_rejection_reason_code,
+    is_coverage_allowed_for_policy_type,
+)
+
+from .result import ValidationFinding, ValidationResult
+
+MISSING_POLICY_NUMBER = "Required policy identifier is missing."
+MISSING_EFFECTIVE_DATE = "Required policy effective date is missing."
+MISSING_EXPIRATION_DATE = "Required policy expiration date is missing."
+MISSING_INSURED_NAME = "Required named insured is missing."
+MISSING_CARRIER_NAME = "Required carrier name is missing."
+INVALID_DATE_RANGE = "Effective date must precede expiration date."
+INVALID_DATE_FORMAT = "Policy date must be a valid calendar date."
+INVALID_VIN = (
+    "Check this VIN against the document. Enter 17 letters and numbers; "
+    "VINs cannot contain I, O, or Q."
+)
+INVALID_NAIC = "NAIC number must be a five-digit code."
+INVALID_COVERAGE_CODE = "Coverage code is unknown to the coverage registry."
+COVERAGE_FAMILY_MISMATCH = "Coverage family does not match the coverage registry."
+LIMIT_STRUCTURE_MISMATCH = "Coverage limit structure does not match the coverage registry."
+DISALLOWED_LIMIT_KEY = "Coverage contains a limit field disallowed by the registry."
+INVALID_LIMIT = "Coverage limit must be a non-negative integer."
+INVALID_DEDUCTIBLE = "Coverage deductible must be a non-negative integer."
+REQUIRED_DEDUCTIBLE = "A deductible is required for this coverage."
+BROKEN_VEHICLE_REFERENCE = (
+    "Coverage vehicle reference does not resolve to a valid extracted vehicle VIN."
+)
+DUPLICATE_VIN = "Vehicle VIN is duplicated in the extracted schedule."
+DUPLICATE_COVERAGE = "Coverage identity is duplicated in the extracted coverages."
+PRODUCT_MISMATCH = "User-selected and model-classified policy products disagree."
+
+NULLISH_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
+LIMIT_KEYS = frozenset(
+    {"per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate"}
+)
+REQUIRED_POLICY_DOCUMENTS = frozenset(
+    {
+        "declarations_page",
+        "renewal_declarations",
+        "certificate_of_insurance",
+        "memorandum",
+        "endorsement",
+    }
+)
+COI_DOCUMENT_TYPES = frozenset({"certificate_of_insurance", "memorandum"})
+DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d")
+# Model years before 1981 predate the 17-character VIN standard (49 CFR 565),
+# so their printed identifiers are irregular and cannot be corrected.
+FIRST_STANDARD_VIN_MODEL_YEAR = 1981
+
+# How a stored rejection reason becomes a finding: (finding code, message, whether
+# the path names the coverage_code field). NOT_ALLOWED_FOR_POLICY_TYPE is resolved
+# in rejected_coverage_findings, because it depends on the rejected code.
+_REJECTION_FINDINGS: dict[str, tuple[str, str, bool]] = {
+    COVERAGE_REASON_MISSING_CODE: ("INVALID_COVERAGE_CODE", INVALID_COVERAGE_CODE, True),
+    COVERAGE_REASON_UNKNOWN_CODE: ("INVALID_COVERAGE_CODE", INVALID_COVERAGE_CODE, True),
+    COVERAGE_REASON_FAMILY_MISMATCH: (
+        "COVERAGE_FAMILY_MISMATCH",
+        COVERAGE_FAMILY_MISMATCH,
+        False,
+    ),
+    COVERAGE_REASON_STRUCTURE_MISMATCH: (
+        "LIMIT_STRUCTURE_MISMATCH",
+        LIMIT_STRUCTURE_MISMATCH,
+        False,
+    ),
+    COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS: ("DISALLOWED_LIMIT_KEY", DISALLOWED_LIMIT_KEY, False),
+    COVERAGE_REASON_DEDUCTIBLE_REQUIRED: ("INVALID_DEDUCTIBLE", REQUIRED_DEDUCTIBLE, False),
+}
+
+
+# --- small readers ---------------------------------------------------------------------
+
+
+def is_present(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return value.strip().upper() not in NULLISH_TEXT
+    return True
+
+
+def as_dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def as_list(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def finding(
+    code: str,
+    field_path: str,
+    entity_key: str,
+    message: str,
+    *,
+    severity: str = "ERROR",
+) -> ValidationFinding:
+    return ValidationFinding(
+        severity=severity,
+        code=code,
+        field_path=field_path,
+        entity_key=entity_key,
+        message=message,
+    )
+
+
+def coi_fallback_insured_name(result: Mapping[str, Any]) -> Any:
+    """The insured name of a COI: the policy's, else the summary's insured."""
+    policy = as_dict(result.get("policy"))
+    if is_present(policy.get("insured_name")):
+        return policy.get("insured_name")
+    coi_insured = as_dict(as_dict(result.get("coi_summary")).get("insured"))
+    return coi_insured.get("name")
+
+
+# --- what a product says --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RequiredField:
+    """A policy-section field that must be present, and the finding if it is not."""
+
+    key: str
+    code: str
+    message: str
+    severity: str = "ERROR"
+    # Where a certificate's section without the field takes it from instead.
+    coi_fallback: Callable[[Mapping[str, Any]], Any] | None = None
+
+
+@dataclass(frozen=True)
+class ProductRules:
+    """How one product's validator applies the shared rules."""
+
+    # The policy type the coverage gate checks codes against.
+    policy_type: str
+    # The DISALLOWED_COVERAGE_CODE message, which names the product.
+    disallowed_coverage_message: str
+    # Required fields of each policy section, and of an endorsement section.
+    policy_required_fields: tuple[RequiredField, ...]
+    endorsement_required_fields: tuple[RequiredField, ...]
+    # Date formats a policy date may have (then ISO 8601).
+    date_formats: tuple[str, ...] = DATE_FORMATS
+    # Without a classified document type, read policy.document_type, then treat a
+    # result with a policy mapping as a declarations page.
+    policy_document_type_fallback: bool = False
+    # Report a present date that does not parse (INVALID_DATE_RANGE, format message).
+    check_date_formats: bool = False
+    # A pre-1981 vehicle's non-standard VIN is a WARNING and stays referenceable.
+    pre_standard_vins: bool = False
+    # Compare a coverage's family and limit structure with the registry only when
+    # the row has one; the structure then against the registry's primary structure
+    # only, not its allowed alternatives.
+    coverage_shape_checks_when_present: bool = False
+    # Fields after (code, vehicle VIN) that make a coverage's identity.
+    coverage_identity_fields: tuple[str, ...] = ()
+
+
+# --- document and policy sections -----------------------------------------------------
+
+
+def classification(result: Mapping[str, Any], context: Any) -> dict:
+    value = result.get("classification")
+    if isinstance(value, dict):
+        return value
+    context_value = getattr(context, "classification", None)
+    return context_value if isinstance(context_value, dict) else {}
+
+
+def document_type(result: Mapping[str, Any], context: Any, rules: ProductRules) -> str:
+    value = classification(result, context).get("document_type")
+    if is_present(value):
+        return str(value)
+    if rules.policy_document_type_fallback:
+        policy = as_dict(result.get("policy"))
+        if is_present(policy.get("document_type")):
+            return str(policy.get("document_type"))
+    source = result.get("policy_data_source")
+    if source == "endorsement_summary":
+        return "endorsement"
+    if source == "coi_summary":
+        return "certificate_of_insurance"
+    if rules.policy_document_type_fallback and isinstance(result.get("policy"), Mapping):
+        return "declarations_page"
+    return "unknown"
+
+
+def is_coi(result: Mapping[str, Any], document_type_value: str) -> bool:
+    return (
+        document_type_value in COI_DOCUMENT_TYPES
+        or result.get("policy_data_source") == "coi_summary"
+    )
+
+
+def policy_views(
+    result: Mapping[str, Any], document_type_value: str
+) -> list[tuple[str, str, dict]]:
+    """Return policy-like sections as (field path, entity key, mapping)."""
+    if is_coi(result, document_type_value):
+        summary = as_dict(result.get("coi_summary"))
+        rows = summary.get("policies")
+        if isinstance(rows, list) and rows:
+            return [
+                (
+                    f"coi_summary.policies[{index}]",
+                    f"policy[{index}]",
+                    row if isinstance(row, dict) else {},
+                )
+                for index, row in enumerate(rows)
+            ]
+        # A normalized COI with no policy rows still has one policy-shaped
+        # section.  The finding remains index-based and contains no value.
+        return [("policy", "policy[0]", as_dict(result.get("policy")))]
+
+    if (
+        document_type_value == "endorsement"
+        or result.get("policy_data_source") == "endorsement_summary"
+    ):
+        return [("endorsement", "endorsement[0]", as_dict(result.get("endorsement")))]
+
+    return [("policy", "policy[0]", as_dict(result.get("policy")))]
+
+
+def parse_supported_date(value: Any, formats: Iterable[str] = DATE_FORMATS) -> date | None:
+    """Match the date formats already supported by the extraction workflow."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text.upper() in NULLISH_TEXT:
+        return None
+    for fmt in formats:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text).date()
+    except ValueError:
+        return None
+
+
+# --- the rules ------------------------------------------------------------------------
+
+
+def validate_required_fields(
+    result: Mapping[str, Any],
+    context: Any,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    document = document_type(result, context, rules)
+    if document not in REQUIRED_POLICY_DOCUMENTS:
+        return
+    fields = (
+        rules.endorsement_required_fields
+        if document == "endorsement"
+        else rules.policy_required_fields
+    )
+    coi = is_coi(result, document)
+    for section_path, entity_key, section in policy_views(result, document):
+        for field in fields:
+            value = section.get(field.key)
+            if not is_present(value) and field.coi_fallback is not None and coi:
+                value = field.coi_fallback(result)
+            if not is_present(value):
+                findings.append(
+                    finding(
+                        field.code,
+                        f"{section_path}.{field.key}",
+                        entity_key,
+                        field.message,
+                        severity=field.severity,
+                    )
+                )
+
+
+def _invalid_date_format(
+    section: Mapping[str, Any],
+    key: str,
+    section_path: str,
+    entity_key: str,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> date | None:
+    raw = section.get(key)
+    parsed = parse_supported_date(raw, rules.date_formats)
+    if rules.check_date_formats and is_present(raw) and parsed is None:
+        findings.append(
+            finding(
+                "INVALID_DATE_RANGE",
+                f"{section_path}.{key}",
+                entity_key,
+                INVALID_DATE_FORMAT,
+            )
+        )
+    return parsed
+
+
+def validate_date_ranges(
+    result: Mapping[str, Any],
+    context: Any,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    document = document_type(result, context, rules)
+    if document == "endorsement":
+        if rules.check_date_formats:
+            for section_path, entity_key, section in policy_views(result, document):
+                _invalid_date_format(
+                    section, "effective_date", section_path, entity_key, rules, findings
+                )
+        return
+    for section_path, entity_key, section in policy_views(result, document):
+        effective = _invalid_date_format(
+            section, "effective_date", section_path, entity_key, rules, findings
+        )
+        expiration = _invalid_date_format(
+            section, "expiration_date", section_path, entity_key, rules, findings
+        )
+        if effective is not None and expiration is not None and effective >= expiration:
+            findings.append(
+                finding(
+                    "INVALID_DATE_RANGE",
+                    f"{section_path}.effective_date",
+                    entity_key,
+                    INVALID_DATE_RANGE,
+                )
+            )
+
+
+def legacy_vin_key(value: Any) -> str:
+    return str(value).strip().upper()
+
+
+def is_pre_standard_vin_vehicle(row: Mapping[str, Any]) -> bool:
+    year = parse_vehicle_year(row.get("year"))
+    return year is not None and year < FIRST_STANDARD_VIN_MODEL_YEAR
+
+
+def validate_vehicles(
+    result: Mapping[str, Any], rules: ProductRules, findings: list[ValidationFinding]
+) -> set[str]:
+    """Flag invalid VINs and return the identifiers coverages may reference.
+
+    With ``pre_standard_vins``, a pre-1981 vehicle's non-standard VIN is a WARNING
+    (REVIEW), not an ERROR, and stays referenceable by its coverages; every other
+    invalid VIN is an ERROR.
+    """
+    valid_vins: set[str] = set()
+    for index, vehicle in enumerate(as_list(result.get("vehicles"))):
+        row = vehicle if isinstance(vehicle, dict) else {}
+        raw_vin = row.get("vin")
+        normalized = normalize_vin(raw_vin) if is_present(raw_vin) else None
+        if is_present(raw_vin) and normalized is None:
+            pre_standard = rules.pre_standard_vins and is_pre_standard_vin_vehicle(row)
+            findings.append(
+                finding(
+                    "INVALID_VIN",
+                    f"vehicles[{index}].vin",
+                    f"vehicle[{index}]",
+                    INVALID_VIN,
+                    severity="WARNING" if pre_standard else "ERROR",
+                )
+            )
+            if pre_standard:
+                valid_vins.add(legacy_vin_key(raw_vin))
+        if normalized is not None:
+            valid_vins.add(normalized)
+    return valid_vins
+
+
+def validate_naic(
+    result: Mapping[str, Any],
+    context: Any,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    document = document_type(result, context, rules)
+    if document == "endorsement":
+        return
+    for section_path, entity_key, section in policy_views(result, document):
+        value = section.get("naic_number")
+        if is_present(value) and normalize_naic(value) is None:
+            findings.append(
+                finding(
+                    "INVALID_NAIC",
+                    f"{section_path}.naic_number",
+                    entity_key,
+                    INVALID_NAIC,
+                )
+            )
+
+
+def validate_limit_value(
+    value: Any,
+    field_path: str,
+    entity_key: str,
+    findings: list[ValidationFinding],
+    *,
+    deductible: bool = False,
+) -> None:
+    if not is_present(value):
+        return
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        findings.append(
+            finding(
+                "INVALID_DEDUCTIBLE" if deductible else "INVALID_LIMIT",
+                field_path,
+                entity_key,
+                INVALID_DEDUCTIBLE if deductible else INVALID_LIMIT,
+            )
+        )
+
+
+def rejected_coverage_findings(
+    index: int, entry: Any, rules: ProductRules, findings: list[ValidationFinding]
+) -> None:
+    """The finding for one ``extraction_audit.rejected_coverages`` entry, if any.
+
+    The entry stores only the reason text; the ontology reads its reason code.
+    """
+    row = entry if isinstance(entry, dict) else {}
+    if row.get("resolved_by_verification") is True:
+        return
+    reason_code = coverage_rejection_reason_code(row.get("reason"))
+    field_path = f"extraction_audit.rejected_coverages[{index}]"
+    entity_key = f"rejected_coverage[{index}]"
+    if reason_code == COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE:
+        code = row.get("coverage_code")
+        if not isinstance(code, str) or code not in COVERAGE_REGISTRY:
+            findings.append(
+                finding(
+                    "INVALID_COVERAGE_CODE",
+                    f"{field_path}.coverage_code",
+                    entity_key,
+                    INVALID_COVERAGE_CODE,
+                )
+            )
+        else:
+            findings.append(
+                finding(
+                    "DISALLOWED_COVERAGE_CODE",
+                    f"{field_path}.coverage_code",
+                    entity_key,
+                    rules.disallowed_coverage_message,
+                )
+            )
+        return
+    if reason_code not in _REJECTION_FINDINGS:
+        return
+    code, message, names_code_field = _REJECTION_FINDINGS[reason_code]
+    findings.append(
+        finding(
+            code,
+            f"{field_path}.coverage_code" if names_code_field else field_path,
+            entity_key,
+            message,
+        )
+    )
+
+
+def _unknown_coverage_findings(
+    row: Mapping[str, Any], base_path: str, entity_key: str, findings: list[ValidationFinding]
+) -> None:
+    findings.append(
+        finding(
+            "INVALID_COVERAGE_CODE",
+            f"{base_path}.coverage_code",
+            entity_key,
+            INVALID_COVERAGE_CODE,
+        )
+    )
+    # Numeric violations remain observable even when the code itself
+    # is unknown; neither finding requires copying the source value.
+    limits = row.get("limits")
+    if isinstance(limits, dict):
+        for key in sorted(limits, key=str):
+            if key in LIMIT_KEYS:
+                validate_limit_value(
+                    limits.get(key),
+                    f"{base_path}.limits.{key}",
+                    entity_key,
+                    findings,
+                )
+    elif limits is not None:
+        findings.append(
+            finding(
+                "INVALID_LIMIT",
+                f"{base_path}.limits",
+                entity_key,
+                INVALID_LIMIT,
+            )
+        )
+    validate_limit_value(
+        row.get("deductible"),
+        f"{base_path}.deductible",
+        entity_key,
+        findings,
+        deductible=True,
+    )
+
+
+def _shape_mismatches(
+    row: Mapping[str, Any], registry: Mapping[str, Any], rules: ProductRules
+) -> tuple[bool, bool]:
+    """(family mismatch, limit structure mismatch) of a known coverage row."""
+    if rules.coverage_shape_checks_when_present:
+        family = is_present(row.get("family")) and row.get("family") != registry.get("family")
+        structure = is_present(row.get("limit_structure")) and row.get(
+            "limit_structure"
+        ) != registry.get("limit_structure")
+        return family, structure
+    allowed_structures = set(
+        registry.get("allowed_limit_structures") or [registry.get("limit_structure")]
+    )
+    return (
+        row.get("family") != registry.get("family"),
+        row.get("limit_structure") not in allowed_structures,
+    )
+
+
+def validate_coverages(
+    result: Mapping[str, Any], rules: ProductRules, findings: list[ValidationFinding]
+) -> None:
+    audit = as_dict(result.get("extraction_audit"))
+    for index, entry in enumerate(as_list(audit.get("rejected_coverages"))):
+        rejected_coverage_findings(index, entry, rules, findings)
+
+    for index, coverage in enumerate(as_list(result.get("coverages"))):
+        row = coverage if isinstance(coverage, dict) else {}
+        base_path = f"coverages[{index}]"
+        entity_key = f"coverage[{index}]"
+        code = row.get("coverage_code")
+        registry = COVERAGE_REGISTRY.get(code) if isinstance(code, str) else None
+        if registry is None:
+            _unknown_coverage_findings(row, base_path, entity_key, findings)
+            continue
+
+        if not is_coverage_allowed_for_policy_type(code, rules.policy_type):
+            findings.append(
+                finding(
+                    "DISALLOWED_COVERAGE_CODE",
+                    f"{base_path}.coverage_code",
+                    entity_key,
+                    rules.disallowed_coverage_message,
+                )
+            )
+        family_mismatch, structure_mismatch = _shape_mismatches(row, registry, rules)
+        if family_mismatch:
+            findings.append(
+                finding(
+                    "COVERAGE_FAMILY_MISMATCH",
+                    f"{base_path}.family",
+                    entity_key,
+                    COVERAGE_FAMILY_MISMATCH,
+                )
+            )
+        if structure_mismatch:
+            findings.append(
+                finding(
+                    "LIMIT_STRUCTURE_MISMATCH",
+                    f"{base_path}.limit_structure",
+                    entity_key,
+                    LIMIT_STRUCTURE_MISMATCH,
+                )
+            )
+
+        limits = row.get("limits")
+        if limits is not None and not isinstance(limits, dict):
+            findings.append(
+                finding(
+                    "INVALID_LIMIT",
+                    f"{base_path}.limits",
+                    entity_key,
+                    INVALID_LIMIT,
+                )
+            )
+            limits = {}
+        limits = limits or {}
+        allowed_limits = set(registry.get("allowed_limits") or ())
+        for key in sorted(limits, key=str):
+            value = limits.get(key)
+            if not is_present(value):
+                continue
+            if key not in LIMIT_KEYS or key not in allowed_limits:
+                # Unknown source keys are represented only by the stable
+                # object path, never by copying the key into persisted output.
+                path = f"{base_path}.limits.{key}" if key in LIMIT_KEYS else f"{base_path}.limits"
+                findings.append(
+                    finding(
+                        "DISALLOWED_LIMIT_KEY",
+                        path,
+                        entity_key,
+                        DISALLOWED_LIMIT_KEY,
+                    )
+                )
+            if key in LIMIT_KEYS:
+                validate_limit_value(
+                    value,
+                    f"{base_path}.limits.{key}",
+                    entity_key,
+                    findings,
+                )
+
+        deductible = row.get("deductible")
+        if registry.get("limit_structure") == "deductible_only" and not is_present(deductible):
+            findings.append(
+                finding(
+                    "INVALID_DEDUCTIBLE",
+                    f"{base_path}.deductible",
+                    entity_key,
+                    REQUIRED_DEDUCTIBLE,
+                )
+            )
+        validate_limit_value(
+            deductible,
+            f"{base_path}.deductible",
+            entity_key,
+            findings,
+            deductible=True,
+        )
+
+
+def validate_vehicle_references(
+    result: Mapping[str, Any],
+    valid_vins: set[str],
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    for index, coverage in enumerate(as_list(result.get("coverages"))):
+        row = coverage if isinstance(coverage, dict) else {}
+        raw_vin = row.get("vehicle_vin")
+        if not is_present(raw_vin):
+            continue
+        reference = normalize_vin(raw_vin)
+        if rules.pre_standard_vins:
+            reference = reference or legacy_vin_key(raw_vin)
+        if reference is None or reference not in valid_vins:
+            findings.append(
+                finding(
+                    "BROKEN_VEHICLE_REFERENCE",
+                    f"coverages[{index}].vehicle_vin",
+                    f"coverage[{index}]",
+                    BROKEN_VEHICLE_REFERENCE,
+                )
+            )
+
+
+def validate_duplicate_vins(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
+    seen: dict[str, int] = {}
+    for index, vehicle in enumerate(as_list(result.get("vehicles"))):
+        row = vehicle if isinstance(vehicle, dict) else {}
+        normalized = normalize_vin(row.get("vin")) if is_present(row.get("vin")) else None
+        if normalized is None:
+            continue
+        if normalized in seen:
+            findings.append(
+                finding(
+                    "DUPLICATE_VIN",
+                    f"vehicles[{index}].vin",
+                    f"vehicle[{index}]",
+                    DUPLICATE_VIN,
+                    severity="WARNING",
+                )
+            )
+        else:
+            seen[normalized] = index
+
+
+def identity_component(value: Any, *, vin: bool = False) -> str:
+    if not is_present(value):
+        return ""
+    if vin:
+        normalized = normalize_vin(value)
+        if normalized is not None:
+            return normalized
+    return str(value).strip()
+
+
+def validate_duplicate_coverages(
+    result: Mapping[str, Any], rules: ProductRules, findings: list[ValidationFinding]
+) -> None:
+    seen: dict[tuple[str, ...], int] = {}
+    for index, coverage in enumerate(as_list(result.get("coverages"))):
+        row = coverage if isinstance(coverage, dict) else {}
+        code = identity_component(row.get("coverage_code"))
+        if not code:
+            continue
+        identity = (
+            code,
+            identity_component(row.get("vehicle_vin"), vin=True),
+            *(identity_component(row.get(field)) for field in rules.coverage_identity_fields),
+        )
+        if identity in seen:
+            findings.append(
+                finding(
+                    "DUPLICATE_COVERAGE_IDENTITY",
+                    f"coverages[{index}]",
+                    f"coverage[{index}]",
+                    DUPLICATE_COVERAGE,
+                    severity="WARNING",
+                )
+            )
+        else:
+            seen[identity] = index
+
+
+def validate_product_disagreement(
+    result: Mapping[str, Any], context: Any, findings: list[ValidationFinding]
+) -> None:
+    audit = as_dict(result.get("extraction_audit"))
+    warnings = audit.get("classification_warnings")
+    context_warnings = getattr(context, "classification_warnings", None)
+    has_warning = any(is_present(item) for item in as_list(warnings)) or any(
+        is_present(item) for item in as_list(context_warnings)
+    )
+    selected = audit.get("user_selected_policy_type") or getattr(
+        context, "user_selected_policy_type", None
+    )
+    result_classification = classification(result, context)
+    model_policy = result_classification.get("model_policy_type") or result_classification.get(
+        "detected_policy_type"
+    )
+    context_classification = getattr(context, "classification", None)
+    context_policy = (
+        context_classification.get("policy_type")
+        if isinstance(context_classification, dict)
+        else None
+    )
+    observed_policies = (
+        model_policy,
+        context_policy,
+        result_classification.get("policy_type"),
+    )
+    if is_present(selected) and any(
+        is_present(candidate) and str(selected) != str(candidate) for candidate in observed_policies
+    ):
+        has_warning = True
+    if has_warning:
+        findings.append(
+            finding(
+                "PRODUCT_MISMATCH",
+                "classification.policy_type",
+                "classification[0]",
+                PRODUCT_MISMATCH,
+                severity="WARNING",
+            )
+        )
+
+
+def validate_with_rules(
+    final_result: Mapping[str, Any], context: Any, rules: ProductRules
+) -> ValidationResult:
+    """Run every shared rule in the fixed order and return the findings.
+
+    The result is inspected, never changed. No provider, persistence,
+    document-text or repair operation is reachable from here.
+    """
+    result = final_result if isinstance(final_result, Mapping) else {}
+    findings: list[ValidationFinding] = []
+
+    validate_required_fields(result, context, rules, findings)
+    validate_date_ranges(result, context, rules, findings)
+    valid_vins = validate_vehicles(result, rules, findings)
+    validate_naic(result, context, rules, findings)
+    validate_coverages(result, rules, findings)
+    validate_vehicle_references(result, valid_vins, rules, findings)
+    validate_duplicate_vins(result, findings)
+    validate_duplicate_coverages(result, rules, findings)
+    validate_product_disagreement(result, context, findings)
+    return ValidationResult(tuple(findings))
+
+
+__all__ = [
+    "COI_DOCUMENT_TYPES",
+    "DATE_FORMATS",
+    "FIRST_STANDARD_VIN_MODEL_YEAR",
+    "LIMIT_KEYS",
+    "NULLISH_TEXT",
+    "REQUIRED_POLICY_DOCUMENTS",
+    "ProductRules",
+    "RequiredField",
+    "coi_fallback_insured_name",
+    "document_type",
+    "parse_supported_date",
+    "policy_views",
+    "validate_coverages",
+    "validate_date_ranges",
+    "validate_duplicate_coverages",
+    "validate_duplicate_vins",
+    "validate_naic",
+    "validate_product_disagreement",
+    "validate_required_fields",
+    "validate_vehicle_references",
+    "validate_vehicles",
+    "validate_with_rules",
+]

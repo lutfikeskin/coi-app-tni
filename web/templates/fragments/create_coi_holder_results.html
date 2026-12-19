@@ -1,9 +1,8 @@
-<div id="coi-holder-search-results" role="region" aria-live="polite" aria-label="Holder search results">
-  {% if picker.holders %}
-  <ul class="coi-combobox-options" role="listbox" aria-label="Holder library">
+<div id="coi-holder-search-results">
+  <ul id="coi-holder-listbox" class="coi-combobox-options" role="listbox" aria-label="Holder library"{% if picker.mode == 'bulk' %} aria-multiselectable="true"{% endif %}{% if not picker.holders %} hidden{% endif %}>
     {% for holder in picker.holders %}
     <li role="presentation" data-combobox-option-item>
-      <form hx-boost="false" method="post" action="{{ picker.select_holder_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
+      <form role="none" hx-boost="false" method="post" action="{{ picker.select_holder_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" hx-post="{{ picker.select_holder_action }}" hx-target="#create-coi-workspace" hx-swap="outerHTML" hx-push-url="true">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="policy_id" value="{{ picker.selected_policy_id or '' }}">
         <input type="hidden" name="mode" value="{{ picker.mode }}">
@@ -14,6 +13,7 @@
         <button
           type="submit"
           role="option"
+          tabindex="-1"
           class="coi-combobox-option{% if holder.selected %} is-selected{% endif %}"
           aria-selected="{{ 'true' if holder.selected else 'false' }}"
           {% if picker.mode == 'bulk' and picker.selected_holder_count >= picker.max_bulk_holders and not holder.selected %}disabled{% endif %}
@@ -27,14 +27,15 @@
     </li>
     {% endfor %}
   </ul>
+  {% if picker.holders %}
   {% if picker.holder_has_more %}
-  <p class="coi-combobox-empty">Showing {{ picker.holder_result_limit }} of {{ picker.holder_match_count }} matches. Refine your search.</p>
+  <p class="coi-combobox-empty" role="status" aria-live="polite">Showing {{ picker.holder_result_limit }} of {{ picker.holder_match_count }} matches. Refine your search.</p>
   {% else %}
-  <p class="coi-combobox-empty">{{ picker.holder_match_count }} matching holder{% if picker.holder_match_count != 1 %}s{% endif %}.</p>
+  <p class="coi-combobox-empty" role="status" aria-live="polite">{{ picker.holder_match_count }} matching holder{% if picker.holder_match_count != 1 %}s{% endif %}.</p>
   {% endif %}
   {% elif picker.holder_search_query %}
-  <p class="coi-combobox-empty">No holders match “{{ picker.holder_search_query }}”.</p>
+  <p class="coi-combobox-empty" role="status" aria-live="polite">No holders match “{{ picker.holder_search_query }}”.</p>
   {% else %}
-  <p class="coi-combobox-empty">No holders are in the library yet. Add one below.</p>
+  <p class="coi-combobox-empty" role="status" aria-live="polite">No holders are in the library yet. Add one below.</p>
   {% endif %}
 </div>

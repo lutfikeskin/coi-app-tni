@@ -2,16 +2,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from modules.extraction.document_routing import (
+from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
+from policyextract.routing import (
     effective_extraction_goal,
     infer_document_type_hint,
     infer_policy_type_hint,
     resolve_routing,
     routing_needs_llm_classifier,
-)
-from modules.extraction.provider import (
-    OpaqueDocumentReference,
-    StructuredGenerationResult,
 )
 
 
@@ -36,7 +33,7 @@ def stub_pdf_processor():
 
 
 def test_classify_policy_uses_neutral_request_and_opaque_context_references():
-    from modules.extraction.document_routing import classify_policy
+    from policyextract.routing import classify_policy
 
     transport = MagicMock()
     transport.generate_structured.return_value = StructuredGenerationResult(
@@ -93,8 +90,154 @@ class TestInferPolicyTypeHint:
         text = "motor truck cargo policy declarations"
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "motor_truck_cargo"
 
-    def test_commercial_auto_from_cargo_keyword(self, stub_pdf_processor):
-        text = "cargo coverage schedule"
+    def test_bare_cargo_does_not_hijack_routing_as_commercial_auto(self, stub_pdf_processor):
+        assert infer_policy_type_hint(stub_pdf_processor("cargo coverage schedule")) is None
+        assert (
+            infer_policy_type_hint(stub_pdf_processor("inland marine cargo coverage schedule"))
+            is None
+        )
+        assert (
+            infer_policy_type_hint(stub_pdf_processor("commercial property cargo warehouse policy"))
+            is None
+        )
+
+    def test_cargo_van_on_personal_auto_stays_personal_auto(self, stub_pdf_processor):
+        text = (
+            "personal auto policy declarations auto liability 100/300 2023 ford transit cargo van"
+        )
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "personal_auto"
+
+    def test_bop_and_gl_mentioning_cargo_are_not_hijacked_as_commercial_auto(
+        self, stub_pdf_processor
+    ):
+        assert (
+            infer_policy_type_hint(stub_pdf_processor("businessowners policy cargo coverage"))
+            == "bop"
+        )
+        assert (
+            infer_policy_type_hint(
+                stub_pdf_processor("commercial general liability coverage form cargo loading dock")
+            )
+            == "general_liability"
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "business auto declarations schedule",
+            "non-trucking liability declarations page",
+            "bobtail liability policy declarations",
+            "unladen liability coverage form",
+            "truckers coverage form declarations",
+            "motor carrier policy declarations",
+        ],
+    )
+    def test_genuine_commercial_auto_and_ntl_signals_route_to_commercial_auto(
+        self, stub_pdf_processor, text
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (
+                "commercial umbrella liability policy declarations schedule of underlying "
+                "insurance business auto liability 1,000,000 each accident",
+                "umbrella",
+            ),
+            (
+                "umbrella policy declarations schedule of underlying insurance "
+                "business automobile policy employers liability",
+                "umbrella",
+            ),
+            (
+                "commercial general liability coverage part declarations "
+                "other coverages written: business auto",
+                "general_liability",
+            ),
+            (
+                "businessowners policy declarations hired and non-owned auto "
+                "see business auto policy for owned autos",
+                "bop",
+            ),
+            (
+                "commercial package policy declarations coverage parts: "
+                "commercial property, business auto",
+                "commercial_package",
+            ),
+            (
+                "excess liability policy declarations schedule of underlying "
+                "insurance business auto 1,000,000 combined single limit",
+                None,
+            ),
+        ],
+    )
+    def test_business_auto_mention_does_not_override_other_line_declarations(
+        self, stub_pdf_processor, text, expected
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (
+                "personal auto policy declarations vehicle use: business auto",
+                "personal_auto",
+            ),
+            (
+                "private passenger auto declarations this policy does not cover "
+                "business automobile use",
+                "personal_auto",
+            ),
+            (
+                "bop declarations hired and non-owned auto see business auto policy",
+                "bop",
+            ),
+            (
+                "motor truck cargo declarations insured also carries business auto policy",
+                "motor_truck_cargo",
+            ),
+            (
+                "personal auto policy declarations business auto declarations "
+                "not applicable to this policy",
+                "personal_auto",
+            ),
+        ],
+    )
+    def test_business_auto_ranks_behind_every_other_line_hint(
+        self, stub_pdf_processor, text, expected
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "excess liability policy declarations underlying insurance: "
+            "business auto 1,000,000 csl",
+            "follow form excess declarations underlying policies business auto policy",
+            "workers compensation and employers liability declarations business auto",
+            "excess liability declarations underlying insurance business auto "
+            "coverage form 1,000,000 each accident",
+        ],
+    )
+    def test_bare_business_auto_mention_leaves_the_route_to_the_classifier(
+        self, stub_pdf_processor, text
+    ):
+        assert infer_policy_type_hint(stub_pdf_processor(text)) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "business auto declarations item two schedule of coverages and covered autos "
+            "covered autos liability 1,000,000 each accident",
+            "business automobile policy declarations schedule of covered autos you own",
+            "business auto coverage form ca 00 01 schedule of coverages",
+            "named insured business auto policy item two covered autos symbol 1",
+        ],
+    )
+    def test_genuine_business_auto_declarations_route_to_commercial_auto(
+        self, stub_pdf_processor, text
+    ):
         assert infer_policy_type_hint(stub_pdf_processor(text)) == "commercial_auto"
 
     def test_personal_auto(self, stub_pdf_processor):
@@ -137,6 +280,62 @@ class TestRoutingNeedsLlmClassifier:
         assert not routing_needs_llm_classifier(
             None, None, "commercial_auto", "certificate_of_insurance"
         )
+
+
+class TestResolveRoutingBusinessAutoMention:
+    def test_umbrella_declarations_listing_business_auto_keep_umbrella_route(
+        self, stub_pdf_processor
+    ):
+        def classify_fn():
+            raise AssertionError("text hints should decide this route")
+
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "Umbrella Policy Declarations Schedule of Underlying Insurance "
+                "Business Auto Liability 1,000,000 combined single limit"
+            ),
+            user_policy_type=None,
+            classify_fn=classify_fn,
+        )
+        assert decision.classification["policy_type"] == "umbrella"
+        assert decision.scoped_policy_type == "umbrella"
+
+    def test_excess_declarations_listing_business_auto_ask_the_classifier(self, stub_pdf_processor):
+        calls = []
+
+        def classify_fn():
+            calls.append(True)
+            return {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+            }
+
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "Excess Liability Policy Declarations Underlying Insurance: "
+                "Business Auto 1,000,000 CSL"
+            ),
+            user_policy_type=None,
+            classify_fn=classify_fn,
+        )
+        assert calls
+        assert decision.skip_reason == "llm"
+        assert decision.scoped_policy_type is None
+
+    def test_user_selected_product_type_still_overrides(self, stub_pdf_processor):
+        def classify_fn():
+            raise AssertionError("a user-selected product type skips the classifier")
+
+        decision = resolve_routing(
+            processor=stub_pdf_processor(
+                "Umbrella Policy Declarations Schedule of Underlying Insurance Business Auto"
+            ),
+            user_policy_type="commercial_auto",
+            classify_fn=classify_fn,
+        )
+        assert decision.scoped_policy_type == "commercial_auto"
+        assert decision.skip_reason == "user_pinned"
 
 
 class TestResolveRoutingLlmPath:
@@ -210,10 +409,48 @@ class TestResolveRoutingLlmPath:
         assert decision.scoped_policy_type == "general_liability"
         assert decision.classification["policy_type"] == "general_liability"
 
+    @pytest.mark.parametrize(
+        ("text", "expected_policy_type"),
+        [
+            ("motor truck cargo coverage schedule extra words", "motor_truck_cargo"),
+            ("excess umbrella liability schedule extra words", "umbrella"),
+            ("commercial package policy schedule extra words", "commercial_package"),
+            ("businessowners policy schedule extra words", "bop"),
+        ],
+    )
+    def test_low_confidence_fallback_honors_all_supported_policy_type_hints(
+        self, stub_pdf_processor, text, expected_policy_type
+    ):
+        decision = resolve_routing(
+            processor=stub_pdf_processor(text),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "unknown",
+                "confidence": "low",
+            },
+        )
+        assert decision.scoped_policy_type == expected_policy_type
+        assert decision.classification["policy_type"] == expected_policy_type
+        assert "defaulted_unknown_policy_type" in decision.classification.get("signals", [])
+
+    def test_low_confidence_non_unknown_llm_falls_back_to_supported_hint(self, stub_pdf_processor):
+        decision = resolve_routing(
+            processor=stub_pdf_processor("excess umbrella liability schedule extra words"),
+            user_policy_type=None,
+            classify_fn=lambda: {
+                "document_type": "declarations_page",
+                "policy_type": "general_liability",
+                "confidence": "low",
+            },
+        )
+        assert decision.scoped_policy_type == "umbrella"
+        assert decision.classification["policy_type"] == "general_liability"
+
 
 class TestEffectiveExtractionGoal:
     def test_returns_taxonomy_goal(self):
-        from modules.extraction.document_routing import RoutingDecision
+        from policyextract.routing import RoutingDecision
 
         decision = RoutingDecision(
             classification={"document_type": "certificate_of_insurance"},
@@ -270,7 +507,7 @@ class TestCommercialAutoModuleRouting:
         assert decision.skip_reason == "user_pinned"
 
     def test_module_text_hints_cover_extractable_commercial_auto_goals(self, stub_pdf_processor):
-        from modules.extraction.product_profiles import get_product_profile
+        from policyextract.products.product_profiles import get_product_profile
 
         cases = [
             ("commercial auto declarations page named insured", "declarations_page", "full_policy"),

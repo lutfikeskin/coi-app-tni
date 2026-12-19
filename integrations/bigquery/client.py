@@ -19,6 +19,10 @@ import requests
 API = "https://bigquery.googleapis.com/bigquery/v2/projects"
 SCOPES = ("https://www.googleapis.com/auth/bigquery.readonly",)
 DEFAULT_TIMEOUT_SECONDS = 20.0
+# Per-request server wait (timeoutMs) and extra client socket slack so BigQuery can
+# return jobComplete=false cleanly before the HTTP socket times out.
+POLL_WAIT_SECONDS = 5.0
+HTTP_TIMEOUT_SLACK_SECONDS = 5.0
 # Rows one summary query may return; the summary's queries are grouped counts.
 MAX_ROWS = 2000
 # The keys taken as JSON text: a service account's, or a person's own Google login
@@ -91,27 +95,35 @@ class BigQueryClient:
         """Run one read-only query with named ``@params`` (a list is an ARRAY); every row, as dicts."""
 
         deadline = self._clock() + self.timeout
+        initial_wait = min(self.timeout, POLL_WAIT_SECONDS)
         body: dict[str, Any] = {
             "query": sql,
             "useLegacySql": False,
             "location": self.location,
-            "timeoutMs": int(self.timeout * 1000),
+            "timeoutMs": max(1, int(initial_wait * 1000)),
             "maxResults": MAX_ROWS,
             "parameterMode": "NAMED",
             "queryParameters": [_parameter(name, value) for name, value in (params or {}).items()],
         }
-        answer = self._send("POST", f"{API}/{self.project_id}/queries", json=body)
+        answer = self._send(
+            "POST",
+            f"{API}/{self.project_id}/queries",
+            timeout=initial_wait + HTTP_TIMEOUT_SLACK_SECONDS,
+            json=body,
+        )
         job = (answer.get("jobReference") or {}).get("jobId")
         while not answer.get("jobComplete"):
             left = deadline - self._clock()
             if not job or left <= 0:
                 raise BigQueryError("BigQuery did not finish the query in time.")
+            wait = min(left, POLL_WAIT_SECONDS)
             answer = self._send(
                 "GET",
                 f"{API}/{self.project_id}/queries/{job}",
+                timeout=wait + HTTP_TIMEOUT_SLACK_SECONDS,
                 params={
                     "location": self.location,
-                    "timeoutMs": int(left * 1000),
+                    "timeoutMs": max(1, int(wait * 1000)),
                     "maxResults": MAX_ROWS,
                 },
             )
@@ -120,9 +132,13 @@ class BigQueryClient:
         fields = (answer.get("schema") or {}).get("fields") or []
         return [_row(fields, row) for row in answer.get("rows") or []]
 
-    def _send(self, method: str, url: str, **kwargs) -> dict[str, Any]:
+    def _send(
+        self, method: str, url: str, *, timeout: float | None = None, **kwargs
+    ) -> dict[str, Any]:
         try:
-            response = self.http.request(method, url, timeout=self.timeout, **kwargs)
+            response = self.http.request(
+                method, url, timeout=self.timeout if timeout is None else timeout, **kwargs
+            )
         except requests.RequestException as exc:
             raise BigQueryError("BigQuery did not answer.") from exc
         except Exception as exc:  # google-auth raises its own errors while refreshing a token.

@@ -559,3 +559,121 @@ def test_page_hints_route_requires_access_and_returns_hints(app_env):
         assert client.get("/agent/hints/vehicle/1").status_code == 422
     finally:
         client.__exit__(None, None, None)
+
+
+def test_agent_routes_build_service_off_the_event_loop(app_env):
+    """A1-01: AgentHost.service() runs a DB lookup and must not block the event loop."""
+
+    import asyncio
+
+    from core.application.authorization import Capability
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        agent_host = client.app.state.runtime.agent
+        original = agent_host.service
+        seen: list[tuple[bool, bool]] = []
+
+        def spy(context, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                on_event_loop = True
+            except RuntimeError:
+                on_event_loop = False
+            service = original(context, **kwargs)
+            has_summary = Capability.DAILY_SUMMARY_READ in service.context.capabilities
+            seen.append((on_event_loop, has_summary))
+            return service
+
+        agent_host.service = spy
+        client.cookies.set("coi_session", admin.raw_token)
+        assert client.get("/agent/sessions").status_code == 200
+        created = client.post("/agent/sessions", json={}, headers=_headers(admin))
+        assert created.status_code == 201
+        session_id = created.json()["id"]
+        turn = client.post(
+            f"/agent/sessions/{session_id}/turns",
+            json={"message": "Find 9300217157", "expected_version": 1, "idempotency_key": "z" * 24},
+            headers=_headers(admin),
+        )
+        assert turn.status_code == 200
+        assert len(seen) == 3
+        assert all(not on_loop for on_loop, _ in seen)
+        assert all(has_summary for _, has_summary in seen)
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_web_panel_expires_staged_cards_on_failed_turn_and_shows_truncated_note(app_env):
+    """F07 & F05: web SSE and reload keep staged cards expired on failed turns and preserve truncated text."""
+    from pathlib import Path
+
+    from pydantic_ai.exceptions import UsageLimitExceeded
+
+    from core.application.agent.contracts import AgentUsage
+    from core.application.agent.service import OUTPUT_TRUNCATED_NOTE
+    from integrations.agent.pydantic_runtime import CODEC
+
+    js = Path("web/static/js/agent.js").read_text(encoding="utf-8")
+    assert "'agent.output_truncated'" in js
+    assert "expirePendingCards(turn)" in js
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    step = [0]
+
+    async def stage_then_fail(messages, info):
+        step[0] += 1
+        if step[0] == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="report_prepare",
+                    json_args=json.dumps({"kind": "expiring_policies", "days": 30}),
+                )
+            }
+            return
+        raise UsageLimitExceeded("budget")
+
+    client = _client(stream=stage_then_fail)
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        session_id = client.post("/agent/sessions", json={}, headers=_headers(admin)).json()["id"]
+        resp = client.post(
+            f"/agent/sessions/{session_id}/turns",
+            json={"message": "Prepare report", "expected_version": 1, "idempotency_key": "f" * 24},
+            headers=_headers(admin),
+        )
+        events = _events(resp.text)
+        assert any(e["type"] == "action.proposed" for e in events)
+        assert events[-1]["type"] == "run.failed"
+        assert events[-1]["data"]["code"] == "agent.budget_exceeded"
+        reloaded = client.get(f"/agent/sessions/{session_id}").json()
+        assert reloaded["runs"][0]["actions"][0]["status"] == "expired"
+
+        class _TruncatedRuntime:
+            codec = CODEC
+
+            async def run(self, *, outcome, **kwargs):
+                outcome.text = "Partial list item 1"
+                outcome.truncated = True
+                outcome.usage = AgentUsage(input_tokens=50, output_tokens=2048, requests=1)
+                yield {"type": "assistant.delta", "text": outcome.text}
+
+        client.app.state.runtime.agent.runtime_factory = lambda settings: _TruncatedRuntime()
+        resp2 = client.post(
+            f"/agent/sessions/{session_id}/turns",
+            json={
+                "message": "List policies",
+                "expected_version": reloaded["version"],
+                "idempotency_key": "g" * 24,
+            },
+            headers=_headers(admin),
+        )
+        events2 = _events(resp2.text)
+        assert events2[-1]["type"] == "run.completed"
+        assert "Partial list item 1" in events2[-1]["data"]["text"]
+        assert OUTPUT_TRUNCATED_NOTE in events2[-1]["data"]["html"]
+    finally:
+        client.__exit__(None, None, None)

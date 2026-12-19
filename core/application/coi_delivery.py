@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from core.application.audit_telemetry_support import record_audit, record_telemetry_with_log
 from core.audit import AuditActor
 from core.gmail_service import GmailDraftError
-from core.telemetry import TelemetryService, log_event, new_correlation_id
+from core.telemetry import TelemetryService, log_event
+from policyextract._util.ids import new_correlation_id
 
 
 class COIDeliveryService:

@@ -69,6 +69,9 @@
 
     if (target.closest('[data-ledger-clear]')) {
       setAll(Array.from(document.querySelectorAll('[data-ledger-check]')), false);
+      const fallback = document.querySelector('[data-ledger-check-all]')
+        || document.querySelector('[data-ledger-controls] a, [data-ledger-controls] button, [data-ledger-controls] input');
+      if (fallback instanceof HTMLElement) fallback.focus({ preventScroll: true });
       return;
     }
 
@@ -90,11 +93,22 @@
       return;
     }
 
-    // A click anywhere else on a row line opens its preview, except on controls.
+    // A click anywhere else on a row line opens its preview, except on controls
+    // or when the user finished dragging a text selection.
     const line = target.closest('[data-ledger-line]');
     if (line && !target.closest('a, button, input, label')) {
+      if (window.getSelection()?.toString()) return;
       line.querySelector('[data-ledger-toggle]')?.click();
     }
+  });
+
+  // APG Switch pattern: links with role="switch" should also toggle on Space.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== ' ') return;
+    const toggle = event.target instanceof Element ? event.target.closest('a.ledger-switch[role="switch"]') : null;
+    if (!(toggle instanceof HTMLAnchorElement)) return;
+    event.preventDefault();
+    toggle.click();
   });
 
   document.addEventListener('change', (event) => {

@@ -23,9 +23,10 @@ from core.application.policy_collection_edits import (
     coverage_code_options,
     interest_type_options,
 )
-from core.application.policy_normalization import format_policy_type_label, is_unset_policy_type
-from core.display_format import coverage_display_order
-from modules.extraction.validation import (
+from core.application.policy_normalization import format_policy_type_label
+from policyextract.ontology.display import coverage_display_order
+from policyextract.pipeline.policy_types import is_unset_policy_type
+from policyextract.validation import (
     SystemReviewResult,
     derive_system_review_disposition,
     system_review_from_summary,

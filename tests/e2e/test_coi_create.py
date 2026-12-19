@@ -271,9 +271,7 @@ def test_preview_ignores_response_when_form_changes_before_debounce(
     # Wait for the intercepted request without arbitrary sleeps.
     with page.expect_request(lambda request: request.url.endswith("/coi/create/preview")):
         page.locator("#insured-name").fill("Delayed Insured Example")
-    page.wait_for_function(
-        "document.querySelector('#create-coi-preview-panel').getAttribute('aria-busy') === 'true'"
-    )
+    expect(page.locator("#create-coi-preview-panel")).to_have_attribute("aria-busy", "true")
     assert held
     expect(page.locator("#create-coi-preview-panel iframe")).to_have_count(0)
     route = held.pop(0)

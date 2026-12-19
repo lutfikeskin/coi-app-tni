@@ -4,11 +4,11 @@ from core.collection_compare import (
     coverage_compare_sig,
     driver_compare_sig,
     driver_record_from_row,
-    is_nullish,
     policy_collection_payload,
     sig_bool,
 )
 from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
+from policyextract._util.nullish import is_nullish
 
 
 def test_sig_bool_treats_false_and_none_as_not_excluded():
@@ -97,7 +97,9 @@ def test_policy_collection_payload_contains_all_saved_collections():
     policy.vehicles.append(vehicle)
     policy.drivers.append(Driver(full_name="Jane Driver", license_number="D1"))
     policy.coverages.append(Coverage(coverage_code="COMP", deductible=1000, vehicle=vehicle))
-    policy.additional_interests.append(AdditionalInterest(name="Lender", interest_type="Loss Payee"))
+    policy.additional_interests.append(
+        AdditionalInterest(name="Lender", interest_type="Loss Payee")
+    )
 
     payload = policy_collection_payload(policy)
 

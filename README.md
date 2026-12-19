@@ -15,7 +15,6 @@ GitHub Flow on GitLab: short-lived `feat/` / `fix/` branches, merge request into
 
 ## Docs
 
-- [Documentation index](docs/README.md)
 - [Deployment and recovery runbook](docs/OPERATIONS.md) and [environment variable reference](docs/CONFIGURATION.md)
-- [Agent and architecture rules](AGENTS.md)
-- Local tests and run commands: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- Workstation setup, browser and PostgreSQL tests: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- Rules for changing the code are tests (`tests/test_repository_rules.py`, `tests/test_architecture_boundaries.py`) and `ruff.toml`; [AGENTS.md](AGENTS.md) holds only what no check catches

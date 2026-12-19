@@ -11,7 +11,7 @@ from core.application.authorization import Capability
 from core.application.context import RequestContext
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{2,63}$")
-_EFFECTS = {"read", "prepare", "write"}
+_EFFECTS = {"read", "prepare"}
 
 
 class FeatureRegistry:
@@ -51,6 +51,9 @@ class FeatureRegistry:
 
     def get(self, name: str) -> ToolSpec | None:
         return self._tools.get(name)
+
+    def feature_of(self, name: str) -> FeatureSpec | None:
+        return self._feature_of.get(name)
 
     def visible_tools(self, context: RequestContext) -> tuple[ToolSpec, ...]:
         """Tools this caller could use. Execution still re-checks every call."""
@@ -104,6 +107,7 @@ def build_default_registry() -> FeatureRegistry:
     from core.platform.plugins import optional_module
 
     # Optional features: a deleted package leaves its tools out.
+    fmcsa = optional_module("core.application.agent.features.fmcsa")
     daily_summary = optional_module("core.application.agent.daily_summary")
     return FeatureRegistry(
         [
@@ -115,6 +119,7 @@ def build_default_registry() -> FeatureRegistry:
             reports.FEATURE,
             skills.FEATURE,
             bitrix.FEATURE,
+            *([fmcsa.FEATURE] if fmcsa is not None else []),
             *([daily_summary.FEATURE] if daily_summary is not None else []),
         ]
     )

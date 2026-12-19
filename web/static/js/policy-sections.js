@@ -19,7 +19,8 @@
     document.querySelectorAll('[data-section-edit]').forEach((link) => {
       const locked = Boolean(editing) && !editing.contains(link);
       link.inert = locked;
-      link.toggleAttribute('aria-disabled', locked);
+      if (locked) link.setAttribute('aria-disabled', 'true');
+      else link.removeAttribute('aria-disabled');
       link.title = locked ? 'Save or cancel the section you are editing first.' : '';
     });
   };
@@ -129,16 +130,32 @@
     const cancel = event.target.closest?.('[data-section-cancel]');
     const form = cancel?.closest('form[data-section-form]');
     if (!form) return;
+    if (cancel.dataset.confirmBypass === '1') {
+      delete cancel.dataset.confirmBypass;
+      return;
+    }
     const count = Number(form.dataset.changeCount || 0);
     const draft = form.hasAttribute('data-section-draft');
     if (!count && !draft) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
     const message = draft
       ? 'Discard your unsaved changes?'
       : `Discard ${count} ${count === 1 ? 'change' : 'changes'}?`;
-    if (!window.confirm(message)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
+    const ask = window.TNIConfirm
+      ? window.TNIConfirm({
+        title: 'Discard changes?',
+        message,
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep editing',
+        danger: true,
+      })
+      : Promise.resolve(window.confirm(message));
+    ask.then((confirmed) => {
+      if (!confirmed || !cancel.isConnected) return;
+      cancel.dataset.confirmBypass = '1';
+      cancel.click();
+    });
   }, true);
 
   // Table editors: a row's More toggle shows the fields that have no column.

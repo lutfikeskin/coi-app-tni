@@ -2333,7 +2333,8 @@ def test_executor_soft_time_limit_marks_job_failed_with_timeout_code(tmp_path):
 
 
 def test_executor_reports_a_pdf_the_sandbox_refused_as_a_failed_job(tmp_path, monkeypatch):
-    from core.platform.pdf_sandbox import UNSAFE_PDF_MESSAGE, UnsafePdfError
+    from core.platform.pdf_sandbox import UnsafePdfError
+    from policyextract.pdf.sandbox import UNSAFE_PDF_MESSAGE
 
     engine = init_db(str(tmp_path / "extract-unsafe.db"))
     store = InMemoryArtifactStore()

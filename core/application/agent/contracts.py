@@ -19,10 +19,9 @@ if TYPE_CHECKING:
 
     from core.application.context import RequestContext
 
-ToolEffect = Literal["read", "prepare", "write"]
+ToolEffect = Literal["read", "prepare"]
 """``read`` never changes business state. ``prepare`` stages an immutable
-proposal that a person must confirm. ``write`` is a small audited change the
-person asked for directly (for example adding a certificate holder)."""
+proposal that a person must confirm."""
 
 
 def _whole_numbers(value: Any) -> Any:
@@ -187,6 +186,7 @@ class RuntimeOutcome:
     text: str = ""
     native_messages: list[dict[str, Any]] = field(default_factory=list)
     usage: AgentUsage = field(default_factory=AgentUsage)
+    truncated: bool = False
 
 
 InvokeTool = Callable[[str, str, dict[str, Any]], Awaitable[dict[str, Any]]]

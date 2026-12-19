@@ -1,0 +1,92 @@
+{
+  "accounting_scopes": {
+    "in_transaction_after": 0,
+    "opened": 2
+  },
+  "api_usage": [
+    {
+      "cached_input_tokens": 0,
+      "correlation_id": null,
+      "cost": 2.5,
+      "error_message": null,
+      "id": 1,
+      "input_tokens": 0,
+      "latency_ms": "<NoneType>",
+      "model_name": "gemini-3.1-flash-lite",
+      "output_tokens": 0,
+      "request_type": "synthetic_seed",
+      "status": "success",
+      "timestamp": "<datetime>",
+      "total_tokens": 0
+    },
+    {
+      "cached_input_tokens": 0,
+      "correlation_id": "corr-rows-budget",
+      "cost": 0.0,
+      "error_message": "STOPS: API Daily Quota Exceeded ($2.5). Processing halted to prevent billing.",
+      "id": 2,
+      "input_tokens": 0,
+      "latency_ms": 0,
+      "model_name": "gemini-3.1-flash-lite",
+      "output_tokens": 0,
+      "request_type": "classification",
+      "status": "budget_blocked",
+      "timestamp": "<datetime>",
+      "total_tokens": 0
+    }
+  ],
+  "app_events": [],
+  "caller_session_in_transaction_after": false,
+  "calls": [
+    {
+      "message": "STOPS: API Daily Quota Exceeded ($2.5). Processing halted to prevent billing.",
+      "raised": "GeminiTransportError",
+      "same_object_as_injected": false
+    }
+  ],
+  "log_lines": [
+    {
+      "level": "WARNING",
+      "payload": {
+        "correlation_id": "corr-rows-budget",
+        "event": "llm_budget_blocked",
+        "message": "STOPS: API Daily Quota Exceeded ($2.5). Processing halted to prevent billing.",
+        "metadata": {
+          "budget": 2.5,
+          "model": "gemini-3.1-flash-lite",
+          "request_type": "classification"
+        },
+        "status": "budget_blocked"
+      }
+    }
+  ],
+  "other_warnings": [],
+  "retries": {
+    "by_correlation": {
+      "corr-rows-budget": 0
+    },
+    "last_call": 0
+  },
+  "sdk": {
+    "client_constructions": [
+      {
+        "api_key": "synthetic-gemini-key",
+        "http_options": {
+          "api_version": "v1beta",
+          "retry_options": {
+            "attempts": 1
+          },
+          "timeout": 120000
+        },
+        "kwargs": [
+          "api_key",
+          "http_options"
+        ]
+      }
+    ],
+    "deletes": [],
+    "generate_calls": [],
+    "uploads": []
+  },
+  "sleeps": []
+}

@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 from uuid import uuid4
 
 from core.application.dto.extraction_review import ExtractionReviewRead
-from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
 from core.application.evaluation_corpus import (
     CORPUS_UPLOAD_MAX_FILES,
     corpus_product_types,
     extractable_document_types,
 )
-from core.document_taxonomy import DOCUMENT_TYPES
+from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
+from policyextract.taxonomy import DOCUMENT_TYPES
 
 
 @dataclass(frozen=True)
@@ -157,11 +157,11 @@ def present_corpus_intake(
             )
             for value in extractable_document_types()
         ),
-        tier_options=(
-            CorpusOption("private", "Private holdout", selected_tier == "private"),
-        ),
+        tier_options=(CorpusOption("private", "Private holdout", selected_tier == "private"),),
         compare_options=(
-            CorpusOption("structured", "Structured coverages", selected_compare_mode == "structured"),
+            CorpusOption(
+                "structured", "Structured coverages", selected_compare_mode == "structured"
+            ),
             CorpusOption("flat", "Flat / COI summary", selected_compare_mode == "flat"),
         ),
         scanned_options=(

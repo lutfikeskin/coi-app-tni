@@ -50,6 +50,7 @@ from core.database import (
     ExtractionRun,
     Policy,
     PolicyMaster,
+    PolicyRelationship,
     PolicyRevision,
     PolicyRevisionChange,
     PolicyTerm,
@@ -87,9 +88,7 @@ def _payload(policy_number: str = "WRITER-100", **policy_overrides) -> dict:
 
 def _full_payload(policy_number: str = "WRITER-FULL") -> dict:
     payload = _payload(policy_number)
-    payload["vehicles"] = [
-        {"year": 2020, "make": "Honda", "model": "Accord", "vin": VALID_VIN}
-    ]
+    payload["vehicles"] = [{"year": 2020, "make": "Honda", "model": "Accord", "vin": VALID_VIN}]
     payload["drivers"] = [{"full_name": "Dee Driver", "license_number": "D123"}]
     payload["coverages"] = [
         {
@@ -199,9 +198,7 @@ def test_reviewed_update_writes_second_revision_after_direct_issuance(mock_db_se
     )
 
     revisions = (
-        mock_db_session.query(PolicyRevision)
-        .order_by(PolicyRevision.revision_number.asc())
-        .all()
+        mock_db_session.query(PolicyRevision).order_by(PolicyRevision.revision_number.asc()).all()
     )
     mock_db_session.refresh(policy)
     assert result.success is True
@@ -293,11 +290,7 @@ def test_legacy_organization_customer_exact_noop_succeeds(mock_db_session):
     review = PolicyReviewService(mock_db_session)
     payload = _payload("WRITER-LEGACY-ORG-NOOP")
     assert review.save_reviewed(copy.deepcopy(payload)).success is True
-    policy = (
-        mock_db_session.query(Policy)
-        .filter_by(policy_number="WRITER-LEGACY-ORG-NOOP")
-        .one()
-    )
+    policy = mock_db_session.query(Policy).filter_by(policy_number="WRITER-LEGACY-ORG-NOOP").one()
     legacy_customer = Customer(full_name="LEGACY LOGISTICS LLC")
     mock_db_session.add(legacy_customer)
     mock_db_session.flush()
@@ -670,7 +663,12 @@ def test_re_extraction_preserves_existing_additional_interests(mock_db_session):
         (interest.name, interest.address, interest.interest_type)
         for interest in policy.additional_interests
     ] == [("Manual Certificate Holder", "100 Main St", "Certificate Holder")]
-    assert mock_db_session.query(PolicyRevision).filter_by(policy_term_id=policy.policy_term_id).count() == 2
+    assert (
+        mock_db_session.query(PolicyRevision)
+        .filter_by(policy_term_id=policy.policy_term_id)
+        .count()
+        == 2
+    )
 
 
 def test_late_equivalence_rolls_back_projection_and_side_tables(mock_db_session):
@@ -691,9 +689,7 @@ def test_late_equivalence_rolls_back_projection_and_side_tables(mock_db_session)
     )
 
     def persist_mismatch(canonical_projection: dict) -> CanonicalProjectionResult:
-        success, message = PolicyPersistenceService(
-            mock_db_session
-        ).save_policy_from_extraction(
+        success, message = PolicyPersistenceService(mock_db_session).save_policy_from_extraction(
             _payload("WRITER-EQ", premium="$4,000"),
             commit=False,
         )
@@ -756,6 +752,7 @@ def test_late_equivalence_through_reviewed_save_commits_no_observability(
 
     def persist_then_mismatch(self, draft, persist_projection, **kwargs):
         from core.canonical_policy import snapshot_from_draft, snapshot_to_policy_projection
+
         canonical_projection = snapshot_to_policy_projection(snapshot_from_draft(draft))
         result = persist_projection(canonical_projection)
         if not result.success:
@@ -800,13 +797,17 @@ def test_reviewed_duplicate_create_leaves_all_tables_unchanged(mock_db_session):
     assert result.updated_existing is False
     assert refreshed.premium == before_premium
     assert _mutation_counts(mock_db_session, refreshed.id) == before
-    assert mock_db_session.query(AppEvent).filter_by(
-        event_name="policy_save_skipped_duplicate"
-    ).count() == 0
+    assert (
+        mock_db_session.query(AppEvent)
+        .filter_by(event_name="policy_save_skipped_duplicate")
+        .count()
+        == 0
+    )
     assert mock_db_session.query(AppEvent).filter_by(event_name="policy_save_failed").count() == 0
-    assert mock_db_session.query(AuditEvent).filter_by(
-        action="policy.save_skipped_duplicate"
-    ).count() == 0
+    assert (
+        mock_db_session.query(AuditEvent).filter_by(action="policy.save_skipped_duplicate").count()
+        == 0
+    )
 
 
 def test_duplicate_create_persistence_sibling_writes_no_observability(mock_db_session):
@@ -825,12 +826,16 @@ def test_duplicate_create_persistence_sibling_writes_no_observability(mock_db_se
     assert success is False
     assert "Cannot create a new policy" in message
     assert _mutation_counts(mock_db_session) == before
-    assert mock_db_session.query(AppEvent).filter_by(
-        event_name="policy_save_skipped_duplicate"
-    ).count() == 0
-    assert mock_db_session.query(AuditEvent).filter_by(
-        action="policy.save_skipped_duplicate"
-    ).count() == 0
+    assert (
+        mock_db_session.query(AppEvent)
+        .filter_by(event_name="policy_save_skipped_duplicate")
+        .count()
+        == 0
+    )
+    assert (
+        mock_db_session.query(AuditEvent).filter_by(action="policy.save_skipped_duplicate").count()
+        == 0
+    )
 
 
 def test_unsuccessful_update_after_scalar_history_mutation_rolls_back(mock_db_session):
@@ -1045,9 +1050,7 @@ def test_commit_false_unsuccessful_projection_cannot_be_committed_via_uow(tmp_pa
     engine = create_engine(f"sqlite:///{tmp_path / 'writer-fail-uow.db'}")
     Base.metadata.create_all(engine)
     session = get_session(engine)
-    seeded = PolicyReviewService(session).save_reviewed(
-        _payload("WRITER-UOW-FAIL"), commit=True
-    )
+    seeded = PolicyReviewService(session).save_reviewed(_payload("WRITER-UOW-FAIL"), commit=True)
     policy = session.query(Policy).filter_by(policy_number="WRITER-UOW-FAIL").one()
     before_premium = policy.premium
     before_history = session.query(PolicyHistory).filter_by(policy_id=policy.id).count()
@@ -1066,8 +1069,7 @@ def test_commit_false_unsuccessful_projection_cannot_be_committed_via_uow(tmp_pa
         dirty = uow.session.query(Policy).filter_by(policy_number="WRITER-UOW-FAIL").one()
         assert dirty.premium == before_premium
         assert (
-            uow.session.query(PolicyHistory).filter_by(policy_id=dirty.id).count()
-            == before_history
+            uow.session.query(PolicyHistory).filter_by(policy_id=dirty.id).count() == before_history
         )
         assert uow.committed is False
 
@@ -1086,9 +1088,7 @@ def test_reviewed_duplicate_create_commit_false_cannot_be_committed_via_uow(tmp_
     engine = create_engine(f"sqlite:///{tmp_path / 'writer-dup-uow.db'}")
     Base.metadata.create_all(engine)
     session = get_session(engine)
-    seeded = PolicyReviewService(session).save_reviewed(
-        _payload("WRITER-DUP-UOW"), commit=True
-    )
+    seeded = PolicyReviewService(session).save_reviewed(_payload("WRITER-DUP-UOW"), commit=True)
     before = _mutation_counts(session)
     session.close()
     assert seeded.success is True
@@ -1101,18 +1101,24 @@ def test_reviewed_duplicate_create_commit_false_cannot_be_committed_via_uow(tmp_
                 duplicate_action="create_new",
                 commit=False,
             )
-        assert uow.session.query(AppEvent).filter_by(
-            event_name="policy_save_skipped_duplicate"
-        ).count() == 0
+        assert (
+            uow.session.query(AppEvent)
+            .filter_by(event_name="policy_save_skipped_duplicate")
+            .count()
+            == 0
+        )
         assert uow.session.query(AppEvent).filter_by(event_name="policy_save_failed").count() == 0
         uow.commit()
 
     leftover = get_session(engine)
     assert leftover.query(Policy).filter_by(policy_number="WRITER-DUP-UOW").count() == 1
-    assert leftover.query(Policy).filter_by(policy_number="WRITER-DUP-UOW").one().premium == "$1,000"
+    assert (
+        leftover.query(Policy).filter_by(policy_number="WRITER-DUP-UOW").one().premium == "$1,000"
+    )
     assert _mutation_counts(leftover) == before
     leftover.close()
     engine.dispose()
+
 
 def _full_payload_with_extensions(policy_number: str = "WRITER-FULL-EXT") -> dict:
     payload = _full_payload(policy_number)
@@ -1127,9 +1133,7 @@ def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
     assert created.success is True
 
     first = mock_db_session.query(PolicyRevision).one()
-    assert first.canonical_snapshot["product_extensions"] == {
-        "commercial_auto.fleet_rating": "A"
-    }
+    assert first.canonical_snapshot["product_extensions"] == {"commercial_auto.fleet_rating": "A"}
     assert first.canonical_snapshot["vehicles"]
     assert first.canonical_snapshot["drivers"]
     assert first.canonical_snapshot["coverages"]
@@ -1159,9 +1163,7 @@ def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
     assert mock_db_session.query(AdditionalInterest).filter_by(policy_id=policy.id).count() == 1
 
     revisions = (
-        mock_db_session.query(PolicyRevision)
-        .order_by(PolicyRevision.revision_number.asc())
-        .all()
+        mock_db_session.query(PolicyRevision).order_by(PolicyRevision.revision_number.asc()).all()
     )
     assert [row.revision_number for row in revisions] == [1, 2]
     assert revisions[1].canonical_snapshot["vehicles"] == []
@@ -1175,9 +1177,7 @@ def test_reviewed_save_product_extensions_roundtrip(mock_db_session):
     }
 
     extras = json.loads(policy.extraction_extras or "{}")
-    assert extras.get("product_extensions") == {
-        "commercial_auto.fleet_rating": "A"
-    }
+    assert extras.get("product_extensions") == {"commercial_auto.fleet_rating": "A"}
 
 
 def test_reviewed_save_preserves_extracted_field_and_run_provenance(mock_db_session):
@@ -1232,9 +1232,7 @@ def test_reviewed_save_preserves_extracted_field_and_run_provenance(mock_db_sess
     assert extras.get("product_extensions") == {"commercial_auto.fleet_rating": "A"}
 
     revisions = (
-        mock_db_session.query(PolicyRevision)
-        .order_by(PolicyRevision.revision_number.asc())
-        .all()
+        mock_db_session.query(PolicyRevision).order_by(PolicyRevision.revision_number.asc()).all()
     )
     assert len(revisions) == 1
     revision = revisions[0]
@@ -1253,9 +1251,7 @@ def test_reviewed_save_preserves_extracted_field_and_run_provenance(mock_db_sess
 
     fields = {
         f.field_name: f
-        for f in mock_db_session.query(ExtractedField)
-        .filter_by(document_id=document.id)
-        .all()
+        for f in mock_db_session.query(ExtractedField).filter_by(document_id=document.id).all()
     }
     assert "policy_number" in fields or "insured_name" in fields
     assert "coverages" in fields
@@ -1273,7 +1269,9 @@ def test_reviewed_save_preserves_extracted_field_and_run_provenance(mock_db_sess
     assert coverages_field.raw_value is not None
     assert coverages_field.normalized_value is not None
     assert any(item["coverage_code"] == "RAW-COMP" for item in coverages_field.raw_value["items"])
-    assert any(item["coverage_code"] == "COMP" for item in coverages_field.normalized_value["items"])
+    assert any(
+        item["coverage_code"] == "COMP" for item in coverages_field.normalized_value["items"]
+    )
 
     assert (
         mock_db_session.query(DocumentLink)
@@ -1281,3 +1279,57 @@ def test_reviewed_save_preserves_extracted_field_and_run_provenance(mock_db_sess
         .count()
         == 1
     )
+
+
+def test_geico_zero_suffix_reupload_keeps_the_stored_number_and_is_a_noop(mock_db_session):
+    review = PolicyReviewService(mock_db_session)
+    first = _payload("1234567890-00", carrier_name="GEICO")
+    assert review.save_reviewed(copy.deepcopy(first)).success is True
+    policy = mock_db_session.query(Policy).one()
+    before = _counts(mock_db_session, policy.id)
+
+    result = review.save_reviewed(
+        copy.deepcopy(_payload("1234567890", carrier_name="GEICO")), has_existing_policy=True
+    )
+
+    assert result.success is True
+    assert result.no_change is True
+    assert mock_db_session.query(Policy).count() == 1
+    assert mock_db_session.query(Policy).one().policy_number == "1234567890-00"
+    assert _counts(mock_db_session, policy.id)["revisions"] == before["revisions"]
+
+
+def test_geico_zero_suffix_update_with_real_changes_keeps_the_stored_number(mock_db_session):
+    persistence = PolicyPersistenceService(mock_db_session)
+    assert (
+        persistence.save_policy_from_extraction(_payload("1234567890", carrier_name="GEICO"))[0]
+        is True
+    )
+
+    saved, _message = persistence.save_policy_from_extraction(
+        _payload("1234567890-00", carrier_name="GEICO", premium="$2,000")
+    )
+
+    assert saved is True
+    policy = mock_db_session.query(Policy).one()
+    assert policy.policy_number == "1234567890"
+    assert policy.premium == "$2,000"
+
+
+def test_geico_zero_suffix_save_with_relationship_links_the_stored_policy(mock_db_session):
+    review = PolicyReviewService(mock_db_session)
+    assert review.save_reviewed(_payload("1234567890-00", carrier_name="GEICO")).success is True
+    assert review.save_reviewed(_payload("WRITER-PRIOR", carrier_name="GEICO")).success is True
+    stored = mock_db_session.query(Policy).filter_by(policy_number="1234567890-00").one()
+    prior = mock_db_session.query(Policy).filter_by(policy_number="WRITER-PRIOR").one()
+
+    saved, _message = PolicyPersistenceService(mock_db_session).save_with_relationship(
+        _payload("1234567890", carrier_name="GEICO", premium="$2,000"),
+        prior.id,
+        "renewal_of",
+    )
+
+    assert saved is True
+    assert mock_db_session.query(Policy).count() == 2
+    links = mock_db_session.query(PolicyRelationship).all()
+    assert [(link.policy_id, link.related_policy_id) for link in links] == [(stored.id, prior.id)]

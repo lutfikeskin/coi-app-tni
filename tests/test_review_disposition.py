@@ -20,7 +20,7 @@ from core.application.web_sessions import WebSessionService
 from core.audit import AuditActor
 from core.database import AppUser, ExtractionRun, init_db
 from core.platform.unit_of_work import UnitOfWork
-from modules.extraction.validation import (
+from policyextract.validation import (
     REVIEW_REASON_CODE_ORDER,
     ValidationFinding,
     ValidationResult,

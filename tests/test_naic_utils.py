@@ -2,13 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from utils.naic_utils import (
-    get_naic_for_carrier,
-    normalize_naic,
-    normalize_policy_naic_fields,
-    resolve_naic_number,
-    resolve_review_naic,
-)
+from policyextract._util.naic import normalize_naic, resolve_naic_number
+from utils.naic_utils import get_naic_for_carrier, normalize_policy_naic_fields, resolve_review_naic
 
 
 def test_normalize_naic_accepts_five_digit_codes():

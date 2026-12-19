@@ -1,11 +1,11 @@
 import re
 
-from core.coverage_extraction_vocabulary import (
+from policyextract.ontology.registry import COVERAGE_REGISTRY
+from policyextract.ontology.vocabulary import (
     COVERAGE_EXTRACTION_VOCABULARY,
     candidate_patterns_for_code,
     get_coverage_vocabulary_for_policy_type,
 )
-from core.coverage_ontology import COVERAGE_REGISTRY
 
 
 def test_vocabulary_keys_exist_in_registry():

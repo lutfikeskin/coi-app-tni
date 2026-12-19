@@ -1,4 +1,4 @@
-"""Bitrix people for the CRM tools: who "me", an id or a name is, and who to count by.
+"""Bitrix people resolution for CRM tools ("me", id, name, or staff group).
 
 The database phase (``person``) settles "me", a Bitrix user id, or a full name exactly
 one person the application knows has. Any other name is searched among Bitrix's active
@@ -17,146 +17,126 @@ from core.database import AppUser, Policy
 from integrations.bitrix.client import BitrixApiError, BitrixClient
 
 Person = tuple[str, str | None]
-SHOWN_CANDIDATES = 8
 
 
 @dataclass(frozen=True)
 class NameQuery:
-    """A name the database phase did not settle, with the application's matches for it."""
-
     text: str
     local: dict[str, str]
 
 
-def _user_id(value: Any) -> str | None:
-    text = str(value or "").strip()
-    return text if text.isdigit() and text != "0" else None
+def _bad(msg: str, code: str):
+    raise ApplicationValidationError(msg, error_code=code)
+
+
+def _uid(value: Any) -> str | None:
+    s = str(value or "").strip()
+    return s if s.isdigit() and s != "0" else None
 
 
 def known_people(call: ToolCall) -> dict[str, str]:
-    """Database phase: Bitrix users the application knows, by Bitrix user id.
-
-    Staff matched to Bitrix by email, and the sales managers the Bitrix sync copied.
-    """
-
-    staff = call.session.query(AppUser.bitrix_user_id, AppUser.name).filter(
-        AppUser.bitrix_user_id.is_not(None)
-    )
-    managers = (
-        call.session.query(Policy.bitrix_sales_manager_id, Policy.bitrix_sales_manager_name)
+    q = call.session.query
+    rows = (
+        *q(AppUser.bitrix_user_id, AppUser.name).filter(AppUser.bitrix_user_id.is_not(None)),
+        *q(Policy.bitrix_sales_manager_id, Policy.bitrix_sales_manager_name)
         .filter(Policy.bitrix_sales_manager_id.is_not(None))
-        .distinct()
+        .distinct(),
     )
     names: dict[str, str] = {}
-    for uid, name in [*staff, *managers]:
-        if _user_id(uid) is None:
-            continue
-        clean = " ".join(str(name or "").split())
-        if clean and not names.get(str(uid)):
-            names[str(uid)] = clean
-        names.setdefault(str(uid), clean)
+    for uid, name in rows:
+        if _uid(uid):
+            names[str(uid)] = names.get(str(uid)) or " ".join(str(name or "").split())
     return names
 
 
-def _matches(text: str, people: dict[str, str]) -> dict[str, str]:
-    words = text.casefold().split()
-    return {
-        uid: name
-        for uid, name in people.items()
-        if name and all(word in name.casefold() for word in words)
-    }
+def _match_set(text: str, people: dict[str, str]) -> tuple[dict[str, str], Person | None]:
+    words, folded = text.casefold().split(), text.casefold()
+    matches = {u: n for u, n in people.items() if n and all(w in n.casefold() for w in words)}
+    exact = [u for u, n in matches.items() if n.casefold() == folded]
+    return matches, ((exact[0], matches[exact[0]]) if len(exact) == 1 else None)
 
 
 def match_name(text: str, people: dict[str, str]) -> Person | None:
-    """The person whose name has every word of ``text``; an exact full name wins."""
-
-    matches = _matches(text, people)
-    exact = [uid for uid, name in matches.items() if name.casefold() == text.casefold()]
-    if len(exact) == 1:
-        return exact[0], matches[exact[0]]
-    if len(matches) == 1:
-        return next(iter(matches.items()))
-    if not matches:
-        return None
-    # Ids too: two people can share a full name, and the id is how to pick one.
-    ordered = sorted(matches.items(), key=lambda pair: (pair[1], pair[0]))
-    shown = ", ".join(f"{name} (user id {uid})" for uid, name in ordered[:SHOWN_CANDIDATES])
-    raise ApplicationValidationError(
-        f"Several Bitrix users match: {shown}. Use the full name, or the Bitrix user id "
-        "when the names are the same.",
-        error_code="crm.ambiguous_person",
+    matches, exact = _match_set(text, people)
+    if exact or len(matches) <= 1:
+        return exact or next(iter(matches.items()), None)
+    ordered = sorted(matches.items(), key=lambda p: (p[1], p[0]))
+    shown = ", ".join(f"{n} (user id {u})" for u, n in ordered[:8])
+    more = f" ({len(ordered)} total)" if len(ordered) > 8 else ""
+    _bad(
+        f"Several Bitrix users match: {shown}{more}. Use the full name, or the Bitrix user id when the names are the same.",
+        "crm.ambiguous_person",
     )
 
 
 def person(call: ToolCall, value: str, known: dict[str, str]) -> Person | NameQuery:
-    """Database phase: the Bitrix user id and name for "me", an id, or a name.
-
-    A name is settled here only when exactly one known person has it in full; anything
-    else is searched in Bitrix by ``resolve``.
-    """
-
+    """Database phase: settle 'me', a Bitrix user id, or an exact known full name."""
     text = " ".join(value.split())
     if text.casefold() == "me":
         user = call.session.get(AppUser, call.context.user_id)
         uid = str(user.bitrix_user_id or "") if user is not None else ""
-        if _user_id(uid) is None:
-            raise ApplicationValidationError(
-                "Your account is not matched to a Bitrix user yet (the Bitrix sync matches "
-                "staff by email). Name the person instead.",
-                error_code="crm.no_bitrix_user",
+        if not _uid(uid):
+            _bad(
+                "Your account is not linked to a Bitrix user yet, so 'me' cannot be resolved (the Bitrix sync matches staff by email). Pass the person's name or Bitrix user id instead, or omit the person filter (or use 'any' in crm_open_activities) for everyone.",
+                "crm.no_bitrix_user",
             )
         return uid, known.get(uid) or (user.name or None)
     if text.isdigit():
         return text, known.get(text) or None
-    local = _matches(text, known)
-    exact = [uid for uid, name in local.items() if name.casefold() == text.casefold()]
-    if len(exact) == 1:
-        return exact[0], local[exact[0]]
-    return NameQuery(text, local)
+    local, exact = _match_set(text, known)
+    return exact or NameQuery(text, local)
 
 
 def resolve(client: BitrixClient, wanted: dict[str, Person | NameQuery]) -> dict[str, Person]:
-    """Remote phase: settle every role's person, searching Bitrix once per distinct name."""
-
+    """Remote phase: search Bitrix active staff for any names unsettled in the database phase."""
     searched: dict[str, dict[str, str] | None] = {}
     people: dict[str, Person] = {}
-    for role, value in wanted.items():
-        if not isinstance(value, NameQuery):
-            people[role] = value
+    for role, val in wanted.items():
+        if not isinstance(val, NameQuery):
+            people[role] = val
             continue
-        if value.text not in searched:
+        if val.text not in searched:
             try:
-                searched[value.text] = client.find_users(value.text)
+                searched[val.text] = client.find_users(val.text)
             except BitrixApiError:
-                searched[value.text] = None
-        staff = searched[value.text]
-        if staff is None:
-            raise ApplicationValidationError(
-                "Bitrix's user search did not answer, so that name could not be checked. "
-                "Give the person's full name as stored here, or their Bitrix user id.",
-                error_code="crm.unknown_person",
+                searched[val.text] = None
+        if (staff := searched[val.text]) is None:
+            _bad(
+                "Bitrix's user search did not answer, so that name could not be checked. Give the person's full name as stored here, or their Bitrix user id.",
+                "crm.unknown_person",
             )
-        found = match_name(value.text, {**staff, **value.local})
-        if found is None:
-            raise ApplicationValidationError(
-                "Nobody by that name is known here or among Bitrix's active staff. Check the "
-                "spelling or give part of the name; someone no longer active needs their "
-                "Bitrix user id.",
-                error_code="crm.unknown_person",
+        if (found := match_name(val.text, {**staff, **val.local})) is None:
+            _bad(
+                "No staff member by that name is known here or among Bitrix's active staff. If this is a customer, search customers next (customer_search, then crm_customer_search). Otherwise check the spelling or give part of the name; someone no longer active needs their Bitrix user id.",
+                "crm.unknown_person",
             )
         people[role] = found
     return people
 
 
 def group_people(client: BitrixClient, known: dict[str, str]) -> tuple[dict[str, str], bool]:
-    """Remote phase: the people to count by, and whether Bitrix's staff list was read.
-
-    Bitrix's active staff, whatever their role, and everyone the application knows (who
-    may have left). Without the staff list, the known people alone.
-    """
-
     try:
-        staff = client.active_staff()
+        return {**known, **client.active_staff()}, True
     except BitrixApiError:
         return dict(known), False
-    return {**known, **staff}, True
+
+
+def prep(call: ToolCall, value: str | None, *, need_known: bool = False):
+    known = known_people(call) if value or need_known else {}
+    return known, (person(call, value, known) if value else None)
+
+
+def resolve_one(client: BitrixClient, wanted: Person | NameQuery | None) -> Person | None:
+    return None if wanted is None else resolve(client, {"r": wanted})["r"]
+
+
+def group_candidates(
+    client: BitrixClient, single: Person | None, known: dict[str, str], *, grouped: bool
+):
+    if single is not None:
+        return {single[0]: single[1] or ""}, True
+    return group_people(client, known) if grouped else ({}, False)
+
+
+def ref(p: Person) -> dict[str, Any]:
+    return {"bitrix_user_id": int(p[0]), "name": p[1]}

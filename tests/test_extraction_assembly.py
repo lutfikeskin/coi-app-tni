@@ -1,9 +1,9 @@
 import pytest
 from fixtures.memo_cgl_collapsed_text import MEMO_CGL_COLLAPSED_PAGE
 
-from modules.extraction.extraction_assembly import assemble_extraction_result
-from modules.extraction.extraction_types import ExtractionContext
-from modules.extraction.legacy_repairs import apply_legacy_repairs
+from policyextract.pipeline.extraction_assembly import assemble_extraction_result
+from policyextract.pipeline.extraction_types import ExtractionContext
+from policyextract.pipeline.legacy_repairs import apply_legacy_repairs
 
 
 class StubPdfProcessor:
@@ -44,6 +44,68 @@ def test_explicit_csl_amount_selects_motorist_csl_code(code):
     assert result["extraction_audit"]["ontology_notes"]
 
 
+def _assemble_one_coverage(row):
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {"policy": {}, "vehicles": [], "drivers": [], "coverages": [row]}
+    return assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+
+@pytest.mark.parametrize("code", ["UM_CSL", "UIM_CSL"])
+@pytest.mark.parametrize("limits", [{}, {"combined_single_limit": None}])
+@pytest.mark.parametrize(
+    "descriptor",
+    ["As per the Statutory State Minimum Limit", "State Minimum Limits", "Minimum limits apply"],
+)
+def test_statutory_motorist_row_without_amount_is_not_a_csl(code, limits, descriptor):
+    result = _assemble_one_coverage(
+        {
+            "coverage_code": code,
+            "limit_structure": "csl",
+            "limits": limits,
+            "limit_descriptor": descriptor,
+        }
+    )
+
+    row = result["coverages"][0]
+    assert row["coverage_code"] == code.replace("_CSL", "_BI")
+    assert row["limits"] == {}
+    assert row["limit_descriptor"] == descriptor
+    assert row["limit_structure"] == "split"
+    assert any(
+        "statutory limit wording" in note for note in result["extraction_audit"]["ontology_notes"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("limits", "descriptor"),
+    [
+        ({"combined_single_limit": 100000}, "Statutory"),
+        ({}, None),
+        ({}, "Included"),
+        ({"combined_single_limit": None}, "Statutory $1,000,000"),
+        ({"combined_single_limit": None}, "Non-statutory - see endorsement"),
+        ({}, "Non statutory"),
+        ({}, "Rejected - state minimum not purchased"),
+        ({}, "Statutory limits waived"),
+    ],
+)
+def test_motorist_csl_with_amount_or_without_statutory_wording_keeps_its_code(limits, descriptor):
+    result = _assemble_one_coverage(
+        {
+            "coverage_code": "UM_CSL",
+            "limit_structure": "csl",
+            "limits": limits,
+            "limit_descriptor": descriptor,
+        }
+    )
+
+    codes = [row["coverage_code"] for row in result["coverages"]]
+    rejected = [row["coverage_code"] for row in result["extraction_audit"]["rejected_coverages"]]
+    assert "UM_BI" not in codes
+    assert "UM_CSL" in codes + rejected
+
+
 def test_assembly_repairs_progressive_candidates(monkeypatch):
     def fake_refine_vehicle_type(**kwargs):
         return {
@@ -57,7 +119,7 @@ def test_assembly_repairs_progressive_candidates(monkeypatch):
         }
 
     monkeypatch.setattr(
-        "modules.extraction.extraction_assembly.refine_vehicle_type",
+        "policyextract.pipeline.extraction_assembly.refine_vehicle_type",
         fake_refine_vehicle_type,
     )
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
@@ -151,7 +213,7 @@ def test_assembly_clears_poison_gvw_when_refine_returns_none(monkeypatch):
         }
 
     monkeypatch.setattr(
-        "modules.extraction.extraction_assembly.refine_vehicle_type",
+        "policyextract.pipeline.extraction_assembly.refine_vehicle_type",
         fake_refine_vehicle_type,
     )
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
@@ -405,7 +467,7 @@ def test_memo_recovers_vehicle_deductibles_and_reefer(policy_type):
     ],
 )
 def test_assembly_corrects_pip_structure_only_for_permitted_limits(limits, accepted):
-    from modules.extraction.products.commercial_auto.validators import validate_commercial_auto
+    from policyextract.products.commercial_auto.validators import validate_commercial_auto
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="test")
     ctx.classification = {"policy_type": "commercial_auto", "document_type": "declarations_page"}
@@ -525,7 +587,7 @@ def test_assembly_passes_no_network_vehicle_refinement_flag(monkeypatch):
         }
 
     monkeypatch.setattr(
-        "modules.extraction.extraction_assembly.refine_vehicle_type",
+        "policyextract.pipeline.extraction_assembly.refine_vehicle_type",
         fake_refine_vehicle_type,
     )
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
@@ -585,7 +647,7 @@ def test_coi_summary_gl_repairs_match_policy_number_row_only():
 
 
 def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conflicts():
-    from core.coverage_normalization import normalize_extracted_coverages
+    from policyextract.ontology.normalization import normalize_extracted_coverages
 
     for original, expected in ((None, 50), (1500, 50), (50, 50), (75, 75)):
         row = {
@@ -600,8 +662,8 @@ def test_live_rental_descriptor_normalizes_daily_amount_without_overwriting_conf
 
 
 def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading():
-    from core.coverage_normalization import apply_alias_resolution
-    from modules.extraction.extraction_response import normalize_coi_result
+    from policyextract.ontology.normalization import apply_alias_resolution
+    from policyextract.pipeline.extraction_response import normalize_coi_result
 
     raw = {
         "coverages": [
@@ -622,7 +684,7 @@ def test_coi_non_truck_label_retains_selected_amount_without_empty_acord_heading
 
 
 def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
-    from core.coverage_normalization import normalize_extracted_coverages
+    from policyextract.ontology.normalization import normalize_extracted_coverages
 
     rows = [
         {"coverage_code": "COLL_WAIVER", "limits": {}, "deductible": 500},
@@ -638,7 +700,7 @@ def test_live_coverage_slots_preserve_waived_amount_and_property_damage_limit():
 
 @pytest.mark.parametrize("separator", [" ", "\n"])
 def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separator):
-    from modules.extraction.memo_cargo_reefer import extract_memo_cargo_reefer_limits
+    from policyextract.pipeline.memo_cargo_reefer import extract_memo_cargo_reefer_limits
 
     lines = [
         "CARGO COVERAGE",
@@ -656,11 +718,12 @@ def test_memo_reefer_amounts_support_split_lines_without_crossing_sections(separ
 
 def test_exception_outcome_keeps_exception_text_out_of_the_event(mock_db_session):
     from core.database import AppEvent
-    from modules.extraction.extraction_outcomes import exception_outcome
+    from modules.extraction.host_hooks import DatabaseRunObserver
+    from policyextract.pipeline.extraction_outcomes import exception_outcome
 
     ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
     outcome = exception_outcome(
-        mock_db_session,
+        DatabaseRunObserver(mock_db_session),
         ctx,
         0.0,
         RuntimeError("Insured Ada Lovelace, policy CA-12345678, refused by the provider"),
@@ -670,3 +733,41 @@ def test_exception_outcome_keeps_exception_text_out_of_the_event(mock_db_session
     event = mock_db_session.query(AppEvent).filter_by(event_name="extraction_failed").one()
     assert event.message == "RuntimeError"
     assert outcome.error == "Extraction Error: RuntimeError"
+
+
+def test_coverage_vehicle_vin_is_stored_in_the_same_form_as_the_vehicle_vin():
+    # Synthetic VINs. The model may return a VIN in lower case; the vehicle row
+    # is upper-cased, so the coverage row that points at it must be too, or the
+    # review editor and stored extras carry a VIN no vehicle has.
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {
+        "policy": {},
+        "vehicles": [{"year": 2020, "make": "Synthetic", "vin": " 1abcd23efgh456789 "}],
+        "drivers": [],
+        "coverages": [
+            {
+                "coverage_code": "COMP",
+                "vehicle_vin": " 1abcd23efgh456789 ",
+                "deductible": 1000,
+                "limits": {},
+            },
+            {
+                "coverage_code": "COLL",
+                "vehicle_vin": "bad-vin",
+                "deductible": 1000,
+                "limits": {},
+            },
+            {"coverage_code": "AUTO_LIAB_CSL", "vehicle_vin": "N/A", "limits": {}},
+        ],
+    }
+
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    assert result["vehicles"][0]["vin"] == "1ABCD23EFGH456789"
+    by_code = {row["coverage_code"]: row for row in result["coverages"]}
+    assert by_code["COMP"]["vehicle_vin"] == result["vehicles"][0]["vin"]
+    # An invalid VIN stays visible (upper-cased) so validation still flags it.
+    assert by_code["COLL"]["vehicle_vin"] == "BAD-VIN"
+    # A placeholder means no vehicle, as it does for vehicle rows.
+    assert by_code["AUTO_LIAB_CSL"]["vehicle_vin"] is None

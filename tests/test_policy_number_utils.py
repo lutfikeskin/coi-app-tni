@@ -1,4 +1,4 @@
-from utils.policy_number_utils import (
+from policyextract._util.policy_number import (
     normalize_policy_number_for_master_key,
     normalize_policy_number_for_matching,
 )

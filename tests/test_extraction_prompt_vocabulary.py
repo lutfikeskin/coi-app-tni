@@ -1,7 +1,7 @@
 import json
 
-from modules.extraction.coverage_registry_minify import get_cached_registry_json
-from modules.extraction.prompts import get_extract_all_prompt, get_extract_coi_prompt
+from policyextract.prompting.coverage_registry_minify import get_cached_registry_json
+from policyextract.prompting.prompts import get_extract_all_prompt, get_extract_coi_prompt
 
 
 def test_commercial_auto_registry_includes_generated_aliases():
@@ -39,5 +39,7 @@ def test_prompt_body_stays_compact_with_placeholder_registry():
         scoped_policy_type="commercial_auto",
     )
 
-    assert len(prompt) <= 5200
+    # Raised from 5650 for the Commercial Auto rules on deductibles, per-person PIP,
+    # statutory UM/UIM, amount-less limit wording, coverholder carriers and NTL aggregates.
+    assert len(prompt) <= 6300
     assert len(get_extract_coi_prompt()) <= 4900

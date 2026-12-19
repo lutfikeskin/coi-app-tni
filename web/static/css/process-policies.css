@@ -27,46 +27,27 @@
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-top: 5px;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--border));
+  border: 1px solid var(--control-line);
   border-radius: 999px;
   color: var(--brand-dark);
   background: var(--surface);
-  font: 700 .68rem/1 var(--font-mono);
-  cursor: help;
+  font: 700 .72rem/1 var(--font-mono);
+  cursor: pointer;
+}
+.review-help-tip:hover,
+.review-help-tip[aria-expanded="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 .review-help-tip-mark { text-transform: lowercase; }
-.review-help-tip-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 20;
-  width: min(280px, 70vw);
-  padding: 8px 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: var(--radius-sm);
-  color: var(--ink-secondary);
-  background: #fff;
-  box-shadow: var(--shadow-float, 0 8px 24px rgba(15, 23, 42, .12));
-  font: 500 .74rem/1.4 var(--font-body);
-  text-align: left;
-  text-transform: none;
-  letter-spacing: normal;
-  opacity: 0;
-  transform: translateY(-2px);
-  pointer-events: none;
-  transition: opacity .12s ease, transform .12s ease;
-}
-.review-help-tip:hover .review-help-tip-popover,
-.review-help-tip:focus-visible .review-help-tip-popover {
-  opacity: 1;
-  transform: translateY(0);
-}
 .review-help-tip:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--focus, var(--brand)) 45%, transparent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .process-manual-link, .review-back-link, .review-panel-heading a, .review-technical-link { flex: 0 0 auto; color: var(--ink-secondary); font-size: 12.5px; font-weight: 500; text-decoration: none; }
@@ -992,8 +973,11 @@
 .confidence-badge-high { border-color: #4d7b5a; color: #33543e; background: #eaf4ee; }
 .field-restore-button,
 .field-evidence-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   margin: 0;
-  padding: 0 4px;
+  padding: 0 6px;
   border: 0;
   border-radius: 3px;
   color: var(--brand-dark);
