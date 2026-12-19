@@ -13,4 +13,4 @@ repos:
         entry: python scripts/check_alembic_immutable.py --staged
         language: system
         pass_filenames: false
-        files: ^alembic/versions/
+        always_run: true
