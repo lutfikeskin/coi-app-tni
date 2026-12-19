@@ -1,3 +1,9 @@
+# MinIO no longer offers anonymous pulls of its own images. This Chainguard build
+# (amd64 and arm64, MinIO RELEASE.2026-12-14T00-10-59Z) also contains mc and sh,
+# so minio-init uses it too. Only "latest" is tagged; to update, take the digest
+# from: docker buildx imagetools inspect cgr.dev/chainguard/minio:latest
+x-minio-image: &minio-image cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -32,7 +38,10 @@ services:
       retries: 12
 
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    image: *minio-image
+    # The image defaults to a non-root user, which cannot write to volumes
+    # created by the earlier root-running image.
+    user: "0:0"
     restart: unless-stopped
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
@@ -44,13 +53,13 @@ services:
     volumes:
       - coi_minio_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 5s
       retries: 12
 
   minio-init:
-    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    image: *minio-image
     depends_on:
       minio:
         condition: service_healthy
