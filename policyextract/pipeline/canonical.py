@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from policyextract._util.vehicle import normalize_vin
+from policyextract._util.vehicle import normalize_vin, vin_for_storage
 
 # A trailer interchange agreement can apply across the fleet. Do not infer
 # vehicle scope from the physical_damage family or a substring such as COLL.
@@ -22,7 +22,7 @@ def assign_sole_vehicle(coverages: list, vehicles: list) -> None:
     if not vin:
         return
     for row in coverages:
-        if not isinstance(row, dict) or row.get("vehicle_vin"):
+        if not isinstance(row, dict) or vin_for_storage(row.get("vehicle_vin")):
             continue
         code = row.get("coverage_code")
         if isinstance(code, str) and code in VEHICLE_REQUIRED_CODES:

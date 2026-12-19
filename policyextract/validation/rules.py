@@ -666,12 +666,14 @@ def validate_vehicle_references(
     rules: ProductRules,
     findings: list[ValidationFinding],
 ) -> None:
+    # With one vehicle there is nothing to choose; a bad VIN has its own finding.
+    one_vehicle = len(as_list(result.get("vehicles"))) == 1
     for index, coverage in enumerate(as_list(result.get("coverages"))):
         row = coverage if isinstance(coverage, dict) else {}
         raw_vin = row.get("vehicle_vin")
         if not is_present(raw_vin):
             code = row.get("coverage_code")
-            if isinstance(code, str) and code in VEHICLE_REQUIRED_CODES:
+            if not one_vehicle and isinstance(code, str) and code in VEHICLE_REQUIRED_CODES:
                 findings.append(
                     finding(
                         "VEHICLE_ASSIGNMENT_REQUIRED",

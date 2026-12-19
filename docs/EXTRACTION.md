@@ -66,7 +66,7 @@ Two wider uses of Decisions were tried outside the repository and rejected:
 On Commercial Auto and Personal Auto, APD, COMP, COLL, GAP, COLL_WAIVER, TOWING_STORAGE, RENTAL and TOWING belong to one vehicle. The vehicle is chosen in this order:
 
 1. **The policy lists one vehicle:** its rows get that vehicle (`assign_sole_vehicle`). The same rule applies when a review is saved and when a Lienholder certificate reads a policy saved without the link.
-2. **The document names the vehicle:** the row keeps it. On a memorandum this means one VIN on the same printed line as the deductible; the second deductible of the pair may be on the next line.
+2. **The document names the vehicle:** the row keeps it. On a memorandum this means one VIN on the same printed line as the deductible.
 3. **Several vehicles and no clear link:** `VEHICLE_ASSIGNMENT_REQUIRED` sends the extraction to review. The reviewer can save a draft, choose the vehicle or copy a coverage to another vehicle and enter its own deductible. Final save is refused until every row has a vehicle.
 
 On a memorandum with several vehicles, an amount below a vehicle list does not establish a link, and neither does a vehicle chosen by the model that the printed lines do not confirm. This includes scans with no usable text. Two different deductibles for the same coverage and vehicle go to review as `DUPLICATE_COVERAGE_IDENTITY`.

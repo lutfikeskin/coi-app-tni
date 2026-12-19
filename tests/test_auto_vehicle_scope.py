@@ -114,10 +114,9 @@ def _memo_rows(*lines, vehicles=2):
 
 
 def test_memo_takes_the_vehicle_printed_on_the_deductible_row():
-    """Amounts may stand between the VIN and the label; Collision may be on the next line."""
+    """Other amounts may stand between the VIN and the label."""
     result, rows = _memo_rows(
-        f"{'1' * 17} $85,000 Comprehensive Deductible $500",
-        "Collision Deductible $1000",
+        f"{'1' * 17} $85,000 Comprehensive Deductible $500 Collision Deductible $1000",
         f"{'2' * 17} Comprehensive Deductible $2500 Collision Deductible $5000",
     )
     assert rows == {
@@ -142,6 +141,16 @@ def test_memo_does_not_choose_between_vehicles(lines):
     result, rows = _memo_rows(*lines)
     assert rows == {("COMP", 500, "")}
     assert result.disposition.value == "REVIEW"
+
+
+@pytest.mark.parametrize("vehicles", [1, 2])
+def test_memo_collision_on_the_next_line_needs_an_operator_for_several_vehicles(vehicles):
+    _, rows = _memo_rows(
+        f"{'1' * 17} Comprehensive Deductible $500",
+        "Collision Deductible $1000 applies to all vehicles",
+        vehicles=vehicles,
+    )
+    assert rows == {("COMP", 500, "1"), ("COLL", 1000, "1" if vehicles == 1 else "")}
 
 
 def test_conflicting_deductibles_for_the_only_vehicle_are_reviewed():
@@ -199,6 +208,30 @@ def test_legacy_document_label_cannot_bypass_vehicle_review():
             }
         )
     assert exc.value.field_errors[0].code == "VEHICLE_ASSIGNMENT_REQUIRED"
+
+
+def test_the_only_vehicle_never_needs_a_choice_even_with_a_pre_1981_vin():
+    """An old short VIN cannot be picked in the form, so asking for it would block the save."""
+    fixture, request, reply = _fixture("personal_auto_dec")
+    reply["vehicles"] = [{**reply["vehicles"][0], "vin": "ABC12345", "year": 1965}]
+    for row in reply["coverages"]:
+        row["vehicle_vin"] = None
+    provider = ReplayProvider({request: [json.dumps(reply)]})
+    result = Extractor(provider).extract(
+        build_text_pdf(["Policy summary"]),
+        product=fixture.product,
+        document_type=fixture.document_type,
+    )
+    assert {f.code for f in result.findings} == {"INVALID_VIN"}
+
+
+@pytest.mark.parametrize("blank", [None, "", " ", "N/A", "-"])
+def test_placeholder_vehicles_count_as_unassigned(blank):
+    from policyextract.pipeline.canonical import assign_sole_vehicle
+
+    rows = [{"coverage_code": "COMP", "vehicle_vin": blank}]
+    assign_sole_vehicle(rows, [{"vin": "1" * 17}])
+    assert rows[0]["vehicle_vin"] == "1" * 17
 
 
 def test_policy_summary_does_not_choose_one_vehicle_or_use_waiver_as_collision():

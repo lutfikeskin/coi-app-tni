@@ -2752,8 +2752,9 @@ def test_coverage_editor_limit_cell_follows_the_stored_limit_or_the_type():
     assert extra.more_open is True
 
 
+@pytest.mark.parametrize("choose_vehicle", [True, False])
 def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, choose_vehicle
 ):
     db_path = tmp_path / "web-coverage-edit.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
@@ -2779,7 +2780,7 @@ def test_coverage_collection_editor_persists_canonical_rows_and_vehicle_links(
         "coverages.0.combined_single_limit": "$1m",
         "coverages.0.limit_descriptor": "Primary auto liability",
         "coverages.1.coverage_code": "COMP",
-        "coverages.1.vehicle_vin": vin,
+        "coverages.1.vehicle_vin": vin if choose_vehicle else "",
         "coverages.1.deductible": "1,000",
     }
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:

@@ -81,10 +81,10 @@ def extract_memo_physical_damage_schedule(
             explicit = len(group) == 1 and "\n" not in between and not _VIN_SHAPE_RE.search(between)
             if explicit:
                 vin = group[0][1]
-            elif group or code == previous_code or text[previous_end:start].strip(" -:|/\n"):
+            elif group or code == previous_code or text[previous_end:start].strip(" -:|/"):
                 vin = None
-            # Only the adjacent second label of a pair can share the first one's VIN,
-            # on the same line or the next one.
+            # Only the adjacent second label of a pair can share the first one's VIN. On
+            # the next line it may be a general amount, so it stays unassigned there.
             if amount is not None:
                 amounts.setdefault((code, vin), set()).add(amount)
                 audit.append(

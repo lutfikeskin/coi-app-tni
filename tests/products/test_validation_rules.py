@@ -56,8 +56,8 @@ LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_l
 # Re-frozen with VEHICLE_ASSIGNMENT_REQUIRED. Omitting just that warning
 # reproduces both original digests from 0e296716.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "c818e6a5a19696c1f503464f43f99f3f0fbd1a3cb886faa4de737ce6e7ac8174",
-    "personal_auto": "aa2702fe1503a6a86f8b75ff301a70a26572382d60efc2f232a00f534b36d0c2",
+    "commercial_auto": "1c97cf2492732c1747bebec8e39e5c216691cc796b618cd7402c54802f4a4435",
+    "personal_auto": "fb040cc5fdc5726353730a093de38a80b941733ed5c68357b9bbe909f2f64ed9",
 }
 
 
