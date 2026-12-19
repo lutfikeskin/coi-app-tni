@@ -311,3 +311,28 @@ def test_source_choices_are_rendered_and_survive_vehicle_reselection(setup):
         for key in (coverage.ntl_source, coverage.gl_source):
             assert f'value="{key}" selected' in response.text
         assert 'value="$1,000" readonly' in response.text
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_typed_lienholder_deductibles_match_in_the_box_and_the_remarks(setup, edited):
+    """Without a Comp/Coll schedule the operator types the amounts; both places print them."""
+    engine, ids = setup
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.get(Policy, ids[0])
+        policy.coverages.clear()
+        uow.session.flush()
+        service = CoiCompositionService(uow.session, InMemoryArtifactStore())
+        standard = service.workflow.default_description(
+            policy, "Lienholder", policy.vehicles[1:], "Acme Logistics"
+        )
+        prepared = service.prepare_single(
+            policy_id=ids[0],
+            holder_name="Acme Logistics",
+            coi_type="Lienholder",
+            vehicle_ids=[ids[3]],
+            description=standard + "\nPreserve my notes" if edited else None,
+            coverage=CoiCoverageFormInput(comp_deductible="$1,000", coll_deductible="2500"),
+        )
+        assert prepared.payload["comp_deductible"] == "$1,000"
+        assert "Comp Ded: $1,000 / Coll Ded: $2,500" in prepared.holder["description"]
+        assert ("Preserve my notes" in prepared.holder["description"]) is edited

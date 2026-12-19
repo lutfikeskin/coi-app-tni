@@ -743,16 +743,18 @@ class CoiCompositionService:
     ) -> dict:
         data = dict(holder or {})
         text = _clean_description(description)
+        typed = (coverage.comp_deductible, coverage.coll_deductible)
         if not text:
             text = self.workflow.default_description(
                 policy,
                 coi_type,
                 selected_vehicles or [],
                 str(data.get("name") or ""),
+                typed,
             )
         elif coi_type == "Lienholder" or coverage.include_physical_damage or coverage.ntl_source:
             text = self.workflow.refresh_vehicle_description(
-                text, policy, coi_type, selected_vehicles or [], str(data.get("name") or "")
+                text, policy, coi_type, selected_vehicles or [], str(data.get("name") or ""), typed
             )
         data["description"] = text
         return data

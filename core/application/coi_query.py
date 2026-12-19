@@ -531,9 +531,12 @@ class CoiQueryService:
         font_size = (
             desc_font_size if desc_font_size in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
         )
+        typed = (coverage.comp_deductible, coverage.coll_deductible)
         if reset_description or not description_dirty:
             desc = (
-                workflow.default_description(policy, cleaned_type, selected_objs, holder_name)
+                workflow.default_description(
+                    policy, cleaned_type, selected_objs, holder_name, typed
+                )
                 if holder_name
                 else ""
             )
@@ -542,7 +545,7 @@ class CoiQueryService:
             desc = description
             if holder_name and (cargo_disabled or coverage.ntl_source):
                 desc = workflow.refresh_vehicle_description(
-                    desc, policy, cleaned_type, selected_objs, holder_name
+                    desc, policy, cleaned_type, selected_objs, holder_name, typed
                 )
             dirty_out = True
 

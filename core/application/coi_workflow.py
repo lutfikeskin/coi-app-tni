@@ -24,6 +24,7 @@ from modules.coi import COIGenerator
 from modules.coi.constants import GL_CUSTOM_FIELD_SPECS
 from modules.coi.holders import build_full_address
 from policyextract._util.ids import new_correlation_id
+from policyextract.ontology.display import format_limit_for_pdf
 from utils.vehicle_utils import get_vehicle_model_for_display
 
 
@@ -100,7 +101,9 @@ class COIWorkflowService:
         coi_type: str,
         selected_vehicle_objs,
         holder_name: str,
+        typed_deductibles: tuple[str, str] = ("", ""),
     ) -> str:
+        """Standard remarks. ``typed_deductibles`` count only without a Comp/Coll schedule."""
         # A selection limits the Vehicle List to those vehicles; none lists them all.
         _, desc_lines = self.prepare_coi_data(policy, vehicles=selected_vehicle_objs or None)
         if coi_type == "Lienholder":
@@ -116,8 +119,8 @@ class COIWorkflowService:
             if not veh_str:
                 veh_str = "[Selected Vehicles]"
             selected = selected_physical_damage(policy, selected_vehicle_objs)
-            comp = selected.comp or "\u2014"
-            coll = selected.coll or "\u2014"
+            amounts = (selected.comp, selected.coll) if selected.scheduled else typed_deductibles
+            comp, coll = (format_limit_for_pdf(amount) or "\u2014" for amount in amounts)
             holder_token = (holder_name or "").strip() or "[Certificate Holder Name]"
             desc_lines.append(
                 f"{holder_token} is also listed as a Loss Payee for {veh_str} "
@@ -126,7 +129,13 @@ class COIWorkflowService:
         return "\n".join(desc_lines)
 
     def refresh_vehicle_description(
-        self, text: str, policy, coi_type: str, selected_vehicles, holder_name: str
+        self,
+        text: str,
+        policy,
+        coi_type: str,
+        selected_vehicles,
+        holder_name: str,
+        typed_deductibles: tuple[str, str] = ("", ""),
     ) -> str:
         """Keep operator notes while refreshing the standard vehicle lines."""
 
@@ -135,7 +144,9 @@ class COIWorkflowService:
                 " is also listed as a Loss Payee for " in line and "with Comp Ded:" in line
             )
 
-        current = self.default_description(policy, coi_type, selected_vehicles, holder_name)
+        current = self.default_description(
+            policy, coi_type, selected_vehicles, holder_name, typed_deductibles
+        )
         required = [line for line in current.splitlines() if vehicle_line(line)]
         existing = text.splitlines()
         if [line for line in existing if vehicle_line(line)] == required:
