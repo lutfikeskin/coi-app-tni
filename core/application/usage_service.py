@@ -27,6 +27,11 @@ class UsageLogEntry:
 
 class UsageService:
     PRICING: ClassVar[dict[str, dict[str, float]]] = {
+        "gemini-decision-2": {
+            "input": 0.10 / 1_000_000,
+            "output": 0.0,
+            "cached_input": 0.10 / 1_000_000,
+        },
         "gemini-3.5-flash-lite": {
             "input": 0.30 / 1_000_000,
             "output": 2.50 / 1_000_000,

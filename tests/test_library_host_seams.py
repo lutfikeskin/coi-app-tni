@@ -130,6 +130,16 @@ def test_app_config_reads_the_environment_with_the_existing_bounds() -> None:
     assert clamped.request_timeout_seconds == 600
 
 
+@pytest.mark.parametrize(
+    "value, enabled", [("true", True), ("1", True), ("false", False), ("", False)]
+)
+def test_app_config_enables_decision_routing_from_the_environment(value, enabled) -> None:
+    from modules.extraction.host_config import app_extractor_config
+
+    config = app_extractor_config({"EXTRACTION_DECISION_ROUTING": value})
+    assert config.decision_routing is enabled
+
+
 def test_app_config_reads_the_process_environment_by_default(monkeypatch) -> None:
     from modules.extraction.host_config import app_extractor_config
 

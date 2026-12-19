@@ -142,6 +142,8 @@ In the Google Cloud project that owns the OAuth client:
 | `WEB_JOB_REPUBLISH_AFTER_SECONDS` | `300` | Age after which an undelivered job is republished. |
 | `EXTRACTION_DAILY_BUDGET` | `2.5` | Daily Gemini spend limit (USD, estimated from recorded usage). Extraction stops for the day (US Eastern) once reached. |
 | `GEMINI_REQUEST_TIMEOUT_SECONDS` | `120` | Deadline for one Gemini request (1 to 600). Keep it below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by web and worker. |
+| `EXTRACTION_INLINE_PDF` | `false` | Send PDFs up to 20 MB inside Gemini requests instead of uploading and deleting a remote file. Read by web and worker. |
+| `EXTRACTION_DECISION_ROUTING` | `false` | Classify with the Decisions API (`gemini-decision-2`, `v1beta`) first; the routing model answers when it is unsure or fails. Read by web and worker. |
 | `EXTRACTION_MAX_OUTSTANDING_JOBS_PER_USER` | `25` | Queued or running extraction jobs one user may have at once; further uploads are refused until some finish. |
 | `PDF_SANDBOX_TIMEOUT_SECONDS` | `60` | Deadline (5 to 300) for reading one uploaded PDF (structure check, page text and sizes) in its own child process; also the child's CPU-time limit. A PDF that runs past it fails its job with `unsafe_pdf`. Keep it well below `CELERY_TASK_SOFT_TIME_LIMIT`. Read by the worker, and by web in inline development mode. |
 | `PDF_SANDBOX_MAX_MEMORY_MB` | `1024` | Address-space limit (256 to 16384 MiB) for that child process. Enforced on Linux only (macOS ignores it, Windows has no such limit); the deadline applies everywhere. |

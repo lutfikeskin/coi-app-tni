@@ -42,6 +42,25 @@ Commercial Auto and Personal Auto are registered product profiles. Commercial Au
 
 The extraction strategy selector currently records `ONE_SHOT` for every route. `TARGETED` is a reserved strategy type and does not activate a separate mapping pass. Product-owned targeted verification is a separate, bounded post-validation step and may make one provider call when the Commercial Auto validator identifies eligible identifiers or unresolved coverage values. A failed or unusable verification response leaves the assembled payload intact and still runs final deterministic validation.
 
+### Decision routing and inline PDFs (experimental, off by default)
+
+With `EXTRACTION_DECISION_ROUTING=true` the classifier step asks the Decisions API (`gemini-decision-2`) two closed questions about pages 1 and 2 (`policyextract/decision_routing.py`, questions in `policyextract/prompting/decision_questions.py`). The answer is used only when both probabilities are at least 0.85 and neither is "unknown"; otherwise, or when the call fails, the routing model classifies as before. The call gets one attempt and 10 seconds, and is metered like any other. PDFs over 5 MB skip it. With `EXTRACTION_INLINE_PDF=true` the adapter sends the PDF in each request and makes no Files API call.
+
+Measured on 2026-12-16 over 28 private documents, three interleaved rounds, two at a time, against labels made by agents and not by people:
+
+| Arm | Correct fields | Median | p95 | Cost per document |
+| --- | --- | --- | --- | --- |
+| Files API, routing model | 1821/1875 (97.1%) | 8.1 s | 11.3 s | $0.0026 |
+| Inline PDF, routing model | 1821/1875 (97.1%) | 4.8 s | 7.9 s | $0.0027 |
+| Inline PDF, decision routing | 1821/1875 (97.1%) | 4.6 s | 7.7 s | $0.0025 |
+
+Nearly all of the gain is the inline PDF. Decisions answered 14 of the 19 documents that need a classifier; the other 5 fell back.
+
+Two wider uses of Decisions were tried outside the repository and rejected:
+
+- **Finding coverages** with yes/no questions: 97.0% agreement at the best threshold, against 98.8% for the extraction model. It flagged one of the extraction model's nine coverage errors.
+- **Extracting the whole policy** by choosing among candidates found in the page text: 0.8 s per document, but 91% to 93% of fields on 10 documents it was not tuned on, against 96% for the pipeline on the same documents. It cannot read scanned pages.
+
 ## Vehicle coverage review
 
 Commercial Auto and Personal Auto require a vehicle for APD, COMP, COLL, GAP, COLL_WAIVER, TOWING_STORAGE, RENTAL and TOWING. A missing link raises `VEHICLE_ASSIGNMENT_REQUIRED` and sends the extraction to review, even with a single vehicle. The reviewer can save a draft, choose the vehicle or copy a coverage to another vehicle and enter its own deductible. Final save rechecks the edited rows and rejects missing, duplicate or invalid vehicle references.
@@ -109,7 +128,7 @@ The provider is an object the caller builds with its own key (`GeminiProvider(ap
 | `disposition` | `PASS`, `REVIEW` or `BLOCK`, from `derive_system_review_from_payload`; never from model confidence. |
 | `findings` | The payload's validation findings in stored order, each with `code`, `severity`, `field_path`, `entity_key` and a static `message`. When the validation metadata is missing or malformed (no product validator ran), one system finding says so. |
 | `routing` | `product` (None when unknown), `document_type`, `goal` (`full_policy`, `coi_summary`, `endorsement_summary`, or None for a skipped document), `product_source` and `classifier_disagreement` (both defined below the table). |
-| `usage` | This call's `provider_calls` (failed requests included, uploads not), `input_tokens`, `output_tokens`, `cached_input_tokens`, `retries` (for the requests that returned a response, as the pipeline records them) and the wall-clock `latency_ms` of the whole call. |
+| `usage` | This call's `provider_calls` (decision and failed requests included, uploads not), `input_tokens`, `output_tokens`, `cached_input_tokens`, `retries` (for the requests that returned a response, as the pipeline records them) and the wall-clock `latency_ms` of the whole call. |
 | `contract` | The `ContractIdentity` the result was produced under (see "Contract identity"). |
 | `policy` | The canonical content model, `content_from_normalized_payload(payload)`, for the `full_policy` goal; None for other goals or a payload the model refuses. |
 | `product_data` | Reserved for product-specific result sections. Always None today. |

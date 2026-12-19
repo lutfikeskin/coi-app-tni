@@ -81,6 +81,8 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "pipeline" / "runner.py",
     _PACKAGE_ROOT / "pipeline" / "strategy.py",
     _PACKAGE_ROOT / "routing.py",
+    _PACKAGE_ROOT / "decision_routing.py",
+    _PACKAGE_ROOT / "prompting" / "decision_questions.py",
     # The policy-text hint matcher; the hints, which live in the product packages,
     # are hashed as data in their order (Milestone 3d Phase 3).
     _PACKAGE_ROOT / "registry" / "text_hints.py",

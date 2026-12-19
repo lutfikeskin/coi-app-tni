@@ -24,6 +24,11 @@ import warnings
 EXIT_RESOURCE_LIMIT = 3
 _METADATA_MAX_KEYS = 32
 _METADATA_MAX_CHARS = 256
+# Memory the parsed character maps kept for the document may take, so a PDF with
+# many large maps is not pushed over the memory limit by the cache. One mapping
+# takes about 200 bytes: a full 16-bit map is about 13 MB, and 15 of them fit.
+_CMAP_CACHE_BYTES = 200 * 1024 * 1024
+_CMAP_BYTES_PER_MAPPING = 200
 
 
 def _apply_limits(cpu_seconds: int, memory_bytes: int) -> None:
@@ -59,6 +64,54 @@ def _or_default(read, default):
         raise
     except Exception:
         return default
+
+
+def _parse_character_maps_once() -> None:
+    """Make pypdf parse each distinct ``/ToUnicode`` map once in this process.
+
+    pypdf builds a page's fonts from scratch for every page and form, and has no
+    option to keep them. A map that covers all 16-bit codes takes about 50 ms, so a
+    few pages with twenty such fonts took seconds. The parse depends only on the
+    stream's decoded bytes, which are the cache key, so equal maps of different
+    font objects are parsed once too. Pages share the parsed map, which text
+    extraction only reads: copies would raise the peak memory of a page with many
+    large maps, which is already close to the limit.
+
+    ``_parse_to_unicode`` is private to pypdf. If a later version drops it or
+    changes its arguments or result, the text is read without the cache. The wrapper
+    must not raise on its own: pypdf drops a font whose parse ends in a TypeError.
+    """
+    from pypdf import _cmap
+
+    parse = getattr(_cmap, "_parse_to_unicode", None)
+    if parse is None:
+        return
+    cache: dict = {}
+    free_bytes = _CMAP_CACHE_BYTES
+
+    def parse_once(*args, **kwargs):
+        nonlocal free_bytes
+        if len(args) != 1 or kwargs:
+            return parse(*args, **kwargs)
+        font = args[0]
+        # No stream (no map, a predefined name) or an unreadable one: pypdf decides.
+        data = _or_default(lambda: font["/ToUnicode"].get_data(), None)
+        if not isinstance(data, bytes):
+            return parse(font)
+        if data not in cache:
+            parsed = parse(font)
+            match parsed:
+                case (dict(), list() as codes):
+                    size = len(data) + len(codes) * _CMAP_BYTES_PER_MAPPING
+                case _:
+                    return parsed
+            if size > free_bytes:
+                return parsed
+            free_bytes -= size
+            cache[data] = parsed
+        return cache[data]
+
+    _cmap._parse_to_unicode = parse_once
 
 
 def _metadata(reader) -> dict[str, str]:
@@ -113,6 +166,7 @@ def main() -> int:
     warnings.simplefilter("ignore")
     content = sys.stdin.buffer.read()
     try:
+        _or_default(_parse_character_maps_once, None)
         result = read(content, options)
     except (MemoryError, RecursionError):
         sys.stdout.write('{"status": "resource_limit"}')
