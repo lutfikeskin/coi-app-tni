@@ -1,18 +1,25 @@
 """Tests for extraction payload canonicalization."""
 
+import pytest
+
 from core.extraction_canonical import canonicalize_extraction_payload
 from policyextract.ontology.limits import apply_derived_limit_display
 
 
-def test_evaluation_does_not_manufacture_a_link_to_the_only_vehicle():
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_only_a_sole_vehicle_takes_unassigned_vehicle_coverages(count):
     payload = {
         "coverages": [
             {"coverage_code": code, "family": "physical_damage", "deductible": 1000}
-            for code in ("COMP", "COLL")
+            for code in ("COMP", "COLL", "TRAILER_INTERCHANGE_COLL")
         ],
-        "vehicles": [{"vin": "1" * 17}],
+        "vehicles": [{"vin": str(n) * 17} for n in range(1, count + 1)],
     }
-    assert canonicalize_extraction_payload(payload)["coverages"] == payload["coverages"]
+    rows = canonicalize_extraction_payload(payload)["coverages"]
+    vin = "1" * 17 if count == 1 else None
+    # Trailer interchange can apply across the fleet, so it never takes a vehicle.
+    assert [row.get("vehicle_vin") for row in rows] == [vin, vin, None]
+    assert "vehicle_vin" not in payload["coverages"][0]
 
 
 def test_apply_derived_limit_display_overwrites_flat_fields():

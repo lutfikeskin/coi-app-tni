@@ -21,6 +21,9 @@ _COLL_DED_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+# A VIN the extraction did not list still means the row is not about one vehicle.
+_VIN_SHAPE_RE = re.compile(r"[A-HJ-NPR-Z0-9]{17}", flags=re.IGNORECASE)
+
 
 def _common_amount(values: set[int]) -> str | None:
     """A mixed schedule does not have a single policy deductible."""
@@ -73,14 +76,15 @@ def extract_memo_physical_damage_schedule(
         vin = None
         for start, end, code, amount in labels:
             group = [(pos, value) for pos, value in hits if previous_end <= pos < start]
-            explicit = len(group) == 1 and not text[group[0][0] + len(group[0][1]) : start].strip(
-                " -:|"
-            )
+            # One VIN and the deductible on the same printed line.
+            between = text[group[0][0] + len(group[0][1]) : start] if group else ""
+            explicit = len(group) == 1 and "\n" not in between and not _VIN_SHAPE_RE.search(between)
             if explicit:
                 vin = group[0][1]
-            elif group or code == previous_code or text[previous_end:start].strip(" -:|/"):
+            elif group or code == previous_code or text[previous_end:start].strip(" -:|/\n"):
                 vin = None
-            # Only the adjacent second label of a pair can share the first one's VIN.
+            # Only the adjacent second label of a pair can share the first one's VIN,
+            # on the same line or the next one.
             if amount is not None:
                 amounts.setdefault((code, vin), set()).add(amount)
                 audit.append(

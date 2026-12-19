@@ -135,16 +135,16 @@ def test_library_pipeline_package_init_imports_nothing() -> None:
 
 
 @pytest.mark.needs_app
-def test_assembly_uses_library_vehicle_refinement_without_implicit_vin_binding() -> None:
+def test_assembly_uses_the_library_vehicle_refinement_and_sole_vehicle_rule() -> None:
     import utils.vehicle_utils as app_vehicle
     from policyextract._util import vehicle
-    from policyextract.pipeline import extraction_assembly
+    from policyextract.pipeline import canonical, extraction_assembly
 
     # Assembly calls the offline library function (the call passes skip_nhtsa=True), not
     # the app wrapper that adds the NHTSA decoder; tests patch it on the library module.
     assert extraction_assembly.refine_vehicle_type is vehicle.refine_vehicle_type
     assert extraction_assembly.refine_vehicle_type is not app_vehicle.refine_vehicle_type
-    assert not hasattr(extraction_assembly, "bind_single_vehicle_coverage_vins")
+    assert extraction_assembly.assign_sole_vehicle is canonical.assign_sole_vehicle
 
 
 @pytest.mark.needs_app

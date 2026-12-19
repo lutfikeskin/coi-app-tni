@@ -348,8 +348,8 @@ def _existing_for_candidate(
         ]
 
     vehicle_vin = _candidate_vehicle_identity(candidate)
-    # A schedule hint must not duplicate an unassigned row. A sole vehicle
-    # narrows the search, but does not establish which vehicle is covered.
+    # A schedule hint must not duplicate an unassigned row. With one
+    # vehicle, assembly assigns that row afterwards (assign_sole_vehicle).
     matching_vins = {vehicle_vin, None} if vehicle_vin and single_vehicle else {vehicle_vin}
     return [
         coverage

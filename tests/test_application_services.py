@@ -249,12 +249,16 @@ def test_final_dates_zero_deductible_and_extras_survive_save(mock_db_session):
 
     unassigned = copy.deepcopy(payload)
     unassigned["coverages"][0].pop("vehicle_vin")
+    unassigned["vehicles"].append({"vin": "2" * 17, "year": 2024})
     with pytest.raises(ApplicationValidationError) as error:
         review.save_reviewed(unassigned)
     assert any(item.code == "VEHICLE_ASSIGNMENT_REQUIRED" for item in error.value.field_errors)
     assert mock_db_session.query(Policy).count() == 0
 
-    assert review.save_reviewed(payload).success
+    # The only vehicle is assigned on save, also when the reviewer added the row.
+    sole = copy.deepcopy(payload)
+    sole["coverages"][0].pop("vehicle_vin")
+    assert review.save_reviewed(sole).success
     mock_db_session.expire_all()
     policy = mock_db_session.query(Policy).one()
     assert policy.coverages[0].vehicle.vin == "1" * 17

@@ -21,7 +21,12 @@ def selected_physical_damage(policy, vehicles) -> PhysicalDamageSelection:
     """Use the policy's own vehicle foreign keys. Never take the first matching row."""
     coverages = getattr(policy, "coverages", None) or ()
     rows = [row for row in coverages if row.coverage_code in {"COMP", "COLL"}]
-    if any(row.coverage_code == "APD" and row.vehicle_id is None for row in coverages):
+    policy_vehicles = getattr(policy, "vehicles", None) or ()
+    # On a one-vehicle policy an unassigned row can only mean that vehicle.
+    sole_id = policy_vehicles[0].id if len(policy_vehicles) == 1 else None
+    if sole_id is None and any(
+        row.coverage_code == "APD" and row.vehicle_id is None for row in coverages
+    ):
         return PhysicalDamageSelection(
             issue="Assign each physical damage row to a vehicle in the policy before issuing a certificate.",
             scheduled=True,
@@ -32,17 +37,18 @@ def selected_physical_damage(policy, vehicles) -> PhysicalDamageSelection:
     if not vehicles:
         return PhysicalDamageSelection(scheduled=True)
 
-    policy_ids = {v.id for v in policy.vehicles if v.id is not None}
+    policy_ids = {v.id for v in policy_vehicles if v.id is not None}
     by_vehicle = {v.id: {} for v in vehicles}
     for row in rows:
-        if row.vehicle_id not in policy_ids:
+        vehicle_id = sole_id if row.vehicle_id is None else row.vehicle_id
+        if vehicle_id not in policy_ids:
             return PhysicalDamageSelection(
                 issue="Assign each Comp and Collision row to a vehicle in the policy before issuing a certificate.",
                 scheduled=True,
             )
-        if row.vehicle_id not in by_vehicle:
+        if vehicle_id not in by_vehicle:
             continue
-        values = by_vehicle[row.vehicle_id]
+        values = by_vehicle[vehicle_id]
         if row.coverage_code in values or row.deductible is None:
             return PhysicalDamageSelection(
                 issue="Check duplicate or missing deductibles for the selected vehicles.",

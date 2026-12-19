@@ -186,8 +186,8 @@ def test_assembly_repairs_progressive_candidates(monkeypatch):
     assert by_code["UIM_CSL"]["limits"] == {"combined_single_limit": 100000}
     assert by_code["COMP"]["deductible"] == 1000
     assert by_code["COLL"]["deductible"] == 1000
-    assert by_code["COMP"]["vehicle_vin"] is None
-    assert by_code["COLL"]["vehicle_vin"] is None
+    assert by_code["COMP"]["vehicle_vin"] == "W1Y40BHY3NT108525"
+    assert by_code["COLL"]["vehicle_vin"] == "W1Y40BHY3NT108525"
     assert by_code["RENTAL"]["limits"] == {"per_occurrence": 40}
     audit = result["extraction_audit"]["coverage_text_candidates"]
     assert {row["coverage_code"] for row in audit} >= {
