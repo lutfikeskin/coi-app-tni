@@ -12,7 +12,11 @@ from typing import Any
 
 from policyextract._util.vehicle import normalize_vin, parse_gvw_pounds, parse_vehicle_year
 from policyextract.ontology.normalization import parse_ingestion_amount
-from policyextract.ontology.registry import COVERAGE_REGISTRY, validate_coverage
+from policyextract.ontology.registry import (
+    COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
+    COVERAGE_REGISTRY,
+    validate_coverage,
+)
 
 VEHICLE_FIELDS = frozenset({"year", "make", "model", "vin", "gvw", "type", "chassis", "body"})
 DRIVER_FIELDS = frozenset({"full_name", "license_number", "is_excluded"})
@@ -338,7 +342,13 @@ def parse_coverage_rows(
     items: Iterable[tuple[str, str]],
     *,
     eligible_vins: set[str],
+    as_printed: bool = False,
 ) -> CollectionParseResult:
+    """Parse coverage rows for a policy or, ``as_printed``, for a record of a document.
+
+    A document can list a coverage without its deductible, or twice without
+    naming the vehicles. A policy can not.
+    """
     grouped, collection_error = _group_prefixed_rows(
         items,
         prefix="coverages",
@@ -388,12 +398,15 @@ def parse_coverage_rows(
                 "limit_descriptor": raw["limit_descriptor"] or None,
                 "vehicle_vin": vehicle_vin,
             }
-            valid, validation_message = validate_coverage(coverage)
+            check = validate_coverage(coverage)
+            valid, validation_message = check
+            if as_printed and check.reason_code == COVERAGE_REASON_DEDUCTIBLE_REQUIRED:
+                valid = True
             if not valid and not row_errors:
                 row_errors["coverage_code"] = str(validation_message)
             normalized.append(coverage)
             identity = (code, vehicle_vin or "")
-            if identity in identities:
+            if identity in identities and not as_printed:
                 row_errors["coverage_code"] = "Duplicate coverage for the same vehicle association."
             identities.add(identity)
         else:

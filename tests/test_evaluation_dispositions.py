@@ -68,6 +68,23 @@ def test_disposition_metrics_count_what_the_review_did():
     assert metrics["silent_critical_error_count"] == 1
 
 
+def test_expected_dispositions_show_what_review_missed():
+    cases = [
+        {**_case("PASS", passed=True), "expected_disposition": "PASS"},
+        {**_case("PASS", passed=True), "expected_disposition": "REVIEW"},
+        {**_case("REVIEW", passed=True), "expected_disposition": "PASS"},
+        _case("PASS", passed=True),  # a golden without an expected outcome
+    ]
+
+    metrics = _summarize_cases(cases)
+
+    assert metrics["expected_dispositions"] == {
+        "labelled_count": 3,
+        "match_count": 1,
+        "missed_review_count": 1,
+    }
+
+
 def test_pass_precision_is_unavailable_without_a_pass():
     metrics = _summarize_cases([_case("REVIEW", passed=False), _case("BLOCK", passed=True)])
 
@@ -118,7 +135,10 @@ def test_live_runner_records_each_cases_disposition(tmp_path, monkeypatch):
     for index in range(2):
         golden_path = tmp_path / f"golden-{index}.json"
         pdf_path = tmp_path / f"fixture-{index}.pdf"
-        golden_path.write_text(json.dumps({"_meta": {"carrier": "default"}}), encoding="utf-8")
+        golden_path.write_text(
+            json.dumps({"_meta": {"carrier": "Default", "expected_disposition": "REVIEW"}}),
+            encoding="utf-8",
+        )
         pdf_path.write_bytes(f"%PDF-fake-{index}".encode())
         cases.append(
             {
@@ -160,6 +180,7 @@ def test_live_runner_records_each_cases_disposition(tmp_path, monkeypatch):
     # The PASS document has a critical field error: a silent critical error.
     assert report["silent_critical_error_count"] == 1
     assert report["pass_precision"] == 0.0
+    assert report["expected_dispositions"]["missed_review_count"] == 1
 
 
 def test_baselines_record_the_metrics_and_reports_show_them():
@@ -170,6 +191,7 @@ def test_baselines_record_the_metrics_and_reports_show_them():
         "block_rate",
         "error_rate",
         "silent_critical_error_count",
+        "expected_dispositions",
     ):
         assert key in evaluation_contract._TRACKED_METRIC_KEYS
     metrics = _summarize_cases([_case("PASS", passed=True), _case("REVIEW", passed=False)])

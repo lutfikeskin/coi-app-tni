@@ -6,7 +6,64 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from policyextract._util.vehicle import vin_for_storage
+from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS, derive_limit_fields_for_diff
 from policyextract.ontology.registry import COVERAGE_REGISTRY
+from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
+
+# From this version a golden holds only what a person read in the PDF, section by
+# section. ``_meta.sections`` names the sections that were checked; a checked
+# section is complete, so a blank value or a missing row means "not on document".
+LABELLED_SCHEMA_VERSION = 2
+
+CARRIER_COMPARE_CONFIGS: dict[str, dict[str, Any]] = {
+    "default": {
+        "critical": [
+            "policy_number",
+            "effective_date",
+            "expiration_date",
+            "carrier_name",
+            "insured_name",
+            "liability_limit",
+            "underwriter_name",
+        ],
+        "variable": ["drivers", "vehicles", "coverages"],
+        "skip": [],
+    },
+    "progressive": {
+        "critical": [
+            "policy_number",
+            "effective_date",
+            "expiration_date",
+            "liability_limit",
+            "carrier_name",
+            "underwriter_name",
+            "insured_name",
+        ],
+        "variable": ["drivers", "vehicles"],
+        "skip": ["um_uim_limit", "pip_limit"],
+    },
+    "geico": {
+        "critical": [
+            "policy_number",
+            "insured_name",
+            "carrier_name",
+            "effective_date",
+            "expiration_date",
+            "liability_limit",
+            "cargo_limit",
+            "cargo_deductible",
+            "reefer_limit",
+            "reefer_deductible",
+            "gl_occurrence_limit",
+            "gl_general_aggregate",
+            "gl_products_completed_operations_aggregate",
+            "um_uim_limit",
+        ],
+        "variable": ["vehicles", "drivers"],
+        "skip": ["insured_zip"],
+    },
+}
 
 COVERAGE_IDENTITY_FIELDS = ("coverage_code", "vehicle_vin", "hnoa_basis", "hnoa_attached_to")
 NULLISH_IDENTITY_VALUES = frozenset({"", "null", "none", "n/a", "na"})
@@ -118,7 +175,19 @@ def normalize_policy_field(field: str, value):
     return normalized
 
 
+def carrier_compare_config(carrier: str | None) -> dict[str, Any]:
+    key = (carrier or "default").strip().lower()
+    return dict(CARRIER_COMPARE_CONFIGS.get(key) or CARRIER_COMPARE_CONFIGS["default"])
+
+
+def is_labelled_golden(golden_data: dict) -> bool:
+    version = (golden_data.get("_meta") or {}).get("schema_version")
+    return isinstance(version, int) and version >= LABELLED_SCHEMA_VERSION
+
+
 def get_compare_mode(golden_data: dict) -> str:
+    if is_labelled_golden(golden_data):
+        return "structured"
     meta = golden_data.get("_meta") or {}
     mode = meta.get("compare_mode")
     if mode in ("structured", "flat"):
@@ -219,6 +288,25 @@ def _coverage_limit_fields(row):
     return tuple(field for field in LIMIT_FIELDS if limits.get(field) is not None)
 
 
+def _amount_check(prefix: str, code: str, name: str, expected, actual) -> ComparisonCheck:
+    is_deductible = name == "deductible"
+    matched = actual == expected
+    return ComparisonCheck(
+        field=f"{prefix}.{name}" if is_deductible else f"{prefix}.limits.{name}",
+        category="coverage_deductible" if is_deductible else "coverage_limit",
+        matched=matched,
+        critical=True,
+        expected=expected,
+        actual=actual,
+        message=(
+            None
+            if matched
+            else f"CRITICAL coverage {code}.{name}: expected {expected!r} got {actual!r}"
+        ),
+        coverage_code=code,
+    )
+
+
 def compare_coverage_details(
     extracted: dict,
     golden: dict,
@@ -296,44 +384,18 @@ def compare_coverage_details(
         )
         for field in _coverage_limit_fields(golden_row):
             expected = _limit_value(golden_row, field)
-            if expected is None:
-                continue
-            actual = _limit_value(extracted_row, field)
-            matched = actual == expected
-            checks.append(
-                ComparisonCheck(
-                    field=f"{prefix}.limits.{field}",
-                    category="coverage_limit",
-                    matched=matched,
-                    critical=True,
-                    expected=expected,
-                    actual=actual,
-                    message=(
-                        None
-                        if matched
-                        else f"CRITICAL coverage {code}.{field}: expected {expected!r} got {actual!r}"
-                    ),
-                    coverage_code=code,
-                )
-            )
+            if expected is not None:
+                actual = _limit_value(extracted_row, field)
+                checks.append(_amount_check(prefix, code, field, expected, actual))
         expected_deductible = golden_row.get("deductible")
         if expected_deductible is not None:
-            actual_deductible = extracted_row.get("deductible")
-            matched = actual_deductible == expected_deductible
             checks.append(
-                ComparisonCheck(
-                    field=f"{prefix}.deductible",
-                    category="coverage_deductible",
-                    matched=matched,
-                    critical=True,
-                    expected=expected_deductible,
-                    actual=actual_deductible,
-                    message=(
-                        None
-                        if matched
-                        else f"CRITICAL coverage {code}.deductible: expected {expected_deductible!r} got {actual_deductible!r}"
-                    ),
-                    coverage_code=code,
+                _amount_check(
+                    prefix,
+                    code,
+                    "deductible",
+                    expected_deductible,
+                    extracted_row.get("deductible"),
                 )
             )
 
@@ -390,6 +452,225 @@ def compare_coverage_limits(extracted, golden):
     return errors, warnings
 
 
+def _vin(row: dict, field: str) -> str | None:
+    return vin_for_storage(row.get(field))
+
+
+def _pair_labelled_rows(golden_rows: list[dict], extracted_rows: list[dict]):
+    """Pair rows on coverage, vehicle and amounts, then with less and less.
+
+    A row paired on coverage alone is the same coverage on another vehicle, which
+    is one vehicle error and not a missing row plus an unexpected one.
+    """
+
+    def coverage(row):
+        return row.get("coverage_code")
+
+    def vehicle(row):
+        return coverage(row), _vin(row, "vehicle_vin")
+
+    def amounts(row):
+        names = _coverage_limit_fields(row)
+        return *vehicle(row), row.get("deductible"), *(_limit_value(row, name) for name in names)
+
+    pairs, unpaired, remaining = [], list(golden_rows), list(extracted_rows)
+    for key in (amounts, vehicle, coverage):
+        waiting, unpaired = unpaired, []
+        for row in waiting:
+            index = next((i for i, other in enumerate(remaining) if key(other) == key(row)), None)
+            if index is None:
+                unpaired.append(row)
+            else:
+                pairs.append((row, remaining.pop(index)))
+    return pairs + [(row, None) for row in unpaired], remaining
+
+
+def _presence_check(
+    field: str, category: str, label: str, *, found: bool, value: str = "present", **extra
+) -> ComparisonCheck:
+    """A row the document lists (``found`` or not) or, with ``unexpected``, one it does not."""
+    unexpected = extra.get("unexpected", False)
+    problem = "unexpected in extraction" if unexpected else "missing from extraction"
+    matched = found and not unexpected
+    return ComparisonCheck(
+        field=field,
+        category=category,
+        matched=matched,
+        critical=True,
+        expected=None if unexpected else value,
+        actual=value if found else None,
+        message=None if matched else f"CRITICAL {label}: {problem}",
+        **extra,
+    )
+
+
+def _compare_labelled_coverages(extracted: dict, golden: dict) -> list[ComparisonCheck]:
+    checks: list[ComparisonCheck] = []
+    pairs, unexpected = _pair_labelled_rows(
+        [row for row in golden.get("coverages") or [] if row.get("coverage_code")],
+        [row for row in extracted.get("coverages") or [] if isinstance(row, dict)],
+    )
+    for golden_row, extracted_row in pairs:
+        code = golden_row["coverage_code"]
+        prefix = f"coverages.{code}"
+        checks.append(
+            _presence_check(
+                f"{prefix}.presence",
+                "coverage_presence",
+                f"coverage {code}",
+                found=extracted_row is not None,
+                coverage_code=code,
+            )
+        )
+        if extracted_row is None:
+            continue
+        expected_vin, actual_vin = (
+            _vin(golden_row, "vehicle_vin"),
+            _vin(extracted_row, "vehicle_vin"),
+        )
+        vehicle_specific = code in VEHICLE_REQUIRED_CODES
+        if vehicle_specific or expected_vin or actual_vin:
+            matched = expected_vin == actual_vin
+            level = "CRITICAL" if vehicle_specific else "WARN"
+            checks.append(
+                ComparisonCheck(
+                    field=f"{prefix}.vehicle",
+                    category="coverage_vehicle",
+                    matched=matched,
+                    critical=vehicle_specific,
+                    expected=expected_vin,
+                    actual=actual_vin,
+                    message=None if matched else f"{level} coverage {code}: wrong vehicle",
+                    coverage_code=code,
+                )
+            )
+        for name in (*_coverage_limit_fields(golden_row), "deductible"):
+            if name == "deductible":
+                expected, actual = golden_row.get(name), extracted_row.get(name)
+            else:
+                expected, actual = _limit_value(golden_row, name), _limit_value(extracted_row, name)
+            if expected is not None or actual is not None:
+                checks.append(_amount_check(prefix, code, name, expected, actual))
+    for row in unexpected:
+        code = str(row.get("coverage_code") or "unknown")
+        checks.append(
+            _presence_check(
+                f"coverages.{code}.presence",
+                "coverage_presence",
+                f"coverage {code}",
+                found=True,
+                coverage_code=code,
+                unexpected=True,
+            )
+        )
+    return checks
+
+
+def _compare_labelled_vehicles(extracted: dict, golden: dict) -> list[ComparisonCheck]:
+    """Compare vehicles by VIN, then describe each pair. Field names never carry a VIN."""
+    golden_rows = golden.get("vehicles") or []
+    extracted_rows = [row for row in extracted.get("vehicles") or [] if isinstance(row, dict)]
+    expected = [_vin(row, "vin") for row in golden_rows]
+    actual = [_vin(row, "vin") for row in extracted_rows]
+    remaining = [row for row in extracted_rows if _vin(row, "vin")]
+    checks = []
+    for golden_row, vin in zip(golden_rows, expected, strict=True):
+        if vin is None:
+            continue
+        match = next((row for row in remaining if _vin(row, "vin") == vin), None)
+        checks.append(
+            _presence_check(
+                "vehicles.vin", "vehicle", "vehicle", found=match is not None, value=vin
+            )
+        )
+        if match is None:
+            continue
+        remaining.remove(match)
+        for name in ("year", "make", "model"):
+            # Documents abbreviate makes and models, so a difference is a warning.
+            wanted, got = normalize(golden_row.get(name)), normalize(match.get(name))
+            if wanted or got:
+                checks.append(
+                    ComparisonCheck(
+                        field=f"vehicles.{name}",
+                        category="vehicle",
+                        matched=wanted == got,
+                        critical=False,
+                        expected=wanted,
+                        actual=got,
+                        message=None if wanted == got else f"WARN vehicle {name} differs",
+                    )
+                )
+    checks.extend(
+        _presence_check(
+            "vehicles.vin",
+            "vehicle",
+            "vehicle",
+            found=True,
+            value=_vin(row, "vin"),
+            unexpected=True,
+        )
+        for row in remaining
+    )
+    without_vin = (expected.count(None), actual.count(None))
+    if any(without_vin):
+        matched = without_vin[0] == without_vin[1]
+        checks.append(
+            ComparisonCheck(
+                field="vehicles.without_vin",
+                category="vehicle",
+                matched=matched,
+                critical=True,
+                expected=without_vin[0],
+                actual=without_vin[1],
+                message=None if matched else "CRITICAL vehicles without a VIN: different count",
+            )
+        )
+    return checks
+
+
+def _policy_check(field: str, expected, actual) -> ComparisonCheck:
+    gold_val, ext_val = (
+        normalize_policy_field(field, expected),
+        normalize_policy_field(field, actual),
+    )
+    matched = ext_val == gold_val
+    return ComparisonCheck(
+        field=f"policy.{field}",
+        category="policy",
+        matched=matched,
+        critical=True,
+        expected=gold_val,
+        actual=ext_val,
+        message=None if matched else f"CRITICAL {field}: expected '{gold_val}' got '{ext_val}'",
+    )
+
+
+def _compare_labelled(extracted: dict, golden: dict, carrier_config: dict) -> list[ComparisonCheck]:
+    sections = (golden.get("_meta") or {}).get("sections") or {}
+    policy_ext, policy_gold = extracted.get("policy") or {}, golden.get("policy") or {}
+    # A golden has no summary limits of its own: they follow from its coverage rows.
+    summary_limits = derive_limit_fields_for_diff(
+        [
+            {**COVERAGE_REGISTRY.get(row.get("coverage_code"), {}), **row}
+            for row in golden.get("coverages") or []
+        ]
+    )
+    checks = []
+    for field in carrier_config["critical"]:
+        if field in carrier_config["skip"]:
+            continue
+        section = "coverages" if field in FLAT_LIMIT_POLICY_KEYS else "policy"
+        if section in sections:
+            expected = summary_limits.get(field, policy_gold.get(field))
+            checks.append(_policy_check(field, expected, policy_ext.get(field)))
+    if "vehicles" in sections:
+        checks.extend(_compare_labelled_vehicles(extracted, golden))
+    if "coverages" in sections:
+        checks.extend(_compare_labelled_coverages(extracted, golden))
+    return checks
+
+
 def compare_extraction_details(
     extracted: dict,
     golden: dict,
@@ -398,6 +679,10 @@ def compare_extraction_details(
 ) -> ExtractionComparison:
     """Compare canonical payloads and retain every measured field result."""
     mode = get_compare_mode(golden)
+    if is_labelled_golden(golden):
+        return ExtractionComparison(
+            mode=mode, checks=tuple(_compare_labelled(extracted, golden, carrier_config))
+        )
     checks: list[ComparisonCheck] = []
 
     policy_ext = extracted.get("policy", {})
@@ -406,22 +691,7 @@ def compare_extraction_details(
     for field in carrier_config["critical"]:
         if field in carrier_config["skip"]:
             continue
-        ext_val = normalize_policy_field(field, policy_ext.get(field))
-        gold_val = normalize_policy_field(field, policy_gold.get(field))
-        matched = ext_val == gold_val
-        checks.append(
-            ComparisonCheck(
-                field=f"policy.{field}",
-                category="policy",
-                matched=matched,
-                critical=True,
-                expected=gold_val,
-                actual=ext_val,
-                message=(
-                    None if matched else f"CRITICAL {field}: expected '{gold_val}' got '{ext_val}'"
-                ),
-            )
-        )
+        checks.append(_policy_check(field, policy_gold.get(field), policy_ext.get(field)))
 
     for coll in carrier_config["variable"]:
         if mode == "structured" and coll == "coverages":

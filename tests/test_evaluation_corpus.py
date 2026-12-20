@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from core.application.evaluation_corpus import (
     build_manifest_stub,
     corpus_root_for_tier,
     corpus_slug_from_summary,
+    label_from_form,
     slugify_filename,
     validate_corpus_intake,
     write_corpus_case,
@@ -303,3 +305,91 @@ def test_write_does_not_touch_accuracy_manifest(tmp_path):
         repo_root=tmp_path,
     )
     assert json.loads(manifest.read_text(encoding="utf-8")) == {"fixtures": []}
+
+
+def _form(**overrides):
+    form = {
+        "policy_number": " DEMO-1 ",
+        "effective_date": "2026-01-01",
+        "section_policy": "listed",
+        "section_vehicles": "listed",
+        "vehicles.0.vin": "1" * 17,
+        "vehicles.0.make": "Demo",
+        "vehicles.1.vin": "2" * 17,
+        "section_coverages": "listed",
+        "coverages.0.coverage_code": "COLL",
+        "coverages.0.vehicle_vin": "2" * 17,
+        "coverages.0.deductible": "$1,000",
+        "expected_disposition": "REVIEW",
+    }
+    form.update(overrides)
+    return list(form.items())
+
+
+def test_a_label_holds_only_what_the_form_says():
+    golden = label_from_form(_form())
+
+    assert golden["_meta"] == {
+        "schema_version": 2,
+        "sections": {"policy": "listed", "vehicles": "listed", "coverages": "listed"},
+        "expected_disposition": "REVIEW",
+    }
+    assert golden["policy"]["policy_number"] == "DEMO-1"
+    assert golden["policy"]["carrier_name"] == ""
+    assert golden["vehicles"] == [
+        {"vin": "1" * 17, "year": None, "make": "Demo", "model": None},
+        {"vin": "2" * 17, "year": None, "make": None, "model": None},
+    ]
+    assert golden["coverages"] == [
+        {"coverage_code": "COLL", "vehicle_vin": "2" * 17, "limits": {}, "deductible": 1000}
+    ]
+
+
+def test_a_label_records_a_document_that_names_no_vehicle_or_deductible():
+    golden = label_from_form(
+        _form(
+            **{
+                "coverages.0.vehicle_vin": "",
+                "coverages.1.coverage_code": "COLL",
+                "coverages.1.deductible": "500",
+                "coverages.2.coverage_code": "COMP",
+            }
+        )
+    )
+
+    assert [
+        (row["coverage_code"], row["vehicle_vin"], row["deductible"]) for row in golden["coverages"]
+    ] == [("COLL", None, 1000), ("COLL", None, 500), ("COMP", None, None)]
+
+
+def test_a_label_refuses_a_vehicle_that_is_not_on_the_form():
+    with pytest.raises(ApplicationValidationError) as exc_info:
+        label_from_form(_form(**{"coverages.0.vehicle_vin": "3" * 17}))
+
+    assert [error.field for error in exc_info.value.field_errors] == ["coverages.1.vehicle_vin"]
+
+
+def test_an_unfinished_label_can_be_compared_but_leaves_unchecked_sections_out():
+    golden = label_from_form(_form(section_vehicles="", expected_disposition=""), complete=False)
+
+    assert golden["_meta"]["sections"] == {"policy": "listed", "coverages": "listed"}
+
+
+def test_a_labelled_golden_keeps_its_meta_and_the_digest_of_its_own_pdf(tmp_path):
+    label = label_from_form(_form())
+    label["_meta"]["source_sha256"] = "digest of another file"
+
+    saved = write_corpus_case(
+        _intake(),
+        pdf_bytes=b"%PDF-deidentified",
+        extracted={"policy": {"insured_name": "Pipeline"}, "layout_fingerprint": "fp"},
+        edited=label,
+        repo_root=tmp_path,
+    )
+
+    golden = json.loads(saved.golden_path.read_text(encoding="utf-8"))
+    assert golden["_meta"]["sections"] == label["_meta"]["sections"]
+    assert golden["_meta"]["carrier"] == "progressive"
+    assert golden["_meta"]["source_sha256"] == hashlib.sha256(b"%PDF-deidentified").hexdigest()
+    assert "layout_fingerprint" not in golden["_meta"]
+    assert "insured_name" in golden["policy"] and "Pipeline" not in json.dumps(golden)

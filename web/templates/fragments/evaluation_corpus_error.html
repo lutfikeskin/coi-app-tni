@@ -1,7 +1,4 @@
-<div id="{{ 'corpus-json-panes' if preview else 'corpus-feedback' }}">
-  <div class="form-notice notice-error corpus-error" role="alert">
-    <strong>{{ error.detail }}</strong>
-    {% for item in error.field_errors[:4] %}<div>{{ item.field }} · {{ item.message }}</div>{% endfor %}
-    {% if preview and error.field_errors %}Check the listed fields in My corrections to update the preview.{% endif %}
-  </div>
+<div class="form-notice notice-error corpus-error" role="alert">
+  <strong>{{ error.detail }}</strong>
+  {% for item in error.field_errors[:6] %}<div>{{ item.field | replace('_', ' ') | replace('.', ' ') | capitalize }} · {{ item.message }}</div>{% endfor %}
 </div>

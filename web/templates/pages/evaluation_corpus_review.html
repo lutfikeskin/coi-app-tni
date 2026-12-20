@@ -4,7 +4,7 @@
   <header class="corpus-heading">
     <div>
       <a class="review-back-link" href="/admin/evaluation-corpus">← Evaluation Corpus</a>
-      <h1>{{ review.filename }}</h1>
+      <h1>{{ case.review.filename }}</h1>
     </div>
     <span class="status-badge status-{{ job.status }}">{{ "Golden saved" if job.status == "saved" else job.status_label }}</span>
   </header>

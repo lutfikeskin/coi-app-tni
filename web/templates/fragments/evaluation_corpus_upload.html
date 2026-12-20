@@ -55,14 +55,6 @@
           {% endfor %}
         </select>
       </label>
-      <label class="process-policy-type">
-        Compare mode
-        <select name="compare_mode" required>
-          {% for option in corpus.compare_options %}
-          <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
-          {% endfor %}
-        </select>
-      </label>
     </div>
     <details class="process-advanced">
       <summary class="process-advanced-summary">

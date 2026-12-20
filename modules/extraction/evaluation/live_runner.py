@@ -191,12 +191,8 @@ def _run_live_cases(
     steps_lookup: Callable[[int], Any] | None = None,
     product: str | None = None,
 ) -> dict:
-    from accuracy_config import (  # pyright: ignore[reportMissingImports]
-        CARRIER_FIELD_WEIGHTS,
-    )
-
     from core.extraction_canonical import canonicalize_extraction_payload
-    from core.extraction_compare import compare_extraction_details
+    from core.extraction_compare import carrier_compare_config, compare_extraction_details
     from modules.extraction import process_pdf
 
     available_cases = _live_cases(tier) if product is None else _live_cases(tier, product)
@@ -214,7 +210,7 @@ def _run_live_cases(
         golden = json.loads(golden_path.read_text(encoding="utf-8"))
         meta = golden.get("_meta") or {}
         carrier = case.get("carrier") or meta.get("carrier") or "default"
-        config = dict(CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"]))
+        config = carrier_compare_config(carrier)
         if (
             max_provider_cost_usd is not None
             and sum(costs) + _case_cost_reserve(costs) > max_provider_cost_usd
@@ -292,6 +288,7 @@ def _run_live_cases(
                 "passed": not any(check.get("status") == "critical" for check in checks),
                 "pipeline_error": bool(error),
                 "disposition": _case_disposition(result, error),
+                "expected_disposition": meta.get("expected_disposition"),
                 "checks": checks,
             }
         )

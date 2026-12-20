@@ -11,6 +11,7 @@ from accuracy_config import (
 from core.extraction_canonical import canonicalize_extraction_payload
 from core.extraction_compare import (
     LIMIT_FIELDS,
+    carrier_compare_config,
     compare_extraction,
     compare_extraction_details,
     get_compare_mode,
@@ -41,7 +42,7 @@ def get_golden_pairs():
 
 def get_carrier_config(golden_data):
     carrier = golden_data.get("_meta", {}).get("carrier", "default")
-    config = dict(CARRIER_FIELD_WEIGHTS.get(carrier, CARRIER_FIELD_WEIGHTS["default"]))
+    config = carrier_compare_config(carrier)
     config["variable_count_tolerance"] = VARIABLE_COUNT_TOLERANCE
     return config
 

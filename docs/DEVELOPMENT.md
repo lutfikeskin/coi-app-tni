@@ -79,18 +79,33 @@ Private holdouts live outside the repository in the absolute directory named by
 `EXTRACTION_PRIVATE_ACCURACY_ROOT`; without it the admin corpus upload is off.
 
 In **Evaluation Corpus** (`/admin/evaluation-corpus`), upload PDFs grouped by
-product, document type and carrier. Open a ready case to compare **Extracted**
-with **My corrections**. **Changes** lists edits and **JSON** shows both payloads.
-Keep the golden faithful to the PDF. For example, if a two-vehicle memorandum
-lists one comprehensive deductible without identifying the vehicle, leave its
-VIN blank and select **REVIEW**. A customer confirmation belongs in the
-operational workflow. The optional `_meta.expected_disposition` label
-(`PASS`, `REVIEW`, or `BLOCK`) is currently for review, outside the accuracy score.
+product, document type and carrier. Open a ready case and label it from the PDF
+in **My label**. The form starts blank on purpose: a golden copied from the
+pipeline hides the pipeline's mistakes. Type the policy details, vehicles and
+coverages the document shows, say for each section that everything is listed or
+that the document has none, and choose the expected outcome. An unfinished form
+is refused. **Pipeline result** shows the extraction next to the label; opening
+it before the first save is recorded as `_meta.labelled_blind: false`.
 
-**Save golden & next** writes the PDF, original `.extracted.json`, corrected
+Keep the golden faithful to the PDF. For example, if a two-vehicle memorandum
+lists one comprehensive deductible without identifying the vehicle, leave the
+vehicle unspecified and choose **REVIEW**. A customer confirmation belongs in
+the operational workflow.
+
+**Save golden & next** writes the PDF, original `.extracted.json`, golden
 `.json`, and `.manifest-stub.json` under the private root. It leaves policies
 and the evaluation manifest untouched. Use **View golden** to reopen a case.
-Updating a saved case requires confirmation and only replaces the corrected JSON.
+Updating a saved case requires confirmation and only replaces the golden.
+
+A golden has `_meta.schema_version: 2` and `_meta.sections`, the sections a
+person checked. A checked section is complete, so in scoring a blank value, a
+missing VIN or an extra coverage is a difference, and vehicle coverages must be
+on the right vehicle (or on none, when the PDF does not say). A different year,
+make or model is only a warning. Sections that are
+not listed there are not scored. Goldens without a schema version keep their
+earlier, looser scoring. The expected outcome is reported as
+`expected_dispositions` and is not part of the quality gate.
+
 Keep documents from the same customer or policy together when separating
 development fixtures from unseen holdouts.
 
