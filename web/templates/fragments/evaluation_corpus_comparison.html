@@ -1,0 +1,27 @@
+<p class="section-empty">Pipeline outcome <strong>{{ comparison.outcome }}</strong>{% if comparison.expected_outcome %} · your expected outcome <strong>{{ comparison.expected_outcome }}</strong>{% endif %}</p>
+{% if comparison.reasons %}<p class="section-empty">{{ comparison.reasons | join(' · ') }}</p>{% endif %}
+<h2>Differences <span>{{ comparison.differences | length }}</span></h2>
+<p class="section-empty">{{ comparison.matched_count }} checks agree. Only sections you marked as checked are compared. If the PDF supports the pipeline, correct your label.</p>
+{% if comparison.differences %}
+<table class="corpus-comparison">
+  <thead><tr><th>Field</th><th>Your label</th><th>Pipeline</th></tr></thead>
+  <tbody>
+    {% for row in comparison.differences %}
+    <tr class="corpus-diff-{{ 'critical' if row.critical else 'warning' }}"><th scope="row">{{ row.field }}</th><td>{{ row.label }}</td><td>{{ row.pipeline }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<details class="corpus-group">
+  <summary>Everything the pipeline read <span>{{ comparison.pipeline_fields | length }}</span></summary>
+  <dl class="corpus-readout">
+    {% for name, value in comparison.pipeline_fields %}
+    <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+    {% endfor %}
+  </dl>
+</details>
+<details class="corpus-group">
+  <summary>JSON</summary>
+  <pre tabindex="0" class="corpus-json" aria-label="Pipeline JSON">{{ comparison.pipeline_json }}</pre>
+  <pre tabindex="0" class="corpus-json" aria-label="Label JSON">{{ comparison.label_json }}</pre>
+</details>

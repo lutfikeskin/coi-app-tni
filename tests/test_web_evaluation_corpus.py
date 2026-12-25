@@ -80,6 +80,21 @@ def _intake_form(csrf: str, idempotency_key: str, **overrides) -> dict[str, str]
     return data
 
 
+def _label_form(csrf: str, **overrides) -> dict[str, str]:
+    """A finished label for a document with no vehicles or coverages."""
+    data = {
+        "_csrf": csrf,
+        "insured_name": "Labelled Name LLC",
+        "policy_number": "LABEL-1",
+        "section_policy": "listed",
+        "section_vehicles": "none",
+        "section_coverages": "none",
+        "expected_disposition": "REVIEW",
+    }
+    data.update(overrides)
+    return data
+
+
 def _job_uuid_from_html(html: str) -> str:
     match = re.search(r"/admin/evaluation-corpus/jobs/([a-f0-9\-]+)", html)
     assert match, "expected corpus job href in page"
@@ -132,7 +147,7 @@ def test_evaluation_corpus_page_requires_intake_questions(monkeypatch, tmp_path)
     assert 'value="private"' in page.text
     assert 'value="sanitized"' not in page.text
     assert 'name="scanned"' in page.text
-    assert 'name="compare_mode"' in page.text
+    assert 'name="compare_mode"' not in page.text
     assert "Auto-detect" not in page.text
     assert 'value="quote"' not in page.text
     assert f'data-upload-max-files="{CORPUS_UPLOAD_MAX_FILES}"' in page.text
@@ -328,12 +343,10 @@ def test_upload_enqueues_corpus_jobs_hidden_from_process_policies(monkeypatch, t
         status = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}")
         assert status.status_code == 200
         assert "dec-page.pdf" in status.text
-        assert "commercial_auto" in status.text
+        assert "Commercial Auto" in status.text
         assert "Save to the Database" not in status.text
         assert "/policies/process/jobs/" not in status.text
-        assert "Pipeline JSON" in status.text
-        assert "Expected JSON" in status.text
-        assert "Corpus Fixture" in status.text
+        assert "Corpus Fixture" not in status.text
 
         hidden_review = client.get(f"/policies/process/jobs/{job_uuid}/review")
         assert hidden_review.status_code == 404
@@ -351,7 +364,7 @@ def test_upload_enqueues_corpus_jobs_hidden_from_process_policies(monkeypatch, t
         assert "dec-page.pdf" in fragment.text
 
 
-def test_corpus_review_expected_json_updates_without_writing_policy(monkeypatch, tmp_path):
+def test_corpus_review_starts_blank_and_shows_the_pipeline_only_on_request(monkeypatch, tmp_path):
     db_path = tmp_path / "corpus-review.db"
     monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
@@ -411,33 +424,33 @@ def test_corpus_review_expected_json_updates_without_writing_policy(monkeypatch,
         queued = client.get("/admin/evaluation-corpus")
         job_uuid = _job_uuid_from_html(queued.text)
 
-        review = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}")
+        url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
+        headers = {"X-CSRF-Token": admin.csrf_token, "HX-Request": "true"}
+        review = client.get(url)
         assert review.status_code == 200
-        assert 'name="insured_name"' in review.text
-        assert "Corpus Fixture" in review.text
-        assert "Pipeline JSON" in review.text
-        assert "Expected JSON" in review.text
+        assert 'name="insured_name" value=""' in review.text
+        # Nothing the pipeline read may reach the page before the reviewer asks for it.
+        for answer in ("Corpus Fixture", "CORPUS-1", "Pipeline outcome"):
+            assert answer not in review.text
         assert "Save to the Database" not in review.text
         assert f"/policies/process/jobs/{job_uuid}/review" not in review.text
-        document = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}/document")
+        document = client.get(f"{url}/document")
         assert document.status_code == 200
         assert document.content.startswith(b"%PDF")
 
-        expected = client.post(
-            f"/admin/evaluation-corpus/jobs/{job_uuid}/expected",
-            data={
-                "_csrf": admin.csrf_token,
-                "insured_name": "Edited Golden Name",
-                "expected_disposition": "REVIEW",
-            },
-            headers={"X-CSRF-Token": admin.csrf_token, "HX-Request": "true"},
+        form = {"_csrf": admin.csrf_token, "insured_name": "Labelled Name LLC"}
+        unchecked = client.post(f"{url}/compare", data=form, headers=headers)
+        assert unchecked.status_code == 200
+        assert "<html" not in unchecked.text
+        assert "Corpus Fixture" in unchecked.text
+        assert "0 checks agree" in unchecked.text
+        assert "corpus-diff-critical" not in unchecked.text
+
+        compared = client.post(
+            f"{url}/compare", data={**form, "section_policy": "listed"}, headers=headers
         )
-        assert expected.status_code == 200
-        assert "<html" not in expected.text
-        assert "Edited Golden Name" in expected.text
-        assert "expected_disposition" in expected.text
-        assert "Corpus Fixture" in expected.text
-        assert 'id="corpus-json-panes"' in expected.text
+        assert "corpus-diff-critical" in compared.text
+        assert "insured name" in compared.text
 
         with UnitOfWork(client.app.state.runtime.engine) as uow:
             assert uow.session.query(Policy).count() == 0
@@ -509,11 +522,7 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
         save = client.post(
             f"/admin/evaluation-corpus/jobs/{job_uuid}/save",
-            data={
-                "_csrf": admin.csrf_token,
-                "insured_name": "Edited Golden Name",
-                "expected_disposition": "REVIEW",
-            },
+            data=_label_form(admin.csrf_token),
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
@@ -539,9 +548,26 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
         assert golden["_meta"]["compare_mode"] == "structured"
         assert golden["_meta"]["expected_disposition"] == "REVIEW"
         assert "_meta" not in extracted
-        assert golden["policy"]["insured_name"] == "Edited Golden Name"
+        assert golden["_meta"]["schema_version"] == 2
+        assert golden["_meta"]["sections"] == {
+            "policy": "listed",
+            "vehicles": "none",
+            "coverages": "none",
+        }
+        assert golden["_meta"]["labelled_blind"] is True
+        assert golden["_meta"]["revised"] is False
+        assert golden["_meta"]["source_sha256"] == hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        # Only what the reviewer typed: the pipeline's carrier is not copied in.
+        assert set(golden) == {"_meta", "policy", "vehicles", "coverages"}
+        assert golden["policy"] == {
+            "policy_number": "LABEL-1",
+            "insured_name": "Labelled Name LLC",
+            "carrier_name": "",
+            "underwriter_name": "",
+            "effective_date": "",
+            "expiration_date": "",
+        }
         assert extracted["policy"]["insured_name"] == "Corpus Fixture"
-        assert extracted != golden
         assert stub["tier"] == "private"
         assert stub["pdf_path"].endswith("dec_page.pdf")
 
@@ -556,26 +582,32 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
             filename="dec-page.pdf",
             carrier="progressive",
         )
+        shown = client.post(
+            f"/admin/evaluation-corpus/jobs/{second_job_uuid}/compare",
+            data={"_csrf": admin.csrf_token},
+            headers={"X-CSRF-Token": admin.csrf_token},
+        )
+        assert shown.status_code == 200
         second_save = client.post(
             f"/admin/evaluation-corpus/jobs/{second_job_uuid}/save",
-            data={"_csrf": admin.csrf_token, "insured_name": "Second Fixture"},
+            data=_label_form(admin.csrf_token, insured_name="Second Fixture"),
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
         assert second_save.status_code == 303
         second_golden = directory / "dec_page_2.json"
         assert second_golden.is_file()
+        second_meta = json.loads(second_golden.read_text(encoding="utf-8"))["_meta"]
+        assert second_meta["labelled_blind"] is False
 
         second_source = directory / "dec_page_2.extracted.json"
         original_files = [second_source, directory / "dec_page_2.pdf"]
         timestamps = [path.stat().st_mtime_ns for path in original_files]
         second_replace = client.post(
             f"/admin/evaluation-corpus/jobs/{second_job_uuid}/save",
-            data={
-                "_csrf": admin.csrf_token,
-                "insured_name": "Replaced Second Fixture",
-                "replace": "on",
-            },
+            data=_label_form(
+                admin.csrf_token, insured_name="Replaced Second Fixture", replace="on"
+            ),
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
@@ -588,12 +620,15 @@ def test_corpus_save_writes_files_without_policy_or_manifest(monkeypatch, tmp_pa
             == "Replaced Second Fixture"
         )
 
-        after = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}?saved=1")
+        second_meta = json.loads(second_golden.read_text(encoding="utf-8"))["_meta"]
+        assert (second_meta["labelled_blind"], second_meta["revised"]) == (False, True)
+
+        after = client.get(f"/admin/evaluation-corpus/jobs/{job_uuid}")
         assert after.status_code == 200
-        assert "Saved PDF" in after.text
-        assert 'value="Edited Golden Name"' in after.text
+        assert 'value="Labelled Name LLC"' in after.text
         assert 'value="REVIEW" selected' in after.text
-        assert 'data-restore-value="Corpus Fixture"' in after.text
+        assert after.text.count('value="none" selected') == 2
+        assert "Corpus Fixture" not in after.text
         with UnitOfWork(client.app.state.runtime.engine) as uow:
             assert uow.session.query(Policy).count() == 0
 
@@ -625,29 +660,47 @@ def test_invalid_or_stale_corpus_edits_preserve_saved_case(monkeypatch, tmp_path
         job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
         url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
         headers = {"X-CSRF-Token": admin.csrf_token, "HX-Request": "true"}
-        form = {"_csrf": admin.csrf_token, "insured_name": "Example LLC", "golden_version": ""}
+        form = _label_form(admin.csrf_token, golden_version="")
         invalid = {
             **form,
-            "coverages_present": "1",
+            "section_coverages": "listed",
             "coverages.0.coverage_code": "COMP",
             "coverages.0.deductible": "invalid",
         }
-        for action, target in (("expected", "corpus-json-panes"), ("save", "corpus-feedback")):
+        for action in ("compare", "save"):
             result = client.post(f"{url}/{action}", data=invalid, headers=headers)
             assert result.status_code == 422
-            assert f'id="{target}"' in result.text
-            assert "deductible" in result.text
+            assert "Coverages 1 deductible" in result.text
+            assert "Pipeline outcome" not in result.text
             bad_outcome = client.post(
                 f"{url}/{action}", data={**form, "expected_disposition": "invalid"}, headers=headers
             )
             assert bad_outcome.status_code == 422
+        # An untouched form, or one with a section nobody checked, is not a golden.
+        untouched = client.post(
+            f"{url}/save", data={"_csrf": admin.csrf_token, "golden_version": ""}, headers=headers
+        )
+        assert untouched.status_code == 422
+        for section in ("Policy", "Vehicles", "Coverages", "Expected disposition"):
+            assert f"<div>{section} ·" in untouched.text
+        for change in (
+            {"section_vehicles": ""},
+            {"section_vehicles": "listed"},
+            {"vehicles.0.vin": "1" * 17},
+            {"expected_disposition": ""},
+            {"effective_date": "soon"},
+        ):
+            assert (
+                client.post(f"{url}/save", data={**form, **change}, headers=headers).status_code
+                == 422
+            )
         assert not list((tmp_path / "private-corpus").rglob("*.json"))
         saved = client.post(f"{url}/save", data=form, headers=headers)
         assert saved.status_code == 204
         assert saved.headers["HX-Redirect"] == "/admin/evaluation-corpus?all_saved=1"
         golden = tmp_path / "private-corpus" / "progressive" / "declarations_page" / "dec_page.json"
         before = golden.read_bytes()
-        for action, target in (("expected", "corpus-json-panes"), ("save", "corpus-feedback")):
+        for action in ("compare", "save"):
             stale = client.post(
                 f"{url}/{action}",
                 data={**form, "insured_name": "Old", "replace": "1"},
@@ -655,12 +708,61 @@ def test_invalid_or_stale_corpus_edits_preserve_saved_case(monkeypatch, tmp_path
             )
             assert stale.status_code == 409
             assert "Reopen" in stale.text
-            assert f'id="{target}"' in stale.text
         assert golden.read_bytes() == before
         golden.write_text('{"policy":{"insured_name":"Wrong case"}}', encoding="utf-8")
         reopened = client.get(url)
         assert "missing or changed" in reopened.text
         assert "Wrong case" not in reopened.text
+
+
+def test_a_golden_in_the_earlier_format_is_labelled_again_from_a_blank_form(monkeypatch, tmp_path):
+    db_path = tmp_path / "corpus-earlier.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def _patched(*args, **kwargs):
+        return (
+            {"document_type": "declarations_page", "policy": {"insured_name": "Pipeline Copy"}},
+            {"source": "test"},
+            None,
+        )
+
+    monkeypatch.setattr("core.extraction_service.ExtractionService.process_pdf", _patched)
+    admin = _session(init_db(str(db_path)), role="admin", email="admin@example.com")
+    settings = _settings(extraction_jobs_inline_enabled=True)
+    with TestClient(create_app(settings, rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", admin.raw_token)
+        job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
+        url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
+        headers = {"X-CSRF-Token": admin.csrf_token}
+        client.post(f"{url}/save", data=_label_form(admin.csrf_token), headers=headers)
+        golden = tmp_path / "private-corpus" / "progressive" / "declarations_page" / "dec_page.json"
+        golden.write_text(
+            json.dumps({"_meta": {"carrier": "progressive"}, "policy": {"insured_name": "Copied"}}),
+            encoding="utf-8",
+        )
+        with UnitOfWork(client.app.state.runtime.engine) as uow:
+            job = uow.session.query(Job).filter_by(job_uuid=job_uuid).one()
+            digest = hashlib.sha256(golden.read_bytes()).hexdigest()
+            job.result_summary_json = {**job.result_summary_json, "corpus_golden_sha256": digest}
+            uow.commit()
+
+        page = client.get(url)
+        assert "earlier format" in page.text
+        assert 'name="insured_name" value=""' in page.text
+        assert "Copied" not in page.text
+        assert 'value="listed" checked' not in page.text
+
+        saved = client.post(
+            f"{url}/save",
+            data=_label_form(admin.csrf_token, replace="1"),
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+        meta = json.loads(golden.read_text(encoding="utf-8"))["_meta"]
+        assert meta["schema_version"] == 2
+        assert (meta["labelled_blind"], meta["revised"]) == (False, False)
 
 
 def test_corpus_can_label_a_non_extractable_snapshot(monkeypatch, tmp_path):
@@ -683,11 +785,10 @@ def test_corpus_can_label_a_non_extractable_snapshot(monkeypatch, tmp_path):
         job_uuid = _upload_corpus_job(client, admin, carrier="progressive")
         url = f"/admin/evaluation-corpus/jobs/{job_uuid}"
         page = client.get(url)
-        assert 'name="expected_disposition" required' in page.text
-        assert 'name="insured_name"' not in page.text
+        assert page.status_code == 200
         saved = client.post(
             f"{url}/save",
-            data={"_csrf": admin.csrf_token, "expected_disposition": "BLOCK"},
+            data=_label_form(admin.csrf_token, expected_disposition="BLOCK"),
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
@@ -695,7 +796,7 @@ def test_corpus_can_label_a_non_extractable_snapshot(monkeypatch, tmp_path):
         golden = tmp_path / "private-corpus" / "progressive" / "declarations_page" / "dec_page.json"
         payload = json.loads(golden.read_text(encoding="utf-8"))
         assert payload["_meta"]["expected_disposition"] == "BLOCK"
-        assert payload["extractable"] is False
+        assert "extractable" not in payload
         with UnitOfWork(client.app.state.runtime.engine) as uow:
             assert uow.session.query(Policy).count() == 0
 
@@ -724,7 +825,7 @@ def test_corpus_save_moves_on_to_the_next_document_to_review(monkeypatch, tmp_pa
     def _save(client, job_uuid):
         return client.post(
             f"/admin/evaluation-corpus/jobs/{job_uuid}/save",
-            data={"_csrf": admin.csrf_token},
+            data=_label_form(admin.csrf_token),
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
@@ -791,7 +892,7 @@ def test_corpus_save_skips_documents_whose_files_expired(monkeypatch, tmp_path):
 
         saved = client.post(
             f"/admin/evaluation-corpus/jobs/{newest}/save",
-            data={"_csrf": admin.csrf_token},
+            data=_label_form(admin.csrf_token),
             headers={"X-CSRF-Token": admin.csrf_token},
             follow_redirects=False,
         )
@@ -827,3 +928,18 @@ def test_corpus_private_save_without_env_fails(monkeypatch, tmp_path):
     payload = upload.json()
     blob = json.dumps(payload)
     assert "EXTRACTION_PRIVATE_ACCURACY_ROOT" in blob
+
+
+def test_the_comparison_shows_the_outcome_the_evaluation_would_score():
+    from core.application.evaluation_corpus import label_from_form
+    from modules.extraction.evaluation.live_runner import _case_disposition
+    from policyextract.testing import demo_result
+    from web.presenters.evaluation_corpus import present_corpus_comparison
+
+    payload = demo_result().payload
+    label = label_from_form([("expected_disposition", "REVIEW")], complete=False)
+
+    comparison = present_corpus_comparison(extracted=payload, label=label, carrier="default")
+
+    assert comparison.outcome == _case_disposition(payload, None) == "PASS"
+    assert comparison.expected_outcome == "REVIEW"

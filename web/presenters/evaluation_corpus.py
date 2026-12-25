@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import uuid4
@@ -10,6 +11,8 @@ from core.application.dto.extraction_review import ExtractionReviewRead
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
 from core.application.evaluation_corpus import (
     CORPUS_UPLOAD_MAX_FILES,
+    GOLDEN_POLICY_FIELDS,
+    compare_corpus_payloads,
     corpus_product_types,
     extractable_document_types,
 )
@@ -50,7 +53,6 @@ class CorpusJobView:
     document_type: str
     carrier: str
     tier: str
-    compare_mode: str
     golden_version: str
 
 
@@ -67,7 +69,6 @@ class CorpusIntakeView:
     product_options: tuple[CorpusOption, ...]
     document_options: tuple[CorpusOption, ...]
     tier_options: tuple[CorpusOption, ...]
-    compare_options: tuple[CorpusOption, ...]
     scanned_options: tuple[CorpusOption, ...]
     queue: tuple[CorpusQueueRow, ...]
     max_pages: int = DEFAULT_MAX_PDF_PAGES
@@ -99,7 +100,6 @@ def present_corpus_intake(
     selected_policy_type: str = "commercial_auto",
     selected_document_type: str = "declarations_page",
     selected_tier: str = "private",
-    selected_compare_mode: str = "structured",
     selected_scanned: str = "false",
 ) -> CorpusIntakeView:
     max_bytes_label = f"{max_bytes // (1024 * 1024)} MiB"
@@ -157,12 +157,6 @@ def present_corpus_intake(
             for value in extractable_document_types()
         ),
         tier_options=(CorpusOption("private", "Private holdout", selected_tier == "private"),),
-        compare_options=(
-            CorpusOption(
-                "structured", "Structured coverages", selected_compare_mode == "structured"
-            ),
-            CorpusOption("flat", "Flat / COI summary", selected_compare_mode == "flat"),
-        ),
         scanned_options=(
             CorpusOption("false", "Native / searchable", selected_scanned != "true"),
             CorpusOption("true", "Scanned", selected_scanned == "true"),
@@ -186,29 +180,28 @@ def present_corpus_job(detail: ExtractionJobDetail) -> CorpusJobView:
         document_type=str(corpus.get("document_type") or ""),
         carrier=str(corpus.get("carrier") or ""),
         tier=str(corpus.get("tier") or ""),
-        compare_mode=str(corpus.get("compare_mode") or ""),
         golden_version=str(detail.snapshot.result_summary.get("corpus_golden_sha256") or ""),
     )
 
 
 @dataclass(frozen=True)
-class CorpusDiffRow:
+class CorpusDifference:
     field: str
-    status: str
-    expected: str
-    actual: str
-    message: str
+    label: str
+    pipeline: str
+    critical: bool
 
 
 @dataclass(frozen=True)
-class CorpusJsonPanes:
-    extracted_json: str
-    expected_json: str
-    diff_rows: tuple[CorpusDiffRow, ...]
-    mismatch_count: int
+class CorpusComparison:
     outcome: str
-    extracted_fields: tuple[tuple[str, str], ...]
-    changes: tuple[tuple[str, str, str], ...]
+    expected_outcome: str
+    reasons: tuple[str, ...]
+    differences: tuple[CorpusDifference, ...]
+    matched_count: int
+    pipeline_fields: tuple[tuple[str, str], ...]
+    pipeline_json: str
+    label_json: str
 
 
 # Form field sets have no display order. Show identifiers before limits and details.
@@ -232,7 +225,7 @@ _FIELD_ORDER = {
 
 
 def _display_fields(payload):
-    """Compare the fields the reviewer can edit, apart from model diagnostics."""
+    """The pipeline's answer in reading order, apart from model diagnostics."""
     from core.application.extraction_review import (
         REVIEW_POLICY_OVERRIDE_FIELDS,
         coverage_drafts_from_payload,
@@ -275,50 +268,63 @@ def _fmt_json_value(value) -> str:
     return text or "—"
 
 
-def present_corpus_json_panes(
-    *,
-    extracted: Mapping[str, object],
-    expected: Mapping[str, object],
-    carrier: str,
-) -> CorpusJsonPanes:
-    import json
+def _check_label(field: str) -> str:
+    """Turn a score field such as ``coverages.COMP.limits.per_person`` into words."""
+    parts = [part for part in field.split(".") if part not in {"policy", "coverages", "limits"}]
+    words = [part if part.isupper() else part.replace("_", " ") for part in parts]
+    return " · ".join(words).replace("vin", "VIN")
 
-    from core.application.evaluation_corpus import (
-        build_extracted_payload,
-        compare_corpus_payloads,
-    )
+
+def present_corpus_comparison(
+    *, extracted: Mapping[str, object], label: Mapping[str, object], carrier: str
+) -> CorpusComparison:
     from core.application.extraction_review import sanitize_extraction_payload
+    from policyextract.validation import derive_system_review_from_payload
 
-    extracted_payload = build_extracted_payload(sanitize_extraction_payload(extracted))
-    expected_payload = dict(expected)
-    comparison = compare_corpus_payloads(extracted_payload, expected_payload, carrier=carrier)
-    rows = tuple(
-        CorpusDiffRow(
-            field=check.field,
-            status=check.status,
-            expected=_fmt_json_value(check.expected),
-            actual=_fmt_json_value(check.actual),
-            message=check.message or "",
-        )
-        for check in comparison.checks
-    )
-    before, after = _display_fields(extracted_payload), _display_fields(expected_payload)
-    return CorpusJsonPanes(
-        outcome=str((expected_payload.get("_meta") or {}).get("expected_disposition") or ""),
-        extracted_fields=tuple(before.items()),
-        changes=tuple(
-            (label, before.get(label, "—"), after.get(label, "—"))
-            for label in (before | after)
-            if before.get(label) != after.get(label)
+    payload = sanitize_extraction_payload(extracted)
+    checks = compare_corpus_payloads(payload, label, carrier=carrier).checks
+    review = derive_system_review_from_payload(extracted)
+    return CorpusComparison(
+        outcome=review.disposition,
+        expected_outcome=str(label["_meta"]["expected_disposition"]),
+        reasons=tuple(code.replace("_", " ").capitalize() for code in review.reason_codes),
+        differences=tuple(
+            CorpusDifference(
+                field=_check_label(check.field),
+                label=_fmt_json_value(check.expected),
+                pipeline=_fmt_json_value(check.actual),
+                critical=check.critical,
+            )
+            for check in checks
+            if not check.matched
         ),
-        extracted_json=json.dumps(extracted_payload, indent=2, default=str, sort_keys=True),
-        expected_json=json.dumps(expected_payload, indent=2, default=str, sort_keys=True),
-        diff_rows=rows,
-        mismatch_count=sum(1 for row in rows if row.status != "correct"),
+        matched_count=sum(check.matched for check in checks),
+        pipeline_fields=tuple(_display_fields(payload).items()),
+        pipeline_json=json.dumps(payload, indent=2, default=str, sort_keys=True),
+        label_json=json.dumps(label, indent=2, default=str, sort_keys=True),
     )
 
 
-def present_corpus_review(review: ExtractionReviewRead):
+@dataclass(frozen=True)
+class CorpusReviewView:
+    review: object
+    policy_fields: tuple
+    sections: Mapping[str, str]
+    outcome: str
+    labelled: bool
+
+
+def present_corpus_review(review: ExtractionReviewRead, label: Mapping | None) -> CorpusReviewView:
     from web.presenters.process_policies import present_process_policies_review
 
-    return present_process_policies_review(review)
+    view = present_process_policies_review(review)
+    fields = {field.name: field for field in view.editable_policy_fields}
+    return CorpusReviewView(
+        review=view,
+        policy_fields=tuple(
+            fields[name] for name, _label, _type in GOLDEN_POLICY_FIELDS if name in fields
+        ),
+        sections=dict((label or {}).get("sections") or {}),
+        outcome=str((label or {}).get("expected_disposition") or ""),
+        labelled=label is not None,
+    )

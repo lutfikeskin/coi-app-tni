@@ -1,18 +1,29 @@
-{% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
+{% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_coverage_editor %}
+{% set review = case.review %}
+{% macro section_answer(name, what) -%}
+<label class="corpus-answer">
+  <span>{{ what }} on the document</span>
+  <select name="section_{{ name }}">
+    {% for value, label in [('', 'Not checked yet'), ('listed', 'All listed'), ('none', 'None on document')] %}
+    <option value="{{ value }}"{% if case.sections.get(name, '') == value %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+</label>
+{%- endmacro %}
 <section id="evaluation-corpus-review" class="review-workspace corpus-workspace" aria-label="Golden case review">
-  {% if request.query_params.get('saved') == '1' and job.status == 'saved' %}
-  <p class="form-notice notice-success" role="status">Saved PDF, extracted JSON, expected JSON, and a manifest stub. The accuracy manifest was not changed.</p>
-  {% elif request.query_params.get('previous_saved') == '1' %}
+  {% if request.query_params.get('previous_saved') == '1' %}
   <p class="form-notice notice-success" role="status">Saved the previous document to the corpus. This is the next one waiting for review.</p>
   {% endif %}
   {% if not review.available %}
   <div class="form-notice notice-warning" role="alert"><strong>Review unavailable</strong> {{ review.unavailable_reason }}</div>
   {% else %}
+  {% if job.status == 'saved' and not case.labelled %}
+  <p class="form-notice notice-warning" role="status">This golden uses the earlier format, which started from the pipeline result. Label the document again from the PDF; saving replaces it.</p>
+  {% endif %}
   <div class="corpus-meta">
     <span>{{ (job.carrier or "Unknown carrier") | title }}</span>
-    <span>{{ (job.policy_type or review.policy_type) | replace('_', ' ') | title }}</span>
-    <span>{{ (job.document_type or review.document_type) | replace('_', ' ') | title }}</span>
-    <span>{{ job.compare_mode | title }} comparison</span>
+    <span>{{ job.policy_type | replace('_', ' ') | title }}</span>
+    <span>{{ job.document_type | replace('_', ' ') | title }}</span>
     <span>Private holdout</span>
   </div>
   <div class="review-split">
@@ -45,9 +56,9 @@
     <div class="corpus-editor">
       <fieldset class="corpus-switch">
         <legend class="visually-hidden">Review view</legend>
-        {% for value, label in [('extracted', 'Extracted'), ('edit', 'My corrections'), ('changes', 'Changes'), ('json', 'JSON')] %}
+        {% for value, label in [('label', 'My label'), ('pipeline', 'Pipeline result')] %}
         <label>
-          <input class="visually-hidden" type="radio" name="corpus-view" value="{{ value }}" {% if value == 'edit' %}checked{% endif %}>
+          <input class="visually-hidden" type="radio" name="corpus-view" value="{{ value }}" {% if value == 'label' %}checked{% endif %}>
           <span>{{ label }}</span>
         </label>
         {% endfor %}
@@ -55,68 +66,55 @@
       <form hx-boost="false" method="post" action="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/save"
         id="evaluation-corpus-review-form" data-dirty-leave
         hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/save" hx-trigger="submit"
-        hx-sync="this:drop" hx-target="#corpus-feedback" hx-swap="outerHTML"
-        hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false">
+        hx-sync="this:drop" hx-target="#corpus-feedback" hx-swap="innerHTML"
+        hx-status:409="swap:innerHTML push:false" hx-status:422="swap:innerHTML push:false">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="golden_version" value="{{ job.golden_version }}">
-        <div class="corpus-scroll corpus-extracted">
-          <h2>Extracted data</h2>
-          <p class="section-empty">Pipeline outcome <strong>{{ review.system_review_disposition }}</strong></p>
-          {% if review.system_reason_codes %}<p class="section-empty">{{ review.system_reason_codes | map('replace', '_', ' ') | map('capitalize') | join(' · ') }}</p>{% endif %}
-          <dl class="corpus-readout">
-            {% for name, value in json_panes.extracted_fields %}
-            <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
-            {% else %}<div><dt>No editable data</dt><dd>See Pipeline JSON for the full result.</dd></div>{% endfor %}
-          </dl>
-        </div>
-        <div class="corpus-editor-body" hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/expected"
-          hx-trigger="input delay:300ms, change delay:200ms" hx-include="#evaluation-corpus-review-form"
-          hx-sync="this:replace" hx-target="#corpus-json-panes" hx-swap="outerHTML"
-          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false">
-          <div class="corpus-scroll corpus-edit">
-            {% if review.editable_policy_fields %}
-            <section class="corpus-policy" aria-labelledby="review-policy-fields-heading">
-              <h2 id="review-policy-fields-heading">Policy details</h2>
-              <div class="corpus-policy-head" aria-hidden="true"><span>Field</span><span>Extracted</span><span>Expected</span></div>
-              {% for field in review.editable_policy_fields %}
-              <div class="corpus-field{% if field.edited %} is-edited{% endif %}" data-review-field>
-                <label for="review-field-{{ field.name }}">{{ field.label }}</label>
-                <div class="corpus-original">
-                  <span>{{ field.extracted_value or '—' }}</span>
-                  <button type="button" class="field-restore-button" data-restore-field="{{ field.name }}" data-restore-value="{{ field.extracted_value }}" aria-label="Restore {{ field.label }}">Restore</button>
-                </div>
-                <input id="review-field-{{ field.name }}" type="{{ field.input_type }}" name="{{ field.name }}" value="{{ field.value }}" placeholder="Not shown" data-review-field-input>
-              </div>
-              {% endfor %}
-            </section>
-            {% for title, editor, render in [
-              ('Coverages', review.coverage_editor, review_coverage_editor),
-              ('Vehicles', review.vehicle_editor, review_vehicle_editor),
-              ('Drivers', review.driver_editor, review_driver_editor),
-              ('Additional interests', review.interest_editor, review_interest_editor)
-            ] %}
-            {% if editor %}
-            <details class="corpus-group"{% if title == 'Coverages' and editor.rows %} open{% endif %}>
-              <summary>{{ title }} <span>{{ editor.rows | length }}</span></summary>
-              {{ render(editor, corpus=true) if render == review_coverage_editor else render(editor) }}
-            </details>
-            {% endif %}
+        <div class="corpus-scroll corpus-label">
+          <section class="corpus-policy" aria-labelledby="review-policy-fields-heading">
+            <h2 id="review-policy-fields-heading">Policy details</h2>
+            <p class="section-empty">Type only what the PDF shows. Leave a field blank when it is not on the document.</p>
+            <p class="section-empty">Carrier is the brand (GEICO). Underwriter is the legal insurer, often in small print (GEICO Marine Insurance Company). If only the legal name appears, write its brand as Carrier. If no legal insurer appears, leave Underwriter blank.</p>
+            {% for field in case.policy_fields %}
+            <div class="corpus-field">
+              <label for="review-field-{{ field.name }}">{{ field.label }}</label>
+              <input id="review-field-{{ field.name }}" type="{{ field.input_type }}" name="{{ field.name }}" value="{{ field.value }}" maxlength="500" autocomplete="off">
+            </div>
             {% endfor %}
-            {% else %}
-            <p class="section-empty">There are no editable fields for this result. Check Extracted and JSON, then label the expected outcome.</p>
-            {% endif %}
-          </div>
-          <div class="corpus-outcome">
-            <label for="expected-disposition">Expected outcome</label>
-            <select id="expected-disposition" name="expected_disposition"{% if not review.editable_policy_fields %} required{% endif %}>
-              {% for code, label in [('', 'Not labeled'), ('PASS', 'PASS · Accept'), ('REVIEW', 'REVIEW · Ask a person'), ('BLOCK', 'BLOCK · Stop')] %}
-              <option value="{{ code }}"{% if code == json_panes.outcome %} selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
-            <small>Leave unclear details blank and choose REVIEW. Only include facts supported by the PDF.</small>
-          </div>
+            <label class="corpus-answer">
+              <span>Every policy detail is checked against the PDF</span>
+              <input type="checkbox" name="section_policy" value="listed"{% if case.sections.get('policy') %} checked{% endif %}>
+            </label>
+          </section>
+          <details class="corpus-group" open>
+            <summary>Vehicles</summary>
+            {{ section_answer('vehicles', 'Vehicles') }}
+            {{ review_vehicle_editor(review.vehicle_editor, corpus=true) }}
+          </details>
+          <details class="corpus-group" open>
+            <summary>Coverages</summary>
+            {{ section_answer('coverages', 'Coverages') }}
+            {{ review_coverage_editor(review.coverage_editor, corpus=true) }}
+          </details>
         </div>
-        {% include "fragments/evaluation_corpus_json.html" %}
+        <div class="corpus-scroll corpus-pipeline">
+          <h2>Pipeline result</h2>
+          <p class="section-empty">{% if case.labelled %}Compare your label with what the pipeline read.{% else %}Label the document first. The pipeline can be wrong, and seeing its answer makes its mistakes easy to miss. Opening it is recorded with the golden.{% endif %}</p>
+          <button type="button" class="secondary-button"
+            hx-post="/admin/evaluation-corpus/jobs/{{ review.job_uuid }}/compare" hx-include="closest form"
+            hx-sync="this:drop" hx-target="#corpus-comparison" hx-swap="innerHTML"
+            hx-status:409="swap:innerHTML push:false" hx-status:422="swap:innerHTML push:false">Compare with my label</button>
+          <div id="corpus-comparison" aria-live="polite"></div>
+        </div>
+        <div class="corpus-outcome">
+          <label for="expected-disposition">Expected outcome</label>
+          <select id="expected-disposition" name="expected_disposition">
+            {% for code, label in [('', 'Not chosen yet'), ('PASS', 'PASS · Accept'), ('REVIEW', 'REVIEW · Ask a person'), ('BLOCK', 'BLOCK · Stop')] %}
+            <option value="{{ code }}"{% if code == case.outcome %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <small>REVIEW when the PDF leaves something unclear, such as which vehicle a deductible covers.</small>
+        </div>
         <div id="corpus-feedback" role="status"></div>
         <footer class="corpus-save">
           {% if job.status == "saved" %}

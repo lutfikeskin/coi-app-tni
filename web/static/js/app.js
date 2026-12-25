@@ -141,26 +141,10 @@
     select.value = selected;
   });
 
-  // The corpus form saves only on submit. Previews never advance its baseline.
+  // The corpus form saves only on submit. An edit makes shown errors and differences stale.
   document.addEventListener('input', (event) => {
     const form = event.target.closest('#evaluation-corpus-review-form');
-    if (!form) return;
-    form.querySelector('#corpus-feedback')?.replaceChildren();
-    const field = event.target.closest('.corpus-field');
-    if (field) field.classList.toggle('is-edited', event.target.value !== field.querySelector('[data-restore-value]').dataset.restoreValue);
-  });
-  document.addEventListener('htmx:before:request', (event) => {
-    const ctx = event.detail.ctx;
-    if (ctx.sourceElement?.matches('.corpus-editor-body')) {
-      ctx.corpusSnapshot = window.TNIFormSerialize.serializeForm(ctx.sourceElement.closest('form'));
-    }
-  });
-  document.addEventListener('htmx:before:swap', (event) => {
-    const ctx = event.detail.ctx;
-    if (ctx.corpusSnapshot !== undefined &&
-        ctx.corpusSnapshot !== window.TNIFormSerialize.serializeForm(ctx.sourceElement.closest('form'))) {
-      event.preventDefault();
-    }
+    form?.querySelectorAll('#corpus-feedback, #corpus-comparison').forEach((pane) => pane.replaceChildren());
   });
   document.addEventListener('htmx:after:request', (event) => {
     const ctx = event.detail.ctx;
@@ -239,7 +223,7 @@
     const idx = siblingRows.indexOf(row);
     const nextRow = siblingRows[idx + 1] || siblingRows[idx - 1] || null;
     row.remove();
-    editor?.closest('.corpus-editor-body')?.dispatchEvent(new Event('input', { bubbles: true }));
+    editor?.closest('#evaluation-corpus-review-form')?.dispatchEvent(new Event('input', { bubbles: true }));
     const target = nextRow?.querySelector(removeSelector)
       || nextRow?.querySelector('input, select, textarea, button')
       || editor?.querySelector(addSelector);

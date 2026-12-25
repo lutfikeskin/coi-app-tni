@@ -24,26 +24,18 @@ from core.application.errors import (
 )
 from core.application.evaluation_corpus import (
     CORPUS_UPLOAD_MAX_FILES,
-    build_expected_payload,
-    intake_from_corpus_metadata,
     private_corpus_configured,
     validate_corpus_intake,
-)
-from core.application.extraction_review import (
-    ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS,
-    parse_review_collection_overrides,
-    sanitize_extraction_payload,
 )
 from core.application.job_operations import JobIdempotencyConflictError
 from core.application.pdf_upload import validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
-from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
 from web.htmx import HTMX_VARY_HEADERS, is_htmx_request, wants_partial_page
 from web.pdfjs import pdfjs_available
 from web.presenters.evaluation_corpus import (
+    present_corpus_comparison,
     present_corpus_intake,
     present_corpus_job,
-    present_corpus_json_panes,
     present_corpus_review,
 )
 from web.routes.shell import build_shell_context
@@ -51,17 +43,6 @@ from web.security.authorization import require_http_capability
 
 router = APIRouter(tags=["evaluation-corpus"])
 templates = Jinja2Templates(directory="web/templates")
-
-_FORM_RESERVED = frozenset({"_csrf", "idempotency_key", "expected_draft_version", "replace"})
-_COLLECTION_PREFIXES = ("vehicles.", "drivers.", "coverages.", "interests.")
-_COLLECTION_MARKERS = frozenset(
-    {
-        "vehicles_present",
-        "drivers_present",
-        "coverages_present",
-        "interests_present",
-    }
-)
 
 
 def _per_file_idempotency_key(request_key: str, file_sha256: str) -> str:
@@ -102,7 +83,6 @@ def _intake_page(
     selected_policy_type: str = "commercial_auto",
     selected_document_type: str = "declarations_page",
     selected_tier: str = "private",
-    selected_compare_mode: str = "structured",
     selected_scanned: str = "false",
 ):
     settings = request.app.state.web_settings
@@ -118,7 +98,6 @@ def _intake_page(
         selected_policy_type=selected_policy_type,
         selected_document_type=selected_document_type,
         selected_tier=selected_tier,
-        selected_compare_mode=selected_compare_mode,
         selected_scanned=selected_scanned,
     )
     shell = build_shell_context(request, context)
@@ -170,7 +149,6 @@ async def evaluation_corpus_upload(
     document_type: str = Form(...),
     carrier: str = Form(...),
     tier: str = Form(...),
-    compare_mode: str = Form(...),
     scanned: str = Form("false"),
     state: str = Form(""),
     covers_variants: str = Form(""),
@@ -215,7 +193,7 @@ async def evaluation_corpus_upload(
         carrier=carrier,
         tier=tier,
         scanned=scanned_flag,
-        compare_mode=compare_mode,
+        compare_mode="structured",
         source_filename=uploads[0].filename or "document.pdf",
         state=state,
         covers_variants=covers_variants,
@@ -262,66 +240,6 @@ async def evaluation_corpus_upload(
     return RedirectResponse(f"/admin/evaluation-corpus?{urlencode(query)}", status_code=303)
 
 
-def _policy_overrides_from_form(form) -> dict[str, str]:
-    reserved = _FORM_RESERVED | _COLLECTION_MARKERS
-    overrides: dict[str, str] = {}
-    for key in form:
-        name = str(key)
-        if name in reserved or name.startswith(_COLLECTION_PREFIXES):
-            continue
-        if name in FLAT_LIMIT_POLICY_KEYS:
-            raise ApplicationValidationError("Edit amounts in the coverage editor.")
-        if name not in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS:
-            continue
-        raw = form.get(name)
-        overrides[name] = "" if raw is None else str(raw)
-    return overrides
-
-
-def _collection_overrides_from_form(form):
-    flags = {
-        "vehicles": str(form.get("vehicles_present") or "") == "1",
-        "drivers": str(form.get("drivers_present") or "") == "1",
-        "coverages": str(form.get("coverages_present") or "") == "1",
-        "interests": str(form.get("interests_present") or "") == "1",
-    }
-    if not any(flags.values()):
-        return None
-    return parse_review_collection_overrides(form_items(form), flags=flags)
-
-
-def _corpus_json_view(
-    service, detail, *, policy_overrides=None, collections=None, outcome=None, expected_version=None
-):
-    payloads = service.corpus_review_payloads(
-        str(detail.snapshot.job_id),
-        policy_overrides=policy_overrides,
-        collection_overrides=collections,
-        expected_version=expected_version,
-    )
-    if payloads is None:
-        raise ApplicationValidationError("The extraction snapshot is no longer available.")
-    extracted, edited = payloads
-    corpus = dict(detail.corpus or {})
-    intake = intake_from_corpus_metadata(
-        corpus,
-        source_filename=detail.display_filename or "document.pdf",
-    )
-    expected = build_expected_payload(
-        intake,
-        extracted=sanitize_extraction_payload(extracted),
-        edited=sanitize_extraction_payload(edited),
-        expected_disposition=outcome
-        if outcome is not None
-        else (edited.get("_meta") or {}).get("expected_disposition", ""),
-    )
-    return present_corpus_json_panes(
-        extracted=extracted,
-        expected=expected,
-        carrier=intake.carrier,
-    )
-
-
 @router.get("/admin/evaluation-corpus/jobs/{job_uuid}", response_class=HTMLResponse)
 def evaluation_corpus_job_page(
     job_uuid: str,
@@ -343,16 +261,15 @@ def evaluation_corpus_job_page(
             review = service.get_corpus_review_for_job(job_uuid)
             if review is None:
                 raise ResourceNotFoundError("Evaluation corpus job was not found.")
-            json_panes = _corpus_json_view(service, detail) if review.available else None
+            label = service.saved_corpus_label(job_uuid) if review.available else None
         else:
             review = None
     if review is not None:
         shell = build_shell_context(request, context)
         shell.update(
             page_title=review.display_filename,
-            review=present_corpus_review(review),
+            case=present_corpus_review(review, label),
             job=present_corpus_job(detail),
-            json_panes=json_panes,
             pdfjs_available=pdfjs_available(),
         )
         return templates.TemplateResponse(
@@ -405,44 +322,43 @@ def evaluation_corpus_job_document(
     )
 
 
-@router.post("/admin/evaluation-corpus/jobs/{job_uuid}/expected", response_class=HTMLResponse)
-async def evaluation_corpus_expected_json(
+@router.post("/admin/evaluation-corpus/jobs/{job_uuid}/compare", response_class=HTMLResponse)
+async def evaluation_corpus_compare(
     job_uuid: str,
     request: Request,
-    context: RequestContext = Depends(require_http_capability(Capability.TELEMETRY_READ)),
+    context: RequestContext = Depends(require_http_capability(Capability.EVALUATION_CORPUS_WRITE)),
 ):
+    """Show the pipeline's answer on request only, so a label starts from the PDF."""
     form = await request.form()
     try:
-        overrides = _policy_overrides_from_form(form)
-        collections = _collection_overrides_from_form(form)
         with request.app.state.runtime.unit_of_work() as uow:
             service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
-            detail = service.corpus_detail(job_uuid)
-            if detail is None:
-                raise ResourceNotFoundError("Evaluation corpus job was not found.")
-            json_panes = _corpus_json_view(
-                service,
-                detail,
-                policy_overrides=overrides,
-                collections=collections,
-                outcome=form.get("expected_disposition"),
+            extracted, label = service.compare_corpus_label(
+                job_uuid,
+                items=form_items(form),
                 expected_version=form.get("golden_version"),
             )
+            carrier = str((service.corpus_detail(job_uuid).corpus or {}).get("carrier") or "")
+            uow.commit()
     except (ApplicationValidationError, StaleVersionError) as exc:
-        return _corpus_error(request, exc, preview=True)
+        return _corpus_error(request, exc)
     return templates.TemplateResponse(
         request=request,
-        name="fragments/evaluation_corpus_json.html",
-        context={"json_panes": json_panes, "csrf_token": request.state.web_session.csrf_token},
+        name="fragments/evaluation_corpus_comparison.html",
+        context={
+            "comparison": present_corpus_comparison(
+                extracted=extracted, label=label, carrier=carrier
+            )
+        },
         headers={"Cache-Control": "private, no-store"},
     )
 
 
-def _corpus_error(request, error, *, preview=False):
+def _corpus_error(request, error):
     return templates.TemplateResponse(
         request=request,
         name="fragments/evaluation_corpus_error.html",
-        context={"error": error, "preview": preview},
+        context={"error": error},
         status_code=409 if isinstance(error, StaleVersionError) else 422,
         headers={"Cache-Control": "private, no-store"},
     )
@@ -456,17 +372,13 @@ async def evaluation_corpus_save(
 ):
     form = await request.form()
     try:
-        overrides = _policy_overrides_from_form(form)
-        collections = _collection_overrides_from_form(form)
         replace = str(form.get("replace") or "").strip().lower() in {"1", "true", "yes", "on"}
         with request.app.state.runtime.unit_of_work() as uow:
             service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
             service.save_corpus_case_for_job(
                 job_uuid,
-                policy_overrides=overrides,
-                collection_overrides=collections,
+                items=form_items(form),
                 replace=replace,
-                expected_disposition=form.get("expected_disposition"),
                 expected_version=form.get("golden_version"),
             )
             uow.commit()

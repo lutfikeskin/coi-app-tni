@@ -207,15 +207,27 @@ def _disposition_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     ``silent_critical_error_count`` counts the PASS cases that do have one: a wrong
     value that nothing sent to review. ``ERROR`` is a pipeline error with no payload.
     Cases recorded without a disposition (older reports) count as ``UNKNOWN``.
+
+    ``expected_dispositions`` compares the cases whose golden says what the review
+    should do. ``missed_review_count`` is the dangerous side: the golden asks for
+    REVIEW or BLOCK and the system passed the document.
     """
     counts = dict.fromkeys((*_DISPOSITIONS, _UNKNOWN_DISPOSITION), 0)
     silent = 0
+    expected = {"labelled_count": 0, "match_count": 0, "missed_review_count": 0}
     for case in cases:
         disposition = str(case.get("disposition") or _UNKNOWN_DISPOSITION).upper()
         disposition = disposition if disposition in counts else _UNKNOWN_DISPOSITION
         counts[disposition] += 1
         if disposition == _DISPOSITIONS[0] and not case.get("passed"):
             silent += 1
+        wanted = case.get("expected_disposition")
+        if wanted:
+            expected["labelled_count"] += 1
+            expected["match_count"] += disposition == wanted
+            expected["missed_review_count"] += (
+                disposition == _DISPOSITIONS[0] and wanted != _DISPOSITIONS[0]
+            )
     total = len(cases)
     passes, reviews, blocks, errors = (counts[name] for name in _DISPOSITIONS)
     return {
@@ -226,6 +238,7 @@ def _disposition_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "error_rate": _ratio(errors, total),
         "pass_precision": _ratio(passes - silent, passes),
         "silent_critical_error_count": silent,
+        "expected_dispositions": expected,
     }
 
 
@@ -485,6 +498,13 @@ def _render_markdown(report: dict) -> str:
                 + ", ".join(f"{name} `{disposition_counts.get(name)}`" for name in _DISPOSITIONS)
                 + f"; PASS precision `{metrics.get('pass_precision')}`, "
                 f"silent critical errors `{metrics.get('silent_critical_error_count')}`",
+            )
+        expected = metrics.get("expected_dispositions") or {}
+        if expected.get("labelled_count"):
+            lines.append(
+                f"- Expected outcomes: `{expected['match_count']}` of "
+                f"`{expected['labelled_count']}` matched, "
+                f"`{expected['missed_review_count']}` passed instead of going to review"
             )
         correction_burden = metrics.get("correction_burden") or {}
         if correction_burden:

@@ -75,6 +75,7 @@ _TRACKED_METRIC_KEYS = (
     "error_rate",
     "pass_precision",
     "silent_critical_error_count",
+    "expected_dispositions",
     "available_case_count",
     "complete_case_set",
     "coverage_error_count",

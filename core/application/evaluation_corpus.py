@@ -9,10 +9,17 @@ import re
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from core.application.errors import ApplicationValidationError, FieldError
+from core.application.policy_collection_edits import (
+    eligible_coverage_vins,
+    parse_coverage_rows,
+    parse_vehicle_rows,
+)
+from core.extraction_compare import LABELLED_SCHEMA_VERSION, is_labelled_golden
 from policyextract.products.product_profiles import registered_product_types
 from policyextract.taxonomy import DOCUMENT_TYPES
 
@@ -24,6 +31,20 @@ CORPUS_REPO_ROOT_ENV = "EVALUATION_CORPUS_REPO_ROOT"
 
 CORPUS_TIERS = frozenset({"sanitized", "private"})
 COMPARE_MODES = frozenset({"structured", "flat"})
+
+# What a person reads from the PDF for a golden. Summary limits follow from the
+# coverage rows, so they are not asked for twice.
+GOLDEN_POLICY_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("policy_number", "Policy number", "text"),
+    ("insured_name", "Insured name", "text"),
+    ("carrier_name", "Carrier", "text"),
+    ("underwriter_name", "Underwriter", "text"),
+    ("effective_date", "Effective date", "date"),
+    ("expiration_date", "Expiration date", "date"),
+)
+GOLDEN_VEHICLE_FIELDS = ("vin", "year", "make", "model")
+GOLDEN_OUTCOMES = ("PASS", "REVIEW", "BLOCK")
+SECTION_LISTED, SECTION_NONE = "listed", "none"
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _SAFE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
@@ -292,22 +313,25 @@ def build_corpus_destination(
     )
 
 
+def _intake_meta(intake: CorpusIntake) -> dict[str, Any]:
+    return {
+        "carrier": intake.carrier,
+        "document_type": intake.document_type,
+        "policy_type": intake.policy_type,
+        "compare_mode": intake.compare_mode,
+        "state": intake.state,
+        "covers_variants": list(intake.covers_variants),
+        "known_issues": list(intake.known_issues),
+    }
+
+
 def build_golden_meta(
     intake: CorpusIntake,
     extracted: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload = extracted or {}
     fingerprint = payload.get("variant_fingerprint") or payload.get("layout_fingerprint") or ""
-    return {
-        "carrier": intake.carrier,
-        "document_type": intake.document_type,
-        "policy_type": intake.policy_type,
-        "compare_mode": intake.compare_mode,
-        "layout_fingerprint": fingerprint,
-        "state": intake.state,
-        "covers_variants": list(intake.covers_variants),
-        "known_issues": list(intake.known_issues),
-    }
+    return {**_intake_meta(intake), "layout_fingerprint": fingerprint}
 
 
 def build_extracted_payload(pipeline_result: Mapping[str, Any]) -> dict[str, Any]:
@@ -321,17 +345,94 @@ def build_expected_payload(
     *,
     extracted: Mapping[str, Any],
     edited: Mapping[str, Any] | None = None,
-    expected_disposition: str = "",
 ) -> dict[str, Any]:
-    source = edited if edited is not None else extracted
-    payload = dict(source)
-    payload.pop("_meta", None)
-    payload["_meta"] = build_golden_meta(intake, extracted)
-    if expected_disposition:
-        if expected_disposition not in {"PASS", "REVIEW", "BLOCK"}:
-            raise ApplicationValidationError("Choose a valid expected outcome.")
-        payload["_meta"]["expected_disposition"] = expected_disposition
-    return payload
+    source = dict(edited if edited is not None else extracted)
+    if is_labelled_golden(source):
+        return {**source, "_meta": {**source["_meta"], **_intake_meta(intake)}}
+    source["_meta"] = build_golden_meta(intake, extracted)
+    return source
+
+
+def label_from_form(items: list[tuple[str, str]], *, complete: bool = True) -> dict[str, Any]:
+    """Turn the review form into a golden: what the person read, and nothing else.
+
+    ``complete`` refuses a form with a section nobody checked. Without it, the
+    unchecked sections stay out of ``sections`` and are not scored.
+    """
+    form = dict(items)
+    errors: list[FieldError] = []
+    sections: dict[str, str] = {}
+
+    policy = {name: form.get(name, "").strip() for name, _label, _type in GOLDEN_POLICY_FIELDS}
+    for name, value in policy.items():
+        if len(value) > 500:
+            errors.append(FieldError(name, "Limit is 500 characters."))
+        if value and name.endswith("_date"):
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                errors.append(FieldError(name, "Enter a date."))
+    if form.get("section_policy") == SECTION_LISTED:
+        sections["policy"] = SECTION_LISTED
+    elif complete:
+        errors.append(FieldError("policy", "Confirm the policy details against the PDF."))
+
+    vehicles = parse_vehicle_rows(items)
+    coverages = parse_coverage_rows(
+        items,
+        eligible_vins=eligible_coverage_vins(row["vin"] for row in vehicles.normalized),
+        as_printed=True,
+    )
+    for name, parsed in (("vehicles", vehicles), ("coverages", coverages)):
+        if parsed.collection_error:
+            errors.append(FieldError(name, parsed.collection_error))
+        errors.extend(
+            FieldError(f"{name}.{index + 1}.{field}", message)
+            for index, row in sorted(parsed.errors.items())
+            for field, message in row.items()
+        )
+        answer = form.get(f"section_{name}")
+        if answer == SECTION_LISTED and not parsed.drafts:
+            errors.append(FieldError(name, "Add what the PDF lists, or choose None on document."))
+        elif answer == SECTION_NONE and parsed.drafts:
+            errors.append(FieldError(name, "Remove the rows, or choose All listed."))
+        elif answer in {SECTION_LISTED, SECTION_NONE}:
+            sections[name] = answer
+        elif complete:
+            errors.append(FieldError(name, "Say whether the PDF lists any."))
+
+    outcome = form.get("expected_disposition", "")
+    if outcome not in GOLDEN_OUTCOMES and (complete or outcome):
+        errors.append(FieldError("expected_disposition", "Choose the expected outcome."))
+    if errors:
+        raise ApplicationValidationError(
+            "Finish the golden before saving." if complete else "Correct the fields below.",
+            field_errors=tuple(errors),
+        )
+    return {
+        "_meta": {
+            "schema_version": LABELLED_SCHEMA_VERSION,
+            "sections": sections,
+            "expected_disposition": outcome,
+        },
+        "policy": policy,
+        "vehicles": [
+            {field: row[field] for field in GOLDEN_VEHICLE_FIELDS} for row in vehicles.normalized
+        ],
+        "coverages": [_golden_coverage(row) for row in coverages.normalized],
+    }
+
+
+def _golden_coverage(row: Mapping[str, Any]) -> dict[str, Any]:
+    golden = {
+        "coverage_code": row["coverage_code"],
+        "vehicle_vin": row["vehicle_vin"],
+        "limits": {name: value for name, value in row["limits"].items() if value is not None},
+        "deductible": row["deductible"],
+    }
+    if row["limit_descriptor"]:
+        golden["limit_descriptor"] = row["limit_descriptor"]
+    return golden
 
 
 def build_manifest_stub(intake: CorpusIntake, destination: CorpusDestination) -> dict[str, Any]:
@@ -476,7 +577,6 @@ def write_corpus_case(
     replace: bool = False,
     exact_slug: str | None = None,
     golden_only: bool = False,
-    expected_disposition: str = "",
 ) -> CorpusDestination:
     if golden_only and (not replace or not exact_slug):
         raise ApplicationValidationError("A saved corpus case is required for a golden update.")
@@ -502,9 +602,9 @@ def write_corpus_case(
             "A corpus fixture with this name already exists.",
             field_errors=(FieldError("source_filename", "Refusing to overwrite existing files."),),
         )
-    expected_payload = build_expected_payload(
-        intake, extracted=extracted, edited=edited, expected_disposition=expected_disposition
-    )
+    expected_payload = build_expected_payload(intake, extracted=extracted, edited=edited)
+    if is_labelled_golden(expected_payload):
+        expected_payload["_meta"]["source_sha256"] = hashlib.sha256(pdf_bytes).hexdigest()
     contents = [(destination.golden_path, _validated_json_bytes(expected_payload))]
     if not golden_only:
         contents.extend(
@@ -533,56 +633,6 @@ def write_corpus_case(
     return destination
 
 
-_CARRIER_COMPARE_CONFIGS: dict[str, dict[str, Any]] = {
-    "default": {
-        "critical": [
-            "policy_number",
-            "effective_date",
-            "expiration_date",
-            "carrier_name",
-            "insured_name",
-            "liability_limit",
-            "underwriter_name",
-        ],
-        "variable": ["drivers", "vehicles", "coverages"],
-        "skip": [],
-    },
-    "progressive": {
-        "critical": [
-            "policy_number",
-            "effective_date",
-            "expiration_date",
-            "liability_limit",
-            "carrier_name",
-            "underwriter_name",
-            "insured_name",
-        ],
-        "variable": ["drivers", "vehicles"],
-        "skip": ["um_uim_limit", "pip_limit"],
-    },
-    "geico": {
-        "critical": [
-            "policy_number",
-            "insured_name",
-            "carrier_name",
-            "effective_date",
-            "expiration_date",
-            "liability_limit",
-            "cargo_limit",
-            "cargo_deductible",
-            "reefer_limit",
-            "reefer_deductible",
-            "gl_occurrence_limit",
-            "gl_general_aggregate",
-            "gl_products_completed_operations_aggregate",
-            "um_uim_limit",
-        ],
-        "variable": ["vehicles", "drivers"],
-        "skip": ["insured_zip"],
-    },
-}
-
-
 def intake_from_corpus_metadata(
     corpus: Mapping[str, Any],
     *,
@@ -602,12 +652,6 @@ def intake_from_corpus_metadata(
     )
 
 
-def carrier_compare_config(carrier: str) -> dict[str, Any]:
-    key = (carrier or "default").strip().lower()
-    config = _CARRIER_COMPARE_CONFIGS.get(key) or _CARRIER_COMPARE_CONFIGS["default"]
-    return dict(config)
-
-
 def compare_corpus_payloads(
     extracted: Mapping[str, Any],
     expected: Mapping[str, Any],
@@ -615,7 +659,7 @@ def compare_corpus_payloads(
     carrier: str,
 ):
     from core.extraction_canonical import canonicalize_extraction_payload
-    from core.extraction_compare import compare_extraction_details
+    from core.extraction_compare import carrier_compare_config, compare_extraction_details
 
     return compare_extraction_details(
         canonicalize_extraction_payload(dict(extracted)),
