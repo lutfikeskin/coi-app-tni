@@ -114,16 +114,26 @@ class FakeFiles:
     def __init__(self, recorder: Recorder):
         self._recorder = recorder
 
-    def upload(self, *, file):
-        path = Path(file)
+    def upload(self, *, file, config=None):
         number = len(self._recorder.uploads) + 1
-        self._recorder.uploads.append(
-            {
-                "suffix": path.suffix,
-                "content": path.read_bytes().decode("latin-1"),
-                "path": str(path),
-            }
-        )
+        if hasattr(file, "read"):
+            raw = file.read()
+            self._recorder.uploads.append(
+                {
+                    "mime_type": getattr(config, "mime_type", None),
+                    "content": raw.decode("latin-1") if isinstance(raw, bytes) else str(raw),
+                    "in_memory": True,
+                }
+            )
+        else:
+            path = Path(file)
+            self._recorder.uploads.append(
+                {
+                    "mime_type": getattr(config, "mime_type", None),
+                    "content": path.read_bytes().decode("latin-1"),
+                    "in_memory": False,
+                }
+            )
         return SimpleNamespace(name=f"files/synthetic-document-{number}")
 
     def delete(self, *, name):
@@ -162,6 +172,13 @@ def _content(item):
     name = getattr(item, "name", None)
     if isinstance(name, str) and name.startswith("files/"):
         return {"uploaded_file": name}
+    inline = getattr(item, "inline_data", None)
+    if inline is not None:
+        raw = getattr(inline, "data", b"")
+        return {
+            "inline_mime_type": getattr(inline, "mime_type", None),
+            "inline_content": raw.decode("latin-1") if isinstance(raw, bytes) else str(raw),
+        }
     return item
 
 
@@ -254,6 +271,7 @@ def gemini_env(monkeypatch, tmp_path):
     """Fresh SQLite file, fake SDK client, recorded sleeps and log lines, no network."""
     recorder = Recorder()
     monkeypatch.delenv("GEMINI_REQUEST_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("EXTRACTION_INLINE_PDF", raising=False)
 
     def _no_network(*_args, **_kwargs):
         raise AssertionError("Gemini row oracle tests must not open network connections")
@@ -358,6 +376,11 @@ def _observe(env, transport, calls: list[dict], correlation_ids: list[str]) -> d
     # Read before the queries below open a transaction on the caller's session.
     caller_in_transaction = session.in_transaction()
     session.expire_all()
+    normalized_sleeps = []
+    for attempt, duration in enumerate(recorder.sleeps):
+        base = 1.5**attempt
+        assert base <= duration <= base * 1.5, (attempt, duration)
+        normalized_sleeps.append(f"<jittered_backoff:{base:.2f}..{base * 1.5:.2f}>")
     return {
         "calls": calls,
         "api_usage": _table_rows(session, ApiUsage, keep_literal=_keep_budget_latency),
@@ -372,17 +395,10 @@ def _observe(env, transport, calls: list[dict], correlation_ids: list[str]) -> d
         "sdk": {
             "client_constructions": recorder.client_constructions,
             "generate_calls": _normalize(recorder.generate_calls),
-            "uploads": [
-                {
-                    "suffix": upload["suffix"],
-                    "content": upload["content"],
-                    "temp_file_exists_after": os.path.exists(upload["path"]),
-                }
-                for upload in recorder.uploads
-            ],
+            "uploads": list(recorder.uploads),
             "deletes": recorder.deletes,
         },
-        "sleeps": recorder.sleeps,
+        "sleeps": normalized_sleeps,
         "retries": {
             "by_correlation": {cid: transport.retries_for(cid) for cid in correlation_ids},
             "last_call": transport.last_call_retries(),

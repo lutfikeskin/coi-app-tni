@@ -11,6 +11,8 @@ ROUTING_MODEL = "gemini-3.1-flash-lite"
 EXTRACTION_MODEL = "gemini-3.1-flash-lite"
 EXTRACTION_CONTRACT_VERSION = "2026.09.30.1"
 THINKING_LEVEL = "minimal"
+SYSTEM_INSTRUCTION = "You are an expert insurance underwriter and data extraction specialist."
+DEFAULT_MAX_OUTPUT_TOKENS = 32768
 LIBRARY_VERSION = __version__
 
 _CARRIER_HINTS_RESOURCE = files("policyextract.resources").joinpath("carrier_hints.json")

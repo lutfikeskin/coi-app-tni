@@ -74,6 +74,7 @@
           "cached_input_tokens": 0,
           "input_tokens": 800,
           "output_tokens": 40,
+          "thoughts_tokens": 0,
           "total_tokens": 840
         }
       }
@@ -120,7 +121,8 @@
           "model": "gemini-3.1-flash-lite",
           "output_tokens": 40,
           "request_type": "extraction",
-          "retries": 2
+          "retries": 2,
+          "thoughts_tokens": 0
         },
         "status": "success"
       }
@@ -174,7 +176,6 @@
             "type": "OBJECT"
           },
           "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
-          "temperature": 0.0,
           "thinking_config": {
             "thinking_level": "MINIMAL"
           }
@@ -207,7 +208,6 @@
             "type": "OBJECT"
           },
           "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
-          "temperature": 0.0,
           "thinking_config": {
             "thinking_level": "MINIMAL"
           }
@@ -240,7 +240,6 @@
             "type": "OBJECT"
           },
           "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
-          "temperature": 0.0,
           "thinking_config": {
             "thinking_level": "MINIMAL"
           }
@@ -255,7 +254,7 @@
     "uploads": []
   },
   "sleeps": [
-    1.0,
-    1.5
+    "<jittered_backoff:1.00..1.50>",
+    "<jittered_backoff:1.50..2.25>"
   ]
 }

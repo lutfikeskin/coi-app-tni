@@ -58,7 +58,7 @@
     "actor_user_id": 7,
     "cached_input_tokens": 0,
     "completed_at": "<datetime>",
-    "config_fingerprint": "9afdc9c7db474d76",
+    "config_fingerprint": "a6c68b5659849efb",
     "contract_version": "2026.09.30.1",
     "correlation_id": "extract_rows_case_um_bi_csl_only_0",
     "cost": 0.00055,
@@ -74,7 +74,19 @@
     "output_tokens": 200,
     "policy_id": null,
     "quality_flags_json": {
+     "field_grounding_summary": {
+      "found": 5,
+      "not_found": 0,
+      "uncheckable": 0
+     },
      "rejected_coverages": 0,
+     "run_identity": {
+      "cache_version": "<str>",
+      "model_version": null,
+      "product_version": "1.1.0",
+      "provider": "replay",
+      "retry_count": 0
+     },
      "signal_warnings": 0,
      "strategy": {
       "document_kind_hint": "native",
@@ -210,6 +222,7 @@
      {
       "duration_ms": "<int>",
       "metadata": {
+       "finish_reason": "STOP",
        "model": "gemini-3.1-flash-lite"
       },
       "name": "invocation",

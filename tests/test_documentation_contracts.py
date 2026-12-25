@@ -41,7 +41,8 @@ def _tracked_docs():
     return sorted(
         path
         for path in DOCS.rglob("*.md")
-        if not any(path.is_relative_to(directory) for directory in PRIVATE_DIRECTORIES)
+        if path.name not in LOCAL_ONLY_NAMES
+        and not any(path.is_relative_to(directory) for directory in PRIVATE_DIRECTORIES)
     )
 
 

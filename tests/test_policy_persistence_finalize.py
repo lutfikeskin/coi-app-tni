@@ -389,13 +389,23 @@ def test_is_commercial_payload_uses_product_registry_lines_kind(mock_db_session,
 def test_direct_extraction_save_rejects_missing_policy_number_without_integrity_error(
     mock_db_session,
 ):
+    from core.application.errors import ApplicationValidationError
+
     persistence = PolicyPersistenceService(mock_db_session)
     payload = _extraction_payload(policy_number="")
     payload["classification"] = {"policy_type": "commercial_auto", "document_type": "unknown"}
     payload["policy"]["document_type"] = "unknown"
 
-    success, message = persistence.save_policy_from_extraction(payload)
+    with pytest.raises(ApplicationValidationError) as exc:
+        persistence.save_policy_from_extraction(payload)
+    assert any(err.code == "MISSING_POLICY_NUMBER" for err in exc.value.field_errors)
+    assert mock_db_session.query(Policy).count() == 0
 
+    # A non-empty punctuation-only value bypasses presence checks but normalizes empty.
+    punct_payload = _extraction_payload(policy_number="---")
+    punct_payload["classification"] = {"policy_type": "commercial_auto", "document_type": "unknown"}
+    punct_payload["policy"]["document_type"] = "unknown"
+    success, message = persistence.save_policy_from_extraction(punct_payload)
     assert success is False
     assert "policy number" in message.lower()
     assert mock_db_session.query(Policy).count() == 0

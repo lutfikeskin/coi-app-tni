@@ -85,7 +85,8 @@ def test_the_documented_dictionary_keys_are_what_to_dict_returns() -> None:
 
 def test_the_reserved_product_section_is_described_as_empty() -> None:
     text = _subsection("Result shape")
-    assert "| `product_data` | Reserved for product-specific result sections." in text
+    assert "| `product_data` | Optional product-specific result sections" in text
+    assert "`None` for Commercial Auto and Personal Auto." in text
     assert demo_result().product_data is None
     assert demo_result().to_dict()["product_data"] is None
 
@@ -224,13 +225,18 @@ def test_the_budget_example_gives_the_provider_and_the_extractor_one_meter(monke
 
 
 def test_the_disk_claims_name_the_providers_temporary_file() -> None:
-    writers = sorted(name for name, text in _library_sources().items() if "tempfile." in text)
-    assert writers == ["hooks.py", "providers/gemini.py"]
-    assert "FileResultCache" in _library_sources()["hooks.py"]
+    sources = _library_sources()
+    writers = sorted(name for name, text in sources.items() if "tempfile." in text)
+    assert writers == ["hooks.py"]
+    assert "FileResultCache" in sources["hooks.py"]
+    assert "io.BytesIO" in sources["providers/gemini.py"]
     for text in (_using(), WHEEL_README.read_text(encoding="utf-8")):
         flat = _flat(text)
-        assert "`GeminiProvider` writes the PDF to the system temp folder" in flat
-        assert "writes nothing to disk unless" not in flat
+        assert (
+            "`GeminiProvider` sends PDFs inline or uploads them from memory via `io.BytesIO`"
+            " without creating temporary files." in flat
+        )
+        assert "writes the PDF to the system temp folder" not in flat
 
 
 def test_the_reader_limits_say_which_platforms_enforce_the_memory_cap() -> None:

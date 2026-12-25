@@ -94,13 +94,13 @@ The current contract identity is defined in [`policyextract/contract.py`](../pol
 | Thinking level | `minimal` |
 | Contract version | `2026.09.30.1` |
 | Library version | `1.0.0` (`policyextract.__version__`) |
-| Fingerprint | `9afdc9c7db474d76`. Derived from the values above, the digest of the packaged `policyextract/resources/carrier_hints.json` (kept byte-identical to `data/carrier_hints.json` by `tests/library/test_moved_knowledge.py`), and, since Milestone 4, `CATALOG_VERSION`, every enabled product's version, the classifier's `policy_type` enum in its order and its `document_type` enum sorted (both from `CLASSIFICATION_SCHEMA` in `policyextract/prompting/schemas.py`). A library, catalog or product version bump, or a new classifier policy type or document type, changes it; reordering the document types does not (`tests/library/test_contract_fingerprint.py`) |
+| Fingerprint | `a6c68b5659849efb`. Derived from the values above, the digest of the packaged `policyextract/resources/carrier_hints.json` (kept byte-identical to `data/carrier_hints.json` by `tests/library/test_moved_knowledge.py`), and, since Milestone 4, `CATALOG_VERSION`, every enabled product's version, the classifier's `policy_type` enum in its order and its `document_type` enum sorted (both from `CLASSIFICATION_SCHEMA` in `policyextract/prompting/schemas.py`). A library, catalog or product version bump, or a new classifier policy type or document type, changes it; reordering the document types does not (`tests/library/test_contract_fingerprint.py`) |
 
 Each durable `ExtractionRun` is created before a provider call when persistence is available. It records contract/model identity, route, goal, status, bounded step metadata, token/cost/latency totals, and optional saved entity links. It does not store raw PDFs, raw model responses, or sensitive policy values in run metadata. Provider usage is accounted in `api_usage` and grouped by correlation ID.
 
 ## Using the library
 
-`policyextract` can be used without the application: install its wheel, pass it a PDF and a provider, and read back a typed result. The library's own code reads no environment variables and opens no database. It writes nothing to disk except through a cache it is given and one temporary file: `GeminiProvider` writes the PDF to the system temp folder for its upload and deletes it afterwards. Usage, budgets, run records and caching go through hooks the caller may implement. The wheel's own quickstart is [`packaging/policyextract/README.md`](../packaging/policyextract/README.md).
+`policyextract` can be used without the application: install its wheel, pass it a PDF and a provider, and read back a typed result. The library's own code reads no environment variables and opens no database. It writes nothing to disk except through a cache it is given (`FileResultCache`); `GeminiProvider` sends PDFs inline or uploads them from memory via `io.BytesIO` without creating temporary files. Usage, budgets, run records and caching go through hooks the caller may implement. The wheel's own quickstart is [`packaging/policyextract/README.md`](../packaging/policyextract/README.md).
 
 ### Public API
 

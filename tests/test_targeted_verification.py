@@ -330,7 +330,14 @@ def test_pipeline_makes_one_batched_call_and_validates_once_after_it(mock_db_ses
     )
     pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
     assembled = _payload()
-    assembled["policy"]["policy_number"] = "POL-1"
+    assembled["policy"].update(
+        {
+            "policy_number": "POL-1",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+            "insured_name": "Example Trucking LLC",
+        }
+    )
     patches = _pipeline_patches(cache, processor, assembled, COMMERCIAL_AUTO_PROFILE)
     for context in patches:
         context.__enter__()
@@ -393,7 +400,14 @@ def test_ineligible_findings_skip_verifier_and_validate_once(mock_db_session):
 def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_session):
     profile = _CountingCommercialAutoProfile()
     payload = _payload()
-    payload["policy"]["policy_number"] = "POL-1"
+    payload["policy"].update(
+        {
+            "policy_number": "POL-1",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+            "insured_name": "Example Trucking LLC",
+        }
+    )
     original_vin = payload["vehicles"][0]["vin"]
     original_naic = payload["policy"]["naic_number"]
     verifier_response = StructuredGenerationResult(

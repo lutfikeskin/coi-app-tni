@@ -880,15 +880,27 @@ def test_api_error_client_status_codes_are_not_retried(code: int) -> None:
 
 
 def test_httpx2_and_httpx_transport_errors_are_retryable() -> None:
-    import httpx
     import httpx2
 
     provider = gemini.GeminiProvider(client=FakeClient())
-    for exc in (
+    samples: list[Exception] = [
         httpx2.ConnectError("connection reset"),
         httpx2.ReadTimeout("read deadline"),
         httpx2.RemoteProtocolError("server closed"),
-        httpx.ConnectError("connection reset"),
-        httpx.ReadTimeout("read deadline"),
-    ):
+    ]
+    try:
+        import httpx
+    except ModuleNotFoundError:
+        # Isolated wheel venv installs google-genai (httpx2) without httpx; exercise the
+        # httpx MRO branch with a synthetic TransportError class from module "httpx".
+        httpx_transport = type("TransportError", (Exception,), {"__module__": "httpx"})
+        samples.append(httpx_transport("connection reset"))
+    else:
+        samples.extend(
+            (
+                httpx.ConnectError("connection reset"),
+                httpx.ReadTimeout("read deadline"),
+            )
+        )
+    for exc in samples:
         assert provider._is_retryable_error(exc) is True, type(exc)

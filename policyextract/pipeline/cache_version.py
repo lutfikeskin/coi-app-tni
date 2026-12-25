@@ -40,9 +40,11 @@ from pathlib import Path
 
 from policyextract._logging import logger
 from policyextract.contract import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
     EXTRACTION_CONTRACT_VERSION,
     EXTRACTION_MODEL,
     ROUTING_MODEL,
+    SYSTEM_INSTRUCTION,
     THINKING_LEVEL,
     static_carrier_hints_digest,
 )
@@ -87,6 +89,8 @@ _ASSEMBLY_HASH_FILES = (
     # are hashed as data in their order (Milestone 3d Phase 3).
     _PACKAGE_ROOT / "registry" / "text_hints.py",
     _PACKAGE_ROOT / "pipeline" / "extraction_assembly.py",
+    _PACKAGE_ROOT / "pipeline" / "extraction_postprocess.py",
+    _PACKAGE_ROOT / "pipeline" / "extraction_evidence.py",
     _PACKAGE_ROOT / "pipeline" / "legacy_repairs.py",
     _PACKAGE_ROOT / "prompting" / "coverage_registry_minify.py",
     _PACKAGE_ROOT / "pipeline" / "coverage_signal_audit.py",
@@ -324,6 +328,8 @@ def _compute_cache_version() -> str:
         + EXTRACTION_MODEL
         + ROUTING_MODEL
         + THINKING_LEVEL
+        + SYSTEM_INSTRUCTION
+        + str(DEFAULT_MAX_OUTPUT_TOKENS)
         + static_carrier_hints_digest()
     )
     return hashlib.md5(content.encode()).hexdigest()[:8]

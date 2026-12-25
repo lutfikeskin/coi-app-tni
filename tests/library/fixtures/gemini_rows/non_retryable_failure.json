@@ -94,7 +94,6 @@
             "type": "OBJECT"
           },
           "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
-          "temperature": 0.0,
           "thinking_config": {
             "thinking_level": "MINIMAL"
           }

@@ -37,6 +37,7 @@ from policyextract._logging import log_event, logger
 from policyextract._redaction import error_summary
 from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
+from policyextract.contract import SYSTEM_INSTRUCTION
 from policyextract.errors import ProviderBudgetExceeded
 from policyextract.hooks import UnlimitedUsageMeter, UsageMeter
 from policyextract.providers.base import (
@@ -49,8 +50,6 @@ from policyextract.providers.base import (
     StructuredGenerationResult,
     TokenUsage,
 )
-
-SYSTEM_INSTRUCTION = "You are an expert insurance underwriter and data extraction specialist."
 
 _DEFAULT_CONFIG = ExtractorConfig()
 

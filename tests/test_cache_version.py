@@ -5,18 +5,18 @@ from policyextract.pipeline.cache_version import CACHE_VERSION, _assembly_conten
 
 
 def test_m8_keeps_semantic_fingerprint_but_rotates_assembly_cache_identity():
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert CACHE_VERSION != "v_auto_c1c03eb8"
 
 
 def test_m9_validation_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert _assembly_content_hash() != "aa7caad9"
     assert CACHE_VERSION != "v_auto_37e3ecc0"
 
 
 def test_m12_strategy_rotates_only_derived_cache_identity():
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert _assembly_content_hash() != "96487427"
     assert CACHE_VERSION != "v_auto_f54b2ea2"
 
@@ -33,7 +33,7 @@ def test_m12_strategy_rotates_only_derived_cache_identity():
 def test_m4_reader_limits_rotate_only_derived_cache_identity():
     from policyextract.pipeline.cache_version import product_module_identity
 
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert CACHE_VERSION not in {
         "v_auto_fee159f3",
         "v_auto_0c9b85a2",
@@ -51,7 +51,7 @@ def test_m4_reader_limits_rotate_only_derived_cache_identity():
 # (Milestone 9) to 9afdc9c7db474d76 with CACHE_VERSION unchanged.
 def test_m4_fingerprint_names_the_library_catalog_and_product_versions():
     assert extraction_contract_fingerprint() != "75db43f33b818935"
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
 
 
 # Milestone 4, maintainer answer 3 (2026-12-04): the fingerprint also names the
@@ -62,10 +62,10 @@ def test_m4_fingerprint_names_the_classifier_document_types():
     from policyextract.pipeline.cache_version import product_module_identity
 
     assert extraction_contract_fingerprint() not in {"75db43f33b818935", "cc67e3fbebde2be4"}
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert CACHE_VERSION != "v_auto_786a1127"
     # v_f6a8956e before PR #171 reached this branch (the last test in this file).
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_40dd9871"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_41aa6591"
     assert product_module_identity("personal_auto")["cache_version"] == "v_a48abf79"
 
 
@@ -374,7 +374,26 @@ def test_cache_identity_rotates_when_a_catalog_definition_changes(monkeypatch):
 def test_commercial_auto_coverage_rules_rotate_only_derived_cache_identity():
     from policyextract.pipeline.cache_version import product_module_identity
 
-    assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
+    assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert CACHE_VERSION != "v_auto_b8d93257"
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_40dd9871"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_41aa6591"
     assert product_module_identity("personal_auto")["cache_version"] == "v_a48abf79"
+
+
+def test_cache_identity_covers_postprocess_evidence_system_instruction_and_max_output_tokens(
+    monkeypatch,
+):
+    from policyextract.pipeline import cache_version
+
+    names = {path.name for path in cache_version._ASSEMBLY_HASH_FILES}
+    assert {"extraction_postprocess.py", "extraction_evidence.py"} <= names
+
+    before = cache_version._compute_cache_version()
+    monkeypatch.setattr(cache_version, "SYSTEM_INSTRUCTION", cache_version.SYSTEM_INSTRUCTION + "!")
+    assert cache_version._compute_cache_version() != before
+    monkeypatch.undo()
+
+    monkeypatch.setattr(
+        cache_version, "DEFAULT_MAX_OUTPUT_TOKENS", cache_version.DEFAULT_MAX_OUTPUT_TOKENS + 1
+    )
+    assert cache_version._compute_cache_version() != before

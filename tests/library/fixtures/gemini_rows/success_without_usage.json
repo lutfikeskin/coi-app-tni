@@ -3,7 +3,23 @@
     "in_transaction_after": 0,
     "opened": 2
   },
-  "api_usage": [],
+  "api_usage": [
+    {
+      "cached_input_tokens": 0,
+      "correlation_id": "<generated llm correlation id>",
+      "cost": 0.1,
+      "error_message": null,
+      "id": 1,
+      "input_tokens": 0,
+      "latency_ms": "<int>",
+      "model_name": "gemini-3.1-flash-lite",
+      "output_tokens": 0,
+      "request_type": "classification",
+      "status": "usage_unavailable",
+      "timestamp": "<datetime>",
+      "total_tokens": 0
+    }
+  ],
   "app_events": [],
   "caller_session_in_transaction_after": false,
   "calls": [
@@ -17,7 +33,22 @@
       }
     }
   ],
-  "log_lines": [],
+  "log_lines": [
+    {
+      "level": "WARNING",
+      "payload": {
+        "correlation_id": "<generated llm correlation id>",
+        "duration_ms": "<int>",
+        "event": "llm_usage",
+        "metadata": {
+          "model": "gemini-3.1-flash-lite",
+          "request_type": "classification",
+          "retries": 0
+        },
+        "status": "usage_unavailable"
+      }
+    }
+  ],
   "other_warnings": [],
   "retries": {
     "by_correlation": {},
@@ -64,7 +95,6 @@
             "type": "OBJECT"
           },
           "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
-          "temperature": 0.0,
           "thinking_config": {
             "thinking_level": "MINIMAL"
           }

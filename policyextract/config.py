@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from policyextract.contract import DEFAULT_MAX_OUTPUT_TOKENS
+
 __all__ = ["ExtractorConfig"]
 
 
@@ -38,7 +40,7 @@ class ExtractorConfig:
     request_timeout_seconds: int = 120
     # Ceiling on structured output (core/constants.py GEMINI_MAX_OUTPUT_TOKENS).
     # Only the default of GeminiProvider(max_output_tokens=...), like the deadline.
-    max_output_tokens: int = 32768
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     # Classify with closed questions (policyextract.decision_routing) before asking the
     # routing model. Needs a provider with ``decide``; without one nothing changes.
     decision_routing: bool = False

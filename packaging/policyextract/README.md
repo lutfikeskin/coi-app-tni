@@ -109,9 +109,9 @@ version produced a result.
   Gemini API, and proxy settings apply.
 - It opens no network connection itself. The document goes only to the provider
   object you pass in (with `GeminiProvider`, to the endpoint its SDK is set up for).
-- It writes nothing to disk except through a cache you pass (`FileResultCache`)
-  and one temporary file: `GeminiProvider` writes the PDF to the system temp
-  folder for its upload and deletes it afterwards.
+- It writes nothing to disk except through a cache you pass (`FileResultCache`);
+  `GeminiProvider` sends PDFs inline or uploads them from memory via `io.BytesIO`
+  without creating temporary files.
 - PDFs are read in a child process with a page cap and a wall-clock deadline. On
   Linux the reader also has a memory cap, and on Linux and macOS a CPU limit; on
   Windows the deadline is the only bound.

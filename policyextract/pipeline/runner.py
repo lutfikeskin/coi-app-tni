@@ -44,8 +44,6 @@ from policyextract.validation import (
     ValidationResult,
     build_validation_metadata,
     derive_system_review_from_payload,
-    is_known_review_reason_code,
-    register_validation_code,
 )
 
 from .cache_version import (
@@ -86,17 +84,6 @@ from .strategy import (
 _OUTPUT_TRUNCATED_ERROR = "Extraction Output Truncated"
 _PROVIDER_REFUSED_ERROR = "Extraction Refused by Provider"
 _TARGETED_VERIFICATION_MAX_TARGETS = 12
-
-# Idempotently register pipeline-owned reason codes when not yet registered by
-# validation/result.py (e.g. before parallel branches merge).
-for _pipeline_code in (
-    OUTPUT_TRUNCATED_CODE,
-    PROVIDER_REFUSED_CODE,
-    PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
-    VERIFICATION_INCOMPLETE_CODE,
-):
-    if not is_known_review_reason_code(_pipeline_code):
-        register_validation_code(_pipeline_code)
 
 
 class _ProviderOutcomeAbort(Exception):
@@ -1299,14 +1286,45 @@ class ExtractionPipeline:
             if isinstance(validation, dict) and isinstance(validation.get("summary"), dict)
             else None
         )
-        quality_flags = {
-            "rejected_coverages": len(
-                (result.get("extraction_audit") or {}).get("rejected_coverages") or []
-            ),
-            "signal_warnings": len(
-                (result.get("extraction_audit") or {}).get("coverage_signal_audit") or []
-            ),
+        audit = result.get("extraction_audit") if isinstance(result, dict) else None
+        audit = audit if isinstance(audit, dict) else {}
+        quality_flags: dict = {
+            "rejected_coverages": len(audit.get("rejected_coverages") or []),
+            "signal_warnings": len(audit.get("coverage_signal_audit") or []),
         }
+        observed_flags = [
+            flag for flag in (audit.get("quality_flags") or []) if isinstance(flag, str) and flag
+        ]
+        if observed_flags:
+            quality_flags["observed_flags"] = observed_flags
+        field_grounding = audit.get("field_grounding")
+        if isinstance(field_grounding, dict) and isinstance(field_grounding.get("summary"), dict):
+            quality_flags["field_grounding_summary"] = {
+                str(key): self._safe_nonnegative_int(val)
+                for key, val in field_grounding["summary"].items()
+                if key in {"found", "not_found", "uncheckable"}
+            }
+        vin_quality = audit.get("vin_quality")
+        if isinstance(vin_quality, dict):
+            quality_flags["vin_quality"] = {
+                "checked_count": self._safe_nonnegative_int(vin_quality.get("checked_count")),
+                "check_digit_mismatch_count": self._safe_nonnegative_int(
+                    vin_quality.get("check_digit_mismatch_count")
+                ),
+                "check_digit_mismatch_entities": [
+                    str(item)
+                    for item in (vin_quality.get("check_digit_mismatch_entities") or [])
+                    if isinstance(item, str) and item.startswith("vehicle[")
+                ],
+                "synthetic_repeating_count": self._safe_nonnegative_int(
+                    vin_quality.get("synthetic_repeating_count")
+                ),
+                "synthetic_repeating_entities": [
+                    str(item)
+                    for item in (vin_quality.get("synthetic_repeating_entities") or [])
+                    if isinstance(item, str) and item.startswith("vehicle[")
+                ],
+            }
         if validation_summary is not None:
             quality_flags["validation"] = validation_summary
         strategy_flags = strategy_quality_flags(ctx.usage_metadata)
