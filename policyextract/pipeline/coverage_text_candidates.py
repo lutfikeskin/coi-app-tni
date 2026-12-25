@@ -348,9 +348,8 @@ def _existing_for_candidate(
         ]
 
     vehicle_vin = _candidate_vehicle_identity(candidate)
-    # With exactly one vehicle, assembly binds VIN-less physical damage rows to it
-    # afterwards (bind_single_vehicle_coverage_vins), so a VIN-less row of the same
-    # code is the same coverage, not a missing one.
+    # A schedule hint must not duplicate an unassigned row. With one
+    # vehicle, assembly assigns that row afterwards (assign_sole_vehicle).
     matching_vins = {vehicle_vin, None} if vehicle_vin and single_vehicle else {vehicle_vin}
     return [
         coverage
@@ -428,6 +427,10 @@ def _apply_one_candidate(
         return
 
     if not existing:
+        if candidate.get("coverage_code") in {"COMP", "COLL"}:
+            # The schedule matcher only locates a deductible label. The VIN
+            # it searches with is a hint, not a link printed in the document.
+            row["vehicle_vin"] = None
         coverages.append(row)
         audit.append(_audit_record(candidate, "applied", "added_missing"))
         return

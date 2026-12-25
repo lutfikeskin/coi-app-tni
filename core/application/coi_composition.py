@@ -29,7 +29,9 @@ from core.application.coi_own_name import (
     is_own_name,
     validate_own_name_holder,
 )
+from core.application.coi_physical_damage import resolve_lienholder_input
 from core.application.coi_query import normalize_holder_names
+from core.application.coi_sources import apply_sources, selected_sources
 from core.application.coi_workflow import (
     COIGeneratedInterest,
     COIGenerationOptions,
@@ -187,6 +189,8 @@ class CoiCompositionService:
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
         coverage_input = coverage or CoiCoverageFormInput()
+        if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
+            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
         payload, holder = self._compose_payload_and_holder(
             policy=policy,
             holder=holder,
@@ -221,7 +225,9 @@ class CoiCompositionService:
             "mode": "single",
             "description": str(holder.get("description") or ""),
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
-            **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
+            **coverage_fingerprint_fields(
+                coverage_input, coi_type=cleaned_type, resolved_payload=payload
+            ),
         }
         if own_name:
             # Only own-name requests carry the key, so library requests keep their hash.
@@ -348,6 +354,8 @@ class CoiCompositionService:
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
         coverage_input = coverage or CoiCoverageFormInput()
+        if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
+            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
         base_payload, _ = self._compose_payload_and_holder(
             policy=policy,
             holder=dict(resolved[0]),
@@ -368,6 +376,7 @@ class CoiCompositionService:
                 coi_type=cleaned_type,
                 description=description,
                 selected_vehicles=selected_vehicles,
+                coverage=coverage_input,
             )
             holder_label = str(holder_with_desc.get("name") or "")
             errors, holder_warnings = self.workflow.validate_generation(
@@ -404,7 +413,9 @@ class CoiCompositionService:
             "mode": "bulk",
             "description": _clean_description(description),
             "vehicle_ids": [int(v.id) for v in selected_vehicles],
-            **coverage_fingerprint_fields(coverage_input, coi_type=cleaned_type),
+            **coverage_fingerprint_fields(
+                coverage_input, coi_type=cleaned_type, resolved_payload=base_payload
+            ),
         }
         return self._create_and_run_job(
             job_type=COI_GENERATE_BULK_ZIP_JOB_TYPE,
@@ -451,6 +462,8 @@ class CoiCompositionService:
 
         selected_vehicles = self._resolve_policy_vehicles(policy, vehicle_ids)
         coverage_input = coverage or CoiCoverageFormInput()
+        if cleaned_type == "Lienholder" or coverage_input.include_physical_damage:
+            coverage_input = resolve_lienholder_input(policy, selected_vehicles, coverage_input)
         payload, holder = self._compose_payload_and_holder(
             policy=policy,
             holder=holder,
@@ -515,7 +528,11 @@ class CoiCompositionService:
                 result_slot=_PREVIEW_RESULT_SLOT,
             )
             job.updated_at = self._now()
-            job.request_json = {"policy_id": int(policy.id), "policy_version": policy.version}
+            job.request_json = {
+                "policy_id": int(policy.id),
+                "policy_version": policy.version,
+                "coverage_sources": coverage_input.source_keys,
+            }
             self.session.flush()
         except Exception as exc:
             logger.warning("Could not store the COI preview: %s", type(exc).__name__)
@@ -555,6 +572,10 @@ class CoiCompositionService:
         policy = self.portfolio.get_policy_by_id((job.request_json or {}).get("policy_id"))
         if policy is None or (job.request_json or {}).get("policy_version") != policy.version:
             raise ResourceNotFoundError("COI preview was not found.")
+        try:
+            selected_sources(self.portfolio, policy, job.request_json.get("coverage_sources") or {})
+        except ApplicationValidationError:
+            raise ResourceNotFoundError("COI preview was not found.") from None
         artifact = self._preview_artifact_for_job(job)
         if artifact is None or artifact.status != ArtifactStatus.READY.value:
             raise ResourceNotFoundError("COI preview was not found.")
@@ -658,12 +679,24 @@ class CoiCompositionService:
         )
         payload = dict(self.workflow.build_generation_payload(policy, overrides=overrides))
         payload["coi_type"] = coi_type
+        if coverage.include_physical_damage:
+            if not selected_vehicles or not (coverage.comp_deductible or coverage.coll_deductible):
+                raise ApplicationValidationError(
+                    "Select vehicles with recorded physical damage coverage."
+                )
+            if payload.get("has_cargo"):
+                raise ApplicationValidationError(
+                    "Cargo and physical damage share a certificate row. Choose one."
+                )
+            payload["include_physical_damage"] = True
+        apply_sources(self.portfolio, policy, coverage.source_keys, selected_vehicles, payload)
         holder_out = self._holder_with_description(
             policy=policy,
             holder=holder,
             coi_type=coi_type,
             description=description,
             selected_vehicles=selected_vehicles or [],
+            coverage=coverage,
         )
         return payload, holder_out
 
@@ -706,15 +739,22 @@ class CoiCompositionService:
         coi_type: str,
         description: str | None,
         selected_vehicles: list | None = None,
+        coverage: CoiCoverageFormInput,
     ) -> dict:
         data = dict(holder or {})
         text = _clean_description(description)
+        typed = (coverage.comp_deductible, coverage.coll_deductible)
         if not text:
             text = self.workflow.default_description(
                 policy,
                 coi_type,
                 selected_vehicles or [],
                 str(data.get("name") or ""),
+                typed,
+            )
+        elif coi_type == "Lienholder" or coverage.include_physical_damage or coverage.ntl_source:
+            text = self.workflow.refresh_vehicle_description(
+                text, policy, coi_type, selected_vehicles or [], str(data.get("name") or ""), typed
             )
         data["description"] = text
         return data

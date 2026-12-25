@@ -760,3 +760,54 @@ def test_bitrix_cancel_button_counts_the_reasons_picked(admin_page, base_url):
     admin_page.select_option("#r1", "")
     expect(button).to_have_text("Cancel 0 policies")
     expect(button).to_be_disabled()
+
+
+def test_auto_coverage_copy_keeps_vehicle_assignment_explicit(admin_page, base_url, e2e_env):
+    from sqlalchemy import create_engine
+
+    from core.application.artifact_storage_fs import FileSystemArtifactStore
+    from tests.test_extraction_jobs import (
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
+
+    engine = create_engine(e2e_env["database_url"])
+    store = FileSystemArtifactStore(str(e2e_env["artifact_dir"]))
+    job_id, _ = _seed_user_and_job(engine, store, idempotency_key="e2e-vehicle-coverage")
+    payload = _saveable_payload(policy_number="SYN-AUTO-REVIEW")
+    payload["classification"]["document_type"] = "memorandum"
+    payload["policy"].update(policy_type="commercial_auto", document_type="memorandum")
+    vins = ["1" * 17, "2" * 17]
+    payload["vehicles"] = [{"vin": v, "year": 2024, "model": "Test", "make": "Demo"} for v in vins]
+    payload["coverages"] = [
+        {
+            "coverage_code": "COMP",
+            "family": "physical_damage",
+            "limit_structure": "deductible_only",
+            "limits": {},
+            "deductible": 1000,
+        }
+    ]
+    _execute_with_payload(engine, store, job_id, payload)
+    engine.dispose()
+    page = admin_page
+    page.goto(f"{base_url}/policies/process/jobs/{job_id}/review")
+    first = page.locator('[name="coverages.0.vehicle_vin"]')
+    expect(first).to_have_value("")
+    first.select_option(vins[0])
+    page.get_by_role("button", name="Copy to another vehicle").click()
+    second = page.locator('[name="coverages.1.vehicle_vin"]')
+    expect(second).to_have_value("")
+    expect(page.locator('[name="coverages.1.deductible"]')).to_have_value("1000")
+    second.select_option(vins[1])
+    # Selecting a vehicle can already have started a previous draft request.
+    with page.expect_response(
+        lambda r: r.url.endswith("/review/draft") and "2500" in (r.request.post_data or "")
+    ) as pending:
+        page.locator('[name="coverages.1.deductible"]').fill("2500")
+    assert pending.value.status == 200
+    page.reload()
+    expect(first).to_have_value(vins[0])
+    expect(second).to_have_value(vins[1])
+    expect(page.locator('[name="coverages.1.deductible"]')).to_have_value("2500")

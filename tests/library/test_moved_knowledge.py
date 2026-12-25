@@ -135,7 +135,7 @@ def test_library_pipeline_package_init_imports_nothing() -> None:
 
 
 @pytest.mark.needs_app
-def test_assembly_uses_the_library_vehicle_refinement_and_vin_binding() -> None:
+def test_assembly_uses_the_library_vehicle_refinement_and_sole_vehicle_rule() -> None:
     import utils.vehicle_utils as app_vehicle
     from policyextract._util import vehicle
     from policyextract.pipeline import canonical, extraction_assembly
@@ -144,10 +144,7 @@ def test_assembly_uses_the_library_vehicle_refinement_and_vin_binding() -> None:
     # the app wrapper that adds the NHTSA decoder; tests patch it on the library module.
     assert extraction_assembly.refine_vehicle_type is vehicle.refine_vehicle_type
     assert extraction_assembly.refine_vehicle_type is not app_vehicle.refine_vehicle_type
-    assert (
-        extraction_assembly.bind_single_vehicle_coverage_vins
-        is canonical.bind_single_vehicle_coverage_vins
-    )
+    assert extraction_assembly.assign_sole_vehicle is canonical.assign_sole_vehicle
 
 
 @pytest.mark.needs_app
@@ -162,7 +159,7 @@ def test_core_extraction_canonical_keeps_its_canonicalization() -> None:
         "policy": {},
     }
     canonical = core_canonical.canonicalize_extraction_payload(payload)
-    assert canonical["coverages"][0]["vehicle_vin"] == "1HGCM82633A004352"
+    assert "vehicle_vin" not in canonical["coverages"][0]
     assert "vehicle_vin" not in payload["coverages"][0]
 
 

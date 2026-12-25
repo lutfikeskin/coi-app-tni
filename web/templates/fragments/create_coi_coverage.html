@@ -5,6 +5,30 @@
   </div>
   <fieldset class="coverage-toggles">
     <legend class="visually-hidden">Coverages to include</legend>
+    {% for kind, title, choices, current in [
+      ('ntl_source', 'Non-Trucking Liability', coi.compose.ntl_options, coi.compose.ntl_source),
+      ('gl_source', 'General Liability', coi.compose.gl_options, coi.compose.gl_source)
+    ] %}
+    {% if choices or current %}
+    <div class="coi-coverage-row">
+      <label for="{{ kind }}">{{ title }} from another policy</label>
+      <select id="{{ kind }}" name="{{ kind }}" class="coi-source-choice"
+        hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+        hx-post="{{ coi.compose_reactive_action }}" hx-target="#create-coi-coverage-section"
+        hx-swap="outerHTML" hx-include="#create-coi-generate-form, #create-coi-type-radios"
+        hx-trigger="change">
+        <option value="">No additional policy</option>
+        {% if current and current not in choices | map(attribute=0) | list %}
+        <option value="{{ current }}" selected>Source unavailable — select again</option>
+        {% endif %}
+        {% for key, label in choices %}
+        <option value="{{ key }}"{% if current == key %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% if not coi.compose.gl_source %}
     <div class="coi-coverage-row">
       <label class="coi-coverage-check">
         <input type="checkbox" name="has_general_liability" value="on"
@@ -58,6 +82,7 @@
       {% endif %}
     </div>
 
+    {% endif %}
     <div class="coi-coverage-row">
       <label class="coi-coverage-check">
         <input type="checkbox" name="has_auto_liability" value="on"
@@ -85,6 +110,19 @@
       {% endif %}
     </div>
 
+    {% if coi.compose.damage_scheduled and (not coi.compose.cargo_disabled or coi.compose.include_physical_damage) %}
+    <div class="coi-coverage-row">
+      <label class="coi-coverage-check">
+        <input type="checkbox" name="include_physical_damage" value="on"
+          {% if coi.compose.include_physical_damage %}checked{% endif %}
+          hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false"
+          hx-post="{{ coi.compose_reactive_action }}" hx-target="#create-coi-coverage-section"
+          hx-swap="outerHTML" hx-include="#create-coi-generate-form, #create-coi-type-radios"
+          hx-trigger="change">
+        Physical Damage for selected vehicles
+      </label>
+    </div>
+    {% endif %}
     <div class="coi-coverage-row{% if coi.compose.cargo_disabled %} is-disabled{% endif %}">
       <label class="coi-coverage-check {% if coi.compose.cargo_disabled %}is-disabled{% endif %}">
         <input type="checkbox" name="has_cargo" value="on"
@@ -98,13 +136,18 @@
         Motor Truck Cargo
       </label>
       {% if coi.compose.cargo_disabled %}
-      <p class="section-empty">Cargo is disabled for Lienholder certificates (Comp/Coll use that box).</p>
+      <p class="section-empty">{{ 'Cargo is disabled while Comp/Coll use the same box.' if coi.compose.include_physical_damage else 'Cargo is disabled for Lienholder certificates (Comp/Coll use that box).' }}</p>
+      {% if coi.compose.damage_issue %}
+      <p class="form-notice notice-error" role="alert">{{ coi.compose.damage_issue }}</p>
+      {% elif coi.compose.damage_scheduled %}
+      <p class="section-empty">Deductibles follow the selected vehicles. Correct the policy to change them.</p>
+      {% endif %}
       <div class="coi-coverage-nested">
         <label for="comp-deductible">Comp deductible
-          <input id="comp-deductible" type="text" name="comp_deductible" value="{{ coi.compose.comp_deductible }}">
+          <input id="comp-deductible" type="text" name="comp_deductible" value="{{ coi.compose.comp_deductible }}"{% if coi.compose.damage_scheduled %} readonly{% endif %}>
         </label>
         <label for="coll-deductible">Collision deductible
-          <input id="coll-deductible" type="text" name="coll_deductible" value="{{ coi.compose.coll_deductible }}">
+          <input id="coll-deductible" type="text" name="coll_deductible" value="{{ coi.compose.coll_deductible }}"{% if coi.compose.damage_scheduled %} readonly{% endif %}>
         </label>
       </div>
       {% else %}

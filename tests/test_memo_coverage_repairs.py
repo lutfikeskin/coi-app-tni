@@ -69,15 +69,16 @@ def test_kimpho_physical_damage_schedule_vin_deductibles():
     processor = StubPdfProcessor([KIMPHO_VEHICLE_PAGE])
     result = extract_memo_physical_damage_schedule(processor, vehicles)
 
-    assert result["comp_deductible"] == "$1,000"
-    assert result["coll_deductible"] == "$1,000"
+    # The first three groups list several VINs before a single amount.
+    # Only the final vehicle has its own row. Never flatten mixed amounts.
+    assert result["comp_deductible"] is None
+    assert result["coll_deductible"] is None
 
     by_vin = {}
     for row in result["coverages"]:
         by_vin.setdefault(row["vehicle_vin"], {})[row["coverage_code"]] = row["deductible"]
 
-    assert by_vin["1FDBF6P86NKA63293"]["COMP"] == 1000
-    assert by_vin["1FDBF6P86NKA63293"]["COLL"] == 1000
+    assert by_vin[None] == {"COMP": 1000, "COLL": 1000}
     assert by_vin["3ALACWDT7FDGT3539"]["COMP"] == 2500
     assert by_vin["3ALACWDT7FDGT3539"]["COLL"] == 2500
-    assert len(by_vin) == 10
+    assert len(by_vin) == 2

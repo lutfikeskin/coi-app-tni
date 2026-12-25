@@ -340,10 +340,12 @@ def test_coi_summary_single_policy_enriches_memo_comp_coll_and_synthesizes_flats
     assert "CARGO_REEFER" in codes
     assert "AUTO_LIAB_CSL" in codes
     assert "MED_PAY" in codes
-    for row in result["coverages"]:
-        if row.get("coverage_code") in {"COMP", "COLL"}:
-            assert row.get("display_name")
-            assert row.get("vehicle_vin")
+    physical = [r for r in result["coverages"] if r["coverage_code"] in {"COMP", "COLL"}]
+    assert all(r.get("display_name") for r in physical)
+    assert {r.get("vehicle_vin") for r in physical} == {
+        None,
+        ctx.extracted_data["vehicles"][1]["vin"],
+    }
 
 
 def test_coi_summary_multi_policy_skips_shared_synthesize():

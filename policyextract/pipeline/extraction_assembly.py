@@ -24,7 +24,7 @@ from policyextract.ontology.registry import (
 from policyextract.pdf.ops import PdfProcessor
 from policyextract.registry.capabilities import AUTO_LIABILITY_RULES, has_capability
 
-from .canonical import bind_single_vehicle_coverage_vins
+from .canonical import assign_sole_vehicle
 from .coverage_backfill import synthesize_missing_coverages
 from .extraction_response import clean_coverage_zeros
 from .extraction_types import ExtractionContext
@@ -320,7 +320,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
 
     enrich_statutory_policy_display(final)
 
-    bind_single_vehicle_coverage_vins(final["coverages"], final["vehicles"])
+    assign_sole_vehicle(final["coverages"], final["vehicles"])
     apply_derived_limit_display(final["policy"], final["coverages"])
 
     final["audits"]["premium"] = audit_premium_vs_fleet(

@@ -92,6 +92,7 @@ from core.premium_metadata import PREMIUM_SOURCE_BITRIX, PREMIUM_SOURCE_MANUAL
 from core.telemetry import TelemetryService, private_hash
 from policyextract._util.policy_number import normalize_policy_number_for_matching
 from policyextract._util.premium import parse_premium_parts
+from policyextract.pipeline.canonical import assign_sole_vehicle
 from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
 
@@ -980,6 +981,8 @@ class PolicyPersistenceService:
         commit: bool = True,
     ):
         """Replace only the coverage collection under policy-level concurrency."""
+        coverages = [dict(row) for row in coverages]
+        assign_sole_vehicle(coverages, [{"vin": vehicle.vin} for vehicle in policy.vehicles])
         return self.update_policy(
             policy,
             {"coverages": coverages},

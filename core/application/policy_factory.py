@@ -103,10 +103,12 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     """One full replacement, shared by extraction preview and persistence."""
     from core.canonical_policy.adapters import content_to_policy_projection
     from policyextract.model.from_payload import content_from_normalized_payload
+    from policyextract.pipeline.canonical import assign_sole_vehicle
 
     source = copy.deepcopy(extraction_result)
     normalize_ingestion_dates(source.setdefault("policy", {}))
     adapt_extraction_coverages(source)
+    assign_sole_vehicle(source.get("coverages"), source.get("vehicles"))
     normalized = normalize_policy_data(source, skip_nhtsa=True, reconcile_limits=False)
     normalized["product_extensions"] = copy.deepcopy(source.get("product_extensions") or {})
     if existing is not None:

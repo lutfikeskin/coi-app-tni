@@ -95,6 +95,7 @@ except ImportError:  # pragma: no cover - celery is optional for web-only instal
 
 from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
 from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.pipeline.canonical import assign_sole_vehicle
 from policyextract.prompting.schemas import CLASSIFICATION_SCHEMA
 from policyextract.validation import (
     SystemReviewResult,
@@ -1754,12 +1755,17 @@ class ExtractionJobService:
         preview = None
         try:
             hydrated = resolve_review_edits(payload, final_policy_overrides, final_collections)
+            # Show the vehicle the save will use, so errors land on the right row.
+            assign_sole_vehicle(hydrated.get("coverages"), hydrated.get("vehicles"))
             preview = review_svc.preview(hydrated)
             if preview.has_existing_policy:
                 hydrated["additional_interests"] = preview.prepared_candidate[
                     "additional_interests"
                 ]
-            from core.application.policy_normalization import validate_extraction_candidate
+            from core.application.policy_normalization import (
+                requires_review_correction,
+                validate_extraction_candidate,
+            )
 
             validation = validate_extraction_candidate(
                 preview.prepared_candidate, raise_on_error=False
@@ -1784,7 +1790,7 @@ class ExtractionJobService:
                     if not re.match(r"(vehicles|coverages)\[", path)
                 }
                 for item in validation.findings:
-                    if item.severity != "ERROR":
+                    if not requires_review_correction(item):
                         continue
                     path = item.field_path.removeprefix("policy.").replace(".limits.", ".")
                     match = re.fullmatch(r"(vehicles|coverages)\[(\d+)\]\.(.+)", path)

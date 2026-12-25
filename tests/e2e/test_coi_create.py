@@ -255,6 +255,45 @@ def test_bulk_gmail_drafts_after_zip_reuses_generated_package(
     expect(page.locator(".global-errors")).to_have_text("")
 
 
+def test_three_policy_vehicle_selection_and_preview(admin_page, base_url, coi_switching_data):
+    from tests.test_coi_sources import seed_portfolio
+
+    engine, _ = coi_switching_data
+    with UnitOfWork(engine) as uow:
+        primary, _, _ = seed_portfolio(uow.session)
+        policy_id = primary.id
+        vehicle_id = primary.vehicles[1].id
+        uow.commit()
+    page = admin_page
+    page.goto(f"{base_url}/coi/create?policy_id={policy_id}&holder=Switch%20Holder%20A")
+
+    def select_and_wait(action):
+        with page.expect_response(
+            lambda r: r.url.endswith("/coi/create/compose-defaults")
+        ) as response:
+            action()
+        assert response.value.status == 200
+
+    for kind in ("ntl", "gl"):
+        choice = page.locator(f"#{kind}_source")
+        select_and_wait(lambda choice=choice: choice.select_option(index=1))
+        expect(choice.locator("option[selected]")).to_have_count(1)
+    select_and_wait(lambda: page.locator('input[name="include_physical_damage"]').check())
+    vehicle = page.locator(f'input[name="vehicle_id"][value="{vehicle_id}"]')
+    expect(vehicle).to_be_visible()
+    select_and_wait(vehicle.check)
+    expect(page.locator("#comp-deductible")).to_have_value("$1,000")
+    expect(page.locator("#coll-deductible")).to_have_value("$1,000")
+    frame = page.locator("#create-coi-preview-panel iframe")
+    expect(frame).to_be_visible(timeout=10000)
+    response = page.request.get(frame.get_attribute("src").split("#")[0])
+    assert response.ok
+    text = _pdf_text(response.body())
+    for expected in ("SYN-GL", "SYN-NTL", "SYN-PD", "2" * 17):
+        assert expected in text
+    assert "1" * 17 not in text
+
+
 def test_preview_ignores_response_when_form_changes_before_debounce(
     admin_page, base_url, coi_switching_data
 ):

@@ -19,6 +19,7 @@ from policyextract.ontology.normalization import (
     parse_ingestion_amount,
 )
 from policyextract.ontology.registry import COVERAGE_REGISTRY, validate_coverage
+from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
 from policyextract.prompting.schemas import COVERAGE_SCHEMA
 from policyextract.providers.base import (
     DocumentReference,
@@ -190,7 +191,15 @@ def eligible_verification_targets(
     ]
     # A whole code group is checked together: "No Cov" can remove a wrongly
     # copied vehicle row without borrowing another vehicle's amount.
-    selected_codes = set()
+    # Never let another model response silently resolve a missing assignment.
+    # Leave that code group intact for the reviewer, including on cache hits.
+    selected_codes = {
+        r["coverage_code"]
+        for r in rows
+        if isinstance(r.get("coverage_code"), str)
+        and r["coverage_code"] in VEHICLE_REQUIRED_CODES
+        and not r.get("vehicle_vin")
+    }
     for row in rows + rejected + statutory:
         code = row.get("coverage_code")
         if code not in COVERAGE_REGISTRY or code in selected_codes:

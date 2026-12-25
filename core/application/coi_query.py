@@ -24,6 +24,8 @@ from core.application.coi_own_name import (
     insured_holder_record,
     is_own_name,
 )
+from core.application.coi_physical_damage import selected_physical_damage
+from core.application.coi_sources import source_options
 from core.application.coi_workflow import COIWorkflowService
 from core.application.dto.coi import (
     COI_DESC_FONT_DEFAULT,
@@ -171,6 +173,25 @@ def _resolve_selected_vehicle_objs(policy, selected_ids) -> list:
         if vehicle is not None:
             resolved.append(vehicle)
     return resolved
+
+
+def _liability_defaults(policy, payload, *, scheduled: bool) -> tuple[bool, bool]:
+    # Legacy policy flags default to true even on physical-damage-only policies.
+    # When a schedule is present, require evidence for each liability line.
+    if scheduled:
+        return (
+            bool(payload.get("has_general_liability") and payload.get("gl_occurrence_limit")),
+            bool(payload.get("has_auto_liability") and payload.get("liability_limit")),
+        )
+    gl = coverage_include_default(
+        getattr(policy, "has_general_liability", None), payload.get("general_liability_limit")
+    )
+    auto = coverage_include_default(
+        getattr(policy, "has_auto_liability", None), payload.get("liability_limit")
+    )
+    if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
+        auto = False
+    return gl, auto
 
 
 def _money_display(value, default: str = "") -> str:
@@ -364,17 +385,9 @@ class CoiQueryService:
         cargo_disabled = cleaned_type == "Lienholder"
         vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
         selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
-        has_gl = coverage_include_default(
-            getattr(policy, "has_general_liability", None),
-            payload.get("general_liability_limit"),
-        )
-        if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
-            has_auto = False
-        else:
-            has_auto = coverage_include_default(
-                getattr(policy, "has_auto_liability", None),
-                payload.get("liability_limit"),
-            )
+        damage = selected_physical_damage(policy, selected_objs)
+        options = source_options(self.portfolio, policy)
+        has_gl, has_auto = _liability_defaults(policy, payload, scheduled=damage.scheduled)
         extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
         has_cargo = extracted_has_cargo and not cargo_disabled
         extracted_has_reefer = bool(
@@ -412,8 +425,8 @@ class CoiQueryService:
             if has_meaningful_limit(payload.get("reefer_deductible"))
             else REEFER_DED_DEFAULT
         )
-        comp_ded = _money_display(payload.get("comp_deductible"))
-        coll_ded = _money_display(payload.get("coll_deductible"))
+        comp_ded = damage.comp if cargo_disabled else ""
+        coll_ded = damage.coll if cargo_disabled else ""
         naic_number = (
             resolve_naic_number(
                 explicit_naic=getattr(policy, "naic_number", None),
@@ -434,6 +447,10 @@ class CoiQueryService:
             has_reefer=has_reefer,
             reefer_limit=reefer_limit,
             reefer_deductible=reefer_ded,
+            ntl_options=options.get("ntl", ()),
+            gl_options=options.get("gl", ()),
+            damage_issue=damage.issue if cargo_disabled else "",
+            damage_scheduled=damage.scheduled,
             comp_deductible=comp_ded,
             coll_deductible=coll_ded,
             description=description,
@@ -485,21 +502,17 @@ class CoiQueryService:
         cargo_disabled = cleaned_type == "Lienholder"
         vehicles = list_coi_vehicle_options(policy, selected_ids=selected_vehicle_ids)
         selected_objs = _resolve_selected_vehicle_objs(policy, selected_vehicle_ids)
+        damage = selected_physical_damage(policy, selected_objs)
+        options = source_options(self.portfolio, policy)
 
+        include_damage = cleaned_type != "Lienholder" and coverage.include_physical_damage
+        cargo_disabled = cargo_disabled or include_damage
         cargo_enabled = bool(coverage.has_cargo) and not cargo_disabled
         reefer_enabled = bool(coverage.has_reefer) and cargo_enabled
 
-        extracted_has_gl = coverage_include_default(
-            getattr(policy, "has_general_liability", None),
-            payload.get("general_liability_limit"),
+        extracted_has_gl, extracted_has_auto = _liability_defaults(
+            policy, payload, scheduled=damage.scheduled
         )
-        if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
-            extracted_has_auto = False
-        else:
-            extracted_has_auto = coverage_include_default(
-                getattr(policy, "has_auto_liability", None),
-                payload.get("liability_limit"),
-            )
         extracted_has_cargo = has_meaningful_limit(payload.get("cargo_limit"))
         extracted_has_reefer = bool(
             payload.get("has_reefer") or has_meaningful_limit(payload.get("reefer_limit"))
@@ -518,18 +531,28 @@ class CoiQueryService:
         font_size = (
             desc_font_size if desc_font_size in COI_DESC_FONT_SIZES else COI_DESC_FONT_DEFAULT
         )
+        typed = (coverage.comp_deductible, coverage.coll_deductible)
         if reset_description or not description_dirty:
             desc = (
-                workflow.default_description(policy, cleaned_type, selected_objs, holder_name)
+                workflow.default_description(
+                    policy, cleaned_type, selected_objs, holder_name, typed
+                )
                 if holder_name
                 else ""
             )
             dirty_out = False
         else:
             desc = description
+            if holder_name and (cargo_disabled or coverage.ntl_source):
+                desc = workflow.refresh_vehicle_description(
+                    desc, policy, cleaned_type, selected_objs, holder_name, typed
+                )
             dirty_out = True
 
         return CoiComposeDefaults(
+            ntl_source=coverage.ntl_source,
+            gl_source=coverage.gl_source,
+            include_physical_damage=include_damage,
             has_general_liability=bool(coverage.has_general_liability),
             gl_limits_preset=(coverage.gl_limits_preset or GL_LIMITS_DEFAULT),
             has_auto_liability=bool(coverage.has_auto_liability),
@@ -540,8 +563,16 @@ class CoiQueryService:
             has_reefer=reefer_enabled,
             reefer_limit=coverage.reefer_limit,
             reefer_deductible=coverage.reefer_deductible,
-            comp_deductible=coverage.comp_deductible,
-            coll_deductible=coverage.coll_deductible,
+            ntl_options=options.get("ntl", ()),
+            gl_options=options.get("gl", ()),
+            damage_issue=damage.issue if cargo_disabled else "",
+            damage_scheduled=damage.scheduled,
+            comp_deductible=damage.comp
+            if damage and damage.scheduled
+            else coverage.comp_deductible,
+            coll_deductible=damage.coll
+            if damage and damage.scheduled
+            else coverage.coll_deductible,
             description=desc,
             description_dirty=dirty_out,
             desc_font_size=font_size,

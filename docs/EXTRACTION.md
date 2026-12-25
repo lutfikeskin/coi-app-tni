@@ -61,6 +61,26 @@ Two wider uses of Decisions were tried outside the repository and rejected:
 - **Finding coverages** with yes/no questions: 97.0% agreement at the best threshold, against 98.8% for the extraction model. It flagged one of the extraction model's nine coverage errors.
 - **Extracting the whole policy** by choosing among candidates found in the page text: 0.8 s per document, but 91% to 93% of fields on 10 documents it was not tuned on, against 96% for the pipeline on the same documents. It cannot read scanned pages.
 
+## Vehicle coverage review
+
+On Commercial Auto and Personal Auto, APD, COMP, COLL, GAP, COLL_WAIVER, TOWING_STORAGE, RENTAL and TOWING belong to one vehicle. The vehicle is chosen in this order:
+
+1. **The policy lists one vehicle:** its rows get that vehicle (`assign_sole_vehicle`). The same rule applies when a review is saved and when a Lienholder certificate reads a policy saved without the link.
+2. **The document names the vehicle:** the row keeps it. On a memorandum this means one VIN on the same printed line as the deductible.
+3. **Several vehicles and no clear link:** `VEHICLE_ASSIGNMENT_REQUIRED` sends the extraction to review. The reviewer can save a draft, choose the vehicle or copy a coverage to another vehicle and enter its own deductible. Final save is refused until every row has a vehicle.
+
+On a memorandum with several vehicles, an amount below a vehicle list does not establish a link, and neither does a vehicle chosen by the model that the printed lines do not confirm. This includes scans with no usable text. Two different deductibles for the same coverage and vehicle go to review as `DUPLICATE_COVERAGE_IDENTITY`.
+
+## Using separately extracted policies on one certificate
+
+1. Open Create COI on the policy that carries the physical damage schedule. Choose the holder and certificate type.
+2. Select the additional Non-Trucking Liability policy and, if applicable, a General Liability policy. The choices show the recorded insurer, policy number, dates and limits. Each selection uses its own policy data. The policies keep their separate histories.
+3. Enable Physical Damage and choose the vehicles. Lienholder certificates already use the physical damage row. Check the preview before issuing.
+
+The policies must belong to the same tenant, customer and named insured, with compatible accounts and active, current terms. A supplemental NTL line needs an unambiguous limit and must cover the selected vehicles when it lists a schedule. A supplemental GL line needs occurrence and general aggregate limits. The form uses the recorded GL limits without applying a preset. A change to a selected policy version invalidates the selection and preview.
+
+Each certificate can display one set of physical damage deductibles. Use separate certificates for different coverage or deductible combinations. Cargo and physical damage use the same form row, so choose one per certificate. When primary auto liability uses the automobile row, the form prints supplemental NTL with its policy details in Remarks.
+
 ## Provider boundary and contract identity
 
 `StructuredGenerationRequest` and `StructuredGenerationResult` are the neutral provider boundary in `policyextract/providers/base.py` (re-exported by `policyextract.providers`). Gemini SDK objects are confined to `policyextract/providers/gemini.py` (`GeminiProvider`); `google-genai` is an optional dependency of the library, and `policyextract.providers` does not import the adapter. The adapter owns uploaded-file references, sets deterministic generation temperature and a fixed system instruction, reports usage and asks for budget through a `UsageMeter` (`policyextract/hooks.py`), and retries retryable provider failures up to two times. `modules/extraction/gemini_transport.py`: its `GeminiTransport` builds the provider with a `DatabaseUsageMeter` (`modules/extraction/host_hooks.py`), which records usage and enforces the daily provider budget (`EXTRACTION_DAILY_BUDGET`), and bounds each request by `GEMINI_REQUEST_TIMEOUT_SECONDS`.

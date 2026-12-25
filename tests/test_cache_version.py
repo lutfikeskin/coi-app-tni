@@ -65,8 +65,8 @@ def test_m4_fingerprint_names_the_classifier_document_types():
     assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert CACHE_VERSION != "v_auto_786a1127"
     # v_f6a8956e before PR #171 reached this branch (the last test in this file).
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_a9f37efc"
-    assert product_module_identity("personal_auto")["cache_version"] == "v_2de2e038"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_40dd9871"
+    assert product_module_identity("personal_auto")["cache_version"] == "v_a48abf79"
 
 
 def test_cache_version_prefix():
@@ -368,13 +368,13 @@ def test_cache_identity_rotates_when_a_catalog_definition_changes(monkeypatch):
 # rebased onto main: new Commercial Auto prompt lines, a required nullable deductible
 # in the Commercial Auto coverage schema (which the full-policy schema of the types
 # without a product module also uses), and the statutory UM/UIM recode in assembly.
-# Measured on Python 3.12 and 3.14: the Commercial Auto digest v_f6a8956e -> v_a9f37efc;
-# the Personal Auto digest and the fingerprint did not move. CACHE_VERSION on this
-# milestone was v_auto_b8d93257 without the PR and is v_auto_6d51e86f with it.
+# Skipping verifier reassignment of unscoped coverage moved Commercial Auto to v_40dd9871.
+# Enabling physical damage checks on Personal Auto memoranda moved its digest
+# from v_2de2e038 to v_a48abf79. The model request contract is unchanged.
 def test_commercial_auto_coverage_rules_rotate_only_derived_cache_identity():
     from policyextract.pipeline.cache_version import product_module_identity
 
     assert extraction_contract_fingerprint() == "9afdc9c7db474d76"
     assert CACHE_VERSION != "v_auto_b8d93257"
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_a9f37efc"
-    assert product_module_identity("personal_auto")["cache_version"] == "v_2de2e038"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_40dd9871"
+    assert product_module_identity("personal_auto")["cache_version"] == "v_a48abf79"

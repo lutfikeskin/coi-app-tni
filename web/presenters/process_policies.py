@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -21,10 +22,12 @@ from core.application.extraction_review import (
 from core.application.pdf_upload import DEFAULT_MAX_PDF_PAGES
 from core.application.policy_collection_edits import (
     coverage_code_options,
+    eligible_vehicle_options,
     interest_type_options,
 )
 from core.application.policy_normalization import format_policy_type_label
 from policyextract.ontology.display import coverage_display_order
+from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
 from policyextract.pipeline.policy_types import is_unset_policy_type
 from policyextract.validation import (
     SystemReviewResult,
@@ -253,6 +256,7 @@ class ProcessPoliciesReviewCollectionEditorView:
     code_options: tuple[tuple[str, str], ...] = ()
     type_options: tuple[str, ...] = ()
     vehicle_options: tuple[tuple[str, str], ...] = ()
+    vehicle_required_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -753,7 +757,9 @@ def _confidence_label(confidence: str | None) -> str:
     return _CONFIDENCE_LABELS.get(confidence, "Not scored")
 
 
-def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView | None:
+def _collection_editor_view(
+    editor, vehicle_editor=None
+) -> ProcessPoliciesReviewCollectionEditorView | None:
     if editor is None:
         return None
     rows = editor.rows
@@ -773,6 +779,14 @@ def _collection_editor_view(editor) -> ProcessPoliciesReviewCollectionEditorView
         blocked_reason=editor.blocked_reason,
         enabled=editor.enabled,
         code_options=coverage_code_options() if editor.kind == "coverages" else (),
+        vehicle_options=eligible_vehicle_options(
+            [SimpleNamespace(**row.values) for row in vehicle_editor.rows]
+        )
+        if vehicle_editor
+        else (),
+        vehicle_required_codes=tuple(sorted(VEHICLE_REQUIRED_CODES))
+        if editor.kind == "coverages"
+        else (),
         type_options=interest_type_options() if editor.kind == "interests" else (),
     )
 
@@ -945,7 +959,7 @@ def present_process_policies_review(
         notice=notice,
         vehicle_editor=_collection_editor_view(review.vehicle_editor),
         driver_editor=_collection_editor_view(review.driver_editor),
-        coverage_editor=_collection_editor_view(review.coverage_editor),
+        coverage_editor=_collection_editor_view(review.coverage_editor, review.vehicle_editor),
         interest_editor=_collection_editor_view(review.interest_editor),
         draft_version=int(review.draft_version or 0),
         has_draft=bool(review.has_draft),

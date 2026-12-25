@@ -159,6 +159,9 @@
   <p class="section-empty">{{ editor.blocked_reason }}</p>
   {% else %}
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
+  {% if not saved_policy %}
+  <p class="section-empty">For vehicle-specific coverage, choose the vehicle shown on the document. Use one row per vehicle. If unsure, keep a draft and confirm before saving.</p>
+  {% endif %}
   <input type="hidden" name="coverages_present" value="1">
   <div class="coverage-editor-rows" data-coverage-rows>
     {% for row in editor.rows %}
@@ -166,6 +169,9 @@
     <div class="review-collection-row{% if row.errors %} has-error{% endif %}" data-coverage-row>
       <div class="review-collection-row-head">
         <h4 class="review-collection-row-title">Coverage {{ row_n }}</h4>
+        {% if not saved_policy and row.values.get('coverage_code') in editor.vehicle_required_codes %}
+        <button type="button" class="quiet-button" data-copy-coverage>Copy to another vehicle</button>
+        {% endif %}
         <button type="button" class="quiet-button remove-coverage" data-remove-coverage aria-label="Remove coverage {{ row_n }}">Remove</button>
       </div>
       <div class="review-field-list">
@@ -191,23 +197,17 @@
         </div>
         <div class="review-field{% if row.errors.get('vehicle_vin') %} has-error{% endif %}">
           <div class="review-field-head">
-            <label class="review-field-label" for="coverage-{{ row.index }}-vehicle_vin">VIN</label>
+            {% set needs_vehicle = row.values.get('coverage_code') in editor.vehicle_required_codes %}
+            <label class="review-field-label" for="coverage-{{ row.index }}-vehicle_vin">{{ 'Which vehicle is covered?' if needs_vehicle else 'VIN' }}</label>
           </div>
-          {% if saved_policy %}
-          <select id="coverage-{{ row.index }}-vehicle_vin" class="review-field-input" name="coverages.{{ row.index }}.vehicle_vin"{% if row.errors.get('vehicle_vin') %} aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-vehicle_vin"{% endif %}>
-            <option value="">No vehicle assigned</option>
-            {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}" {% if row.values.get('vehicle_vin') == vin %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          <select id="coverage-{{ row.index }}-vehicle_vin" class="review-field-input" name="coverages.{{ row.index }}.vehicle_vin"{% if not saved_policy %} data-review-vehicle{% endif %}{% if row.errors.get('vehicle_vin') %} aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-vehicle_vin"{% endif %}>
+            <option value="">{{ 'Choose a vehicle or keep as draft' if needs_vehicle else 'No vehicle assigned' }}</option>
+            {% set current_vin = row.values.get('vehicle_vin', '') %}
+            {% if current_vin and current_vin not in editor.vehicle_options | map(attribute=0) | list %}
+            <option value="{{ current_vin }}" selected>{{ current_vin }} (check VIN)</option>
+            {% endif %}
+            {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}" {% if current_vin == vin %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
-          {% else %}
-          <input
-            id="coverage-{{ row.index }}-vehicle_vin"
-            class="review-field-input"
-            name="coverages.{{ row.index }}.vehicle_vin"
-            value="{{ row.values.get('vehicle_vin', '') }}"
-            placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}"
-            {% if row.errors.get('vehicle_vin') %}aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-vehicle_vin"{% endif %}
-          >
-          {% endif %}
           {% if row.errors.get('vehicle_vin') %}<span class="field-error" id="coverage-error-{{ row.index }}-vehicle_vin" role="alert">{{ row.errors['vehicle_vin'] }}</span>{% endif %}
         </div>
         {% for field, label in limit_fields %}
@@ -252,12 +252,10 @@
           <div class="review-field-head">
             <label class="review-field-label">VIN</label>
           </div>
-          {% if saved_policy %}
-          <select class="review-field-input" data-field="vehicle_vin" aria-label="New coverage VIN">
+          <select class="review-field-input" data-field="vehicle_vin" aria-label="New coverage VIN"{% if not saved_policy %} data-review-vehicle{% endif %}>
             <option value="">No vehicle assigned</option>
             {% for vin, label in editor.vehicle_options %}<option value="{{ vin }}">{{ label }}</option>{% endfor %}
           </select>
-          {% else %}<input class="review-field-input" data-field="vehicle_vin" placeholder="{{ 'Not recorded' if saved_policy else 'Not extracted' }}" aria-label="New coverage VIN">{% endif %}
         </div>
         {% for field, label in limit_fields %}
         <div class="review-field">
