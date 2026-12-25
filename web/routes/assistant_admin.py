@@ -14,6 +14,7 @@ from core.agent_models import AgentBudget, AgentRun
 from core.application.agent.insights import assistant_insights
 from core.application.agent.skills import SkillService, slugify
 from core.application.authorization import Capability
+from core.application.bitrix_bot.inbox import bot_status
 from core.application.context import RequestContext
 from core.application.errors import ApplicationError
 from web.routes.shell import build_shell_context
@@ -106,6 +107,7 @@ def _overview(request: Request, context: RequestContext, *, tab: str = "overview
         skills = SkillService(session, context).list(active_only=False)
         # The last-7-days figures feed Overview and Quality, not Skills.
         insights = assistant_insights(session, int(context.tenant_id)) if tab != "skills" else {}
+        bot = bot_status(session, tenant_id=int(context.tenant_id)) if tab == "overview" else None
     if insights:
         insights["negative_feedback"] = [
             {**item, "at": business_time.to_eastern(item["at"])}
@@ -113,6 +115,12 @@ def _overview(request: Request, context: RequestContext, *, tab: str = "overview
         ]
     return {
         "insights": insights,
+        "bitrix_bot": {
+            "last_poll_at": business_time.to_eastern(bot.last_poll_at)
+            if bot is not None and bot.last_poll_at is not None
+            else None,
+            "pending_count": bot.pending_count if bot is not None else 0,
+        },
         "assistant": {
             "enabled": runtime.agent.current_settings().enabled,
             "model": settings.model or "Not set",

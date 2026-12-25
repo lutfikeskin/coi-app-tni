@@ -33,6 +33,16 @@ WATCHDOG_SECONDS = 2.0
 OUTPUT_TRUNCATED_NOTE = "(This reply reached the length limit and was cut short. Ask for the rest or a narrower filter.)"
 RuntimeFactory = Callable[[AgentSettings], contracts.AgentRuntime]
 Grants = Callable[[Session, RequestContext, frozenset[Capability]], frozenset[Capability]]
+# Strong references to disconnect-finalization tasks so GC cannot drop them
+# while running in the background after a client disconnect (audit L9).
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _track_background_task(coro) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
 
 
 class _OutcomeUnknownError(Exception):
@@ -201,10 +211,12 @@ class AgentService:
     async def stream(
         self, admission: Admission, command: TurnCommand, *, include_tool_name: bool = False
     ) -> AsyncIterator[dict]:
-        async for ev in _TurnRunner(
-            self, admission, command, include_tool_name=include_tool_name
-        ).run():
-            yield ev
+        runner = _TurnRunner(self, admission, command, include_tool_name=include_tool_name).run()
+        try:
+            async for ev in runner:
+                yield ev
+        finally:
+            await runner.aclose()
 
     # Confirmed actions -------------------------------------------------------
 
@@ -379,6 +391,7 @@ class _TurnRunner:
         self.allowed: frozenset[str] = frozenset()
         self.pending: asyncio.Task | None = None
         self.generator: AsyncIterator[dict[str, Any]] | None = None
+        self._finalize_task: asyncio.Task[dict[str, Any] | None] | None = None
         self.status, self.code, self.invalid_calls = "completed", None, 0
 
     async def invoke_tool(self, name: str, call_id: str, arguments: dict[str, Any]) -> dict:
@@ -525,6 +538,11 @@ class _TurnRunner:
             evidence=self.evidence,
         )
 
+    def _start_finalize(self) -> asyncio.Task[dict[str, Any] | None]:
+        if self._finalize_task is None:
+            self._finalize_task = _track_background_task(self._finalize())
+        return self._finalize_task
+
     async def run(self) -> AsyncIterator[dict[str, Any]]:
         yield {
             "type": "run.started",
@@ -538,7 +556,7 @@ class _TurnRunner:
                     yield ev
         except (asyncio.CancelledError, GeneratorExit):
             self.status, self.code = "cancelled", "agent.cancelled"
-            await asyncio.shield(self._finalize())
+            await asyncio.shield(self._start_finalize())
             raise
         except TimeoutError:
             self.status, self.code = "failed", "agent.deadline"

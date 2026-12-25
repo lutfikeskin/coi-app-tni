@@ -279,7 +279,7 @@ def test_interrupted_run_releases_all_but_one_request_of_its_reservation(tmp_pat
     # Two full reservations would exceed this budget; one plus an interrupted
     # run's remainder fits. The user may use all of it (this is about the tenant).
     settings = AgentSettings(
-        enabled=True, model="fake-model", daily_tokens=250_000, user_daily_tokens=250_000
+        enabled=True, model="fake-model", daily_tokens=300_000, user_daily_tokens=300_000
     )
     one_request = settings.input_tokens + settings.output_tokens
     world = World(tmp_path, settings=settings)
@@ -844,7 +844,11 @@ def test_claude_token_limits_default_to_twice_the_others():
     assert claude.history_bytes == gemini.history_bytes == 48_000
     # A per-user limit set for Gemini can be below Claude's reservation; the error
     # shows the doubled input limit that raised it.
-    with pytest.raises(ValueError, match=r"8 x \(48000 \+ 2048\) = 400384"):
+    assert claude.output_tokens == 4_096
+    assert AgentSettings.from_env({**base, "AGENT_OUTPUT_TOKENS": "65536"}).output_tokens == 65_536
+    with pytest.raises(ValueError, match="AGENT_OUTPUT_TOKENS"):
+        AgentSettings.from_env({**base, "AGENT_OUTPUT_TOKENS": "65537"})
+    with pytest.raises(ValueError, match=r"8 x \(48000 \+ 4096\) = 416768"):
         AgentSettings.from_env({**base, "AGENT_USER_DAILY_TOKENS": "300000"})
 
 
@@ -1439,3 +1443,69 @@ def test_truncated_output_keeps_text_and_appends_honest_note(world):
         service, session["id"], command("List more", version=view["version"], key="t" * 20)
     )
     assert failed_events[-1] == {"type": "run.failed", "code": "agent.output_truncated"}
+
+
+def test_disconnect_finalization_task_stays_referenced_and_completes_under_gc(world, monkeypatch):
+    """Audit L9: disconnect finalization keeps a strong task reference even if re-cancelled."""
+    import gc
+
+    from core.application.agent import service as service_module
+
+    async def scenario():
+        started = asyncio.Event()
+        finalize_entered = asyncio.Event()
+        release_finalize = asyncio.Event()
+
+        class _HangingRuntime:
+            codec = CODEC
+
+            async def run(self, *, outcome, **kwargs):
+                started.set()
+                await asyncio.sleep(60)
+                yield {"type": "assistant.delta", "text": "never"}
+
+        service = world.service()
+        service.runtime_factory = lambda settings: _HangingRuntime()
+        original_finalize = service._finalize_run
+
+        async def paused_finalize(*args, **kwargs):
+            finalize_entered.set()
+            await release_finalize.wait()
+            return await original_finalize(*args, **kwargs)
+
+        monkeypatch.setattr(service, "_finalize_run", paused_finalize)
+        session = await service.create_session()
+        cmd = command("Hang until disconnect")
+        admission = await service.admit(session["id"], cmd)
+
+        async def consume():
+            async for _ in service.stream(admission, cmd):
+                pass
+
+        consumer = asyncio.create_task(consume())
+        await started.wait()
+        # First cancel simulates client disconnect; _TurnRunner enters _start_finalize().
+        consumer.cancel()
+        await finalize_entered.wait()
+        # Second cancel interrupts await asyncio.shield(...), leaving finalization running detached.
+        consumer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await consumer
+
+        # Force GC while finalization is still suspended: _BACKGROUND_TASKS keeps it alive.
+        gc.collect()
+        assert len(service_module._BACKGROUND_TASKS) == 1
+        bg_task = next(iter(service_module._BACKGROUND_TASKS))
+        assert not bg_task.done()
+
+        release_finalize.set()
+        await bg_task
+        # Give done callback a tick to discard the completed task.
+        await asyncio.sleep(0)
+        assert bg_task not in service_module._BACKGROUND_TASKS
+        return session["id"], admission.run_id
+
+    session_id, run_id = asyncio.run(scenario())
+    status = asyncio.run(world.service().run_status(session_id, run_id))
+    assert status["status"] == "cancelled"
+    assert status["error_code"] == "agent.cancelled"

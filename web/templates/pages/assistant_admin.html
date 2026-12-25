@@ -232,6 +232,7 @@
         <div><dt>Credential</dt><dd>{{ 'Available to the runtime' if assistant.provider_configured else 'Missing (' ~ assistant.provider_key ~ ')' }}</dd></div>
         <div><dt>Per reply</dt><dd>{{ assistant.limits.max_requests }} model requests, {{ assistant.limits.max_tool_calls }} tool calls, {{ assistant.limits.deadline_seconds }} s</dd></div>
         <div><dt>Retention</dt><dd>Messages {{ assistant.limits.content_days }} days, metadata {{ assistant.limits.metadata_days }} days</dd></div>
+        <div><dt>Bitrix bot</dt><dd>{% if bitrix_bot.last_poll_at %}Last poll {{ bitrix_bot.last_poll_at.strftime('%b %d · %I:%M %p') }} ET{% else %}No poll recorded{% endif %} · {{ bitrix_bot.pending_count }} pending</dd></div>
         <div class="is-wide"><dt>Tools</dt><dd><ul class="assistant-chips is-plain">{% for tool in assistant.tools %}<li><code>{{ tool }}</code></li>{% endfor %}</ul></dd></div>
       </dl>
     </div>

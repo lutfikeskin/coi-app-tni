@@ -256,11 +256,11 @@ The IT team's own compose file (`.gitlab/coi-app-tni/files/docker-compose.yml` o
 the mirror's `ci_master` branch) names every variable it passes on. A variable that
 is only in Vault or the env file never reaches the containers: ask IT to add a line
 for it under `x-app-environment` as well, for example
-`EXTRACTION_INLINE_PDF: "${EXTRACTION_INLINE_PDF:-false}"`.
+`EXTRACTION_INLINE_PDF: "${EXTRACTION_INLINE_PDF:-true}"`.
 
 | Variable | Set to | Why |
 | --- | --- | --- |
-| `EXTRACTION_INLINE_PDF` | `true` | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. The default is off. After the deploy, process one sample PDF; to go back, set it to `false` and run `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --no-build web worker` (`restart` keeps the old environment). |
+| `EXTRACTION_INLINE_PDF` | `true` (now the default) | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. Inline PDFs (up to 20 MB) are now on by default; leave unset or set to `true`. After the deploy, process one sample PDF; to opt out back to the Files API, set it to `false` and run `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --no-build web worker` (`restart` keeps the old environment). |
 | `FMCSA_SOCRATA_APP_TOKEN` | a Socrata app token, or leave unset | Optional secret for the assistant's FMCSA carrier lookup, read by `web` and `bitrix-bot`. Without it the lookup works with stricter rate limits. |
 | `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
 
@@ -582,11 +582,15 @@ The admin-only assistant is off by default (`AGENT_ENABLED=false`).
 3. Run the live evaluation on synthetic data from a shell without
    `DATABASE_URL`, `BITRIX_WEBHOOK_URL` or `GMAIL_*` (the script refuses to
    start while any is set and builds its own SQLite database per scenario):
-   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=gemini-3.1-flash-lite GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`,
+   `AGENT_EVAL_ALLOW_LIVE=1 AGENT_ENABLED=true AGENT_MODEL=gemini-3.5-flash-lite GEMINI_API_KEY=... python scripts/run_agent_evaluation.py`
+   (or `AGENT_MODEL=gemini-4-hydrogen` for stronger reasoning and tool use; note
+   `gemini-3.1-flash-lite` earliest sunset is 2027-05-07),
    or `AGENT_EVAL_ALLOW_LIVE=1 AGENT_PROVIDER=anthropic AGENT_MODEL=claude-haiku-5-5 ANTHROPIC_API_KEY=... python scripts/run_agent_evaluation.py`.
    Read the answers for scenarios marked `judge`.
 4. Set `AGENT_ENABLED=true`, `AGENT_PROVIDER`, `AGENT_MODEL` and the provider's
-   API key on the web service (see [`CONFIGURATION.md`](CONFIGURATION.md)) and
+   API key on the web service (see [`CONFIGURATION.md`](CONFIGURATION.md); if
+   overriding `AGENT_CONTENT_DAYS` or `AGENT_METADATA_DAYS`, set them on
+   `worker` too because scheduled retention runs there) and
    redeploy. Replies should stream word by word; if they arrive at once, the
    proxy is buffering.
 5. To turn it off, set `AGENT_ENABLED=false` and restart the web service.

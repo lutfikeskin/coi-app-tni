@@ -1048,6 +1048,22 @@ def test_a_list_parameter_reaches_bigquery_as_an_array():
     ]
 
 
+# The scopes the BigQuery API accepts for jobs.query and jobs.getQueryResults, from its
+# discovery document (checked 2026-10-26). bigquery.readonly is not one of them: a token
+# with only that scope has every summary query refused (PERMISSION_DENIED).
+QUERY_SCOPES = {
+    "https://www.googleapis.com/auth/bigquery",
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/cloud-platform.read-only",
+}
+
+
+def test_the_key_asks_for_a_scope_that_may_run_queries():
+    assert set(SCOPES) <= QUERY_SCOPES
+    # The narrowest of them: the account's roles still decide what it may read.
+    assert SCOPES == ("https://www.googleapis.com/auth/cloud-platform.read-only",)
+
+
 def test_a_persons_own_google_login_works_as_the_bigquery_key():
     # The file ``gcloud auth application-default login`` writes, pasted whole.
     login = {

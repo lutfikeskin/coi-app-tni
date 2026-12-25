@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from starlette.background import BackgroundTask
 
 from core.application.agent.service import AgentService
 from core.application.agent.store import PageContext, TurnCommand
@@ -28,9 +30,10 @@ from web.security.authorization import require_http_capability
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 MAX_BODY_BYTES = 16 * 1024
+MAX_INT4 = 2_147_483_647
 PROTOCOL_VERSION = 1
 _KEY = r"^[A-Za-z0-9_-]{16,64}$"
-_ID = r"^[0-9a-f-]{36}$"
+_ID = re.compile(r"^[0-9a-f-]{36}$")
 
 
 class _Strict(BaseModel):
@@ -39,12 +42,12 @@ class _Strict(BaseModel):
 
 class PageInput(_Strict):
     resource_type: Literal["policy", "customer"] | None = None
-    resource_id: int | None = Field(default=None, gt=0)
+    resource_id: int | None = Field(default=None, gt=0, le=MAX_INT4)
 
 
 class TurnInput(_Strict):
     message: str = Field(min_length=1, max_length=8000)
-    expected_version: int = Field(ge=1)
+    expected_version: int = Field(ge=1, le=MAX_INT4)
     idempotency_key: str = Field(pattern=_KEY)
     page_context: PageInput = Field(default_factory=PageInput)
 
@@ -147,7 +150,7 @@ def _json(payload, status_code: int = 200) -> JSONResponse:
 
 
 def _check_id(value: str) -> str:
-    if len(value) != 36:
+    if _ID.fullmatch(value) is None:
         raise ApplicationValidationError("Unknown identifier.", error_code="agent.invalid_id")
     return value
 
@@ -217,7 +220,7 @@ async def cancel_run(
 @router.get("/hints/{resource_type}/{resource_id}")
 async def hints(
     resource_type: Literal["policy", "customer"],
-    resource_id: int,
+    resource_id: Annotated[int, Path(gt=0, le=MAX_INT4)],
     request: Request,
     context: RequestContext = Depends(agent_context),
 ):
@@ -227,7 +230,7 @@ async def hints(
 
 @router.get("/crm/deals/{deal_id}")
 def crm_deal_redirect(
-    deal_id: int,
+    deal_id: Annotated[int, Path(gt=0, le=MAX_INT4)],
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.BITRIX_READ)),
 ):
@@ -312,15 +315,26 @@ async def create_turn(
             }
         )
 
+    stream = service.stream(admission, command)
+
     async def events() -> AsyncIterator[str]:
         sequence = 0
-        async for event in service.stream(admission, command):
-            sequence += 1
-            yield _frame(sequence, admission.run_id, event)
+        try:
+            async for event in stream:
+                sequence += 1
+                yield _frame(sequence, admission.run_id, event)
+        finally:
+            await stream.aclose()
+
+    events_gen = events()
+
+    async def close_events() -> None:
+        await events_gen.aclose()
 
     return StreamingResponse(
-        events(),
+        events_gen,
         media_type="text/event-stream",
+        background=BackgroundTask(close_events),
         headers={
             "Cache-Control": "no-store",
             "X-Accel-Buffering": "no",

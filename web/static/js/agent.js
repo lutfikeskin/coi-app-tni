@@ -226,10 +226,18 @@
         wrap.appendChild(badge);
         continue;
       }
-      // Internal paths only: reject protocol-relative and scheme URLs.
+      // Internal paths only: resolve against the page origin to reject protocol-relative,
+      // backslash-host (/\evil.com) and scheme URLs.
       if (!source.href || !source.href.startsWith('/') || source.href.startsWith('//')) continue;
+      let resolved;
+      try {
+        resolved = new URL(source.href, location.origin);
+      } catch (_) {
+        continue;
+      }
+      if (resolved.origin !== location.origin) continue;
       const link = el('a', 'agent-source', source.label);
-      link.href = source.href;
+      link.href = resolved.pathname + resolved.search + resolved.hash;
       // Plain navigation: a boosted request would try to swap a PDF or an
       // external redirect into the page.
       link.setAttribute('hx-boost', 'false');

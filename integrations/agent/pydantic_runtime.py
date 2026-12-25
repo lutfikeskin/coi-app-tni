@@ -61,8 +61,14 @@ ANTHROPIC_SETTINGS = {
     "anthropic_cache_instructions": True,
     "anthropic_cache": True,
 }
-# Explicit so ANTHROPIC_BASE_URL in the environment cannot redirect traffic.
+# Matches Anthropic's effort="low" and prevents Gemini 3.5 / 4 default thinking from
+# consuming the output token budget before visible text is emitted.
+GEMINI_SETTINGS = {
+    "google_thinking_config": {"thinking_level": "LOW"},
+}
+# Explicit so ANTHROPIC_BASE_URL / GOOGLE_GEMINI_BASE_URL cannot redirect traffic.
 ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 
 
 def encode_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
@@ -124,7 +130,12 @@ def _runtime_code(exc: BaseException) -> str | None:
             "agent.provider_busy" if exc.status_code in (429, 529) else "agent.provider_unavailable"
         )
     if isinstance(exc, pai_exc.ModelAPIError):
-        t = (TimeoutError, *_errors("anthropic", "APITimeoutError"))
+        t = (
+            TimeoutError,
+            *_errors("anthropic", "APITimeoutError"),
+            *_errors("httpx", "TimeoutException"),
+            *_errors("httpx2", "TimeoutException"),
+        )
         return "agent.provider_timeout" if _caused_by(exc, t) else "agent.provider_unavailable"
     return None
 
@@ -168,7 +179,7 @@ class PydanticAIRuntime:
     def __init__(self, model: Model, model_settings: ModelSettings | None = None) -> None:
         self._model, self._model_settings = model, model_settings or ModelSettings()
         self._count_tokens_first = counts_tokens_first(model)
-        self._capabilities = [RaiseContentFilterError()] if model.system == "anthropic" else []
+        self._capabilities = [RaiseContentFilterError()]
 
     def _tools(
         self, tools: Sequence[contracts.RuntimeTool], invoke_tool: contracts.InvokeTool
@@ -331,7 +342,11 @@ def build_gemini_model(model_name: str, api_key: str) -> Model:
             options.api_version = "v1beta"
             return options
 
-    prov = BetaProvider(api_key=api_key, retry_options=HttpRetryOptions(attempts=1))
+    prov = BetaProvider(
+        api_key=api_key,
+        base_url=GEMINI_BASE_URL,
+        retry_options=HttpRetryOptions(attempts=1),
+    )
     return GoogleModel(model_name, provider=prov)
 
 
@@ -348,7 +363,7 @@ def build_anthropic_model(model_name: str, api_key: str) -> Model:
 
 def build_model(provider: str, model_name: str, api_key: str) -> tuple[Model, ModelSettings]:
     if provider == "gemini":
-        return build_gemini_model(model_name, api_key), ModelSettings()
+        return build_gemini_model(model_name, api_key), ModelSettings(**GEMINI_SETTINGS)
     if provider == "anthropic":
         return build_anthropic_model(model_name, api_key), ModelSettings(**ANTHROPIC_SETTINGS)
     raise contracts.AgentRuntimeError("agent.provider_unconfigured")
