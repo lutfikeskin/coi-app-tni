@@ -154,6 +154,7 @@ def _bump_version(monkeypatch, product: str) -> str:
 def test_each_registered_product_has_an_identity_with_its_version_file():
     from importlib.resources import files
 
+    expected_versions = {"commercial_auto": "1.1.0", "personal_auto": "1.0.0"}
     assert set(registered_product_types()) == set(_CASES_OF)
     for product in registered_product_types():
         identity = product_module_identity(product)
@@ -163,7 +164,7 @@ def test_each_registered_product_has_an_identity_with_its_version_file():
             "version": version.strip(),
             "cache_version": identity["cache_version"],
         }
-        assert identity["version"] == "1.0.0"
+        assert identity["version"] == expected_versions[product]
         assert identity["cache_version"].startswith("v_")
 
 

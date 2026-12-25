@@ -11,9 +11,14 @@ from typing import Any
 
 from policyextract.validation import ValidationResult
 from policyextract.validation.rules import (
+    DATE_FORMATS,
+    MISSING_EFFECTIVE_DATE,
+    MISSING_EXPIRATION_DATE,
+    MISSING_INSURED_NAME,
     MISSING_POLICY_NUMBER,
     ProductRules,
     RequiredField,
+    coi_fallback_insured_name,
     validate_with_rules,
 )
 
@@ -28,10 +33,39 @@ _COMMERCIAL_AUTO_RULES = ProductRules(
     disallowed_coverage_message=_DISALLOWED_COVERAGE_CODE,
     policy_required_fields=(
         RequiredField("policy_number", "MISSING_POLICY_NUMBER", MISSING_POLICY_NUMBER),
+        RequiredField(
+            "effective_date",
+            "MISSING_EFFECTIVE_DATE",
+            MISSING_EFFECTIVE_DATE,
+            severity="WARNING",
+        ),
+        RequiredField(
+            "expiration_date",
+            "MISSING_EXPIRATION_DATE",
+            MISSING_EXPIRATION_DATE,
+            severity="WARNING",
+        ),
+        RequiredField(
+            "insured_name",
+            "MISSING_INSURED_NAME",
+            MISSING_INSURED_NAME,
+            severity="WARNING",
+            coi_fallback=coi_fallback_insured_name,
+        ),
     ),
     endorsement_required_fields=(
         RequiredField("parent_policy_number", "MISSING_POLICY_NUMBER", MISSING_POLICY_NUMBER),
+        RequiredField(
+            "effective_date",
+            "MISSING_EFFECTIVE_DATE",
+            MISSING_EFFECTIVE_DATE,
+            severity="WARNING",
+        ),
     ),
+    date_formats=(*DATE_FORMATS, "%m/%d/%y"),
+    check_date_formats=True,
+    date_format_code="INVALID_DATE_FORMAT",
+    date_format_severity="WARNING",
     # A hired or non-owned auto coverage is one per basis and attachment.
     coverage_identity_fields=("hnoa_basis", "hnoa_attached_to"),
 )

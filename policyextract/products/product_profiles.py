@@ -24,9 +24,10 @@ stub or unscoped run reads a document.
 
 from __future__ import annotations
 
+import copy
 import json
-from collections.abc import Iterable
-from typing import Protocol
+from collections.abc import Iterable, Mapping
+from typing import Any, Protocol
 
 from policyextract.registry import RegistryConflictError, default_registry
 from policyextract.registry.text_hints import (
@@ -56,6 +57,44 @@ class ExtractionProductProfile(Protocol):
     def verification_metadata(self, targets, **kwargs): ...
     def cached_verification_metadata(self, existing): ...
     def evaluation_requirements(self) -> dict: ...
+
+
+# Optional multi-product extension hooks a profile may define (defaulting to
+# empty/None for Commercial Auto and Personal Auto so existing payloads stay
+# unchanged):
+#   - ``product_data_keys: tuple[str, ...] = ()`` — top-level raw response keys
+#     to copy into ``product_data`` when present and non-None.
+#   - ``extract_product_data(raw_payload: Mapping[str, Any]) -> Mapping[str, Any] | None`` —
+#     custom extractor returning a product-specific mapping (or None).
+
+
+def extract_profile_product_data(
+    profile: Any, raw_payload: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """Extract optional product-specific top-level data using a profile's hook.
+
+    Profiles without ``extract_product_data`` or non-empty ``product_data_keys``
+    return ``None``, leaving existing Commercial Auto and Personal Auto payloads
+    untouched.
+    """
+    if profile is None or not isinstance(raw_payload, Mapping):
+        return None
+    extractor = getattr(profile, "extract_product_data", None)
+    if callable(extractor):
+        extracted = extractor(raw_payload)
+        if extracted is None:
+            return None
+        if not isinstance(extracted, Mapping):
+            raise TypeError("extract_product_data must return a mapping or None")
+        return copy.deepcopy(dict(extracted)) if extracted else None
+    keys = getattr(profile, "product_data_keys", ()) or ()
+    if not keys:
+        return None
+    collected: dict[str, Any] = {}
+    for key in keys:
+        if isinstance(key, str) and key in raw_payload and raw_payload[key] is not None:
+            collected[key] = copy.deepcopy(raw_payload[key])
+    return collected or None
 
 
 # The name Personal Auto's profile had before it had a package.

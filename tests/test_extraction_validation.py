@@ -453,17 +453,27 @@ def _personal_auto_declarations_payload(**policy_overrides):
     }
 
 
-def test_personal_auto_application_without_policy_number_is_not_blocked():
-    # Applications are issued before a policy number exists; commercial auto
-    # does not require one there and neither did the base save path.
+def test_personal_auto_application_cannot_bypass_required_fields_or_review():
+    # Applications cannot silently bypass required-field checks or queue-fast-save.
     profile = get_product_profile("personal_auto")
     payload = _personal_auto_declarations_payload(policy_number=None)
     payload["classification"]["document_type"] = "application"
 
     result = profile.validate_result(payload)
 
-    assert "MISSING_POLICY_NUMBER" not in {finding.code for finding in result}
-    assert derive_system_review_disposition(True, result).disposition == "PASS"
+    assert {finding.code for finding in result} == {
+        "MISSING_POLICY_NUMBER",
+        "AMBIGUOUS_DOCUMENT_TYPE",
+    }
+    assert derive_system_review_disposition(True, result).disposition == "BLOCK"
+
+    complete_app = _personal_auto_declarations_payload()
+    complete_app["classification"]["document_type"] = "application"
+    complete_result = profile.validate_result(complete_app)
+    assert [(f.code, f.severity) for f in complete_result] == [
+        ("AMBIGUOUS_DOCUMENT_TYPE", "WARNING")
+    ]
+    assert derive_system_review_disposition(True, complete_result).disposition == "REVIEW"
 
 
 @pytest.mark.parametrize(
@@ -554,3 +564,181 @@ def test_personal_auto_modern_or_undated_invalid_vin_still_blocks(year):
         ("BROKEN_VEHICLE_REFERENCE", "ERROR"),
     }
     assert derive_system_review_disposition(True, result).disposition == "BLOCK"
+
+
+def _commercial_auto_declarations_payload(**policy_overrides):
+    policy = {
+        "policy_number": "CA-TEST-0001",
+        "effective_date": "2026-01-01",
+        "expiration_date": "2027-01-01",
+        "insured_name": "Example Trucking LLC",
+        "carrier_name": "Example Mutual",
+    }
+    policy.update(policy_overrides)
+    return {
+        "classification": {
+            "document_type": "declarations_page",
+            "policy_type": "commercial_auto",
+        },
+        "policy": policy,
+        "vehicles": [],
+        "coverages": [],
+        "extraction_audit": {"rejected_coverages": []},
+    }
+
+
+def test_shared_reason_code_contract_codes_are_all_registered():
+    from policyextract.validation import is_known_review_reason_code
+
+    required_contract = {
+        "MISSING_EFFECTIVE_DATE": ("WARNING", "REVIEW"),
+        "MISSING_EXPIRATION_DATE": ("WARNING", "REVIEW"),
+        "MISSING_INSURED_NAME": ("WARNING", "REVIEW"),
+        "INVALID_DATE_FORMAT": ("WARNING", "REVIEW"),
+        "AMBIGUOUS_DOCUMENT_TYPE": ("WARNING", "REVIEW"),
+        "OUTPUT_TRUNCATED": ("ERROR", "BLOCK"),
+        "PROVIDER_REFUSED": ("ERROR", "BLOCK"),
+        "PROVIDER_FINISH_REASON_UNEXPECTED": ("WARNING", "REVIEW"),
+        "VERIFICATION_INCOMPLETE": ("WARNING", "REVIEW"),
+        "MALFORMED_EXTRACTION_ROW": ("WARNING", "REVIEW"),
+    }
+    for code, (severity, expected_disposition) in required_contract.items():
+        assert is_known_validation_code(code), code
+        assert is_known_review_reason_code(code), code
+        metadata = build_validation_metadata(
+            (ValidationFinding(severity, code, "policy", "policy[0]", "static message"),)
+        )
+        disposition = derive_system_review_disposition(True, metadata)
+        assert disposition.disposition == expected_disposition, code
+        assert disposition.reason_codes == (code,), code
+
+
+@pytest.mark.parametrize(
+    ("field", "code"),
+    [
+        ("effective_date", "MISSING_EFFECTIVE_DATE"),
+        ("expiration_date", "MISSING_EXPIRATION_DATE"),
+        ("insured_name", "MISSING_INSURED_NAME"),
+    ],
+)
+def test_commercial_auto_missing_required_review_fields_emit_warning(field, code):
+    payload = _commercial_auto_declarations_payload(**{field: None})
+    result = validate_commercial_auto(payload)
+    assert [(finding.code, finding.severity) for finding in result] == [(code, "WARNING")]
+    disposition = derive_system_review_disposition(True, result)
+    assert disposition.disposition == "REVIEW"
+    assert disposition.reason_codes == (code,)
+
+
+def test_commercial_auto_endorsement_requires_effective_date_only():
+    missing_eff = {
+        "classification": {"document_type": "endorsement", "policy_type": "commercial_auto"},
+        "policy_data_source": "endorsement_summary",
+        "endorsement": {"parent_policy_number": "CA-100", "effective_date": None},
+    }
+    result = validate_commercial_auto(missing_eff)
+    assert [(f.code, f.severity, f.field_path) for f in result] == [
+        ("MISSING_EFFECTIVE_DATE", "WARNING", "endorsement.effective_date")
+    ]
+    assert derive_system_review_disposition(True, result).disposition == "REVIEW"
+
+    valid_two_digit = {
+        "classification": {"document_type": "endorsement", "policy_type": "commercial_auto"},
+        "policy_data_source": "endorsement_summary",
+        "endorsement": {"parent_policy_number": "CA-100", "effective_date": "01/15/26"},
+    }
+    assert list(validate_commercial_auto(valid_two_digit)) == []
+
+
+def test_commercial_auto_date_format_accepts_two_digit_year_warns_unparseable_and_blocks_reversed():
+    two_digit = _commercial_auto_declarations_payload(
+        effective_date="01/15/26", expiration_date="01/15/27"
+    )
+    assert list(validate_commercial_auto(two_digit)) == []
+    assert (
+        derive_system_review_disposition(True, validate_commercial_auto(two_digit)).disposition
+        == "PASS"
+    )
+
+    bad_format = _commercial_auto_declarations_payload(effective_date="not-a-date")
+    bad_result = validate_commercial_auto(bad_format)
+    assert [(f.code, f.severity, f.field_path) for f in bad_result] == [
+        ("INVALID_DATE_FORMAT", "WARNING", "policy.effective_date")
+    ]
+    assert derive_system_review_disposition(True, bad_result).disposition == "REVIEW"
+
+    reversed_dates = _commercial_auto_declarations_payload(
+        effective_date="2027-01-01", expiration_date="2026-01-01"
+    )
+    reversed_result = validate_commercial_auto(reversed_dates)
+    assert [(f.code, f.severity) for f in reversed_result] == [("INVALID_DATE_RANGE", "ERROR")]
+    assert derive_system_review_disposition(True, reversed_result).disposition == "BLOCK"
+
+
+@pytest.mark.parametrize("doc_type", ["unknown", "application", "quote"])
+@pytest.mark.parametrize("product", ["commercial_auto", "personal_auto"])
+def test_ambiguous_document_types_run_required_fields_and_require_review(product, doc_type):
+    profile = get_product_profile(product)
+    assert profile is not None
+
+    complete = (
+        _commercial_auto_declarations_payload()
+        if product == "commercial_auto"
+        else _personal_auto_declarations_payload()
+    )
+    complete["classification"]["document_type"] = doc_type
+    complete_result = profile.validate_result(complete)
+    assert [(f.code, f.severity) for f in complete_result] == [
+        ("AMBIGUOUS_DOCUMENT_TYPE", "WARNING")
+    ]
+    assert derive_system_review_disposition(True, complete_result).disposition == "REVIEW"
+
+    missing_num = deepcopy(complete)
+    missing_num["policy"]["policy_number"] = None
+    missing_result = profile.validate_result(missing_num)
+    codes = {f.code for f in missing_result}
+    assert {"MISSING_POLICY_NUMBER", "AMBIGUOUS_DOCUMENT_TYPE"} <= codes
+    assert derive_system_review_disposition(True, missing_result).disposition == "BLOCK"
+
+
+def test_malformed_extraction_row_audit_emits_review_without_echoing_raw_values():
+    payload = _commercial_auto_declarations_payload()
+    payload["extraction_audit"]["malformed_rows"] = [
+        {"section": "vehicles", "index": 1, "reason": "not_an_object"},
+        {"section": "coverages", "index": 0, "reason": "invalid_field_type"},
+    ]
+    result = validate_commercial_auto(payload)
+    assert [(f.code, f.severity, f.field_path) for f in result] == [
+        ("MALFORMED_EXTRACTION_ROW", "WARNING", "coverages[0]"),
+        ("MALFORMED_EXTRACTION_ROW", "WARNING", "vehicles[1]"),
+    ]
+    assert derive_system_review_disposition(True, result).disposition == "REVIEW"
+
+
+def test_observe_vin_quality_flags_is_observe_only_and_never_blocks():
+    from policyextract.validation.rules import observe_vin_quality_flags
+
+    # Valid format, wrong ISO 3779 check digit (9th char changed from 3 to 9).
+    bad_check_vin = "1HGCM82693A004352"
+    repeating_vin = "11111111111111111"
+    payload = _commercial_auto_declarations_payload()
+    payload["vehicles"] = [
+        {"vin": VALID_VIN},
+        {"vin": bad_check_vin},
+        {"vin": repeating_vin},
+    ]
+    before = deepcopy(payload)
+
+    # Validation itself never blocks or warns on ISO 3779 mismatch / synthetic repeating VINs.
+    val_result = validate_commercial_auto(payload)
+    assert list(val_result) == []
+    assert derive_system_review_disposition(True, val_result).disposition == "PASS"
+
+    observed = observe_vin_quality_flags(payload)
+    assert payload == before
+    assert observed["checked_count"] == 3
+    assert observed["check_digit_mismatch_entities"] == ["vehicle[1]"]
+    assert observed["synthetic_repeating_entities"] == ["vehicle[2]"]
+    assert observed["flags"] == ["vin_check_digit_mismatch", "vin_synthetic_repeating"]
+    assert bad_check_vin not in str(observed)
+    assert repeating_vin not in str(observed)

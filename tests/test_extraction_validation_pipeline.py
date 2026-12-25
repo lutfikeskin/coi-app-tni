@@ -99,7 +99,12 @@ def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock
             context.__exit__(None, None, None)
 
     assert error is None
-    assert data["validation"]["summary"]["reason_code_counts"] == {"MISSING_POLICY_NUMBER": 1}
+    assert data["validation"]["summary"]["reason_code_counts"] == {
+        "MISSING_EFFECTIVE_DATE": 1,
+        "MISSING_EXPIRATION_DATE": 1,
+        "MISSING_INSURED_NAME": 1,
+        "MISSING_POLICY_NUMBER": 1,
+    }
     assert data["validation"]["findings"][0]["field_path"] == "policy.policy_number"
     assert data["validation"]["findings"][0]["entity_key"] == "policy[0]"
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
@@ -108,7 +113,7 @@ def test_fresh_commercial_auto_run_attaches_validation_and_safe_run_summary(mock
         step for step in saved.steps_json if step["name"] == "deterministic_validation"
     ]
     assert validation_steps == [
-        {"name": "deterministic_validation", "status": "success", "metadata": {"count": 1}}
+        {"name": "deterministic_validation", "status": "success", "metadata": {"count": 4}}
     ]
     # The extraction invocation itself is mocked; validation never reaches the provider.
     transport.generate_structured.assert_not_called()
@@ -141,7 +146,12 @@ def test_fresh_result_uses_routed_commercial_auto_validator_when_result_classifi
             context.__exit__(None, None, None)
 
     assert error is None
-    assert data["validation"]["summary"]["reason_code_counts"] == {"MISSING_POLICY_NUMBER": 1}
+    assert data["validation"]["summary"]["reason_code_counts"] == {
+        "MISSING_EFFECTIVE_DATE": 1,
+        "MISSING_EXPIRATION_DATE": 1,
+        "MISSING_INSURED_NAME": 1,
+        "MISSING_POLICY_NUMBER": 1,
+    }
     assert data["classification"]["policy_type"] == "personal_auto"
     transport.generate_structured.assert_not_called()
 
@@ -188,6 +198,9 @@ def test_cached_user_selection_keeps_commercial_auto_effective_and_records_model
     assert data["classification"]["policy_type"] == "commercial_auto"
     assert data["classification"]["model_policy_type"] == "personal_auto"
     assert data["validation"]["summary"]["reason_code_counts"] == {
+        "MISSING_EFFECTIVE_DATE": 1,
+        "MISSING_EXPIRATION_DATE": 1,
+        "MISSING_INSURED_NAME": 1,
         "MISSING_POLICY_NUMBER": 1,
         "PRODUCT_MISMATCH": 1,
     }
@@ -233,7 +246,7 @@ def test_cached_commercial_auto_run_revalidates_without_provider_and_persists_su
 
     assert error is None
     assert usage["source"] == "cache"
-    assert data["validation"]["summary"]["total_count"] == 1
+    assert data["validation"]["summary"]["total_count"] == 4
     transport.generate_structured.assert_not_called()
     transport.upload_document.assert_not_called()
     saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])

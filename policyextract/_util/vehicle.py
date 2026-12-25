@@ -153,6 +153,99 @@ def vin_for_storage(vin):
     return normalize_vin(vin_str) or vin_str
 
 
+# ISO 3779 / 49 CFR 565 VIN check-digit transliteration and position weights.
+_VIN_TRANSLITERATION: dict[str, int] = {
+    **{str(digit): digit for digit in range(10)},
+    "A": 1,
+    "B": 2,
+    "C": 3,
+    "D": 4,
+    "E": 5,
+    "F": 6,
+    "G": 7,
+    "H": 8,
+    "J": 1,
+    "K": 2,
+    "L": 3,
+    "M": 4,
+    "N": 5,
+    "P": 7,
+    "R": 9,
+    "S": 2,
+    "T": 3,
+    "U": 4,
+    "V": 5,
+    "W": 6,
+    "X": 7,
+    "Y": 8,
+    "Z": 9,
+}
+_VIN_WEIGHTS: tuple[int, ...] = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
+_VIN_REPEATED_RUN_RE = re.compile(r"(.)\1{9,}")
+_SYNTHETIC_PLACEHOLDER_VINS = frozenset(
+    {
+        "01234567890123456",
+        "12345678901234567",
+        "ABCDEFGHJKLMNPRST",
+    }
+)
+
+
+def vin_check_digit(vin: Any) -> str | None:
+    """Compute the ISO 3779 check digit ('0'-'9' or 'X') for a valid 17-char VIN."""
+    normalized = normalize_vin(vin)
+    if normalized is None:
+        return None
+    total = sum(
+        _VIN_TRANSLITERATION[char] * weight
+        for char, weight in zip(normalized, _VIN_WEIGHTS, strict=True)
+    )
+    remainder = total % 11
+    return "X" if remainder == 10 else str(remainder)
+
+
+def is_valid_vin_check_digit(vin: Any) -> bool:
+    """Return True when ``vin`` is a 17-char VIN whose 9th char matches ISO 3779."""
+    normalized = normalize_vin(vin)
+    if normalized is None:
+        return False
+    expected = vin_check_digit(normalized)
+    return expected is not None and normalized[8] == expected
+
+
+def is_synthetic_repeating_vin(vin: Any) -> bool:
+    """Detect synthetic repeating/placeholder VINs (e.g. ``11111111111111111``).
+
+    Any 17 identical digits mathematically satisfies ISO 3779 because the sum of
+    weights is 89 (1 mod 11), so repeating/placeholder patterns are flagged
+    separately for observe-only quality monitoring.
+    """
+    normalized = normalize_vin(vin)
+    if normalized is None:
+        return False
+    if normalized in _SYNTHETIC_PLACEHOLDER_VINS:
+        return True
+    if len(set(normalized)) <= 2:
+        return True
+    return bool(_VIN_REPEATED_RUN_RE.search(normalized))
+
+
+def inspect_vin_quality(vin: Any) -> dict[str, Any]:
+    """Return privacy-safe observe-only VIN quality flags without echoing the VIN."""
+    normalized = normalize_vin(vin)
+    if normalized is None:
+        return {
+            "valid_format": False,
+            "check_digit_valid": None,
+            "synthetic_repeating": False,
+        }
+    return {
+        "valid_format": True,
+        "check_digit_valid": is_valid_vin_check_digit(normalized),
+        "synthetic_repeating": is_synthetic_repeating_vin(normalized),
+    }
+
+
 _GVW_MIN_LBS = 500
 _GVW_MAX_LBS = 100_000
 _GVWR_RANGE_LB_RE = re.compile(

@@ -53,11 +53,13 @@ VIN_B = "2T1BURHE5JC000001"
 SHORT_VIN = "AB12345"
 LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate")
 
-# Re-frozen with VEHICLE_ASSIGNMENT_REQUIRED. Omitting just that warning
-# reproduces both original digests from 0e296716.
+# Re-frozen after #194 #3: Commercial Auto required fields (effective_date,
+# expiration_date, insured_name), %m/%d/%y + INVALID_DATE_FORMAT (WARNING),
+# and shared document-type bypass fix + AMBIGUOUS_DOCUMENT_TYPE (WARNING)
+# on unknown/application/quote across both Commercial Auto and Personal Auto.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "1c97cf2492732c1747bebec8e39e5c216691cc796b618cd7402c54802f4a4435",
-    "personal_auto": "fb040cc5fdc5726353730a093de38a80b941733ed5c68357b9bbe909f2f64ed9",
+    "commercial_auto": "f8bd858de9d730626c1476ddbca8ecf828aa4503a6e2b81418a41a8e5fab37fe",
+    "personal_auto": "38d0809e5d262810a93e62909cf90ea2153a8785b53917c24fefbc90e025fb50",
 }
 
 
@@ -391,9 +393,9 @@ _DIFFERENCES = (
     "disallowed_coverage_message",
     "policy_required_fields",
     "endorsement_required_fields",
-    "date_formats",
     "policy_document_type_fallback",
-    "check_date_formats",
+    "date_format_code",
+    "date_format_severity",
     "pre_standard_vins",
     "coverage_shape_checks_when_present",
     "coverage_identity_fields",

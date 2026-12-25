@@ -347,6 +347,7 @@ def test_ntl_bobtail_unladen_registry_accepts_csl_and_occurrence_aggregate(code)
                 "policy_number": "NTL-VAL-1",
                 "effective_date": "2026-01-01",
                 "expiration_date": "2027-01-01",
+                "insured_name": "Synthetic Insured",
             },
             "vehicles": [],
             "coverages": [row],
