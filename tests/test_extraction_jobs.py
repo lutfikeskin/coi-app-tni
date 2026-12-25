@@ -2461,3 +2461,222 @@ def test_create_process_pdf_job_caps_outstanding_jobs_per_user(tmp_path):
             row.status = JobStatus.SUCCEEDED.value
         uow.commit()
     assert _create("cap-third", cap=1).created is True
+
+
+def test_hydrated_review_preserves_block_from_rejected_coverages_and_blocks_queue_fast_save(
+    tmp_path,
+):
+    from policyextract.products.personal_auto.validators import validate_personal_auto
+    from policyextract.validation import build_validation_metadata
+
+    engine = init_db(str(tmp_path / "rejected-coverages-gate.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="rejected-cov-gate")
+    payload = _saveable_payload(policy_number="PA-REJ-1")
+    payload["classification"] = {
+        "policy_type": "personal_auto",
+        "document_type": "declarations_page",
+    }
+    payload["policy"].update(
+        policy_type="personal_auto",
+        document_type="declarations_page",
+        carrier_name="Acme Personal",
+    )
+    payload["coverages"] = [
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "family": "auto_liability",
+            "limit_structure": "csl",
+            "limits": {"combined_single_limit": 500000},
+        }
+    ]
+    payload["extraction_audit"] = {
+        "rejected_coverages": [
+            {"coverage_code": "BOGUS_COV", "reason": "Unknown Code: BOGUS_COV"},
+            {
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "reason": "not_allowed_for_policy_type:personal_auto",
+            },
+            {
+                "coverage_code": "COMP",
+                "reason": "COMP: Deductible is required",
+                "resolved_by_verification": True,
+            },
+        ]
+    }
+    payload["validation"] = build_validation_metadata(validate_personal_auto(payload))
+    _execute_with_payload(engine, store, job_uuid, payload)
+
+    with UnitOfWork(engine) as uow:
+        service = _review_service(uow.session, store)
+        review = service.get_review_for_job(job_uuid)
+        assert review is not None
+        assert review.system_review_disposition == "BLOCK"
+        assert set(review.system_reason_codes) >= {
+            "INVALID_COVERAGE_CODE",
+            "DISALLOWED_COVERAGE_CODE",
+        }
+        assert [(item.coverage_code, item.reason_code) for item in review.rejected_coverages] == [
+            ("BOGUS_COV", "UNKNOWN_COVERAGE_CODE"),
+            ("CARGO_LEGAL_LIAB", "NOT_ALLOWED_FOR_POLICY_TYPE"),
+        ]
+
+        # Editing an unrelated field in a draft must not downgrade BLOCK to PASS.
+        drafted = service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Edited Insured"},
+        )
+        assert drafted.system_review_disposition == "BLOCK"
+        assert len(drafted.rejected_coverages) == 2
+
+        # Queue fast-save (require_pass=True) refuses BLOCK items with rejected coverages.
+        with pytest.raises(ApplicationValidationError, match="requires review"):
+            _save_review_for_job(
+                uow.session,
+                store,
+                job_uuid,
+                idempotency_key="queue-bypass-blocked",
+                require_pass=True,
+            )
+        assert uow.session.query(Policy).count() == 0
+
+        # Reviewing and saving explicitly from the review screen still works once inspected.
+        saved = _save_review_for_job(
+            uow.session,
+            store,
+            job_uuid,
+            idempotency_key="review-save-ok",
+            require_pass=False,
+        )
+        assert saved.disposition == "saved"
+        assert uow.session.query(Policy).filter_by(policy_number="PA-REJ-1").count() == 1
+
+
+def test_hydrated_review_preserves_unaddressed_source_findings_and_clears_repaired_ones(tmp_path):
+    from policyextract.validation import (
+        ValidationFinding,
+        ValidationResult,
+        build_validation_metadata,
+    )
+
+    engine = init_db(str(tmp_path / "source-findings-merge.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="source-merge-1")
+    payload = _saveable_payload(policy_number="CA-MERGE-1")
+    payload["document_type"] = "declarations_page"
+    payload["classification"]["document_type"] = "declarations_page"
+    payload["policy"].update(document_type="declarations_page", naic_number="999")
+    payload["coverages"] = [
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "family": "auto_liability",
+            "limit_structure": "csl",
+            "limits": {"combined_single_limit": 1000000},
+        }
+    ]
+    payload["validation"] = build_validation_metadata(
+        ValidationResult(
+            (
+                ValidationFinding(
+                    "ERROR",
+                    "INVALID_NAIC",
+                    "policy.naic_number",
+                    "policy[0]",
+                    "NAIC number must be a five-digit code.",
+                ),
+                ValidationFinding(
+                    "WARNING",
+                    "PRODUCT_MISMATCH",
+                    "classification.policy_type",
+                    "classification[0]",
+                    "User-selected and model-classified policy products disagree.",
+                ),
+            )
+        )
+    )
+    _execute_with_payload(engine, store, job_uuid, payload)
+
+    with UnitOfWork(engine) as uow:
+        service = _review_service(uow.session, store)
+        initial = service.get_review_for_job(job_uuid)
+        assert initial is not None
+        # Even though normalize_policy_naic_fields strips "999" from prepared_candidate,
+        # the unedited INVALID_NAIC error must stay BLOCK until repaired.
+        assert initial.system_review_disposition == "BLOCK"
+        assert initial.system_reason_codes == ("INVALID_NAIC", "PRODUCT_MISMATCH")
+
+        # Replacing an invalid NAIC with another invalid NAIC still stays BLOCK.
+        still_bad = service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"naic_number": "888"},
+        )
+        assert still_bad.system_review_disposition == "BLOCK"
+        assert still_bad.system_reason_codes == ("INVALID_NAIC", "PRODUCT_MISMATCH")
+
+        # Fixing NAIC clears INVALID_NAIC while preserving unaddressed PRODUCT_MISMATCH.
+        repaired_naic = service.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=1,
+            policy_overrides={"naic_number": "12345"},
+        )
+        assert repaired_naic.system_review_disposition == "REVIEW"
+        assert repaired_naic.system_reason_codes == ("PRODUCT_MISMATCH",)
+
+
+def test_save_review_rejects_missing_required_fields_before_db_write(tmp_path):
+    engine = init_db(str(tmp_path / "required-save-fields.db"))
+    store = InMemoryArtifactStore()
+
+    # 1) Missing both policy_number and insured_name on document_type="unknown"
+    job_both, _ = _seed_user_and_job(engine, store, idempotency_key="req-both")
+    payload_both = _saveable_payload(policy_number="")
+    payload_both["document_type"] = "unknown"
+    payload_both["classification"] = {"policy_type": "commercial_auto", "document_type": "unknown"}
+    payload_both["policy"].update(
+        policy_number="",
+        insured_name="",
+        document_type="unknown",
+    )
+    _execute_with_payload(engine, store, job_both, payload_both)
+
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(ApplicationValidationError) as exc_both:
+            _save_review_for_job(uow.session, store, job_both, idempotency_key="save-both")
+        assert exc_both.value.error_code == "validation.required_fields"
+        assert {err.field for err in exc_both.value.field_errors} == {
+            "policy_number",
+            "insured_name",
+        }
+        assert uow.session.query(Policy).count() == 0
+
+    # 2) Missing insured_name alone (previously raised uncaught UnsuccessfulProjectionError)
+    job_insured, _ = _seed_user_and_job(engine, store, idempotency_key="req-insured")
+    payload_insured = _saveable_payload(policy_number="CA-NO-INSURED")
+    payload_insured["policy"]["insured_name"] = ""
+    _execute_with_payload(engine, store, job_insured, payload_insured)
+
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(ApplicationValidationError) as exc_insured:
+            _save_review_for_job(uow.session, store, job_insured, idempotency_key="save-insured")
+        assert exc_insured.value.error_code == "validation.required_fields"
+        assert [err.field for err in exc_insured.value.field_errors] == ["insured_name"]
+        assert uow.session.query(Policy).count() == 0
+
+    # 3) Endorsement missing parent_policy_number
+    job_end, _ = _seed_user_and_job(engine, store, idempotency_key="req-endorsement")
+    payload_end = {
+        "extractable": True,
+        "document_type": "endorsement",
+        "policy_data_source": "endorsement_summary",
+        "classification": {"policy_type": "commercial_auto", "document_type": "endorsement"},
+        "endorsement": {"parent_policy_number": "", "endorsement_type": "change"},
+    }
+    _execute_with_payload(engine, store, job_end, payload_end)
+
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(ApplicationValidationError) as exc_end:
+            _save_review_for_job(uow.session, store, job_end, idempotency_key="save-end")
+        assert exc_end.value.error_code == "validation.required_fields"
+        assert [err.field for err in exc_end.value.field_errors] == ["parent_policy_number"]

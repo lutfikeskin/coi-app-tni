@@ -30,7 +30,13 @@
       <h3>Review unavailable</h3>
       <p>{{ review.unavailable_reason }}</p>
       <p>System disposition: <strong>{{ review.system_review_disposition }}</strong></p>
-      {% if review.system_reason_codes %}<p>System reason codes: {% for code in review.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+      {% if review.system_reason_labels %}
+      <ul>
+        {% for label in review.system_reason_labels %}
+        <li>{{ label }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
     </div>
   </div>
   {% if review.can_skip %}
@@ -204,11 +210,22 @@
           <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
 
         {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
-        {% if review.system_review_disposition == "BLOCK" %}
+        {% set has_policy_errors = (review.editable_policy_fields | selectattr('error') | list | length) > 0 %}
+        {% set has_collection_errors = (review.vehicle_editor and review.vehicle_editor.rows | selectattr('errors') | list) or (review.coverage_editor and review.coverage_editor.rows | selectattr('errors') | list) or (review.driver_editor and review.driver_editor.rows | selectattr('errors') | list) or (review.interest_editor and review.interest_editor.rows | selectattr('errors') | list) %}
+        {% if review.system_review_disposition in ("BLOCK", "REVIEW") or has_policy_errors or has_collection_errors %}
         <div class="form-notice notice-warning" role="alert">
+          {% if review.system_review_disposition == "BLOCK" or has_policy_errors or has_collection_errors %}
           <strong>Correct the highlighted information before saving.</strong>
           <p>The checkbox confirms the proposed changes; it does not override errors in the extracted data.</p>
+          {% else %}
+          <strong>Check the extracted details before saving.</strong>
+          <p>Review the flagged items below against the source PDF before saving to the database.</p>
+          {% endif %}
+          {% if review.system_reason_labels or has_policy_errors or has_collection_errors %}
           <ul>
+            {% for label in review.system_reason_labels %}
+            <li>{{ label }}</li>
+            {% endfor %}
             {% for field in review.editable_policy_fields if field.error %}
             <li><a href="#review-field-{{ field.name }}">{{ field.label }}</a>: {{ field.error }}</li>
             {% endfor %}
@@ -218,6 +235,7 @@
               {% endfor %}{% endfor %}{% endif %}
             {% endfor %}
           </ul>
+          {% endif %}
         </div>
         {% endif %}
         {% if review.legacy_limit_edits %}
@@ -283,6 +301,18 @@
           {% endif %}
         </section>
 
+        {% if review.rejected_coverages %}
+        <div class="form-notice notice-warning review-rejected-coverages" role="alert" aria-labelledby="review-rejected-coverages-heading">
+          <strong id="review-rejected-coverages-heading">Dropped coverages excluded during extraction</strong>
+          <p>These extracted coverage rows were not imported automatically. Check the source PDF and add any valid coverages below before saving.</p>
+          <ul>
+            {% for item in review.rejected_coverages %}
+            <li><strong>{{ item.label }}</strong>: {{ item.reason }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
         {% from "fragments/process_policies_review_editors.html" import review_vehicle_editor, review_driver_editor, review_coverage_editor, review_interest_editor %}
         {% if review.coverage_editor %}{{ review_coverage_editor(review.coverage_editor) }}{% endif %}
         {% if review.vehicle_editor %}{{ review_vehicle_editor(review.vehicle_editor) }}{% endif %}
@@ -312,6 +342,16 @@
         </section>
       </form>
       {% else %}
+      {% if review.rejected_coverages %}
+      <div class="form-notice notice-warning review-rejected-coverages" role="alert" aria-labelledby="review-rejected-coverages-readonly-heading">
+        <strong id="review-rejected-coverages-readonly-heading">Dropped coverages excluded during extraction</strong>
+        <ul>
+          {% for item in review.rejected_coverages %}
+          <li><strong>{{ item.label }}</strong>: {{ item.reason }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
       <section class="review-data-section">
         <div class="section-heading"><h3>Policy details</h3></div>
         {% if review.policy_fields %}<dl class="record-grid">{% for field in review.policy_fields %}<div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>{% endfor %}</dl>

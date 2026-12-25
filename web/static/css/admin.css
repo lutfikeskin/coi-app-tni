@@ -1187,6 +1187,9 @@
   align-items: start;
 }
 .verify-main { display: grid; gap: 16px; min-width: 0; }
+/* process-upload carries margin-top for the Process Policies layout; here the
+   upload and preview sit side by side and must share a top edge. */
+.verify-page .verify-upload { margin-top: 0; }
 .verify-page .section-heading h2 { margin: 2px 0 0; }
 .verify-page .verify-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .verify-footnote { margin: 0; color: var(--ink-muted); font-size: 12px; line-height: 1.45; }
@@ -1265,24 +1268,37 @@
 .verify-awaiting .admin-state { min-width: 92px; justify-content: center; }
 .admin-state.is-changed { border-color: #efb4ad; color: var(--signal-dark); background: var(--signal-soft); }
 
-/* Preview. */
+/* Preview — same card chrome as .process-upload so the two columns line up. */
 .verify-preview {
   position: sticky;
   top: 20px;
   display: grid;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
-  padding: 16px;
+  padding: 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
   box-shadow: var(--shadow-quiet);
 }
-.verify-preview-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px; }
-.verify-preview-head h2 { margin: 2px 0 0; font: 600 1.05rem var(--font-display); }
-.verify-preview-meta { color: var(--ink-muted); font: 11.5px var(--font-mono); overflow-wrap: anywhere; }
+.verify-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 2px;
+  border-bottom: 2px solid var(--border);
+}
+.verify-preview-head h2 { margin: 2px 0 12px; font: 600 1.05rem var(--font-display); color: var(--ink-strong); }
+.verify-preview-meta {
+  margin-bottom: 12px;
+  color: var(--ink-muted);
+  font: 500 .72rem var(--font-mono);
+  overflow-wrap: anywhere;
+}
 .verify-preview.is-stale { opacity: .5; }
-.verify-page .verify-pdf-frame { min-height: 720px; }
+.verify-page .verify-pdf-frame { margin-top: 0; min-height: 720px; }
 .verify-page .verify-pdf-frame iframe { display: block; width: 100%; min-height: 720px; border: 0; }
 .verify-preview-note { margin: 0; color: var(--ink-muted); font-size: 12px; }
 .verify-preview-empty {

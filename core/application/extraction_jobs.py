@@ -16,10 +16,12 @@ from uuid import uuid4
 from sqlalchemy import func
 
 from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
+from core.application.canonical_policy_writer import UnsuccessfulProjectionError
 from core.application.coi_summary_save import flatten_reviewed_coi_summary
 from core.application.dto.extraction_review import (
     TERMINAL_REVIEW_DISPOSITIONS,
     ExtractionReviewRead,
+    ExtractionReviewRejectedCoverage,
     ReviewCollectionOverrides,
     ReviewDispositionResult,
 )
@@ -60,10 +62,13 @@ from core.application.extraction_review import (
     build_related_policy_summaries,
     collection_editor_kwargs,
     collection_overrides_from_draft_payload,
+    coverage_drafts_from_payload,
+    is_endorsement_payload,
     merge_collection_overrides_for_save,
     normalize_policy_overrides,
     raise_collection_validation_error,
     sanitize_extraction_payload,
+    vehicle_drafts_from_payload,
 )
 from core.application.identity_service import ReviewIdentityDecision
 from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
@@ -98,11 +103,17 @@ except ImportError:  # pragma: no cover - celery is optional for web-only instal
 
 
 from core.platform.unit_of_work import UnitOfWork, register_post_commit_callback
+from policyextract._util.naic import normalize_naic
+from policyextract._util.policy_number import normalize_policy_number_for_matching
 from policyextract.ontology.limits import FLAT_LIMIT_POLICY_KEYS
+from policyextract.ontology.registry import coverage_rejection_reason_code
 from policyextract.pipeline.canonical import assign_sole_vehicle
+from policyextract.products.product_profiles import get_product_profile
 from policyextract.prompting.schemas import CLASSIFICATION_SCHEMA
 from policyextract.validation import (
     SystemReviewResult,
+    ValidationFinding,
+    ValidationResult,
     derive_system_review_disposition,
     derive_system_review_from_payload,
     system_review_from_summary,
@@ -128,6 +139,289 @@ SUPPORTED_DOCUMENT_TYPE_OVERRIDES: tuple[str, ...] = tuple(
 def extraction_request_fingerprint(payload: dict[str, object]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+_REQUIRED_SAVE_ERROR_CODE = "validation.required_fields"
+_NULLISH_POLICY_NUMBER_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
+_NULLISH_INSURED_NAME_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NAN", "-"})
+_POLICY_FIELD_PATH_RE = re.compile(r"^(?:policy|coi_summary\.policies\[\d+\])\.([a-z0-9_]+)$")
+_VEHICLE_FIELD_PATH_RE = re.compile(r"^vehicles\[\d+\](?:\..+)?$")
+_COVERAGE_FIELD_PATH_RE = re.compile(r"^coverages\[\d+\](?:\..+)?$")
+_PRIORITY_TO_DISPOSITION = {1: "PASS", 2: "REVIEW", 3: "BLOCK"}
+_MAX_REJECTED_COVERAGES_DISPLAY = 40
+
+
+def _validate_required_save_fields(reviewed: Mapping[str, object]) -> None:
+    """Validate DB-required fields before persistence so missing values return 422."""
+    if is_endorsement_payload(reviewed):
+        endorsement = reviewed.get("endorsement")
+        endorsement_map = endorsement if isinstance(endorsement, Mapping) else {}
+        parent_number = str(endorsement_map.get("parent_policy_number") or "").strip()
+        if (
+            not parent_number
+            or parent_number.upper() in _NULLISH_POLICY_NUMBER_TEXT
+            or not normalize_policy_number_for_matching(parent_number)
+        ):
+            raise ApplicationValidationError(
+                "Parent policy number is required before saving an endorsement.",
+                error_code=_REQUIRED_SAVE_ERROR_CODE,
+                field_errors=(
+                    FieldError(
+                        "parent_policy_number",
+                        "Parent policy number is required before saving.",
+                    ),
+                ),
+            )
+        return
+
+    policy = reviewed.get("policy")
+    policy_map = policy if isinstance(policy, Mapping) else {}
+    policy_number = str(policy_map.get("policy_number") or "").strip()
+    insured_name = str(policy_map.get("insured_name") or "").strip()
+    field_errors: list[FieldError] = []
+    if (
+        not policy_number
+        or policy_number.upper() in _NULLISH_POLICY_NUMBER_TEXT
+        or not normalize_policy_number_for_matching(policy_number)
+    ):
+        field_errors.append(FieldError("policy_number", "Policy number is required before saving."))
+    if not insured_name or insured_name.upper() in _NULLISH_INSURED_NAME_TEXT:
+        field_errors.append(FieldError("insured_name", "Insured name is required before saving."))
+    if field_errors:
+        if len(field_errors) == 2:
+            detail = "Policy number and insured name are required before saving."
+        elif field_errors[0].field == "policy_number":
+            detail = "Policy number is required before saving."
+        else:
+            detail = "Insured name is required before saving."
+        raise ApplicationValidationError(
+            detail,
+            error_code=_REQUIRED_SAVE_ERROR_CODE,
+            field_errors=tuple(field_errors),
+        )
+
+
+def _extract_rejected_coverages(
+    payload: Mapping[str, object],
+) -> tuple[ExtractionReviewRejectedCoverage, ...]:
+    """Return unresolved extraction_audit.rejected_coverages entries for review display."""
+    audit = payload.get("extraction_audit")
+    if not isinstance(audit, Mapping):
+        return ()
+    raw_items = audit.get("rejected_coverages")
+    if not isinstance(raw_items, list):
+        return ()
+    items: list[ExtractionReviewRejectedCoverage] = []
+    for entry in raw_items[:_MAX_REJECTED_COVERAGES_DISPLAY]:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("resolved_by_verification") is True:
+            continue
+        raw_code = entry.get("coverage_code")
+        code = str(raw_code).strip()[:64] if raw_code not in (None, "") else ""
+        reason_code = coverage_rejection_reason_code(entry.get("reason")) or ""
+        if (
+            not reason_code
+            and str(entry.get("reason") or "").strip().lower() == "malformed_coverage_row"
+        ):
+            reason_code = "MALFORMED_COVERAGE_ROW"
+        items.append(
+            ExtractionReviewRejectedCoverage(
+                coverage_code=code,
+                reason_code=reason_code,
+            )
+        )
+    return tuple(items)
+
+
+def _extract_source_validation_findings(
+    payload: Mapping[str, object],
+) -> tuple[ValidationFinding, ...] | None:
+    """Read validated M9 findings from a persisted payload, or None when absent/invalid."""
+    validation = payload.get("validation")
+    if not isinstance(validation, Mapping):
+        return None
+    raw_findings = validation.get("findings")
+    if not isinstance(raw_findings, list):
+        return None
+    checked = derive_system_review_disposition(True, validation)
+    if checked.reason_codes in {
+        ("VALIDATION_METADATA_UNAVAILABLE",),
+        ("VALIDATION_METADATA_MALFORMED",),
+    }:
+        return None
+    findings: list[ValidationFinding] = []
+    for item in raw_findings:
+        if not isinstance(item, Mapping):
+            return None
+        severity = item.get("severity")
+        code = item.get("code")
+        if not isinstance(severity, str) or not isinstance(code, str):
+            return None
+        entity_key = item.get("entity_key")
+        findings.append(
+            ValidationFinding(
+                severity=severity,
+                code=code,
+                field_path=str(item.get("field_path") or ""),
+                entity_key=str(entity_key) if entity_key is not None else None,
+                message=str(item.get("message") or ""),
+            )
+        )
+    return tuple(findings)
+
+
+def _comparable_policy_value(policy: Mapping[str, object], key: str) -> str:
+    raw = policy.get(key)
+    if (raw is None or raw == "") and key == "naic_number":
+        raw = policy.get("naic")
+    text = "" if raw is None else str(raw).strip()
+    if key in {"effective_date", "expiration_date"} and text:
+        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%m/%d/%y"):
+            try:
+                return datetime.strptime(text, fmt).date().isoformat()
+            except ValueError:
+                continue
+        with contextlib.suppress(ValueError):
+            return datetime.fromisoformat(text).date().isoformat()
+    return text
+
+
+def _source_finding_repaired_by_edits(
+    finding: ValidationFinding,
+    *,
+    has_product_profile: bool,
+    has_fallback_profile: bool,
+    edited_policy_fields: set[str],
+    vehicles_edited: bool,
+    coverages_edited: bool,
+    hydrated_policy: Mapping[str, object],
+) -> bool:
+    """Return True only when operator edits directly targeted and re-validated this finding."""
+    path = finding.field_path or ""
+    if path.startswith("extraction_audit."):
+        return False
+
+    policy_match = _POLICY_FIELD_PATH_RE.fullmatch(path)
+    if policy_match:
+        field_name = policy_match.group(1)
+        if finding.code == "INVALID_DATE_RANGE":
+            return bool(edited_policy_fields & {"effective_date", "expiration_date"})
+        if finding.code == "INVALID_DATE_FORMAT":
+            return field_name in edited_policy_fields
+        if finding.code == "MISSING_POLICY_NUMBER":
+            return field_name in edited_policy_fields and (
+                has_product_profile or bool(str(hydrated_policy.get("policy_number") or "").strip())
+            )
+        if finding.code == "INVALID_NAIC" and field_name in {"naic_number", "naic"}:
+            if "naic_number" not in edited_policy_fields:
+                return False
+            new_naic = str(
+                hydrated_policy.get("naic_number") or hydrated_policy.get("naic") or ""
+            ).strip()
+            return not new_naic or normalize_naic(new_naic) is not None
+        if not has_product_profile:
+            return False
+        return field_name in edited_policy_fields
+
+    if _VEHICLE_FIELD_PATH_RE.fullmatch(path):
+        if finding.code == "DUPLICATE_VIN":
+            return (has_product_profile or has_fallback_profile) and vehicles_edited
+        return has_product_profile and vehicles_edited
+
+    if _COVERAGE_FIELD_PATH_RE.fullmatch(path):
+        if finding.code in {"VEHICLE_ASSIGNMENT_REQUIRED", "BROKEN_VEHICLE_REFERENCE"}:
+            return (has_product_profile or has_fallback_profile) and (
+                coverages_edited or vehicles_edited
+            )
+        return has_product_profile and coverages_edited
+
+    return False
+
+
+def _merge_hydrated_system_review(
+    *,
+    source_payload: Mapping[str, object],
+    source_review: SystemReviewResult,
+    hydrated_payload: Mapping[str, object],
+    prepared_candidate: Mapping[str, object] | None,
+    fresh_validation: ValidationResult | None,
+) -> SystemReviewResult:
+    """Combine fresh candidate validation with unaddressed source findings without silent downgrades."""
+    extractable = hydrated_payload.get("extractable")
+    if extractable is False:
+        return derive_system_review_disposition(False, fresh_validation)
+
+    source_findings = _extract_source_validation_findings(source_payload)
+    if source_findings is None:
+        fresh_review = (
+            derive_system_review_disposition(extractable, fresh_validation)
+            if fresh_validation is not None
+            else source_review
+        )
+        priority = max(source_review.priority, fresh_review.priority)
+        disposition = _PRIORITY_TO_DISPOSITION[priority]
+        combined_codes = (
+            ()
+            if disposition == "PASS"
+            else tuple(source_review.reason_codes) + tuple(fresh_review.reason_codes)
+        )
+        return SystemReviewResult(disposition, priority, combined_codes)
+
+    source_policy = (
+        source_payload.get("policy") if isinstance(source_payload.get("policy"), Mapping) else {}
+    )
+    hydrated_policy = (
+        hydrated_payload.get("policy")
+        if isinstance(hydrated_payload.get("policy"), Mapping)
+        else {}
+    )
+    candidate_policy = (
+        prepared_candidate.get("policy")
+        if isinstance(prepared_candidate, Mapping)
+        and isinstance(prepared_candidate.get("policy"), Mapping)
+        else hydrated_policy
+    )
+    policy_type = candidate_policy.get("policy_type")
+    document_type = candidate_policy.get("document_type")
+    has_product_profile = get_product_profile(policy_type, document_type) is not None
+    has_fallback_profile = has_product_profile or get_product_profile(policy_type) is not None
+
+    edited_policy_fields = {
+        key
+        for key in ALLOWED_REVIEW_POLICY_OVERRIDE_KEYS
+        if _comparable_policy_value(source_policy, key)
+        != _comparable_policy_value(hydrated_policy, key)
+    }
+    vehicles_edited = vehicle_drafts_from_payload(
+        source_payload.get("vehicles")
+    ) != vehicle_drafts_from_payload(hydrated_payload.get("vehicles"))
+    coverages_edited = coverage_drafts_from_payload(
+        source_payload.get("coverages")
+    ) != coverage_drafts_from_payload(hydrated_payload.get("coverages"))
+
+    merged_findings: list[ValidationFinding] = list(
+        fresh_validation.findings if fresh_validation is not None else ()
+    )
+    seen = {
+        (item.severity, item.code, item.field_path, item.entity_key) for item in merged_findings
+    }
+    for item in source_findings:
+        if _source_finding_repaired_by_edits(
+            item,
+            has_product_profile=has_product_profile,
+            has_fallback_profile=has_fallback_profile,
+            edited_policy_fields=edited_policy_fields,
+            vehicles_edited=vehicles_edited,
+            coverages_edited=coverages_edited,
+            hydrated_policy=hydrated_policy,
+        ):
+            continue
+        key = (item.severity, item.code, item.field_path, item.entity_key)
+        if key not in seen:
+            seen.add(key)
+            merged_findings.append(item)
+    return derive_system_review_disposition(extractable, ValidationResult(tuple(merged_findings)))
 
 
 @dataclass(frozen=True)
@@ -1177,6 +1471,7 @@ class ExtractionJobService:
                 gate_review is None
                 or not gate_review.available
                 or gate_review.system_review_disposition != "PASS"
+                or bool(gate_review.rejected_coverages)
             ):
                 raise ApplicationValidationError(
                     "This extraction requires review before it can be saved from the queue.",
@@ -1308,6 +1603,7 @@ class ExtractionJobService:
             reviewed["_review_commercial_owner_name"] = owner
 
         reviewed = flatten_reviewed_coi_summary(reviewed)
+        _validate_required_save_fields(reviewed)
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
 
@@ -1378,15 +1674,20 @@ class ExtractionJobService:
                 ),
             )
 
-        result = review.save_reviewed(
-            reviewed,
-            original_extraction_result=original,
-            has_existing_policy=preview.has_existing_policy,
-            duplicate_action=action,
-            commit=False,
-            review_identity=review_identity,
-            prepared_preview=preview,
-        )
+        try:
+            result = review.save_reviewed(
+                reviewed,
+                original_extraction_result=original,
+                has_existing_policy=preview.has_existing_policy,
+                duplicate_action=action,
+                commit=False,
+                review_identity=review_identity,
+                prepared_preview=preview,
+            )
+        except UnsuccessfulProjectionError as exc:
+            raise ApplicationValidationError(
+                exc.message or str(exc) or "The extraction could not be saved.",
+            ) from exc
         if not result.success:
             raise ApplicationValidationError(
                 result.message or "The extraction could not be saved.",
@@ -1714,6 +2015,8 @@ class ExtractionJobService:
             if key not in FLAT_LIMIT_POLICY_KEYS
         }
         final_policy_overrides.update(submitted_policy_overrides or {})
+        rejected_coverages = _extract_rejected_coverages(payload)
+        source_review = system_review or self._system_review_for(summary, payload)
         preview = None
         try:
             hydrated = resolve_review_edits(payload, final_policy_overrides, final_collections)
@@ -1729,22 +2032,22 @@ class ExtractionJobService:
                 validate_extraction_candidate,
             )
 
-            validation = validate_extraction_candidate(
-                preview.prepared_candidate, raise_on_error=False
+            validation = None
+            if not is_endorsement_payload(hydrated):
+                candidate_for_validation = dict(preview.prepared_candidate)
+                if isinstance(payload.get("extraction_audit"), Mapping):
+                    candidate_for_validation["extraction_audit"] = payload["extraction_audit"]
+                validation = validate_extraction_candidate(
+                    candidate_for_validation, raise_on_error=False
+                )
+            system_review = _merge_hydrated_system_review(
+                source_payload=payload,
+                source_review=source_review,
+                hydrated_payload=hydrated,
+                prepared_candidate=preview.prepared_candidate,
+                fresh_validation=validation,
             )
             if validation is not None:
-                fresh_review = derive_system_review_disposition(
-                    hydrated.get("extractable"), validation
-                )
-                source_review = system_review or self._system_review_for(summary, payload)
-                # Canonical facts omit some source warning signals. Keep
-                # those reviewable; fresh errors always block, and repaired
-                # source errors no longer veto the corrected candidate.
-                system_review = (
-                    source_review
-                    if source_review.disposition == "REVIEW" and fresh_review.disposition == "PASS"
-                    else fresh_review
-                )
                 # Save errors use canonical row order; rebuild those paths for the editor.
                 policy_field_errors = {
                     path: message
@@ -1754,11 +2057,17 @@ class ExtractionJobService:
                 for item in validation.findings:
                     if not requires_review_correction(item):
                         continue
+                    if item.field_path.startswith("extraction_audit."):
+                        continue
                     path = item.field_path.removeprefix("policy.").replace(".limits.", ".")
                     match = re.fullmatch(r"(vehicles|coverages)\[(\d+)\]\.(.+)", path)
                     if match:
                         kind, index, field = match.groups()
-                        source_row = preview.prepared_candidate[kind][int(index)]
+                        rows_in_candidate = preview.prepared_candidate.get(kind) or []
+                        idx = int(index)
+                        if idx >= len(rows_in_candidate):
+                            continue
+                        source_row = rows_in_candidate[idx]
                         keys = ("vin",) if kind == "vehicles" else ("coverage_code", "vehicle_vin")
                         for row_index, row in enumerate(hydrated.get(kind) or []):
                             if all(
@@ -1766,9 +2075,11 @@ class ExtractionJobService:
                                 == str(source_row.get(key) or "").strip().upper()
                                 for key in keys
                             ):
-                                policy_field_errors[f"{kind}.{row_index}.{field}"] = item.message
+                                policy_field_errors.setdefault(
+                                    f"{kind}.{row_index}.{field}", item.message
+                                )
                     else:
-                        policy_field_errors[path] = item.message
+                        policy_field_errors.setdefault(path, item.message)
         except ApplicationValidationError as exc:
             hydrated = apply_policy_overrides(payload, final_policy_overrides)
             policy_field_errors = {
@@ -1832,6 +2143,7 @@ class ExtractionJobService:
             else read.interest_editor,
             legacy_limit_edits=legacy_limit_edits,
             can_save=read.can_save and not legacy_limit_edits,
+            rejected_coverages=rejected_coverages,
         )
 
     def build_review_with_submitted_values(

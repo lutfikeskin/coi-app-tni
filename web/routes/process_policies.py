@@ -928,6 +928,12 @@ async def process_policies_job_save(
                 collection_overrides=collections,
                 policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
+        status_code = (
+            422
+            if isinstance(exc, ApplicationValidationError)
+            and exc.error_code == "validation.required_fields"
+            else _application_status(exc)
+        )
         return _review_page(
             request,
             context,
@@ -935,7 +941,7 @@ async def process_policies_job_save(
             review=review,
             draft_notice=exc.detail,
             draft_notice_tone="error",
-            status_code=_application_status(exc),
+            status_code=status_code,
         )
     if result.disposition == "saved":
         # Bring the new policy's Bitrix deal, premium, and people in soon.

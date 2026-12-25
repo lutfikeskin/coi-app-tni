@@ -7,13 +7,27 @@
     </div>
     <span class="status-badge status-system-{{ job.system_review_disposition|lower }}">{{ job.system_review_disposition }}</span>
   </div>
-  {% if job.system_reason_codes %}
-  <p class="process-decision-note">System reason codes: {% for code in job.system_reason_codes %}<code>{{ code }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
-  {% endif %}
   {% if job.completion_warning %}
-  <div class="form-notice {% if job.requires_update_confirmation %}notice-warning{% else %}notice-success{% endif %}" role="status">
-    <strong>{% if job.requires_update_confirmation %}Existing policy found{% else %}Already up to date{% endif %}</strong>
+  <div class="form-notice {% if job.system_review_disposition != 'PASS' or job.requires_update_confirmation %}notice-warning{% else %}notice-success{% endif %}" role="{% if job.system_review_disposition != 'PASS' %}alert{% else %}status{% endif %}">
+    <strong>{% if job.system_review_disposition == 'BLOCK' %}Needs correction{% elif job.system_review_disposition == 'REVIEW' %}Check extracted details{% elif job.requires_update_confirmation %}Existing policy found{% else %}Already up to date{% endif %}</strong>
+    {% if job.system_review_disposition != 'PASS' and job.system_reason_labels %}
+    <ul>
+      {% for label in job.system_reason_labels %}
+      <li>{{ label }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
     <span>{{ job.completion_warning }}</span>
+    {% endif %}
+  </div>
+  {% elif job.system_reason_labels %}
+  <div class="form-notice notice-warning" role="alert">
+    <strong>{% if job.system_review_disposition == 'BLOCK' %}Needs correction{% else %}Check extracted details{% endif %}</strong>
+    <ul>
+      {% for label in job.system_reason_labels %}
+      <li>{{ label }}</li>
+      {% endfor %}
+    </ul>
   </div>
   {% endif %}
 

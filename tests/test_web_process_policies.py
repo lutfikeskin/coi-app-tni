@@ -2971,3 +2971,297 @@ def test_run_history_is_scoped_to_the_operator_unless_telemetry_reader(monkeypat
         assert f"Run #{run_id}" in admin_list.text
     assert admin_foreign.status_code == 200
     assert admin_legacy.status_code == 200
+
+
+def test_reason_code_label_map_covers_all_registered_and_contract_codes():
+    from policyextract.validation.result import review_reason_code_order
+    from web.presenters.process_policies import (
+        DEFAULT_SYSTEM_REASON_LABEL,
+        SYSTEM_REASON_LABELS,
+        format_system_reason_labels,
+    )
+
+    contract_codes = (
+        "MISSING_EFFECTIVE_DATE",
+        "MISSING_EXPIRATION_DATE",
+        "MISSING_INSURED_NAME",
+        "INVALID_DATE_FORMAT",
+        "AMBIGUOUS_DOCUMENT_TYPE",
+        "OUTPUT_TRUNCATED",
+        "PROVIDER_REFUSED",
+        "PROVIDER_FINISH_REASON_UNEXPECTED",
+        "VERIFICATION_INCOMPLETE",
+        "MALFORMED_EXTRACTION_ROW",
+        "VEHICLE_ASSIGNMENT_REQUIRED",
+    )
+    all_required_codes = tuple(dict.fromkeys((*review_reason_code_order(), *contract_codes)))
+    for code in all_required_codes:
+        label = SYSTEM_REASON_LABELS.get(code)
+        assert isinstance(label, str) and label.strip(), f"Missing label for {code}"
+        assert code not in label, f"Label for {code} must not echo raw code"
+        assert format_system_reason_labels((code,)) == (label,)
+
+    # Unknown codes fall back to static copy and never echo arbitrary input.
+    fallback = format_system_reason_labels(("UNTRUSTED_RAW_VALUE",))
+    assert fallback == (DEFAULT_SYSTEM_REASON_LABEL,)
+    assert "UNTRUSTED_RAW_VALUE" not in fallback[0]
+
+
+def test_queue_and_review_render_human_readable_reasons_for_review_and_block_plus_rejected_coverages(
+    monkeypatch, tmp_path
+):
+    from fastapi.templating import Jinja2Templates
+
+    from core.application.dto.operations import ExtractionJobDetail, JobSnapshot, JobStatus
+    from policyextract.products.personal_auto.validators import validate_personal_auto
+    from policyextract.validation import (
+        ValidationFinding,
+        ValidationResult,
+        build_validation_metadata,
+    )
+    from tests.test_extraction_jobs import (
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
+    from web.presenters.process_policies import (
+        SYSTEM_REASON_LABELS,
+        present_process_policies_job,
+    )
+
+    db_path = tmp_path / "review-reasons-ui.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="op@example.com")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+
+    # 1) REVIEW job with PRODUCT_MISMATCH + MISSING_INSURED_NAME
+    review_job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="ui-review-reasons")
+    review_payload = _saveable_payload(policy_number="CA-REV-UI-1")
+    review_payload["validation"] = build_validation_metadata(
+        ValidationResult(
+            (
+                ValidationFinding(
+                    "WARNING",
+                    "PRODUCT_MISMATCH",
+                    "classification.policy_type",
+                    "classification[0]",
+                    "RAW INTERNAL PRODUCT MSG",
+                ),
+                ValidationFinding(
+                    "WARNING",
+                    "MISSING_INSURED_NAME",
+                    "policy.insured_name",
+                    "policy[0]",
+                    "RAW INTERNAL INSURED MSG",
+                ),
+            )
+        )
+    )
+    _execute_with_payload(engine, store, review_job_uuid, review_payload)
+
+    # 2) BLOCK job with rejected coverages stripped from prepared_candidate
+    block_job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="ui-block-rejected")
+    block_payload = _saveable_payload(policy_number="PA-BLK-UI-1")
+    block_payload["classification"] = {
+        "policy_type": "personal_auto",
+        "document_type": "declarations_page",
+    }
+    block_payload["policy"].update(
+        policy_type="personal_auto",
+        document_type="declarations_page",
+        carrier_name="Safe Carrier",
+    )
+    block_payload["extraction_audit"] = {
+        "rejected_coverages": [
+            {"coverage_code": "UNKNOWN_X", "reason": "Unknown Code: UNKNOWN_X"},
+            {
+                "coverage_code": "CARGO_LEGAL_LIAB",
+                "reason": "not_allowed_for_policy_type:personal_auto",
+            },
+        ]
+    }
+    block_payload["validation"] = build_validation_metadata(validate_personal_auto(block_payload))
+    _execute_with_payload(engine, store, block_job_uuid, block_payload)
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+
+        # Queue renders human-readable reasons for BOTH REVIEW and BLOCK, and no quick Save.
+        queue_page = client.get("/policies/process")
+        assert queue_page.status_code == 200
+        assert SYSTEM_REASON_LABELS["PRODUCT_MISMATCH"] in queue_page.text
+        assert SYSTEM_REASON_LABELS["MISSING_INSURED_NAME"] in queue_page.text
+        assert SYSTEM_REASON_LABELS["INVALID_COVERAGE_CODE"] in queue_page.text
+        assert SYSTEM_REASON_LABELS["DISALLOWED_COVERAGE_CODE"] in queue_page.text
+        assert "PRODUCT_MISMATCH" not in queue_page.text
+        assert "INVALID_COVERAGE_CODE" not in queue_page.text
+        assert "RAW INTERNAL PRODUCT MSG" not in queue_page.text
+        assert 'name="return_to" value="queue"' not in queue_page.text
+
+        # Queue fast-save refuses the BLOCK job with rejected coverages.
+        blocked_queue_save = client.post(
+            f"/policies/process/jobs/{block_job_uuid}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "block-queue-save",
+                "return_to": "queue",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert blocked_queue_save.status_code == 400
+        assert "requires review" in blocked_queue_save.text
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
+
+        # REVIEW screen renders the REVIEW notice and human-readable reasons.
+        review_page = client.get(f"/policies/process/jobs/{review_job_uuid}/review")
+        assert review_page.status_code == 200
+        assert "Check the extracted details before saving." in review_page.text
+        assert SYSTEM_REASON_LABELS["PRODUCT_MISMATCH"] in review_page.text
+        assert SYSTEM_REASON_LABELS["MISSING_INSURED_NAME"] in review_page.text
+        assert "PRODUCT_MISMATCH" not in review_page.text
+        assert "RAW INTERNAL PRODUCT MSG" not in review_page.text
+
+        # BLOCK screen renders the BLOCK notice, reason labels, and Dropped Coverages section.
+        block_page = client.get(f"/policies/process/jobs/{block_job_uuid}/review")
+        assert block_page.status_code == 200
+        assert "Correct the highlighted information before saving." in block_page.text
+        assert SYSTEM_REASON_LABELS["INVALID_COVERAGE_CODE"] in block_page.text
+        assert SYSTEM_REASON_LABELS["DISALLOWED_COVERAGE_CODE"] in block_page.text
+        assert "Dropped coverages excluded during extraction" in block_page.text
+        assert "UNKNOWN_X" in block_page.text
+        assert "CARGO_LEGAL_LIAB" in block_page.text
+        assert "not_allowed_for_policy_type:personal_auto" not in block_page.text
+
+    # Completion fragment uses warning styling and human-readable labels for REVIEW.
+    from uuid import UUID
+
+    with UnitOfWork(engine) as uow:
+        actor = AuditActor(user_id=1, email="op@example.com", role="user")
+        review_dto = ExtractionJobService(uow.session, store, actor=actor).get_review_for_job(
+            review_job_uuid
+        )
+    detail = ExtractionJobDetail(
+        snapshot=JobSnapshot(
+            job_id=UUID(review_job_uuid),
+            job_type="extraction.process_pdf",
+            status=JobStatus.SUCCEEDED,
+            created_at=datetime.now(UTC).replace(tzinfo=None),
+            updated_at=datetime.now(UTC).replace(tzinfo=None),
+        ),
+        display_filename="review.pdf",
+    )
+    job_view = present_process_policies_job(detail, review=review_dto)
+    completion_html = (
+        Jinja2Templates(directory="web/templates")
+        .get_template("fragments/process_policies_completion.html")
+        .render(job=job_view, csrf_token="test", compact=False)
+    )
+    assert "Already up to date" not in completion_html
+    assert "notice-warning" in completion_html
+    assert "Check extracted details" in completion_html
+    assert SYSTEM_REASON_LABELS["PRODUCT_MISMATCH"] in completion_html
+    assert "PRODUCT_MISMATCH" not in completion_html
+
+
+def test_review_save_missing_required_fields_returns_422_not_500(monkeypatch, tmp_path):
+    from tests.test_extraction_jobs import (
+        _execute_with_payload,
+        _saveable_payload,
+        _seed_user_and_job,
+    )
+
+    db_path = tmp_path / "missing-required-422.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    session = _session(engine, role="user", email="op@example.com")
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="missing-req-http")
+    payload = _saveable_payload(policy_number="")
+    payload["document_type"] = "unknown"
+    payload["classification"] = {"policy_type": "commercial_auto", "document_type": "unknown"}
+    payload["policy"].update(policy_number="", insured_name="", document_type="unknown")
+    payload["coverages"] = [
+        {
+            "coverage_code": "AUTO_LIAB_CSL",
+            "family": "auto_liability",
+            "limit_structure": "csl",
+            "limits": {"combined_single_limit": 1000000},
+        }
+    ]
+    _execute_with_payload(engine, store, job_uuid, payload)
+
+    path = f"/policies/process/jobs/{job_uuid}"
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+
+        # Missing both policy_number and insured_name -> HTTP 422 with field errors (not 500).
+        both_missing = client.post(
+            f"{path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "missing-both",
+                "policy_number": "",
+                "insured_name": "",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert both_missing.status_code == 422
+        assert "Policy number and insured name are required before saving." in both_missing.text
+        assert 'id="error-policy_number"' in both_missing.text
+        assert 'id="error-insured_name"' in both_missing.text
+
+        # Missing insured_name alone -> HTTP 422 with inline field error.
+        insured_missing = client.post(
+            f"{path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "missing-insured",
+                "policy_number": "POL-422-OK",
+                "insured_name": "",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert insured_missing.status_code == 422
+        assert "Insured name is required before saving." in insured_missing.text
+        assert 'id="error-insured_name"' in insured_missing.text
+
+        # Missing policy_number alone -> HTTP 422 with inline field error.
+        number_missing = client.post(
+            f"{path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "missing-number",
+                "policy_number": "",
+                "insured_name": "Valid Insured LLC",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert number_missing.status_code == 422
+        assert "Policy number is required before saving." in number_missing.text
+        assert 'id="error-policy_number"' in number_missing.text
+
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
+
+        # Supplying both required fields succeeds cleanly.
+        saved = client.post(
+            f"{path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "both-present-ok",
+                "policy_number": "POL-422-OK",
+                "insured_name": "Valid Insured LLC",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert saved.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        saved_policy = uow.session.query(Policy).filter_by(policy_number="POL-422-OK").one()
+        assert saved_policy.insured_name == "Valid Insured LLC"
