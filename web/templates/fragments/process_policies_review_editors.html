@@ -143,7 +143,7 @@
 </section>
 {%- endmacro %}
 
-{% macro review_coverage_editor(editor, saved_policy=false) -%}
+{% macro review_coverage_editor(editor, saved_policy=false, corpus=false) -%}
 {% set limit_fields = [
   ('per_person', 'Per person'),
   ('per_accident', 'Per accident'),
@@ -159,7 +159,9 @@
   <p class="section-empty">{{ editor.blocked_reason }}</p>
   {% else %}
   {% if editor.collection_error %}<p class="field-error" role="alert">{{ editor.collection_error }}</p>{% endif %}
-  {% if not saved_policy %}
+  {% if corpus %}
+  <p class="section-empty">Use one row per documented vehicle. If the PDF does not identify the covered vehicle, leave the VIN blank and select REVIEW.</p>
+  {% elif not saved_policy %}
   <p class="section-empty">For vehicle-specific coverage, choose the vehicle shown on the document. Use one row per vehicle. If unsure, keep a draft and confirm before saving.</p>
   {% endif %}
   <input type="hidden" name="coverages_present" value="1">
@@ -201,7 +203,7 @@
             <label class="review-field-label" for="coverage-{{ row.index }}-vehicle_vin">{{ 'Which vehicle is covered?' if needs_vehicle else 'VIN' }}</label>
           </div>
           <select id="coverage-{{ row.index }}-vehicle_vin" class="review-field-input" name="coverages.{{ row.index }}.vehicle_vin"{% if not saved_policy %} data-review-vehicle{% endif %}{% if row.errors.get('vehicle_vin') %} aria-invalid="true" aria-describedby="coverage-error-{{ row.index }}-vehicle_vin"{% endif %}>
-            <option value="">{{ 'Choose a vehicle or keep as draft' if needs_vehicle else 'No vehicle assigned' }}</option>
+            <option value="">{{ 'Vehicle not specified in PDF' if corpus and needs_vehicle else 'Choose a vehicle or keep as draft' if needs_vehicle else 'No vehicle assigned' }}</option>
             {% set current_vin = row.values.get('vehicle_vin', '') %}
             {% if current_vin and current_vin not in editor.vehicle_options | map(attribute=0) | list %}
             <option value="{{ current_vin }}" selected>{{ current_vin }} (check VIN)</option>

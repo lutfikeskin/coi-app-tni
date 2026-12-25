@@ -19,6 +19,7 @@ from core.application.errors import (
     FieldError,
     PayloadTooLargeError,
     ResourceNotFoundError,
+    StaleVersionError,
     UnsupportedMediaError,
 )
 from core.application.evaluation_corpus import (
@@ -289,14 +290,18 @@ def _collection_overrides_from_form(form):
     return parse_review_collection_overrides(form_items(form), flags=flags)
 
 
-def _corpus_json_view(service, detail, *, policy_overrides=None, collections=None):
+def _corpus_json_view(
+    service, detail, *, policy_overrides=None, collections=None, outcome=None, expected_version=None
+):
     payloads = service.corpus_review_payloads(
         str(detail.snapshot.job_id),
         policy_overrides=policy_overrides,
         collection_overrides=collections,
+        expected_version=expected_version,
     )
-    extracted = payloads[0] if payloads else {}
-    edited = payloads[1] if payloads else {}
+    if payloads is None:
+        raise ApplicationValidationError("The extraction snapshot is no longer available.")
+    extracted, edited = payloads
     corpus = dict(detail.corpus or {})
     intake = intake_from_corpus_metadata(
         corpus,
@@ -306,65 +311,14 @@ def _corpus_json_view(service, detail, *, policy_overrides=None, collections=Non
         intake,
         extracted=sanitize_extraction_payload(extracted),
         edited=sanitize_extraction_payload(edited),
+        expected_disposition=outcome
+        if outcome is not None
+        else (edited.get("_meta") or {}).get("expected_disposition", ""),
     )
     return present_corpus_json_panes(
         extracted=extracted,
         expected=expected,
         carrier=intake.carrier,
-    )
-
-
-def _corpus_review_page(
-    request: Request,
-    context: RequestContext,
-    job_uuid: str,
-    *,
-    review=None,
-    policy_overrides=None,
-    collections=None,
-):
-    with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
-        detail = service.corpus_detail(job_uuid)
-        if detail is None:
-            raise ResourceNotFoundError("Evaluation corpus job was not found.")
-        if review is None:
-            review = service.build_corpus_review_with_submitted_values(
-                job_uuid,
-                policy_overrides=policy_overrides,
-                collection_overrides=collections,
-            )
-        json_panes = _corpus_json_view(
-            service,
-            detail,
-            policy_overrides=policy_overrides,
-            collections=collections,
-        )
-    if review is None:
-        raise ResourceNotFoundError("Evaluation corpus job was not found.")
-    view = present_corpus_review(review)
-    hx = is_htmx_request(request)
-    if hx and request.url.path.endswith("/expected"):
-        return templates.TemplateResponse(
-            request=request,
-            name="fragments/evaluation_corpus_json.html",
-            context={"json_panes": json_panes, "csrf_token": request.state.web_session.csrf_token},
-        )
-    shell = build_shell_context(request, context)
-    shell.update(
-        {
-            "page_title": view.filename,
-            "review": view,
-            "json_panes": json_panes,
-            "job": present_corpus_job(detail),
-            "pdfjs_available": pdfjs_available(),
-        }
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="pages/evaluation_corpus_review.html",
-        context=shell,
-        headers={"Vary": HTMX_VARY_HEADERS},
     )
 
 
@@ -377,17 +331,36 @@ def evaluation_corpus_job_page(
     with request.app.state.runtime.unit_of_work() as uow:
         service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
         detail = service.corpus_detail(job_uuid)
-        review = service.get_corpus_review_for_job(job_uuid) if detail is not None else None
-    if detail is None:
-        raise ResourceNotFoundError("Evaluation corpus job was not found.")
-    hx = wants_partial_page(request)
-    if detail.snapshot.status == JobStatus.SUCCEEDED and review is not None and review.available:
-        if hx:
-            return Response(
-                status_code=204,
-                headers={"HX-Redirect": f"/admin/evaluation-corpus/jobs/{job_uuid}"},
-            )
-        return _corpus_review_page(request, context, job_uuid, review=review)
+        if detail is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        hx = wants_partial_page(request)
+        if detail.snapshot.status == JobStatus.SUCCEEDED:
+            if hx:
+                return Response(
+                    status_code=204,
+                    headers={"HX-Redirect": f"/admin/evaluation-corpus/jobs/{job_uuid}"},
+                )
+            review = service.get_corpus_review_for_job(job_uuid)
+            if review is None:
+                raise ResourceNotFoundError("Evaluation corpus job was not found.")
+            json_panes = _corpus_json_view(service, detail) if review.available else None
+        else:
+            review = None
+    if review is not None:
+        shell = build_shell_context(request, context)
+        shell.update(
+            page_title=review.display_filename,
+            review=present_corpus_review(review),
+            job=present_corpus_job(detail),
+            json_panes=json_panes,
+            pdfjs_available=pdfjs_available(),
+        )
+        return templates.TemplateResponse(
+            request=request,
+            name="pages/evaluation_corpus_review.html",
+            context=shell,
+            headers={"Vary": HTMX_VARY_HEADERS, "Cache-Control": "private, no-store"},
+        )
     view = present_corpus_job(detail)
     if hx:
         return templates.TemplateResponse(
@@ -415,11 +388,8 @@ def evaluation_corpus_job_document(
     with request.app.state.runtime.unit_of_work() as uow:
         document = request.app.state.runtime.extraction_jobs(
             uow.session, actor=context.actor
-        ).get_source_document(job_uuid)
-        detail = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).corpus_detail(job_uuid)
-    if detail is None or document is None:
+        ).get_corpus_document(job_uuid)
+    if document is None:
         raise ResourceNotFoundError("The source document is not available.")
     content, filename, content_type = document
     safe_name = filename.replace('"', "")
@@ -442,23 +412,39 @@ async def evaluation_corpus_expected_json(
     context: RequestContext = Depends(require_http_capability(Capability.TELEMETRY_READ)),
 ):
     form = await request.form()
-    overrides = _policy_overrides_from_form(form)
-    collections = _collection_overrides_from_form(form)
-    with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
-        detail = service.corpus_detail(job_uuid)
-        if detail is None:
-            raise ResourceNotFoundError("Evaluation corpus job was not found.")
-        json_panes = _corpus_json_view(
-            service,
-            detail,
-            policy_overrides=overrides,
-            collections=collections,
-        )
+    try:
+        overrides = _policy_overrides_from_form(form)
+        collections = _collection_overrides_from_form(form)
+        with request.app.state.runtime.unit_of_work() as uow:
+            service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
+            detail = service.corpus_detail(job_uuid)
+            if detail is None:
+                raise ResourceNotFoundError("Evaluation corpus job was not found.")
+            json_panes = _corpus_json_view(
+                service,
+                detail,
+                policy_overrides=overrides,
+                collections=collections,
+                outcome=form.get("expected_disposition"),
+                expected_version=form.get("golden_version"),
+            )
+    except (ApplicationValidationError, StaleVersionError) as exc:
+        return _corpus_error(request, exc, preview=True)
     return templates.TemplateResponse(
         request=request,
         name="fragments/evaluation_corpus_json.html",
         context={"json_panes": json_panes, "csrf_token": request.state.web_session.csrf_token},
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+def _corpus_error(request, error, *, preview=False):
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/evaluation_corpus_error.html",
+        context={"error": error, "preview": preview},
+        status_code=409 if isinstance(error, StaleVersionError) else 422,
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -469,22 +455,32 @@ async def evaluation_corpus_save(
     context: RequestContext = Depends(require_http_capability(Capability.EVALUATION_CORPUS_WRITE)),
 ):
     form = await request.form()
-    overrides = _policy_overrides_from_form(form)
-    collections = _collection_overrides_from_form(form)
-    replace = str(form.get("replace") or "").strip().lower() in {"1", "true", "yes", "on"}
-    with request.app.state.runtime.unit_of_work() as uow:
-        service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
-        service.save_corpus_case_for_job(
-            job_uuid,
-            policy_overrides=overrides,
-            collection_overrides=collections,
-            replace=replace,
-        )
-        uow.commit()
-        next_job_uuid = service.next_corpus_job_to_review(job_uuid)
-    # Move on to the next document waiting for review; the queue once none is left.
-    if next_job_uuid is None:
-        return RedirectResponse("/admin/evaluation-corpus?all_saved=1", status_code=303)
-    return RedirectResponse(
-        f"/admin/evaluation-corpus/jobs/{next_job_uuid}?previous_saved=1", status_code=303
+    try:
+        overrides = _policy_overrides_from_form(form)
+        collections = _collection_overrides_from_form(form)
+        replace = str(form.get("replace") or "").strip().lower() in {"1", "true", "yes", "on"}
+        with request.app.state.runtime.unit_of_work() as uow:
+            service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
+            service.save_corpus_case_for_job(
+                job_uuid,
+                policy_overrides=overrides,
+                collection_overrides=collections,
+                replace=replace,
+                expected_disposition=form.get("expected_disposition"),
+                expected_version=form.get("golden_version"),
+            )
+            uow.commit()
+            next_job_uuid = service.next_corpus_job_to_review(job_uuid)
+    except (ApplicationValidationError, StaleVersionError) as exc:
+        if not is_htmx_request(request):
+            raise
+        return _corpus_error(request, exc)
+
+    destination = (
+        f"/admin/evaluation-corpus/jobs/{next_job_uuid}?previous_saved=1"
+        if next_job_uuid
+        else "/admin/evaluation-corpus?all_saved=1"
     )
+    if is_htmx_request(request):
+        return Response(status_code=204, headers={"HX-Redirect": destination})
+    return RedirectResponse(destination, status_code=303)

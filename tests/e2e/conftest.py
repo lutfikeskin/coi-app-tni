@@ -88,6 +88,7 @@ def e2e_env(tmp_path_factory: pytest.TempPathFactory):
         WEB_EXTRACTION_JOBS_INLINE="1",
         WEB_REPORT_JOBS_INLINE="1",
         WEB_ARTIFACT_DIR=str(artifact_dir),
+        EXTRACTION_PRIVATE_ACCURACY_ROOT=str(work / "private-corpus"),
         COI_HOLDERS_PATH=str(holders_path),
         WEB_LOCAL_ADMIN_EMAIL="local-admin@localhost",
         WEB_MUTATION_RATE_LIMIT="1000",

@@ -6,8 +6,11 @@
 >
   <div class="section-heading process-queue-heading">
     <div>
-      <p class="page-kicker">Live</p>
+      <p class="page-kicker">Private holdout</p>
       <h2 id="evaluation-corpus-queue-heading">Corpus extraction queue</h2>
+      {% if corpus.queue %}
+      <p class="corpus-progress">{{ corpus.queue | selectattr("ready") | list | length }} to review · {{ corpus.queue | selectattr("status", "equalto", "saved") | list | length }} saved</p>
+      {% endif %}
     </div>
     {% if corpus.queue %}
     <span class="process-queue-count" role="status">{{ corpus.queue|length }} job{{ 's' if corpus.queue|length != 1 else '' }}</span>
@@ -35,7 +38,9 @@
           <td data-label="Type">{{ row.document_type or "—" }}</td>
           <td data-label="Status"><span class="status-badge status-{{ row.status }}">{{ row.status_label }}</span></td>
           <td>
-            {% if row.ready %}
+            {% if row.status == "saved" %}
+            <a class="row-action" href="{{ row.href }}">View golden</a>
+            {% elif row.ready %}
             <a class="row-action" href="{{ row.href }}">Review</a>
             {% else %}
             <a class="row-action" href="{{ row.href }}">Open</a>

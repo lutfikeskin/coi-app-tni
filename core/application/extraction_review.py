@@ -340,6 +340,45 @@ def collection_editor_kwargs(overrides: ReviewCollectionOverrides | None) -> dic
     return result
 
 
+def resolve_corpus_edits(
+    payload: Mapping[str, Any],
+    *,
+    policy_overrides: Mapping[str, object] | None = None,
+    collection_overrides: ReviewCollectionOverrides | None = None,
+) -> dict[str, Any]:
+    """A full HTML form should only change facts the reviewer actually edited."""
+    changes = normalize_policy_overrides(policy_overrides)
+    if changes:
+        for field in _editable_policy_fields(payload, can_edit=True):
+            if changes.get(field.name) == field.value:
+                changes.pop(field.name)
+
+    form = collection_overrides
+    if form is None:
+        return apply_policy_overrides(payload, changes)
+    # Validate before filtering. A malformed row must never silently revert.
+    raise_collection_validation_error(form)
+    replacements = {}
+    for key, drafts, original in (
+        ("vehicles", form.vehicle_drafts, vehicle_drafts_from_payload(payload.get("vehicles"))),
+        ("drivers", form.driver_drafts, driver_drafts_from_payload(payload.get("drivers"))),
+        ("coverages", form.coverage_drafts, coverage_drafts_from_payload(payload.get("coverages"))),
+        (
+            "interests",
+            form.interest_drafts,
+            interest_drafts_from_payload(
+                payload.get("additional_interests") or payload.get("interests")
+            ),
+        ),
+    ):
+        rows = getattr(form, key)
+        if rows is not None and (drafts != original or (rows and not drafts)):
+            replacements[key] = rows
+    if not replacements:
+        return apply_policy_overrides(payload, changes)
+    return resolve_review_edits(payload, changes, ReviewCollectionOverrides(**replacements))
+
+
 def resolve_review_edits(
     payload: Mapping[str, Any],
     policy_overrides: Mapping[str, str] | None = None,

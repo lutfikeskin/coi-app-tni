@@ -47,6 +47,8 @@ from core.application.evaluation_corpus import (
     corpus_repo_root,
     corpus_slug_from_summary,
     intake_from_corpus_metadata,
+    saved_corpus_file,
+    saved_corpus_payloads,
     write_corpus_case,
 )
 from core.application.extraction_review import (
@@ -60,6 +62,7 @@ from core.application.extraction_review import (
     merge_collection_overrides_for_save,
     normalize_policy_overrides,
     raise_collection_validation_error,
+    resolve_corpus_edits,
     sanitize_extraction_payload,
 )
 from core.application.identity_service import ReviewIdentityDecision
@@ -450,38 +453,31 @@ class ExtractionJobService:
         *,
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
+        expected_version: str | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> tuple[dict, dict] | None:
         """Return (pipeline extracted, edited expected) without writing a Policy."""
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
-        loaded = self._load_result_payload(job)
-        if loaded is None or loaded[0] is None:
-            return None
-        extracted = dict(loaded[0])
-        edited = self._apply_corpus_edits(
-            extracted,
+        summary = job.result_summary_json or {}
+        if expected_version is not None and expected_version != str(
+            summary.get("corpus_golden_sha256") or ""
+        ):
+            raise StaleVersionError("This case changed. Reopen it before saving another version.")
+        if summary.get("corpus_saved"):
+            extracted, starting_point = saved_corpus_payloads(job.request_json, summary, env=env)
+        else:
+            loaded = self._load_result_payload(job)
+            if loaded is None or loaded[0] is None:
+                return None
+            extracted = starting_point = dict(loaded[0])
+        edited = resolve_corpus_edits(
+            starting_point,
             policy_overrides=policy_overrides,
             collection_overrides=collection_overrides,
         )
         return extracted, edited
-
-    def _apply_corpus_edits(
-        self,
-        payload: dict,
-        *,
-        policy_overrides: Mapping[str, object] | None = None,
-        collection_overrides: ReviewCollectionOverrides | None = None,
-    ) -> dict:
-        from core.application.extraction_review import resolve_review_edits
-
-        return resolve_review_edits(
-            payload,
-            policy_overrides,
-            collection_overrides
-            if collection_overrides is not None and not collection_overrides.has_errors
-            else None,
-        )
 
     def _corpus_review(
         self,
@@ -499,7 +495,10 @@ class ExtractionJobService:
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
-        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
+        saved = bool((job.result_summary_json or {}).get("corpus_saved"))
+        has_source_document = saved or (
+            source is not None and source.status == ArtifactStatus.READY.value
+        )
         document_href = (
             f"/admin/evaluation-corpus/jobs/{job.job_uuid}/document"
             if has_source_document
@@ -508,7 +507,14 @@ class ExtractionJobService:
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
         extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
-        loaded = self._load_result_payload(job)
+        if saved:
+            try:
+                original, golden = saved_corpus_payloads(job.request_json, summary)
+                loaded = (golden, None)
+            except ApplicationValidationError as exc:
+                loaded = (None, str(exc))
+        else:
+            loaded = self._load_result_payload(job)
         if loaded is None:
             return build_extraction_review_read(
                 job_uuid=str(job.job_uuid),
@@ -538,9 +544,10 @@ class ExtractionJobService:
                 has_source_document=has_source_document,
                 document_href=document_href,
             )
-        original = dict(payload)
+        if not saved:
+            original = dict(payload)
         try:
-            edited = self._apply_corpus_edits(
+            edited = resolve_corpus_edits(
                 payload,
                 policy_overrides=policy_overrides,
                 collection_overrides=collection_overrides,
@@ -578,6 +585,8 @@ class ExtractionJobService:
         policy_overrides: Mapping[str, object] | None = None,
         collection_overrides: ReviewCollectionOverrides | None = None,
         replace: bool = False,
+        expected_disposition: str | None = None,
+        expected_version: str | None = None,
         repo_root=None,
         env: Mapping[str, str] | None = None,
     ):
@@ -585,27 +594,32 @@ class ExtractionJobService:
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        self.session.refresh(job, with_for_update=True)
         if job.status != JobStatus.SUCCEEDED.value:
             raise ApplicationValidationError(
                 "Corpus files can only be saved after extraction succeeds.",
             )
         summary = dict(job.result_summary_json or {})
+        payloads = self.corpus_review_payloads(
+            job_uuid,
+            policy_overrides=policy_overrides,
+            collection_overrides=collection_overrides,
+            expected_version=expected_version,
+            env=env,
+        )
         if summary.get("corpus_saved") and not replace:
             raise ApplicationValidationError(
                 "This document is already saved to the corpus. Enable replace to overwrite.",
                 field_errors=(FieldError("replace", "Already saved."),),
             )
-        payloads = self.corpus_review_payloads(
-            job_uuid,
-            policy_overrides=policy_overrides,
-            collection_overrides=collection_overrides,
-        )
         if payloads is None:
             raise ApplicationValidationError(
                 "This job has no durable review snapshot.",
             )
         extracted, edited = payloads
-        document = self.get_source_document(job_uuid)
+        if expected_disposition is None:
+            expected_disposition = (edited.get("_meta") or {}).get("expected_disposition", "")
+        document = self.get_corpus_document(job_uuid, env=env)
         if document is None:
             raise ApplicationValidationError(
                 "The source PDF is no longer available.",
@@ -634,7 +648,16 @@ class ExtractionJobService:
             env=env,
             replace=bool(summary.get("corpus_saved")),
             exact_slug=saved_slug,
+            golden_only=bool(summary.get("corpus_saved")),
+            expected_disposition=expected_disposition,
         )
+        summary["corpus_golden_sha256"] = hashlib.sha256(
+            destination.golden_path.read_bytes()
+        ).hexdigest()
+        summary["corpus_extracted_sha256"] = hashlib.sha256(
+            destination.extracted_path.read_bytes()
+        ).hexdigest()
+        summary["corpus_reviewer_id"] = self.actor.user_id if self.actor else None
         summary["corpus_saved"] = True
         summary["corpus_slug"] = destination.slug
         summary["corpus_pdf_path"] = destination.relative_pdf
@@ -1004,11 +1027,22 @@ class ExtractionJobService:
             document_href=document_href,
         )
 
-    def get_source_document(self, job_uuid: str) -> tuple[bytes, str, str] | None:
-        """Return (content, filename, content_type) for the owner-scoped promoted source PDF."""
-        job = self._visible_owned_extraction_job(job_uuid)
+    def get_corpus_document(self, job_uuid: str, *, env=None) -> tuple[bytes, str, str] | None:
+        job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
+        summary = job.result_summary_json or {}
+        if summary.get("corpus_saved"):
+            content = saved_corpus_file(job.request_json, summary, "pdf", env=env)
+            return content, "source.pdf", "application/pdf"
+        return self._read_source_document(job)
+
+    def get_source_document(self, job_uuid: str) -> tuple[bytes, str, str] | None:
+        """Only serve operational uploads through Process Policies."""
+        job = self._visible_extraction_job(job_uuid)
+        return self._read_source_document(job) if job is not None else None
+
+    def _read_source_document(self, job: Job) -> tuple[bytes, str, str] | None:
         source = self.operations.source_artifact_for_job(job)
         if source is None or source.status != ArtifactStatus.READY.value:
             return None

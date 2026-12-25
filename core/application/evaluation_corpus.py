@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -320,11 +321,16 @@ def build_expected_payload(
     *,
     extracted: Mapping[str, Any],
     edited: Mapping[str, Any] | None = None,
+    expected_disposition: str = "",
 ) -> dict[str, Any]:
     source = edited if edited is not None else extracted
     payload = dict(source)
     payload.pop("_meta", None)
     payload["_meta"] = build_golden_meta(intake, extracted)
+    if expected_disposition:
+        if expected_disposition not in {"PASS", "REVIEW", "BLOCK"}:
+            raise ApplicationValidationError("Choose a valid expected outcome.")
+        payload["_meta"]["expected_disposition"] = expected_disposition
     return payload
 
 
@@ -404,6 +410,53 @@ def _validated_json_bytes(payload: Mapping[str, Any]) -> bytes:
     return serialized.encode("utf-8")
 
 
+def saved_corpus_file(request, summary, kind: str, *, env=None) -> bytes:
+    """Read only the private fixture tied to this authorized job, including suffixes."""
+    intake = intake_from_corpus_metadata(request.get("corpus") or {})
+    if intake.tier != "private" or not summary.get("corpus_saved"):
+        raise ApplicationValidationError("This private corpus case is unavailable.")
+    destination = build_corpus_destination(
+        intake, exact_slug=corpus_slug_from_summary(summary, intake), env=env
+    )
+    path, checksum = {
+        "pdf": (destination.pdf_path, request.get("document_sha256")),
+        "extracted": (destination.extracted_path, summary.get("corpus_extracted_sha256")),
+        "golden": (destination.golden_path, summary.get("corpus_golden_sha256")),
+    }[kind]
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError
+        content = path.read_bytes()
+        if checksum:
+            if hashlib.sha256(content).hexdigest() != checksum:
+                raise ValueError
+        elif kind != "pdf":
+            # Older jobs predate JSON checksums. Bind them to their original PDF.
+            saved_corpus_file(request, summary, "pdf", env=env)
+        else:
+            raise ValueError
+        return content
+    except (ValueError, OSError):
+        raise ApplicationValidationError(
+            "The saved corpus files are missing or changed. Check the private folder before continuing."
+        ) from None
+
+
+def saved_corpus_payloads(request, summary, *, env=None) -> tuple[dict, dict]:
+    try:
+        extracted = json.loads(saved_corpus_file(request, summary, "extracted", env=env))
+        golden = json.loads(saved_corpus_file(request, summary, "golden", env=env))
+        if (
+            not isinstance(extracted, dict)
+            or not isinstance(golden, dict)
+            or not isinstance(golden.get("_meta"), dict)
+        ):
+            raise TypeError
+        return extracted, golden
+    except (TypeError, ValueError):
+        raise ApplicationValidationError("The saved corpus JSON could not be read.") from None
+
+
 def _stage_file(directory: Path, content: bytes) -> Path:
     with tempfile.NamedTemporaryFile(dir=directory, prefix=".corpus-", delete=False) as handle:
         handle.write(content)
@@ -422,7 +475,11 @@ def write_corpus_case(
     env: Mapping[str, str] | None = None,
     replace: bool = False,
     exact_slug: str | None = None,
+    golden_only: bool = False,
+    expected_disposition: str = "",
 ) -> CorpusDestination:
+    if golden_only and (not replace or not exact_slug):
+        raise ApplicationValidationError("A saved corpus case is required for a golden update.")
     if exact_slug is None and not replace:
         # The same PDF already sits in the corpus without a golden (a document
         # imported for review): add its files under that name, not a copy.
@@ -445,15 +502,24 @@ def write_corpus_case(
             "A corpus fixture with this name already exists.",
             field_errors=(FieldError("source_filename", "Refusing to overwrite existing files."),),
         )
-    extracted_payload = build_extracted_payload(extracted)
-    expected_payload = build_expected_payload(intake, extracted=extracted, edited=edited)
-    stub = build_manifest_stub(intake, destination)
-    contents = (
-        (destination.pdf_path, bytes(pdf_bytes)),
-        (destination.extracted_path, _validated_json_bytes(extracted_payload)),
-        (destination.golden_path, _validated_json_bytes(expected_payload)),
-        (destination.manifest_stub_path, _validated_json_bytes(stub)),
+    expected_payload = build_expected_payload(
+        intake, extracted=extracted, edited=edited, expected_disposition=expected_disposition
     )
+    contents = [(destination.golden_path, _validated_json_bytes(expected_payload))]
+    if not golden_only:
+        contents.extend(
+            [
+                (destination.pdf_path, bytes(pdf_bytes)),
+                (
+                    destination.extracted_path,
+                    _validated_json_bytes(build_extracted_payload(extracted)),
+                ),
+                (
+                    destination.manifest_stub_path,
+                    _validated_json_bytes(build_manifest_stub(intake, destination)),
+                ),
+            ]
+        )
     destination.directory.mkdir(parents=True, exist_ok=True)
     staged: list[tuple[Path, Path]] = []
     try:
