@@ -39,6 +39,7 @@ class GeminiTransport(GeminiProvider):
         api_key: str | None = None,
         session_factory: Callable[[], Any] | None = None,
         request_timeout_seconds: int | None = None,
+        inline_documents: bool | None = None,
     ):
         if usage_service is None:
             raise TypeError("usage_service is required")
@@ -57,7 +58,9 @@ class GeminiTransport(GeminiProvider):
             max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS,
             client=client,
             daily_budget_usd=meter.daily_limit,
-            inline_documents=extraction_inline_pdf_enabled(),
+            inline_documents=(
+                extraction_inline_pdf_enabled() if inline_documents is None else inline_documents
+            ),
             **deadline,
         )
         self.usage_service = usage_service

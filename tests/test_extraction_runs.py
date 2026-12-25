@@ -570,3 +570,82 @@ def test_list_and_get_runs_can_be_restricted_to_one_actor(mock_db_session):
     # Unattributed (system/legacy) runs are hidden from scoped callers.
     assert runs.get_run(legacy_run.id, restrict_to_actor_id=alice) is None
     assert runs.get_run(legacy_run.id) is not None
+
+
+def test_run_identity_is_recorded_for_both_succeeded_and_failed_runs(mock_db_session):
+    from policyextract.pipeline.cache_version import CACHE_VERSION, product_module_identity
+
+    runs = ExtractionRunService(mock_db_session)
+    ok_run = runs.start_pipeline_run(
+        correlation_id="extract_identity_ok",
+        document_sha256="a" * 64,
+        requested_policy_type="commercial_auto",
+        provider="gemini",
+        cache_version=CACHE_VERSION,
+    )
+    runs.record_pipeline_step(
+        ok_run.id,
+        "invocation",
+        "success",
+        metadata={
+            "model": "gemini-3.1-flash-lite",
+            "model_version": "gemini-3.1-flash-lite-001",
+            "finish_reason": "STOP",
+        },
+    )
+    runs.finish_pipeline_run(
+        ok_run.id,
+        "success",
+        {
+            "source": "api",
+            "duration_ms": 50,
+            "prompt_tokens": 100,
+            "output_tokens": 20,
+            "thoughts_tokens": 30,
+            "llm_retries": 1,
+            "model_version": "gemini-3.1-flash-lite-001",
+        },
+        result_summary={
+            "policy_type": "commercial_auto",
+            "document_type": "declarations_page",
+            "quality_flags": {"rejected_coverages": 0},
+        },
+    )
+    saved_ok = mock_db_session.get(ExtractionRun, ok_run.id)
+    assert saved_ok.output_tokens == 50  # 20 candidates + 30 thoughts
+    assert saved_ok.retry_count == 1
+    assert saved_ok.steps_json[-1]["metadata"]["model_version"] == "gemini-3.1-flash-lite-001"
+    assert saved_ok.quality_flags_json["run_identity"] == {
+        "provider": "gemini",
+        "model_version": "gemini-3.1-flash-lite-001",
+        "product_version": product_module_identity("commercial_auto")["version"],
+        "cache_version": CACHE_VERSION,
+        "retry_count": 1,
+    }
+
+    fail_run = runs.start_pipeline_run(
+        correlation_id="extract_identity_fail",
+        document_sha256="b" * 64,
+        requested_policy_type="commercial_auto",
+        provider="gemini",
+        cache_version=CACHE_VERSION,
+    )
+    runs.fail_pipeline_run(
+        fail_run.id,
+        "output_truncated",
+        {
+            "llm_retries": 2,
+            "model_version": "gemini-3.1-flash-lite-001",
+        },
+    )
+    saved_fail = mock_db_session.get(ExtractionRun, fail_run.id)
+    assert saved_fail.status == "failed"
+    assert saved_fail.error_class == "output_truncated"
+    assert saved_fail.retry_count == 2
+    assert saved_fail.quality_flags_json["run_identity"] == {
+        "provider": "gemini",
+        "model_version": "gemini-3.1-flash-lite-001",
+        "product_version": product_module_identity("commercial_auto")["version"],
+        "cache_version": CACHE_VERSION,
+        "retry_count": 2,
+    }

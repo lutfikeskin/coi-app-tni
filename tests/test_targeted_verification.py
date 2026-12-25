@@ -417,6 +417,7 @@ def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_s
     assert data["validation"]["summary"]["reason_code_counts"] == {
         "INVALID_NAIC": 1,
         "INVALID_VIN": 1,
+        "VERIFICATION_INCOMPLETE": 1,
     }
     assert data["verification"]["status"] == "unusable_output"
     assert data["verification"]["call_count"] == 1
@@ -428,6 +429,7 @@ def test_unusable_verifier_output_keeps_invalid_values_and_blocks_once(mock_db_s
     assert saved.quality_flags_json["system_reason_codes"] == [
         "INVALID_VIN",
         "INVALID_NAIC",
+        "VERIFICATION_INCOMPLETE",
     ]
     assert (
         len([step for step in saved.steps_json if step["name"] == "deterministic_validation"]) == 2
@@ -630,7 +632,8 @@ def test_provider_failure_attempts_once_and_revalidates_once_without_mutation():
     assert transport.generate_structured.call_count == 1
     assert payload["vehicles"][0]["vin"] == original["vehicles"][0]["vin"]
     assert payload["policy"]["naic_number"] == original["policy"]["naic_number"]
-    assert final.summary["total_count"] == initial.summary["total_count"]
+    assert final.summary["total_count"] == initial.summary["total_count"] + 1
+    assert final.summary["reason_code_counts"]["VERIFICATION_INCOMPLETE"] == 1
     assert payload["verification"]["status"] == "provider_failed"
     assert payload["verification"]["call_count"] == 1
 
@@ -684,7 +687,8 @@ def test_request_build_failure_keeps_initial_result_and_revalidates():
 
     assert profile.validation_calls == 2
     provider.generate_structured.assert_not_called()
-    assert final.summary["total_count"] == initial.summary["total_count"]
+    assert final.summary["total_count"] == initial.summary["total_count"] + 1
+    assert final.summary["reason_code_counts"]["VERIFICATION_INCOMPLETE"] == 1
     assert payload["vehicles"] == original["vehicles"]
     assert payload["policy"] == original["policy"]
     assert payload["verification"]["status"] == "unusable_output"
@@ -832,3 +836,151 @@ def test_verifier_consolidates_identical_policy_rows_but_rejects_conflicting_amo
         "coverages": [{"coverage_code": "UM_BI", "limits": {"per_accident": 85000}}],
     }
     assert len(eligible_verification_targets(partial, ValidationResult())) == 1
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "block_reason"),
+    [
+        ("MAX_TOKENS", None),
+        ("SAFETY", None),
+        ("OTHER", None),
+        (None, "PROHIBITED_CONTENT"),
+    ],
+)
+def test_non_stop_verifier_response_emits_verification_incomplete_review(
+    mock_db_session, finish_reason, block_reason
+):
+    from policyextract.ontology.normalization import enrich_coverage_from_registry
+    from policyextract.validation import derive_system_review_from_payload
+
+    other_vin = "1HGCM82633A004353"
+    payload = {
+        "classification": {
+            "policy_type": "commercial_auto",
+            "document_type": "declarations_page",
+        },
+        "policy": {"policy_number": "POL-VER-1", "naic_number": "12345"},
+        "vehicles": [{"vin": VALID_VIN}, {"vin": other_vin}],
+        "coverages": [
+            enrich_coverage_from_registry(
+                {"coverage_code": "COMP", "limits": {}, "deductible": 500, "vehicle_vin": VALID_VIN}
+            )
+        ],
+    }
+    # Even if the response body looks like valid JSON, non-STOP must be rejected as unusable_output.
+    verifier_response = StructuredGenerationResult(
+        text='[{"target_id":"target-0","resolution":"UNCHANGED","document_value":null,"page_number":1,"coverage_rows":null}]',
+        finish_reason=finish_reason,
+        block_reason=block_reason,
+    )
+    data, _usage, error, _transport = _run_profiled_pipeline(
+        mock_db_session,
+        assembled=payload,
+        profile=COMMERCIAL_AUTO_PROFILE,
+        verifier_response=verifier_response,
+    )
+
+    assert error is None
+    assert data["verification"]["status"] == "unusable_output"
+    review = derive_system_review_from_payload(data)
+    assert review.disposition == "REVIEW"
+    assert "VERIFICATION_INCOMPLETE" in review.reason_codes
+
+
+def test_verification_target_cap_exceeded_emits_verification_incomplete_and_survives_cache_hit(
+    mock_db_session,
+):
+    import json
+
+    from modules.extraction.pipeline import ExtractionPipeline
+    from policyextract.validation import derive_system_review_from_payload
+
+    # 13 invalid VINs exceed MAX_VERIFICATION_TARGETS (12).
+    bad_vins = [f"BAD-VIN-{index:02d}" for index in range(MAX_VERIFICATION_TARGETS + 1)]
+    fixed_vins = [f"1HGCM82633A{index:06d}" for index in range(MAX_VERIFICATION_TARGETS)]
+    payload = {
+        "classification": {
+            "policy_type": "commercial_auto",
+            "document_type": "declarations_page",
+        },
+        "policy": {"policy_number": "POL-CAP-1", "naic_number": "12345"},
+        "vehicles": [{"vin": vin} for vin in bad_vins],
+        "coverages": [],
+    }
+    verifier_rows = [
+        {
+            "target_id": f"target-{index}",
+            "resolution": "CORRECTED",
+            "document_value": fixed_vins[index],
+            "page_number": 1,
+        }
+        for index in range(MAX_VERIFICATION_TARGETS)
+    ]
+    verifier_response = StructuredGenerationResult(
+        text=json.dumps(verifier_rows),
+        finish_reason="STOP",
+    )
+
+    data, _usage, error, _transport = _run_profiled_pipeline(
+        mock_db_session,
+        assembled=payload,
+        profile=COMMERCIAL_AUTO_PROFILE,
+        verifier_response=verifier_response,
+    )
+
+    assert error is None
+    assert data["verification"]["status"] == "corrected"
+    assert data["verification"]["corrected_count"] == MAX_VERIFICATION_TARGETS
+    assert "target_cap_exceeded" in data["extraction_audit"]["verification_incomplete"]
+    assert data["validation"]["summary"]["reason_code_counts"]["VERIFICATION_INCOMPLETE"] == 1
+    review = derive_system_review_from_payload(data)
+    assert "VERIFICATION_INCOMPLETE" in review.reason_codes
+
+    # Simulate a cache hit on the stored result: VERIFICATION_INCOMPLETE stays present.
+    cache = MagicMock()
+    cache.get.return_value = deepcopy(data)
+    processor = _processor()
+    transport = MagicMock()
+    transport.last_call_retries.return_value = 0
+    transport.retries_for.return_value = 0
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+    ):
+        hit_data, hit_usage, hit_error = pipeline.run(b"%PDF-cap-cache", force_refresh=False)
+
+    assert hit_error is None
+    assert hit_usage["source"] == "cache"
+    transport.generate_structured.assert_not_called()
+    assert hit_data["validation"]["summary"]["reason_code_counts"]["VERIFICATION_INCOMPLETE"] == 1
+
+
+def test_personal_auto_is_unaffected_by_verification_incomplete(mock_db_session):
+    from policyextract.products.personal_auto.profile import PERSONAL_AUTO_PROFILE
+
+    payload = {
+        "classification": {
+            "policy_type": "personal_auto",
+            "document_type": "declarations_page",
+        },
+        "policy": {
+            "policy_number": "PA-1",
+            "carrier_name": "GEICO",
+            "insured_name": "Jane Doe",
+            "effective_date": "01/01/2026",
+            "expiration_date": "07/01/2026",
+        },
+        "vehicles": [{"vin": "BAD-VIN"}],
+        "coverages": [],
+    }
+    data, _usage, error, transport = _run_profiled_pipeline(
+        mock_db_session,
+        assembled=payload,
+        profile=PERSONAL_AUTO_PROFILE,
+    )
+
+    assert error is None
+    transport.generate_structured.assert_not_called()
+    assert "verification" not in data
+    assert "VERIFICATION_INCOMPLETE" not in data["validation"]["summary"]["reason_code_counts"]

@@ -13,10 +13,14 @@ from policyextract.pipeline.policy_types import is_unset_policy_type
 from policyextract.prompting.prompts import CLASSIFY_POLICY_PROMPT
 from policyextract.prompting.schemas import CLASSIFICATION_SCHEMA
 from policyextract.providers.base import (
+    OUTPUT_TRUNCATED_CODE,
+    PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
+    PROVIDER_REFUSED_CODE,
     OpaqueDocumentReference,
     StructuredGenerationProvider,
     StructuredGenerationRequest,
     StructuredGenerationResult,
+    classify_generation_outcome,
 )
 from policyextract.taxonomy import DOCUMENT_TYPES
 
@@ -165,7 +169,34 @@ def classify_policy(
     response = transport.generate_structured(request)
     if on_response is not None:
         on_response(response)
-    return parse_json_response(response.text)
+    outcome_code, detail_reason = classify_generation_outcome(response)
+    if outcome_code in {OUTPUT_TRUNCATED_CODE, PROVIDER_REFUSED_CODE}:
+        logger.warning(
+            "Classification response unusable due to provider outcome=%s detail=%s",
+            outcome_code,
+            detail_reason,
+        )
+        return {
+            "document_type": "unknown",
+            "policy_type": "unknown",
+            "confidence": "low",
+            "signals": [f"classifier_{outcome_code.lower()}"],
+        }
+    parsed = parse_json_response(response.text)
+    if outcome_code == PROVIDER_FINISH_REASON_UNEXPECTED_CODE:
+        logger.warning("Classification finished with unexpected reason=%s", detail_reason)
+        if not parsed:
+            return {
+                "document_type": "unknown",
+                "policy_type": "unknown",
+                "confidence": "low",
+                "signals": ["classifier_finish_reason_unexpected"],
+            }
+        signals = list(parsed.get("signals") or [])
+        if "classifier_finish_reason_unexpected" not in signals:
+            signals.append("classifier_finish_reason_unexpected")
+        return {**parsed, "confidence": "low", "signals": signals}
+    return parsed
 
 
 def _lookup_taxonomy(doc_type: str) -> tuple[str | None, bool]:

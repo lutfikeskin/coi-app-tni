@@ -54,6 +54,50 @@ def test_classify_policy_uses_neutral_request_and_opaque_context_references():
     assert request.document is document
 
 
+@pytest.mark.parametrize(
+    ("finish_reason", "block_reason", "expected_signal"),
+    [
+        ("MAX_TOKENS", None, "classifier_output_truncated"),
+        ("SAFETY", None, "classifier_provider_refused"),
+        (None, "PROHIBITED_CONTENT", "classifier_provider_refused"),
+    ],
+)
+def test_classify_policy_ignores_partial_json_on_truncation_or_refusal(
+    finish_reason, block_reason, expected_signal
+):
+    from policyextract.routing import classify_policy
+
+    transport = MagicMock()
+    transport.generate_structured.return_value = StructuredGenerationResult(
+        text='{"document_type": "declarations_page", "policy_type": "commercial_auto", "confidence": "high"}',
+        finish_reason=finish_reason,
+        block_reason=block_reason,
+    )
+
+    result = classify_policy(transport, uploaded_file=OpaqueDocumentReference("document-1"))
+
+    assert result["policy_type"] == "unknown"
+    assert result["document_type"] == "unknown"
+    assert result["confidence"] == "low"
+    assert expected_signal in result["signals"]
+
+
+def test_classify_policy_downgrades_confidence_on_unexpected_finish_reason():
+    from policyextract.routing import classify_policy
+
+    transport = MagicMock()
+    transport.generate_structured.return_value = StructuredGenerationResult(
+        text='{"document_type": "declarations_page", "policy_type": "commercial_auto", "confidence": "high", "signals": []}',
+        finish_reason="OTHER",
+    )
+
+    result = classify_policy(transport, uploaded_file=OpaqueDocumentReference("document-1"))
+
+    assert result["policy_type"] == "commercial_auto"
+    assert result["confidence"] == "low"
+    assert "classifier_finish_reason_unexpected" in result["signals"]
+
+
 class TestInferDocumentTypeHint:
     def test_certificate_of_insurance(self, stub_pdf_processor):
         text = (

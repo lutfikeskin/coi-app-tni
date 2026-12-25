@@ -33,8 +33,10 @@ class ReplayProvider:
     ``unexpected`` is empty rather than rely on the exception.
     """
 
-    def __init__(self, responses: Mapping[str, Sequence[str]]):
-        self._responses: dict[str, list[str]] = {
+    provider_name = "replay"
+
+    def __init__(self, responses: Mapping[str, Sequence[str | StructuredGenerationResult]]):
+        self._responses: dict[str, list[str | StructuredGenerationResult]] = {
             request_type: list(texts) for request_type, texts in responses.items()
         }
         self.requests: list[StructuredGenerationRequest] = []
@@ -52,12 +54,24 @@ class ReplayProvider:
             raise AssertionError(
                 f"ReplayProvider has no recorded response for request_type={request.request_type!r}"
             )
-        text = remaining.pop(0)
+        item = remaining.pop(0)
+        if isinstance(item, StructuredGenerationResult):
+            return StructuredGenerationResult(
+                text=item.text,
+                usage=item.usage if item.usage is not None else REPLAY_TOKEN_USAGE,
+                provider_request_id=item.provider_request_id,
+                model=item.model or request.model,
+                latency_ms=item.latency_ms if item.latency_ms is not None else REPLAY_LATENCY_MS,
+                finish_reason=item.finish_reason,
+                block_reason=item.block_reason,
+                model_version=item.model_version,
+            )
         return StructuredGenerationResult(
-            text=text,
+            text=item,
             usage=REPLAY_TOKEN_USAGE,
             model=request.model,
             latency_ms=REPLAY_LATENCY_MS,
+            finish_reason="STOP",
         )
 
     def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference:

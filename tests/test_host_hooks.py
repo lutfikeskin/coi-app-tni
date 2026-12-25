@@ -212,16 +212,52 @@ def test_database_meter_settles_a_failure_like_the_transport(two_sessions) -> No
     assert _rows(meter_session, ApiUsage) == expected
 
 
-def test_database_meter_release_drops_the_reservation_like_the_transport(two_sessions) -> None:
+def test_database_meter_settles_usage_unavailable_like_the_transport(two_sessions) -> None:
     transport_session, meter_session = two_sessions
     _transport(transport_session, _Client(response=_response(usage=False))).generate_structured(
         _request()
     )
-    assert _rows(transport_session, ApiUsage) == []
+    expected = _rows(transport_session, ApiUsage)
+    assert [row["status"] for row in expected] == ["usage_unavailable"]
+    assert expected[0]["cost"] > 0
 
     meter = _meter(meter_session)
-    meter.release(_reserve(meter))
-    assert _rows(meter_session, ApiUsage) == []
+    meter.settle(
+        _reserve(meter),
+        model=EXTRACTION_MODEL,
+        usage=None,
+        request_type="extraction",
+        correlation_id="extract_meter",
+        status="usage_unavailable",
+        latency_ms=expected[0]["latency_ms"],
+    )
+    assert _rows(meter_session, ApiUsage) == expected
+
+
+def test_database_meter_folds_thoughts_tokens_into_api_usage_output_tokens(mock_db_session) -> None:
+    meter = _meter(mock_db_session)
+    reservation = _reserve(meter)
+    meter.settle(
+        reservation,
+        model=EXTRACTION_MODEL,
+        usage=TokenUsage(
+            input_tokens=1000,
+            output_tokens=200,
+            cached_input_tokens=100,
+            total_tokens=1700,
+            thoughts_tokens=500,
+        ),
+        request_type="extraction",
+        correlation_id="extract_thoughts",
+        status="success",
+        latency_ms=40,
+    )
+    row = mock_db_session.query(ApiUsage).filter_by(correlation_id="extract_thoughts").one()
+    assert row.output_tokens == 700
+    assert row.total_tokens == 1700
+    pricing = UsageService.PRICING[EXTRACTION_MODEL]
+    expected_cost = 900 * pricing["input"] + 100 * pricing["cached_input"] + 700 * pricing["output"]
+    assert row.cost == pytest.approx(expected_cost)
 
 
 def test_database_meter_refuses_when_the_daily_budget_is_spent(mock_db_session) -> None:
@@ -450,14 +486,25 @@ def test_database_observer_records_a_failed_run_like_the_pipeline(two_sessions) 
     pipeline = _pipeline(pipeline_session)
     ctx = _ctx("extract_fail")
     _start_pipeline_run(pipeline, ctx, actor_user_id=None)
+    failed = {}
+    original_fail = pipeline._observer.run_service.fail_pipeline_run
+
+    def spy(run_id, error_class, usage=None):
+        failed.update(error_class=error_class, usage=usage)
+        return original_fail(run_id, error_class, usage)
+
+    pipeline._observer.run_service.fail_pipeline_run = spy
     pipeline._fail_run(ctx, "parse_error", {"source": "gemini"})
 
     observer = DatabaseRunObserver(observer_session)
     run = observer.run_started(_info("extract_fail"))
-    observer.run_failed(run, "parse_error", {"source": "gemini"})
+    observer.run_failed(run, failed["error_class"], failed["usage"])
 
     expected = _rows(pipeline_session, ExtractionRun)
     assert expected[0]["status"] == "failed"
+    assert expected[0]["retry_count"] == 2
+    assert expected[0]["quality_flags_json"]["run_identity"]["retry_count"] == 2
+    assert expected[0]["quality_flags_json"]["run_identity"]["cache_version"] == CACHE_VERSION
     assert _rows(observer_session, ExtractionRun) == expected
 
 

@@ -20,6 +20,7 @@ from policyextract.contract import (
     ROUTING_MODEL,
     extraction_contract_fingerprint,
 )
+from policyextract.pipeline.cache_version import CACHE_VERSION, product_module_identity
 
 
 def _sha256_short(value: str | None) -> str:
@@ -163,6 +164,9 @@ class ExtractionRunService:
         document_sha256: str,
         requested_policy_type: str | None,
         actor_user_id: int | None = None,
+        provider: str | None = None,
+        cache_version: str | None = None,
+        product_version: str | None = None,
     ) -> ExtractionRun:
         """Create a durable operational record before any provider call.
 
@@ -171,6 +175,20 @@ class ExtractionRunService:
         """
         if actor_user_id is None and self.actor is not None:
             actor_user_id = self.actor.user_id
+        if product_version is None and requested_policy_type:
+            identity = product_module_identity(requested_policy_type)
+            product_version = identity["version"] if identity is not None else None
+        initial_flags: dict[str, object] | None = None
+        if provider is not None or cache_version is not None or product_version is not None:
+            initial_flags = {
+                "run_identity": {
+                    "provider": provider,
+                    "model_version": None,
+                    "product_version": product_version,
+                    "cache_version": cache_version or CACHE_VERSION,
+                    "retry_count": 0,
+                }
+            }
         run = ExtractionRun(
             correlation_id=correlation_id,
             document_sha256=document_sha256,
@@ -182,6 +200,7 @@ class ExtractionRunService:
             extraction_model=EXTRACTION_MODEL,
             config_fingerprint=extraction_contract_fingerprint(),
             steps_json=[],
+            quality_flags_json=initial_flags,
         )
         self.session.add(run)
         self.session.commit()
@@ -214,6 +233,12 @@ class ExtractionRunService:
                     "source",
                     "routing_source",
                     "model",
+                    "model_version",
+                    "finish_reason",
+                    "block_reason",
+                    "provider",
+                    "cache_version",
+                    "product_version",
                     "count",
                     "error_class",
                     "goal",
@@ -277,21 +302,76 @@ class ExtractionRunService:
         )
         # Legacy usage rows did not persist cache or total token counts.  The
         # result metadata remains a useful fallback for a run with no rows.
+        fallback_output = int(usage.get("output_tokens") or 0) + int(
+            usage.get("thoughts_tokens") or 0
+        )
         run.input_tokens = int(usage_totals[0] or usage.get("prompt_tokens") or 0)
         run.cached_input_tokens = int(usage_totals[1] or usage.get("cached_content_tokens") or 0)
-        run.output_tokens = int(usage_totals[2] or usage.get("output_tokens") or 0)
+        run.output_tokens = int(usage_totals[2] or fallback_output)
         fallback_total = usage.get("total_tokens") or (
-            int(usage.get("prompt_tokens") or 0) + int(usage.get("output_tokens") or 0)
+            int(usage.get("prompt_tokens") or 0) + fallback_output
         )
         run.total_tokens = int(usage_totals[3] or fallback_total)
         run.retry_count = int(usage.get("llm_retries") or 0)
         run.completed_at = datetime.utcnow()
+        existing_flags = (
+            dict(run.quality_flags_json) if isinstance(run.quality_flags_json, dict) else {}
+        )
+        prior_identity = (
+            dict(existing_flags["run_identity"])
+            if isinstance(existing_flags.get("run_identity"), dict)
+            else {}
+        )
         if result_summary:
             run.resolved_policy_type = result_summary.get("policy_type")
             run.document_type = result_summary.get("document_type")
             run.extraction_goal = result_summary.get("extraction_goal")
             run.routing_source = result_summary.get("routing_source")
-            run.quality_flags_json = result_summary.get("quality_flags")
+            summary_flags = result_summary.get("quality_flags")
+            if isinstance(summary_flags, dict):
+                flags = dict(summary_flags)
+            else:
+                flags = existing_flags
+        else:
+            flags = existing_flags
+        usage_identity = (
+            usage.get("run_identity") if isinstance(usage.get("run_identity"), dict) else {}
+        )
+        summary_identity = (
+            flags.get("run_identity") if isinstance(flags.get("run_identity"), dict) else {}
+        )
+        effective_policy_type = run.resolved_policy_type or run.requested_policy_type
+        derived_module = (
+            product_module_identity(effective_policy_type) if effective_policy_type else None
+        )
+        merged_identity = {
+            "provider": (
+                summary_identity.get("provider")
+                or usage_identity.get("provider")
+                or prior_identity.get("provider")
+            ),
+            "model_version": (
+                summary_identity.get("model_version")
+                or usage_identity.get("model_version")
+                or usage.get("model_version")
+                or prior_identity.get("model_version")
+            ),
+            "product_version": (
+                summary_identity.get("product_version")
+                or usage_identity.get("product_version")
+                or prior_identity.get("product_version")
+                or (derived_module["version"] if derived_module is not None else None)
+            ),
+            "cache_version": (
+                summary_identity.get("cache_version")
+                or usage_identity.get("cache_version")
+                or prior_identity.get("cache_version")
+                or CACHE_VERSION
+            ),
+            "retry_count": int(run.retry_count or 0),
+        }
+        flags["run_identity"] = merged_identity
+        run.quality_flags_json = flags
         run.cost = float(usage_totals[4] or usage.get("cost") or 0.0)
         self.session.commit()
 

@@ -46,16 +46,18 @@ _ZERO_PRICING: Pricing = {"input": 0.0, "output": 0.0}
 
 
 def token_cost_usd(pricing: Pricing, usage: TokenUsage | None) -> float:
-    """Cost of one call's tokens; cached prompt tokens use the ``cached_input`` rate."""
+    """Cost of one call's tokens; cached prompt tokens use ``cached_input`` and thinking tokens use ``output``."""
     if usage is None:
         return 0.0
     input_tokens = usage.input_tokens
     cached_input = min(input_tokens, usage.cached_input_tokens)
     fresh_input = max(0, input_tokens - usage.cached_input_tokens)
+    thoughts_tokens = max(0, getattr(usage, "thoughts_tokens", 0) or 0)
+    billable_output = usage.output_tokens + thoughts_tokens
     return (
         fresh_input * pricing["input"]
         + cached_input * pricing.get("cached_input", pricing["input"])
-        + usage.output_tokens * pricing["output"]
+        + billable_output * pricing["output"]
     )
 
 
@@ -228,9 +230,15 @@ class InMemoryBudgetMeter:
             day = self._roll()
             if isinstance(reservation, _Reservation):
                 self._open.discard(reservation)
-            if status != "success":
+            if status == "usage_unavailable":
+                cost = (
+                    reservation.cost_usd
+                    if isinstance(reservation, _Reservation)
+                    else self.cost_per_call_usd
+                )
+            elif status != "success":
                 return
-            if model in self._pricing or "default" in self._pricing:
+            elif model in self._pricing or "default" in self._pricing:
                 cost = token_cost_usd(_price_for(self._pricing, model), usage)
             else:
                 cost = self.cost_per_call_usd
@@ -267,6 +275,8 @@ class RunInfo:
     contract_fingerprint: str
     # Opaque host value, for example the application's user id as a string.
     actor_ref: str | None = None
+    cache_version: str | None = None
+    provider: str | None = None
 
     @property
     def file_sha256_short(self) -> str:

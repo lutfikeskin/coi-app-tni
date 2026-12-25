@@ -10,7 +10,9 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from core.business_time import start_of_day_utc
+from core.constants import GEMINI_RESERVED_COST_PER_CALL
 from core.database import ApiUsage
+from core.logger import logger
 
 # Serializes budget check-and-reserve across workers on PostgreSQL.
 BUDGET_LOCK_KEY = "extraction_budget"
@@ -32,6 +34,21 @@ class UsageService:
             "output": 0.0,
             "cached_input": 0.10 / 1_000_000,
         },
+        "gemini-4-hydrogen": {
+            "input": 1.50 / 1_000_000,
+            "output": 7.50 / 1_000_000,
+            "cached_input": 0.1875 / 1_000_000,
+        },
+        "gemini-4-neon": {
+            "input": 3.00 / 1_000_000,
+            "output": 15.00 / 1_000_000,
+            "cached_input": 0.375 / 1_000_000,
+        },
+        "gemini-4-carbon": {
+            "input": 4.00 / 1_000_000,
+            "output": 20.00 / 1_000_000,
+            "cached_input": 0.50 / 1_000_000,
+        },
         "gemini-3.5-flash-lite": {
             "input": 0.30 / 1_000_000,
             "output": 2.50 / 1_000_000,
@@ -42,6 +59,7 @@ class UsageService:
             "output": 1.50 / 1_000_000,
             "cached_input": 0.025 / 1_000_000,
         },
+        # Historical-only entries kept for reporting on older ApiUsage rows; do not use for new calls.
         "gemini-2.5-flash": {
             "input": 0.30 / 1_000_000,
             "output": 2.50 / 1_000_000,
@@ -72,6 +90,17 @@ class UsageService:
     def __init__(self, session: Session):
         self.session = session
 
+    @classmethod
+    def pricing_for(cls, model_name: str | None) -> dict[str, float]:
+        """Look up per-token pricing for ``model_name``, warning on default fallback."""
+        if model_name and model_name in cls.PRICING:
+            return cls.PRICING[model_name]
+        logger.warning(
+            "Unknown model '{}' in UsageService.PRICING; falling back to default pricing",
+            model_name,
+        )
+        return cls.PRICING["default"]
+
     def _cost_for(
         self,
         model_name: str,
@@ -79,16 +108,26 @@ class UsageService:
         output_tokens: int,
         cached_input_tokens: int,
         status: str,
+        *,
+        thoughts_tokens: int = 0,
+        reserved_cost: float | None = None,
     ) -> float:
+        if status == "usage_unavailable":
+            return (
+                float(reserved_cost)
+                if reserved_cost is not None
+                else float(GEMINI_RESERVED_COST_PER_CALL)
+            )
         if status != "success":
             return 0.0
-        pricing = self.PRICING.get(model_name, self.PRICING["default"])
+        pricing = self.pricing_for(model_name)
         fresh_input = max(0, input_tokens - cached_input_tokens)
         cached_input = min(input_tokens, cached_input_tokens)
+        billable_output = max(0, output_tokens) + max(0, thoughts_tokens)
         return (
             fresh_input * pricing["input"]
             + cached_input * pricing.get("cached_input", pricing["input"])
-            + output_tokens * pricing["output"]
+            + billable_output * pricing["output"]
         )
 
     def _lock_budget(self) -> None:
@@ -145,12 +184,15 @@ class UsageService:
         request_type: str = "extraction",
         cached_input_tokens: int = 0,
         total_tokens: int | None = None,
+        thoughts_tokens: int = 0,
         status: str = "success",
         correlation_id: str | None = None,
         error_message: str | None = None,
         latency_ms: int | None = None,
+        reserved_cost: float | None = None,
     ):
         """Replace a reservation with the call's real outcome and cost."""
+        billable_output = max(0, output_tokens) + max(0, thoughts_tokens)
         usage = self.session.get(ApiUsage, reservation_id)
         if usage is None:
             # The reservation is gone (purged or never committed); keep the
@@ -162,20 +204,29 @@ class UsageService:
                 request_type,
                 cached_input_tokens,
                 total_tokens,
+                thoughts_tokens=thoughts_tokens,
                 status=status,
                 correlation_id=correlation_id,
                 error_message=error_message,
                 latency_ms=latency_ms,
+                reserved_cost=reserved_cost,
             )
+        effective_reserved = usage.cost if usage.cost is not None else reserved_cost
         usage.model_name = model_name
         usage.input_tokens = input_tokens
         usage.cached_input_tokens = cached_input_tokens
-        usage.output_tokens = output_tokens
+        usage.output_tokens = billable_output
         usage.total_tokens = (
-            total_tokens if total_tokens is not None else input_tokens + output_tokens
+            total_tokens if total_tokens is not None else input_tokens + billable_output
         )
         usage.cost = self._cost_for(
-            model_name, input_tokens, output_tokens, cached_input_tokens, status
+            model_name,
+            input_tokens,
+            output_tokens,
+            cached_input_tokens,
+            status,
+            thoughts_tokens=thoughts_tokens,
+            reserved_cost=effective_reserved,
         )
         usage.status = status
         usage.request_type = request_type
@@ -223,19 +274,32 @@ class UsageService:
         cached_input_tokens: int = 0,
         total_tokens: int | None = None,
         *,
+        thoughts_tokens: int = 0,
         status: str = "success",
         correlation_id: str | None = None,
         error_message: str | None = None,
         latency_ms: int | None = None,
+        reserved_cost: float | None = None,
     ):
-        cost = self._cost_for(model_name, input_tokens, output_tokens, cached_input_tokens, status)
+        billable_output = max(0, output_tokens) + max(0, thoughts_tokens)
+        cost = self._cost_for(
+            model_name,
+            input_tokens,
+            output_tokens,
+            cached_input_tokens,
+            status,
+            thoughts_tokens=thoughts_tokens,
+            reserved_cost=reserved_cost,
+        )
 
         usage = ApiUsage(
             model_name=model_name,
             input_tokens=input_tokens,
             cached_input_tokens=cached_input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=total_tokens if total_tokens is not None else input_tokens + output_tokens,
+            output_tokens=billable_output,
+            total_tokens=total_tokens
+            if total_tokens is not None
+            else input_tokens + billable_output,
             cost=cost,
             status=status,
             request_type=request_type,

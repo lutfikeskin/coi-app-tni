@@ -141,3 +141,78 @@ def test_run_usage_includes_the_classifier_call(mock_db_session, classifier_need
     assert saved.output_tokens == usage["output_tokens"]
     assert saved.total_tokens == usage["total_tokens"]
     assert saved.cost == pytest.approx(expected_cost)
+
+
+def test_thoughts_tokens_are_billed_and_recorded_on_extraction_run(mock_db_session):
+    transport = _transport()
+    pipeline = ExtractionPipeline(session=mock_db_session, provider=transport)
+    cache = MagicMock()
+    cache.get.return_value = None
+    processor = MagicMock()
+    processor.get_hash.return_value = "thoughts-usage-hash"
+    processor.get_page_count.return_value = 1
+    processor.early_page_text_lower.return_value = "synthetic declarations page"
+    processor.early_page_text.return_value = "synthetic declarations page"
+
+    thinking_usage = TokenUsage(
+        input_tokens=1_000,
+        cached_input_tokens=100,
+        output_tokens=200,
+        total_tokens=1_800,
+        thoughts_tokens=600,
+    )
+    with (
+        patch("modules.extraction.pipeline.ExtractionCache", return_value=cache),
+        patch("modules.extraction.pipeline.PdfProcessor", return_value=processor),
+        patch("policyextract.pipeline.runner.routing_needs_llm_classifier", return_value=False),
+        patch(
+            "policyextract.pipeline.runner.resolve_routing",
+            return_value=_route_with_classifier(classify_fn=lambda: CLASSIFICATION),
+        ),
+        patch(
+            "policyextract.pipeline.runner.get_product_profile",
+            return_value=COMMERCIAL_AUTO_PROFILE,
+        ),
+        patch(
+            "policyextract.pipeline.runner.build_carrier_context",
+            return_value=SimpleNamespace(carrier_hint_block="", unreliable_fields=[]),
+        ),
+        patch(
+            "policyextract.pipeline.runner.invoke_extraction",
+            return_value=StructuredGenerationResult(
+                text="{}",
+                usage=thinking_usage,
+                model=ROUTING_MODEL,
+                model_version="gemini-3.1-flash-lite-001",
+            ),
+        ),
+        patch("policyextract.pipeline.runner.parse_json_response", return_value={"policy": {}}),
+        patch("policyextract.pipeline.runner.apply_parsed_extraction", return_value=None),
+        patch(
+            "policyextract.pipeline.runner.assemble_extraction_result",
+            return_value={
+                "classification": CLASSIFICATION,
+                "policy": {},
+                "coverages": [],
+                "vehicles": [],
+                "extraction_audit": {},
+            },
+        ),
+        patch("policyextract.pipeline.runner.collect_coverage_text_signals", return_value=[]),
+        patch("policyextract.pipeline.runner.audit_coverage_signal_gaps", return_value=[]),
+        patch("policyextract.pipeline.runner.build_field_evidence", return_value={}),
+    ):
+        data, usage, error = pipeline.run(b"%PDF-thoughts", force_refresh=True)
+
+    assert error is None
+    price = UsageService.PRICING[ROUTING_MODEL]
+    expected_cost = (
+        900 * price["input"] + 100 * price["cached_input"] + (200 + 600) * price["output"]
+    )
+    assert usage["output_tokens"] == 200
+    assert usage["thoughts_tokens"] == 600
+    assert usage["cost"] == pytest.approx(expected_cost)
+    saved = mock_db_session.get(ExtractionRun, data["_extraction_run_id"])
+    assert saved.output_tokens == 800
+    assert saved.cost == pytest.approx(expected_cost)
+    assert saved.quality_flags_json["run_identity"]["model_version"] == "gemini-3.1-flash-lite-001"

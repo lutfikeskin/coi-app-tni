@@ -19,6 +19,7 @@ from policyextract.providers.base import (
     OpaqueDocumentReference,
     StructuredGenerationProvider,
     StructuredGenerationRequest,
+    StructuredGenerationResult,
 )
 
 _EXTRACTION_DISPATCH: dict[
@@ -72,8 +73,12 @@ def invoke_extraction(
     unreliable_fields: list[str] | None = None,
     correlation_id: str | None = None,
     profile=None,
-):
-    """Run the one-shot extraction LLM call for the given taxonomy goal."""
+) -> StructuredGenerationResult:
+    """Run the one-shot extraction LLM call for the given taxonomy goal.
+
+    Returns the full ``StructuredGenerationResult`` (including ``finish_reason``,
+    ``block_reason``, and ``model_version``).
+    """
     dispatch_key = extraction_goal if extraction_goal in _EXTRACTION_DISPATCH else "full_policy"
     prompt_fn, schema_fn, request_type = _EXTRACTION_DISPATCH[dispatch_key]
     prompt_kwargs: dict[str, Any] = {
