@@ -14,9 +14,9 @@ and ``policyextract.providers`` never imports this module.
 from __future__ import annotations
 
 import base64
+import io
 import math
-import os
-import tempfile
+import random
 import threading
 import time
 import uuid
@@ -25,6 +25,7 @@ from typing import Any
 
 try:
     from google import genai
+    from google.genai import errors as genai_errors
     from google.genai import types
 except ImportError as exc:
     raise ModuleNotFoundError(
@@ -36,6 +37,7 @@ from policyextract._logging import log_event, logger
 from policyextract._redaction import error_summary
 from policyextract._util.ids import new_correlation_id
 from policyextract.config import ExtractorConfig
+from policyextract.contract import SYSTEM_INSTRUCTION
 from policyextract.errors import ProviderBudgetExceeded
 from policyextract.hooks import UnlimitedUsageMeter, UsageMeter
 from policyextract.providers.base import (
@@ -49,8 +51,6 @@ from policyextract.providers.base import (
     TokenUsage,
 )
 
-SYSTEM_INSTRUCTION = "You are an expert insurance underwriter and data extraction specialist."
-
 _DEFAULT_CONFIG = ExtractorConfig()
 
 _DELETE_MAX_RETRIES = 2
@@ -62,9 +62,13 @@ INLINE_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024
 
 # A decision answers in about a second and its caller has a fallback, so a stalled
 # one is abandoned long before the extraction deadline.
+# Note: ``types.HttpOptions(timeout=...)`` is in milliseconds, whereas
+# ``client.decisions.create(timeout=...)`` takes seconds (Stainless/httpx signature).
 _DECISION_TIMEOUT_SECONDS = 10.0
 
 _API_VERSION = "v1beta"
+_RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_UPLOAD_MAX_RETRIES = 2
 
 _SDK_TYPES_LOCK = threading.Lock()
 _sdk_types_built = False
@@ -204,22 +208,52 @@ class GeminiProvider:
     def _new_reference(prefix: str) -> str:
         return f"{prefix}_{uuid.uuid4().hex}"
 
+    provider_name = "gemini"
+
     def upload_document(self, file_bytes: bytes) -> OpaqueDocumentReference:
         """Hold the PDF for this run's requests and return an opaque reference to it.
 
-        An inline document stays in this process; any other is uploaded.
+        An inline document stays in this process; any other is uploaded directly
+        from memory via ``io.BytesIO`` with retry/backoff (no temp file on disk).
         """
         if self._inline_documents and len(file_bytes) <= INLINE_DOCUMENT_MAX_BYTES:
             reference = OpaqueDocumentReference(self._new_reference("document"))
             self._documents[reference.token] = bytes(file_bytes)
             return reference
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-            tmp.write(file_bytes)
-            tmp_path = tmp.name
-        try:
-            uploaded_file = self._client.files.upload(file=tmp_path)
-        finally:
-            os.remove(tmp_path)
+
+        upload_config = types.UploadFileConfig(mime_type="application/pdf")
+        attempt = 0
+        while True:
+            try:
+                uploaded_file = self._client.files.upload(
+                    file=io.BytesIO(file_bytes),
+                    config=upload_config,
+                )
+                break
+            except Exception as exc:
+                if attempt >= _UPLOAD_MAX_RETRIES or not self._is_retryable_error(exc):
+                    raise
+                sleep_s = self._retry_backoff_seconds(attempt)
+                retry_metadata = {
+                    "request_type": "file_upload",
+                    "attempt": attempt + 1,
+                    "error_class": type(exc).__name__,
+                }
+                self._record_telemetry(
+                    "llm_retry",
+                    category="llm",
+                    status="retrying",
+                    count_value=1,
+                    metadata=retry_metadata,
+                )
+                log_event(
+                    "llm_retry",
+                    level="warning",
+                    status="retrying",
+                    metadata=retry_metadata,
+                )
+                time.sleep(sleep_s)
+                attempt += 1
 
         reference = OpaqueDocumentReference(self._new_reference("document"))
         self._documents[reference.token] = uploaded_file
@@ -267,11 +301,36 @@ class GeminiProvider:
         """Raw SDK error text can echo request details; keep class and code only."""
         return error_summary(exc)
 
+    @staticmethod
+    def _retry_backoff_seconds(attempt: int) -> float:
+        """Exponential backoff with bounded positive jitter in [0, 0.5 * base_delay]."""
+        base_delay = 1.5**attempt
+        return base_delay + random.uniform(0.0, base_delay * 0.5)
+
     def _is_retryable_error(self, exc: Exception) -> bool:
-        # The SDK surfaces the HTTP client's deadline as e.g. httpx.ReadTimeout
-        # whose text may not contain "timeout"; match the class name as well.
+        if isinstance(exc, genai_errors.APIError):
+            code = getattr(exc, "code", None)
+            if code in _RETRYABLE_STATUS_CODES:
+                return True
+            if isinstance(code, int) and 400 <= code < 500:
+                return False
+
+        # google-genai 3.x uses httpx2 (and older stacks httpx); inspect MRO so
+        # this module keeps google.genai as its sole third-party import.
+        for base in type(exc).__mro__:
+            if base.__name__ == "TransportError" and (
+                base.__module__ in {"httpx", "httpx2"}
+                or base.__module__.startswith(("httpx.", "httpx2."))
+            ):
+                return True
+
+        if isinstance(exc, (TimeoutError, ConnectionError)):
+            return True
+
+        # Fallback for wrapped or synthetic errors: match class name and message.
         msg = f"{type(exc).__name__} {exc}".lower()
-        markers = [
+        markers = (
+            "408",
             "429",
             "rate limit",
             "resource exhausted",
@@ -279,9 +338,11 @@ class GeminiProvider:
             "timed out",
             "temporarily unavailable",
             "internal error",
-            "503",
             "500",
-        ]
+            "502",
+            "503",
+            "504",
+        )
         return any(m in msg for m in markers)
 
     @staticmethod
@@ -304,9 +365,6 @@ class GeminiProvider:
             thinking_config=types.ThinkingConfig(thinking_level=request.thinking_level),
             max_output_tokens=self._max_output_tokens,
         )
-        # The baseline deliberately forces deterministic generation in the
-        # adapter, regardless of any caller-facing request construction.
-        config.temperature = 0.0
         # Same instruction the former per-document context cache carried, so
         # removing that cache does not change what the model is told.
         config.system_instruction = SYSTEM_INSTRUCTION
@@ -329,7 +387,40 @@ class GeminiProvider:
             cached_input_tokens=getattr(usage_metadata, "cached_content_token_count", 0) or 0,
             output_tokens=getattr(usage_metadata, "candidates_token_count", 0) or 0,
             total_tokens=getattr(usage_metadata, "total_token_count", 0) or 0,
+            thoughts_tokens=getattr(usage_metadata, "thoughts_token_count", 0) or 0,
         )
+
+    @staticmethod
+    def _reason_name(value: Any) -> str | None:
+        if value is None:
+            return None
+        name = getattr(value, "name", None)
+        if isinstance(name, str) and name.strip():
+            return name.strip().upper()
+        if isinstance(value, str) and value.strip():
+            return value.strip().upper()
+        return None
+
+    @classmethod
+    def _extract_response_metadata(cls, response: Any) -> tuple[str | None, str | None, str | None]:
+        """Extract provider-neutral finish_reason, block_reason, and model_version."""
+        finish_reason = None
+        candidates = getattr(response, "candidates", None)
+        if isinstance(candidates, (list, tuple)) and candidates:
+            finish_reason = cls._reason_name(getattr(candidates[0], "finish_reason", None))
+
+        prompt_feedback = getattr(response, "prompt_feedback", None)
+        block_reason = cls._reason_name(getattr(prompt_feedback, "block_reason", None))
+        if block_reason == "BLOCKED_REASON_UNSPECIFIED":
+            block_reason = None
+
+        raw_model_version = getattr(response, "model_version", None)
+        model_version = (
+            raw_model_version.strip()
+            if isinstance(raw_model_version, str) and raw_model_version.strip()
+            else None
+        )
+        return finish_reason, block_reason, model_version
 
     def _reserve(self, model: str, request_type: str, correlation_id: str) -> object:
         """Reserve budget for one call, or report the refusal and raise."""
@@ -398,7 +489,7 @@ class GeminiProvider:
                 last_error = e
                 if attempt >= max_retries or not self._is_retryable_error(e):
                     break
-                sleep_s = 1.5**attempt
+                sleep_s = self._retry_backoff_seconds(attempt)
                 retry_metadata = {
                     "model": request.model,
                     "request_type": request.request_type,
@@ -460,6 +551,7 @@ class GeminiProvider:
             raise GeminiTransportError(error_message)
 
         usage = self._neutral_usage(getattr(response, "usage_metadata", None))
+        finish_reason, block_reason, model_version = self._extract_response_metadata(response)
         if usage is not None:
             log_event(
                 "llm_usage",
@@ -472,6 +564,7 @@ class GeminiProvider:
                     "input_tokens": usage.input_tokens,
                     "cached_tokens": usage.cached_input_tokens,
                     "output_tokens": usage.output_tokens,
+                    "thoughts_tokens": usage.thoughts_tokens,
                     "retries": attempt,
                 },
             )
@@ -485,9 +578,29 @@ class GeminiProvider:
                 latency_ms=elapsed_ms,
             )
         else:
-            # No usage metadata means no cost can be attributed; the baseline
-            # recorded nothing for such calls, so the reservation is released.
-            self._usage_meter.release(reservation_id)
+            # A billable call returned a response without usage_metadata; keep the
+            # reserved cost instead of releasing to $0.
+            log_event(
+                "llm_usage",
+                level="warning",
+                correlation_id=correlation_id,
+                status="usage_unavailable",
+                duration_ms=elapsed_ms,
+                metadata={
+                    "model": request.model,
+                    "request_type": request.request_type,
+                    "retries": attempt,
+                },
+            )
+            self._usage_meter.settle(
+                reservation_id,
+                model=request.model,
+                usage=None,
+                request_type=request.request_type,
+                correlation_id=correlation_id,
+                status="usage_unavailable",
+                latency_ms=elapsed_ms,
+            )
         self._call_state.retries = attempt
 
         provider_request_id = getattr(response, "response_id", None)
@@ -499,6 +612,9 @@ class GeminiProvider:
             provider_request_id=provider_request_id,
             model=request.model,
             latency_ms=elapsed_ms,
+            finish_reason=finish_reason,
+            block_reason=block_reason,
+            model_version=model_version,
         )
 
     def _decision_body(self, request: DecisionRequest) -> dict[str, Any]:
@@ -551,6 +667,7 @@ class GeminiProvider:
                 **body,
                 # Named here too: an injected client may default to v1, which answers 404.
                 api_version=_API_VERSION,
+                # decisions.create takes timeout in seconds (unlike HttpOptions.timeout in ms).
                 timeout=self._decision_timeout_seconds,
             )
             answers = {
@@ -575,28 +692,37 @@ class GeminiProvider:
             raise
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
         counted = getattr(response, "usage", None)
-        input_tokens = getattr(counted, "total_input_tokens", 0) or 0
-        usage = TokenUsage(input_tokens=input_tokens, total_tokens=input_tokens)
+        if counted is not None:
+            input_tokens = getattr(counted, "total_input_tokens", 0) or 0
+            usage: TokenUsage | None = TokenUsage(
+                input_tokens=input_tokens, total_tokens=input_tokens
+            )
+            settle_status = "success"
+        else:
+            usage = None
+            settle_status = "usage_unavailable"
         self._usage_meter.settle(
             reservation_id,
             model=request.model,
             usage=usage,
             request_type=request.request_type,
             correlation_id=correlation_id,
-            status="success",
+            status=settle_status,
             latency_ms=elapsed_ms,
         )
         log_event(
             "llm_usage",
+            level="info" if settle_status == "success" else "warning",
             correlation_id=correlation_id,
-            status="success",
+            status=settle_status,
             duration_ms=elapsed_ms,
             metadata={
                 "model": request.model,
                 "request_type": request.request_type,
-                "input_tokens": usage.input_tokens,
+                "input_tokens": usage.input_tokens if usage is not None else 0,
                 "cached_tokens": 0,
                 "output_tokens": 0,
+                "thoughts_tokens": 0,
                 "retries": 0,
             },
         )

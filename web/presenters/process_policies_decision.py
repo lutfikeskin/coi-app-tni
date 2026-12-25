@@ -2,11 +2,86 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import uuid4
 
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
 from policyextract.validation import derive_system_review_disposition, system_review_from_summary
+
+DEFAULT_SYSTEM_REASON_LABEL = "Review the extracted details against the source PDF."
+
+# Static, display-safe operator copy for every system and validation reason code.
+# Never interpolate document values, identifiers, or raw provider text here.
+SYSTEM_REASON_LABELS: dict[str, str] = {
+    # System reason codes
+    "NON_EXTRACTABLE": "No usable policy information could be extracted from this document.",
+    "VALIDATION_METADATA_UNAVAILABLE": (
+        "Automatic validation details are unavailable; review the extracted fields against the PDF."
+    ),
+    "VALIDATION_METADATA_MALFORMED": (
+        "Automatic validation details could not be verified; review the extracted fields against the PDF."
+    ),
+    # Core validation codes
+    "MISSING_POLICY_NUMBER": "Policy number is missing.",
+    "INVALID_DATE_RANGE": "Effective date must be earlier than expiration date.",
+    "INVALID_VIN": "One or more vehicle VINs are invalid.",
+    "INVALID_NAIC": "NAIC number must be a valid 5-digit code.",
+    "INVALID_COVERAGE_CODE": "An extracted coverage code is missing or unrecognized.",
+    "DISALLOWED_COVERAGE_CODE": "An extracted coverage is not supported for this policy type.",
+    "COVERAGE_FAMILY_MISMATCH": (
+        "An extracted coverage category does not match the coverage definition."
+    ),
+    "LIMIT_STRUCTURE_MISMATCH": (
+        "An extracted coverage limit format does not match the coverage definition."
+    ),
+    "DISALLOWED_LIMIT_KEY": "An extracted coverage includes an unsupported limit field.",
+    "INVALID_LIMIT": "One or more coverage limits are invalid.",
+    "INVALID_DEDUCTIBLE": "One or more coverage deductibles are missing or invalid.",
+    "BROKEN_VEHICLE_REFERENCE": (
+        "A coverage references a vehicle VIN not found in the vehicle list."
+    ),
+    "DUPLICATE_VIN": "A vehicle VIN appears more than once.",
+    "DUPLICATE_COVERAGE_IDENTITY": "Duplicate coverage rows were extracted.",
+    "PRODUCT_MISMATCH": "Selected policy type disagrees with the detected document type.",
+    # Shared extended validation codes & Phase 2 shared reason-code contract
+    "VEHICLE_ASSIGNMENT_REQUIRED": "Assign each vehicle-specific coverage to a vehicle.",
+    "MISSING_CARRIER_NAME": "Insurance carrier name is missing.",
+    "MISSING_EFFECTIVE_DATE": "Policy effective date is missing.",
+    "MISSING_EXPIRATION_DATE": "Policy expiration date is missing.",
+    "MISSING_INSURED_NAME": "Named insured is missing.",
+    "INVALID_DATE_FORMAT": (
+        "One or more policy dates could not be parsed as valid calendar dates."
+    ),
+    "AMBIGUOUS_DOCUMENT_TYPE": (
+        "Document type could not be confirmed as a bound policy; verify before saving."
+    ),
+    "OUTPUT_TRUNCATED": (
+        "Extraction output was cut off before completion; verify all policy details."
+    ),
+    "PROVIDER_REFUSED": "The extraction provider could not process this document.",
+    "PROVIDER_FINISH_REASON_UNEXPECTED": (
+        "Extraction finished with an unexpected status; verify all policy details."
+    ),
+    "VERIFICATION_INCOMPLETE": (
+        "Secondary verification checks did not complete; review coverages and limits carefully."
+    ),
+    "MALFORMED_EXTRACTION_ROW": (
+        "One or more malformed extracted rows were skipped; verify vehicles, drivers, and coverages."
+    ),
+}
+
+
+def format_system_reason_labels(reason_codes: Iterable[str]) -> tuple[str, ...]:
+    """Map deterministic reason codes to static, human-readable operator labels."""
+    labels: list[str] = []
+    seen: set[str] = set()
+    for code in reason_codes:
+        label = SYSTEM_REASON_LABELS.get(str(code), DEFAULT_SYSTEM_REASON_LABEL)
+        if label not in seen:
+            seen.add(label)
+            labels.append(label)
+    return tuple(labels)
 
 
 @dataclass(frozen=True)
@@ -43,6 +118,7 @@ class ProcessPoliciesDecisionView:
     system_review_disposition: str = "REVIEW"
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
+    system_reason_labels: tuple[str, ...] = ()
 
 
 def present_process_policies_decision(
@@ -88,13 +164,11 @@ def present_process_policies_decision(
         unavailable_reason = "The review snapshot could not be loaded. Re-upload the PDF to retry."
     else:
         unavailable_reason = ""
+    system_reason_labels = format_system_reason_labels(system_reason_codes)
     if unavailable_reason:
         completion_warning = ""
     elif system_review_disposition != "PASS":
-        reason_label = ", ".join(system_reason_codes) or "SYSTEM_REVIEW_REQUIRED"
-        completion_warning = (
-            f"System disposition: {system_review_disposition}. Reason codes: {reason_label}."
-        )
+        completion_warning = " ".join(system_reason_labels) or DEFAULT_SYSTEM_REASON_LABEL
     elif review is not None and has_existing_policy and not is_noop_match:
         completion_warning = (
             "This policy already exists in the database. Saving will update the existing record."
@@ -115,7 +189,10 @@ def present_process_policies_decision(
         # Queue direct-save is deliberately PASS-only.  Review save remains
         # available on the review page for all extractable dispositions.
         can_save_extracted=bool(
-            review is not None and review.can_save and system_review_disposition == "PASS"
+            review is not None
+            and review.can_save
+            and system_review_disposition == "PASS"
+            and not review.rejected_coverages
         ),
         save_action=f"/policies/process/jobs/{snapshot.job_id}/save",
         save_idempotency_key=(
@@ -136,6 +213,7 @@ def present_process_policies_decision(
         system_review_disposition=system_review_disposition,
         system_review_priority=system_review_priority,
         system_reason_codes=tuple(system_reason_codes),
+        system_reason_labels=system_reason_labels,
         can_remove=bool(status == JobStatus.SUCCEEDED and not review_available and not disposed),
         skip_action=f"/policies/process/jobs/{snapshot.job_id}/skip",
         skip_idempotency_key=(

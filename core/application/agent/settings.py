@@ -13,7 +13,7 @@ _BOUNDS: dict[str, tuple[str, int, int]] = {
     "deadline_seconds": ("AGENT_DEADLINE_SECONDS", 10, 300),
     "request_seconds": ("AGENT_REQUEST_SECONDS", 5, 120),
     "input_tokens": ("AGENT_INPUT_TOKENS", 1000, 200_000),
-    "output_tokens": ("AGENT_OUTPUT_TOKENS", 256, 16_000),
+    "output_tokens": ("AGENT_OUTPUT_TOKENS", 256, 65_536),
     "daily_tokens": ("AGENT_DAILY_TOKENS", 10_000, 500_000_000),
     "tenant_concurrency": ("AGENT_TENANT_CONCURRENCY", 1, 64),
     "history_turns": ("AGENT_HISTORY_TURNS", 0, 30),
@@ -50,7 +50,7 @@ class AgentSettings:
     deadline_seconds: int = 120
     request_seconds: int = 30
     input_tokens: int = 24_000
-    output_tokens: int = 2_048
+    output_tokens: int = 4_096
     daily_tokens: int = 2_000_000
     tenant_concurrency: int = 4
     history_turns: int = 12

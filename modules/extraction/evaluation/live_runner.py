@@ -81,12 +81,21 @@ def _private_golden_product(golden_path: Path) -> str | None:
 
 
 def _estimate_cost(usage: dict) -> float:
+    from core.application.usage_service import UsageService
+    from policyextract.contract import EXTRACTION_MODEL
+
+    model = usage.get("extraction_model") or usage.get("model") or EXTRACTION_MODEL
+    pricing = UsageService.pricing_for(model)
     prompt_tokens = int(usage.get("prompt_tokens") or 0)
     cached_tokens = int(usage.get("cached_content_tokens") or 0)
     fresh = max(0, prompt_tokens - cached_tokens)
     cached = min(prompt_tokens, cached_tokens)
-    output = int(usage.get("output_tokens") or 0)
-    return fresh * 0.25 / 1_000_000 + cached * 0.025 / 1_000_000 + output * 1.50 / 1_000_000
+    output = int(usage.get("output_tokens") or 0) + int(usage.get("thoughts_tokens") or 0)
+    return (
+        fresh * pricing["input"]
+        + cached * pricing.get("cached_input", pricing["input"])
+        + output * pricing["output"]
+    )
 
 
 DEFAULT_MAX_CASE_COST_USD = 0.05
@@ -136,7 +145,7 @@ def _durable_run_usage(
         run = lookup_run(int(run_id))
     if run is None:
         return fallback_usage
-    return {
+    merged = {
         **fallback_usage,
         "source": run.source or fallback_usage.get("source"),
         "duration_ms": run.duration_ms or fallback_usage.get("duration_ms"),
@@ -152,6 +161,10 @@ def _durable_run_usage(
         "document_type": run.document_type,
         "policy_type": run.resolved_policy_type,
     }
+    # Durable run.output_tokens already includes thinking tokens folded at settle time.
+    if "thoughts_tokens" in merged:
+        merged["thoughts_tokens"] = 0
+    return merged
 
 
 def _durable_run_steps(run_id: int) -> Any:

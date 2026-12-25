@@ -74,6 +74,8 @@ from policyextract.providers.base import (
 from policyextract.result import (
     EXTRACTION_PARSE_ERROR_REASON_CODE,
     NON_EXTRACTABLE_REASON_CODE,
+    OUTPUT_TRUNCATED_REASON_CODE,
+    PROVIDER_REFUSED_REASON_CODE,
     UNKNOWN_POLICY_TYPE_REASON_CODE,
     Disposition,
     ExtractionResult,
@@ -82,6 +84,7 @@ from policyextract.result import (
     Usage,
     contract_identity,
     policy_from_payload,
+    product_data_from_payload,
 )
 from policyextract.taxonomy import DOCUMENT_TYPES
 from policyextract.validation import (
@@ -98,6 +101,8 @@ INVALID_POLICY_TYPE_ERROR = "Invalid policy type"
 INVALID_DOCUMENT_TYPE_ERROR = "Invalid document type"
 PARSE_ERROR = "Extraction Parse Error"
 UNKNOWN_POLICY_TYPE_ERROR = "Unknown Policy Type"
+OUTPUT_TRUNCATED_ERROR = "Extraction Output Truncated"
+PROVIDER_REFUSED_ERROR = "Extraction Refused by Provider"
 EXCEPTION_ERROR_PREFIX = "Extraction Error: "
 _MEDIA_ERRORS: Mapping[str, type[UnsupportedMediaError]] = {
     "The PDF has no readable pages.": UnsupportedMediaError,
@@ -114,11 +119,17 @@ _REVIEW_ERRORS: Mapping[str, str] = {
     PARSE_ERROR: EXTRACTION_PARSE_ERROR_REASON_CODE,
     UNKNOWN_POLICY_TYPE_ERROR: UNKNOWN_POLICY_TYPE_REASON_CODE,
 }
+_BLOCK_ERRORS: Mapping[str, str] = {
+    OUTPUT_TRUNCATED_ERROR: OUTPUT_TRUNCATED_REASON_CODE,
+    PROVIDER_REFUSED_ERROR: PROVIDER_REFUSED_REASON_CODE,
+}
 
 _REASON_MESSAGES: Mapping[str, str] = {
     NON_EXTRACTABLE_REASON_CODE: "The document type is not extractable.",
     EXTRACTION_PARSE_ERROR_REASON_CODE: "The provider response could not be parsed.",
     UNKNOWN_POLICY_TYPE_REASON_CODE: "The policy type could not be determined.",
+    OUTPUT_TRUNCATED_REASON_CODE: "The provider response was truncated before completion.",
+    PROVIDER_REFUSED_REASON_CODE: "The provider refused to process the document.",
     VALIDATION_METADATA_UNAVAILABLE_REASON_CODE: (
         "The result carries no validation metadata; no product validator ran."
     ),
@@ -148,6 +159,8 @@ def classify_pipeline_error(error: str) -> PipelineOutcome:
         return PipelineOutcome(error_class=PageLimitExceeded)
     if error in _REVIEW_ERRORS:
         return PipelineOutcome(reason_code=_REVIEW_ERRORS[error])
+    if error in _BLOCK_ERRORS:
+        return PipelineOutcome(reason_code=_BLOCK_ERRORS[error])
     return PipelineOutcome(error_class=ExtractionError)
 
 
@@ -384,10 +397,13 @@ def _nonnegative(value: Any) -> int:
 
 def _usage(record: _CallRecord, latency_ms: int) -> Usage:
     metadata = getattr(record.ctx, "usage_metadata", None) or {}
+    output_tokens = _nonnegative(metadata.get("output_tokens")) + _nonnegative(
+        metadata.get("thoughts_tokens")
+    )
     return Usage(
         provider_calls=record.provider_calls,
         input_tokens=_nonnegative(metadata.get("prompt_tokens")),
-        output_tokens=_nonnegative(metadata.get("output_tokens")),
+        output_tokens=output_tokens,
         cached_input_tokens=_nonnegative(metadata.get("cached_content_tokens")),
         # The runner's own count: last_call_retries after each response received.
         retries=_nonnegative(metadata.get("llm_retries")),
@@ -395,10 +411,10 @@ def _usage(record: _CallRecord, latency_ms: int) -> Usage:
     )
 
 
-def _system_finding(code: str) -> Finding:
+def _system_finding(code: str, *, severity: str = "WARNING") -> Finding:
     return Finding(
         code=code,
-        severity="WARNING",
+        severity=severity,
         field_path=None,
         entity_key=None,
         message=_REASON_MESSAGES[code],
@@ -522,6 +538,16 @@ class Extractor:
             if outcome.reason_code is None:
                 exc, cause = self._error(error, outcome, record)
                 raise exc from cause
+            if outcome.reason_code in {OUTPUT_TRUNCATED_REASON_CODE, PROVIDER_REFUSED_REASON_CODE}:
+                return self._review_result(
+                    {},
+                    outcome.reason_code,
+                    record,
+                    product,
+                    latency_ms,
+                    disposition=Disposition.BLOCK,
+                    severity="ERROR",
+                )
             return self._review_result({}, outcome.reason_code, record, product, latency_ms)
         payload = data if isinstance(data, dict) else {}
         if payload.get("extractable") is False:
@@ -544,6 +570,7 @@ class Extractor:
             usage=_usage(record, latency_ms),
             contract=contract_identity(),
             policy=policy_from_payload(payload, goal=routing.goal, extractable=True),
+            product_data=product_data_from_payload(payload),
         )
 
     # --- host seams -------------------------------------------------------------------
@@ -599,6 +626,9 @@ class Extractor:
         record: _CallRecord,
         user_product: str | None,
         latency_ms: int,
+        *,
+        disposition: Disposition = Disposition.REVIEW,
+        severity: str = "WARNING",
     ) -> ExtractionResult:
         ctx_classification = getattr(record.ctx, "classification", None) or {}
         classification = payload.get("classification") or ctx_classification
@@ -614,8 +644,8 @@ class Extractor:
         return ExtractionResult(
             payload=payload,
             extractable=False,
-            disposition=Disposition.REVIEW,
-            findings=(_system_finding(reason_code),),
+            disposition=disposition,
+            findings=(_system_finding(reason_code, severity=severity),),
             routing=routing,
             usage=_usage(record, latency_ms),
             contract=contract_identity(),

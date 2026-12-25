@@ -49,6 +49,8 @@ RESULT_SCHEMA_RESOURCE = "result.schema.json"
 NON_EXTRACTABLE_REASON_CODE = "NON_EXTRACTABLE"
 EXTRACTION_PARSE_ERROR_REASON_CODE = "EXTRACTION_PARSE_ERROR"
 UNKNOWN_POLICY_TYPE_REASON_CODE = "UNKNOWN_POLICY_TYPE"
+OUTPUT_TRUNCATED_REASON_CODE = "OUTPUT_TRUNCATED"
+PROVIDER_REFUSED_REASON_CODE = "PROVIDER_REFUSED"
 
 # How routing chose the product: the caller named it, the early page text named it,
 # the classifier call named it, or the classifier was unsure and a text hint filled in.
@@ -190,6 +192,14 @@ def policy_from_payload(
         return content_from_normalized_payload(payload)
     except (TypeError, ValueError):
         return None
+
+
+def product_data_from_payload(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return a detached copy of ``payload['product_data']`` when present as a mapping."""
+    raw = payload.get("product_data")
+    if not isinstance(raw, Mapping):
+        return None
+    return copy.deepcopy(dict(raw))
 
 
 @dataclass(frozen=True)

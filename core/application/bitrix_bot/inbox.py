@@ -37,6 +37,27 @@ class Lease:
 
 
 @dataclass(frozen=True)
+class BotStatus:
+    last_poll_at: datetime | None
+    pending_count: int
+
+
+def bot_status(session: Session, *, tenant_id: int) -> BotStatus:
+    """Last successful poll time and current pending inbox count for ``tenant_id``."""
+
+    last_poll_at = (
+        session.query(BitrixBotState.last_poll_at).filter_by(tenant_id=tenant_id).scalar()
+    )
+    pending_count = int(
+        session.query(func.count(BitrixBotInbox.id))
+        .filter(BitrixBotInbox.tenant_id == tenant_id, BitrixBotInbox.status == "pending")
+        .scalar()
+        or 0
+    )
+    return BotStatus(last_poll_at=last_poll_at, pending_count=pending_count)
+
+
+@dataclass(frozen=True)
 class InboxItem:
     id: int
     tenant_id: int

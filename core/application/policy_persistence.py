@@ -93,6 +93,7 @@ from core.telemetry import TelemetryService, private_hash
 from policyextract._util.policy_number import normalize_policy_number_for_matching
 from policyextract._util.premium import parse_premium_parts
 from policyextract.pipeline.canonical import assign_sole_vehicle
+from policyextract.registry.capabilities import lines_kinds, schema_family
 from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
 
@@ -257,7 +258,10 @@ class PolicyPersistenceService:
             or (extraction_result.get("classification") or {}).get("policy_type")
             or ""
         ).strip()
-        return bool(policy_type and policy_type != "personal_auto")
+        if not policy_type:
+            return False
+        kinds = lines_kinds(policy_type) or lines_kinds(schema_family(policy_type))
+        return "commercial" in kinds if kinds else True
 
     def _link_customer_from_extraction(
         self,
@@ -483,6 +487,12 @@ class PolicyPersistenceService:
             if result.success and result.no_change and existing.customer_id != customer_before:
                 return True, "Updated customer assignment without policy changes."
             return self._result_tuple_from_canonical(result, updated=True)
+
+        policy_number = str(
+            (canonical_payload.get("policy") or {}).get("policy_number") or ""
+        ).strip()
+        if not policy_number or not normalize_policy_number_for_matching(policy_number):
+            return False, "Policy number is required before saving."
 
         new_policy = create_policy_from_dict(
             self._flatten_payload_to_policy_dict(canonical_payload),

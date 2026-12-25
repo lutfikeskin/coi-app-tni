@@ -79,7 +79,9 @@ def test_manual_save_populates_enterprise_bridge_tables(mock_db_session):
 
 def test_extraction_save_populates_enterprise_bridge_tables(mock_db_session):
     svc = PolicyService(mock_db_session)
-    success, message = svc.save_policy_from_extraction(_extraction_payload(policy_number="FIN-EXT-2"))
+    success, message = svc.save_policy_from_extraction(
+        _extraction_payload(policy_number="FIN-EXT-2")
+    )
 
     saved = mock_db_session.query(Policy).filter_by(policy_number="FIN-EXT-2").one()
     assert success is True
@@ -318,3 +320,92 @@ def test_manual_update_requires_policy_revision_baseline(mock_db_session):
     assert refreshed.policy_master_id is None
     assert refreshed.policy_term_id is None
     assert mock_db_session.query(PolicyTransaction).count() == 0
+
+
+def test_is_commercial_payload_uses_product_registry_lines_kind(mock_db_session, monkeypatch):
+    import dataclasses
+
+    import policyextract.registry as registry_package
+    from policyextract.catalog import CATALOG_VERSION, iter_families
+    from policyextract.registry import build_registry, default_manifest_sources
+
+    persistence = PolicyPersistenceService(mock_db_session)
+
+    # Default registry preserves exact behavior for CA, PA, legacy stubs, and blank.
+    assert persistence._is_commercial_payload(Policy(policy_type="commercial_auto"), {}) is True
+    assert persistence._is_commercial_payload(Policy(policy_type="personal_auto"), {}) is False
+    assert persistence._is_commercial_payload(Policy(policy_type=""), {}) is False
+    assert persistence._is_commercial_payload(Policy(policy_type=None), {}) is False
+    for stub_type in (
+        "general_liability",
+        "bop",
+        "commercial_package",
+        "umbrella",
+        "motor_truck_cargo",
+        "unknown",
+    ):
+        assert persistence._is_commercial_payload(Policy(policy_type=stub_type), {}) is True, (
+            stub_type
+        )
+        assert (
+            persistence._is_commercial_payload(
+                Policy(policy_type=None), {"classification": {"policy_type": stub_type}}
+            )
+            is True
+        ), stub_type
+
+    # Flipping lines_kind / schema_family in the product registry changes
+    # _is_commercial_payload without any hardcoded product_id comparison.
+    def _edit_manifest(manifest):
+        if manifest.product_id == "personal_auto":
+            return dataclasses.replace(
+                manifest,
+                lines=tuple(
+                    dataclasses.replace(line, lines_kind="commercial") for line in manifest.lines
+                ),
+            )
+        if manifest.product_id == "commercial_auto":
+            return dataclasses.replace(
+                manifest,
+                lines=tuple(
+                    dataclasses.replace(line, lines_kind="personal") for line in manifest.lines
+                ),
+            )
+        return manifest
+
+    sources = [
+        (module, tuple(_edit_manifest(manifest) for manifest in manifests))
+        for module, manifests in default_manifest_sources()
+    ]
+    custom_registry = build_registry(iter_families(), sources, catalog_version=CATALOG_VERSION)
+    monkeypatch.setattr(registry_package, "default_registry", lambda: custom_registry)
+
+    assert persistence._is_commercial_payload(Policy(policy_type="personal_auto"), {}) is True
+    assert persistence._is_commercial_payload(Policy(policy_type="commercial_auto"), {}) is False
+    # Legacy stubs inherit their schema family's lines_kind (now personal).
+    assert persistence._is_commercial_payload(Policy(policy_type="umbrella"), {}) is False
+
+
+def test_direct_extraction_save_rejects_missing_policy_number_without_integrity_error(
+    mock_db_session,
+):
+    from core.application.errors import ApplicationValidationError
+
+    persistence = PolicyPersistenceService(mock_db_session)
+    payload = _extraction_payload(policy_number="")
+    payload["classification"] = {"policy_type": "commercial_auto", "document_type": "unknown"}
+    payload["policy"]["document_type"] = "unknown"
+
+    with pytest.raises(ApplicationValidationError) as exc:
+        persistence.save_policy_from_extraction(payload)
+    assert any(err.code == "MISSING_POLICY_NUMBER" for err in exc.value.field_errors)
+    assert mock_db_session.query(Policy).count() == 0
+
+    # A non-empty punctuation-only value bypasses presence checks but normalizes empty.
+    punct_payload = _extraction_payload(policy_number="---")
+    punct_payload["classification"] = {"policy_type": "commercial_auto", "document_type": "unknown"}
+    punct_payload["policy"]["document_type"] = "unknown"
+    success, message = persistence.save_policy_from_extraction(punct_payload)
+    assert success is False
+    assert "policy number" in message.lower()
+    assert mock_db_session.query(Policy).count() == 0

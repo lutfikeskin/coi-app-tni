@@ -677,3 +677,208 @@ def test_web_panel_expires_staged_cards_on_failed_turn_and_shows_truncated_note(
         assert OUTPUT_TRUNCATED_NOTE in events2[-1]["data"]["html"]
     finally:
         client.__exit__(None, None, None)
+
+
+def test_assistant_admin_overview_shows_bitrix_bot_status(app_env):
+    """Bitrix bot M5: /admin/assistant Overview shows last poll time and pending inbox count."""
+    from core.bitrix_bot_models import BitrixBotInbox, BitrixBotState
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        initial = client.get("/admin/assistant")
+        assert initial.status_code == 200
+        assert "<dt>Bitrix bot</dt>" in initial.text
+        assert "No poll recorded" in initial.text
+        assert "0 pending" in initial.text
+
+        poll_utc = datetime(2026, 10, 26, 14, 30, 0)
+        with UnitOfWork(engine) as uow:
+            uow.session.add(BitrixBotState(tenant_id=1, bot_id=676, last_poll_at=poll_utc))
+            for idx, (tenant_id, status) in enumerate(
+                [
+                    (1, "pending"),
+                    (1, "pending"),
+                    (1, "answered"),
+                    (1, "processing"),
+                    (2, "pending"),
+                ],
+                start=1,
+            ):
+                uow.session.add(
+                    BitrixBotInbox(
+                        tenant_id=tenant_id,
+                        bitrix_event_id=f"ev-{idx}",
+                        kind="message",
+                        dialog_id="100",
+                        bitrix_user_id="42",
+                        is_private=True,
+                        status=status,
+                    )
+                )
+            uow.commit()
+
+        updated = client.get("/admin/assistant")
+        assert updated.status_code == 200
+        expected_label = business_time.to_eastern(poll_utc).strftime("%b %d · %I:%M %p")
+        assert f"Last poll {expected_label} ET" in updated.text
+        assert "2 pending" in updated.text
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_agent_routes_reject_oversized_int4_ids_and_non_hex_uuids(app_env, monkeypatch):
+    """Audit L2 + I2: int4 upper bounds prevent PG 500s and _ID regex rejects non-UUID 36-char ids."""
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    monkeypatch.setenv("BITRIX_WEBHOOK_URL", "https://tni.bitrix24.com/rest/7/secret-token/")
+    client = _client()
+    try:
+        client.cookies.set("coi_session", admin.raw_token)
+        session_id = client.post("/agent/sessions", json={}, headers=_headers(admin)).json()["id"]
+
+        # L2: integers past PostgreSQL int4 max (2_147_483_647) fail validation instead of 500.
+        assert client.get("/agent/hints/policy/2147483648").status_code == 422
+        assert client.get("/agent/hints/policy/0").status_code == 422
+        assert client.get("/agent/crm/deals/2147483648", follow_redirects=False).status_code == 422
+        assert client.get("/agent/crm/deals/0", follow_redirects=False).status_code == 422
+
+        oversized_context = {
+            "message": "hi",
+            "expected_version": 1,
+            "idempotency_key": "d" * 20,
+            "page_context": {"resource_type": "policy", "resource_id": 2_147_483_648},
+        }
+        assert (
+            client.post(
+                f"/agent/sessions/{session_id}/turns",
+                json=oversized_context,
+                headers=_headers(admin),
+            ).status_code
+            == 400
+        )
+        oversized_version = {
+            "message": "hi",
+            "expected_version": 2_147_483_648,
+            "idempotency_key": "e" * 20,
+        }
+        assert (
+            client.post(
+                f"/agent/sessions/{session_id}/turns",
+                json=oversized_version,
+                headers=_headers(admin),
+            ).status_code
+            == 400
+        )
+
+        # I2: 36-char non-hex identifiers are rejected by the _ID pattern.
+        for bad_id in (
+            "z" * 36,
+            "00000000-0000-0000-0000-00000000000Z",
+            "not-a-uuid-at-all-but-36-chars-long!",
+        ):
+            bad_resp = client.get(f"/agent/sessions/{bad_id}")
+            assert bad_resp.status_code == 400
+            assert bad_resp.json()["error_code"] == "agent.invalid_id"
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_agent_js_blocks_backslash_host_links_via_same_origin_url_check():
+    """Audit L3: browser link filter checks resolved origin to reject /\\evil.com."""
+    from pathlib import Path
+
+    js = Path("web/static/js/agent.js").read_text(encoding="utf-8")
+    assert "new URL(source.href, location.origin)" in js
+    assert "resolved.origin !== location.origin" in js
+
+
+def test_turn_stream_disconnect_closes_stream_and_finalizes_run(app_env):
+    """Audit L9: ASGI disconnect while streaming closes the generator and cancels the run."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from core.agent_models import AgentRun
+    from core.application.agent import service as service_module
+    from core.application.authorization import UserRole, capabilities_for_role
+    from core.application.context import RequestContext
+    from core.audit import AuditActor
+    from integrations.agent.pydantic_runtime import CODEC
+    from web.routes.agent import create_turn
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    app = create_app(_settings(), rate_limiter=MemoryRateLimiter())
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            with app.state.runtime.unit_of_work() as uow:
+                user = uow.session.query(AppUser).filter_by(email="admin@example.com").one()
+                ctx = RequestContext(
+                    actor=AuditActor(user_id=user.id, email=user.email, role=user.role),
+                    capabilities=capabilities_for_role(UserRole.ADMIN),
+                    tenant_id=1,
+                )
+
+            started = asyncio.Event()
+            first_chunk_sent = asyncio.Event()
+
+            class _SlowRuntime:
+                codec = CODEC
+
+                async def run(self, *, outcome, **kwargs):
+                    started.set()
+                    await asyncio.sleep(60)
+                    yield {"type": "assistant.delta", "text": "never"}
+
+            app.state.runtime.agent.runtime_factory = lambda settings: _SlowRuntime()
+            service = app.state.runtime.agent.service(ctx, web_session_id=admin.id)
+            session = await service.create_session()
+            payload = json.dumps(
+                {"message": "hello", "expected_version": 1, "idempotency_key": "k" * 24}
+            ).encode()
+
+            async def req_receive():
+                return {"type": "http.request", "body": payload, "more_body": False}
+
+            from starlette.requests import Request as StarletteRequest
+
+            req_scope = {
+                "type": "http",
+                "asgi": {"version": "3.0", "spec_version": "2.3"},
+                "method": "POST",
+                "path": f"/agent/sessions/{session['id']}/turns",
+                "headers": [(b"content-type", b"application/json")],
+                "query_string": b"",
+                "app": app,
+            }
+            request = StarletteRequest(req_scope, req_receive)
+            request.state.web_session = SimpleNamespace(id=admin.id)
+            response = await create_turn(session["id"], request, ctx)
+
+            sent_chunks: list[bytes] = []
+
+            async def send(message):
+                if message["type"] == "http.response.body" and message.get("body"):
+                    sent_chunks.append(message["body"])
+                    first_chunk_sent.set()
+
+            async def disconnect_receive():
+                await first_chunk_sent.wait()
+                await started.wait()
+                return {"type": "http.disconnect"}
+
+            await response(req_scope, disconnect_receive, send)
+            if service_module._BACKGROUND_TASKS:
+                await asyncio.gather(*list(service_module._BACKGROUND_TASKS))
+            return session["id"], sent_chunks
+
+    session_id, sent_chunks = asyncio.run(scenario())
+    assert sent_chunks and b"run.started" in sent_chunks[0]
+    assert not service_module._BACKGROUND_TASKS
+    with UnitOfWork(engine) as uow:
+        run = uow.session.query(AgentRun).filter_by(session_id=session_id).one()
+        assert run.status == "cancelled"
+        assert run.error_code == "agent.cancelled"

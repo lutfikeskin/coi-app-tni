@@ -232,7 +232,10 @@ def test_eight_threads_sharing_one_provider_count_retries_exactly(sleeps) -> Non
     total_calls = _THREADS * _CALLS_PER_THREAD
     assert client.models.attempts == total_calls + 140
     assert len(sleeps) == 140
-    assert sorted(set(sleeps)) == [1.0, 1.5]
+    # Exponential backoff with bounded positive jitter: attempt 0 in [1.0, 1.5], attempt 1 in [1.5, 2.25].
+    assert all(1.0 <= delay <= 2.25 for delay in sleeps)
+    assert any(1.0 <= delay <= 1.5 for delay in sleeps)
+    assert any(1.5 <= delay <= 2.25 for delay in sleeps)
     assert meter.names().count("reserve") == total_calls
     settled = [kwargs for name, _, kwargs in meter.calls if name == "settle"]
     assert len(settled) == total_calls
@@ -551,7 +554,7 @@ def test_an_injected_client_is_used_as_is_and_no_client_needs_a_key(monkeypatch)
         gemini.GeminiProvider()
 
 
-def test_request_config_carries_output_cap_temperature_and_system_instruction() -> None:
+def test_request_config_carries_output_cap_and_system_instruction_without_temperature() -> None:
     client = FakeClient()
     provider = gemini.GeminiProvider(client=client, max_output_tokens=1234)
     document = provider.upload_document(b"%PDF-1.4 synthetic")
@@ -570,14 +573,14 @@ def test_request_config_carries_output_cap_temperature_and_system_instruction() 
     assert kwargs["model"] == _MODEL
     assert kwargs["contents"] == [client.uploaded, "classify"]
     assert config.max_output_tokens == 1234
-    assert config.temperature == 0.0
+    assert config.temperature is None
     assert config.system_instruction == gemini.SYSTEM_INSTRUCTION
     assert config.response_mime_type == "application/json"
     assert config.thinking_config.thinking_level.value.lower() == "low"
     assert result.text == '{"ok": true}'
     assert result.provider_request_id == "resp-1"
     assert result.usage == TokenUsage(
-        input_tokens=11, cached_input_tokens=7, output_tokens=5, total_tokens=23
+        input_tokens=11, cached_input_tokens=7, output_tokens=5, total_tokens=23, thoughts_tokens=0
     )
 
 
@@ -593,13 +596,14 @@ def test_default_output_cap_is_the_library_default() -> None:
 # --- document upload and cleanup ------------------------------------------------------------
 
 
-def test_upload_writes_a_temporary_file_and_removes_it() -> None:
-    client = FakeClient()
-    seen: list[tuple[str, bytes]] = []
+def test_upload_streams_bytes_in_memory_with_pdf_mime_type() -> None:
+    import io
 
-    def upload(*, file):
-        with open(file, "rb") as handle:
-            seen.append((file, handle.read()))
+    client = FakeClient()
+    seen: list[tuple[object, bytes, object]] = []
+
+    def upload(*, file, config=None):
+        seen.append((file, file.read(), config))
         return client.uploaded
 
     client.files.upload.side_effect = upload
@@ -609,30 +613,41 @@ def test_upload_writes_a_temporary_file_and_removes_it() -> None:
 
     assert isinstance(document, OpaqueDocumentReference)
     assert document.token.startswith("document_")
-    [(path, content)] = seen
-    assert path.endswith(".pdf")
+    [(stream, content, config)] = seen
+    assert isinstance(stream, io.BytesIO)
     assert content == b"%PDF-1.4 synthetic"
-    assert not os.path.exists(path)
+    assert config.mime_type == "application/pdf"
     assert provider.provider_file_name(document) == "files/synthetic-upload"
 
 
-def test_upload_removes_the_temporary_file_when_the_upload_fails() -> None:
+def test_upload_retries_transient_errors_with_fresh_stream_and_fails_on_permanent(sleeps) -> None:
     client = FakeClient()
-    paths: list[str] = []
+    seen_bytes: list[bytes] = []
 
-    def upload(*, file):
-        paths.append(file)
-        raise Permanent()
+    def flaky_upload(*, file, config=None):
+        seen_bytes.append(file.read())
+        if len(seen_bytes) < 3:
+            raise Retryable()
+        return client.uploaded
 
-    client.files.upload.side_effect = upload
+    client.files.upload.side_effect = flaky_upload
     provider = gemini.GeminiProvider(client=client)
 
-    with pytest.raises(Permanent):
-        provider.upload_document(b"%PDF-1.4 synthetic")
+    document = provider.upload_document(b"%PDF-1.4 synthetic")
+    assert seen_bytes == [b"%PDF-1.4 synthetic"] * 3
+    assert len(sleeps) == 2
+    assert 1.0 <= sleeps[0] <= 1.5
+    assert 1.5 <= sleeps[1] <= 2.25
+    assert provider.provider_file_name(document) == "files/synthetic-upload"
 
-    assert len(paths) == 1
-    assert not os.path.exists(paths[0])
-    assert provider._documents == {}
+    # Permanent error is not retried and stores no reference.
+    client2 = FakeClient()
+    client2.files.upload.side_effect = Permanent()
+    provider2 = gemini.GeminiProvider(client=client2)
+    with pytest.raises(Permanent):
+        provider2.upload_document(b"%PDF-1.4 synthetic")
+    assert client2.files.upload.call_count == 1
+    assert provider2._documents == {}
 
 
 def test_delete_retries_retryable_errors_then_drops_the_reference(sleeps) -> None:
@@ -713,7 +728,7 @@ def test_success_with_usage_settles_the_reservation() -> None:
     }
 
 
-def test_success_without_usage_releases_the_reservation() -> None:
+def test_success_without_usage_settles_as_usage_unavailable() -> None:
     meter = RecordingMeter()
     client = FakeClient(response=_response(usage=None))
     provider = gemini.GeminiProvider(client=client, usage_meter=meter)
@@ -721,8 +736,12 @@ def test_success_without_usage_releases_the_reservation() -> None:
     result = provider.generate_structured(_request(correlation_id="corr-free"))
 
     assert result.usage is None
-    assert meter.names() == ["reserve", "release"]
-    assert meter.calls[1][1] == "reservation-1"
+    assert meter.names() == ["reserve", "settle"]
+    _, reservation, kwargs = meter.calls[1]
+    assert reservation == "reservation-1"
+    assert kwargs["status"] == "usage_unavailable"
+    assert kwargs["usage"] is None
+    assert kwargs["correlation_id"] == "corr-free"
 
 
 def test_failure_settles_with_the_error_summary_and_reraises_the_same_error(sleeps) -> None:
@@ -756,7 +775,9 @@ def test_exhausted_retries_settle_once_as_a_failure(sleeps) -> None:
         provider.generate_structured(_request(correlation_id="corr-flaky"))
 
     assert client.models.generate_content.call_count == 3
-    assert sleeps == [1.0, 1.5]
+    assert len(sleeps) == 2
+    assert 1.0 <= sleeps[0] <= 1.5
+    assert 1.5 <= sleeps[1] <= 2.25
     assert meter.names() == ["reserve", "settle"]
     assert meter.calls[1][2]["status"] == "failure"
     assert provider.retries_for("corr-flaky") == 2
@@ -775,3 +796,111 @@ def test_failure_before_the_provider_call_releases_the_reservation() -> None:
     client.models.generate_content.assert_not_called()
     assert meter.names() == ["reserve", "release"]
     assert meter.calls[1][1] == "reservation-1"
+
+
+# --- thoughts tokens, finish_reason, model_version, and hardened retry rules ---------------
+
+
+def test_extracts_thoughts_tokens_finish_reason_block_reason_and_model_version() -> None:
+    from google.genai import types
+
+    usage = SimpleNamespace(
+        prompt_token_count=100,
+        cached_content_token_count=20,
+        candidates_token_count=30,
+        thoughts_token_count=45,
+        total_token_count=175,
+    )
+    response = SimpleNamespace(
+        text='{"partial":',
+        usage_metadata=usage,
+        response_id="resp-meta",
+        model_version="gemini-3.1-flash-lite-001",
+        candidates=[SimpleNamespace(finish_reason=types.FinishReason.MAX_TOKENS)],
+        prompt_feedback=SimpleNamespace(
+            block_reason=types.BlockedReason.BLOCKED_REASON_UNSPECIFIED
+        ),
+    )
+    meter = RecordingMeter()
+    provider = gemini.GeminiProvider(client=FakeClient(response=response), usage_meter=meter)
+
+    result = provider.generate_structured(_request(correlation_id="corr-meta"))
+
+    assert result.usage == TokenUsage(
+        input_tokens=100,
+        cached_input_tokens=20,
+        output_tokens=30,
+        total_tokens=175,
+        thoughts_tokens=45,
+    )
+    assert result.finish_reason == "MAX_TOKENS"
+    assert result.block_reason is None
+    assert result.model_version == "gemini-3.1-flash-lite-001"
+    assert meter.calls[1][2]["usage"].thoughts_tokens == 45
+
+
+def test_extracts_prompt_feedback_block_reason_when_candidates_empty() -> None:
+    from google.genai import types
+
+    response = SimpleNamespace(
+        text=None,
+        usage_metadata=_USAGE,
+        response_id="resp-blocked",
+        model_version="gemini-3.5-flash-lite-001",
+        candidates=[],
+        prompt_feedback=SimpleNamespace(block_reason=types.BlockedReason.SAFETY),
+    )
+    provider = gemini.GeminiProvider(client=FakeClient(response=response))
+
+    result = provider.generate_structured(_request())
+
+    assert result.text == ""
+    assert result.finish_reason is None
+    assert result.block_reason == "SAFETY"
+    assert result.model_version == "gemini-3.5-flash-lite-001"
+
+
+@pytest.mark.parametrize("code", [408, 429, 500, 502, 503, 504])
+def test_api_error_retryable_status_codes_are_retried(code: int) -> None:
+    from google.genai import errors as genai_errors
+
+    provider = gemini.GeminiProvider(client=FakeClient())
+    exc = genai_errors.APIError(code, {"error": {"message": "synthetic"}})
+    assert provider._is_retryable_error(exc) is True
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404])
+def test_api_error_client_status_codes_are_not_retried(code: int) -> None:
+    from google.genai import errors as genai_errors
+
+    provider = gemini.GeminiProvider(client=FakeClient())
+    # Even if message mentions a retryable token, 4xx APIError (other than 408/429) is permanent.
+    exc = genai_errors.APIError(code, {"error": {"message": "bad request mentioning 500 timeout"}})
+    assert provider._is_retryable_error(exc) is False
+
+
+def test_httpx2_and_httpx_transport_errors_are_retryable() -> None:
+    import httpx2
+
+    provider = gemini.GeminiProvider(client=FakeClient())
+    samples: list[Exception] = [
+        httpx2.ConnectError("connection reset"),
+        httpx2.ReadTimeout("read deadline"),
+        httpx2.RemoteProtocolError("server closed"),
+    ]
+    try:
+        import httpx
+    except ModuleNotFoundError:
+        # Isolated wheel venv installs google-genai (httpx2) without httpx; exercise the
+        # httpx MRO branch with a synthetic TransportError class from module "httpx".
+        httpx_transport = type("TransportError", (Exception,), {"__module__": "httpx"})
+        samples.append(httpx_transport("connection reset"))
+    else:
+        samples.extend(
+            (
+                httpx.ConnectError("connection reset"),
+                httpx.ReadTimeout("read deadline"),
+            )
+        )
+    for exc in samples:
+        assert provider._is_retryable_error(exc) is True, type(exc)

@@ -7,6 +7,7 @@ lives here, so the core runtime imports none of it (see core/platform/plugins.py
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import replace
 from typing import Any
 
@@ -30,6 +31,8 @@ class AgentHost:
         self._actions = None
         self._model = None
         self._fmcsa: tuple[str, Any] | None = None
+        self._crm_client: tuple[str, BitrixClient] | None = None
+        self._crm_client_lock = threading.Lock()
 
     def current_settings(self) -> AgentSettings:
         """Re-read the flag so ``AGENT_ENABLED=false`` stops work without a deploy."""
@@ -77,7 +80,11 @@ class AgentHost:
             from core.application.errors import ResourceNotFoundError
 
             raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
-        return BitrixClient(url, timeout=10, retry_delays=(1.0,))
+        normalized = url.strip().rstrip("/")
+        with self._crm_client_lock:
+            if self._crm_client is None or self._crm_client[0] != normalized:
+                self._crm_client = (normalized, BitrixClient(url, timeout=10, retry_delays=(1.0,)))
+            return self._crm_client[1]
 
     def fmcsa_client(self):
         """Shared FMCSA open-data client (reused for its in-process query cache).

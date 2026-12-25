@@ -33,6 +33,7 @@
           "cached_input_tokens": 300,
           "input_tokens": 1200,
           "output_tokens": 150,
+          "thoughts_tokens": 0,
           "total_tokens": 1650
         }
       }
@@ -54,7 +55,8 @@
           "model": "gemini-3.1-flash-lite",
           "output_tokens": 150,
           "request_type": "extraction",
-          "retries": 0
+          "retries": 0,
+          "thoughts_tokens": 0
         },
         "status": "success"
       }
@@ -84,9 +86,7 @@
         ]
       }
     ],
-    "deletes": [
-      "files/synthetic-document-1"
-    ],
+    "deletes": [],
     "generate_calls": [
       {
         "config": {
@@ -110,14 +110,14 @@
             "type": "OBJECT"
           },
           "system_instruction": "You are an expert insurance underwriter and data extraction specialist.",
-          "temperature": 0.0,
           "thinking_config": {
             "thinking_level": "MINIMAL"
           }
         },
         "contents": [
           {
-            "uploaded_file": "files/synthetic-document-1"
+            "inline_content": "%PDF-1.4 synthetic document",
+            "inline_mime_type": "application/pdf"
           },
           "synthetic extraction prompt"
         ],
@@ -125,13 +125,7 @@
         "open_accounting_transactions": 0
       }
     ],
-    "uploads": [
-      {
-        "content": "%PDF-1.4 synthetic document",
-        "suffix": ".pdf",
-        "temp_file_exists_after": false
-      }
-    ]
+    "uploads": []
   },
   "sleeps": []
 }

@@ -43,6 +43,7 @@ from policyextract import api
 from policyextract.errors import UnsupportedMediaError as LibraryUnsupportedMediaError
 from policyextract.pdf.ops import EXTRACTED_TEXT_CHAR_BUDGET
 from policyextract.pdf.sandbox import UNSAFE_PDF_MESSAGE
+from policyextract.providers.base import StructuredGenerationResult
 from policyextract.providers.gemini import GeminiTransportError
 from policyextract.testing.replay_provider import ReplayProvider
 from policyextract.testing.synthetic_pdf import build_text_pdf
@@ -366,6 +367,36 @@ MAPPING_CASES: dict[str, Call] = {
         product="commercial_auto",
         expected_error="Extraction Parse Error",
     ),
+    "output_truncated": Call(
+        _CA_PDF,
+        lambda: ReplayProvider(
+            {
+                ONE_SHOT: [
+                    StructuredGenerationResult(
+                        text='{"policy": {"policy_number": "PARTIAL"}}',
+                        finish_reason="MAX_TOKENS",
+                    )
+                ]
+            }
+        ),
+        product="commercial_auto",
+        expected_error="Extraction Output Truncated",
+    ),
+    "provider_refused": Call(
+        _CA_PDF,
+        lambda: ReplayProvider(
+            {
+                ONE_SHOT: [
+                    StructuredGenerationResult(
+                        text="",
+                        finish_reason="SAFETY",
+                    )
+                ]
+            }
+        ),
+        product="commercial_auto",
+        expected_error="Extraction Refused by Provider",
+    ),
     "unknown_policy_type": Call(
         build_text_pdf(list(NEUTRAL_LINES)),
         lambda: ReplayProvider(
@@ -404,7 +435,12 @@ def test_the_mapping_cases_cover_every_runner_error_class_and_review_reason():
         "UnsafePdfError",
         "ExtractionError",
     }
-    assert covered_reasons == {"EXTRACTION_PARSE_ERROR", "UNKNOWN_POLICY_TYPE"}
+    assert covered_reasons == {
+        "EXTRACTION_PARSE_ERROR",
+        "UNKNOWN_POLICY_TYPE",
+        "OUTPUT_TRUNCATED",
+        "PROVIDER_REFUSED",
+    }
 
 
 @pytest.mark.parametrize("name", sorted(MAPPING_CASES))

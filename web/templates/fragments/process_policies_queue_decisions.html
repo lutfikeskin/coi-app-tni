@@ -20,10 +20,19 @@
             {% if row.attempt_count > 1 %} · Attempt {{ row.attempt_count }}{% endif %}
             · {{ {'PASS': 'Ready to save', 'REVIEW': 'Check extracted details', 'BLOCK': 'Needs correction'}.get(row.system_review_disposition, 'Check extracted details') }}
           </p>
-          {% if row.decision and row.decision.completion_warning and row.system_review_disposition == "PASS" %}
-          <p class="process-decision-note is-warning">{{ row.decision.completion_warning }}</p>
-          {% elif row.decision and row.decision.unavailable_reason %}
+          {% if row.decision and row.decision.unavailable_reason %}
           <p class="process-decision-note is-warning">{{ row.decision.unavailable_reason }}</p>
+          {% elif row.system_review_disposition in ("REVIEW", "BLOCK") %}
+            {% if row.system_reason_labels %}
+            <p class="process-decision-note is-warning">{{ row.system_reason_labels | join(' ') }}</p>
+            {% elif row.decision and row.decision.completion_warning %}
+            <p class="process-decision-note is-warning">{{ row.decision.completion_warning }}</p>
+            {% endif %}
+            {% if row.decision and row.decision.requires_update_confirmation %}
+            <p class="process-decision-note">Matching policy found — review before saving.</p>
+            {% endif %}
+          {% elif row.decision and row.decision.completion_warning %}
+          <p class="process-decision-note is-warning">{{ row.decision.completion_warning }}</p>
           {% elif row.decision and row.decision.requires_update_confirmation %}
           <p class="process-decision-note">Matching policy found — review before saving.</p>
           {% endif %}

@@ -618,3 +618,31 @@ def test_personal_auto_does_not_request_unevaluated_verification():
     }
     assert profile.verification_targets(payload, ValidationResult()) == ()
     assert profile.build_targeted_verification_request(()) is None
+
+
+def test_extract_profile_product_data_defaults_to_none_for_auto_and_supports_custom_hooks():
+    from policyextract.products.product_profiles import extract_profile_product_data
+
+    raw = {"policy": {"policy_number": "P-1"}, "custom_section": {"tier": "gold"}, "empty": None}
+    for product in registered_product_types():
+        assert extract_profile_product_data(get_product_profile(product), raw) is None
+
+    class KeysProfile:
+        product_data_keys = ("custom_section", "empty", "missing")
+
+    class MethodProfile:
+        def extract_product_data(self, payload):
+            return {"from_method": payload["custom_section"]["tier"]}
+
+    class BadProfile:
+        def extract_product_data(self, payload):
+            return ["not", "a", "mapping"]
+
+    extracted = extract_profile_product_data(KeysProfile(), raw)
+    assert extracted == {"custom_section": {"tier": "gold"}}
+    extracted["custom_section"]["tier"] = "mutated"
+    assert raw["custom_section"]["tier"] == "gold"
+
+    assert extract_profile_product_data(MethodProfile(), raw) == {"from_method": "gold"}
+    with pytest.raises(TypeError, match="mapping or None"):
+        extract_profile_product_data(BadProfile(), raw)

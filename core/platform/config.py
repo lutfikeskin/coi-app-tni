@@ -49,13 +49,20 @@ def extraction_decision_routing_enabled(env: Mapping[str, str] | None = None) ->
 
 
 def extraction_inline_pdf_enabled(env: Mapping[str, str] | None = None) -> bool:
-    """Send PDFs inside Gemini requests instead of through the Files API."""
-    return _flag(env, "EXTRACTION_INLINE_PDF")
+    """Send PDFs inside Gemini requests instead of through the Files API (on by default)."""
+    return _flag(env, "EXTRACTION_INLINE_PDF", default=True)
 
 
-def _flag(env: Mapping[str, str] | None, name: str) -> bool:
+def _flag(env: Mapping[str, str] | None, name: str, *, default: bool = False) -> bool:
     source = env if env is not None else os.environ
-    return (source.get(name) or "").strip().lower() in {"1", "true", "yes", "on"}
+    raw = (source.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
 
 
 def _bounded_int(value: str | None, default: int, *, minimum: int, maximum: int) -> int:

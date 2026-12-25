@@ -20,7 +20,12 @@ from datetime import date, datetime
 from typing import Any
 
 from policyextract._util.naic import normalize_naic
-from policyextract._util.vehicle import normalize_vin, parse_vehicle_year
+from policyextract._util.vehicle import (
+    is_synthetic_repeating_vin,
+    is_valid_vin_check_digit,
+    normalize_vin,
+    parse_vehicle_year,
+)
 from policyextract.ontology.registry import (
     COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
     COVERAGE_REASON_FAMILY_MISMATCH,
@@ -62,6 +67,10 @@ BROKEN_VEHICLE_REFERENCE = (
 DUPLICATE_VIN = "Vehicle VIN is duplicated in the extracted schedule."
 DUPLICATE_COVERAGE = "Coverage identity is duplicated in the extracted coverages."
 PRODUCT_MISMATCH = "User-selected and model-classified policy products disagree."
+AMBIGUOUS_DOCUMENT_TYPE = "Document type is ambiguous or non-bound and requires operator review."
+MALFORMED_EXTRACTION_ROW = (
+    "One or more extracted rows had an invalid structure and were isolated for review."
+)
 
 NULLISH_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
 LIMIT_KEYS = frozenset(
@@ -76,6 +85,8 @@ REQUIRED_POLICY_DOCUMENTS = frozenset(
         "endorsement",
     }
 )
+AMBIGUOUS_DOCUMENT_TYPES = frozenset({"unknown", "application", "quote"})
+_MALFORMED_ROW_SECTIONS = frozenset({"vehicles", "coverages", "drivers", "coi_summary.policies"})
 COI_DOCUMENT_TYPES = frozenset({"certificate_of_insurance", "memorandum"})
 DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d")
 # Model years before 1981 predate the 17-character VIN standard (49 CFR 565),
@@ -179,8 +190,11 @@ class ProductRules:
     # Without a classified document type, read policy.document_type, then treat a
     # result with a policy mapping as a declarations page.
     policy_document_type_fallback: bool = False
-    # Report a present date that does not parse (INVALID_DATE_RANGE, format message).
+    # Report a present date that does not parse.
     check_date_formats: bool = False
+    # Finding code and severity for an unparseable date when check_date_formats is True.
+    date_format_code: str = "INVALID_DATE_RANGE"
+    date_format_severity: str = "ERROR"
     # A pre-1981 vehicle's non-standard VIN is a WARNING and stays referenceable.
     pre_standard_vins: bool = False
     # Compare a coverage's family and limit structure with the registry only when
@@ -281,6 +295,10 @@ def parse_supported_date(value: Any, formats: Iterable[str] = DATE_FORMATS) -> d
 # --- the rules ------------------------------------------------------------------------
 
 
+def _is_endorsement(result: Mapping[str, Any], document: str) -> bool:
+    return document == "endorsement" or result.get("policy_data_source") == "endorsement_summary"
+
+
 def validate_required_fields(
     result: Mapping[str, Any],
     context: Any,
@@ -288,11 +306,9 @@ def validate_required_fields(
     findings: list[ValidationFinding],
 ) -> None:
     document = document_type(result, context, rules)
-    if document not in REQUIRED_POLICY_DOCUMENTS:
-        return
     fields = (
         rules.endorsement_required_fields
-        if document == "endorsement"
+        if _is_endorsement(result, document)
         else rules.policy_required_fields
     )
     coi = is_coi(result, document)
@@ -313,6 +329,26 @@ def validate_required_fields(
                 )
 
 
+def validate_document_type(
+    result: Mapping[str, Any],
+    context: Any,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    """Flag ambiguous or non-bound document types so they cannot silently pass."""
+    document = document_type(result, context, rules).strip().lower()
+    if document in AMBIGUOUS_DOCUMENT_TYPES:
+        findings.append(
+            finding(
+                "AMBIGUOUS_DOCUMENT_TYPE",
+                "classification.document_type",
+                "classification[0]",
+                AMBIGUOUS_DOCUMENT_TYPE,
+                severity="WARNING",
+            )
+        )
+
+
 def _invalid_date_format(
     section: Mapping[str, Any],
     key: str,
@@ -326,10 +362,11 @@ def _invalid_date_format(
     if rules.check_date_formats and is_present(raw) and parsed is None:
         findings.append(
             finding(
-                "INVALID_DATE_RANGE",
+                rules.date_format_code,
                 f"{section_path}.{key}",
                 entity_key,
                 INVALID_DATE_FORMAT,
+                severity=rules.date_format_severity,
             )
         )
     return parsed
@@ -342,7 +379,7 @@ def validate_date_ranges(
     findings: list[ValidationFinding],
 ) -> None:
     document = document_type(result, context, rules)
-    if document == "endorsement":
+    if _is_endorsement(result, document):
         if rules.check_date_formats:
             for section_path, entity_key, section in policy_views(result, document):
                 _invalid_date_format(
@@ -800,6 +837,73 @@ def validate_product_disagreement(
         )
 
 
+def validate_malformed_rows(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
+    """Emit WARNING findings for rows isolated during assembly recovery."""
+    audit = as_dict(result.get("extraction_audit"))
+    for index, entry in enumerate(as_list(audit.get("malformed_rows"))):
+        row = entry if isinstance(entry, dict) else {}
+        section = row.get("section")
+        safe_section = (
+            section if isinstance(section, str) and section in _MALFORMED_ROW_SECTIONS else None
+        )
+        row_index = row.get("index")
+        if (
+            safe_section is not None
+            and isinstance(row_index, int)
+            and not isinstance(row_index, bool)
+            and row_index >= 0
+        ):
+            field_path = f"{safe_section}[{row_index}]"
+        else:
+            field_path = f"extraction_audit.malformed_rows[{index}]"
+        findings.append(
+            finding(
+                "MALFORMED_EXTRACTION_ROW",
+                field_path,
+                f"malformed_row[{index}]",
+                MALFORMED_EXTRACTION_ROW,
+                severity="WARNING",
+            )
+        )
+
+
+def observe_vin_quality_flags(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Compute observe-only ISO 3779 check-digit and repeating VIN metadata.
+
+    Pure and privacy-safe: never mutates ``result``, never echoes VIN values,
+    and never blocks an extraction.
+    """
+    checked_count = 0
+    check_digit_mismatch_entities: list[str] = []
+    synthetic_repeating_entities: list[str] = []
+    for index, vehicle in enumerate(as_list(result.get("vehicles"))):
+        row = vehicle if isinstance(vehicle, dict) else {}
+        raw_vin = row.get("vin")
+        normalized = normalize_vin(raw_vin) if is_present(raw_vin) else None
+        if normalized is None:
+            continue
+        checked_count += 1
+        entity_key = f"vehicle[{index}]"
+        if is_synthetic_repeating_vin(normalized):
+            synthetic_repeating_entities.append(entity_key)
+        if not is_valid_vin_check_digit(normalized):
+            check_digit_mismatch_entities.append(entity_key)
+
+    flags: list[str] = []
+    if check_digit_mismatch_entities:
+        flags.append("vin_check_digit_mismatch")
+    if synthetic_repeating_entities:
+        flags.append("vin_synthetic_repeating")
+    return {
+        "checked_count": checked_count,
+        "check_digit_mismatch_count": len(check_digit_mismatch_entities),
+        "check_digit_mismatch_entities": check_digit_mismatch_entities,
+        "synthetic_repeating_count": len(synthetic_repeating_entities),
+        "synthetic_repeating_entities": synthetic_repeating_entities,
+        "flags": flags,
+    }
+
+
 def validate_with_rules(
     final_result: Mapping[str, Any], context: Any, rules: ProductRules
 ) -> ValidationResult:
@@ -812,6 +916,7 @@ def validate_with_rules(
     findings: list[ValidationFinding] = []
 
     validate_required_fields(result, context, rules, findings)
+    validate_document_type(result, context, rules, findings)
     validate_date_ranges(result, context, rules, findings)
     valid_vins = validate_vehicles(result, rules, findings)
     validate_naic(result, context, rules, findings)
@@ -820,26 +925,33 @@ def validate_with_rules(
     validate_duplicate_vins(result, findings)
     validate_duplicate_coverages(result, rules, findings)
     validate_product_disagreement(result, context, findings)
+    validate_malformed_rows(result, findings)
     return ValidationResult(tuple(findings))
 
 
 __all__ = [
+    "AMBIGUOUS_DOCUMENT_TYPE",
+    "AMBIGUOUS_DOCUMENT_TYPES",
     "COI_DOCUMENT_TYPES",
     "DATE_FORMATS",
     "FIRST_STANDARD_VIN_MODEL_YEAR",
     "LIMIT_KEYS",
+    "MALFORMED_EXTRACTION_ROW",
     "NULLISH_TEXT",
     "REQUIRED_POLICY_DOCUMENTS",
     "ProductRules",
     "RequiredField",
     "coi_fallback_insured_name",
     "document_type",
+    "observe_vin_quality_flags",
     "parse_supported_date",
     "policy_views",
     "validate_coverages",
     "validate_date_ranges",
+    "validate_document_type",
     "validate_duplicate_coverages",
     "validate_duplicate_vins",
+    "validate_malformed_rows",
     "validate_naic",
     "validate_product_disagreement",
     "validate_required_fields",

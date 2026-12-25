@@ -624,6 +624,8 @@ ERROR_MAPPING = {
     "Extraction Error: ClientError 429": errors.ExtractionError,
     "Extraction Parse Error": "REVIEW:EXTRACTION_PARSE_ERROR",
     "Unknown Policy Type": "REVIEW:UNKNOWN_POLICY_TYPE",
+    "Extraction Output Truncated": "BLOCK:OUTPUT_TRUNCATED",
+    "Extraction Refused by Provider": "BLOCK:PROVIDER_REFUSED",
     "Something the runner never says": errors.ExtractionError,
 }
 
@@ -633,7 +635,8 @@ def test_every_runner_error_string_maps_as_the_table_says(error) -> None:
     outcome = api.classify_pipeline_error(error)
     expected = ERROR_MAPPING[error]
     if isinstance(expected, str):
-        assert outcome == api.PipelineOutcome(reason_code=expected.removeprefix("REVIEW:"))
+        code = expected.split(":", 1)[1]
+        assert outcome == api.PipelineOutcome(reason_code=code)
     else:
         assert outcome == api.PipelineOutcome(error_class=expected)
 
@@ -1055,3 +1058,143 @@ def _problems(value) -> list[str]:
         f"{error.json_path}: {error.message}"
         for error in sorted(validator.iter_errors(value), key=lambda error: error.json_path)
     ]
+
+
+# --- finish_reason truncation / refusal / unexpected & product_data hook -----------------
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "block_reason", "expected_code"),
+    [
+        ("MAX_TOKENS", None, "OUTPUT_TRUNCATED"),
+        ("SAFETY", None, "PROVIDER_REFUSED"),
+        ("PROHIBITED_CONTENT", None, "PROVIDER_REFUSED"),
+        ("RECITATION", None, "PROVIDER_REFUSED"),
+        ("MODEL_ARMOR", None, "PROVIDER_REFUSED"),
+        (None, "SAFETY", "PROVIDER_REFUSED"),
+    ],
+)
+def test_truncated_or_refused_response_blocks_with_no_data_and_is_never_cached(
+    finish_reason, block_reason, expected_code
+) -> None:
+    ca_text = dict(CASES["commercial_auto_dec"].responses)[ONE_SHOT]
+    cache = _DictCache()
+    provider = ReplayProvider(
+        {
+            ONE_SHOT: [
+                StructuredGenerationResult(
+                    text=ca_text,
+                    finish_reason=finish_reason,
+                    block_reason=block_reason,
+                    model_version="gemini-3.1-flash-lite-001",
+                )
+            ]
+        }
+    )
+    extracted = policyextract.Extractor(
+        provider, usage_meter=_pricing_meter(), cache=cache
+    ).extract(build_text_pdf(list(CA_DEC_LINES)), product="commercial_auto")
+
+    assert extracted.extractable is False
+    assert extracted.disposition is result.Disposition.BLOCK
+    assert [(f.code, f.severity) for f in extracted.findings] == [(expected_code, "ERROR")]
+    assert extracted.payload == {}
+    assert extracted.policy is None
+    assert cache.stored == {}
+    _assert_valid(extracted.to_dict())
+
+
+def test_classifier_refusal_aborts_before_extraction_call() -> None:
+    provider = ReplayProvider(
+        {
+            "classification": [
+                StructuredGenerationResult(
+                    text='{"document_type": "declarations_page", "policy_type": "commercial_auto"}',
+                    finish_reason="SAFETY",
+                )
+            ]
+        }
+    )
+    extracted = _ca_extractor(provider).extract(build_text_pdf(NEUTRAL_LINES))
+
+    assert extracted.extractable is False
+    assert extracted.disposition is result.Disposition.BLOCK
+    assert [(f.code, f.severity) for f in extracted.findings] == [("PROVIDER_REFUSED", "ERROR")]
+    assert [r.request_type for r in provider.requests] == ["classification"]
+    assert extracted.payload == {}
+
+
+def test_unexpected_finish_reason_with_parseable_json_reviews_and_persists_on_cache_hit() -> None:
+    ca_text = dict(CASES["commercial_auto_dec"].responses)[ONE_SHOT]
+    pdf = build_text_pdf(list(CA_DEC_LINES))
+    cache = _DictCache()
+    provider = ReplayProvider(
+        {
+            ONE_SHOT: [
+                StructuredGenerationResult(
+                    text=ca_text,
+                    finish_reason="OTHER",
+                    model_version="gemini-3.1-flash-lite-001",
+                )
+            ]
+        }
+    )
+
+    fresh = policyextract.Extractor(provider, usage_meter=_pricing_meter(), cache=cache).extract(
+        pdf, product="commercial_auto", force_refresh=True
+    )
+    assert fresh.extractable is True
+    assert fresh.disposition is result.Disposition.REVIEW
+    assert any(
+        f.code == "PROVIDER_FINISH_REASON_UNEXPECTED" and f.severity == "WARNING"
+        for f in fresh.findings
+    )
+    _assert_valid(fresh.to_dict())
+
+    # Cache hit preserves PROVIDER_FINISH_REASON_UNEXPECTED without calling the provider.
+    empty = ReplayProvider({})
+    hit = policyextract.Extractor(empty, usage_meter=_pricing_meter(), cache=cache).extract(
+        pdf, product="commercial_auto"
+    )
+    assert empty.requests == []
+    assert hit.disposition is result.Disposition.REVIEW
+    assert any(
+        f.code == "PROVIDER_FINISH_REASON_UNEXPECTED" and f.severity == "WARNING"
+        for f in hit.findings
+    )
+    _assert_valid(hit.to_dict())
+
+
+def test_product_data_is_surfaced_when_present_in_payload_and_none_for_auto(monkeypatch) -> None:
+    from policyextract.pipeline import runner
+
+    # CA and PA stay None.
+    _, ca = _extract("commercial_auto_dec")
+    _, pa = _extract("personal_auto_dec")
+    assert ca.product_data is None
+    assert pa.product_data is None
+    assert ca.to_dict()["product_data"] is None
+    assert pa.to_dict()["product_data"] is None
+
+    # A product that attaches payload["product_data"] gets it exposed and round-tripped.
+    original_assemble = runner.assemble_extraction_result
+
+    def _assemble_with_product_data(ctx, processor):
+        assembled = original_assemble(ctx, processor)
+        assembled["product_data"] = {"cargo_schedule": {"refrigeration": True}}
+        return assembled
+
+    monkeypatch.setattr(runner, "assemble_extraction_result", _assemble_with_product_data)
+    case = CASES["commercial_auto_dec"]
+    provider = ReplayProvider(_responses("commercial_auto_dec"))
+    extracted = policyextract.Extractor(provider, usage_meter=_pricing_meter()).extract(
+        build_text_pdf(list(case.pdf_lines)),
+        product=case.user_policy_type,
+        document_type=case.user_document_type,
+        force_refresh=True,
+    )
+    assert extracted.product_data == {"cargo_schedule": {"refrigeration": True}}
+    as_dict = extracted.to_dict()
+    assert as_dict["product_data"] == {"cargo_schedule": {"refrigeration": True}}
+    _assert_valid(as_dict)
+    assert result.ExtractionResult.from_dict(json.loads(json.dumps(as_dict))) == extracted

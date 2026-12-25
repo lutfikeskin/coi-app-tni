@@ -18,11 +18,19 @@ from typing import Any
 from core.application.usage_service import UsageService
 from core.database import get_db_engine, get_session
 from core.logger import logger
-from policyextract.api import PARSE_ERROR, UNKNOWN_POLICY_TYPE_ERROR, Extractor
+from policyextract.api import (
+    OUTPUT_TRUNCATED_ERROR,
+    PARSE_ERROR,
+    PROVIDER_REFUSED_ERROR,
+    UNKNOWN_POLICY_TYPE_ERROR,
+    Extractor,
+)
 from policyextract.errors import ExtractionError
 from policyextract.pdf.sandbox import SandboxedPdf
 from policyextract.result import (
     EXTRACTION_PARSE_ERROR_REASON_CODE,
+    OUTPUT_TRUNCATED_REASON_CODE,
+    PROVIDER_REFUSED_REASON_CODE,
     UNKNOWN_POLICY_TYPE_REASON_CODE,
     ExtractionResult,
 )
@@ -34,10 +42,12 @@ from .pipeline import ExtractionPipeline
 
 __all__ = ["process_pdf"]
 
-# The REVIEW results that stand for a runner error string, and that string.
+# The non-extractable outcomes that stand for a runner error string, and that string.
 _REVIEW_ERRORS = {
     EXTRACTION_PARSE_ERROR_REASON_CODE: PARSE_ERROR,
     UNKNOWN_POLICY_TYPE_REASON_CODE: UNKNOWN_POLICY_TYPE_ERROR,
+    OUTPUT_TRUNCATED_REASON_CODE: OUTPUT_TRUNCATED_ERROR,
+    PROVIDER_REFUSED_REASON_CODE: PROVIDER_REFUSED_ERROR,
 }
 
 

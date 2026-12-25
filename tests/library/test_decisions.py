@@ -178,6 +178,22 @@ def test_decide_settles_a_failed_call_once_and_does_not_retry() -> None:
     assert [s["status"] for s in meter.settled] == ["failure"]
 
 
+def test_decide_settles_usage_unavailable_when_usage_missing() -> None:
+    client = _client()
+    client.decisions.create.return_value = SimpleNamespace(
+        answers={"kind": SimpleNamespace(choice="a", confidence=0.97)},
+        usage=None,
+    )
+    meter = Meter()
+    provider = gemini.GeminiProvider(client=client, usage_meter=meter, inline_documents=True)
+
+    result = provider.decide(_question_request(provider.upload_document(PDF)))
+
+    assert result.usage is None
+    assert [s["status"] for s in meter.settled] == ["usage_unavailable"]
+    assert meter.released == 0
+
+
 def test_decide_gives_the_budget_back_when_nothing_was_sent() -> None:
     client, meter = _client(), Meter()
     provider = gemini.GeminiProvider(client=client, usage_meter=meter)

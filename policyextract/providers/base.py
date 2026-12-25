@@ -57,6 +57,7 @@ class TokenUsage:
     output_tokens: int = 0
     cached_input_tokens: int = 0
     total_tokens: int = 0
+    thoughts_tokens: int = 0
 
     # These aliases make the translation from provider SDK usage terminology
     # explicit without requiring SDK terminology in callers.
@@ -105,11 +106,72 @@ class StructuredGenerationResult:
     provider_request_id: str | None = None
     model: str | None = None
     latency_ms: int | None = None
+    finish_reason: str | None = None
+    block_reason: str | None = None
+    model_version: str | None = None
 
     @property
     def usage_metadata(self) -> TokenUsage | None:
         """Compatibility name for callers migrating from SDK response metadata."""
         return self.usage
+
+
+# Provider-neutral finish/refusal classification shared by routing and runner.
+# Kept outside ``__all__`` so ``policyextract.providers`` keeps its exact public surface.
+OUTPUT_TRUNCATED_CODE = "OUTPUT_TRUNCATED"
+PROVIDER_REFUSED_CODE = "PROVIDER_REFUSED"
+PROVIDER_FINISH_REASON_UNEXPECTED_CODE = "PROVIDER_FINISH_REASON_UNEXPECTED"
+VERIFICATION_INCOMPLETE_CODE = "VERIFICATION_INCOMPLETE"
+
+REFUSAL_FINISH_REASONS = frozenset(
+    {
+        "SAFETY",
+        "RECITATION",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "SPII",
+        "MODEL_ARMOR",
+        "IMAGE_SAFETY",
+        "IMAGE_PROHIBITED_CONTENT",
+        "IMAGE_RECITATION",
+    }
+)
+
+
+def _normalized_reason(value: Any) -> str | None:
+    if value is None:
+        return None
+    name = getattr(value, "name", None)
+    if isinstance(name, str) and name.strip():
+        return name.strip().upper()
+    if isinstance(value, str) and value.strip():
+        return value.strip().upper()
+    return None
+
+
+def classify_generation_outcome(result: Any) -> tuple[str | None, str | None]:
+    """Classify a provider response's finish/block metadata.
+
+    Returns ``(reason_code, raw_detail)`` where ``reason_code`` is None for a
+    normal completion (``STOP`` or omitted finish reason with no block reason),
+    ``OUTPUT_TRUNCATED`` for ``MAX_TOKENS``, ``PROVIDER_REFUSED`` for safety or
+    policy refusals / prompt blocks, and ``PROVIDER_FINISH_REASON_UNEXPECTED``
+    for any other non-``STOP`` finish reason.
+    """
+    block_reason = _normalized_reason(getattr(result, "block_reason", None))
+    if block_reason == "BLOCKED_REASON_UNSPECIFIED":
+        block_reason = None
+    if block_reason is not None:
+        return PROVIDER_REFUSED_CODE, block_reason
+
+    finish_reason = _normalized_reason(getattr(result, "finish_reason", None))
+    if finish_reason is None or finish_reason == "STOP":
+        return None, None
+    if finish_reason == "MAX_TOKENS":
+        return OUTPUT_TRUNCATED_CODE, finish_reason
+    if finish_reason in REFUSAL_FINISH_REASONS:
+        return PROVIDER_REFUSED_CODE, finish_reason
+    return PROVIDER_FINISH_REASON_UNEXPECTED_CODE, finish_reason
 
 
 @dataclass(frozen=True, slots=True)

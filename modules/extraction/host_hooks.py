@@ -124,20 +124,38 @@ class DatabaseUsageMeter:
         error_message: str | None = None,
         latency_ms: int | None = None,
     ) -> None:
-        with self._accounting_session() as session:
-            self._service_for(session).settle_usage(
-                int(reservation),
-                model_name=model,
-                input_tokens=usage.input_tokens if usage is not None else 0,
-                output_tokens=usage.output_tokens if usage is not None else 0,
-                request_type=request_type,
-                cached_input_tokens=usage.cached_input_tokens if usage is not None else 0,
-                total_tokens=usage.total_tokens if usage is not None else None,
-                status=status,
-                correlation_id=correlation_id,
-                error_message=error_message,
-                latency_ms=latency_ms,
+        # Fold Gemini thinking tokens into output_tokens persisted on ApiUsage
+        # (billed at the output rate, zero Alembic migration).
+        if usage is not None:
+            thoughts = max(0, getattr(usage, "thoughts_tokens", 0) or 0)
+            billable_output = usage.output_tokens + thoughts
+            total_tokens: int | None = (
+                usage.total_tokens if usage.total_tokens else usage.input_tokens + billable_output
             )
+            input_tokens = usage.input_tokens
+            cached_input_tokens = usage.cached_input_tokens
+        else:
+            input_tokens = 0
+            billable_output = 0
+            cached_input_tokens = 0
+            total_tokens = None
+        with self._accounting_session() as session:
+            service = self._service_for(session)
+            settle_kwargs: dict[str, Any] = {
+                "model_name": model,
+                "input_tokens": input_tokens,
+                "output_tokens": billable_output,
+                "request_type": request_type,
+                "cached_input_tokens": cached_input_tokens,
+                "total_tokens": total_tokens,
+                "status": status,
+                "correlation_id": correlation_id,
+                "error_message": error_message,
+                "latency_ms": latency_ms,
+            }
+            if isinstance(service, UsageService):
+                settle_kwargs["reserved_cost"] = self.reserved_cost
+            service.settle_usage(int(reservation), **settle_kwargs)
 
     def release(self, reservation: object) -> None:
         with self._accounting_session() as session:
@@ -161,6 +179,9 @@ class DatabaseUsageMeter:
             )
 
     def pricing(self, model: str) -> Mapping[str, float]:
+        pricing_for = getattr(self.usage_service, "pricing_for", None)
+        if callable(pricing_for):
+            return pricing_for(model)
         table = self.usage_service.PRICING
         return table.get(model, table["default"])
 
@@ -201,12 +222,17 @@ class DatabaseRunObserver:
     def run_started(self, info: RunInfo) -> DatabaseRun:
         run_id = None
         try:
-            run = self.run_service.start_pipeline_run(
-                correlation_id=info.correlation_id,
-                document_sha256=info.file_sha256,
-                requested_policy_type=info.user_product,
-                actor_user_id=int(info.actor_ref) if info.actor_ref is not None else None,
-            )
+            start_kwargs: dict[str, Any] = {
+                "correlation_id": info.correlation_id,
+                "document_sha256": info.file_sha256,
+                "requested_policy_type": info.user_product,
+                "actor_user_id": int(info.actor_ref) if info.actor_ref is not None else None,
+            }
+            if info.provider is not None:
+                start_kwargs["provider"] = info.provider
+            if info.cache_version is not None:
+                start_kwargs["cache_version"] = info.cache_version
+            run = self.run_service.start_pipeline_run(**start_kwargs)
             run_id = run.id
         except self.reraise:
             raise

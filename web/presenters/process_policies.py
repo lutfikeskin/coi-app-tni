@@ -10,7 +10,10 @@ from uuid import uuid4
 
 from core import business_time
 from core.application.dto.common import PageResult
-from core.application.dto.extraction_review import ExtractionReviewRead
+from core.application.dto.extraction_review import (
+    ExtractionReviewRead,
+    ExtractionReviewRejectedCoverage,
+)
 from core.application.dto.extraction_runs import ExtractionRunDetail, ExtractionRunSummary
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
 from core.application.extraction_jobs import SUPPORTED_POLICY_TYPE_OVERRIDES
@@ -27,6 +30,16 @@ from core.application.policy_collection_edits import (
 )
 from core.application.policy_normalization import format_policy_type_label
 from policyextract.ontology.display import coverage_display_order
+from policyextract.ontology.registry import (
+    COVERAGE_REASON_DEDUCTIBLE_REQUIRED,
+    COVERAGE_REASON_FAMILY_MISMATCH,
+    COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS,
+    COVERAGE_REASON_MISSING_CODE,
+    COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE,
+    COVERAGE_REASON_STRUCTURE_MISMATCH,
+    COVERAGE_REASON_UNKNOWN_CODE,
+    COVERAGE_REGISTRY,
+)
 from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
 from policyextract.pipeline.policy_types import is_unset_policy_type
 from policyextract.validation import (
@@ -36,8 +49,11 @@ from policyextract.validation import (
 )
 from web.pdfjs import pdfjs_available
 from web.presenters.process_policies_decision import (
+    DEFAULT_SYSTEM_REASON_LABEL,  # noqa: F401
+    SYSTEM_REASON_LABELS,  # noqa: F401
     ProcessPoliciesDecisionView,
     ProcessPoliciesReviewDiffRowView,
+    format_system_reason_labels,
     present_process_policies_decision,
 )
 
@@ -107,6 +123,7 @@ class ProcessPoliciesQueueRowView:
     system_review_disposition: str = "REVIEW"
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
+    system_reason_labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -207,6 +224,7 @@ class ProcessPoliciesJobView:
     system_review_disposition: str = "REVIEW"
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
+    system_reason_labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -285,6 +303,12 @@ class ProcessPoliciesReviewRelatedPolicyView:
 
 
 @dataclass(frozen=True)
+class ProcessPoliciesReviewRejectedCoverageView:
+    label: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class ProcessPoliciesReviewView:
     job_uuid: str
     available: bool
@@ -356,6 +380,8 @@ class ProcessPoliciesReviewView:
     system_review_disposition: str = "REVIEW"
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
+    system_reason_labels: tuple[str, ...] = ()
+    rejected_coverages: tuple[ProcessPoliciesReviewRejectedCoverageView, ...] = ()
 
 
 def _fmt_dt(value) -> str:
@@ -540,6 +566,7 @@ def present_process_policies_queue(
             system_review_disposition=system_review.disposition,
             system_review_priority=system_review.priority,
             system_reason_codes=system_review.reason_codes,
+            system_reason_labels=format_system_reason_labels(system_review.reason_codes),
             decision=decision,
         )
         rows.append(row)
@@ -721,6 +748,7 @@ def present_process_policies_job(
         system_review_disposition=decision.system_review_disposition,
         system_review_priority=decision.system_review_priority,
         system_reason_codes=decision.system_reason_codes,
+        system_reason_labels=decision.system_reason_labels,
     )
 
 
@@ -749,6 +777,47 @@ def _table_from_rows(
 
 
 _CONFIDENCE_LABELS = {"high": "High", "medium": "Medium", "low": "Low"}
+
+_REJECTED_COVERAGE_REASON_LABELS: dict[str, str] = {
+    COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE: (
+        "This coverage is not supported for this policy type."
+    ),
+    COVERAGE_REASON_MISSING_CODE: "Coverage code was missing from the extracted row.",
+    COVERAGE_REASON_UNKNOWN_CODE: "Coverage code is not recognized in the coverage list.",
+    COVERAGE_REASON_FAMILY_MISMATCH: "Coverage category did not match the coverage definition.",
+    COVERAGE_REASON_STRUCTURE_MISMATCH: (
+        "Coverage limit format did not match the expected structure."
+    ),
+    COVERAGE_REASON_FORBIDDEN_LIMIT_KEYS: "Coverage included an unsupported limit field.",
+    COVERAGE_REASON_DEDUCTIBLE_REQUIRED: "Coverage was missing a required deductible.",
+    "MALFORMED_COVERAGE_ROW": "Extracted coverage row was malformed and could not be imported.",
+}
+_DEFAULT_REJECTED_COVERAGE_REASON = (
+    "This extracted coverage row could not be imported automatically."
+)
+
+
+def _rejected_coverage_view(
+    item: ExtractionReviewRejectedCoverage,
+) -> ProcessPoliciesReviewRejectedCoverageView:
+    code = str(item.coverage_code or "").strip()
+    if code and code in COVERAGE_REGISTRY:
+        display_name = str(COVERAGE_REGISTRY[code].get("display_name") or "").strip()
+        label = f"{display_name} ({code})" if display_name and display_name != code else code
+    elif code:
+        label = code
+    else:
+        label = "Unspecified coverage"
+    reason_code = str(item.reason_code or "").strip()
+    if reason_code == COVERAGE_REASON_NOT_ALLOWED_FOR_POLICY_TYPE and (
+        not code or code not in COVERAGE_REGISTRY
+    ):
+        reason = _REJECTED_COVERAGE_REASON_LABELS[COVERAGE_REASON_UNKNOWN_CODE]
+    else:
+        reason = _REJECTED_COVERAGE_REASON_LABELS.get(
+            reason_code, _DEFAULT_REJECTED_COVERAGE_REASON
+        )
+    return ProcessPoliciesReviewRejectedCoverageView(label=label, reason=reason)
 
 
 def _confidence_label(confidence: str | None) -> str:
@@ -893,6 +962,10 @@ def present_process_policies_review(
         system_review_disposition=review.system_review_disposition,
         system_review_priority=review.system_review_priority,
         system_reason_codes=review.system_reason_codes,
+        system_reason_labels=format_system_reason_labels(review.system_reason_codes),
+        rejected_coverages=tuple(
+            _rejected_coverage_view(item) for item in review.rejected_coverages
+        ),
         policy_fields=tuple(
             ProcessPoliciesReviewFieldView(
                 label=field.label,

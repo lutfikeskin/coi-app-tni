@@ -371,3 +371,52 @@ def test_decode_vin_nhtsa_failure_log_omits_the_vin(monkeypatch, caplog):
         assert vehicle_utils.decode_vin_nhtsa(VALID_VIN) is None
     assert VALID_VIN not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+def test_vin_iso_3779_check_digit_and_synthetic_repeating_detection():
+    from policyextract._util.vehicle import (
+        inspect_vin_quality,
+        is_synthetic_repeating_vin,
+        is_valid_vin_check_digit,
+        vin_check_digit,
+    )
+
+    # Real ISO 3779 check-digit examples: digit '3' and check digit 'X'.
+    assert vin_check_digit(VALID_VIN) == "3"
+    assert vin_check_digit(VALID_VIN.lower()) == "3"
+    assert is_valid_vin_check_digit(VALID_VIN) is True
+    assert is_synthetic_repeating_vin(VALID_VIN) is False
+
+    x_check_vin = "1M8GDM9AXKP042788"
+    assert vin_check_digit(x_check_vin) == "X"
+    assert is_valid_vin_check_digit(x_check_vin) is True
+    assert is_synthetic_repeating_vin(x_check_vin) is False
+
+    # Mutated 9th digit fails check digit.
+    assert is_valid_vin_check_digit("1HGCM82693A004352") is False
+    assert is_valid_vin_check_digit("SHORTVIN") is False
+    assert vin_check_digit("1HGCM82633I004352") is None
+
+    # Synthetic repeating/placeholder VINs (note 11111111111111111 mathematically passes ISO 3779!).
+    for synthetic in (
+        "11111111111111111",
+        "00000000000000000",
+        "AAAAAAAAAAAAAAAAA",
+        "1FT00000000000000",
+        "12345678901234567",
+    ):
+        assert is_synthetic_repeating_vin(synthetic) is True, synthetic
+    assert is_valid_vin_check_digit("11111111111111111") is True
+
+    quality = inspect_vin_quality("11111111111111111")
+    assert quality == {
+        "valid_format": True,
+        "check_digit_valid": True,
+        "synthetic_repeating": True,
+    }
+    assert "11111111111111111" not in str(quality)
+    assert inspect_vin_quality("BAD") == {
+        "valid_format": False,
+        "check_digit_valid": None,
+        "synthetic_repeating": False,
+    }

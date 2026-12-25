@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import cast
@@ -91,6 +92,9 @@ class AppRuntime:
         )
         # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
         self.gmail_oauth_config = None
+        # Shared throttled Bitrix clients keyed by normalized webhook URL (audit L7).
+        self._bitrix_clients: dict[str, BitrixClient] = {}
+        self._bitrix_clients_lock = threading.Lock()
         # The in-app assistant's settings and services; None when it is not installed
         # (core/platform/plugins.py).
         plugin = agent_plugin()
@@ -377,7 +381,13 @@ class AppRuntime:
 
     def bitrix_client(self, session_override: str | None = None) -> BitrixClient:
         url = resolve_bitrix_webhook_url(self.settings, session_override)
-        return BitrixClient(url)
+        normalized = (url or "").strip().rstrip("/")
+        with self._bitrix_clients_lock:
+            client = self._bitrix_clients.get(normalized)
+            if client is None:
+                client = BitrixClient(url)
+                self._bitrix_clients[normalized] = client
+            return client
 
     def bitrix_premium_import(
         self,

@@ -510,10 +510,11 @@ def test_default_registry_covers_every_classifier_policy_type_once():
 
 def test_production_products_start_at_version_1_0_0():
     built = default_registry()
-    for product_id in ("personal_auto", "commercial_auto"):
-        assert built.manifest(product_id).version == "1.0.0"
+    expected = {"personal_auto": "1.0.0", "commercial_auto": "1.1.0"}
+    for product_id, version in expected.items():
+        assert built.manifest(product_id).version == version
         package_dir = LIBRARY_ROOT / "products" / product_id
-        assert (package_dir / "VERSION").read_text(encoding="utf-8").strip() == "1.0.0"
+        assert (package_dir / "VERSION").read_text(encoding="utf-8").strip() == version
 
 
 def test_manifest_hooks_resolve_to_callables():

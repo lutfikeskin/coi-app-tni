@@ -106,7 +106,10 @@ def test_transport_request_timeout_is_configurable(monkeypatch):
     assert client_cls.call_args.kwargs["http_options"].timeout == 45_000
 
 
-def test_upload_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
+def test_upload_and_delete_keep_sdk_objects_inside_adapter(monkeypatch):
+    import io
+
+    monkeypatch.setenv("EXTRACTION_INLINE_PDF", "false")
     usage = FakeUsageService()
     client = FakeClient()
     transport = GeminiTransport(client=client, usage_service=usage)
@@ -115,15 +118,37 @@ def test_upload_and_delete_keep_sdk_objects_inside_adapter(tmp_path):
     assert isinstance(document, OpaqueDocumentReference)
     assert document.token.startswith("document_")
     assert not hasattr(document, "name")
-    uploaded_path = client.files.upload.call_args.kwargs["file"]
-    assert not __import__("os").path.exists(uploaded_path)
+    upload_kwargs = client.files.upload.call_args.kwargs
+    assert isinstance(upload_kwargs["file"], io.BytesIO)
+    assert upload_kwargs["config"].mime_type == "application/pdf"
 
     transport.delete_document(document)
     client.files.delete.assert_called_once_with(name="files/uploaded")
     assert document.token not in transport._documents
 
 
-def test_generate_translates_uploaded_document_and_returns_neutral_usage():
+def test_transport_defaults_to_inline_pdf_without_files_api(monkeypatch):
+    monkeypatch.delenv("EXTRACTION_INLINE_PDF", raising=False)
+    usage = FakeUsageService()
+    client = FakeClient()
+    transport = GeminiTransport(client=client, usage_service=usage)
+
+    document = transport.upload_document(b"%PDF-1.4 inline")
+    transport.generate_structured(_request(document=document, prompt="classify"))
+    transport.delete_document(document)
+
+    client.files.upload.assert_not_called()
+    client.files.delete.assert_not_called()
+    part, prompt = client.models.generate_content.call_args.kwargs["contents"]
+    assert (part.inline_data.data, part.inline_data.mime_type) == (
+        b"%PDF-1.4 inline",
+        "application/pdf",
+    )
+    assert prompt == "classify"
+
+
+def test_generate_translates_uploaded_document_and_returns_neutral_usage(monkeypatch):
+    monkeypatch.setenv("EXTRACTION_INLINE_PDF", "false")
     usage = FakeUsageService()
     client = FakeClient()
     transport = GeminiTransport(client=client, usage_service=usage)
@@ -150,7 +175,7 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage():
         "type": "OBJECT",
         "required": ["policy_type"],
     }
-    assert config.temperature == 0.0
+    assert config.temperature is None
     assert config.max_output_tokens == GEMINI_MAX_OUTPUT_TOKENS
     assert config.system_instruction == (
         "You are an expert insurance underwriter and data extraction specialist."
@@ -165,13 +190,14 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage():
         cached_input_tokens=7,
         output_tokens=5,
         total_tokens=23,
+        thoughts_tokens=0,
     )
     assert result.latency_ms is not None
     assert usage.logged[0]["request_type"] == "classification"
     assert usage.logged[0]["correlation_id"] == "corr-1"
 
 
-def test_generate_retries_retryable_failures_with_baseline_backoff():
+def test_generate_retries_retryable_failures_with_jittered_backoff():
     usage = FakeUsageService()
     response = SimpleNamespace(text="{}", usage_metadata=None)
     client = FakeClient()
@@ -187,10 +213,14 @@ def test_generate_retries_retryable_failures_with_baseline_backoff():
 
     assert result.text == "{}"
     assert client.models.generate_content.call_count == 3
-    assert [call.args[0] for call in sleep.call_args_list] == [1.0, 1.5]
+    delays = [call.args[0] for call in sleep.call_args_list]
+    assert len(delays) == 2
+    assert 1.0 <= delays[0] <= 1.5
+    assert 1.5 <= delays[1] <= 2.25
     assert transport.retries_for("corr-retry") == 2
     assert transport.last_call_retries() == 2
-    assert usage.logged == []
+    assert len(usage.logged) == 1
+    assert usage.logged[0]["status"] == "usage_unavailable"
 
 
 def test_generate_records_non_retryable_failure_and_rethrows_same_error():
@@ -263,7 +293,7 @@ def test_retry_metadata_records_error_class_not_text():
 def test_delete_document_keeps_reference_until_provider_confirms():
     usage = FakeUsageService()
     client = FakeClient()
-    transport = GeminiTransport(client=client, usage_service=usage)
+    transport = GeminiTransport(client=client, usage_service=usage, inline_documents=False)
     document = transport.upload_document(b"pdf")
 
     client.files.delete.side_effect = RuntimeError("permission denied")
@@ -285,7 +315,7 @@ def test_delete_document_keeps_reference_until_provider_confirms():
 def test_delete_document_gives_up_after_two_retries():
     usage = FakeUsageService()
     client = FakeClient()
-    transport = GeminiTransport(client=client, usage_service=usage)
+    transport = GeminiTransport(client=client, usage_service=usage, inline_documents=False)
     document = transport.upload_document(b"pdf")
     client.files.delete.side_effect = RuntimeError("503 unavailable")
 
@@ -311,7 +341,7 @@ def test_generate_budget_block_is_accounted_without_calling_provider():
     assert usage.logged[0]["correlation_id"] == "corr-budget"
 
 
-def test_generate_preserves_success_without_provider_usage_metadata():
+def test_generate_settles_usage_unavailable_without_provider_usage_metadata():
     usage = FakeUsageService()
     client = FakeClient(response=SimpleNamespace(text="{}", usage_metadata=None))
     transport = GeminiTransport(client=client, usage_service=usage)
@@ -320,9 +350,9 @@ def test_generate_preserves_success_without_provider_usage_metadata():
 
     assert result.usage is None
     assert result.text == "{}"
-    assert usage.logged == []
-    # The budget reserved for the call is handed back when nothing is billable.
-    assert usage.released == [1]
+    assert usage.released == []
+    assert len(usage.logged) == 1
+    assert usage.logged[0]["status"] == "usage_unavailable"
 
 
 def test_provider_invocation_has_no_open_accounting_transaction(mock_db_session):
@@ -499,15 +529,47 @@ def test_failed_call_settles_the_reservation_as_a_zero_cost_failure(mock_db_sess
     assert mock_db_session.query(ApiUsage).filter_by(status="reserved").count() == 0
 
 
-def test_success_without_usage_metadata_releases_the_reservation(mock_db_session):
+def test_success_without_usage_metadata_keeps_reserved_cost_as_usage_unavailable(mock_db_session):
     _client, transport = _seeded_transport(
         mock_db_session,
         provider_call=lambda **_kwargs: SimpleNamespace(text="{}", usage_metadata=None),
     )
 
-    transport.generate_structured(_request(correlation_id="corr-release"))
+    transport.generate_structured(_request(correlation_id="corr-usage-unavailable"))
 
-    assert mock_db_session.query(ApiUsage).count() == 0
+    rows = mock_db_session.query(ApiUsage).filter_by(correlation_id="corr-usage-unavailable").all()
+    assert len(rows) == 1
+    assert rows[0].status == "usage_unavailable"
+    assert rows[0].cost == pytest.approx(GEMINI_RESERVED_COST_PER_CALL)
+
+
+def test_thoughts_tokens_are_folded_into_api_usage_output_and_cost(mock_db_session):
+    _client, transport = _seeded_transport(
+        mock_db_session,
+        provider_call=lambda **_kwargs: SimpleNamespace(
+            text="{}",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=1000,
+                cached_content_token_count=0,
+                candidates_token_count=100,
+                thoughts_token_count=400,
+                total_token_count=1500,
+            ),
+        ),
+    )
+
+    result = transport.generate_structured(_request(correlation_id="corr-thoughts"))
+
+    assert result.usage is not None
+    assert result.usage.output_tokens == 100
+    assert result.usage.thoughts_tokens == 400
+    row = mock_db_session.query(ApiUsage).filter_by(correlation_id="corr-thoughts").one()
+    assert row.status == "success"
+    assert row.output_tokens == 500
+    assert row.total_tokens == 1500
+    pricing = UsageService.PRICING[EXTRACTION_MODEL]
+    expected_cost = 1000 * pricing["input"] + 500 * pricing["output"]
+    assert row.cost == pytest.approx(expected_cost)
 
 
 def test_failure_before_the_provider_call_releases_the_reservation(mock_db_session):

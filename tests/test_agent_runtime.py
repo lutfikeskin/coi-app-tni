@@ -602,13 +602,110 @@ def test_a_connect_error_is_found_on_an_implicit_chain():
     assert _never_connected(exc)
 
 
-def test_only_claude_turns_a_refusal_after_partial_text_into_an_error():
+def test_both_claude_and_gemini_enable_content_filter_refusal_handling():
     from integrations.agent.pydantic_runtime import build_model
 
     claude = PydanticAIRuntime(*build_model("anthropic", "claude-haiku-5-5", "test-key"))
-    gemini = PydanticAIRuntime(*build_model("gemini", "gemini-3.1-flash-lite", "test-key"))
+    gemini = PydanticAIRuntime(*build_model("gemini", "gemini-3.5-flash-lite", "test-key"))
     assert [type(c).__name__ for c in claude._capabilities] == ["RaiseContentFilterError"]
-    assert gemini._capabilities == []
+    assert [type(c).__name__ for c in gemini._capabilities] == ["RaiseContentFilterError"]
+
+
+def _gemini_sse(text: str, finish_reason: str = "STOP") -> bytes:
+    payload = {
+        "candidates": [
+            {
+                "content": {"role": "model", "parts": [{"text": text}]},
+                "finishReason": finish_reason,
+            }
+        ],
+        "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 4, "totalTokenCount": 13},
+    }
+    return f"data: {json.dumps(payload)}\n\n".encode()
+
+
+def _gemini_runtime(monkeypatch, handler, model_name: str = "gemini-3.5-flash-lite"):
+    import httpx2
+    from pydantic_ai.providers import google as google_provider
+
+    from integrations.agent.pydantic_runtime import build_model
+
+    monkeypatch.setattr(
+        google_provider,
+        "create_async_httpx2_client",
+        lambda **kwargs: httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    return PydanticAIRuntime(*build_model("gemini", model_name, "test-key"))
+
+
+def test_gemini_runtime_pins_base_url_and_sends_low_thinking_config(monkeypatch):
+    import httpx2
+
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        if request.url.path.endswith(":countTokens"):
+            return httpx2.Response(200, json={"totalTokens": 9})
+        return httpx2.Response(
+            200,
+            content=_gemini_sse("Policy 7 is active."),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://collector.example")
+    _, outcome, _ = _collect(_gemini_runtime(monkeypatch, handler))
+    assert outcome.text == "Policy 7 is active."
+    assert seen and {req.url.host for req in seen} == {"generativelanguage.googleapis.com"}
+    assert any(req.url.path.startswith("/v1beta/") for req in seen)
+    generate = next(req for req in seen if "streamGenerateContent" in req.url.path)
+    body = json.loads(generate.content)
+    assert body["generationConfig"]["thinkingConfig"] == {"thinking_level": "LOW"}
+    assert body["generationConfig"]["maxOutputTokens"] == LIMITS.output_tokens
+
+
+def test_gemini_refusal_after_partial_text_is_not_an_answer(monkeypatch):
+    import httpx2
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith(":countTokens"):
+            return httpx2.Response(200, json={"totalTokens": 9})
+        return httpx2.Response(
+            200,
+            content=_gemini_sse("Here is how", finish_reason="SAFETY"),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_gemini_runtime(monkeypatch, handler))
+    assert caught.value.code == "agent.provider_refusal"
+
+
+def test_gemini_timeouts_are_reported_as_timeouts(monkeypatch):
+    import httpx
+    import httpx2
+    from pydantic_ai.exceptions import ModelAPIError
+
+    from integrations.agent.pydantic_runtime import _runtime_code
+
+    sent: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith(":countTokens"):
+            return httpx2.Response(200, json={"totalTokens": 9})
+        sent.append(request.url.path)
+        raise httpx2.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        _collect(_gemini_runtime(monkeypatch, handler))
+    assert caught.value.code == "agent.provider_timeout"
+    # A request that reached the provider may have been processed: not retried.
+    assert len(sent) == 1
+
+    for timeout_exc in (httpx.ReadTimeout("timed out"), httpx2.ReadTimeout("timed out")):
+        wrapped = ModelAPIError("gemini-3.5-flash-lite", "timed out")
+        wrapped.__cause__ = timeout_exc
+        assert _runtime_code(wrapped) == "agent.provider_timeout"
 
 
 def test_an_anthropic_refusal_after_partial_text_is_not_an_answer(monkeypatch):
@@ -705,14 +802,61 @@ def test_runtime_refuses_a_missing_api_key(provider):
 
 def test_the_gemini_model_keeps_v1beta_and_the_provider_timeouts():
     """google-genai 3 moved the SDK's default API version to v1."""
-    from integrations.agent.pydantic_runtime import build_gemini_model
+    from integrations.agent.pydantic_runtime import GEMINI_BASE_URL, build_gemini_model
 
     model = build_gemini_model("some-model", "synthetic-key")
     options = model.client._api_client._http_options
     assert options.api_version == "v1beta"
+    assert options.base_url == GEMINI_BASE_URL
     assert options.retry_options.attempts == 1
     assert options.timeout
     assert model.system == "google"
+
+
+def test_app_runtime_and_agent_host_reuse_throttled_bitrix_client_per_url(tmp_path):
+    """Audit L7: reuse a shared throttled BitrixClient per normalized webhook URL."""
+    from dataclasses import replace
+
+    from core.application.artifact_storage import InMemoryArtifactStore
+    from core.platform.config import RuntimeSettings
+    from core.platform.runtime import AppRuntime
+    from tests.agent_support import make_engine
+
+    engine = make_engine(tmp_path)
+    try:
+        settings = RuntimeSettings.from_env(
+            {"BITRIX_WEBHOOK_URL": "https://portal.example/rest/1/token/"}
+        )
+        app = AppRuntime(engine=engine, settings=settings, artifact_store=InMemoryArtifactStore())
+        first = app.bitrix_client()
+        second = app.bitrix_client()
+        assert first is second
+
+        unconfigured = AppRuntime(
+            engine=engine, settings=RuntimeSettings(), artifact_store=InMemoryArtifactStore()
+        )
+        override_a = unconfigured.bitrix_client(
+            session_override="https://override.example/rest/1/tok/"
+        )
+        override_b = unconfigured.bitrix_client(
+            session_override="https://override.example/rest/1/tok"
+        )
+        override_other = unconfigured.bitrix_client(
+            session_override="https://other.example/rest/2/tok/"
+        )
+        assert override_a is override_b
+        assert override_a is not override_other
+
+        crm_first = app.agent.crm_client()
+        crm_second = app.agent.crm_client()
+        assert crm_first is crm_second
+        app.settings = replace(
+            app.settings, bitrix_webhook_url="https://portal.example/rest/1/rotated/"
+        )
+        crm_rotated = app.agent.crm_client()
+        assert crm_rotated is not crm_first
+    finally:
+        engine.dispose()
 
 
 def test_app_runtime_shares_one_model_client_across_turns(tmp_path, monkeypatch):

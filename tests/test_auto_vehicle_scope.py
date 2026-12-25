@@ -186,7 +186,22 @@ def test_memo_checks_provider_vehicle_link_against_document(direct_row):
             "vehicle_vin": vin,
         }
     )
-    provider = ReplayProvider({request: [json.dumps(reply)]})
+    responses = {request: [json.dumps(reply)]}
+    if direct_row:
+        responses["targeted_verification"] = [
+            json.dumps(
+                [
+                    {
+                        "target_id": "target-0",
+                        "resolution": "UNCHANGED",
+                        "document_value": None,
+                        "page_number": 1,
+                        "coverage_rows": None,
+                    }
+                ]
+            )
+        ]
+    provider = ReplayProvider(responses)
     line = f"{vin} Comprehensive Deductible $500" if direct_row else "Memo summary"
     result = Extractor(provider).extract(
         build_text_pdf(["MEMORANDUM", line]), product=fixture.product, document_type="memorandum"

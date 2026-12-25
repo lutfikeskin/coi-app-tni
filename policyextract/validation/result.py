@@ -117,8 +117,8 @@ def is_known_review_reason_code(code: Any) -> bool:
     )
 
 
-# Shared core-field validation codes used by non-legacy product validators (e.g.
-# personal_auto) and always recognized when reading persisted review summaries.
+# Shared core-field and pipeline validation codes always recognized when reading
+# persisted review summaries and deriving deterministic dispositions.
 SHARED_EXTENDED_VALIDATION_CODES = register_validation_codes(
     (
         "VEHICLE_ASSIGNMENT_REQUIRED",
@@ -126,6 +126,13 @@ SHARED_EXTENDED_VALIDATION_CODES = register_validation_codes(
         "MISSING_EFFECTIVE_DATE",
         "MISSING_EXPIRATION_DATE",
         "MISSING_INSURED_NAME",
+        "INVALID_DATE_FORMAT",
+        "AMBIGUOUS_DOCUMENT_TYPE",
+        "OUTPUT_TRUNCATED",
+        "PROVIDER_REFUSED",
+        "PROVIDER_FINISH_REASON_UNEXPECTED",
+        "VERIFICATION_INCOMPLETE",
+        "MALFORMED_EXTRACTION_ROW",
     )
 )
 

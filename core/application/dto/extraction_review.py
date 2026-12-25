@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Mapping
 
 
 @dataclass(frozen=True)
@@ -96,6 +96,12 @@ class ExtractionReviewCollectionEditor:
 
 
 @dataclass(frozen=True)
+class ExtractionReviewRejectedCoverage:
+    coverage_code: str
+    reason_code: str
+
+
+@dataclass(frozen=True)
 class ExtractionReviewRead:
     """Display-safe review snapshot; never includes raw model text or PDF bytes."""
 
@@ -151,6 +157,7 @@ class ExtractionReviewRead:
     system_review_disposition: str = "REVIEW"
     system_review_priority: int = 2
     system_reason_codes: tuple[str, ...] = ()
+    rejected_coverages: tuple[ExtractionReviewRejectedCoverage, ...] = ()
 
 
 TERMINAL_REVIEW_DISPOSITIONS = frozenset({"saved", "noop_acknowledged", "discarded"})

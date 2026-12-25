@@ -773,3 +773,229 @@ def test_coverage_vehicle_vin_is_stored_in_the_same_form_as_the_vehicle_vin():
     assert by_code["COLL"]["vehicle_vin"] == "BAD-VIN"
     # A placeholder means no vehicle, as it does for vehicle rows.
     assert by_code["AUTO_LIAB_CSL"]["vehicle_vin"] is None
+
+
+def test_postprocess_and_assembly_record_observe_only_schema_quality_flags():
+    from policyextract.pipeline.extraction_postprocess import apply_parsed_extraction
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    raw = {
+        "classification": {"document_type": "declarations_page", "policy_type": "commercial_auto"},
+        "policy": {"policy_number": "CA-9001"},
+        "coverages": [],
+        "secondary_policy": {"policy_number": "CA-9002"},
+    }
+    assert apply_parsed_extraction(raw, ctx, "full_policy") is None
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    flags = result["extraction_audit"]["quality_flags"]
+    assert "missing_section:vehicles" in flags
+    assert "missing_section:drivers" in flags
+    assert "multiple_policies" in flags
+    assert "missing_carrier" in flags
+    assert "empty_coverages" in flags
+    assert "CA-9001" not in str(flags)
+    assert "CA-9002" not in str(flags)
+
+
+def test_assembly_clean_payload_has_no_schema_quality_flags():
+    from policyextract.pipeline.extraction_postprocess import apply_parsed_extraction
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    raw = {
+        "classification": {"document_type": "declarations_page", "policy_type": "commercial_auto"},
+        "policy": {
+            "carrier_name": "Example Mutual",
+            "policy_number": "CA-CLEAN-1",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+            "insured_name": "Example Trucking LLC",
+        },
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 1000000},
+            }
+        ],
+        "vehicles": [
+            {"year": 2022, "make": "Honda", "model": "Accord", "vin": "1HGCM82633A004352"}
+        ],
+        "drivers": [{"full_name": "Pat Example"}],
+    }
+    assert apply_parsed_extraction(raw, ctx, "full_policy") is None
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    assert "quality_flags" not in result["extraction_audit"]
+    assert "malformed_rows" not in result["extraction_audit"]
+    assert "product_data" not in result
+
+
+def test_assembly_isolates_malformed_rows_without_crashing_and_triggers_review():
+    from policyextract.products.commercial_auto.validators import validate_commercial_auto
+    from policyextract.validation import derive_system_review_disposition
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {
+        "policy": {
+            "carrier_name": "Example Mutual",
+            "policy_number": "CA-RECOVER-1",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+            "insured_name": "Example Trucking LLC",
+        },
+        "vehicles": [
+            "NOT_A_VEHICLE_OBJECT_SECRET_VIN",
+            {"year": 2022, "make": "Honda", "model": "Accord", "vin": "1HGCM82633A004352"},
+            {"year": 2021, "vin": ["BAD_LIST_VIN"]},
+        ],
+        "coverages": [
+            "NOT_A_COVERAGE_ROW",
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 1000000},
+            },
+            {"coverage_code": "COMP", "limits": ["NOT_A_DICT"], "deductible": 500},
+        ],
+        "drivers": [
+            12345,
+            {"full_name": "Pat Example"},
+            {"full_name": {"nested": "bad"}},
+        ],
+    }
+
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    # Valid rows survive intact.
+    assert [v["vin"] for v in result["vehicles"]] == ["1HGCM82633A004352"]
+    assert [c["coverage_code"] for c in result["coverages"]] == ["AUTO_LIAB_CSL"]
+    assert [d["full_name"] for d in result["drivers"]] == ["Pat Example"]
+
+    # Malformed rows are isolated in audit metadata without raw PII.
+    malformed = result["extraction_audit"]["malformed_rows"]
+    assert len(malformed) == 6
+    assert {(row["section"], row["index"]) for row in malformed} == {
+        ("vehicles", 0),
+        ("vehicles", 2),
+        ("coverages", 0),
+        ("coverages", 2),
+        ("drivers", 0),
+        ("drivers", 2),
+    }
+    assert "SECRET_VIN" not in str(malformed)
+    assert "malformed_extraction_row" in result["extraction_audit"]["quality_flags"]
+
+    validation = validate_commercial_auto(result)
+    assert all(f.code == "MALFORMED_EXTRACTION_ROW" and f.severity == "WARNING" for f in validation)
+    assert len(validation) == 6
+    assert derive_system_review_disposition(True, validation).disposition == "REVIEW"
+
+
+def test_assembly_records_observe_only_vin_quality_without_blocking():
+    from policyextract.products.commercial_auto.validators import validate_commercial_auto
+    from policyextract.validation import derive_system_review_disposition
+
+    ctx = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    ctx.classification = {"document_type": "declarations_page", "policy_type": "commercial_auto"}
+    ctx.extracted_data = {
+        "policy": {
+            "carrier_name": "Example Mutual",
+            "policy_number": "CA-VIN-OBS",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+            "insured_name": "Example Trucking LLC",
+        },
+        "vehicles": [
+            {"year": 2022, "make": "Ford", "model": "Transit", "vin": "11111111111111111"},
+            {"year": 2022, "make": "Honda", "model": "Accord", "vin": "1HGCM82693A004352"},
+        ],
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 1000000},
+            }
+        ],
+        "drivers": [],
+    }
+    result = assemble_extraction_result(ctx, StubPdfProcessor([""]))
+
+    assert "vin_synthetic_repeating" in result["extraction_audit"]["quality_flags"]
+    assert "vin_check_digit_mismatch" in result["extraction_audit"]["quality_flags"]
+    assert result["extraction_audit"]["vin_quality"] == {
+        "checked_count": 2,
+        "check_digit_mismatch_count": 1,
+        "check_digit_mismatch_entities": ["vehicle[1]"],
+        "synthetic_repeating_count": 1,
+        "synthetic_repeating_entities": ["vehicle[0]"],
+    }
+    assert "11111111111111111" not in str(result["extraction_audit"]["vin_quality"])
+    assert "1HGCM82693A004352" not in str(result["extraction_audit"]["vin_quality"])
+
+    validation = validate_commercial_auto(result)
+    assert list(validation) == []
+    assert derive_system_review_disposition(True, validation).disposition == "PASS"
+
+
+def test_custom_product_profile_preserves_product_data_through_postprocess_and_assembly():
+    from policyextract.pipeline.extraction_postprocess import apply_parsed_extraction
+
+    class KeyedCargoProfile:
+        policy_type = "motor_truck_cargo"
+        product_data_keys = ("cargo_commodities", "terminals")
+
+    class CustomExtractorProfile:
+        policy_type = "motor_truck_cargo"
+
+        def extract_product_data(self, raw_payload):
+            schedule = raw_payload.get("cargo_schedule")
+            return {"schedule": schedule} if schedule else None
+
+    raw = {
+        "classification": {
+            "document_type": "declarations_page",
+            "policy_type": "motor_truck_cargo",
+        },
+        "policy": {"carrier_name": "Example Mutual", "policy_number": "MTC-1"},
+        "coverages": [],
+        "vehicles": [],
+        "drivers": [],
+        "cargo_commodities": ["general_freight", "refrigerated"],
+        "terminals": [{"city": "Chicago", "limit": 250000}],
+        "cargo_schedule": {"refrigeration_breakdown": True},
+        "ignored_extra_section": {"drop": True},
+    }
+
+    ctx_keys = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    assert (
+        apply_parsed_extraction(raw, ctx_keys, "full_policy", profile=KeyedCargoProfile()) is None
+    )
+    assembled_keys = assemble_extraction_result(ctx_keys, StubPdfProcessor([""]))
+    assert assembled_keys["product_data"] == {
+        "cargo_commodities": ["general_freight", "refrigerated"],
+        "terminals": [{"city": "Chicago", "limit": 250000}],
+    }
+    assert "ignored_extra_section" not in assembled_keys
+
+    ctx_fn = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    assert (
+        apply_parsed_extraction(raw, ctx_fn, "full_policy", profile=CustomExtractorProfile())
+        is None
+    )
+    assembled_fn = assemble_extraction_result(ctx_fn, StubPdfProcessor([""]))
+    assert assembled_fn["product_data"] == {"schedule": {"refrigeration_breakdown": True}}
+
+    # Commercial Auto and Personal Auto default to empty/None so existing payloads stay unchanged.
+    ctx_ca = ExtractionContext(file_bytes=b"%PDF", file_hash="hash")
+    raw_ca = {
+        **raw,
+        "classification": {"document_type": "declarations_page", "policy_type": "commercial_auto"},
+    }
+    assert apply_parsed_extraction(raw_ca, ctx_ca, "full_policy") is None
+    assembled_ca = assemble_extraction_result(ctx_ca, StubPdfProcessor([""]))
+    assert "product_data" not in assembled_ca

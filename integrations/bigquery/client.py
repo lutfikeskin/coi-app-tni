@@ -17,7 +17,10 @@ from typing import Any
 import requests
 
 API = "https://bigquery.googleapis.com/bigquery/v2/projects"
-SCOPES = ("https://www.googleapis.com/auth/bigquery.readonly",)
+# jobs.query does not accept bigquery.readonly; this is the narrowest scope it does
+# (bigquery, cloud-platform or cloud-platform.read-only). The account's roles (BigQuery
+# Data Viewer on the dataset, Job User on the project) still decide what it reads.
+SCOPES = ("https://www.googleapis.com/auth/cloud-platform.read-only",)
 DEFAULT_TIMEOUT_SECONDS = 20.0
 # Per-request server wait (timeoutMs) and extra client socket slack so BigQuery can
 # return jobComplete=false cleanly before the HTTP socket times out.

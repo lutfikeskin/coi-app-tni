@@ -87,7 +87,7 @@ only when its tests pass.
 - [ ] Admin beta in production.
 - [x] Fix the Phase 1 code findings in [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) (H1, H2, M1, M2, M4, M5, M6, M10).
 - [x] Decide M3 (restart to disable; docs corrected) and M7 (paid tier covers the data).
-- [ ] Phase 2 findings before operator rollout (M8, M9, L4, L8, L12, L13, I10).
+- [x] Phase 2 findings before operator rollout (M8, M9, L4, L8, L12, L13, I10; completed October 5, 2026).
 
 ## Later
 
