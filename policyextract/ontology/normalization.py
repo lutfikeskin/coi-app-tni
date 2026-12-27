@@ -200,7 +200,9 @@ def enrich_statutory_policy_display(final: dict[str, Any]) -> None:
     final["policy"] = policy
 
 
-def enrich_coverage_from_registry(c: dict[str, Any]) -> dict[str, Any]:
+def enrich_coverage_from_registry(
+    c: dict[str, Any], *, row_index: int | None = None
+) -> dict[str, Any]:
     """
     Enrich one coverage row with canonical registry metadata.
 
@@ -219,7 +221,10 @@ def enrich_coverage_from_registry(c: dict[str, Any]) -> dict[str, Any]:
         return c
     reg = COVERAGE_REGISTRY.get(code)
     if not reg:
-        logger.debug("coverage_normalization: unknown coverage_code=%s", code)
+        if row_index is not None:
+            logger.debug("coverage_normalization: unknown_coverage_code row_index=%d", row_index)
+        else:
+            logger.debug("coverage_normalization: unknown_coverage_code")
         return c
 
     enriched = dict(c)

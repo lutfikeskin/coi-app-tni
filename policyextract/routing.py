@@ -185,17 +185,24 @@ def classify_policy(
     parsed = parse_json_response(response.text)
     if outcome_code == PROVIDER_FINISH_REASON_UNEXPECTED_CODE:
         logger.warning("Classification finished with unexpected reason=%s", detail_reason)
+        reason_detail = detail_reason or "UNEXPECTED"
         if not parsed:
             return {
                 "document_type": "unknown",
                 "policy_type": "unknown",
                 "confidence": "low",
                 "signals": ["classifier_finish_reason_unexpected"],
+                "classifier_finish_reason": reason_detail,
             }
         signals = list(parsed.get("signals") or [])
         if "classifier_finish_reason_unexpected" not in signals:
             signals.append("classifier_finish_reason_unexpected")
-        return {**parsed, "confidence": "low", "signals": signals}
+        return {
+            **parsed,
+            "confidence": "low",
+            "signals": signals,
+            "classifier_finish_reason": reason_detail,
+        }
     return parsed
 
 
@@ -224,9 +231,12 @@ def _pin_user_document_type(classification: dict, user_document_type: str | None
     signals = list(classification.get("signals") or [])
     if "user_selected" not in signals:
         signals.append("user_selected")
-    if inferred and inferred != user_document_type:
-        signals.append(f"document_type_disagreement:{inferred}")
     pinned = dict(classification)
+    if inferred and inferred != user_document_type:
+        marker = f"document_type_disagreement:{inferred}"
+        if marker not in signals:
+            signals.append(marker)
+        pinned["routing_document_type"] = inferred
     pinned["document_type"] = user_document_type
     pinned["signals"] = signals
     return pinned
@@ -264,7 +274,7 @@ def resolve_routing(
     policy_type_hint = infer_policy_type_hint(processor)
 
     if user_policy_type:
-        detected_doc = doc_type_hint or "declarations_page"
+        detected_doc = doc_type_hint or user_document_type or "declarations_page"
         classification = {
             "document_type": detected_doc,
             "policy_type": user_policy_type,
@@ -280,8 +290,9 @@ def resolve_routing(
             f"(document_type={detected_doc}, source={'text_hint' if doc_type_hint else 'default'})"
         )
     elif user_document_type and policy_type_hint:
+        detected_doc = doc_type_hint or user_document_type
         classification = {
-            "document_type": user_document_type,
+            "document_type": detected_doc,
             "policy_type": policy_type_hint,
             "confidence": "high",
             "signals": ["user_selected", f"text_hint:{policy_type_hint}"]

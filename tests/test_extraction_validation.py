@@ -601,6 +601,10 @@ def test_shared_reason_code_contract_codes_are_all_registered():
         "PROVIDER_FINISH_REASON_UNEXPECTED": ("WARNING", "REVIEW"),
         "VERIFICATION_INCOMPLETE": ("WARNING", "REVIEW"),
         "MALFORMED_EXTRACTION_ROW": ("WARNING", "REVIEW"),
+        "CONFLICTING_LIABILITY_LIMITS": ("WARNING", "REVIEW"),
+        "CLASSIFIER_DISAGREEMENT": ("WARNING", "REVIEW"),
+        "MULTIPLE_POLICIES_DETECTED": ("WARNING", "REVIEW"),
+        "UNMAPPED_REJECTION_REASON": ("WARNING", "REVIEW"),
     }
     for code, (severity, expected_disposition) in required_contract.items():
         assert is_known_validation_code(code), code
@@ -742,3 +746,31 @@ def test_observe_vin_quality_flags_is_observe_only_and_never_blocks():
     assert observed["flags"] == ["vin_check_digit_mismatch", "vin_synthetic_repeating"]
     assert bad_check_vin not in str(observed)
     assert repeating_vin not in str(observed)
+
+
+@pytest.mark.parametrize("product", ["commercial_auto", "personal_auto"])
+def test_unmapped_rejection_reason_emits_review_without_echoing_raw_reason(product):
+    profile = get_product_profile(product)
+    assert profile is not None
+    payload = (
+        _commercial_auto_declarations_payload()
+        if product == "commercial_auto"
+        else _personal_auto_declarations_payload()
+    )
+    payload["extraction_audit"] = {
+        "rejected_coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "reason": "unrecognized_gate_reason:SENSITIVE-REJ-777",
+            }
+        ]
+    }
+    result = profile.validate_result(payload)
+    metadata = build_validation_metadata(result)
+    assert [(f.code, f.severity, f.field_path) for f in result] == [
+        ("UNMAPPED_REJECTION_REASON", "WARNING", "extraction_audit.rejected_coverages[0]")
+    ]
+    assert "SENSITIVE-REJ-777" not in str(metadata)
+    disposition = derive_system_review_disposition(True, metadata)
+    assert disposition.disposition == "REVIEW"
+    assert disposition.reason_codes == ("UNMAPPED_REJECTION_REASON",)

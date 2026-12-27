@@ -1,5 +1,8 @@
 import contextlib
+import copy
+import math
 import time
+from collections.abc import Mapping
 
 from policyextract._logging import logger
 from policyextract._redaction import error_summary, short_hash
@@ -27,7 +30,6 @@ from policyextract.providers.base import (
     OUTPUT_TRUNCATED_CODE,
     PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
     PROVIDER_REFUSED_CODE,
-    VERIFICATION_INCOMPLETE_CODE,
     ExtractionProvider,
     classify_generation_outcome,
 )
@@ -44,6 +46,16 @@ from policyextract.validation import (
     ValidationResult,
     build_validation_metadata,
     derive_system_review_from_payload,
+)
+from policyextract.validation.rules import (
+    AMBIGUOUS_DOCUMENT_TYPE,
+    AMBIGUOUS_DOCUMENT_TYPES,
+    MULTIPLE_POLICIES_DETECTED,
+    validate_classifier_disagreement,
+    validate_liability_conflicts,
+    validate_malformed_rows,
+    validate_pipeline_audit_findings,
+    validate_product_disagreement,
 )
 
 from .cache_version import (
@@ -305,6 +317,14 @@ class ExtractionPipeline:
                 classify_fn=lambda: self._classify(ctx, uploaded_file),
             )
             ctx.classification = decision.classification
+            if decision.classification.get("classifier_finish_reason") or (
+                "classifier_finish_reason_unexpected"
+                in (decision.classification.get("signals") or [])
+            ):
+                ctx.usage_metadata.setdefault(
+                    "classifier_finish_reason",
+                    str(decision.classification.get("classifier_finish_reason") or "UNEXPECTED"),
+                )
             extraction_goal = effective_extraction_goal(decision)
             self._record_run_step(
                 ctx,
@@ -426,6 +446,7 @@ class ExtractionPipeline:
                 extraction_goal,
                 user_policy_type=user_policy_type,
                 user_document_type=user_document_type,
+                profile=profile,
             )
             if post_error:
                 outcome = unknown_policy_outcome(self._observer, ctx, started_at)
@@ -445,11 +466,31 @@ class ExtractionPipeline:
                 duration_ms=_elapsed_ms(post_started),
             )
             if extraction_goal == "endorsement_summary":
+                endorsement_audit: dict[str, object] = {
+                    "errors": list(ctx.errors),
+                    "classification_warnings": list(ctx.classification_warnings),
+                }
+                if ctx.user_selected_policy_type:
+                    endorsement_audit["user_selected_policy_type"] = ctx.user_selected_policy_type
+                if ctx.user_selected_document_type:
+                    endorsement_audit["user_selected_document_type"] = (
+                        ctx.user_selected_document_type
+                    )
+                malformed_rows = list(ctx.usage_metadata.get("malformed_rows") or [])
+                if malformed_rows:
+                    endorsement_audit["malformed_rows"] = malformed_rows
+                schema_flags = list(ctx.usage_metadata.get("schema_quality_flags") or [])
+                if schema_flags:
+                    endorsement_audit["quality_flags"] = schema_flags
                 final_result = {
                     "classification": ctx.classification,
                     "endorsement": ctx.extracted_data.get("endorsement", {}),
                     "policy_data_source": "endorsement_summary",
+                    "extraction_audit": endorsement_audit,
                 }
+                product_data = ctx.extracted_data.get("product_data")
+                if isinstance(product_data, Mapping) and product_data:
+                    final_result["product_data"] = copy.deepcopy(dict(product_data))
             else:
                 assembly_started = time.perf_counter()
                 final_result = assemble_extraction_result(ctx, processor)
@@ -486,6 +527,21 @@ class ExtractionPipeline:
             if unexpected_finish_reason is not None:
                 final_result.setdefault("extraction_audit", {})["provider_finish_reason"] = (
                     unexpected_finish_reason
+                )
+            if ctx.usage_metadata.get("classifier_finish_reason"):
+                final_result.setdefault("extraction_audit", {}).setdefault(
+                    "classifier_finish_reason",
+                    str(ctx.usage_metadata["classifier_finish_reason"]),
+                )
+            if ctx.usage_metadata.get("classifier_disagreements"):
+                final_result.setdefault("extraction_audit", {}).setdefault(
+                    "classifier_disagreements",
+                    copy.deepcopy(list(ctx.usage_metadata["classifier_disagreements"])),
+                )
+            if ctx.usage_metadata.get("multiple_policies_detected"):
+                final_result.setdefault("extraction_audit", {}).setdefault(
+                    "multiple_policies_detected",
+                    copy.deepcopy(ctx.usage_metadata["multiple_policies_detected"]),
                 )
 
             # Validation must use the profile selected by routing.  The
@@ -625,6 +681,8 @@ class ExtractionPipeline:
             outcome_code, detail_reason = classify_generation_outcome(response)
             if outcome_code in {OUTPUT_TRUNCATED_CODE, PROVIDER_REFUSED_CODE}:
                 raise _ProviderOutcomeAbort(outcome_code, detail_reason)
+            if outcome_code == PROVIDER_FINISH_REASON_UNEXPECTED_CODE:
+                ctx.usage_metadata["classifier_finish_reason"] = detail_reason or "UNEXPECTED"
 
         call = {
             "uploaded_file": uploaded_file,
@@ -712,13 +770,50 @@ class ExtractionPipeline:
                 audit = cached_result.setdefault("extraction_audit", {})
                 if isinstance(audit, dict):
                     warnings = list(audit.get("classification_warnings") or [])
-                    warnings.append(warning)
+                    if warning not in warnings:
+                        warnings.append(warning)
                     audit["classification_warnings"] = warnings
             effective_classification["policy_type"] = selected_policy_type
             effective_classification["confidence"] = "high"
             audit = cached_result.setdefault("extraction_audit", {})
             if isinstance(audit, dict):
                 audit["user_selected_policy_type"] = selected_policy_type
+
+        selected_document_type = ctx.user_selected_document_type
+        model_document_type = cached_classification.get("document_type")
+        if selected_document_type:
+            if model_document_type and model_document_type != selected_document_type:
+                effective_classification["model_document_type"] = model_document_type
+                warning = (
+                    f"Model document type ({model_document_type}) differs from "
+                    f"user-selected ({selected_document_type})."
+                )
+                ctx.classification_warnings.append(warning)
+                signals = list(effective_classification.get("signals") or [])
+                marker = f"document_type_disagreement:{model_document_type}"
+                if marker not in signals:
+                    signals.append(marker)
+                effective_classification["signals"] = signals
+                audit = cached_result.setdefault("extraction_audit", {})
+                if isinstance(audit, dict):
+                    warnings = list(audit.get("classification_warnings") or [])
+                    if warning not in warnings:
+                        warnings.append(warning)
+                    audit["classification_warnings"] = warnings
+                    disagreements = list(audit.get("classifier_disagreements") or [])
+                    entry = {
+                        "field": "document_type",
+                        "source": "model",
+                        "observed": str(model_document_type),
+                        "selected": selected_document_type,
+                    }
+                    if entry not in disagreements:
+                        disagreements.append(entry)
+                    audit["classifier_disagreements"] = disagreements
+            effective_classification["document_type"] = selected_document_type
+            audit = cached_result.setdefault("extraction_audit", {})
+            if isinstance(audit, dict):
+                audit["user_selected_document_type"] = selected_document_type
 
         cached_result["classification"] = effective_classification
         ctx.classification = effective_classification
@@ -818,39 +913,86 @@ class ExtractionPipeline:
         return profile
 
     @staticmethod
-    def _pipeline_validation_findings(final_result: dict) -> tuple[ValidationFinding, ...]:
+    def _pipeline_validation_findings(
+        final_result: dict,
+        ctx: ExtractionContext | None = None,
+        *,
+        include_shared_rules: bool = False,
+    ) -> tuple[ValidationFinding, ...]:
         """Deterministic pipeline-level findings persisted across re-validation and cache hits."""
-        audit = final_result.get("extraction_audit")
-        if not isinstance(audit, dict):
-            return ()
         findings: list[ValidationFinding] = []
-        if audit.get("provider_finish_reason"):
-            findings.append(
-                ValidationFinding(
-                    severity="WARNING",
-                    code=PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
-                    field_path="provider.finish_reason",
-                    entity_key=None,
-                    message=(
-                        "The provider finished with an unexpected status; "
-                        "review the extracted fields."
-                    ),
+        validate_pipeline_audit_findings(final_result, ctx, findings)
+        validate_classifier_disagreement(final_result, ctx, findings)
+        validate_liability_conflicts(final_result, findings)
+        if include_shared_rules:
+            validate_product_disagreement(final_result, ctx, findings)
+            validate_malformed_rows(final_result, findings)
+            cls = final_result.get("classification")
+            cls_map = cls if isinstance(cls, dict) else {}
+            doc = str(cls_map.get("document_type") or "").strip().lower()
+            source = final_result.get("policy_data_source")
+            observed = set()
+            for key in ("model_document_type", "routing_document_type"):
+                val = cls_map.get(key)
+                if isinstance(val, str) and val.strip():
+                    observed.add(val.strip().lower())
+            for sig in cls_map.get("signals") or []:
+                if isinstance(sig, str) and sig.startswith("document_type_disagreement:"):
+                    suffix = sig.split(":", 1)[1].strip().lower()
+                    if suffix:
+                        observed.add(suffix)
+            audit = final_result.get("extraction_audit")
+            audit_map = audit if isinstance(audit, dict) else {}
+            for entry in audit_map.get("classifier_disagreements") or []:
+                if isinstance(entry, Mapping) and entry.get("field") == "document_type":
+                    val = entry.get("observed")
+                    if isinstance(val, str) and val.strip():
+                        observed.add(val.strip().lower())
+            if doc in AMBIGUOUS_DOCUMENT_TYPES or bool(observed & AMBIGUOUS_DOCUMENT_TYPES):
+                findings.append(
+                    ValidationFinding(
+                        severity="WARNING",
+                        code="AMBIGUOUS_DOCUMENT_TYPE",
+                        field_path="classification.document_type",
+                        entity_key="classification[0]",
+                        message=AMBIGUOUS_DOCUMENT_TYPE,
+                    )
                 )
-            )
-        if audit.get("verification_incomplete"):
-            findings.append(
-                ValidationFinding(
-                    severity="WARNING",
-                    code=VERIFICATION_INCOMPLETE_CODE,
-                    field_path="verification",
-                    entity_key=None,
-                    message=(
-                        "Targeted verification did not complete for all eligible fields; "
-                        "review required."
-                    ),
+            if (
+                source not in {"coi_summary", "endorsement_summary"}
+                and doc not in {"certificate_of_insurance", "memorandum", "endorsement"}
+                and (
+                    bool(audit_map.get("multiple_policies_detected"))
+                    or "multiple_policies" in (audit_map.get("quality_flags") or [])
                 )
-            )
+            ):
+                findings.append(
+                    ValidationFinding(
+                        severity="WARNING",
+                        code="MULTIPLE_POLICIES_DETECTED",
+                        field_path="extraction_audit.multiple_policies_detected",
+                        entity_key="policy[0]",
+                        message=MULTIPLE_POLICIES_DETECTED,
+                    )
+                )
         return tuple(findings)
+
+    @staticmethod
+    def _merge_unique_findings(
+        primary: tuple[ValidationFinding, ...],
+        extra: tuple[ValidationFinding, ...],
+    ) -> tuple[ValidationFinding, ...]:
+        merged = list(primary)
+        seen = {
+            (item.severity, item.code, item.field_path, item.entity_key, item.message)
+            for item in primary
+        }
+        for item in extra:
+            key = (item.severity, item.code, item.field_path, item.entity_key, item.message)
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+        return tuple(merged)
 
     def _apply_deterministic_validation(
         self,
@@ -861,9 +1003,11 @@ class ExtractionPipeline:
         """Attach M9 metadata and return the exact result used for eligibility."""
         if not isinstance(final_result, dict):
             return ValidationResult()
-        pipeline_findings = self._pipeline_validation_findings(final_result)
         validate_result = getattr(profile, "validate_result", None) if profile is not None else None
         if not callable(validate_result):
+            pipeline_findings = self._pipeline_validation_findings(
+                final_result, ctx, include_shared_rules=True
+            )
             if not pipeline_findings:
                 return ValidationResult()
             result = ValidationResult(pipeline_findings)
@@ -875,13 +1019,18 @@ class ExtractionPipeline:
                 metadata={"count": len(result)},
             )
             return result
+        pipeline_findings = self._pipeline_validation_findings(
+            final_result, ctx, include_shared_rules=False
+        )
         result = validate_result(final_result, ctx, None)
         if result is None:
             result = ValidationResult()
         elif not isinstance(result, ValidationResult):
             result = ValidationResult(tuple(result))
         if pipeline_findings:
-            result = ValidationResult(tuple(result.findings) + pipeline_findings)
+            result = ValidationResult(
+                self._merge_unique_findings(tuple(result.findings), pipeline_findings)
+            )
         final_result["validation"] = build_validation_metadata(result)
         self._record_run_step(
             ctx,
@@ -912,27 +1061,40 @@ class ExtractionPipeline:
             last_call = 0
         return max(0, cumulative - before, last_call)
 
+    def _unavailable_call_reserved_cost(self, response=None) -> float:
+        """Return the per-call reserved cost retained when provider usage is unavailable."""
+        for source, attr in (
+            (response, "reserved_cost"),
+            (self._usage_meter, "reserved_cost"),
+            (self._usage_meter, "cost_per_call_usd"),
+        ):
+            raw = getattr(source, attr, None)
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw):
+                return max(0.0, float(raw))
+        return 0.0
+
     def _response_usage_metadata(self, response, *, latency_ms: int, retries: int) -> dict:
         usage = getattr(response, "usage", None)
-        input_tokens = self._safe_nonnegative_int(
-            getattr(usage, "input_tokens", 0) if usage is not None else 0
-        )
+        if usage is None:
+            return {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "output_tokens": 0,
+                "thoughts_tokens": 0,
+                "total_tokens": 0,
+                "cost": self._unavailable_call_reserved_cost(response),
+                "latency_ms": self._safe_nonnegative_int(latency_ms),
+                "retries": self._safe_nonnegative_int(retries),
+            }
+        input_tokens = self._safe_nonnegative_int(getattr(usage, "input_tokens", 0))
         cached_input_tokens = min(
             input_tokens,
-            self._safe_nonnegative_int(
-                getattr(usage, "cached_input_tokens", 0) if usage is not None else 0
-            ),
+            self._safe_nonnegative_int(getattr(usage, "cached_input_tokens", 0)),
         )
-        output_tokens = self._safe_nonnegative_int(
-            getattr(usage, "output_tokens", 0) if usage is not None else 0
-        )
-        thoughts_tokens = self._safe_nonnegative_int(
-            getattr(usage, "thoughts_tokens", 0) if usage is not None else 0
-        )
+        output_tokens = self._safe_nonnegative_int(getattr(usage, "output_tokens", 0))
+        thoughts_tokens = self._safe_nonnegative_int(getattr(usage, "thoughts_tokens", 0))
         billable_output_tokens = output_tokens + thoughts_tokens
-        total_tokens = self._safe_nonnegative_int(
-            getattr(usage, "total_tokens", 0) if usage is not None else 0
-        )
+        total_tokens = self._safe_nonnegative_int(getattr(usage, "total_tokens", 0))
         if not total_tokens:
             total_tokens = input_tokens + billable_output_tokens
         model = str(getattr(response, "model", None) or EXTRACTION_MODEL)
@@ -954,18 +1116,34 @@ class ExtractionPipeline:
             "retries": self._safe_nonnegative_int(retries),
         }
 
-    def _verification_target_cap_exceeded(
+    @staticmethod
+    def _append_verification_incomplete_reasons(
+        final_result: dict,
+        reasons: tuple[str, ...] | list[str],
+    ) -> None:
+        if not reasons:
+            return
+        audit = final_result.setdefault("extraction_audit", {})
+        if not isinstance(audit, dict):
+            return
+        existing = list(audit.get("verification_incomplete") or [])
+        for reason in reasons:
+            if reason and reason not in existing:
+                existing.append(reason)
+        audit["verification_incomplete"] = existing
+
+    def _verification_target_cap_status(
         self,
         final_result: dict,
         initial_validation: ValidationResult,
         targets: tuple,
         target_fn,
-    ) -> bool:
-        """Return True when more than 12 eligible targets existed (verification cap hit)."""
+    ) -> str | None:
+        """Return an incomplete-reason token when verification cap is exceeded or fails."""
         if len(targets) > _TARGETED_VERIFICATION_MAX_TARGETS:
-            return True
+            return "target_cap_exceeded"
         if len(targets) < _TARGETED_VERIFICATION_MAX_TARGETS:
-            return False
+            return None
         selected_paths = {getattr(target, "field_path", None) for target in targets}
         selected_cov_codes: set[str] = set()
         for target in targets:
@@ -1017,9 +1195,31 @@ class ExtractionPipeline:
             overflow = tuple(target_fn(remaining_payload, remaining_findings))
         except self._reraise:
             raise
-        except Exception:
-            return False
-        return bool(overflow)
+        except Exception as exc:
+            logger.warning(
+                "Targeted verification overflow detection failed: %s",
+                error_summary(exc),
+            )
+            return "target_cap_check_failed"
+        return "target_cap_exceeded" if overflow else None
+
+    def _verification_target_cap_exceeded(
+        self,
+        final_result: dict,
+        initial_validation: ValidationResult,
+        targets: tuple,
+        target_fn,
+    ) -> bool:
+        """Return True when more than 12 eligible targets existed or cap check failed."""
+        return (
+            self._verification_target_cap_status(
+                final_result,
+                initial_validation,
+                targets,
+                target_fn,
+            )
+            is not None
+        )
 
     def _run_targeted_verification(
         self,
@@ -1041,8 +1241,33 @@ class ExtractionPipeline:
             targets = tuple(target_fn(final_result, initial_validation))
         except self._reraise:
             raise
-        except Exception:
-            targets = ()
+        except Exception as exc:
+            logger.warning(
+                "Targeted verification target selection failed: %s",
+                error_summary(exc),
+            )
+            self._append_verification_incomplete_reasons(final_result, ("target_selection_failed",))
+            final_validation = self._apply_deterministic_validation(final_result, ctx, profile)
+            final_result["verification"] = metadata_fn(
+                (),
+                used_in_current_run=False,
+                status="unusable_output",
+            )
+            verification = final_result["verification"]
+            self._record_run_step(
+                ctx,
+                "targeted_verification",
+                "unusable_output",
+                metadata={
+                    "target_count": verification["target_count"],
+                    "call_count": verification["call_count"],
+                    "corrected_count": verification["corrected_count"],
+                    "latency_ms": verification["usage"]["latency_ms"],
+                    "retries": verification["usage"]["retries"],
+                },
+                duration_ms=verification["usage"]["latency_ms"],
+            )
+            return final_validation
         if not targets:
             final_result["verification"] = metadata_fn(
                 (),
@@ -1051,7 +1276,7 @@ class ExtractionPipeline:
             )
             return initial_validation
 
-        target_cap_exceeded = self._verification_target_cap_exceeded(
+        target_cap_reason = self._verification_target_cap_status(
             final_result,
             initial_validation,
             targets,
@@ -1064,11 +1289,9 @@ class ExtractionPipeline:
         apply_fn = getattr(profile, "apply_targeted_verification", None)
         if not callable(request_fn) or not callable(apply_fn):
             incomplete_reasons = ["unusable_output"]
-            if target_cap_exceeded:
-                incomplete_reasons.append("target_cap_exceeded")
-            final_result.setdefault("extraction_audit", {})["verification_incomplete"] = (
-                incomplete_reasons
-            )
+            if target_cap_reason:
+                incomplete_reasons.append(target_cap_reason)
+            self._append_verification_incomplete_reasons(final_result, incomplete_reasons)
             final_result["verification"] = metadata_fn(
                 targets,
                 used_in_current_run=False,
@@ -1151,15 +1374,20 @@ class ExtractionPipeline:
                         self._safe_nonnegative_int(self._provider.retries_for(ctx.correlation_id)),
                     )
 
+        unresolved_count = (
+            int(getattr(application, "unresolved_count", 0))
+            if application is not None and getattr(application, "accepted", False)
+            else 0
+        )
         incomplete_reasons = []
         if status in {"provider_failed", "unusable_output"}:
             incomplete_reasons.append(status)
-        if target_cap_exceeded:
-            incomplete_reasons.append("target_cap_exceeded")
+        if unresolved_count > 0:
+            incomplete_reasons.append("unresolved_targets")
+        if target_cap_reason:
+            incomplete_reasons.append(target_cap_reason)
         if incomplete_reasons:
-            final_result.setdefault("extraction_audit", {})["verification_incomplete"] = (
-                incomplete_reasons
-            )
+            self._append_verification_incomplete_reasons(final_result, incomplete_reasons)
 
         final_validation = self._apply_deterministic_validation(final_result, ctx, profile)
         final_result["verification"] = metadata_fn(
@@ -1177,11 +1405,7 @@ class ExtractionPipeline:
                 if application is not None and getattr(application, "accepted", False)
                 else 0
             ),
-            unresolved_count=(
-                int(getattr(application, "unresolved_count", 0))
-                if application is not None and getattr(application, "accepted", False)
-                else 0
-            ),
+            unresolved_count=unresolved_count,
             corrections=(
                 getattr(application, "corrections", ())
                 if application is not None and getattr(application, "accepted", False)
@@ -1386,6 +1610,16 @@ class ExtractionPipeline:
             ctx.usage_metadata["model_version"] = model_version.strip()
         usage = getattr(response, "usage", None)
         if usage is None:
+            reserved_cost = self._unavailable_call_reserved_cost(response)
+            ctx.usage_metadata["usage_unavailable_calls"] = (
+                self._safe_nonnegative_int(ctx.usage_metadata.get("usage_unavailable_calls")) + 1
+            )
+            ctx.usage_metadata["usage_unavailable_cost"] = (
+                float(ctx.usage_metadata.get("usage_unavailable_cost") or 0.0) + reserved_cost
+            )
+            ctx.usage_metadata["cost"] = (
+                float(ctx.usage_metadata.get("cost") or 0.0) + reserved_cost
+            )
             return
         input_tokens = self._safe_nonnegative_int(getattr(usage, "input_tokens", 0))
         cached_tokens = min(

@@ -646,3 +646,94 @@ def test_extract_profile_product_data_defaults_to_none_for_auto_and_supports_cus
     assert extract_profile_product_data(MethodProfile(), raw) == {"from_method": "gold"}
     with pytest.raises(TypeError, match="mapping or None"):
         extract_profile_product_data(BadProfile(), raw)
+
+
+def test_custom_endorsement_profile_preserves_product_data_through_runner(tmp_path):
+    from unittest.mock import patch
+
+    from policyextract.hooks import FileResultCache
+    from policyextract.pipeline.runner import ExtractionPipeline
+    from policyextract.providers.base import OpaqueDocumentReference, StructuredGenerationResult
+    from policyextract.testing.synthetic_pdf import build_text_pdf
+
+    class EndorsementExtensionProfile:
+        policy_type = "commercial_auto"
+        product_data_keys = ("endorsement_schedule",)
+
+        def compact_registry_json(self):
+            return COMMERCIAL_AUTO_PROFILE.compact_registry_json()
+
+        def response_schema(self, extraction_goal: str):
+            return COMMERCIAL_AUTO_PROFILE.response_schema(extraction_goal)
+
+        def build_prompt(self, extraction_goal: str, **kwargs):
+            return COMMERCIAL_AUTO_PROFILE.build_prompt(extraction_goal, **kwargs)
+
+        def validate_result(self, final_result, context=None, processor=None):
+            return COMMERCIAL_AUTO_PROFILE.validate_result(final_result, context, processor)
+
+    class StubProvider:
+        def __init__(self):
+            self.calls = 0
+
+        def upload_document(self, file_bytes: bytes):
+            return OpaqueDocumentReference("doc-end")
+
+        def delete_document(self, document):
+            return None
+
+        def retries_for(self, correlation_id: str) -> int:
+            return 0
+
+        def last_call_retries(self) -> int:
+            return 0
+
+        def generate_structured(self, request):
+            self.calls += 1
+            return StructuredGenerationResult(
+                text=json.dumps(
+                    {
+                        "parent_policy_number": "CA-END-100",
+                        "endorsement_type": "vehicle_add",
+                        "endorsement_form_number": "CA 99 10",
+                        "effective_date": "2026-02-01",
+                        "changes_summary": "Adds scheduled tractor",
+                        "endorsement_schedule": {"unit_count": 2, "form_edition": "10 13"},
+                    }
+                ),
+                finish_reason="STOP",
+            )
+
+    pdf_bytes = build_text_pdf(
+        [
+            "COMMERCIAL AUTO ENDORSEMENT",
+            "Form CA 99 10",
+            "Policy Number CA-END-100",
+        ]
+    )
+    provider = StubProvider()
+    cache = FileResultCache(tmp_path / "cache")
+    custom_profile = EndorsementExtensionProfile()
+    pipeline = ExtractionPipeline(provider, cache=cache)
+
+    with patch("policyextract.pipeline.runner.get_product_profile", return_value=custom_profile):
+        fresh, usage_fresh, err_fresh = pipeline.run(
+            pdf_bytes,
+            user_policy_type="commercial_auto",
+            user_document_type="endorsement",
+        )
+        cached, usage_cached, err_cached = pipeline.run(
+            pdf_bytes,
+            user_policy_type="commercial_auto",
+            user_document_type="endorsement",
+        )
+
+    assert err_fresh is None
+    assert err_cached is None
+    assert usage_fresh["source"] == "api"
+    assert usage_cached["source"] == "cache"
+    assert provider.calls == 1
+    assert fresh["product_data"] == {
+        "endorsement_schedule": {"unit_count": 2, "form_edition": "10 13"}
+    }
+    assert cached["product_data"] == fresh["product_data"]

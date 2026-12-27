@@ -35,10 +35,15 @@ from policyextract.ontology.registry import (
     COVERAGE_REASON_STRUCTURE_MISMATCH,
     COVERAGE_REASON_UNKNOWN_CODE,
     COVERAGE_REGISTRY,
+    NON_TRUCKING_CODES,
     coverage_rejection_reason_code,
     is_coverage_allowed_for_policy_type,
 )
 from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
+from policyextract.providers.base import (
+    PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
+    VERIFICATION_INCOMPLETE_CODE,
+)
 
 from .result import ValidationFinding, ValidationResult
 
@@ -71,8 +76,25 @@ AMBIGUOUS_DOCUMENT_TYPE = "Document type is ambiguous or non-bound and requires 
 MALFORMED_EXTRACTION_ROW = (
     "One or more extracted rows had an invalid structure and were isolated for review."
 )
+CONFLICTING_LIABILITY_LIMITS = "Conflicting auto liability limit structures (CSL and split BI/PD) were extracted and require review."
+CLASSIFIER_DISAGREEMENT = (
+    "Classifier or document-type hints disagreed with the selected document classification."
+)
+MULTIPLE_POLICIES_DETECTED = (
+    "Full-policy extraction detected evidence of multiple distinct policies and requires review."
+)
+UNMAPPED_REJECTION_REASON = (
+    "A rejected coverage entry carried an unrecognized rejection reason and requires review."
+)
+PROVIDER_FINISH_REASON_UNEXPECTED = (
+    "The provider finished with an unexpected status; review the extracted fields."
+)
+VERIFICATION_INCOMPLETE = (
+    "Targeted verification did not complete for all eligible fields; review required."
+)
 
 NULLISH_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
+_HNOA_AUTO_LIABILITY_CODES = frozenset({"HIRED_AUTO", "NON_OWNED_AUTO"})
 LIMIT_KEYS = frozenset(
     {"per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate"}
 )
@@ -329,6 +351,34 @@ def validate_required_fields(
                 )
 
 
+def _observed_document_types(result: Mapping[str, Any], context: Any) -> set[str]:
+    """Collect document-type evidence preserved from routing, text hints, or model output."""
+    observed: set[str] = set()
+    cls = classification(result, context)
+    for key in ("model_document_type", "routing_document_type"):
+        value = cls.get(key)
+        if isinstance(value, str) and value.strip():
+            observed.add(value.strip().lower())
+    for signal in as_list(cls.get("signals")):
+        if not isinstance(signal, str):
+            continue
+        if signal.startswith("document_type_disagreement:"):
+            suffix = signal.split(":", 1)[1].strip().lower()
+            if suffix:
+                observed.add(suffix)
+        elif signal.startswith("text_hint:"):
+            suffix = signal.split(":", 1)[1].strip().lower()
+            if suffix in AMBIGUOUS_DOCUMENT_TYPES:
+                observed.add(suffix)
+    audit = as_dict(result.get("extraction_audit"))
+    for entry in as_list(audit.get("classifier_disagreements")):
+        if isinstance(entry, Mapping) and entry.get("field") == "document_type":
+            value = entry.get("observed")
+            if isinstance(value, str) and value.strip():
+                observed.add(value.strip().lower())
+    return observed
+
+
 def validate_document_type(
     result: Mapping[str, Any],
     context: Any,
@@ -337,7 +387,9 @@ def validate_document_type(
 ) -> None:
     """Flag ambiguous or non-bound document types so they cannot silently pass."""
     document = document_type(result, context, rules).strip().lower()
-    if document in AMBIGUOUS_DOCUMENT_TYPES:
+    if document in AMBIGUOUS_DOCUMENT_TYPES or bool(
+        _observed_document_types(result, context) & AMBIGUOUS_DOCUMENT_TYPES
+    ):
         findings.append(
             finding(
                 "AMBIGUOUS_DOCUMENT_TYPE",
@@ -523,6 +575,15 @@ def rejected_coverage_findings(
             )
         return
     if reason_code not in _REJECTION_FINDINGS:
+        findings.append(
+            finding(
+                "UNMAPPED_REJECTION_REASON",
+                field_path,
+                entity_key,
+                UNMAPPED_REJECTION_REASON,
+                severity="WARNING",
+            )
+        )
         return
     code, message, names_code_field = _REJECTION_FINDINGS[reason_code]
     findings.append(
@@ -837,6 +898,160 @@ def validate_product_disagreement(
         )
 
 
+def validate_classifier_disagreement(
+    result: Mapping[str, Any], context: Any, findings: list[ValidationFinding]
+) -> None:
+    """Flag persisted classifier or text-hint disagreement with selected document classification."""
+    audit = as_dict(result.get("extraction_audit"))
+    cls = classification(result, context)
+    current_doc = cls.get("document_type")
+    has_disagreement = any(
+        isinstance(entry, Mapping) for entry in as_list(audit.get("classifier_disagreements"))
+    )
+    if not has_disagreement:
+        for signal in as_list(cls.get("signals")):
+            if isinstance(signal, str) and signal.startswith("document_type_disagreement:"):
+                if signal.split(":", 1)[1].strip():
+                    has_disagreement = True
+                    break
+            elif isinstance(signal, str) and signal.startswith("text_hint:"):
+                hint = signal.split(":", 1)[1].strip().lower()
+                if (
+                    hint in AMBIGUOUS_DOCUMENT_TYPES
+                    and str(current_doc or "").strip().lower() != hint
+                ):
+                    has_disagreement = True
+                    break
+    if not has_disagreement:
+        for key in ("model_document_type", "routing_document_type"):
+            observed = cls.get(key)
+            if (
+                is_present(observed)
+                and str(observed).strip().lower() != str(current_doc or "").strip().lower()
+            ):
+                has_disagreement = True
+                break
+    if has_disagreement:
+        findings.append(
+            finding(
+                "CLASSIFIER_DISAGREEMENT",
+                "classification.document_type",
+                "classification[0]",
+                CLASSIFIER_DISAGREEMENT,
+                severity="WARNING",
+            )
+        )
+
+
+def validate_liability_conflicts(
+    result: Mapping[str, Any], findings: list[ValidationFinding]
+) -> None:
+    """Flag contradictory primary auto liability limits (CSL alongside split BI/PD)."""
+    audit = as_dict(result.get("extraction_audit"))
+    has_audit_conflict = any(
+        isinstance(entry, Mapping) for entry in as_list(audit.get("liability_conflicts"))
+    )
+    has_primary_csl = False
+    has_primary_split_or_pd = False
+    for coverage in as_list(result.get("coverages")):
+        if not isinstance(coverage, Mapping):
+            continue
+        code = coverage.get("coverage_code")
+        if code in _HNOA_AUTO_LIABILITY_CODES or code in NON_TRUCKING_CODES:
+            continue
+        if code == "AUTO_LIAB_CSL" or (
+            coverage.get("family") == "auto_liability"
+            and not code
+            and coverage.get("limit_structure") == "csl"
+        ):
+            has_primary_csl = True
+        elif code in {"AUTO_LIAB_BI", "AUTO_LIAB_PD"} or (
+            coverage.get("family") == "auto_liability"
+            and coverage.get("limit_structure") == "split"
+        ):
+            has_primary_split_or_pd = True
+    if has_audit_conflict or (has_primary_csl and has_primary_split_or_pd):
+        findings.append(
+            finding(
+                "CONFLICTING_LIABILITY_LIMITS",
+                "extraction_audit.liability_conflicts",
+                "policy[0]",
+                CONFLICTING_LIABILITY_LIMITS,
+                severity="WARNING",
+            )
+        )
+
+
+def validate_multiple_policies(
+    result: Mapping[str, Any],
+    context: Any,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    """Flag evidence of multiple distinct policies in a full-policy extraction."""
+    document = document_type(result, context, rules)
+    if is_coi(result, document) or _is_endorsement(result, document):
+        return
+    audit = as_dict(result.get("extraction_audit"))
+    detected = audit.get("multiple_policies_detected")
+    quality_flags = as_list(audit.get("quality_flags"))
+    if bool(detected) or "multiple_policies" in quality_flags:
+        findings.append(
+            finding(
+                "MULTIPLE_POLICIES_DETECTED",
+                "extraction_audit.multiple_policies_detected",
+                "policy[0]",
+                MULTIPLE_POLICIES_DETECTED,
+                severity="WARNING",
+            )
+        )
+
+
+def validate_pipeline_audit_findings(
+    result: Mapping[str, Any], context: Any, findings: list[ValidationFinding]
+) -> None:
+    """Surface persisted provider finish-reason and incomplete-verification audit flags."""
+    audit = as_dict(result.get("extraction_audit"))
+    if audit.get("provider_finish_reason"):
+        findings.append(
+            ValidationFinding(
+                severity="WARNING",
+                code=PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
+                field_path="provider.finish_reason",
+                entity_key=None,
+                message=PROVIDER_FINISH_REASON_UNEXPECTED,
+            )
+        )
+    cls = classification(result, context)
+    if audit.get("classifier_finish_reason") or (
+        "classifier_finish_reason_unexpected" in as_list(cls.get("signals"))
+    ):
+        findings.append(
+            ValidationFinding(
+                severity="WARNING",
+                code=PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
+                field_path="classification.finish_reason",
+                entity_key="classification[0]",
+                message=PROVIDER_FINISH_REASON_UNEXPECTED,
+            )
+        )
+    verification = as_dict(result.get("verification"))
+    unresolved = verification.get("unresolved_count")
+    has_unresolved = (
+        isinstance(unresolved, int) and not isinstance(unresolved, bool) and unresolved > 0
+    )
+    if audit.get("verification_incomplete") or has_unresolved:
+        findings.append(
+            ValidationFinding(
+                severity="WARNING",
+                code=VERIFICATION_INCOMPLETE_CODE,
+                field_path="verification",
+                entity_key=None,
+                message=VERIFICATION_INCOMPLETE,
+            )
+        )
+
+
 def validate_malformed_rows(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
     """Emit WARNING findings for rows isolated during assembly recovery."""
     audit = as_dict(result.get("extraction_audit"))
@@ -924,7 +1139,11 @@ def validate_with_rules(
     validate_vehicle_references(result, valid_vins, rules, findings)
     validate_duplicate_vins(result, findings)
     validate_duplicate_coverages(result, rules, findings)
+    validate_liability_conflicts(result, findings)
     validate_product_disagreement(result, context, findings)
+    validate_classifier_disagreement(result, context, findings)
+    validate_multiple_policies(result, context, rules, findings)
+    validate_pipeline_audit_findings(result, context, findings)
     validate_malformed_rows(result, findings)
     return ValidationResult(tuple(findings))
 
@@ -932,13 +1151,19 @@ def validate_with_rules(
 __all__ = [
     "AMBIGUOUS_DOCUMENT_TYPE",
     "AMBIGUOUS_DOCUMENT_TYPES",
+    "CLASSIFIER_DISAGREEMENT",
     "COI_DOCUMENT_TYPES",
+    "CONFLICTING_LIABILITY_LIMITS",
     "DATE_FORMATS",
     "FIRST_STANDARD_VIN_MODEL_YEAR",
     "LIMIT_KEYS",
     "MALFORMED_EXTRACTION_ROW",
+    "MULTIPLE_POLICIES_DETECTED",
     "NULLISH_TEXT",
+    "PROVIDER_FINISH_REASON_UNEXPECTED",
     "REQUIRED_POLICY_DOCUMENTS",
+    "UNMAPPED_REJECTION_REASON",
+    "VERIFICATION_INCOMPLETE",
     "ProductRules",
     "RequiredField",
     "coi_fallback_insured_name",
@@ -946,13 +1171,17 @@ __all__ = [
     "observe_vin_quality_flags",
     "parse_supported_date",
     "policy_views",
+    "validate_classifier_disagreement",
     "validate_coverages",
     "validate_date_ranges",
     "validate_document_type",
     "validate_duplicate_coverages",
     "validate_duplicate_vins",
+    "validate_liability_conflicts",
     "validate_malformed_rows",
+    "validate_multiple_policies",
     "validate_naic",
+    "validate_pipeline_audit_findings",
     "validate_product_disagreement",
     "validate_required_fields",
     "validate_vehicle_references",
