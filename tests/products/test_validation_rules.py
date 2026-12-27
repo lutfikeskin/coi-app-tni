@@ -53,13 +53,11 @@ VIN_B = "2T1BURHE5JC000001"
 SHORT_VIN = "AB12345"
 LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate")
 
-# Re-frozen after #194 #3: Commercial Auto required fields (effective_date,
-# expiration_date, insured_name), %m/%d/%y + INVALID_DATE_FORMAT (WARNING),
-# and shared document-type bypass fix + AMBIGUOUS_DOCUMENT_TYPE (WARNING)
-# on unknown/application/quote across both Commercial Auto and Personal Auto.
+# Re-frozen after M1: unmapped rejection reasons in rejected_coverages emit
+# UNMAPPED_REJECTION_REASON (WARNING) instead of being silently ignored.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "f8bd858de9d730626c1476ddbca8ecf828aa4503a6e2b81418a41a8e5fab37fe",
-    "personal_auto": "38d0809e5d262810a93e62909cf90ea2153a8785b53917c24fefbc90e025fb50",
+    "commercial_auto": "da246303b08ffda8c93359f1e7f9eac2a8916eb9b7413fdd1a996a9deb5499fc",
+    "personal_auto": "d9d33377f2b83d64dc611a205826d0c9cf2d5eddd04b1606c5effe09d8b7d69e",
 }
 
 

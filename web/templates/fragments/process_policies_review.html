@@ -207,7 +207,8 @@
         hx-validate="false" {% if not review.legacy_limit_edits %}data-review-draft-autosave{% endif %} data-review-draft-action="{{ review.draft_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
-          <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
+        <input type="hidden" name="save_mode" value="review">
+        <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
 
         {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
         {% set has_policy_errors = (review.editable_policy_fields | selectattr('error') | list | length) > 0 %}

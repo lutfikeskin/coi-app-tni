@@ -624,3 +624,144 @@ def test_overlapping_calls_cannot_both_pass_the_budget_check(mock_db_session):
         .count()
         == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("case_id", "metadata_factory"),
+    [
+        ("absent", lambda types: None),
+        ("empty-model", lambda types: types.GenerateContentResponseUsageMetadata()),
+        (
+            "total-only",
+            lambda types: types.GenerateContentResponseUsageMetadata(total_token_count=130),
+        ),
+        (
+            "prompt-only",
+            lambda types: types.GenerateContentResponseUsageMetadata(prompt_token_count=100),
+        ),
+        (
+            "zero-components-positive-total",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=0,
+                candidates_token_count=0,
+                total_token_count=130,
+            ),
+        ),
+        (
+            "negative-prompt",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=-1,
+                candidates_token_count=10,
+                total_token_count=9,
+            ),
+        ),
+    ],
+)
+def test_real_sdk_incomplete_usage_metadata_retains_reserved_spend_in_sqlite(
+    mock_db_session, case_id, metadata_factory
+):
+    from google.genai import types
+
+    metadata = metadata_factory(types)
+    _client, transport = _seeded_transport(
+        mock_db_session,
+        provider_call=lambda **_kwargs: SimpleNamespace(text="{}", usage_metadata=metadata),
+    )
+
+    corr_id = f"corr-h3-{case_id}"
+    result = transport.generate_structured(_request(correlation_id=corr_id))
+
+    assert result.usage is None
+    row = mock_db_session.query(ApiUsage).filter_by(correlation_id=corr_id).one()
+    assert row.status == "usage_unavailable"
+    assert row.cost == pytest.approx(0.10)
+    assert row.input_tokens == 0
+    assert row.output_tokens == 0
+    assert UsageService(mock_db_session).get_daily_usage() == pytest.approx(0.10)
+
+
+def test_real_sdk_complete_usage_metadata_settles_exact_cost_without_double_counting(
+    mock_db_session,
+):
+    from google.genai import types
+
+    metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=100,
+        candidates_token_count=10,
+        thoughts_token_count=20,
+        total_token_count=130,
+    )
+    _client, transport = _seeded_transport(
+        mock_db_session,
+        provider_call=lambda **_kwargs: SimpleNamespace(text="{}", usage_metadata=metadata),
+    )
+
+    result = transport.generate_structured(
+        _request(model="gemini-3.1-flash-lite", correlation_id="corr-h3-complete")
+    )
+
+    assert result.usage == TokenUsage(
+        input_tokens=100,
+        cached_input_tokens=0,
+        output_tokens=10,
+        total_tokens=130,
+        thoughts_tokens=20,
+    )
+    row = mock_db_session.query(ApiUsage).filter_by(correlation_id="corr-h3-complete").one()
+    assert row.status == "success"
+    assert row.input_tokens == 100
+    assert row.output_tokens == 30
+    assert row.total_tokens == 130
+    assert row.cost == pytest.approx(0.000070)
+    assert UsageService(mock_db_session).get_daily_usage() == pytest.approx(0.000070)
+
+
+@pytest.mark.parametrize(
+    ("case_id", "usage_factory"),
+    [
+        ("absent", lambda usage_cls: None),
+        ("empty-sdk-usage", lambda usage_cls: usage_cls()),
+        ("total-only", lambda usage_cls: usage_cls(total_tokens=500)),
+        (
+            "zero-input-positive-total",
+            lambda usage_cls: usage_cls(total_input_tokens=0, total_tokens=500),
+        ),
+    ],
+)
+def test_real_sdk_decision_incomplete_usage_retains_reserved_spend_in_sqlite(
+    mock_db_session, case_id, usage_factory
+):
+    from google.genai._gaos.types.interactions.usage import Usage
+
+    from policyextract.decision_routing import DECISION_MODEL
+    from policyextract.providers.base import ChoiceQuestion, DecisionRequest
+
+    client = FakeClient()
+    client.decisions = MagicMock()
+    client.decisions.create.return_value = SimpleNamespace(
+        answers={"kind": SimpleNamespace(choice="a", confidence=0.98)},
+        usage=usage_factory(Usage),
+    )
+    transport = GeminiTransport(
+        client=client,
+        usage_service=UsageService(mock_db_session),
+        session_factory=lambda: get_session(mock_db_session.get_bind()),
+        inline_documents=True,
+    )
+    doc = transport.upload_document(b"%PDF-1.4 synthetic")
+    corr_id = f"corr-h3-dec-{case_id}"
+
+    result = transport.decide(
+        DecisionRequest(
+            model=DECISION_MODEL,
+            questions={"kind": ChoiceQuestion("Which?", {"a": "First.", "b": "Second."})},
+            document=doc,
+            correlation_id=corr_id,
+        )
+    )
+
+    assert result.usage is None
+    row = mock_db_session.query(ApiUsage).filter_by(correlation_id=corr_id).one()
+    assert row.status == "usage_unavailable"
+    assert row.cost == pytest.approx(0.10)
+    assert UsageService(mock_db_session).get_daily_usage() == pytest.approx(0.10)

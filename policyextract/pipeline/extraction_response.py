@@ -70,7 +70,10 @@ def _object_section(raw_data: dict, key: str) -> dict:
 
 def _pick_first_nonempty(policy_rows: list[dict], key: str):
     for row in policy_rows:
-        val = _clean_text(row.get(key))
+        raw = row.get(key)
+        if isinstance(raw, (dict, list)):
+            continue
+        val = _clean_text(raw)
         if val is not None:
             return val
     return None
@@ -115,22 +118,30 @@ def _aggregate_coi_limits(policy_rows: list[dict]) -> dict[str, Any]:
 
 
 def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
-    policies = raw_data.get("policies") or []
+    raw_policies = raw_data.get("policies")
+    policies = raw_policies if isinstance(raw_policies, list) else []
     policy_rows = [p for p in policies if isinstance(p, dict)]
     aggregated_limits = _aggregate_coi_limits(policy_rows)
     # Empty ACORD section headings are not selected benefits. Keep malformed
-    # rows with an amount or descriptor so validation can explain the problem.
-    coverages = [
-        row
-        for row in raw_data.get("coverages") or []
-        if not (
-            isinstance(row, dict)
-            and not row.get("coverage_code")
-            and row.get("deductible") is None
-            and not row.get("limit_descriptor")
-            and not any(value is not None for value in (row.get("limits") or {}).values())
-        )
-    ]
+    # rows with an amount, descriptor, or invalid limits container so validation
+    # can explain the problem.
+    raw_coverages = raw_data.get("coverages")
+    coverages = (
+        [
+            row
+            for row in raw_coverages
+            if not (
+                isinstance(row, dict)
+                and not row.get("coverage_code")
+                and row.get("deductible") is None
+                and not row.get("limit_descriptor")
+                and isinstance(row.get("limits"), (dict, type(None)))
+                and not any(value is not None for value in (row.get("limits") or {}).values())
+            )
+        ]
+        if isinstance(raw_coverages, list)
+        else []
+    )
 
     classification = raw_data.get("classification") or fallback_classification or {}
     if "document_type" not in classification:
@@ -149,12 +160,18 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
     has_gl = bool(
         aggregated_limits.get("general_liability_limit")
         or has_capability(classified_policy_type, COI_GENERAL_LIABILITY_LINE)
-        or any("general" in (row.get("policy_type") or "").lower() for row in policy_rows)
+        or any(
+            isinstance(row.get("policy_type"), str) and "general" in row["policy_type"].lower()
+            for row in policy_rows
+        )
     )
     has_auto = bool(
         aggregated_limits.get("liability_limit")
         or has_capability(classified_policy_type, COI_AUTO_LINE)
-        or any("auto" in (row.get("policy_type") or "").lower() for row in policy_rows)
+        or any(
+            isinstance(row.get("policy_type"), str) and "auto" in row["policy_type"].lower()
+            for row in policy_rows
+        )
     )
 
     normalized_policy = {
@@ -185,13 +202,15 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
         "has_auto_liability": has_auto,
     }
 
+    raw_vehicles = raw_data.get("vehicles")
+    raw_drivers = raw_data.get("drivers")
     return {
         "classification": classification,
         "policy": normalized_policy,
         "compliance": {},
         "coverages": coverages,
-        "vehicles": raw_data.get("vehicles") if isinstance(raw_data.get("vehicles"), list) else [],
-        "drivers": raw_data.get("drivers") if isinstance(raw_data.get("drivers"), list) else [],
+        "vehicles": raw_vehicles if raw_vehicles is not None else [],
+        "drivers": raw_drivers if raw_drivers is not None else [],
         "coi_summary": {
             "certificate_holder": _object_section(raw_data, "certificate_holder"),
             "insured": {
@@ -202,7 +221,7 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
                 "zip": insured_zip,
             },
             "producer": _object_section(raw_data, "producer"),
-            "policies": policies,
+            "policies": raw_policies if raw_policies is not None else [],
             "additional_insured_text": raw_data.get("additional_insured_text"),
             "cancellation_notice_days": raw_data.get("cancellation_notice_days"),
             "description_of_operations": raw_data.get("description_of_operations"),

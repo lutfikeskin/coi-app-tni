@@ -6,9 +6,9 @@ processes, plus an optional `bitrix-bot`. PostgreSQL stores application and job
 state, Redis transports Celery work, and an S3-compatible private bucket stores
 uploaded and generated artifacts in production.
 
-Production runs on the company's own servers, deployed by the company IT team
-from a GitLab mirror of this repository. Railway is a test environment whose
-services are usually stopped. These instructions stay host-neutral. The
+Production runs on the company's Hetzner servers, deployed by the company IT team
+from a GitLab mirror of this repository. Railway is the maintainer's test
+environment, usually stopped. These instructions stay host-neutral. The
 repository does not contain deployment credentials or a record of the
 current hosting environment. Verify the target service environment before
 running any command that connects to a database, broker, or bucket.
@@ -134,15 +134,17 @@ keep every log line on stderr because several print JSON reports on stdout.
 
 ### Railway service settings
 
-The repository keeps no Railway configuration file. Railway stopped reading
-`railway.toml` and `railway.json` (Config as Code) on 2026-12-01 and does not
-reads its newer `.railway/` authoring files during a deploy, so these settings
-live on each service (Settings in the Railway dashboard, or
-`serviceInstanceUpdate` through `railway api`):
+Railway is the maintainer's test environment (usually stopped); production runs
+on the company's Hetzner servers, deployed by the company IT team from the
+GitLab mirror of this repository. The repository keeps no Railway configuration
+file. Railway stopped reading `railway.toml` and `railway.json` (Config as Code)
+on 2026-12-01 and does not read its newer `.railway/` authoring files during a
+deploy, so these test-environment settings live on each service (Settings in the
+Railway dashboard, or `serviceInstanceUpdate` through `railway api`):
 
 | Setting | `web` | `worker` | `scheduler` | `bitrix-bot` |
 |---|---|---|---|---|
-| Source | this repository, branch `main` | same | same | same |
+| Source | this repository, branch `main` (test environment; production deploys from the GitLab mirror) | same | same | same |
 | Dockerfile path | `Dockerfile` | `Dockerfile` | `Dockerfile` | `Dockerfile` |
 | Start command | none needed (the image runs `scripts/start.sh`) | same | same | same |
 | Pre-deploy command | `sh scripts/migrate.sh` | none | none | none |
@@ -263,6 +265,8 @@ for it under `x-app-environment` as well, for example
 | `EXTRACTION_INLINE_PDF` | `true` (now the default) | Faster extraction: the median went from 8.1 s to 4.8 s on 28 documents with the same accuracy. Inline PDFs (up to 20 MB) are now on by default; leave unset or set to `true`. After the deploy, process one sample PDF; to opt out back to the Files API, set it to `false` and run `COI_IMAGE_TAG=$(git rev-parse --short HEAD) dc up -d --no-build web worker` (`restart` keeps the old environment). |
 | `FMCSA_SOCRATA_APP_TOKEN` | a Socrata app token, or leave unset | Optional secret for the assistant's FMCSA carrier lookup, read by `web` and `bitrix-bot`. Without it the lookup works with stricter rate limits. |
 | `EXTRACTION_DECISION_ROUTING` | leave unset | Optional and off by default. It saves little and uses a beta Google endpoint. |
+| `AGENT_OUTPUT_TOKENS` | leave unset (`4096` default) | Per-reply assistant output token limit (default raised from `2048` to `4096`, validated bounds `256`–`65536`). This raises one reply's startup reservation `AGENT_MAX_REQUESTS * (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS)` to `224,768` for `gemini` (`8 * (24000 + 4096)`) and `416,768` for `anthropic` (`8 * (48000 + 4096)`). |
+| `AGENT_DAILY_TOKENS`, `AGENT_USER_DAILY_TOKENS` | leave unset (or `>= 224768` for `gemini` / `>= 416768` for `anthropic`) | Deployment and per-user daily assistant token budgets (defaults `2000000` / half for `gemini`; `4000000` / half for `anthropic`). **Startup validation enforces BOTH budgets on every service even when `AGENT_ENABLED=false`**: both must be at least `AGENT_MAX_REQUESTS * (AGENT_INPUT_TOKENS + AGENT_OUTPUT_TOKENS)` (and `AGENT_USER_DAILY_TOKENS <= AGENT_DAILY_TOKENS`), so any existing override below `224,768` (`416,768` for `anthropic`) will fail startup after upgrade. |
 
 ### Rolling back
 

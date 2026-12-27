@@ -157,6 +157,24 @@ def test_live_runner_estimate_cost_reads_usage_service_pricing_and_thoughts_toke
     assert estimated == pytest.approx(expected)
 
 
+def test_live_runner_estimate_cost_preserves_usage_unavailable_reservation():
+    assert _estimate_cost({"usage_unavailable_calls": 1}) == pytest.approx(
+        GEMINI_RESERVED_COST_PER_CALL
+    )
+    assert _estimate_cost(
+        {"usage_unavailable_calls": 2, "usage_unavailable_cost": 0.25}
+    ) == pytest.approx(0.25)
+    assert _estimate_cost(
+        {
+            "extraction_model": "gemini-3.1-flash-lite",
+            "prompt_tokens": 100,
+            "output_tokens": 10,
+            "thoughts_tokens": 20,
+            "usage_unavailable_calls": 1,
+        }
+    ) == pytest.approx(0.000070 + GEMINI_RESERVED_COST_PER_CALL)
+
+
 def test_telemetry_distinguishes_usage_unavailable_from_hard_errors(mock_db_session):
     now = datetime.utcnow()
     mock_db_session.add_all(

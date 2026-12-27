@@ -361,19 +361,24 @@ class _StatusResponse:
 
 
 def test_client_backs_off_when_bitrix_throttles_then_succeeds():
+    now = [100.0]
+    sleeps: list[float] = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        now[0] += seconds
+
     session = MagicMock()
     session.post.side_effect = [
         _StatusResponse(503, {"error": "QUERY_LIMIT_EXCEEDED"}),
         _StatusResponse(502, None),
         _StatusResponse(200, {"result": {"ok": True}}),
     ]
-    sleeps: list[float] = []
-    client = BitrixClient(WEBHOOK, http_session=session, sleep=sleeps.append, clock=lambda: 100.0)
+    client = BitrixClient(WEBHOOK, http_session=session, sleep=sleep, clock=lambda: now[0])
 
     assert client.call("profile") == {"result": {"ok": True}}
     assert session.post.call_count == 3
-    retry_sleeps = [delay for delay in sleeps if delay >= 1]
-    assert retry_sleeps == [2.0, 5.0]
+    assert sleeps == [2.0, 5.0]
 
 
 def test_client_gives_up_after_retries_without_leaking_the_token():
@@ -668,3 +673,225 @@ def test_client_refuses_oversized_responses_before_decoding():
     session.post.return_value = _StatusResponse(200, {"result": {"ok": True}})
     assert client.call("profile") == {"result": {"ok": True}}
     assert session.post.call_args.kwargs["stream"] is True
+
+
+def test_bitrix_rate_limiter_serializes_concurrent_threads_and_isolates_webhooks():
+    """H4: concurrent callers on one webhook get strictly separated slots; other webhooks do not wait."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from integrations.bitrix.client import BitrixRateLimiter
+
+    fixed_now = 100.0
+    recorded_sleeps: list[float] = []
+    sleep_lock = threading.Lock()
+    sleep_entered = threading.Event()
+    release_sleep = threading.Event()
+
+    def tracking_sleep(seconds: float) -> None:
+        with sleep_lock:
+            recorded_sleeps.append(seconds)
+        sleep_entered.set()
+        release_sleep.wait(timeout=5.0)
+
+    limiter = BitrixRateLimiter(0.5, clock=lambda: fixed_now, sleep=tracking_sleep)
+    other_limiter = BitrixRateLimiter(0.5, clock=lambda: fixed_now, sleep=lambda _: None)
+
+    barrier = threading.Barrier(2)
+
+    def reserve_on_same_webhook() -> float:
+        barrier.wait(timeout=5.0)
+        return limiter.wait()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f1 = pool.submit(reserve_on_same_webhook)
+        f2 = pool.submit(reserve_on_same_webhook)
+        assert sleep_entered.wait(timeout=5.0)
+        # An unrelated webhook must proceed immediately while webhook 1 is sleeping.
+        other_slot = other_limiter.wait()
+        assert other_slot == fixed_now
+        release_sleep.set()
+        slots = sorted([f1.result(timeout=5.0), f2.result(timeout=5.0)])
+
+    assert slots == [100.0, 100.5]
+    assert recorded_sleeps == [0.5]
+
+
+def test_bitrix_client_concurrent_threads_never_clobber_truncation_or_link_flags():
+    """H4: concurrent Bitrix calls never overwrite each other's truncation or link flags."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from integrations.bitrix.client import BitrixRateLimiter
+
+    mid_list_barrier = threading.Barrier(2)
+    mid_links_barrier = threading.Barrier(2)
+    slots: list[float] = []
+    slots_lock = threading.Lock()
+
+    class _ConcurrentSession:
+        def post(self, url, json=None, timeout=None, **kwargs):
+            filt = (json or {}).get("filter") or {}
+            if "mode" in filt:
+                if filt["mode"] == "truncated":
+                    mid_list_barrier.wait(timeout=5.0)
+                    return _StatusResponse(
+                        200, {"result": {"items": [{"id": 1}, {"id": 2}]}, "next": 50}
+                    )
+                mid_list_barrier.wait(timeout=5.0)
+                return _StatusResponse(200, {"result": {"items": [{"id": 10}]}})
+            ids = filt.get("@id") or []
+            if ids == [101]:
+                mid_links_barrier.wait(timeout=5.0)
+                return _StatusResponse(
+                    200,
+                    {
+                        "result": {"items": [{"id": 101, "contactId": 1, "contactIds": [1]}]},
+                        "next": 50,
+                    },
+                )
+            mid_links_barrier.wait(timeout=5.0)
+            return _StatusResponse(
+                200,
+                {"result": {"items": [{"id": 202, "contactId": 2, "contactIds": [2]}]}},
+            )
+
+    limiter = BitrixRateLimiter(0.5, clock=lambda: 50.0, sleep=lambda _: None)
+    orig_wait = limiter.wait
+
+    def recording_wait(*args, **kwargs):
+        slot = orig_wait(*args, **kwargs)
+        with slots_lock:
+            slots.append(slot)
+        return slot
+
+    limiter.wait = recording_wait
+    shared_client = BitrixClient(
+        WEBHOOK,
+        http_session=_ConcurrentSession(),
+        rate_limiter=limiter,
+    )
+
+    def run_truncated():
+        items, truncated = shared_client.collect_deal_items(
+            select=["id"], filter_={"mode": "truncated"}, max_records=1
+        )
+        return len(items), truncated, shared_client.last_list_truncated
+
+    def run_complete():
+        items, truncated = shared_client.collect_deal_items(
+            select=["id"], filter_={"mode": "complete"}, max_records=5
+        )
+        return len(items), truncated, shared_client.last_list_truncated
+
+    def run_incomplete_links():
+        links, complete = shared_client.fetch_deal_contact_links(["101"])
+        return list(links), complete, shared_client.last_links_complete
+
+    def run_complete_links():
+        links, complete = shared_client.fetch_deal_contact_links(["202"])
+        return list(links), complete, shared_client.last_links_complete
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fa = pool.submit(run_truncated)
+        fb = pool.submit(run_complete)
+        assert fa.result(timeout=5.0) == (1, True, True)
+        assert fb.result(timeout=5.0) == (1, False, False)
+
+        lc = pool.submit(run_incomplete_links)
+        ld = pool.submit(run_complete_links)
+        assert lc.result(timeout=5.0) == (["101"], False, False)
+        assert ld.result(timeout=5.0) == (["202"], True, True)
+
+    from itertools import pairwise
+
+    ordered = sorted(slots)
+    assert len(ordered) == 4
+    for prev, curr in pairwise(ordered):
+        assert curr - prev >= 0.5
+
+
+def test_bitrix_profile_cache_is_bounded_and_expires_positive_and_negative_lookups():
+    """H4: shared user profile cache bounds memory and expires both hits and negative lookups."""
+    from integrations.bitrix.client import BitrixUserProfileCache
+
+    now = [0.0]
+    calls: list[str] = []
+
+    def handler(method, payload):
+        assert method == "user.get"
+        uid = str(payload["ID"])
+        calls.append(uid)
+        if uid == "999":
+            return {"result": []}
+        return {"result": [{"ID": uid, "NAME": f"User{uid}", "LAST_NAME": "Test"}]}
+
+    cache = BitrixUserProfileCache(
+        max_entries=2, ttl_seconds=100.0, negative_ttl_seconds=10.0, clock=lambda: now[0]
+    )
+    client = BitrixClient(
+        WEBHOOK,
+        http_session=_FakeSession(handler),
+        min_interval=0,
+        sleep=lambda _: None,
+        clock=lambda: now[0],
+        profile_cache=cache,
+    )
+
+    assert client.user_names(["1", "999"]) == {"1": "User1 Test"}
+    assert calls == ["1", "999"]
+    # Cached hit and negative lookup avoid extra calls before TTL.
+    assert client.user_names(["1", "999"]) == {"1": "User1 Test"}
+    assert calls == ["1", "999"]
+
+    # Negative lookup expires after negative_ttl_seconds while positive entry stays cached.
+    now[0] = 15.0
+    assert client.user_names(["1", "999"]) == {"1": "User1 Test"}
+    assert calls == ["1", "999", "999"]
+
+    # Bounded LRU eviction keeps cache size <= max_entries.
+    assert client.user_names(["2", "3"]) == {"2": "User2 Test", "3": "User3 Test"}
+    assert len(cache) == 2
+
+    # Positive entries expire after ttl_seconds.
+    now[0] = 200.0
+    assert len(cache) == 0
+    assert client.user_names(["3"]) == {"3": "User3 Test"}
+    assert calls[-1] == "3"
+
+
+def test_bitrix_client_context_manager_closes_owned_session_only():
+    """H4: BitrixClient isolates per-thread sessions and closes owned sessions on exit."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(2)
+    with BitrixClient(WEBHOOK, min_interval=0) as client:
+
+        def fetch_session():
+            barrier.wait(timeout=5.0)
+            return client.http
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(fetch_session)
+            f2 = pool.submit(fetch_session)
+            assert f1.result(timeout=5.0) is not f2.result(timeout=5.0)
+        closed_sessions: list[int] = []
+        for sess in list(client._owned_sessions):
+            orig_close = sess.close
+            sid = id(sess)
+
+            def track_close(_orig=orig_close, _sid=sid):
+                closed_sessions.append(_sid)
+                _orig()
+
+            sess.close = track_close
+        expected_count = len(client._owned_sessions)
+    assert expected_count == 2
+    assert len(closed_sessions) == expected_count
+    assert client._owned_sessions == []
+
+    external = MagicMock()
+    with BitrixClient(WEBHOOK, http_session=external, min_interval=0):
+        pass
+    external.close.assert_not_called()

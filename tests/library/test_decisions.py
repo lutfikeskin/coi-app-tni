@@ -194,6 +194,67 @@ def test_decide_settles_usage_unavailable_when_usage_missing() -> None:
     assert meter.released == 0
 
 
+@pytest.mark.parametrize(
+    "usage_factory",
+    [
+        pytest.param(lambda usage_cls: None, id="absent"),
+        pytest.param(lambda usage_cls: usage_cls(), id="empty-sdk-usage"),
+        pytest.param(lambda usage_cls: usage_cls(total_tokens=500), id="total-only-missing-input"),
+        pytest.param(
+            lambda usage_cls: usage_cls(total_input_tokens=0, total_tokens=500),
+            id="zero-input-positive-total",
+        ),
+        pytest.param(lambda usage_cls: usage_cls(total_input_tokens=0), id="zero-input"),
+        pytest.param(lambda usage_cls: usage_cls(total_input_tokens=-10), id="negative-input"),
+    ],
+)
+def test_decide_incomplete_or_empty_sdk_usage_retains_reservation(usage_factory) -> None:
+    from google.genai._gaos.types.interactions.usage import Usage
+
+    from policyextract.hooks import InMemoryBudgetMeter
+
+    sdk_usage = usage_factory(Usage)
+    client = _client()
+    client.decisions.create.return_value = SimpleNamespace(
+        answers={"kind": SimpleNamespace(choice="a", confidence=0.97)},
+        usage=sdk_usage,
+    )
+    meter = InMemoryBudgetMeter(
+        daily_limit_usd=1.0,
+        cost_per_call_usd=0.10,
+        pricing={DECISION_MODEL: {"input": 0.10 / 1_000_000, "output": 0.0}},
+    )
+    provider = gemini.GeminiProvider(client=client, usage_meter=meter, inline_documents=True)
+
+    result = provider.decide(_question_request(provider.upload_document(PDF)))
+
+    assert result.usage is None
+    assert meter.spent_usd == pytest.approx(0.10)
+
+
+def test_decide_complete_sdk_usage_settles_exact_input_cost() -> None:
+    from google.genai._gaos.types.interactions.usage import Usage
+
+    from policyextract.hooks import InMemoryBudgetMeter
+
+    client = _client()
+    client.decisions.create.return_value = SimpleNamespace(
+        answers={"kind": SimpleNamespace(choice="a", confidence=0.97)},
+        usage=Usage(total_input_tokens=845, total_tokens=845),
+    )
+    meter = InMemoryBudgetMeter(
+        daily_limit_usd=1.0,
+        cost_per_call_usd=0.10,
+        pricing={DECISION_MODEL: {"input": 0.10 / 1_000_000, "output": 0.0}},
+    )
+    provider = gemini.GeminiProvider(client=client, usage_meter=meter, inline_documents=True)
+
+    result = provider.decide(_question_request(provider.upload_document(PDF)))
+
+    assert result.usage == TokenUsage(input_tokens=845, total_tokens=845)
+    assert meter.spent_usd == pytest.approx(845 * 0.10 / 1_000_000)
+
+
 def test_decide_gives_the_budget_back_when_nothing_was_sent() -> None:
     client, meter = _client(), Meter()
     provider = gemini.GeminiProvider(client=client, usage_meter=meter)

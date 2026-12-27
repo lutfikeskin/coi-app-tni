@@ -904,3 +904,160 @@ def test_httpx2_and_httpx_transport_errors_are_retryable() -> None:
         )
     for exc in samples:
         assert provider._is_retryable_error(exc) is True, type(exc)
+
+
+# --- H3: incomplete/empty/inconsistent SDK usage_metadata retains reserved spend ----------
+
+
+@pytest.mark.parametrize(
+    "metadata_factory",
+    [
+        pytest.param(lambda types: None, id="absent"),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(),
+            id="empty-sdk-model",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(total_token_count=130),
+            id="total-only",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(prompt_token_count=100),
+            id="prompt-only-missing-output",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(candidates_token_count=10),
+            id="candidates-only-missing-prompt",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(thoughts_token_count=20),
+            id="thoughts-only-missing-prompt",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=0,
+                candidates_token_count=0,
+                total_token_count=130,
+            ),
+            id="zero-components-positive-total",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=0,
+                candidates_token_count=0,
+                total_token_count=0,
+            ),
+            id="all-zero-counts",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=-5,
+                candidates_token_count=10,
+                total_token_count=5,
+            ),
+            id="negative-prompt",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=-1,
+                total_token_count=99,
+            ),
+            id="negative-candidates",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                thoughts_token_count=-2,
+                total_token_count=108,
+            ),
+            id="negative-thoughts",
+        ),
+    ],
+)
+def test_incomplete_or_empty_sdk_usage_metadata_retains_reservation(metadata_factory) -> None:
+    from google.genai import types
+
+    metadata = metadata_factory(types)
+    response = SimpleNamespace(text='{"ok": true}', usage_metadata=metadata, response_id="resp-h3")
+    meter = InMemoryBudgetMeter(
+        daily_limit_usd=1.0,
+        cost_per_call_usd=0.10,
+        pricing={"gemini-3.1-flash-lite": {"input": 0.25 / 1_000_000, "output": 1.50 / 1_000_000}},
+    )
+    recording = RecordingMeter()
+
+    provider_budget = gemini.GeminiProvider(client=FakeClient(response=response), usage_meter=meter)
+    result_budget = provider_budget.generate_structured(_request(model="gemini-3.1-flash-lite"))
+    assert result_budget.usage is None
+    assert meter.spent_usd == pytest.approx(0.10)
+
+    provider_rec = gemini.GeminiProvider(
+        client=FakeClient(response=response), usage_meter=recording
+    )
+    result_rec = provider_rec.generate_structured(_request(model="gemini-3.1-flash-lite"))
+    assert result_rec.usage is None
+    assert recording.calls[1][2]["status"] == "usage_unavailable"
+    assert recording.calls[1][2]["usage"] is None
+
+
+def test_complete_sdk_usage_metadata_with_thoughts_settles_exact_cost() -> None:
+    from google.genai import types
+
+    metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=100,
+        candidates_token_count=10,
+        thoughts_token_count=20,
+        total_token_count=130,
+    )
+    response = SimpleNamespace(
+        text='{"ok": true}', usage_metadata=metadata, response_id="resp-h3-ok"
+    )
+    meter = InMemoryBudgetMeter(
+        daily_limit_usd=1.0,
+        cost_per_call_usd=0.10,
+        pricing={"gemini-3.1-flash-lite": {"input": 0.25 / 1_000_000, "output": 1.50 / 1_000_000}},
+    )
+    provider = gemini.GeminiProvider(client=FakeClient(response=response), usage_meter=meter)
+
+    result = provider.generate_structured(_request(model="gemini-3.1-flash-lite"))
+
+    assert result.usage == TokenUsage(
+        input_tokens=100,
+        cached_input_tokens=0,
+        output_tokens=10,
+        total_tokens=130,
+        thoughts_tokens=20,
+    )
+    assert meter.spent_usd == pytest.approx(0.000070)
+
+
+def test_thoughts_only_sdk_usage_metadata_is_accepted() -> None:
+    from google.genai import types
+
+    metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=100,
+        thoughts_token_count=20,
+        total_token_count=120,
+    )
+    response = SimpleNamespace(
+        text="", usage_metadata=metadata, response_id="resp-h3-thoughts-only"
+    )
+    meter = InMemoryBudgetMeter(
+        daily_limit_usd=1.0,
+        cost_per_call_usd=0.10,
+        pricing={"gemini-3.1-flash-lite": {"input": 0.25 / 1_000_000, "output": 1.50 / 1_000_000}},
+    )
+    provider = gemini.GeminiProvider(client=FakeClient(response=response), usage_meter=meter)
+
+    result = provider.generate_structured(_request(model="gemini-3.1-flash-lite"))
+
+    assert result.usage == TokenUsage(
+        input_tokens=100,
+        cached_input_tokens=0,
+        output_tokens=0,
+        total_tokens=120,
+        thoughts_tokens=20,
+    )
+    assert meter.spent_usd == pytest.approx(0.000055)

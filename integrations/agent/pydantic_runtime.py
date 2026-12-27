@@ -122,21 +122,31 @@ def _never_connected(exc: BaseException) -> bool:
     return _caused_by(exc, t)
 
 
+def _timeout_errors() -> tuple[type[BaseException], ...]:
+    return (
+        TimeoutError,
+        *_errors("anthropic", "APITimeoutError"),
+        *_errors("httpx", "TimeoutException"),
+        *_errors("httpx2", "TimeoutException"),
+    )
+
+
 def _runtime_code(exc: BaseException) -> str | None:
     if hit := next((c for cls, c in _RUNTIME_ERROR_MAP.items() if isinstance(exc, cls)), None):
         return hit
+    timeout_errors = _timeout_errors()
+    if isinstance(exc, timeout_errors):
+        return "agent.provider_timeout"
     if isinstance(exc, pai_exc.ModelHTTPError):
         return (
             "agent.provider_busy" if exc.status_code in (429, 529) else "agent.provider_unavailable"
         )
     if isinstance(exc, pai_exc.ModelAPIError):
-        t = (
-            TimeoutError,
-            *_errors("anthropic", "APITimeoutError"),
-            *_errors("httpx", "TimeoutException"),
-            *_errors("httpx2", "TimeoutException"),
+        return (
+            "agent.provider_timeout"
+            if _caused_by(exc, timeout_errors)
+            else "agent.provider_unavailable"
         )
-        return "agent.provider_timeout" if _caused_by(exc, t) else "agent.provider_unavailable"
     return None
 
 

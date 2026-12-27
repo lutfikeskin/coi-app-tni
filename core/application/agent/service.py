@@ -38,11 +38,36 @@ Grants = Callable[[Session, RequestContext, frozenset[Capability]], frozenset[Ca
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
+def _on_background_task_done(task: asyncio.Task[Any]) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log_failure(logger, "agent background finalization failed", exc)
+
+
 def _track_background_task(coro) -> asyncio.Task[Any]:
     task = asyncio.create_task(coro)
     _BACKGROUND_TASKS.add(task)
-    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    task.add_done_callback(_on_background_task_done)
     return task
+
+
+async def drain_background_tasks(timeout: float = 5.0) -> None:
+    """Wait briefly for detached disconnect-finalization tasks to finish on shutdown."""
+    pending = tuple(_BACKGROUND_TASKS)
+    if not pending:
+        return
+    done, still_pending = await asyncio.wait(pending, timeout=timeout)
+    for task in done:
+        if not task.cancelled():
+            with suppress(BaseException):
+                task.exception()
+    for task in still_pending:
+        task.cancel()
+    if still_pending:
+        await asyncio.gather(*still_pending, return_exceptions=True)
 
 
 class _OutcomeUnknownError(Exception):
@@ -544,19 +569,19 @@ class _TurnRunner:
         return self._finalize_task
 
     async def run(self) -> AsyncIterator[dict[str, Any]]:
-        yield {
-            "type": "run.started",
-            "run_id": self.run_id,
-            "version": self.admission.version,
-            "page": self.admission.page,
-        }
+        final: dict[str, Any] | None = None
         try:
+            yield {
+                "type": "run.started",
+                "run_id": self.run_id,
+                "version": self.admission.version,
+                "page": self.admission.page,
+            }
             async with asyncio.timeout(self.service.settings.deadline_seconds):
                 async for ev in self._events():
                     yield ev
         except (asyncio.CancelledError, GeneratorExit):
             self.status, self.code = "cancelled", "agent.cancelled"
-            await asyncio.shield(self._start_finalize())
             raise
         except TimeoutError:
             self.status, self.code = "failed", "agent.deadline"
@@ -568,7 +593,11 @@ class _TurnRunner:
         except Exception as exc:
             log_failure(logger, "agent run failed", exc)
             self.status, self.code = "failed", "agent.provider_unavailable"
-        final = await self._finalize()
+        except BaseException:
+            self.status, self.code = "failed", "agent.interrupted"
+            raise
+        finally:
+            final = await asyncio.shield(self._start_finalize())
         if final is None:
             yield {"type": "run.failed", "code": "agent.persistence_uncertain"}
         elif final["status"] == "completed":

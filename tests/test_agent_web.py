@@ -773,26 +773,35 @@ def test_agent_routes_reject_oversized_int4_ids_and_non_hex_uuids(app_env, monke
             == 400
         )
 
-        # I2: 36-char non-hex identifiers are rejected by the _ID pattern.
+        # I2 + L4: non-UUID identifiers (including 36-char hex/hyphen garbage) are rejected.
         for bad_id in (
             "z" * 36,
             "00000000-0000-0000-0000-00000000000Z",
             "not-a-uuid-at-all-but-36-chars-long!",
+            "-" * 36,
+            "a" * 36,
+            "0000-0000-0000-0000-0000-0000-000000",
+            "00000000000000000000000000000000",
+            "{00000000-0000-0000-0000-000000000000}",
         ):
             bad_resp = client.get(f"/agent/sessions/{bad_id}")
             assert bad_resp.status_code == 400
             assert bad_resp.json()["error_code"] == "agent.invalid_id"
+        # A valid canonical UUID that does not exist passes validation and returns 404.
+        assert client.get(f"/agent/sessions/{_SOME_ID}").status_code == 404
     finally:
         client.__exit__(None, None, None)
 
 
 def test_agent_js_blocks_backslash_host_links_via_same_origin_url_check():
-    """Audit L3: browser link filter checks resolved origin to reject /\\evil.com."""
+    """Audit L3: browser link filter validates origin and assigns canonical resolved.href."""
     from pathlib import Path
 
     js = Path("web/static/js/agent.js").read_text(encoding="utf-8")
     assert "new URL(source.href, location.origin)" in js
     assert "resolved.origin !== location.origin" in js
+    assert "link.href = resolved.href;" in js
+    assert "resolved.pathname + resolved.search + resolved.hash" not in js
 
 
 def test_turn_stream_disconnect_closes_stream_and_finalizes_run(app_env):
@@ -882,3 +891,116 @@ def test_turn_stream_disconnect_closes_stream_and_finalizes_run(app_env):
         run = uow.session.query(AgentRun).filter_by(session_id=session_id).one()
         assert run.status == "cancelled"
         assert run.error_code == "agent.cancelled"
+
+
+def test_turn_stream_immediate_disconnect_after_run_started_finalizes_run(app_env):
+    """M3: ASGI disconnect right after the run.started chunk finalizes before runtime starts."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from starlette.requests import Request as StarletteRequest
+
+    from core.agent_models import AgentRun
+    from core.application.agent import service as service_module
+    from core.application.authorization import UserRole, capabilities_for_role
+    from core.application.context import RequestContext
+    from core.audit import AuditActor
+    from integrations.agent.pydantic_runtime import CODEC
+    from web.routes.agent import create_turn
+
+    engine, _ = app_env
+    admin = _user(engine, "admin")
+    app = create_app(_settings(), rate_limiter=MemoryRateLimiter())
+    runtime_entered: list[bool] = []
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            with app.state.runtime.unit_of_work() as uow:
+                user = uow.session.query(AppUser).filter_by(email="admin@example.com").one()
+                ctx = RequestContext(
+                    actor=AuditActor(user_id=user.id, email=user.email, role=user.role),
+                    capabilities=capabilities_for_role(UserRole.ADMIN),
+                    tenant_id=1,
+                )
+
+            first_chunk_sent = asyncio.Event()
+
+            class _SlowRuntime:
+                codec = CODEC
+
+                async def run(self, *, outcome, **kwargs):
+                    runtime_entered.append(True)
+                    await asyncio.sleep(60)
+                    yield {"type": "assistant.delta", "text": "never"}
+
+            app.state.runtime.agent.runtime_factory = lambda settings: _SlowRuntime()
+            service = app.state.runtime.agent.service(ctx, web_session_id=admin.id)
+            session = await service.create_session()
+            payload = json.dumps(
+                {"message": "immediate close", "expected_version": 1, "idempotency_key": "m" * 24}
+            ).encode()
+
+            async def req_receive():
+                return {"type": "http.request", "body": payload, "more_body": False}
+
+            req_scope = {
+                "type": "http",
+                "asgi": {"version": "3.0", "spec_version": "2.3"},
+                "method": "POST",
+                "path": f"/agent/sessions/{session['id']}/turns",
+                "headers": [(b"content-type", b"application/json")],
+                "query_string": b"",
+                "app": app,
+            }
+            request = StarletteRequest(req_scope, req_receive)
+            request.state.web_session = SimpleNamespace(id=admin.id)
+            response = await create_turn(session["id"], request, ctx)
+
+            sent_chunks: list[bytes] = []
+
+            async def send(message):
+                if message["type"] == "http.response.body" and message.get("body"):
+                    sent_chunks.append(message["body"])
+                    first_chunk_sent.set()
+
+            async def disconnect_immediately():
+                await first_chunk_sent.wait()
+                return {"type": "http.disconnect"}
+
+            await response(req_scope, disconnect_immediately, send)
+            await service_module.drain_background_tasks(timeout=2.0)
+            return session["id"], sent_chunks
+
+    session_id, sent_chunks = asyncio.run(scenario())
+    assert sent_chunks and b"run.started" in sent_chunks[0]
+    assert not service_module._BACKGROUND_TASKS
+    with UnitOfWork(engine) as uow:
+        run = uow.session.query(AgentRun).filter_by(session_id=session_id).one()
+        assert run.status == "cancelled"
+        assert run.error_code == "agent.cancelled"
+
+
+def test_app_lifespan_shutdown_drains_agent_background_tasks(app_env):
+    """M3: FastAPI lifespan shutdown drains detached agent finalization tasks."""
+    import asyncio
+
+    from core.application.agent import service as service_module
+
+    app = create_app(_settings(), rate_limiter=MemoryRateLimiter())
+    completed: list[bool] = []
+
+    async def scenario():
+        async with app.router.lifespan_context(app):
+            gate = asyncio.Event()
+
+            async def pending_finalizer():
+                await gate.wait()
+                completed.append(True)
+
+            service_module._track_background_task(pending_finalizer())
+            assert len(service_module._BACKGROUND_TASKS) == 1
+            asyncio.get_running_loop().call_later(0.05, gate.set)
+        assert completed == [True]
+        assert not service_module._BACKGROUND_TASKS
+
+    asyncio.run(scenario())

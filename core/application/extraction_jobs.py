@@ -15,9 +15,18 @@ from uuid import uuid4
 
 from sqlalchemy import func
 
-from core.application.artifact_storage import ArtifactNotFoundError, ArtifactStore
+from core.application.artifact_storage import (
+    ArtifactAlreadyExistsError,
+    ArtifactNotFoundError,
+    ArtifactStore,
+    StoredArtifact,
+)
 from core.application.canonical_policy_writer import UnsuccessfulProjectionError
-from core.application.coi_summary_save import flatten_reviewed_coi_summary
+from core.application.coi_summary_save import (
+    MALFORMED_COI_DATA_ERROR_CODE,
+    flatten_reviewed_coi_summary,
+    validate_coi_summary_containers,
+)
 from core.application.dto.extraction_review import (
     TERMINAL_REVIEW_DISPOSITIONS,
     ExtractionReviewRead,
@@ -34,6 +43,7 @@ from core.application.dto.operations import (
     JobStatus,
 )
 from core.application.errors import (
+    ApplicationError,
     ApplicationValidationError,
     FieldError,
     IdempotencyConflictError,
@@ -71,7 +81,11 @@ from core.application.extraction_review import (
     vehicle_drafts_from_payload,
 )
 from core.application.identity_service import ReviewIdentityDecision
-from core.application.job_operations import JobIdempotencyConflictError, JobOperationsService
+from core.application.job_operations import (
+    JobIdempotencyConflictError,
+    JobLeaseLostError,
+    JobOperationsService,
+)
 from core.application.malware_scan import (
     MalwareScanner,
     MalwareScannerUnavailableError,
@@ -82,6 +96,7 @@ from core.application.pdf_upload import (
     QuarantinedPdfUpload,
     store_quarantine_pdf,
 )
+from core.application.policy_factory import is_malformed_explicit_naic
 from core.application.policy_review import PolicyReviewService
 from core.audit import AuditActor, AuditService
 from core.customer_resolver import CustomerResolver
@@ -116,6 +131,7 @@ from policyextract.validation import (
     ValidationResult,
     derive_system_review_disposition,
     derive_system_review_from_payload,
+    is_known_validation_code,
     system_review_from_summary,
 )
 
@@ -142,6 +158,10 @@ def extraction_request_fingerprint(payload: dict[str, object]) -> str:
 
 
 _REQUIRED_SAVE_ERROR_CODE = "validation.required_fields"
+FAST_SAVE_OVERRIDES_ERROR_CODE = "validation.fast_save_overrides_rejected"
+FAST_SAVE_VERSION_REQUIRED_ERROR_CODE = "validation.fast_save_version_required"
+INVALID_NAIC_ERROR_CODE = "validation.invalid_naic"
+REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE = "storage.review_draft_unavailable"
 _NULLISH_POLICY_NUMBER_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
 _NULLISH_INSURED_NAME_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NAN", "-"})
 _POLICY_FIELD_PATH_RE = re.compile(r"^(?:policy|coi_summary\.policies\[\d+\])\.([a-z0-9_]+)$")
@@ -149,6 +169,119 @@ _VEHICLE_FIELD_PATH_RE = re.compile(r"^vehicles\[\d+\](?:\..+)?$")
 _COVERAGE_FIELD_PATH_RE = re.compile(r"^coverages\[\d+\](?:\..+)?$")
 _PRIORITY_TO_DISPOSITION = {1: "PASS", 2: "REVIEW", 3: "BLOCK"}
 _MAX_REJECTED_COVERAGES_DISPLAY = 40
+_INVALID_NAIC_MESSAGE = "NAIC number must be a five-digit code."
+
+
+def compute_review_state_token(
+    result_summary: Mapping[str, object] | None,
+    *,
+    draft_version: int | None = None,
+) -> str:
+    """Compute a deterministic, PII-free state token for fast-save freshness checks."""
+    summary = result_summary if isinstance(result_summary, Mapping) else {}
+    if draft_version is not None:
+        version = max(0, int(draft_version))
+    else:
+        try:
+            version = max(0, int(summary.get("review_draft_version") or 0))
+        except (TypeError, ValueError):
+            version = 0
+    canonical = json.dumps(
+        {
+            "result_artifact_uuid": str(summary.get("result_artifact_uuid") or ""),
+            "draft_version": version,
+            "draft_artifact_uuid": (
+                str(summary.get("review_draft_artifact_uuid") or "") if version > 0 else ""
+            ),
+            "draft_sha256": (str(summary.get("review_draft_sha256") or "") if version > 0 else ""),
+            "draft_updated_at": (
+                str(summary.get("review_draft_updated_at") or "") if version > 0 else ""
+            ),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+
+
+def _validate_payload_containers(payload: Mapping[str, object]) -> None:
+    """Validate nested COI and collection structures before hydration or save."""
+    validate_coi_summary_containers(payload)
+    policy = payload.get("policy")
+    if policy is not None and not isinstance(policy, dict):
+        raise ApplicationValidationError(
+            "Extracted policy section has an invalid structure.",
+            error_code=MALFORMED_COI_DATA_ERROR_CODE,
+            field_errors=(FieldError("policy", "Policy details must be an object."),),
+        )
+    coverages = payload.get("coverages")
+    if isinstance(coverages, list):
+        for index, row in enumerate(coverages):
+            if not isinstance(row, dict):
+                raise ApplicationValidationError(
+                    "Extracted coverage data has an invalid row structure.",
+                    error_code=MALFORMED_COI_DATA_ERROR_CODE,
+                    field_errors=(
+                        FieldError(f"coverages.{index}", "Coverage row must be an object."),
+                    ),
+                )
+            limits = row.get("limits")
+            if limits is not None and not isinstance(limits, dict):
+                raise ApplicationValidationError(
+                    "Extracted coverage limits have an invalid structure.",
+                    error_code=MALFORMED_COI_DATA_ERROR_CODE,
+                    field_errors=(
+                        FieldError(
+                            f"coverages.{index}.limits",
+                            "Coverage limits must be an object.",
+                        ),
+                    ),
+                )
+
+
+def _raw_policy_naic_value(policy: Mapping[str, object] | None) -> str:
+    if not isinstance(policy, Mapping):
+        return ""
+    if "naic_number" in policy:
+        raw = policy.get("naic_number")
+        if raw is None and "naic" in policy:
+            raw = policy.get("naic")
+    else:
+        raw = policy.get("naic")
+    if raw is None:
+        return ""
+    return str(raw).strip()
+
+
+def _is_malformed_naic_for_review(
+    policy: Mapping[str, object] | None,
+    *,
+    explicit_override_naic: str | None = None,
+) -> bool:
+    """Distinguish intentional clearing ('') from malformed explicit NAIC input."""
+    if explicit_override_naic is not None:
+        text = explicit_override_naic.strip()
+        if not text:
+            return False
+        return normalize_naic(text) is None
+    return is_malformed_explicit_naic(_raw_policy_naic_value(policy))
+
+
+def _validate_raw_naic_before_save(
+    reviewed: Mapping[str, object],
+    *,
+    explicit_override_naic: str | None = None,
+) -> None:
+    if is_endorsement_payload(reviewed):
+        return
+    policy = reviewed.get("policy")
+    policy_map = policy if isinstance(policy, Mapping) else {}
+    if _is_malformed_naic_for_review(policy_map, explicit_override_naic=explicit_override_naic):
+        raise ApplicationValidationError(
+            _INVALID_NAIC_MESSAGE,
+            error_code=INVALID_NAIC_ERROR_CODE,
+            field_errors=(FieldError("naic_number", _INVALID_NAIC_MESSAGE, "INVALID_NAIC"),),
+        )
 
 
 def _validate_required_save_fields(reviewed: Mapping[str, object]) -> None:
@@ -201,19 +334,32 @@ def _validate_required_save_fields(reviewed: Mapping[str, object]) -> None:
         )
 
 
-def _extract_rejected_coverages(
+def _inspect_rejected_coverages(
     payload: Mapping[str, object],
-) -> tuple[ExtractionReviewRejectedCoverage, ...]:
-    """Return unresolved extraction_audit.rejected_coverages entries for review display."""
+) -> tuple[
+    tuple[ExtractionReviewRejectedCoverage, ...],
+    int,
+    tuple[tuple[int, ExtractionReviewRejectedCoverage], ...],
+]:
+    """Scan the entire rejected_coverages list first, then bound only the display slice."""
     audit = payload.get("extraction_audit")
     if not isinstance(audit, Mapping):
-        return ()
+        return (), 0, ()
     raw_items = audit.get("rejected_coverages")
     if not isinstance(raw_items, list):
-        return ()
-    items: list[ExtractionReviewRejectedCoverage] = []
-    for entry in raw_items[:_MAX_REJECTED_COVERAGES_DISPLAY]:
+        return (), 0, ()
+    unresolved_indexed: list[tuple[int, ExtractionReviewRejectedCoverage]] = []
+    for index, entry in enumerate(raw_items):
         if not isinstance(entry, Mapping):
+            unresolved_indexed.append(
+                (
+                    index,
+                    ExtractionReviewRejectedCoverage(
+                        coverage_code="",
+                        reason_code="MALFORMED_COVERAGE_ROW",
+                    ),
+                )
+            )
             continue
         if entry.get("resolved_by_verification") is True:
             continue
@@ -225,13 +371,27 @@ def _extract_rejected_coverages(
             and str(entry.get("reason") or "").strip().lower() == "malformed_coverage_row"
         ):
             reason_code = "MALFORMED_COVERAGE_ROW"
-        items.append(
-            ExtractionReviewRejectedCoverage(
-                coverage_code=code,
-                reason_code=reason_code,
+        unresolved_indexed.append(
+            (
+                index,
+                ExtractionReviewRejectedCoverage(
+                    coverage_code=code,
+                    reason_code=reason_code,
+                ),
             )
         )
-    return tuple(items)
+    display_items = tuple(
+        item for _idx, item in unresolved_indexed[:_MAX_REJECTED_COVERAGES_DISPLAY]
+    )
+    return display_items, len(unresolved_indexed), tuple(unresolved_indexed)
+
+
+def _extract_rejected_coverages(
+    payload: Mapping[str, object],
+) -> tuple[ExtractionReviewRejectedCoverage, ...]:
+    """Return bounded unresolved extraction_audit.rejected_coverages entries for review display."""
+    display_items, _total, _indexed = _inspect_rejected_coverages(payload)
+    return display_items
 
 
 def _extract_source_validation_findings(
@@ -316,9 +476,7 @@ def _source_finding_repaired_by_edits(
         if finding.code == "INVALID_NAIC" and field_name in {"naic_number", "naic"}:
             if "naic_number" not in edited_policy_fields:
                 return False
-            new_naic = str(
-                hydrated_policy.get("naic_number") or hydrated_policy.get("naic") or ""
-            ).strip()
+            new_naic = _raw_policy_naic_value(hydrated_policy)
             return not new_naic or normalize_naic(new_naic) is not None
         if not has_product_profile:
             return False
@@ -437,6 +595,100 @@ class JobReviewSaveCommand:
     related_policy_id: int | None = None
     relationship_type: str | None = None
     require_pass: bool = False
+    expected_draft_version: int | None = None
+    expected_state_token: str | None = None
+    require_state_token: bool = False
+
+
+def _evaluate_candidate_system_review(
+    *,
+    source_payload: Mapping[str, object],
+    source_review: SystemReviewResult,
+    hydrated_payload: Mapping[str, object],
+    prepared_candidate: Mapping[str, object] | None,
+    explicit_override_naic: str | None = None,
+) -> tuple[SystemReviewResult, ValidationResult | None]:
+    """Validate the exact merged candidate and preserve unresolved rejections/findings."""
+    from core.application.policy_normalization import validate_extraction_candidate
+
+    fresh_findings: list[ValidationFinding] = []
+    validation: ValidationResult | None = None
+    if not is_endorsement_payload(hydrated_payload) and isinstance(prepared_candidate, Mapping):
+        candidate_for_validation = dict(prepared_candidate)
+        if isinstance(source_payload.get("extraction_audit"), Mapping):
+            candidate_for_validation["extraction_audit"] = source_payload["extraction_audit"]
+        validation = validate_extraction_candidate(candidate_for_validation, raise_on_error=False)
+        if validation is not None:
+            fresh_findings.extend(validation.findings)
+
+    # H2: Validate raw NAIC before canonicalization (even when document_type has no profile).
+    hydrated_policy = (
+        hydrated_payload.get("policy")
+        if isinstance(hydrated_payload.get("policy"), Mapping)
+        else {}
+    )
+    if not is_endorsement_payload(hydrated_payload) and _is_malformed_naic_for_review(
+        hydrated_policy, explicit_override_naic=explicit_override_naic
+    ):
+        has_naic_finding = any(item.code == "INVALID_NAIC" for item in fresh_findings)
+        if not has_naic_finding:
+            fresh_findings.append(
+                ValidationFinding(
+                    "ERROR",
+                    "INVALID_NAIC",
+                    "policy.naic_number",
+                    "policy[0]",
+                    _INVALID_NAIC_MESSAGE,
+                )
+            )
+
+    # M1: Check unresolved rejected_coverages across the ENTIRE list (never capped at 40).
+    _display, _total_unresolved, unresolved_indexed = _inspect_rejected_coverages(source_payload)
+    if unresolved_indexed:
+        covered_paths = {item.field_path for item in fresh_findings}
+        unmapped_code = (
+            "UNMAPPED_REJECTION_REASON"
+            if is_known_validation_code("UNMAPPED_REJECTION_REASON")
+            else "MALFORMED_EXTRACTION_ROW"
+        )
+        for index, item in unresolved_indexed:
+            base_path = f"extraction_audit.rejected_coverages[{index}]"
+            if base_path in covered_paths or f"{base_path}.coverage_code" in covered_paths:
+                continue
+            if item.reason_code == "MALFORMED_COVERAGE_ROW":
+                fresh_findings.append(
+                    ValidationFinding(
+                        "WARNING",
+                        "MALFORMED_EXTRACTION_ROW",
+                        base_path,
+                        f"rejected_coverage[{index}]",
+                        "One or more extracted rows had an invalid structure and were isolated for review.",
+                    )
+                )
+            else:
+                fresh_findings.append(
+                    ValidationFinding(
+                        "WARNING",
+                        unmapped_code,
+                        base_path,
+                        f"rejected_coverage[{index}]",
+                        "An extracted coverage row was rejected and requires review.",
+                    )
+                )
+
+    effective_validation = (
+        ValidationResult(tuple(fresh_findings))
+        if (validation is not None or fresh_findings)
+        else None
+    )
+    merged_review = _merge_hydrated_system_review(
+        source_payload=source_payload,
+        source_review=source_review,
+        hydrated_payload=hydrated_payload,
+        prepared_candidate=prepared_candidate,
+        fresh_validation=effective_validation,
+    )
+    return merged_review, effective_validation
 
 
 class ExtractionJobService:
@@ -456,6 +708,29 @@ class ExtractionJobService:
         self.max_outstanding_jobs_per_user = max(1, int(max_outstanding_jobs_per_user))
         self.operations = JobOperationsService(session, actor=actor)
 
+    def _count_outstanding_jobs(self) -> int:
+        if self.actor is None or self.actor.user_id is None:
+            return 0
+        outstanding = (
+            self.session.query(func.count(Job.id))
+            .filter(
+                Job.actor_user_id == self.actor.user_id,
+                Job.job_type == EXTRACTION_PROCESS_PDF_JOB_TYPE,
+                Job.status.in_((JobStatus.QUEUED.value, JobStatus.RUNNING.value)),
+            )
+            .scalar()
+            or 0
+        )
+        return int(outstanding)
+
+    def _check_outstanding_job_cap(self) -> None:
+        outstanding = self._count_outstanding_jobs()
+        if outstanding >= self.max_outstanding_jobs_per_user:
+            raise TooManyRequestsError(
+                f"You already have {outstanding} uploads waiting or processing. "
+                "Wait for some to finish before uploading more."
+            )
+
     def _reserve_outstanding_job_slot(self) -> None:
         """Refuse a new upload once this actor's queued/running extractions hit the cap.
 
@@ -467,37 +742,19 @@ class ExtractionJobService:
         if self.actor is None or self.actor.user_id is None:
             return
         self.session.query(AppUser).filter(AppUser.id == self.actor.user_id).with_for_update().all()
-        outstanding = (
-            self.session.query(func.count(Job.id))
-            .filter(
-                Job.actor_user_id == self.actor.user_id,
-                Job.job_type == EXTRACTION_PROCESS_PDF_JOB_TYPE,
-                Job.status.in_((JobStatus.QUEUED.value, JobStatus.RUNNING.value)),
-            )
-            .scalar()
-            or 0
-        )
-        if int(outstanding) >= self.max_outstanding_jobs_per_user:
-            raise TooManyRequestsError(
-                f"You already have {int(outstanding)} uploads waiting or processing. "
-                "Wait for some to finish before uploading more."
-            )
+        self._check_outstanding_job_cap()
 
-    def create_process_pdf_job(
+    def _validate_upload_options(
         self,
         *,
-        content: bytes,
-        filename: str | None,
-        content_type: str | None,
         sha256: str,
         idempotency_key: str,
         requested_policy_type: str | None = None,
         requested_document_type: str | None = None,
         force_refresh: bool = False,
-        max_bytes: int | None = None,
         purpose: str | None = None,
         corpus_intake: CorpusIntake | None = None,
-    ) -> CreatedJob:
+    ) -> tuple[str, str | None, str | None, str | None, CorpusIntake | None, str]:
         key = idempotency_key.strip()
         if not key or len(key) > 128:
             raise ValueError("A valid idempotency key is required.")
@@ -548,7 +805,9 @@ class ExtractionJobService:
         if job_purpose:
             fingerprint_payload["purpose"] = job_purpose
         fingerprint = extraction_request_fingerprint(fingerprint_payload)
+        return key, policy_type, document_type, job_purpose, intake, fingerprint
 
+    def _find_existing_upload_job(self, *, key: str, fingerprint: str) -> CreatedJob | None:
         existing = (
             self.session.query(Job)
             .filter(
@@ -557,17 +816,98 @@ class ExtractionJobService:
             )
             .one_or_none()
         )
-        if existing is not None:
-            if (
-                existing.request_fingerprint != fingerprint
-                or existing.job_type != EXTRACTION_PROCESS_PDF_JOB_TYPE
-            ):
-                raise JobIdempotencyConflictError(
-                    "The idempotency key was already used for different job options."
-                )
-            return CreatedJob(snapshot=self.operations.snapshot(existing), created=False)
+        if existing is None:
+            return None
+        if (
+            existing.request_fingerprint != fingerprint
+            or existing.job_type != EXTRACTION_PROCESS_PDF_JOB_TYPE
+        ):
+            raise JobIdempotencyConflictError(
+                "The idempotency key was already used for different job options."
+            )
+        return CreatedJob(snapshot=self.operations.snapshot(existing), created=False)
 
-        self._reserve_outstanding_job_slot()
+    def precheck_process_pdf_upload(
+        self,
+        *,
+        sha256: str,
+        idempotency_key: str,
+        requested_policy_type: str | None = None,
+        requested_document_type: str | None = None,
+        force_refresh: bool = False,
+        purpose: str | None = None,
+        corpus_intake: CorpusIntake | None = None,
+    ) -> CreatedJob | None:
+        """Short read-only admission check so S3 quarantine runs outside DB transactions."""
+        key, _pt, _dt, _purpose, _intake, fingerprint = self._validate_upload_options(
+            sha256=sha256,
+            idempotency_key=idempotency_key,
+            requested_policy_type=requested_policy_type,
+            requested_document_type=requested_document_type,
+            force_refresh=force_refresh,
+            purpose=purpose,
+            corpus_intake=corpus_intake,
+        )
+        existing = self._find_existing_upload_job(key=key, fingerprint=fingerprint)
+        if existing is not None:
+            return existing
+        self._check_outstanding_job_cap()
+        return None
+
+    def create_process_pdf_job(
+        self,
+        *,
+        content: bytes,
+        filename: str | None,
+        content_type: str | None,
+        sha256: str,
+        idempotency_key: str,
+        requested_policy_type: str | None = None,
+        requested_document_type: str | None = None,
+        force_refresh: bool = False,
+        max_bytes: int | None = None,
+        purpose: str | None = None,
+        corpus_intake: CorpusIntake | None = None,
+        quarantined_upload: QuarantinedPdfUpload | None = None,
+    ) -> CreatedJob:
+        key, policy_type, document_type, job_purpose, intake, fingerprint = (
+            self._validate_upload_options(
+                sha256=sha256,
+                idempotency_key=idempotency_key,
+                requested_policy_type=requested_policy_type,
+                requested_document_type=requested_document_type,
+                force_refresh=force_refresh,
+                purpose=purpose,
+                corpus_intake=corpus_intake,
+            )
+        )
+        if quarantined_upload is not None:
+            existing = self._find_existing_upload_job(key=key, fingerprint=fingerprint)
+            if existing is not None:
+                return existing
+            self._reserve_outstanding_job_slot()
+            return self._create_job_with_source_artifact(
+                upload=quarantined_upload,
+                fingerprint=fingerprint,
+                idempotency_key=key,
+                requested_policy_type=policy_type,
+                requested_document_type=document_type,
+                force_refresh=bool(force_refresh),
+                purpose=job_purpose,
+                corpus_intake=intake,
+                delete_on_duplicate=False,
+            )
+
+        caller_in_tx = self.session.in_transaction()
+        existing = self._find_existing_upload_job(key=key, fingerprint=fingerprint)
+        if existing is not None:
+            return existing
+        # Non-locking cap precheck so refused uploads never touch object storage.
+        self._check_outstanding_job_cap()
+        if not caller_in_tx:
+            # Close the read-only transaction before S3/artifact network I/O.
+            self.session.rollback()
+
         upload = store_quarantine_pdf(
             self.artifact_store,
             content=content,
@@ -577,7 +917,17 @@ class ExtractionJobService:
             max_bytes=max_bytes if max_bytes is not None else 25 * 1024 * 1024,
         )
         try:
-            return self._create_job_with_source_artifact(
+            existing = self._find_existing_upload_job(key=key, fingerprint=fingerprint)
+            if existing is not None:
+                if not caller_in_tx:
+                    self.session.rollback()
+                    with contextlib.suppress(Exception):
+                        self.artifact_store.delete(upload.storage_key)
+                else:
+                    self._schedule_artifact_delete(artifact_id=None, storage_key=upload.storage_key)
+                return existing
+            self._reserve_outstanding_job_slot()
+            result = self._create_job_with_source_artifact(
                 upload=upload,
                 fingerprint=fingerprint,
                 idempotency_key=key,
@@ -586,8 +936,19 @@ class ExtractionJobService:
                 force_refresh=bool(force_refresh),
                 purpose=job_purpose,
                 corpus_intake=intake,
+                delete_on_duplicate=False,
             )
+            if not result.created:
+                if not caller_in_tx:
+                    self.session.rollback()
+                    with contextlib.suppress(Exception):
+                        self.artifact_store.delete(upload.storage_key)
+                else:
+                    self._schedule_artifact_delete(artifact_id=None, storage_key=upload.storage_key)
+            return result
         except Exception:
+            if not caller_in_tx:
+                self.session.rollback()
             with contextlib.suppress(Exception):
                 self.artifact_store.delete(upload.storage_key)
             raise
@@ -603,6 +964,7 @@ class ExtractionJobService:
         force_refresh: bool,
         purpose: str | None = None,
         corpus_intake: CorpusIntake | None = None,
+        delete_on_duplicate: bool = True,
     ) -> CreatedJob:
         payload: dict[str, object] = {
             "artifact_uuid": "",  # filled after insert
@@ -638,8 +1000,8 @@ class ExtractionJobService:
             audit_category="extraction",
         )
         if not created:
-            with contextlib.suppress(Exception):
-                self.artifact_store.delete(upload.storage_key)
+            if delete_on_duplicate:
+                self._schedule_artifact_delete(artifact_id=None, storage_key=upload.storage_key)
             return CreatedJob(snapshot=self.operations.snapshot(job), created=False)
 
         artifact_uuid = str(uuid4())
@@ -719,57 +1081,94 @@ class ExtractionJobService:
         return job
 
     def corpus_detail(self, job_uuid: str) -> ExtractionJobDetail | None:
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
-        return self._job_detail(job)
+        staged = self._stage_job_detail(job)
+        if not caller_in_tx:
+            self.session.rollback()
+        return self._finalize_job_detail(staged)
 
-    def _corpus_case(self, job: Job, *, env=None) -> tuple[dict, dict | None]:
-        """Return (pipeline result, saved golden or None). Raises when files are gone."""
-        summary = job.result_summary_json or {}
-        if summary.get("corpus_saved"):
-            return saved_corpus_payloads(job.request_json, summary, env=env)
-        loaded = self._load_result_payload(job)
-        if loaded is None:
+    def _stage_corpus_case(self, job: Job) -> dict[str, object]:
+        summary = dict(job.result_summary_json or {})
+        request_json = dict(job.request_json or {})
+        corpus_saved = bool(summary.get("corpus_saved"))
+        result_storage_key: str | None = None
+        if not corpus_saved:
+            result = self.operations.result_artifact_for_job(job)
+            if result is not None and result.status == ArtifactStatus.READY.value:
+                result_storage_key = str(result.storage_key)
+        return {
+            "corpus_saved": corpus_saved,
+            "summary": summary,
+            "request_json": request_json,
+            "result_storage_key": result_storage_key,
+        }
+
+    def _load_staged_corpus_case(
+        self, staged: Mapping[str, object], *, env=None
+    ) -> tuple[dict, dict | None]:
+        """Load corpus payloads outside any open DB transaction."""
+        if staged["corpus_saved"]:
+            return saved_corpus_payloads(
+                staged["request_json"],  # type: ignore[arg-type]
+                staged["summary"],  # type: ignore[arg-type]
+                env=env,
+            )
+        result_storage_key = staged["result_storage_key"]
+        if not isinstance(result_storage_key, str) or not result_storage_key:
             raise ApplicationValidationError(
                 "This job has no durable review snapshot. Re-upload the PDF to "
                 "generate a reviewable extraction result."
             )
-        payload, load_error = loaded
+        payload, load_error = self._load_result_payload_from_key(result_storage_key)
         if payload is None:
             raise ApplicationValidationError(
                 load_error or "The review snapshot could not be loaded. Re-upload the PDF to retry."
             )
         return dict(payload), None
 
+    def _corpus_case(self, job: Job, *, env=None) -> tuple[dict, dict | None]:
+        """Return (pipeline result, saved golden or None). Raises when files are gone."""
+        return self._load_staged_corpus_case(self._stage_corpus_case(job), env=env)
+
     def get_corpus_review_for_job(self, job_uuid: str) -> ExtractionReviewRead | None:
         """The labelling form: the saved golden or an empty one, never the pipeline's answer."""
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
         source = self.operations.source_artifact_for_job(job)
-        summary = job.result_summary_json or {}
+        canonical_job_uuid = str(job.job_uuid)
+        staged_case = self._stage_corpus_case(job)
+        summary = staged_case["summary"]
+        request_json = staged_case["request_json"]
+        assert isinstance(summary, dict) and isinstance(request_json, dict)
+        display_filename = str(
+            request_json.get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
         has_source_document = bool(summary.get("corpus_saved")) or (
             source is not None and source.status == ArtifactStatus.READY.value
         )
+        if not caller_in_tx:
+            self.session.rollback()
         golden, problem = None, None
         try:
-            _extracted, golden = self._corpus_case(job)
+            _extracted, golden = self._load_staged_corpus_case(staged_case)
         except ApplicationValidationError as exc:
             problem = str(exc)
         return build_extraction_review_read(
-            job_uuid=str(job.job_uuid),
-            display_filename=str(
-                (job.request_json or {}).get("display_filename")
-                or (source.filename if source is not None else "document.pdf")
-            ),
+            job_uuid=canonical_job_uuid,
+            display_filename=display_filename,
             extraction_run_id=None,
             data=golden if golden and is_labelled_golden(golden) else {"policy": {}},
             preview=None,
             available=problem is None,
             unavailable_reason=problem,
             has_source_document=has_source_document,
-            document_href=f"/admin/evaluation-corpus/jobs/{job.job_uuid}/document"
+            document_href=f"/admin/evaluation-corpus/jobs/{canonical_job_uuid}/document"
             if has_source_document
             else None,
             allow_skip=False,
@@ -777,8 +1176,16 @@ class ExtractionJobService:
 
     def saved_corpus_label(self, job_uuid: str) -> dict | None:
         """The saved golden's ``_meta`` when a person labelled it, else None."""
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
-        _extracted, golden = self._corpus_case(job) if job is not None else (None, None)
+        if job is None:
+            if not caller_in_tx:
+                self.session.rollback()
+            return None
+        staged_case = self._stage_corpus_case(job)
+        if not caller_in_tx:
+            self.session.rollback()
+        _extracted, golden = self._load_staged_corpus_case(staged_case)
         return golden["_meta"] if golden and is_labelled_golden(golden) else None
 
     def _locked_corpus_job(self, job_uuid: str, expected_version: str | None) -> Job:
@@ -804,9 +1211,25 @@ class ExtractionJobService:
         env: Mapping[str, str] | None = None,
     ) -> tuple[dict, dict]:
         """Show the pipeline's answer next to the label so far, and remember it was shown."""
-        job = self._locked_corpus_job(job_uuid, expected_version)
+        caller_in_tx = self.session.in_transaction()
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Corpus files can only be saved after extraction succeeds.",
+            )
+        saved_version = str((job.result_summary_json or {}).get("corpus_golden_sha256") or "")
+        if expected_version is not None and expected_version != saved_version:
+            raise StaleVersionError("This case changed. Reopen it before saving another version.")
+        staged_case = self._stage_corpus_case(job)
+        if not caller_in_tx:
+            self.session.rollback()
+
         label = label_from_form(items, complete=False)
-        extracted, _golden = self._corpus_case(job, env=env)
+        extracted, _golden = self._load_staged_corpus_case(staged_case, env=env)
+
+        job = self._locked_corpus_job(job_uuid, expected_version)
         summary = dict(job.result_summary_json or {})
         if not summary.get("corpus_saved"):
             summary["corpus_pipeline_shown"] = True
@@ -825,6 +1248,54 @@ class ExtractionJobService:
         env: Mapping[str, str] | None = None,
     ):
         """Write PDF + extracted JSON + golden JSON + stub. Never creates a Policy."""
+        caller_in_tx = self.session.in_transaction()
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Corpus files can only be saved after extraction succeeds.",
+            )
+        precheck_summary = dict(job.result_summary_json or {})
+        saved_version = str(precheck_summary.get("corpus_golden_sha256") or "")
+        if expected_version is not None and expected_version != saved_version:
+            raise StaleVersionError("This case changed. Reopen it before saving another version.")
+        if bool(precheck_summary.get("corpus_saved")) and not replace:
+            raise ApplicationValidationError(
+                "This document is already saved to the corpus. Enable replace to overwrite.",
+                field_errors=(FieldError("replace", "Already saved."),),
+            )
+        staged_case = self._stage_corpus_case(job)
+        source = self.operations.source_artifact_for_job(job)
+        source_storage_key = (
+            str(source.storage_key)
+            if source is not None and source.status == ArtifactStatus.READY.value
+            else None
+        )
+        if not caller_in_tx:
+            self.session.rollback()
+
+        golden = label_from_form(items)
+        extracted, previous = self._load_staged_corpus_case(staged_case, env=env)
+        if staged_case["corpus_saved"]:
+            pdf_bytes = saved_corpus_file(
+                staged_case["request_json"],  # type: ignore[arg-type]
+                staged_case["summary"],  # type: ignore[arg-type]
+                "pdf",
+                env=env,
+            )
+        else:
+            if not source_storage_key:
+                raise ApplicationValidationError(
+                    "The source PDF is no longer available.",
+                )
+            try:
+                pdf_bytes = self.artifact_store.get(source_storage_key)
+            except Exception:
+                raise ApplicationValidationError(
+                    "The source PDF is no longer available.",
+                ) from None
+
         job = self._locked_corpus_job(job_uuid, expected_version)
         summary = dict(job.result_summary_json or {})
         saved = bool(summary.get("corpus_saved"))
@@ -833,14 +1304,6 @@ class ExtractionJobService:
                 "This document is already saved to the corpus. Enable replace to overwrite.",
                 field_errors=(FieldError("replace", "Already saved."),),
             )
-        golden = label_from_form(items)
-        extracted, previous = self._corpus_case(job, env=env)
-        document = self.get_corpus_document(job_uuid, env=env)
-        if document is None:
-            raise ApplicationValidationError(
-                "The source PDF is no longer available.",
-            )
-        pdf_bytes, _filename, _content_type = document
         request = dict(job.request_json or {})
         intake = intake_from_corpus_metadata(
             dict(request.get("corpus") or {}),
@@ -890,26 +1353,37 @@ class ExtractionJobService:
         return destination
 
     def detail(self, job_uuid: str) -> ExtractionJobDetail | None:
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             return None
-        return self._job_detail(job)
+        staged = self._stage_job_detail(job)
+        if not caller_in_tx:
+            self.session.rollback()
+        return self._finalize_job_detail(staged)
 
     def list_recent_jobs(self, *, limit: int = 25) -> list[ExtractionJobDetail]:
         """Return the actor's operational extraction jobs newest-first."""
-
+        caller_in_tx = self.session.in_transaction()
         jobs = self.operations.list_for_actor(
             job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 50)
         )
         operational = [job for job in jobs if self._job_purpose(job) != EVALUATION_CORPUS_PURPOSE]
-        return [self._job_detail(job) for job in operational[:limit]]
+        staged = [self._stage_job_detail(job) for job in operational[:limit]]
+        if not caller_in_tx:
+            self.session.rollback()
+        return [self._finalize_job_detail(item) for item in staged]
 
     def list_corpus_jobs(self, *, limit: int = 50) -> list[ExtractionJobDetail]:
+        caller_in_tx = self.session.in_transaction()
         jobs = self.operations.list_for_actor(
             job_types=SUPPORTED_EXTRACTION_JOB_TYPES, limit=max(limit * 4, 80)
         )
         corpus = [job for job in jobs if self._job_purpose(job) == EVALUATION_CORPUS_PURPOSE]
-        return [self._job_detail(job) for job in corpus[:limit]]
+        staged = [self._stage_job_detail(job) for job in corpus[:limit]]
+        if not caller_in_tx:
+            self.session.rollback()
+        return [self._finalize_job_detail(item) for item in staged]
 
     def next_corpus_job_to_review(self, current_job_uuid: str, *, limit: int = 80) -> str | None:
         """The next extracted, unsaved corpus job after the current one, in queue order."""
@@ -998,6 +1472,7 @@ class ExtractionJobService:
         if not retry_key or len(retry_key) > 128:
             raise ValueError("A valid retry idempotency key is required.")
 
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             raise ResourceNotFoundError("Extraction job was not found.")
@@ -1008,107 +1483,136 @@ class ExtractionJobService:
             )
 
         payload = dict(job.request_json or {})
+        source_job_uuid = str(job.job_uuid)
         retry_fingerprint: dict[str, object] = {
             "document_sha256": str(payload.get("document_sha256") or "").lower(),
             "requested_policy_type": str(payload.get("requested_policy_type") or ""),
             "force_refresh": bool(payload.get("force_refresh")),
-            "retry_of": job.job_uuid,
+            "retry_of": source_job_uuid,
         }
         retry_document_type = str(payload.get("requested_document_type") or "").strip()
         if retry_document_type:
             retry_fingerprint["requested_document_type"] = retry_document_type
         fingerprint = extraction_request_fingerprint(retry_fingerprint)
-        existing = (
-            self.session.query(Job)
-            .filter(
-                Job.actor_user_id == (self.actor.user_id if self.actor else None),
-                Job.idempotency_key == retry_key,
-            )
-            .one_or_none()
-        )
+        existing = self._find_existing_upload_job(key=retry_key, fingerprint=fingerprint)
         if existing is not None:
-            if (
-                existing.request_fingerprint != fingerprint
-                or existing.job_type != EXTRACTION_PROCESS_PDF_JOB_TYPE
-            ):
-                raise JobIdempotencyConflictError(
-                    "The idempotency key was already used for different job options."
-                )
-            return CreatedJob(snapshot=self.operations.snapshot(existing), created=False)
+            return existing
 
         source = self.operations.source_artifact_for_job(job)
-        unavailable_reason = self._retry_unavailable_reason(job, source)
-        if unavailable_reason:
-            raise OperationNotRetryableError(unavailable_reason)
+        static_reason = self._retry_unavailable_reason_without_store(job, source)
+        if static_reason:
+            raise OperationNotRetryableError(static_reason)
         assert source is not None
+        source_storage_key = str(source.storage_key)
+        source_sha256 = str(source.sha256)
+        source_content_type = str(source.content_type)
+        source_filename = str(source.filename)
+
+        if not caller_in_tx:
+            # Close read-only DB transaction before artifact_store network I/O.
+            self.session.rollback()
+
         try:
-            content = self.artifact_store.get(str(source.storage_key))
+            content = self.artifact_store.get(source_storage_key)
         except Exception:
             raise OperationNotRetryableError(
                 "The original PDF could not be read for retry. Upload it again."
             ) from None
 
-        new_job, created = self.operations.create_with_outbox(
-            job_type=EXTRACTION_PROCESS_PDF_JOB_TYPE,
-            request_json={
-                "artifact_uuid": "",
-                "document_sha256": str(source.sha256),
-                "requested_policy_type": payload.get("requested_policy_type", ""),
-                "requested_document_type": payload.get("requested_document_type", ""),
-                "force_refresh": payload.get("force_refresh", False),
-                "display_filename": payload.get("display_filename", ""),
-                "retry_of": job.job_uuid,
-            },
-            request_fingerprint=fingerprint,
-            idempotency_key=retry_key,
-            audit_action="extraction.job_requested",
-            audit_category="extraction",
-        )
-        if not created:
-            return CreatedJob(snapshot=self.operations.snapshot(new_job), created=False)
+        new_storage_key = f"extractions/retry/{uuid4()}/retry_source.pdf"
+        stored = self.artifact_store.put(new_storage_key, content, content_type=source_content_type)
+        try:
+            job = self._visible_extraction_job(job_uuid)
+            if job is None:
+                raise ResourceNotFoundError("Extraction job was not found.")
+            rechecked_status = JobStatus(job.status)
+            if rechecked_status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
+                raise OperationNotRetryableError(
+                    "Only failed or cancelled extraction jobs can be retried."
+                )
+            existing = self._find_existing_upload_job(key=retry_key, fingerprint=fingerprint)
+            if existing is not None:
+                if not caller_in_tx:
+                    self.session.rollback()
+                    with contextlib.suppress(Exception):
+                        self.artifact_store.delete(new_storage_key)
+                else:
+                    self._schedule_artifact_delete(artifact_id=None, storage_key=new_storage_key)
+                return existing
 
-        now = datetime.utcnow()
-        new_storage_key = f"extractions/{new_job.job_uuid}/retry_source.pdf"
-        stored = self.artifact_store.put(
-            new_storage_key, content, content_type=str(source.content_type)
-        )
-        artifact_uuid = str(uuid4())
-        new_artifact = Artifact(
-            artifact_uuid=artifact_uuid,
-            job_id=new_job.id,
-            result_slot="source",
-            kind="pdf_upload",
-            purpose=ArtifactPurpose.PROCESSING.value,
-            status=ArtifactStatus.READY.value,
-            storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
-            storage_key=new_storage_key,
-            content_type=str(source.content_type),
-            filename=str(source.filename),
-            byte_count=stored.size_bytes,
-            sha256=stored.checksum_sha256,
-            created_at=now,
-            ready_at=now,
-            expires_at=now + DEFAULT_SOURCE_ARTIFACT_TTL,
-        )
-        self.session.add(new_artifact)
-        self.session.flush()
-        request_json = dict(new_job.request_json or {})
-        request_json["artifact_uuid"] = artifact_uuid
-        new_job.request_json = request_json
-        self.session.flush()
-        AuditService(self.session).record(
-            "extraction.job_retry_requested",
-            category="extraction",
-            outcome="accepted",
-            actor=self.actor,
-            object_type="job",
-            object_id=str(new_job.job_uuid),
-            metadata={"source_job_uuid": job.job_uuid, "source_status": status.value},
-            commit=False,
-        )
-        return CreatedJob(snapshot=self.operations.snapshot(new_job), created=True)
+            new_job, created = self.operations.create_with_outbox(
+                job_type=EXTRACTION_PROCESS_PDF_JOB_TYPE,
+                request_json={
+                    "artifact_uuid": "",
+                    "document_sha256": source_sha256,
+                    "requested_policy_type": payload.get("requested_policy_type", ""),
+                    "requested_document_type": payload.get("requested_document_type", ""),
+                    "force_refresh": payload.get("force_refresh", False),
+                    "display_filename": payload.get("display_filename", ""),
+                    "retry_of": source_job_uuid,
+                },
+                request_fingerprint=fingerprint,
+                idempotency_key=retry_key,
+                audit_action="extraction.job_requested",
+                audit_category="extraction",
+            )
+            if not created:
+                if not caller_in_tx:
+                    self.session.rollback()
+                    with contextlib.suppress(Exception):
+                        self.artifact_store.delete(new_storage_key)
+                else:
+                    self._schedule_artifact_delete(artifact_id=None, storage_key=new_storage_key)
+                return CreatedJob(snapshot=self.operations.snapshot(new_job), created=False)
 
-    def _retry_unavailable_reason(self, job: Job, source: Artifact | None) -> str:
+            now = datetime.utcnow()
+            artifact_uuid = str(uuid4())
+            new_artifact = Artifact(
+                artifact_uuid=artifact_uuid,
+                job_id=new_job.id,
+                result_slot="source",
+                kind="pdf_upload",
+                purpose=ArtifactPurpose.PROCESSING.value,
+                status=ArtifactStatus.READY.value,
+                storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                storage_key=new_storage_key,
+                content_type=source_content_type,
+                filename=source_filename,
+                byte_count=stored.size_bytes,
+                sha256=stored.checksum_sha256,
+                created_at=now,
+                ready_at=now,
+                expires_at=now + DEFAULT_SOURCE_ARTIFACT_TTL,
+            )
+            self.session.add(new_artifact)
+            self.session.flush()
+            request_json = dict(new_job.request_json or {})
+            request_json["artifact_uuid"] = artifact_uuid
+            new_job.request_json = request_json
+            self.session.flush()
+            AuditService(self.session).record(
+                "extraction.job_retry_requested",
+                category="extraction",
+                outcome="accepted",
+                actor=self.actor,
+                object_type="job",
+                object_id=str(new_job.job_uuid),
+                metadata={
+                    "source_job_uuid": source_job_uuid,
+                    "source_status": rechecked_status.value,
+                },
+                commit=False,
+            )
+            return CreatedJob(snapshot=self.operations.snapshot(new_job), created=True)
+        except Exception:
+            if not caller_in_tx:
+                self.session.rollback()
+            with contextlib.suppress(Exception):
+                self.artifact_store.delete(new_storage_key)
+            raise
+
+    @staticmethod
+    def _retry_unavailable_reason_without_store(job: Job, source: Artifact | None) -> str:
         status = JobStatus(job.status)
         if status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
             return "Only failed or cancelled extraction jobs can be retried."
@@ -1116,41 +1620,78 @@ class ExtractionJobService:
             return "The original PDF is no longer available for retry. Upload it again."
         if source.expires_at is not None and source.expires_at <= datetime.utcnow():
             return "The original PDF has expired. Upload it again."
+        return ""
+
+    def _retry_unavailable_reason(self, job: Job, source: Artifact | None) -> str:
+        static_reason = self._retry_unavailable_reason_without_store(job, source)
+        if static_reason:
+            return static_reason
+        assert source is not None
         try:
             self.artifact_store.stat(str(source.storage_key))
         except Exception:
             return "The original PDF could not be read for retry. Upload it again."
         return ""
 
-    def _job_detail(self, job: Job) -> ExtractionJobDetail:
+    def _stage_job_detail(self, job: Job) -> dict[str, object]:
         source = self.operations.source_artifact_for_job(job)
         result = self.operations.result_artifact_for_job(job)
         summary = dict(job.result_summary_json or {})
         run_id = summary.get("extraction_run_id")
-        retry_unavailable_reason = self._retry_unavailable_reason(job, source)
-        return ExtractionJobDetail(
-            snapshot=self.operations.snapshot(job),
-            source_artifact=(
+        static_reason = self._retry_unavailable_reason_without_store(job, source)
+        return {
+            "snapshot": self.operations.snapshot(job),
+            "source_artifact": (
                 self.operations.artifact_descriptor(source, job_uuid=job.job_uuid)
                 if source is not None
                 else None
             ),
-            result_artifact=(
+            "result_artifact": (
                 self.operations.artifact_descriptor(result, job_uuid=job.job_uuid)
                 if result is not None
                 else None
             ),
-            extraction_run_id=int(run_id) if run_id is not None else None,
-            display_filename=str(
+            "extraction_run_id": int(run_id) if run_id is not None else None,
+            "display_filename": str(
                 (job.request_json or {}).get("display_filename")
                 or (source.filename if source is not None else "")
             ),
-            has_review_payload=result is not None and result.status == ArtifactStatus.READY.value,
+            "has_review_payload": (
+                result is not None and result.status == ArtifactStatus.READY.value
+            ),
+            "static_retry_reason": static_reason,
+            "source_storage_key": (
+                str(source.storage_key) if source is not None and not static_reason else None
+            ),
+            "purpose": self._job_purpose(job),
+            "corpus": dict((job.request_json or {}).get("corpus") or {}),
+        }
+
+    def _finalize_job_detail(self, staged: dict[str, object]) -> ExtractionJobDetail:
+        retry_unavailable_reason = str(staged["static_retry_reason"] or "")
+        source_key = staged.get("source_storage_key")
+        if not retry_unavailable_reason and isinstance(source_key, str):
+            try:
+                self.artifact_store.stat(source_key)
+            except Exception:
+                retry_unavailable_reason = (
+                    "The original PDF could not be read for retry. Upload it again."
+                )
+        return ExtractionJobDetail(
+            snapshot=staged["snapshot"],  # type: ignore[arg-type]
+            source_artifact=staged["source_artifact"],  # type: ignore[arg-type]
+            result_artifact=staged["result_artifact"],  # type: ignore[arg-type]
+            extraction_run_id=staged["extraction_run_id"],  # type: ignore[arg-type]
+            display_filename=str(staged["display_filename"]),
+            has_review_payload=bool(staged["has_review_payload"]),
             can_retry=not retry_unavailable_reason,
             retry_unavailable_reason=retry_unavailable_reason,
-            purpose=self._job_purpose(job),
-            corpus=dict((job.request_json or {}).get("corpus") or {}),
+            purpose=str(staged["purpose"]),
+            corpus=dict(staged["corpus"]),  # type: ignore[arg-type]
         )
+
+    def _job_detail(self, job: Job) -> ExtractionJobDetail:
+        return self._finalize_job_detail(self._stage_job_detail(job))
 
     @staticmethod
     def _system_review_for(
@@ -1165,20 +1706,46 @@ class ExtractionJobService:
             return derive_system_review_from_payload(payload)
         return derive_system_review_disposition(None, None)
 
+    @staticmethod
+    def _draft_version_from_summary(summary: Mapping[str, object] | None) -> int:
+        if not isinstance(summary, Mapping):
+            return 0
+        try:
+            return max(0, int(summary.get("review_draft_version") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _stage_draft_descriptor(
+        self, job: Job, summary: Mapping[str, object]
+    ) -> tuple[bool, str | None, bool]:
+        """Return (draft_expected, storage_key, artifact_available) before closing DB tx."""
+        draft_version = self._draft_version_from_summary(summary)
+        artifact = self.operations.draft_artifact_for_job(job)
+        draft_expected = draft_version > 0 or artifact is not None
+        if not draft_expected:
+            return False, None, False
+        if not self._artifact_available(artifact):
+            return True, None, False
+        assert artifact is not None
+        return True, str(artifact.storage_key), True
+
     def get_review_for_job(
         self, job_uuid: str, *, confidence_filter: str = ""
     ) -> ExtractionReviewRead | None:
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             return None
         source = self.operations.source_artifact_for_job(job)
+        result_artifact = self.operations.result_artifact_for_job(job)
+        canonical_job_uuid = str(job.job_uuid)
         display_filename = str(
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
         has_source_document = source is not None and source.status == ArtifactStatus.READY.value
         document_href = (
-            f"/policies/process/jobs/{job.job_uuid}/document" if has_source_document else None
+            f"/policies/process/jobs/{canonical_job_uuid}/document" if has_source_document else None
         )
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
@@ -1194,11 +1761,22 @@ class ExtractionJobService:
         save_key = str(uuid4())
         skip_key = str(uuid4())
         allow_skip = job.status == JobStatus.SUCCEEDED.value
+        result_storage_key = (
+            str(result_artifact.storage_key)
+            if result_artifact is not None and result_artifact.status == ArtifactStatus.READY.value
+            else None
+        )
+        draft_expected, draft_storage_key, draft_available = (
+            (False, None, False) if disposition_str else self._stage_draft_descriptor(job, summary)
+        )
 
-        loaded = self._load_result_payload(job)
-        if loaded is None:
+        if not caller_in_tx:
+            # Close read-only DB transaction before artifact_store network I/O.
+            self.session.rollback()
+
+        if result_storage_key is None:
             return build_extraction_review_read(
-                job_uuid=str(job.job_uuid),
+                job_uuid=canonical_job_uuid,
                 display_filename=display_filename,
                 extraction_run_id=extraction_run_id,
                 data=None,
@@ -1215,10 +1793,11 @@ class ExtractionJobService:
                 skip_idempotency_key=skip_key,
                 allow_skip=allow_skip,
             )
-        payload, load_error = loaded
+
+        payload, load_error = self._load_result_payload_from_key(result_storage_key)
         if payload is None:
             return build_extraction_review_read(
-                job_uuid=str(job.job_uuid),
+                job_uuid=canonical_job_uuid,
                 display_filename=display_filename,
                 extraction_run_id=extraction_run_id,
                 data=None,
@@ -1233,6 +1812,37 @@ class ExtractionJobService:
                 skip_idempotency_key=skip_key,
                 allow_skip=allow_skip,
             )
+
+        draft_payload: dict | None = None
+        if draft_expected:
+            try:
+                if not draft_available or not draft_storage_key:
+                    raise ApplicationError(
+                        "The saved review draft could not be loaded. Reload and try again.",
+                        error_code=REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
+                    )
+                draft_payload = self._load_review_draft_from_key(draft_storage_key)
+            except ApplicationError as exc:
+                return build_extraction_review_read(
+                    job_uuid=canonical_job_uuid,
+                    display_filename=display_filename,
+                    extraction_run_id=extraction_run_id,
+                    data=None,
+                    preview=None,
+                    available=False,
+                    unavailable_reason=exc.detail,
+                    review_disposition=disposition_str,
+                    review_policy_id=review_policy_id_int,
+                    system_review=self._system_review_for(summary, payload),
+                    save_idempotency_key=save_key,
+                    skip_idempotency_key=skip_key,
+                    allow_skip=allow_skip,
+                )
+
+        # Re-check ownership in a fresh short DB scope after artifact reads.
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            return None
         system_review = self._system_review_for(summary, payload)
         return self._build_hydrated_review(
             job,
@@ -1247,37 +1857,52 @@ class ExtractionJobService:
             confidence_filter=confidence_filter,
             has_source_document=has_source_document,
             document_href=document_href,
+            preloaded_draft=draft_payload,
+            preloaded_draft_provided=True,
         )
 
     def get_corpus_document(self, job_uuid: str, *, env=None) -> tuple[bytes, str, str] | None:
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
-        summary = job.result_summary_json or {}
+        summary = dict(job.result_summary_json or {})
+        request_json = dict(job.request_json or {})
         if summary.get("corpus_saved"):
-            content = saved_corpus_file(job.request_json, summary, "pdf", env=env)
+            if not caller_in_tx:
+                self.session.rollback()
+            content = saved_corpus_file(request_json, summary, "pdf", env=env)
             return content, "source.pdf", "application/pdf"
-        return self._read_source_document(job)
+        return self._read_source_document(job, close_tx_before_read=not caller_in_tx)
 
     def get_source_document(self, job_uuid: str) -> tuple[bytes, str, str] | None:
         """Only serve operational uploads through Process Policies."""
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_extraction_job(job_uuid)
-        return self._read_source_document(job) if job is not None else None
+        if job is None:
+            return None
+        return self._read_source_document(job, close_tx_before_read=not caller_in_tx)
 
-    def _read_source_document(self, job: Job) -> tuple[bytes, str, str] | None:
+    def _read_source_document(
+        self, job: Job, *, close_tx_before_read: bool = False
+    ) -> tuple[bytes, str, str] | None:
         source = self.operations.source_artifact_for_job(job)
         if source is None or source.status != ArtifactStatus.READY.value:
             return None
-        try:
-            content = self.artifact_store.get(str(source.storage_key))
-        except Exception:
-            return None
+        storage_key = str(source.storage_key)
         filename = str(source.filename or "document.pdf")
         content_type = str(source.content_type or "application/pdf")
+        if close_tx_before_read:
+            self.session.rollback()
+        try:
+            content = self.artifact_store.get(storage_key)
+        except Exception:
+            return None
         return content, filename, content_type
 
     def oldest_pending_review_job_uuid(self, *, exclude_job_uuid: str | None = None) -> str | None:
         """Return the oldest still-outstanding review job for Save & Next, if any."""
+        caller_in_tx = self.session.in_transaction()
         actor_user_id = self.actor.user_id if self.actor else None
         candidates = (
             self.session.query(Job)
@@ -1290,7 +1915,7 @@ class ExtractionJobService:
             .limit(50)
             .all()
         )
-        pending: list[tuple[int, object, int, str]] = []
+        staged: list[tuple[object, int, str, dict[str, object], str]] = []
         for job in candidates:
             if exclude_job_uuid and str(job.job_uuid) == exclude_job_uuid:
                 continue
@@ -1302,17 +1927,28 @@ class ExtractionJobService:
             result = self.operations.result_artifact_for_job(job)
             if result is None or result.status != ArtifactStatus.READY.value:
                 continue
-            loaded = self._load_result_payload(job)
-            payload = loaded[0] if loaded is not None else None
-            system_review = self._system_review_for(summary, payload)
+            staged.append(
+                (job.created_at, int(job.id), str(job.job_uuid), summary, str(result.storage_key))
+            )
+        if not caller_in_tx:
+            self.session.rollback()
+
+        pending: list[tuple[int, object, int, str]] = []
+        for created_at, job_id, candidate_uuid, summary, result_key in staged:
+            stored = system_review_from_summary(summary)
+            if stored is not None:
+                system_review = stored
+            else:
+                payload, _err = self._load_result_payload_from_key(result_key)
+                system_review = self._system_review_for(summary, payload)
             # The query is already oldest-first/id-first.  Keeping those
             # values as tie-breakers makes the rank change deterministic.
             pending.append(
                 (
                     -system_review.priority,
-                    job.created_at,
-                    int(job.id),
-                    str(job.job_uuid),
+                    created_at,
+                    job_id,
+                    candidate_uuid,
                 )
             )
         pending.sort(key=lambda item: item[:3])
@@ -1328,19 +1964,14 @@ class ExtractionJobService:
         collection_overrides: ReviewCollectionOverrides | None = None,
         match_meta: Mapping[str, object] | None = None,
     ) -> ExtractionReviewRead:
+        caller_in_tx = self.session.in_transaction()
         job = self._require_succeeded_job(job_uuid)
         summary = dict(job.result_summary_json or {})
         if summary.get("review_disposition"):
             raise ApplicationValidationError(
                 "Review drafts cannot be updated after the review is completed.",
             )
-        loaded = self._load_result_payload(job)
-        if loaded is None or loaded[0] is None:
-            raise ApplicationValidationError(
-                loaded[1] if loaded else "This job has no durable review snapshot.",
-            )
-
-        current_version = int(summary.get("review_draft_version") or 0)
+        current_version = self._draft_version_from_summary(summary)
         try:
             expected = int(expected_draft_version)
         except (TypeError, ValueError):
@@ -1349,9 +1980,46 @@ class ExtractionJobService:
             raise StaleVersionError(
                 "This review draft changed after you opened it. Reload and try again.",
             )
+        result_artifact = self.operations.result_artifact_for_job(job)
+        if result_artifact is None or result_artifact.status != ArtifactStatus.READY.value:
+            raise ApplicationValidationError("This job has no durable review snapshot.")
+        result_storage_key = str(result_artifact.storage_key)
+        canonical_job_uuid = str(job.job_uuid)
+        draft_expected, draft_storage_key, draft_available = self._stage_draft_descriptor(
+            job, summary
+        )
+        source = self.operations.source_artifact_for_job(job)
+        display_filename = str(
+            (job.request_json or {}).get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
+        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
+        document_href = (
+            f"/policies/process/jobs/{canonical_job_uuid}/document" if has_source_document else None
+        )
+        run_id_raw = summary.get("extraction_run_id")
+        extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
+
+        if not caller_in_tx:
+            # Close read-only DB transaction before artifact_store reads and writes.
+            self.session.rollback()
+
+        result_payload, load_error = self._load_result_payload_from_key(result_storage_key)
+        if result_payload is None:
+            raise ApplicationValidationError(
+                load_error or "This job has no durable review snapshot.",
+            )
+        if draft_expected:
+            if not draft_available or not draft_storage_key:
+                raise ApplicationError(
+                    "The saved review draft could not be loaded. Reload and try again.",
+                    error_code=REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
+                )
+            prior_draft = self._load_review_draft_from_key(draft_storage_key)
+        else:
+            prior_draft = {}
 
         overrides = normalize_policy_overrides(policy_overrides)
-        prior_draft = self._load_review_draft_payload(job) or {}
         prior_overrides = prior_draft.get("policy_overrides") or {}
         if set(prior_overrides).intersection(FLAT_LIMIT_POLICY_KEYS):
             if (
@@ -1440,43 +2108,153 @@ class ExtractionJobService:
             "match_meta": next_match,
         }
         new_version = current_version + 1
-        self._write_review_draft_artifact(job, draft_payload, version=new_version)
-        review = self.get_review_for_job(job_uuid)
-        if review is None:
-            raise ResourceNotFoundError("Extraction job was not found.")
-        return review
+        draft_body = json.dumps(draft_payload, ensure_ascii=True, default=str).encode("utf-8")
+        new_storage_key, stored = self._put_review_draft_bytes(
+            canonical_job_uuid,
+            draft_body,
+            version=new_version,
+        )
+
+        # Fenced DB transaction: recheck ownership, status, disposition, and version.
+        try:
+            job = self._require_succeeded_job(job_uuid)
+            self.session.refresh(job, with_for_update=True)
+            if job.status != JobStatus.SUCCEEDED.value:
+                raise ApplicationValidationError(
+                    "Review actions are only available after extraction succeeds.",
+                )
+            locked_summary = dict(job.result_summary_json or {})
+            if locked_summary.get("review_disposition"):
+                raise ApplicationValidationError(
+                    "Review drafts cannot be updated after the review is completed.",
+                )
+            locked_version = self._draft_version_from_summary(locked_summary)
+            if locked_version != expected:
+                raise StaleVersionError(
+                    "This review draft changed after you opened it. Reload and try again.",
+                )
+            self._write_review_draft_artifact(
+                job,
+                draft_payload,
+                version=new_version,
+                stored_override=(new_storage_key, stored),
+            )
+            system_review = self._system_review_for(locked_summary, result_payload)
+            return self._build_hydrated_review(
+                job,
+                payload=result_payload,
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                disposition_str=None,
+                review_policy_id_int=None,
+                system_review=system_review,
+                save_key=str(uuid4()),
+                skip_key=str(uuid4()),
+                has_source_document=has_source_document,
+                document_href=document_href,
+                preloaded_draft=draft_payload,
+                preloaded_draft_provided=True,
+            )
+        except Exception:
+            if not caller_in_tx:
+                self.session.rollback()
+            with contextlib.suppress(Exception):
+                self.artifact_store.delete(new_storage_key)
+            raise
 
     def _execute_discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
+        caller_in_tx = self.session.in_transaction()
         job = self._require_succeeded_job(job_uuid)
         summary = dict(job.result_summary_json or {})
         if summary.get("review_disposition"):
             raise ApplicationValidationError(
                 "Review drafts cannot be discarded after the review is completed.",
             )
+        canonical_job_uuid = str(job.job_uuid)
+        source = self.operations.source_artifact_for_job(job)
+        result_artifact = self.operations.result_artifact_for_job(job)
+        display_filename = str(
+            (job.request_json or {}).get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
+        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
+        document_href = (
+            f"/policies/process/jobs/{canonical_job_uuid}/document" if has_source_document else None
+        )
+        run_id_raw = summary.get("extraction_run_id")
+        extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
+        result_storage_key = (
+            str(result_artifact.storage_key)
+            if result_artifact is not None and result_artifact.status == ArtifactStatus.READY.value
+            else None
+        )
+        if not caller_in_tx:
+            # Close read-only DB transaction before artifact_store network I/O.
+            self.session.rollback()
+
+        result_payload: dict | None = None
+        load_error: str | None = None
+        if result_storage_key is not None:
+            result_payload, load_error = self._load_result_payload_from_key(result_storage_key)
+
+        job = self._require_succeeded_job(job_uuid)
+        self.session.refresh(job, with_for_update=True)
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Review actions are only available after extraction succeeds.",
+            )
+        locked_summary = dict(job.result_summary_json or {})
+        if locked_summary.get("review_disposition"):
+            raise ApplicationValidationError(
+                "Review drafts cannot be discarded after the review is completed.",
+            )
         self._clear_review_draft(job)
-        review = self.get_review_for_job(job_uuid)
-        if review is None:
-            raise ResourceNotFoundError("Extraction job was not found.")
-        return review
+        cleared_summary = dict(job.result_summary_json or {})
+        save_key = str(uuid4())
+        skip_key = str(uuid4())
+        if result_payload is None:
+            return build_extraction_review_read(
+                job_uuid=canonical_job_uuid,
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason=(
+                    load_error
+                    or "This job has no durable review snapshot. Re-upload the PDF to "
+                    "generate a reviewable extraction result."
+                ),
+                review_disposition=None,
+                review_policy_id=None,
+                system_review=self._system_review_for(cleared_summary),
+                save_idempotency_key=save_key,
+                skip_idempotency_key=skip_key,
+                allow_skip=True,
+            )
+        system_review = self._system_review_for(cleared_summary, result_payload)
+        return self._build_hydrated_review(
+            job,
+            payload=result_payload,
+            display_filename=display_filename,
+            extraction_run_id=extraction_run_id,
+            disposition_str=None,
+            review_policy_id_int=None,
+            system_review=system_review,
+            save_key=save_key,
+            skip_key=skip_key,
+            has_source_document=has_source_document,
+            document_href=document_href,
+            preloaded_draft=None,
+            preloaded_draft_provided=True,
+        )
 
     def discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
         """Discard a job-owned review draft inside the caller's transaction."""
         return self._execute_discard_review_draft(job_uuid)
 
     def save_review(self, command: JobReviewSaveCommand) -> ReviewDispositionResult:
-        """Persist one reviewed job while retaining job lifecycle ownership."""
-        if command.require_pass:
-            gate_review = self.get_review_for_job(command.job_uuid)
-            if (
-                gate_review is None
-                or not gate_review.available
-                or gate_review.system_review_disposition != "PASS"
-                or bool(gate_review.rejected_coverages)
-            ):
-                raise ApplicationValidationError(
-                    "This extraction requires review before it can be saved from the queue.",
-                    field_errors=(FieldError("return_to", "Open review before saving."),),
-                )
+        """Persist one reviewed job while enforcing single-read fail-closed fast-save gates."""
         identity = command.review_identity or ReviewIdentityDecision()
         return self._execute_review_save(
             command.job_uuid,
@@ -1491,6 +2269,10 @@ class ExtractionJobService:
             create_customer_name=identity.create_customer_name,
             related_policy_id=command.related_policy_id,
             relationship_type=command.relationship_type,
+            require_pass=command.require_pass,
+            expected_draft_version=command.expected_draft_version,
+            expected_state_token=command.expected_state_token,
+            require_state_token=command.require_state_token,
         )
 
     def _execute_review_save(
@@ -1508,8 +2290,15 @@ class ExtractionJobService:
         create_customer_name: str = "",
         related_policy_id: int | None = None,
         relationship_type: str | None = None,
+        require_pass: bool = False,
+        expected_draft_version: int | None = None,
+        expected_state_token: str | None = None,
+        require_state_token: bool = False,
     ) -> ReviewDispositionResult:
         key = self._require_idempotency_key(idempotency_key)
+        caller_in_tx = self.session.in_transaction()
+
+        # Phase 1: short DB read of ownership, idempotency, draft metadata, and storage keys.
         job = self._require_succeeded_job(job_uuid)
         existing = self._replay_or_conflict_disposition(
             job, key, expected_actions=("saved", "noop_acknowledged")
@@ -1518,12 +2307,105 @@ class ExtractionJobService:
             self._schedule_expired_artifact_cleanup(job)
             return existing
 
-        loaded = self._load_result_payload(job)
-        if loaded is None or loaded[0] is None:
+        # B1: Fast-save MUST strictly reject any submitted field overrides/edits.
+        if require_pass and (bool(policy_overrides) or collection_overrides is not None):
             raise ApplicationValidationError(
-                loaded[1] if loaded else "This job has no durable review snapshot.",
+                "Fast-save cannot accept submitted field edits. Open review to edit and save.",
+                error_code=FAST_SAVE_OVERRIDES_ERROR_CODE,
+                field_errors=(
+                    FieldError("save_mode", "Submitted edits are not allowed on fast-save."),
+                ),
             )
-        artifact = dict(loaded[0])
+
+        initial_summary = dict(job.result_summary_json or {})
+        initial_draft_version = self._draft_version_from_summary(initial_summary)
+        initial_draft_artifact_uuid = str(initial_summary.get("review_draft_artifact_uuid") or "")
+        initial_draft_sha256 = str(initial_summary.get("review_draft_sha256") or "")
+        initial_result_artifact_uuid = str(initial_summary.get("result_artifact_uuid") or "")
+        if (
+            expected_draft_version is not None
+            and int(expected_draft_version) != initial_draft_version
+        ):
+            raise StaleVersionError(
+                "This extraction review changed after you opened it. Reload and try again.",
+            )
+        if expected_state_token is not None and (
+            str(expected_state_token).strip()
+            != compute_review_state_token(initial_summary, draft_version=initial_draft_version)
+        ):
+            raise StaleVersionError(
+                "This extraction review changed after you opened it. Reload and try again.",
+            )
+
+        result_artifact = self.operations.result_artifact_for_job(job)
+        if result_artifact is None or result_artifact.status != ArtifactStatus.READY.value:
+            raise ApplicationValidationError("This job has no durable review snapshot.")
+        result_storage_key = str(result_artifact.storage_key)
+        draft_expected, draft_storage_key, draft_available = self._stage_draft_descriptor(
+            job, initial_summary
+        )
+
+        if not caller_in_tx:
+            # Close read-only DB transaction before artifact_store network reads.
+            self.session.rollback()
+
+        # Phase 2: Read result snapshot ONCE and draft snapshot ONCE (fail-closed!).
+        raw_artifact, load_error = self._load_result_payload_from_key(result_storage_key)
+        if raw_artifact is None:
+            raise ApplicationValidationError(
+                load_error or "This job has no durable review snapshot.",
+            )
+        draft: dict | None = None
+        if draft_expected:
+            if not draft_available or not draft_storage_key:
+                raise ApplicationError(
+                    "The saved review draft could not be loaded. Reload and try again.",
+                    error_code=REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
+                )
+            draft = self._load_review_draft_from_key(draft_storage_key)
+
+        # Phase 3: Fenced DB write transaction — recheck ownership, status, disposition, draft version.
+        job = self._require_succeeded_job(job_uuid)
+        self.session.refresh(job, with_for_update=True)
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Review actions are only available after extraction succeeds.",
+            )
+        existing = self._replay_or_conflict_disposition(
+            job, key, expected_actions=("saved", "noop_acknowledged")
+        )
+        if existing is not None:
+            self._schedule_expired_artifact_cleanup(job)
+            return existing
+
+        locked_summary = dict(job.result_summary_json or {})
+        locked_draft_version = self._draft_version_from_summary(locked_summary)
+        if (
+            locked_draft_version != initial_draft_version
+            or str(locked_summary.get("review_draft_artifact_uuid") or "")
+            != initial_draft_artifact_uuid
+            or str(locked_summary.get("review_draft_sha256") or "") != initial_draft_sha256
+            or str(locked_summary.get("result_artifact_uuid") or "") != initial_result_artifact_uuid
+        ):
+            raise StaleVersionError(
+                "This extraction review changed after you opened it. Reload and try again.",
+            )
+        if (
+            expected_draft_version is not None
+            and int(expected_draft_version) != locked_draft_version
+        ):
+            raise StaleVersionError(
+                "This extraction review changed after you opened it. Reload and try again.",
+            )
+        if expected_state_token is not None and (
+            str(expected_state_token).strip()
+            != compute_review_state_token(locked_summary, draft_version=locked_draft_version)
+        ):
+            raise StaleVersionError(
+                "This extraction review changed after you opened it. Reload and try again.",
+            )
+
+        artifact = dict(raw_artifact)
         if artifact.get("extractable") is False:
             raise ApplicationValidationError(
                 "This document is not extractable. Discard it instead of saving.",
@@ -1531,10 +2413,10 @@ class ExtractionJobService:
             )
         artifact = self._inject_run_identity(job, artifact)
 
-        draft = self._load_review_draft_payload(job)
         from core.application.coi_summary_save import prepare_single_policy_extraction
         from core.application.extraction_review import resolve_review_edits
 
+        _validate_payload_containers(artifact)
         artifact = prepare_single_policy_extraction(artifact)
         original = copy.deepcopy(artifact)
         merged_policy: dict[str, str] = {}
@@ -1546,6 +2428,7 @@ class ExtractionJobService:
                 )
         form_policy = normalize_policy_overrides(policy_overrides)
         merged_policy.update(form_policy)
+        explicit_override_naic = merged_policy.get("naic_number")
 
         draft_collections = (
             collection_overrides_from_draft_payload(draft) if draft is not None else None
@@ -1603,9 +2486,36 @@ class ExtractionJobService:
             reviewed["_review_commercial_owner_name"] = owner
 
         reviewed = flatten_reviewed_coi_summary(reviewed)
-        _validate_required_save_fields(reviewed)
         review = PolicyReviewService(self.session, actor=self.actor)
         preview = review.preview(reviewed)
+
+        # B1 + M1 + H2: Validate the EXACT merged candidate immediately before persistence.
+        if require_pass:
+            _display_rejected, total_unresolved_rejected, _indexed = _inspect_rejected_coverages(
+                original
+            )
+            source_review = self._system_review_for(locked_summary, original)
+            candidate_review, _fresh_validation = _evaluate_candidate_system_review(
+                source_payload=original,
+                source_review=source_review,
+                hydrated_payload=reviewed,
+                prepared_candidate=preview.prepared_candidate,
+                explicit_override_naic=explicit_override_naic,
+            )
+            if candidate_review.disposition != "PASS" or total_unresolved_rejected > 0:
+                raise ApplicationValidationError(
+                    "This extraction requires review before it can be saved from the queue.",
+                    field_errors=(FieldError("save_mode", "Open review before saving."),),
+                )
+            if require_state_token and not (expected_state_token or "").strip():
+                raise ApplicationValidationError(
+                    "Reload the page before fast-saving this extraction.",
+                    error_code=FAST_SAVE_VERSION_REQUIRED_ERROR_CODE,
+                    field_errors=(FieldError("expected_state_token", "Required for fast-save."),),
+                )
+
+        _validate_raw_naic_before_save(reviewed, explicit_override_naic=explicit_override_naic)
+        _validate_required_save_fields(reviewed)
 
         if (
             preview.has_existing_policy
@@ -1932,15 +2842,40 @@ class ExtractionJobService:
         deny_customer_match: bool = False,
         commercial_owner_name: str = "",
         submitted_policy_overrides: Mapping[str, str] | None = None,
+        preloaded_draft: dict | None = None,
+        preloaded_draft_provided: bool = False,
+        preloaded_legacy_draft: dict | None = None,
     ) -> ExtractionReviewRead:
         summary = dict(job.result_summary_json or {})
-        draft = (
-            None if disposition_str or skip_server_draft else self._load_review_draft_payload(job)
-        )
+        if preloaded_draft_provided:
+            draft = None if disposition_str or skip_server_draft else preloaded_draft
+            legacy_draft = (
+                draft
+                if draft is not None
+                else (
+                    preloaded_legacy_draft
+                    if preloaded_legacy_draft is not None
+                    else preloaded_draft
+                )
+            )
+        else:
+            draft = (
+                None
+                if disposition_str or skip_server_draft
+                else self._load_review_draft_payload(job)
+            )
+            if draft is not None:
+                legacy_draft = draft
+            elif disposition_str:
+                legacy_draft = None
+            else:
+                try:
+                    legacy_draft = self._load_review_draft_payload(job)
+                except ApplicationError:
+                    legacy_draft = None
         from core.application.coi_summary_save import prepare_single_policy_extraction
         from core.application.extraction_review import resolve_review_edits
 
-        legacy_draft = draft if draft is not None else self._load_review_draft_payload(job)
         legacy_limit_edits = (
             {
                 key: str(value) if value is not None else ""
@@ -1951,6 +2886,7 @@ class ExtractionJobService:
             else {}
         )
         try:
+            _validate_payload_containers(payload)
             payload = prepare_single_policy_extraction(payload)
         except ApplicationValidationError as exc:
             return build_extraction_review_read(
@@ -2015,7 +2951,10 @@ class ExtractionJobService:
             if key not in FLAT_LIMIT_POLICY_KEYS
         }
         final_policy_overrides.update(submitted_policy_overrides or {})
-        rejected_coverages = _extract_rejected_coverages(payload)
+        explicit_override_naic = final_policy_overrides.get("naic_number")
+        rejected_coverages, _total_unresolved_rejected, _indexed = _inspect_rejected_coverages(
+            payload
+        )
         source_review = system_review or self._system_review_for(summary, payload)
         preview = None
         try:
@@ -2027,25 +2966,14 @@ class ExtractionJobService:
                 hydrated["additional_interests"] = preview.prepared_candidate[
                     "additional_interests"
                 ]
-            from core.application.policy_normalization import (
-                requires_review_correction,
-                validate_extraction_candidate,
-            )
+            from core.application.policy_normalization import requires_review_correction
 
-            validation = None
-            if not is_endorsement_payload(hydrated):
-                candidate_for_validation = dict(preview.prepared_candidate)
-                if isinstance(payload.get("extraction_audit"), Mapping):
-                    candidate_for_validation["extraction_audit"] = payload["extraction_audit"]
-                validation = validate_extraction_candidate(
-                    candidate_for_validation, raise_on_error=False
-                )
-            system_review = _merge_hydrated_system_review(
+            system_review, validation = _evaluate_candidate_system_review(
                 source_payload=payload,
                 source_review=source_review,
                 hydrated_payload=hydrated,
                 prepared_candidate=preview.prepared_candidate,
-                fresh_validation=validation,
+                explicit_override_naic=explicit_override_naic,
             )
             if validation is not None:
                 # Save errors use canonical row order; rebuild those paths for the editor.
@@ -2155,17 +3083,20 @@ class ExtractionJobService:
         policy_field_errors: Mapping[str, str] | None = None,
     ) -> ExtractionReviewRead | None:
         """Rebuild review UI preserving submitted values (409/422 paths)."""
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_extraction_job(job_uuid)
         if job is None:
             return None
         source = self.operations.source_artifact_for_job(job)
+        result_artifact = self.operations.result_artifact_for_job(job)
+        canonical_job_uuid = str(job.job_uuid)
         display_filename = str(
             (job.request_json or {}).get("display_filename")
             or (source.filename if source is not None else "document.pdf")
         )
         has_source_document = source is not None and source.status == ArtifactStatus.READY.value
         document_href = (
-            f"/policies/process/jobs/{job.job_uuid}/document" if has_source_document else None
+            f"/policies/process/jobs/{canonical_job_uuid}/document" if has_source_document else None
         )
         summary = dict(job.result_summary_json or {})
         run_id_raw = summary.get("extraction_run_id")
@@ -2177,11 +3108,33 @@ class ExtractionJobService:
             review_policy_id_int = int(review_policy_id) if review_policy_id is not None else None
         except (TypeError, ValueError):
             review_policy_id_int = None
-        loaded = self._load_result_payload(job)
-        if loaded is None or loaded[0] is None:
+        result_storage_key = (
+            str(result_artifact.storage_key)
+            if result_artifact is not None and result_artifact.status == ArtifactStatus.READY.value
+            else None
+        )
+        draft_expected, draft_storage_key, draft_available = (
+            (False, None, False) if disposition_str else self._stage_draft_descriptor(job, summary)
+        )
+        if not caller_in_tx:
+            self.session.rollback()
+
+        if result_storage_key is None:
             return self.get_review_for_job(job_uuid)
-        original_payload = dict(loaded[0])
-        payload = dict(loaded[0])
+        loaded_payload, _load_error = self._load_result_payload_from_key(result_storage_key)
+        if loaded_payload is None:
+            return self.get_review_for_job(job_uuid)
+
+        legacy_draft: dict | None = None
+        if draft_expected and draft_available and draft_storage_key:
+            with contextlib.suppress(ApplicationError):
+                legacy_draft = self._load_review_draft_from_key(draft_storage_key)
+
+        job = self._visible_extraction_job(job_uuid)
+        if job is None:
+            return None
+        original_payload = dict(loaded_payload)
+        payload = dict(loaded_payload)
         try:
             form_policy = normalize_policy_overrides(policy_overrides)
         except ApplicationValidationError:
@@ -2206,14 +3159,14 @@ class ExtractionJobService:
             document_href=document_href,
             original_data=original_payload,
             submitted_policy_overrides=form_policy,
+            preloaded_draft=None,
+            preloaded_draft_provided=True,
+            preloaded_legacy_draft=legacy_draft,
         )
 
-    def _load_result_payload(self, job: Job) -> tuple[dict | None, str | None] | None:
-        result = self.operations.result_artifact_for_job(job)
-        if result is None or result.status != ArtifactStatus.READY.value:
-            return None
+    def _load_result_payload_from_key(self, storage_key: str) -> tuple[dict | None, str | None]:
         try:
-            raw = self.artifact_store.get(str(result.storage_key))
+            raw = self.artifact_store.get(storage_key)
             payload = json.loads(raw.decode("utf-8"))
         except Exception:
             return (
@@ -2224,18 +3177,65 @@ class ExtractionJobService:
             return (None, "The review snapshot is invalid. Re-upload the PDF.")
         return (payload, None)
 
-    def _load_review_draft_payload(self, job: Job) -> dict | None:
-        artifact = self.operations.draft_artifact_for_job(job)
-        if not self._artifact_available(artifact):
+    def _load_result_payload(self, job: Job) -> tuple[dict | None, str | None] | None:
+        result = self.operations.result_artifact_for_job(job)
+        if result is None or result.status != ArtifactStatus.READY.value:
             return None
+        return self._load_result_payload_from_key(str(result.storage_key))
+
+    def _load_review_draft_from_key(self, storage_key: str) -> dict:
+        """Fail closed on storage or deserialization failure; never return absent draft."""
         try:
-            raw = self.artifact_store.get(str(artifact.storage_key))
+            raw = self.artifact_store.get(storage_key)
             payload = json.loads(raw.decode("utf-8"))
-        except Exception:
-            return None
+        except Exception as exc:
+            raise ApplicationError(
+                "The saved review draft could not be loaded. Reload and try again.",
+                error_code=REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
+            ) from exc
         if not isinstance(payload, dict):
-            return None
+            raise ApplicationError(
+                "The saved review draft is invalid. Discard the draft or reload to retry.",
+                error_code=REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
+            )
         return payload
+
+    def _load_review_draft_payload(self, job: Job) -> dict | None:
+        summary = dict(job.result_summary_json or {})
+        draft_expected, storage_key, available = self._stage_draft_descriptor(job, summary)
+        if not draft_expected:
+            return None
+        if not available or not storage_key:
+            raise ApplicationError(
+                "The saved review draft could not be loaded. Reload and try again.",
+                error_code=REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
+            )
+        return self._load_review_draft_from_key(storage_key)
+
+    def _put_review_draft_bytes(
+        self,
+        job_uuid: str,
+        body: bytes,
+        *,
+        version: int,
+    ) -> tuple[str, StoredArtifact]:
+        storage_key = f"extractions/{job_uuid}/review_draft_v{int(version)}.json"
+        try:
+            stored = self.artifact_store.put(
+                storage_key,
+                body,
+                content_type="application/json",
+            )
+        except ArtifactAlreadyExistsError:
+            storage_key = (
+                f"extractions/{job_uuid}/review_draft_v{int(version)}_{uuid4().hex[:8]}.json"
+            )
+            stored = self.artifact_store.put(
+                storage_key,
+                body,
+                content_type="application/json",
+            )
+        return storage_key, stored
 
     def _write_review_draft_artifact(
         self,
@@ -2243,15 +3243,18 @@ class ExtractionJobService:
         draft_payload: dict,
         *,
         version: int,
+        stored_override: tuple[str, StoredArtifact] | None = None,
     ) -> None:
         now = datetime.utcnow()
-        body = json.dumps(draft_payload, ensure_ascii=True, default=str).encode("utf-8")
-        storage_key = f"extractions/{job.job_uuid}/review_draft_v{int(version)}.json"
-        stored = self.artifact_store.put(
-            storage_key,
-            body,
-            content_type="application/json",
-        )
+        if stored_override is not None:
+            storage_key, stored = stored_override
+        else:
+            body = json.dumps(draft_payload, ensure_ascii=True, default=str).encode("utf-8")
+            storage_key, stored = self._put_review_draft_bytes(
+                str(job.job_uuid),
+                body,
+                version=version,
+            )
         expires_at = now + DEFAULT_RESULT_ARTIFACT_TTL
         existing = self.operations.draft_artifact_for_job(job)
         previous_key = str(existing.storage_key) if existing is not None else None
@@ -2291,13 +3294,16 @@ class ExtractionJobService:
             summary_artifact_uuid = str(existing.artifact_uuid)
 
         if previous_key and previous_key != storage_key:
-            with contextlib.suppress(Exception):
-                self.artifact_store.delete(previous_key)
+            self._schedule_artifact_delete(
+                artifact_id=None,
+                storage_key=previous_key,
+            )
 
         summary = dict(job.result_summary_json or {})
         summary["review_draft_version"] = int(version)
         summary["review_draft_updated_at"] = now.isoformat(timespec="seconds") + "Z"
         summary["review_draft_artifact_uuid"] = summary_artifact_uuid
+        summary["review_draft_sha256"] = stored.checksum_sha256
         job.result_summary_json = summary
         self.session.flush()
 
@@ -2314,6 +3320,7 @@ class ExtractionJobService:
         summary.pop("review_draft_version", None)
         summary.pop("review_draft_updated_at", None)
         summary.pop("review_draft_artifact_uuid", None)
+        summary.pop("review_draft_sha256", None)
         job.result_summary_json = summary
         self.session.flush()
 
@@ -2503,16 +3510,14 @@ class ExtractionJobExecutor:
                 document=document,
             )
             data, usage, error = self._unpack_result(result)
-            # Persist the extraction result only in a fresh transaction opened
-            # after provider work has completely returned.
-            with UnitOfWork(self.engine) as uow:
-                operations = JobOperationsService(uow.session, actor=actor, now=self._now)
-                run = (
-                    uow.session.query(ExtractionRun)
-                    .filter(ExtractionRun.correlation_id == correlation_id)
-                    .one_or_none()
-                )
-                if error:
+            if error:
+                with UnitOfWork(self.engine) as uow:
+                    operations = JobOperationsService(uow.session, actor=actor, now=self._now)
+                    run = (
+                        uow.session.query(ExtractionRun)
+                        .filter(ExtractionRun.correlation_id == correlation_id)
+                        .one_or_none()
+                    )
                     operations.mark_failed(
                         claim,
                         error_code="extraction_failed",
@@ -2526,50 +3531,97 @@ class ExtractionJobExecutor:
                                 "outcome": "failed",
                             }
                     uow.commit()
-                    return False
+                return False
 
-                payload = data if isinstance(data, dict) else {}
-                result_bytes = json.dumps(payload, ensure_ascii=True, default=str).encode("utf-8")
-                result_storage_key = f"extractions/{job_uuid}/result.json"
+            # Upload result artifact OUTSIDE any open DB transaction (M5).
+            stage = "upload_result"
+            payload = data if isinstance(data, dict) else {}
+            result_bytes = json.dumps(payload, ensure_ascii=True, default=str).encode("utf-8")
+            result_storage_key = f"extractions/{job_uuid}/result.json"
+            try:
                 stored = self.artifact_store.put(
                     result_storage_key,
                     result_bytes,
                     content_type="application/json",
                 )
-                job_row = operations.get(job_uuid)
-                if job_row is None:
-                    raise ResourceNotFoundError("Extraction job was not found.")
-                result_artifact_uuid = str(uuid4())
-                operations.attach_ready_artifact(
-                    job_row,
-                    artifact_uuid=result_artifact_uuid,
-                    storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
-                    storage_key=result_storage_key,
-                    filename="extraction_result.json",
+            except ArtifactAlreadyExistsError:
+                result_storage_key = f"extractions/{job_uuid}/result_attempt_{claim.attempt_count}_{uuid4().hex[:8]}.json"
+                stored = self.artifact_store.put(
+                    result_storage_key,
+                    result_bytes,
                     content_type="application/json",
-                    byte_count=stored.size_bytes,
-                    sha256=stored.checksum_sha256,
-                    expires_at=self._now() + self.artifact_ttl,
-                    kind="extraction_result",
-                    purpose=ArtifactPurpose.PROCESSING,
-                    result_slot="result",
                 )
-                system_review = derive_system_review_from_payload(payload)
-                summary = {
-                    "extraction_run_id": int(run.id) if run is not None else None,
-                    "outcome": "succeeded",
-                    "document_type": payload.get("document_type"),
-                    "source": ((usage or {}).get("source") if isinstance(usage, dict) else None),
-                    "result_artifact_uuid": result_artifact_uuid,
-                    # M10 metadata is additive and intentionally excludes the
-                    # payload, findings, messages, and model confidence.
-                    "system_review_disposition": system_review.disposition,
-                    "system_review_priority": system_review.priority,
-                    "system_reason_codes": list(system_review.reason_codes),
-                }
-                operations.mark_succeeded(claim, result_summary=summary)
-                uow.commit()
+            system_review = derive_system_review_from_payload(payload)
+
+            # Persist the extraction result in a short, lease-fenced transaction
+            # after all provider and artifact-store network I/O has returned.
+            stage = "finalize"
+            cancelled_after_upload = False
+            with UnitOfWork(self.engine) as uow:
+                operations = JobOperationsService(uow.session, actor=actor, now=self._now)
+                if operations.is_cancellation_requested(job_uuid):
+                    operations.complete_cancelled(claim)
+                    uow.commit()
+                    cancelled_after_upload = True
+                else:
+                    job_row = operations.get(job_uuid)
+                    if job_row is None:
+                        raise ResourceNotFoundError("Extraction job was not found.")
+                    if job_row.status != JobStatus.RUNNING.value or str(
+                        job_row.lease_token or ""
+                    ) != str(claim.lease_token):
+                        raise JobLeaseLostError("The job lease is no longer owned by this worker.")
+                    run = (
+                        uow.session.query(ExtractionRun)
+                        .filter(ExtractionRun.correlation_id == correlation_id)
+                        .one_or_none()
+                    )
+                    result_artifact_uuid = str(uuid4())
+                    operations.attach_ready_artifact(
+                        job_row,
+                        artifact_uuid=result_artifact_uuid,
+                        storage_backend=getattr(self.artifact_store, "backend_name", "memory"),
+                        storage_key=result_storage_key,
+                        filename="extraction_result.json",
+                        content_type="application/json",
+                        byte_count=stored.size_bytes,
+                        sha256=stored.checksum_sha256,
+                        expires_at=self._now() + self.artifact_ttl,
+                        kind="extraction_result",
+                        purpose=ArtifactPurpose.PROCESSING,
+                        result_slot="result",
+                    )
+                    summary = {
+                        "extraction_run_id": int(run.id) if run is not None else None,
+                        "outcome": "succeeded",
+                        "document_type": payload.get("document_type"),
+                        "source": (
+                            (usage or {}).get("source") if isinstance(usage, dict) else None
+                        ),
+                        "result_artifact_uuid": result_artifact_uuid,
+                        # M10 metadata is additive and intentionally excludes the
+                        # payload, findings, messages, and model confidence.
+                        "system_review_disposition": system_review.disposition,
+                        "system_review_priority": system_review.priority,
+                        "system_reason_codes": list(system_review.reason_codes),
+                    }
+                    operations.mark_succeeded(claim, result_summary=summary)
+                    uow.commit()
+            if cancelled_after_upload:
+                with contextlib.suppress(Exception):
+                    self.artifact_store.delete(result_storage_key)
+                return True
             return True
+        except JobLeaseLostError:
+            logger.warning(
+                "extraction.job_lease_lost job_uuid={job_uuid} stage={stage}",
+                job_uuid=job_uuid,
+                stage=stage,
+            )
+            if result_storage_key is not None:
+                with contextlib.suppress(Exception):
+                    self.artifact_store.delete(result_storage_key)
+            return False
         except MalwareScannerUnavailableError:
             with UnitOfWork(self.engine) as uow:
                 operations = JobOperationsService(uow.session, actor=actor, now=self._now)

@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta
 
+import pytest
+
 import core.history_model  # noqa: F401 — registers PolicyHistory for SQLAlchemy mappers
 from core.application.dto.policies import PolicySearchQuery
+from core.application.errors import ApplicationValidationError
 from core.application.policy_query import PolicyQueryService
 from core.constants import POLICY_SEARCH_PAGE_LIMIT
 from core.database import AdditionalInterest, Customer, Policy, Vehicle
@@ -578,9 +581,47 @@ def test_update_policy_keeps_explicit_valid_naic_over_registry(mock_db_session):
     assert policy.naic_number == "54321"
 
 
-def test_save_policy_from_extraction_update_resolves_invalid_naic(mock_db_session):
+def test_save_policy_from_extraction_update_rejects_invalid_naic(mock_db_session):
     existing = Policy(
         policy_number="NAIC-EXT-1",
+        carrier_name="Unknown Carrier",
+        insured_name="Test",
+        naic_number=None,
+    )
+    mock_db_session.add(existing)
+    mock_db_session.commit()
+    seed_policy_master_term_and_baseline(mock_db_session, existing)
+    mock_db_session.commit()
+
+    with pytest.raises(ApplicationValidationError) as exc_info:
+        PolicyService(mock_db_session).save_policy_from_extraction(
+            {
+                "classification": {"policy_type": "commercial_auto"},
+                "policy": {
+                    "policy_number": "NAIC-EXT-1",
+                    "carrier_name": "Progressive",
+                    "underwriter_name": "United Financial Casualty Co",
+                    "naic_number": "BAD",
+                    "insured_name": "Test",
+                },
+                "vehicles": [],
+                "drivers": [],
+                "coverages": [],
+                "additional_interests": [],
+            }
+        )
+
+    assert any(
+        err.field == "naic_number" and err.code == "INVALID_NAIC"
+        for err in exc_info.value.field_errors
+    )
+    mock_db_session.refresh(existing)
+    assert existing.naic_number is None
+
+
+def test_save_policy_from_extraction_update_resolves_blank_naic(mock_db_session):
+    existing = Policy(
+        policy_number="NAIC-EXT-2",
         carrier_name="Unknown Carrier",
         insured_name="Test",
         naic_number=None,
@@ -594,10 +635,10 @@ def test_save_policy_from_extraction_update_resolves_invalid_naic(mock_db_sessio
         {
             "classification": {"policy_type": "commercial_auto"},
             "policy": {
-                "policy_number": "NAIC-EXT-1",
+                "policy_number": "NAIC-EXT-2",
                 "carrier_name": "Progressive",
                 "underwriter_name": "United Financial Casualty Co",
-                "naic_number": "BAD",
+                "naic_number": None,
                 "insured_name": "Test",
             },
             "vehicles": [],

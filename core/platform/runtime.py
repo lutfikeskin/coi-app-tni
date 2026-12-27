@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import cast
@@ -58,7 +59,14 @@ from core.platform.unit_of_work import UnitOfWork
 from core.telemetry import TelemetryService
 from integrations.bitrix import BitrixClient, BitrixPremiumImportService
 from integrations.bitrix.cancellation_import import BitrixCancellationImportService
+from integrations.bitrix.client import (
+    RETRY_DELAYS_SECONDS,
+    BitrixRateLimiter,
+    BitrixUserProfileCache,
+)
 from integrations.bitrix.contact_import import BitrixContactImportService
+
+_MAX_BITRIX_SHARED_WEBHOOKS = 64
 
 
 def build_default_artifact_store() -> ArtifactStore:
@@ -92,9 +100,11 @@ class AppRuntime:
         )
         # Set by the web app: Gmail OAuth is web configuration (see web/app.py).
         self.gmail_oauth_config = None
-        # Shared throttled Bitrix clients keyed by normalized webhook URL (audit L7).
-        self._bitrix_clients: dict[str, BitrixClient] = {}
-        self._bitrix_clients_lock = threading.Lock()
+        # Shared per-webhook Bitrix rate limiters and bounded TTL profile caches (H4).
+        self._bitrix_shared: OrderedDict[str, tuple[BitrixRateLimiter, BitrixUserProfileCache]] = (
+            OrderedDict()
+        )
+        self._bitrix_shared_lock = threading.Lock()
         # The in-app assistant's settings and services; None when it is not installed
         # (core/platform/plugins.py).
         plugin = agent_plugin()
@@ -379,15 +389,41 @@ class AppRuntime:
     def usage(self, session) -> UsageService:
         return UsageService(session)
 
-    def bitrix_client(self, session_override: str | None = None) -> BitrixClient:
+    def _bitrix_shared_for(
+        self, clean_url: str
+    ) -> tuple[BitrixRateLimiter, BitrixUserProfileCache]:
+        with self._bitrix_shared_lock:
+            shared = self._bitrix_shared.get(clean_url)
+            if shared is None:
+                shared = (BitrixRateLimiter(), BitrixUserProfileCache())
+                self._bitrix_shared[clean_url] = shared
+                while len(self._bitrix_shared) > _MAX_BITRIX_SHARED_WEBHOOKS:
+                    self._bitrix_shared.popitem(last=False)
+            else:
+                self._bitrix_shared.move_to_end(clean_url)
+            return shared
+
+    def bitrix_client(
+        self,
+        session_override: str | None = None,
+        *,
+        timeout: int = 30,
+        retry_delays: tuple[float, ...] = RETRY_DELAYS_SECONDS,
+    ) -> BitrixClient:
         url = resolve_bitrix_webhook_url(self.settings, session_override)
-        normalized = (url or "").strip().rstrip("/")
-        with self._bitrix_clients_lock:
-            client = self._bitrix_clients.get(normalized)
-            if client is None:
-                client = BitrixClient(url)
-                self._bitrix_clients[normalized] = client
-            return client
+        clean_url = (url or "").strip().rstrip("/")
+        if not clean_url:
+            raise ValueError("Bitrix webhook URL is required.")
+        if not clean_url.startswith("https://"):
+            raise ValueError("Bitrix webhook URL must use https.")
+        rate_limiter, profile_cache = self._bitrix_shared_for(clean_url)
+        return BitrixClient(
+            clean_url,
+            timeout=timeout,
+            retry_delays=retry_delays,
+            rate_limiter=rate_limiter,
+            profile_cache=profile_cache,
+        )
 
     def bitrix_premium_import(
         self,

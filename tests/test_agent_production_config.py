@@ -86,3 +86,26 @@ def test_a_running_bot_needs_the_assistant_and_its_key(bot_env):
         validate_production_environment(bot_env, role="bitrix-bot")
     bot_env["ANTHROPIC_API_KEY"] = "configured"
     validate_production_environment(bot_env, role="bitrix-bot")
+
+
+def test_budget_reservation_is_enforced_at_startup_even_when_assistant_is_disabled(production_env):
+    """M6: startup validation enforces BOTH token budgets against the 4096 reservation even while off."""
+    production_env["AGENT_ENABLED"] = "false"
+    # Gemini default reservation: 8 * (24000 + 4096) = 224,768.
+    with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS.*224768"):
+        validate_production_environment({**production_env, "AGENT_DAILY_TOKENS": "224767"})
+    with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS.*224768"):
+        validate_production_environment({**production_env, "AGENT_USER_DAILY_TOKENS": "224767"})
+    validate_production_environment(
+        {**production_env, "AGENT_DAILY_TOKENS": "224768", "AGENT_USER_DAILY_TOKENS": "224768"}
+    )
+
+    # Anthropic default reservation: 8 * (48000 + 4096) = 416,768.
+    anthropic_off = {**production_env, "AGENT_PROVIDER": "anthropic"}
+    with pytest.raises(ValueError, match="AGENT_DAILY_TOKENS.*416768"):
+        validate_production_environment({**anthropic_off, "AGENT_DAILY_TOKENS": "416767"})
+    with pytest.raises(ValueError, match="AGENT_USER_DAILY_TOKENS.*416768"):
+        validate_production_environment({**anthropic_off, "AGENT_USER_DAILY_TOKENS": "416767"})
+    validate_production_environment(
+        {**anthropic_off, "AGENT_DAILY_TOKENS": "416768", "AGENT_USER_DAILY_TOKENS": "416768"}
+    )

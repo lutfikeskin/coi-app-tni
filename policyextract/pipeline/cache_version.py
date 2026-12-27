@@ -82,6 +82,7 @@ _ASSEMBLY_HASH_FILES = (
     _PACKAGE_ROOT / "pipeline" / "extraction_response.py",
     _PACKAGE_ROOT / "pipeline" / "runner.py",
     _PACKAGE_ROOT / "pipeline" / "strategy.py",
+    _PACKAGE_ROOT / "providers" / "base.py",
     _PACKAGE_ROOT / "routing.py",
     _PACKAGE_ROOT / "decision_routing.py",
     _PACKAGE_ROOT / "prompting" / "decision_questions.py",

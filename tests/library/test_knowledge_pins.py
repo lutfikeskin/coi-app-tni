@@ -86,7 +86,7 @@ def test_content_model_normalizes_a_synthetic_payload():
         "policy": {
             "policy_number": "CA-0000001",
             "carrier_name": "Geico General",
-            # Not five digits, so the carrier name decides the NAIC.
+            # Not five digits: malformed explicit NAIC is never fuzzy-substituted from carrier_name.
             "naic_number": "1234",
             "effective_date": "2026-01-01",
             "expiration_date": "2027-01-01",
@@ -124,7 +124,7 @@ def test_content_model_normalizes_a_synthetic_payload():
             "policy_number": "CA0000001",
             "carrier_name": "Geico General",
             "underwriter_name": None,
-            "naic_number": GEICO_GENERAL_NAIC,
+            "naic_number": None,
             "account_type": None,
             "state": None,
             "financial_responsibility_name": None,
@@ -167,8 +167,8 @@ def test_content_model_normalizes_a_synthetic_payload():
 def test_naic_lookup_resolves_carrier_names():
     # A valid explicit NAIC wins over the carrier name.
     assert resolve_naic_number("12345", "Geico General") == "12345"
-    # An invalid explicit NAIC falls back to the carrier name.
-    assert resolve_naic_number("1234", "Geico General") == GEICO_GENERAL_NAIC
+    # A malformed explicit NAIC is rejected instead of fuzzy-substituted from the carrier name.
+    assert resolve_naic_number("1234", "Geico General") is None
     # A short name that is part of a longer registry name.
     assert resolve_naic_number(None, "Geico General") == GEICO_GENERAL_NAIC
     # A longer name that contains a registry name.

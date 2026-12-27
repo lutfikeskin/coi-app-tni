@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
+import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, FastAPI, Path, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.background import BackgroundTask
 
-from core.application.agent.service import AgentService
+from core.application.agent.contracts import AgentUsage
+from core.application.agent.service import AgentService, drain_background_tasks
 from core.application.agent.store import PageContext, TurnCommand
 from core.application.authorization import Capability
 from core.application.context import RequestContext
@@ -27,13 +29,19 @@ from core.platform.bitrix_config import bitrix_portal_url
 from integrations.bitrix.client import deal_url
 from web.security.authorization import require_http_capability
 
-router = APIRouter(prefix="/agent", tags=["agent"])
+
+@asynccontextmanager
+async def _agent_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await drain_background_tasks()
+
+
+router = APIRouter(prefix="/agent", tags=["agent"], lifespan=_agent_lifespan)
 
 MAX_BODY_BYTES = 16 * 1024
 MAX_INT4 = 2_147_483_647
 PROTOCOL_VERSION = 1
 _KEY = r"^[A-Za-z0-9_-]{16,64}$"
-_ID = re.compile(r"^[0-9a-f-]{36}$")
 
 
 class _Strict(BaseModel):
@@ -150,9 +158,15 @@ def _json(payload, status_code: int = 200) -> JSONResponse:
 
 
 def _check_id(value: str) -> str:
-    if _ID.fullmatch(value) is None:
+    try:
+        canonical = str(uuid.UUID(value))
+    except (ValueError, AttributeError):
+        raise ApplicationValidationError(
+            "Unknown identifier.", error_code="agent.invalid_id"
+        ) from None
+    if canonical != value.lower():
         raise ApplicationValidationError("Unknown identifier.", error_code="agent.invalid_id")
-    return value
+    return canonical
 
 
 @router.get("/sessions")
@@ -316,8 +330,11 @@ async def create_turn(
         )
 
     stream = service.stream(admission, command)
+    started = False
 
     async def events() -> AsyncIterator[str]:
+        nonlocal started
+        started = True
         sequence = 0
         try:
             async for event in stream:
@@ -330,6 +347,15 @@ async def create_turn(
 
     async def close_events() -> None:
         await events_gen.aclose()
+        if not started:
+            await service._finalize_run(
+                admission.run_id,
+                admission.fence,
+                "agent unstarted run finalization failed",
+                status="cancelled",
+                error_code="agent.cancelled",
+                usage=AgentUsage(),
+            )
 
     return StreamingResponse(
         events_gen,

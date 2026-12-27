@@ -39,6 +39,25 @@ from .legacy_repairs import apply_legacy_repairs
 
 _SCALAR_VEHICLE_FIELDS = ("year", "make", "model", "vin", "type", "chassis", "body", "gvw")
 _SCALAR_DRIVER_FIELDS = ("full_name", "license_number", "date_of_birth", "state")
+_SCALAR_COI_POLICY_FIELDS = (
+    "policy_type",
+    "carrier_name",
+    "underwriter_name",
+    "naic_number",
+    "policy_number",
+    "effective_date",
+    "expiration_date",
+    "insured_name",
+    "business_name",
+    "premium",
+)
+_HNOA_AUTO_LIABILITY_CODES = frozenset({"HIRED_AUTO", "NON_OWNED_AUTO"})
+_SAFE_LIABILITY_LIMIT_KEYS = (
+    "combined_single_limit",
+    "per_person",
+    "per_accident",
+    "per_occurrence",
+)
 
 
 def _append_unique(target: list[str], value: str) -> None:
@@ -52,6 +71,18 @@ def _has_malformed_entry(
     return any(
         row.get("section") == section and row.get("reason") == reason for row in malformed_rows
     )
+
+
+def _append_malformed_row(
+    malformed_rows: list[dict[str, Any]],
+    *,
+    section: str,
+    index: int,
+    reason: str,
+) -> None:
+    entry = {"section": section, "index": index, "reason": reason}
+    if entry not in malformed_rows:
+        malformed_rows.append(entry)
 
 
 def _is_malformed_coverage_row(row: Any) -> str | None:
@@ -214,39 +245,153 @@ def _sanitize_coi_summary(
         return None
     coi = dict(raw_coi)
     raw_policies = coi.get("policies")
+    if raw_policies is not None and not isinstance(raw_policies, list):
+        _append_malformed_row(
+            malformed_rows,
+            section="coi_summary.policies",
+            index=0,
+            reason="invalid_section_type",
+        )
+        coi["policies"] = []
+        return coi
     if isinstance(raw_policies, list):
         clean_policies: list[dict[str, Any]] = []
         for index, row in enumerate(raw_policies):
             if not isinstance(row, dict):
-                malformed_rows.append(
-                    {
-                        "section": "coi_summary.policies",
-                        "index": index,
-                        "reason": "not_an_object",
-                    }
+                _append_malformed_row(
+                    malformed_rows,
+                    section="coi_summary.policies",
+                    index=index,
+                    reason="not_an_object",
                 )
                 continue
-            clean_policies.append(row)
+            row_copy = dict(row)
+            row_malformed = False
+            limits = row_copy.get("limits")
+            if limits is not None and not isinstance(limits, dict):
+                row_malformed = True
+                row_copy["limits"] = {}
+            elif isinstance(limits, dict):
+                clean_limits: dict[str, Any] = {}
+                for limit_key, limit_val in limits.items():
+                    if isinstance(limit_val, (dict, list)):
+                        row_malformed = True
+                        continue
+                    clean_limits[limit_key] = limit_val
+                row_copy["limits"] = clean_limits
+            for field in _SCALAR_COI_POLICY_FIELDS:
+                if isinstance(row_copy.get(field), (dict, list)):
+                    row_malformed = True
+                    row_copy[field] = None
+            if row_malformed:
+                _append_malformed_row(
+                    malformed_rows,
+                    section="coi_summary.policies",
+                    index=index,
+                    reason="invalid_field_type",
+                )
+            clean_policies.append(row_copy)
         coi["policies"] = clean_policies
     return coi
 
 
-def apply_auto_liability_rules(coverages, policy_type):
-    """Enforces CSL Supremacy and other checks."""
+def _is_primary_auto_liability_row(coverage: Any) -> bool:
+    if not isinstance(coverage, dict):
+        return False
+    code = coverage.get("coverage_code")
+    if code in _HNOA_AUTO_LIABILITY_CODES or code in NON_TRUCKING_CODES:
+        return False
+    return coverage.get("family") == "auto_liability" or code in {
+        "AUTO_LIAB_CSL",
+        "AUTO_LIAB_BI",
+        "AUTO_LIAB_PD",
+    }
+
+
+def _is_primary_csl_row(coverage: dict[str, Any]) -> bool:
+    code = coverage.get("coverage_code")
+    return code == "AUTO_LIAB_CSL" or (not code and coverage.get("limit_structure") == "csl")
+
+
+def _is_primary_split_or_pd_row(coverage: dict[str, Any]) -> bool:
+    code = coverage.get("coverage_code")
+    return coverage.get("limit_structure") == "split" or code in {"AUTO_LIAB_BI", "AUTO_LIAB_PD"}
+
+
+def _safe_liability_row_summary(coverage: dict[str, Any]) -> dict[str, Any]:
+    """Build a bounded, PII-free summary of one conflicting liability row."""
+    code = coverage.get("coverage_code")
+    safe_code = code if isinstance(code, str) and code in COVERAGE_REGISTRY else None
+    structure = coverage.get("limit_structure")
+    safe_structure = (
+        structure if structure in {"csl", "split", "per_occurrence", "aggregate"} else None
+    )
+    raw_limits = coverage.get("limits")
+    safe_limits: dict[str, int] = {}
+    if isinstance(raw_limits, dict):
+        for key in _SAFE_LIABILITY_LIMIT_KEYS:
+            value = raw_limits.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                safe_limits[key] = value
+    else:
+        for key in _SAFE_LIABILITY_LIMIT_KEYS:
+            value = coverage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                safe_limits[key] = value
+    return {
+        "coverage_code": safe_code,
+        "limit_structure": safe_structure,
+        "limits": safe_limits,
+    }
+
+
+def apply_auto_liability_rules(coverages, policy_type, *, audit: dict[str, Any] | None = None):
+    """Enforce CSL supremacy while recording conflicting split BI/PD evidence."""
     if not has_capability(policy_type, AUTO_LIABILITY_RULES):
-        return
+        return []
 
-    auto_liabs = [c for c in coverages if c.get("family") == "auto_liability"]
-    has_csl = any(c.get("limit_structure") == "csl" for c in auto_liabs)
-    has_split = any(c.get("limit_structure") == "split" for c in auto_liabs)
+    auto_liabs = [c for c in coverages if _is_primary_auto_liability_row(c)]
+    csl_rows = [c for c in auto_liabs if _is_primary_csl_row(c)]
+    conflicting_rows = [c for c in auto_liabs if _is_primary_split_or_pd_row(c)]
 
-    if has_csl and has_split:
-        logger.info("Refactor: Pruning Split limits in favor of CSL.")
-        coverages[:] = [
-            c
-            for c in coverages
-            if not (c.get("family") == "auto_liability" and c.get("limit_structure") == "split")
-        ]
+    if not (csl_rows and conflicting_rows):
+        return []
+
+    logger.info("Refactor: Pruning Split limits in favor of CSL.")
+    conflict_record = {
+        "reason": "csl_and_split_conflict",
+        "retained_codes": sorted(
+            {
+                row["coverage_code"]
+                if isinstance(row.get("coverage_code"), str)
+                and row["coverage_code"] in COVERAGE_REGISTRY
+                else "auto_liability:csl"
+                for row in csl_rows
+            }
+        ),
+        "conflicting_codes": sorted(
+            {
+                row["coverage_code"]
+                if isinstance(row.get("coverage_code"), str)
+                and row["coverage_code"] in COVERAGE_REGISTRY
+                else "auto_liability:split"
+                for row in conflicting_rows
+            }
+        ),
+        "pruned_count": len(conflicting_rows),
+        "pruned_rows": [_safe_liability_row_summary(row) for row in conflicting_rows],
+    }
+    if isinstance(audit, dict):
+        conflicts = audit.setdefault("liability_conflicts", [])
+        if conflict_record not in conflicts:
+            conflicts.append(conflict_record)
+
+    coverages[:] = [
+        c
+        for c in coverages
+        if not (_is_primary_auto_liability_row(c) and _is_primary_split_or_pd_row(c))
+    ]
+    return [conflict_record]
 
 
 def compute_summaries(final):
@@ -314,7 +459,8 @@ def _append_synthesized_coverages(final: dict, policy_type: str) -> None:
 
 def _enrich_all_coverages(final: dict) -> None:
     final["coverages"] = [
-        enrich_coverage_from_registry(c) if isinstance(c, dict) else c for c in final["coverages"]
+        enrich_coverage_from_registry(c, row_index=index) if isinstance(c, dict) else c
+        for index, c in enumerate(final["coverages"])
     ]
 
 
@@ -322,11 +468,11 @@ def _validate_final_coverages(final: dict, policy_type: str) -> None:
     """Apply the same ontology/product gate to every final coverage source."""
     accepted: list[dict] = []
     rejected = final.setdefault("extraction_audit", {}).setdefault("rejected_coverages", [])
-    for coverage in final.get("coverages") or []:
+    for index, coverage in enumerate(final.get("coverages") or []):
         if not isinstance(coverage, dict):
             rejected.append({"coverage_code": None, "reason": "malformed_coverage_row"})
             continue
-        row = enrich_coverage_from_registry(coverage)
+        row = enrich_coverage_from_registry(coverage, row_index=index)
         code = row.get("coverage_code")
         if not code:
             rejected.append({"coverage_code": None, "reason": "missing_coverage_code"})
@@ -368,6 +514,8 @@ def _collect_observe_only_quality_flags(
         _append_unique(flags, "multiple_policies")
     if malformed_rows:
         _append_unique(flags, "malformed_extraction_row")
+    if (final.get("extraction_audit") or {}).get("liability_conflicts"):
+        _append_unique(flags, "conflicting_liability_limits")
 
     vin_quality = observe_vin_quality_flags(final)
     for vin_flag in vin_quality["flags"]:
@@ -420,6 +568,18 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
         final["extraction_audit"]["user_selected_policy_type"] = ctx.user_selected_policy_type
     if ctx.user_selected_document_type:
         final["extraction_audit"]["user_selected_document_type"] = ctx.user_selected_document_type
+    if ctx.usage_metadata.get("classifier_disagreements"):
+        final["extraction_audit"]["classifier_disagreements"] = copy.deepcopy(
+            list(ctx.usage_metadata["classifier_disagreements"])
+        )
+    if ctx.usage_metadata.get("classifier_finish_reason"):
+        final["extraction_audit"]["classifier_finish_reason"] = str(
+            ctx.usage_metadata["classifier_finish_reason"]
+        )
+    if ctx.usage_metadata.get("multiple_policies_detected"):
+        final["extraction_audit"]["multiple_policies_detected"] = copy.deepcopy(
+            ctx.usage_metadata["multiple_policies_detected"]
+        )
 
     final["vehicles"] = _sanitize_vehicles(
         ctx.extracted_data.get("vehicles", []), malformed_rows, quality_flags
@@ -451,7 +611,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
 
     for index, c in enumerate(raw_covs):
         try:
-            c = enrich_coverage_from_registry(c)
+            c = enrich_coverage_from_registry(c, row_index=index)
             code = c.get("coverage_code")
             supplied_limits = {
                 key for key, value in (c.get("limits") or {}).items() if value is not None
@@ -523,7 +683,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
                 {"section": "coverages", "index": index, "reason": "unparseable_row"}
             )
 
-    apply_auto_liability_rules(final["coverages"], ctx.policy_type)
+    apply_auto_liability_rules(final["coverages"], ctx.policy_type, audit=final["extraction_audit"])
     if ctx.usage_metadata.get("policy_data_source") != "coi_summary":
         compute_summaries(final)
 
@@ -548,7 +708,7 @@ def assemble_extraction_result(ctx: ExtractionContext, processor: PdfProcessor) 
 
     # Compatibility repairs and flat synthesis append rows after the provider
     # loop.  Re-run the same ontology/product validation before final output.
-    apply_auto_liability_rules(final["coverages"], ctx.policy_type)
+    apply_auto_liability_rules(final["coverages"], ctx.policy_type, audit=final["extraction_audit"])
     _validate_final_coverages(final, ctx.policy_type)
     _enrich_all_coverages(final)
 

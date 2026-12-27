@@ -101,7 +101,8 @@
       "strategy_reason_code": "DEFAULT_ONE_SHOT"
      },
      "system_reason_codes": [
-      "DISALLOWED_LIMIT_KEY"
+      "DISALLOWED_LIMIT_KEY",
+      "VERIFICATION_INCOMPLETE"
      ],
      "system_review_disposition": "BLOCK",
      "validation": {
@@ -110,17 +111,19 @@
       ],
       "entity_keys_truncated": false,
       "field_paths": [
-       "extraction_audit.rejected_coverages[0]"
+       "extraction_audit.rejected_coverages[0]",
+       "verification"
       ],
       "field_paths_truncated": false,
       "reason_code_counts": {
-       "DISALLOWED_LIMIT_KEY": 1
+       "DISALLOWED_LIMIT_KEY": 1,
+       "VERIFICATION_INCOMPLETE": 1
       },
       "severity_counts": {
        "ERROR": 1,
-       "WARNING": 0
+       "WARNING": 1
       },
-      "total_count": 1
+      "total_count": 2
      },
      "verification": {
       "call_count": 1,
@@ -286,7 +289,7 @@
      },
      {
       "metadata": {
-       "count": 1
+       "count": 2
       },
       "name": "deterministic_validation",
       "status": "success"

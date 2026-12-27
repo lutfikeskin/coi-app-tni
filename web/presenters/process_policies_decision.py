@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from core.application.dto.operations import ExtractionJobDetail, JobStatus
+from core.application.extraction_jobs import compute_review_state_token
 from policyextract.validation import derive_system_review_disposition, system_review_from_summary
 
 DEFAULT_SYSTEM_REASON_LABEL = "Review the extracted details against the source PDF."
@@ -69,6 +70,18 @@ SYSTEM_REASON_LABELS: dict[str, str] = {
     "MALFORMED_EXTRACTION_ROW": (
         "One or more malformed extracted rows were skipped; verify vehicles, drivers, and coverages."
     ),
+    "CONFLICTING_LIABILITY_LIMITS": (
+        "Conflicting liability limits were extracted; verify the liability limit against the PDF."
+    ),
+    "CLASSIFIER_DISAGREEMENT": (
+        "Document classification conflicted with document signals; verify the document type."
+    ),
+    "MULTIPLE_POLICIES_DETECTED": (
+        "Evidence of multiple policies was found in this document; verify which policy is being saved."
+    ),
+    "UNMAPPED_REJECTION_REASON": (
+        "An extracted coverage row was dropped for an unrecognized reason; verify coverages against the PDF."
+    ),
 }
 
 
@@ -104,6 +117,8 @@ class ProcessPoliciesDecisionView:
     can_save_extracted: bool = False
     save_action: str = ""
     save_idempotency_key: str = ""
+    draft_version: int = 0
+    fast_save_state_token: str = ""
     has_existing_policy: bool = False
     requires_update_confirmation: bool = False
     is_noop_match: bool = False
@@ -180,6 +195,17 @@ def present_process_policies_decision(
         )
     else:
         completion_warning = ""
+    if review is not None:
+        draft_version = max(0, int(review.draft_version or 0))
+    else:
+        try:
+            draft_version = max(0, int(snapshot.result_summary.get("review_draft_version") or 0))
+        except (TypeError, ValueError):
+            draft_version = 0
+    fast_save_state_token = compute_review_state_token(
+        snapshot.result_summary,
+        draft_version=draft_version,
+    )
     return ProcessPoliciesDecisionView(
         job_uuid=str(snapshot.job_id),
         review_href=review_href,
@@ -198,6 +224,8 @@ def present_process_policies_decision(
         save_idempotency_key=(
             (review.save_idempotency_key or str(uuid4())) if review is not None else ""
         ),
+        draft_version=draft_version,
+        fast_save_state_token=fast_save_state_token,
         has_existing_policy=has_existing_policy,
         requires_update_confirmation=bool(
             review is not None and has_existing_policy and not is_noop_match and review.can_save
