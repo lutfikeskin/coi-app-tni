@@ -105,7 +105,8 @@
      },
      "system_reason_codes": [
       "INVALID_VIN",
-      "BROKEN_VEHICLE_REFERENCE"
+      "BROKEN_VEHICLE_REFERENCE",
+      "VERIFICATION_INCOMPLETE"
      ],
      "system_review_disposition": "BLOCK",
      "validation": {
@@ -116,18 +117,20 @@
       "entity_keys_truncated": false,
       "field_paths": [
        "vehicles[0].vin",
-       "coverages[2].vehicle_vin"
+       "coverages[2].vehicle_vin",
+       "verification"
       ],
       "field_paths_truncated": false,
       "reason_code_counts": {
        "BROKEN_VEHICLE_REFERENCE": 1,
-       "INVALID_VIN": 1
+       "INVALID_VIN": 1,
+       "VERIFICATION_INCOMPLETE": 1
       },
       "severity_counts": {
        "ERROR": 2,
-       "WARNING": 0
+       "WARNING": 1
       },
-      "total_count": 2
+      "total_count": 3
      },
      "verification": {
       "call_count": 1,
@@ -293,7 +296,7 @@
      },
      {
       "metadata": {
-       "count": 2
+       "count": 3
       },
       "name": "deterministic_validation",
       "status": "success"

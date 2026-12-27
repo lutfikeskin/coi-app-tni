@@ -37,4 +37,3 @@ eval = []
 # The version is the __version__ string in policyextract/__init__.py.
 [tool.hatch.version]
 path = "policyextract/__init__.py"
-

@@ -194,8 +194,9 @@ def test_library_debug_line_reaches_loguru_with_the_library_caller(loguru_lines)
 
     assert loguru_lines == [
         "DEBUG|policyextract.ontology.normalization|enrich_coverage_from_registry|"
-        "coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE\n"
+        "coverage_normalization: unknown_coverage_code\n"
     ]
+    assert "NOT_A_REGISTRY_CODE" not in loguru_lines[0]
 
 
 def test_bridge_keeps_levels_arguments_braces_and_exceptions(loguru_lines) -> None:
@@ -321,7 +322,8 @@ def test_caplog_still_sees_library_records_after_the_bridge(caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger="policyextract"):
         enrich_coverage_from_registry({"coverage_code": "NOT_A_REGISTRY_CODE"})
     messages = [r.getMessage() for r in caplog.records if r.name == "policyextract"]
-    assert messages == ["coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE"]
+    assert messages == ["coverage_normalization: unknown_coverage_code"]
+    assert all("NOT_A_REGISTRY_CODE" not in msg for msg in messages)
 
 
 def test_installing_the_bridge_again_turns_a_disabled_library_logger_back_on() -> None:

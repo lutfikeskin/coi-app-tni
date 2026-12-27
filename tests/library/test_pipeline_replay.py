@@ -805,7 +805,7 @@ FROZEN: dict[str, Frozen] = {
         USAGE_PA_DEC,
     ),
     "invalid_vin": Frozen(
-        "d1f348633257f4d01e8abd53935ba8481a894fdc80dec956e2ac4b7a90e5d9fb",
+        "c0ce54f3b81aa34159524ab3401ba9cace1db6a7f8c9bbdda8499329c61a8249",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_INVALIDVIN)),
         USAGE_CA_DEC_VERIFIED,
     ),
@@ -861,7 +861,7 @@ FROZEN: dict[str, Frozen] = {
     # clean declarations case.
     "lower_case_vin": _pinned_dec(RESULT_CA_DEC),
     "vin_with_o": Frozen(
-        "0cdb02a9cc698f0294379d2d34fe8e3c053fb3dd40e064a2ab219cc9efb5a320",
+        "b4cc752d6008cdb726ab57ac5634f12405f1440e87d29edd4e071c257a65e202",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_VIN_WITH_O)),
         USAGE_CA_DEC_VERIFIED,
     ),
@@ -893,7 +893,7 @@ FROZEN: dict[str, Frozen] = {
     # A forbidden limit key rejects the provider row; flat-field backfill then
     # restores AUTO_LIAB_CSL, and the rejected row is sent to the one verifier pass.
     "forbidden_limit_key": Frozen(
-        "8f9c54aa2a0638337fdffcacc8885305bf8534eee76a416c42e36dc3c3f765d2",
+        "162bc38254222456a8feda75f268539aadea00bc1f718c7cef780a04371fa567",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_COVERAGE_AUTO_LIAB_CSL)),
         USAGE_CA_DEC_VERIFIED,
     ),
@@ -920,7 +920,7 @@ FROZEN: dict[str, Frozen] = {
         "094efbfa2a660bccdec47513f6164a7289ef4308546773db814fae4ef3000e3e"
     ),
     "short_naic": Frozen(
-        "6af167274965d23504c6bf910241d95f312f455785fa0edf8f7184aa2fdea3db",
+        "b7a50706782583f1946e99deaa51426170221c4e64280c750874275071fbb4c4",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_SHORT_NAIC)),
         USAGE_CA_DEC_VERIFIED,
     ),
@@ -1610,7 +1610,10 @@ def test_personal_auto_declarations_replay_hash_is_frozen(mock_db_session, repla
 def test_invalid_vin_replay_blocks(mock_db_session, replay_env):
     run = _replay(mock_db_session, "invalid_vin")
     data = run.data
-    assert _review(data) == ("BLOCK", ("INVALID_VIN", "BROKEN_VEHICLE_REFERENCE"))
+    assert _review(data) == (
+        "BLOCK",
+        ("INVALID_VIN", "BROKEN_VEHICLE_REFERENCE", "VERIFICATION_INCOMPLETE"),
+    )
     assert data["validation"]["summary"]["reason_code_counts"]["INVALID_VIN"] == 1
     # INVALID_VIN makes the field eligible for the one verifier pass; the
     # recorded verifier cannot see the VIN and changes nothing.
@@ -1762,7 +1765,10 @@ def _check_lower_case_vin(data: dict) -> None:
 
 
 def _check_vin_with_o(data: dict) -> None:
-    assert _review(data) == ("BLOCK", ("INVALID_VIN", "BROKEN_VEHICLE_REFERENCE"))
+    assert _review(data) == (
+        "BLOCK",
+        ("INVALID_VIN", "BROKEN_VEHICLE_REFERENCE", "VERIFICATION_INCOMPLETE"),
+    )
     assert data["vehicles"][0]["vin"] == SYNTHETIC_VIN_WITH_O
     assert data["verification"]["status"] == "no_correction"
     assert data["verification"]["call_count"] == 1
@@ -1881,7 +1887,7 @@ def _check_short_naic(data: dict) -> None:
             "forbidden_limit_key",
             _check_forbidden_limit_key,
             [ONE_SHOT, VERIFY],
-            ("BLOCK", ("DISALLOWED_LIMIT_KEY",)),
+            ("BLOCK", ("DISALLOWED_LIMIT_KEY", "VERIFICATION_INCOMPLETE")),
         ),
         ("um_bi_descriptor_only", _check_um_bi_descriptor_only, [ONE_SHOT], ("PASS", ())),
         ("um_bi_vehicle_vin", _check_um_bi_vehicle_vin, [ONE_SHOT], ("PASS", ())),
@@ -1900,7 +1906,12 @@ def _check_short_naic(data: dict) -> None:
         ("wmi_vin_null_make", _check_wmi_vin_null_make, [ONE_SHOT], ("PASS", ())),
         ("gvw_with_comma", _check_gvw_with_comma, [ONE_SHOT], ("PASS", ())),
         ("dump_vehicle_type", _check_dump_vehicle_type, [ONE_SHOT], ("PASS", ())),
-        ("short_naic", _check_short_naic, [ONE_SHOT, VERIFY], ("BLOCK", ("INVALID_NAIC",))),
+        (
+            "short_naic",
+            _check_short_naic,
+            [ONE_SHOT, VERIFY],
+            ("BLOCK", ("INVALID_NAIC", "VERIFICATION_INCOMPLETE")),
+        ),
     ],
 )
 def test_ontology_and_vehicle_rules_replay_is_frozen(

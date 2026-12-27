@@ -41,7 +41,8 @@ def test_unknown_coverage_code_logs_through_the_library_logger(caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger="policyextract"):
         assert enrich_coverage_from_registry(row) is row
     messages = [r.getMessage() for r in caplog.records if r.name == "policyextract"]
-    assert messages == ["coverage_normalization: unknown coverage_code=NOT_A_REGISTRY_CODE"]
+    assert messages == ["coverage_normalization: unknown_coverage_code"]
+    assert all("NOT_A_REGISTRY_CODE" not in msg for msg in messages)
 
 
 # --- Milestone 2, batch C: canonical content model and small utilities -------------

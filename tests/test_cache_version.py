@@ -397,3 +397,14 @@ def test_cache_identity_covers_postprocess_evidence_system_instruction_and_max_o
         cache_version, "DEFAULT_MAX_OUTPUT_TOKENS", cache_version.DEFAULT_MAX_OUTPUT_TOKENS + 1
     )
     assert cache_version._compute_cache_version() != before
+
+
+def test_cache_identity_includes_provider_boundary_base():
+    from pathlib import Path
+
+    from policyextract.pipeline.cache_version import _ASSEMBLY_HASH_FILES
+    from policyextract.providers import base as provider_base
+
+    assert Path(provider_base.__file__).resolve() in {
+        path.resolve() for path in _ASSEMBLY_HASH_FILES
+    }

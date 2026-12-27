@@ -839,8 +839,8 @@ def test_m1_40_resolved_plus_1_unresolved_malformed_coverage_blocks_pass_and_fas
         service = ExtractionJobService(uow.session, store, actor=actor)
         review = service.get_review_for_job(job_uuid)
         assert review is not None
-        assert review.system_review_disposition != "PASS"
-        assert "MALFORMED_EXTRACTION_ROW" in review.system_reason_codes
+        assert review.system_review_disposition == "REVIEW"
+        assert "UNMAPPED_REJECTION_REASON" in review.system_reason_codes
         assert len(review.rejected_coverages) == 1
         assert review.rejected_coverages[0].reason_code == "MALFORMED_COVERAGE_ROW"
 
