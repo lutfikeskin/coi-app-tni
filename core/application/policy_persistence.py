@@ -1406,7 +1406,7 @@ class PolicyPersistenceService:
     ) -> CanonicalProjectionResult:
         current_version = cast(int, policy.version)
         policy_block = dict(payload.get("policy") or {})
-        normalize_policy_naic_fields(policy_block, policy)
+        policy_block.pop("_naic_explicitly_cleared", None)
         _, preview_changes, preview_collection_changes = HistoryService(
             self.session
         ).preview_changes(policy, dict(payload))

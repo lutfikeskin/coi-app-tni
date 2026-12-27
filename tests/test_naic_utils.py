@@ -196,3 +196,43 @@ def test_resolve_review_naic_warns_when_missing_and_unresolved():
 
     assert value == ""
     assert warning == "Missing NAIC. Enter a 5-digit NAIC code before issuing a COI."
+
+
+@pytest.mark.parametrize(
+    "generic_name",
+    [
+        "Insurance Company",
+        "Ins Co",
+        "Mutual",
+        "Mutual Insurance Company",
+        "American",
+        "National",
+        "United",
+        "General",
+        "Casualty",
+        "Indemnity",
+        "Progressive Unknown Subsidiary Ins Co",
+        "GEICO Marine Insurance Company",
+    ],
+)
+def test_generic_or_ambiguous_carrier_names_never_guess_naic(generic_name):
+    assert get_naic_for_carrier(generic_name) == ""
+    assert resolve_naic_number(carrier_name=generic_name) is None
+
+
+def test_explicitly_cleared_naic_flag_suppresses_registry_fallback():
+    policy_data = {
+        "carrier_name": "Progressive",
+        "underwriter_name": "United Financial Casualty Co",
+        "naic_number": "",
+        "_naic_explicitly_cleared": True,
+    }
+
+    normalize_policy_naic_fields(policy_data)
+
+    assert policy_data["naic_number"] is None
+
+    # Supplying a valid explicit NAIC later takes precedence over the cleared marker.
+    policy_data["naic_number"] = "12345"
+    normalize_policy_naic_fields(policy_data)
+    assert policy_data["naic_number"] == "12345"

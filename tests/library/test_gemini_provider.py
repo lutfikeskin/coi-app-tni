@@ -41,7 +41,7 @@ _USAGE = SimpleNamespace(
     prompt_token_count=11,
     cached_content_token_count=7,
     candidates_token_count=5,
-    total_token_count=23,
+    total_token_count=16,
 )
 
 
@@ -580,7 +580,7 @@ def test_request_config_carries_output_cap_and_system_instruction_without_temper
     assert result.text == '{"ok": true}'
     assert result.provider_request_id == "resp-1"
     assert result.usage == TokenUsage(
-        input_tokens=11, cached_input_tokens=7, output_tokens=5, total_tokens=23, thoughts_tokens=0
+        input_tokens=11, cached_input_tokens=7, output_tokens=5, total_tokens=16, thoughts_tokens=0
     )
 
 
@@ -720,7 +720,7 @@ def test_success_with_usage_settles_the_reservation() -> None:
     assert kwargs == {
         "model": _MODEL,
         "usage": TokenUsage(
-            input_tokens=11, cached_input_tokens=7, output_tokens=5, total_tokens=23
+            input_tokens=11, cached_input_tokens=7, output_tokens=5, total_tokens=16
         ),
         "request_type": "extraction",
         "correlation_id": "corr-ok",
@@ -974,6 +974,50 @@ def test_httpx2_and_httpx_transport_errors_are_retryable() -> None:
             ),
             id="negative-thoughts",
         ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                total_token_count=130,
+            ),
+            id="unexplained-total-missing-thoughts",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                thoughts_token_count=20,
+                total_token_count=130,
+            ),
+            id="unexplained-total-missing-candidates",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                cached_content_token_count=101,
+                candidates_token_count=10,
+                thoughts_token_count=20,
+                total_token_count=130,
+            ),
+            id="cached-exceeds-prompt",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                tool_use_prompt_token_count=5,
+                total_token_count=115,
+            ),
+            id="tool-use-prompt-unbilled",
+        ),
+        pytest.param(
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                thoughts_token_count=20,
+                total_token_count=120,
+            ),
+            id="total-below-component-sum",
+        ),
     ],
 )
 def test_incomplete_or_empty_sdk_usage_metadata_retains_reservation(metadata_factory) -> None:
@@ -1031,6 +1075,45 @@ def test_complete_sdk_usage_metadata_with_thoughts_settles_exact_cost() -> None:
         thoughts_tokens=20,
     )
     assert meter.spent_usd == pytest.approx(0.000070)
+
+
+def test_complete_sdk_usage_metadata_with_cached_and_thoughts_reconciles_correctly() -> None:
+    from google.genai import types
+
+    metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=1000,
+        cached_content_token_count=400,
+        candidates_token_count=100,
+        thoughts_token_count=50,
+        total_token_count=1150,
+    )
+    response = SimpleNamespace(
+        text='{"ok": true}', usage_metadata=metadata, response_id="resp-h3-cached-ok"
+    )
+    meter = InMemoryBudgetMeter(
+        daily_limit_usd=1.0,
+        cost_per_call_usd=0.10,
+        pricing={
+            "gemini-3.1-flash-lite": {
+                "input": 0.25 / 1_000_000,
+                "cached_input": 0.025 / 1_000_000,
+                "output": 1.50 / 1_000_000,
+            }
+        },
+    )
+    provider = gemini.GeminiProvider(client=FakeClient(response=response), usage_meter=meter)
+
+    result = provider.generate_structured(_request(model="gemini-3.1-flash-lite"))
+
+    assert result.usage == TokenUsage(
+        input_tokens=1000,
+        cached_input_tokens=400,
+        output_tokens=100,
+        total_tokens=1150,
+        thoughts_tokens=50,
+    )
+    expected_cost = 600 * (0.25 / 1_000_000) + 400 * (0.025 / 1_000_000) + 150 * (1.50 / 1_000_000)
+    assert meter.spent_usd == pytest.approx(expected_cost)
 
 
 def test_thoughts_only_sdk_usage_metadata_is_accepted() -> None:

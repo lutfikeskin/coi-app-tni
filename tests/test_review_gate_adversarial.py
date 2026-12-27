@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime
 from io import BytesIO
 
@@ -1828,3 +1829,612 @@ def test_m5_discard_review_draft_and_corpus_methods_run_store_io_outside_db_tran
 
     assert any(op == "get" for op, _key, _in_tx in route_tx_states), route_tx_states
     assert all(not in_tx for _op, _key, in_tx in route_tx_states), route_tx_states
+
+
+# --- CA-1 regressions: two-tab discard, ABA state tokens, draft integrity, NAIC clear ---
+
+
+def test_ca1_stale_http_discard_returns_409_and_preserves_newer_draft(monkeypatch, tmp_path):
+    """Stale tab discard (v1 vs v2) and missing freshness token must return 409 and keep v2."""
+    db_path = tmp_path / "ca1-stale-discard.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    actor, session = _seed_user(engine)
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid = _create_and_execute_job(
+        engine,
+        store,
+        actor,
+        _pass_commercial_auto_payload(policy_number="CA1-DISC-1"),
+        idempotency_key="ca1-stale-discard",
+    )
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        v1 = svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Tab One First Edit"},
+        )
+        v1_token = v1.review_state_token
+        v2 = svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=1,
+            expected_state_token=v1_token,
+            require_state_token=True,
+            policy_overrides={"insured_name": "Tab Two Newer Edit"},
+        )
+        assert v2.draft_version == 2
+        uow.commit()
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # 1) Stale v1 discard from Tab 1 returns 409 with clear warning and fresh v2 data.
+        stale = client.post(
+            f"/policies/process/jobs/{job_uuid}/review/draft/discard",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_draft_version": "1",
+                "expected_state_token": v1_token,
+            },
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        assert stale.status_code == 409
+        assert "The latest saved draft is now shown; review it before discarding." in stale.text
+        assert 'value="Tab Two Newer Edit"' in stale.text
+        assert 'name="expected_draft_version" value="2"' in stale.text
+
+        # 2) Missing freshness fields also fail closed with 409 and preserve v2.
+        missing = client.post(
+            f"/policies/process/jobs/{job_uuid}/review/draft/discard",
+            data={"_csrf": session.csrf_token},
+            headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
+        )
+        assert missing.status_code == 409
+
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.result_summary_json["review_draft_version"] == 2
+        review = ExtractionJobService(uow.session, store, actor=actor).get_review_for_job(job_uuid)
+        fields = {field.name: field.value for field in review.editable_policy_fields}
+        assert fields["insured_name"] == "Tab Two Newer Edit"
+
+
+def test_ca1_discard_storage_read_race_raises_stale_and_preserves_newer_draft(tmp_path):
+    """A newer draft saved while discard reads storage must not be wiped by Phase 3."""
+    engine = init_db(str(tmp_path / "ca1-discard-race.db"))
+    actor, _ = _seed_user(engine)
+    base_store = InMemoryArtifactStore()
+    job_uuid = _create_and_execute_job(
+        engine,
+        base_store,
+        actor,
+        _pass_commercial_auto_payload(policy_number="CA1-RACE-1"),
+        idempotency_key="ca1-discard-race",
+    )
+    with UnitOfWork(engine) as uow:
+        ExtractionJobService(uow.session, base_store, actor=actor).upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Initial Draft"},
+        )
+        uow.commit()
+
+    raced = []
+
+    class _RaceStore:
+        backend_name = "memory"
+
+        def get(self, key):
+            data = base_store.get(key)
+            if not raced:
+                raced.append(key)
+                with UnitOfWork(engine) as race_uow:
+                    ExtractionJobService(
+                        race_uow.session, base_store, actor=actor
+                    ).upsert_review_draft(
+                        job_uuid,
+                        expected_draft_version=1,
+                        policy_overrides={"insured_name": "Concurrent Newer Draft"},
+                    )
+                    race_uow.commit()
+            return data
+
+        def put(self, key, data, *, content_type=None):
+            return base_store.put(key, data, content_type=content_type)
+
+        def delete(self, key):
+            return base_store.delete(key)
+
+        def stat(self, key):
+            return base_store.stat(key)
+
+    with UnitOfWork(engine) as uow:
+        with pytest.raises(StaleVersionError):
+            ExtractionJobService(uow.session, _RaceStore(), actor=actor).discard_review_draft(
+                job_uuid
+            )
+
+    assert raced
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        assert job.result_summary_json["review_draft_version"] == 2
+        review = ExtractionJobService(uow.session, base_store, actor=actor).get_review_for_job(
+            job_uuid
+        )
+        fields = {field.name: field.value for field in review.editable_policy_fields}
+        assert fields["insured_name"] == "Concurrent Newer Draft"
+
+
+def test_ca1_aba_replaced_draft_blocked_across_all_http_paths_and_fresh_replay_works(
+    monkeypatch, tmp_path
+):
+    """ABA v1(A)->discard->v1(B) rejects stale review/queue/fast_save/autosave/discard forms."""
+    db_path = tmp_path / "ca1-aba.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    actor, session = _seed_user(engine)
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+    job_uuid = _create_and_execute_job(
+        engine,
+        store,
+        actor,
+        _pass_commercial_auto_payload(policy_number="CA1-ABA-1"),
+        idempotency_key="ca1-aba",
+    )
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        draft_a = svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"effective_date": "2026-02-01"},
+        )
+        token_a = draft_a.review_state_token
+        svc.discard_review_draft(
+            job_uuid,
+            expected_draft_version=1,
+            expected_state_token=token_a,
+            require_freshness=True,
+        )
+        draft_b = svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"effective_date": "2026-03-01"},
+        )
+        token_b = draft_b.review_state_token
+        uow.commit()
+
+    assert draft_a.draft_version == 1 and draft_b.draft_version == 1
+    assert token_a != token_b
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        headers = {"X-CSRF-Token": session.csrf_token}
+        base = f"/policies/process/jobs/{job_uuid}"
+
+        # Stale review save with old token or missing token -> 409
+        for payload in (
+            {
+                "_csrf": session.csrf_token,
+                "idempotency_key": "aba-review-old",
+                "save_mode": "review",
+                "expected_draft_version": "1",
+                "expected_state_token": token_a,
+                "effective_date": "2026-02-01",
+            },
+            {
+                "_csrf": session.csrf_token,
+                "idempotency_key": "aba-review-missing",
+                "save_mode": "review",
+                "expected_draft_version": "1",
+                "effective_date": "2026-02-01",
+            },
+        ):
+            resp = client.post(f"{base}/save", data=payload, headers=headers)
+            assert resp.status_code == 409
+
+        # Legacy return_to=queue without token -> 422; with old token -> 409
+        queue_missing = client.post(
+            f"{base}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "aba-queue-missing",
+                "return_to": "queue",
+                "expected_draft_version": "1",
+            },
+            headers=headers,
+        )
+        assert queue_missing.status_code == 422
+
+        queue_old = client.post(
+            f"{base}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "aba-queue-old",
+                "return_to": "queue",
+                "expected_draft_version": "1",
+                "expected_state_token": token_a,
+            },
+            headers=headers,
+        )
+        assert queue_old.status_code == 409
+
+        # Fast-save with old token -> 409
+        fast_old = client.post(
+            f"{base}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "aba-fast-old",
+                "save_mode": "fast_save",
+                "expected_draft_version": "1",
+                "expected_state_token": token_a,
+            },
+            headers=headers,
+        )
+        assert fast_old.status_code == 409
+
+        # Autosave and discard with old token -> 409
+        autosave_old = client.post(
+            f"{base}/review/draft",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_draft_version": "1",
+                "expected_state_token": token_a,
+                "effective_date": "2026-02-01",
+            },
+            headers={**headers, "HX-Request": "true"},
+        )
+        assert autosave_old.status_code == 409
+
+        discard_old = client.post(
+            f"{base}/review/draft/discard",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_draft_version": "1",
+                "expected_state_token": token_a,
+            },
+            headers={**headers, "HX-Request": "true"},
+        )
+        assert discard_old.status_code == 409
+
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
+
+        # Current v1(B) save succeeds, and idempotent replay with same key still succeeds.
+        fresh_data = {
+            "_csrf": session.csrf_token,
+            "idempotency_key": "aba-fresh-save",
+            "save_mode": "review",
+            "expected_draft_version": "1",
+            "expected_state_token": token_b,
+            "effective_date": "2026-03-01",
+        }
+        saved = client.post(
+            f"{base}/save", data=fresh_data, headers=headers, follow_redirects=False
+        )
+        assert saved.status_code == 303
+        replay = client.post(
+            f"{base}/save", data=fresh_data, headers=headers, follow_redirects=False
+        )
+        assert replay.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        assert str(policy.effective_date)[:10] == "2026-03-01"
+
+
+def test_ca1_draft_byte_integrity_and_legacy_fallback(tmp_path):
+    """Stored draft bytes must match recorded SHA-256 and expected schema; legacy drafts still work."""
+    engine = init_db(str(tmp_path / "ca1-integrity.db"))
+    actor, _ = _seed_user(engine)
+    store = InMemoryArtifactStore()
+    job_uuid = _create_and_execute_job(
+        engine,
+        store,
+        actor,
+        _pass_commercial_auto_payload(policy_number="CA1-INT-1"),
+        idempotency_key="ca1-integrity",
+    )
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        view = svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"effective_date": "2026-02-01"},
+        )
+        token = view.review_state_token
+        job = JobOperationsService(uow.session).get(job_uuid)
+        draft_key = str(JobOperationsService(uow.session).draft_artifact_for_job(job).storage_key)
+        original_bytes = store.get(draft_key)
+        uow.commit()
+
+    # 1) Valid JSON '{}' fails both digest and structure checks -> unavailable, never saves original.
+    store.delete(draft_key)
+    store.put(draft_key, b"{}", content_type="application/json")
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        with pytest.raises(ApplicationError) as exc_info:
+            svc.save_review(
+                JobReviewSaveCommand(
+                    job_uuid=job_uuid,
+                    idempotency_key="ca1-int-empty",
+                    require_pass=True,
+                    expected_draft_version=1,
+                    expected_state_token=token,
+                    require_state_token=True,
+                )
+            )
+        assert exc_info.value.error_code == REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE
+        unavailable = svc.get_review_for_job(job_uuid)
+        assert unavailable is not None and unavailable.available is False
+
+    # 2) Valid-structure tampered JSON (digest mismatch) also fails closed.
+    tampered = json.dumps(
+        {
+            "policy_overrides": {"effective_date": "2026-09-09"},
+            "collection_flags": {
+                "vehicles": False,
+                "drivers": False,
+                "coverages": False,
+                "interests": False,
+            },
+            "vehicle_drafts": [],
+            "driver_drafts": [],
+            "coverage_drafts": [],
+            "interest_drafts": [],
+            "match_meta": {},
+        }
+    ).encode("utf-8")
+    store.delete(draft_key)
+    store.put(draft_key, tampered, content_type="application/json")
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        with pytest.raises(ApplicationError) as exc_info:
+            svc.save_review(
+                JobReviewSaveCommand(
+                    job_uuid=job_uuid,
+                    idempotency_key="ca1-int-tampered",
+                    require_pass=True,
+                    expected_draft_version=1,
+                    expected_state_token=token,
+                    require_state_token=True,
+                )
+            )
+        assert exc_info.value.error_code == REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE
+        assert uow.session.query(Policy).count() == 0
+
+    # 3) Legacy draft compatibility: summary lacks review_draft_sha256, Artifact.sha256 matches
+    #    partial legacy dict {"policy_overrides": ...} -> loads and saves cleanly.
+    legacy_bytes = json.dumps({"policy_overrides": {"insured_city": "Legacy City"}}).encode("utf-8")
+    store.delete(draft_key)
+    store.put(draft_key, legacy_bytes, content_type="application/json")
+    with UnitOfWork(engine) as uow:
+        job = JobOperationsService(uow.session).get(job_uuid)
+        artifact = JobOperationsService(uow.session).draft_artifact_for_job(job)
+        artifact.sha256 = hashlib.sha256(legacy_bytes).hexdigest()
+        summary = dict(job.result_summary_json or {})
+        summary.pop("review_draft_sha256", None)
+        job.result_summary_json = summary
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        review = svc.get_review_for_job(job_uuid)
+        assert review is not None and review.available is True
+        fields = {field.name: field.value for field in review.editable_policy_fields}
+        assert fields["insured_city"] == "Legacy City"
+        saved = svc.save_review(
+            JobReviewSaveCommand(
+                job_uuid=job_uuid,
+                idempotency_key="ca1-int-legacy-ok",
+                expected_draft_version=1,
+                expected_state_token=review.review_state_token,
+                require_state_token=True,
+            )
+        )
+        assert saved.disposition == "saved"
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Policy).one().insured_city == "Legacy City"
+    assert original_bytes
+
+
+@pytest.mark.parametrize(
+    ("carrier_name", "override_naic", "expect_saved"),
+    [
+        ("Insurance Company", "", True),
+        ("Progressive", "", True),
+        ("Example Mutual", "", True),
+        ("Progressive", "123", False),
+    ],
+)
+def test_ca1_explicit_naic_clear_preserved_through_save_and_canonical_update(
+    tmp_path, carrier_name, override_naic, expect_saved
+):
+    """Explicit NAIC clear keeps naic_number=None across initial save and canonical updates."""
+    engine = init_db(str(tmp_path / f"ca1-naic-{carrier_name.replace(' ', '_')}.db"))
+    actor, _ = _seed_user(engine)
+    store = InMemoryArtifactStore()
+    payload = _pass_commercial_auto_payload(
+        policy_number="CA1-NAIC-1",
+        carrier_name=carrier_name,
+        naic_number="24260",
+    )
+    job_uuid = _create_and_execute_job(
+        engine, store, actor, payload, idempotency_key="ca1-naic-init"
+    )
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        draft = svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"naic_number": override_naic},
+        )
+        token = draft.review_state_token
+        uow.commit()
+
+    if not expect_saved:
+        assert draft.system_review_disposition == "BLOCK"
+        with UnitOfWork(engine) as uow:
+            with pytest.raises(ApplicationError):
+                ExtractionJobService(uow.session, store, actor=actor).save_review(
+                    JobReviewSaveCommand(
+                        job_uuid=job_uuid,
+                        idempotency_key="ca1-naic-malformed",
+                        require_pass=True,
+                        expected_draft_version=1,
+                        expected_state_token=token,
+                        require_state_token=True,
+                    )
+                )
+        with UnitOfWork(engine) as uow:
+            assert uow.session.query(Policy).count() == 0
+        return
+
+    assert draft.system_review_disposition == "PASS"
+    with UnitOfWork(engine) as uow:
+        saved = ExtractionJobService(uow.session, store, actor=actor).save_review(
+            JobReviewSaveCommand(
+                job_uuid=job_uuid,
+                idempotency_key="ca1-naic-save-1",
+                require_pass=True,
+                expected_draft_version=1,
+                expected_state_token=token,
+                require_state_token=True,
+            )
+        )
+        assert saved.disposition == "saved"
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        assert policy.naic_number is None
+
+    # Also verify updating an existing policy that canonically HAS a NAIC with an explicit clear.
+    job_uuid_restore = _create_and_execute_job(
+        engine, store, actor, payload, idempotency_key="ca1-naic-restore"
+    )
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        review_restore = svc.get_review_for_job(job_uuid_restore)
+        assert review_restore is not None
+        saved_restore = svc.save_review(
+            JobReviewSaveCommand(
+                job_uuid=job_uuid_restore,
+                idempotency_key="ca1-naic-save-restore",
+                duplicate_action="update_existing",
+                confirm_existing_update=True,
+                expected_draft_version=review_restore.draft_version,
+                expected_state_token=review_restore.review_state_token,
+                require_state_token=True,
+            )
+        )
+        assert saved_restore.disposition == "saved"
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        assert uow.session.query(Policy).one().naic_number == "24260"
+
+    job_uuid_2 = _create_and_execute_job(
+        engine, store, actor, payload, idempotency_key="ca1-naic-update"
+    )
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        draft_2 = svc.upsert_review_draft(
+            job_uuid_2,
+            expected_draft_version=0,
+            policy_overrides={"naic_number": ""},
+        )
+        saved_2 = svc.save_review(
+            JobReviewSaveCommand(
+                job_uuid=job_uuid_2,
+                idempotency_key="ca1-naic-save-2",
+                duplicate_action="update_existing",
+                confirm_existing_update=True,
+                expected_draft_version=1,
+                expected_state_token=draft_2.review_state_token,
+                require_state_token=True,
+            )
+        )
+        assert saved_2.disposition == "saved"
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        policy = uow.session.query(Policy).one()
+        assert policy.naic_number is None
+
+
+@pytest.mark.parametrize(
+    ("case_id", "alt_overrides", "expect_fast_save"),
+    [
+        ("diff_carrier", {"carrier_name": "Other Mutual", "naic_number": "23456"}, False),
+        ("diff_dates", {"effective_date": "2027-01-01", "expiration_date": "2028-01-01"}, False),
+        ("exact_echo", {}, True),
+    ],
+)
+def test_ca1_same_number_additional_policy_conflicts_block_fast_save(
+    tmp_path, case_id, alt_overrides, expect_fast_save
+):
+    """Pipeline -> job execution -> fast-save blocks conflicting same-number additional policies."""
+    from tests import test_pipeline_adversarial as p
+
+    raw = p._clean_ca_dec_payload()
+    alt = dict(raw["policy"])
+    alt.update(alt_overrides)
+    raw["additional_policies"] = [alt]
+
+    provider = p._ScriptedProvider(
+        [p.StructuredGenerationResult(text=json.dumps(raw), finish_reason="STOP")]
+    )
+    extracted, _, err = p.ExtractionPipeline(
+        provider, cache=p.FileResultCache(tmp_path / f"cache-{case_id}")
+    ).run(p._ca_dec_pdf())
+    assert err is None and extracted is not None
+
+    engine = init_db(str(tmp_path / f"ca1-multi-{case_id}.db"))
+    actor, _ = _seed_user(engine)
+    store = InMemoryArtifactStore()
+    job_uuid = _create_and_execute_job(
+        engine, store, actor, extracted, idempotency_key=f"ca1-multi-{case_id}"
+    )
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        review = svc.get_review_for_job(job_uuid)
+        assert review is not None
+        if expect_fast_save:
+            assert review.system_review_disposition == "PASS"
+            saved = svc.save_review(
+                JobReviewSaveCommand(
+                    job_uuid=job_uuid,
+                    idempotency_key=f"ca1-multi-save-{case_id}",
+                    require_pass=True,
+                    expected_draft_version=review.draft_version,
+                    expected_state_token=review.review_state_token,
+                    require_state_token=True,
+                )
+            )
+            assert saved.disposition == "saved"
+            uow.commit()
+        else:
+            assert review.system_review_disposition == "REVIEW"
+            with pytest.raises(ApplicationValidationError):
+                svc.save_review(
+                    JobReviewSaveCommand(
+                        job_uuid=job_uuid,
+                        idempotency_key=f"ca1-multi-save-{case_id}",
+                        require_pass=True,
+                        expected_draft_version=review.draft_version,
+                        expected_state_token=review.review_state_token,
+                        require_state_token=True,
+                    )
+                )
+
+    with UnitOfWork(engine) as uow:
+        assert (uow.session.query(Policy).count() == 1) is expect_fast_save

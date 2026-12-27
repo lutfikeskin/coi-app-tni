@@ -312,3 +312,56 @@ def test_unchecked_save_only_requirement_allows_autosave_but_blocks_final_save(
     assert not final_saves
     confirmation = admin_page.locator("#synthetic-save-confirmation")
     assert confirmation.evaluate("element => element.validity.valueMissing") is True
+
+
+def test_two_tab_stale_discard_returns_409_shows_warning_and_keeps_newer_draft(
+    admin_page, base_url, e2e_seed
+):
+    url = _review_url(base_url, e2e_seed)
+    admin_page.goto(url)
+
+    # Tab 1 creates draft v1.
+    field_1 = admin_page.locator('input[name="insured_name"]')
+    with admin_page.expect_response(re.compile(r".*/review/draft$"), timeout=10_000) as resp_1:
+        field_1.fill("Synthetic First Edit")
+        field_1.press("Tab")
+    assert resp_1.value.status == 200
+    expect(admin_page.locator('input[name="expected_draft_version"]')).to_have_value("1")
+    discard_1 = admin_page.locator("[data-review-draft-discard]")
+    expect(discard_1).to_be_visible()
+
+    # Tab 2 opens the same review and advances the draft to v2.
+    tab_2 = admin_page.context.new_page()
+    try:
+        tab_2.goto(url)
+        expect(tab_2.locator('input[name="expected_draft_version"]')).to_have_value("1")
+        field_2 = tab_2.locator('input[name="insured_name"]')
+        with tab_2.expect_response(re.compile(r".*/review/draft$"), timeout=10_000) as resp_2:
+            field_2.fill("Synthetic Second Edit")
+            field_2.press("Tab")
+        assert resp_2.value.status == 200
+        expect(tab_2.locator('input[name="expected_draft_version"]')).to_have_value("2")
+
+        # Tab 1 still holds stale v1 and clicks "Discard draft".
+        with admin_page.expect_response(
+            re.compile(r".*/review/draft/discard$"), timeout=10_000
+        ) as discard_resp:
+            discard_1.click()
+        assert discard_resp.value.status == 409
+
+        notice = admin_page.locator("#process-policies-draft-notice")
+        expect(notice).to_be_visible(timeout=10_000)
+        expect(notice).to_contain_text(
+            "The latest saved draft is now shown; review it before discarding."
+        )
+        expect(admin_page.locator('input[name="expected_draft_version"]')).to_have_value("2")
+        expect(admin_page.locator('input[name="insured_name"]')).to_have_value(
+            "Synthetic Second Edit"
+        )
+
+        # Reloading Tab 2 confirms the newer draft was never lost.
+        tab_2.reload()
+        expect(tab_2.locator('input[name="expected_draft_version"]')).to_have_value("2")
+        expect(tab_2.locator('input[name="insured_name"]')).to_have_value("Synthetic Second Edit")
+    finally:
+        tab_2.close()

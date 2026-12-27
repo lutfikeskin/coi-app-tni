@@ -801,6 +801,12 @@ async def process_policies_job_review_draft(
     expected_version = 0
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
+        raw_state_token = form.get("expected_state_token")
+        expected_state_token = (
+            str(raw_state_token).strip()
+            if raw_state_token is not None and str(raw_state_token).strip() != ""
+            else None
+        )
         overrides = _policy_overrides_from_form(form, ignore_htmx_autosave_internal_keys=True)
         collections = _collection_overrides_from_form(form)
         match_meta = _match_meta_from_form(form)
@@ -810,6 +816,8 @@ async def process_policies_job_review_draft(
             ).upsert_review_draft(
                 job_uuid,
                 expected_draft_version=expected_version,
+                expected_state_token=expected_state_token,
+                require_state_token=True,
                 replace_legacy_limit_edits=str(form.get("replace_legacy_limit_edits") or "") == "1",
                 policy_overrides=overrides or None,
                 collection_overrides=collections,
@@ -871,16 +879,65 @@ async def process_policies_job_review_draft(
     "/policies/process/jobs/{job_uuid}/review/draft/discard",
     response_class=HTMLResponse,
 )
-def process_policies_job_review_draft_discard(
+async def process_policies_job_review_draft_discard(
     job_uuid: str,
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    with request.app.state.runtime.unit_of_work() as uow:
-        review = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).discard_review_draft(job_uuid)
-        uow.commit()
+    form = await request.form()
+    try:
+        raw_expected_version = form.get("expected_draft_version")
+        expected_draft_version = (
+            _parse_expected_draft_version(raw_expected_version)
+            if raw_expected_version is not None and str(raw_expected_version).strip() != ""
+            else None
+        )
+        raw_state_token = form.get("expected_state_token")
+        expected_state_token = (
+            str(raw_state_token).strip()
+            if raw_state_token is not None and str(raw_state_token).strip() != ""
+            else None
+        )
+        with request.app.state.runtime.unit_of_work() as uow:
+            review = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).discard_review_draft(
+                job_uuid,
+                expected_draft_version=expected_draft_version,
+                expected_state_token=expected_state_token,
+                require_freshness=True,
+            )
+            uow.commit()
+    except StaleVersionError as exc:
+        with request.app.state.runtime.unit_of_work() as uow:
+            review = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).get_review_for_job(job_uuid)
+        return _review_page(
+            request,
+            context,
+            job_uuid,
+            review=review,
+            draft_notice=(
+                f"{exc.detail} The latest saved draft is now shown; review it before discarding."
+            ),
+            draft_notice_tone="error",
+            status_code=409,
+        )
+    except ApplicationValidationError as exc:
+        with request.app.state.runtime.unit_of_work() as uow:
+            review = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).get_review_for_job(job_uuid)
+        return _review_page(
+            request,
+            context,
+            job_uuid,
+            review=review,
+            draft_notice=exc.detail,
+            draft_notice_tone="error",
+            status_code=422,
+        )
     return _review_page(
         request,
         context,
@@ -969,6 +1026,9 @@ async def process_policies_job_save(
         else None
     )
     is_fast_save = save_mode == "fast_save" or return_to == "queue"
+    require_state_token = (
+        is_fast_save or save_mode == "review" or expected_draft_version is not None
+    )
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             result = request.app.state.runtime.extraction_jobs(
@@ -994,7 +1054,7 @@ async def process_policies_job_save(
                     require_pass=is_fast_save,
                     expected_draft_version=expected_draft_version,
                     expected_state_token=expected_state_token,
-                    require_state_token=save_mode == "fast_save",
+                    require_state_token=require_state_token,
                 )
             )
             uow.commit()

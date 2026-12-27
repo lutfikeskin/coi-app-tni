@@ -33,6 +33,7 @@ from core.application.policy_collection_edits import (
     parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
+from policyextract._util.naic import is_blank_naic
 from policyextract.ontology.registry import COVERAGE_REGISTRY
 from policyextract.validation import (
     SystemReviewResult,
@@ -167,8 +168,13 @@ def apply_policy_overrides(
     for key, value in overrides.items():
         policy[key] = value
         # Keep legacy alias in sync when present in extraction payloads.
-        if key == "naic_number" and ("naic" in policy or value):
-            policy["naic"] = value
+        if key == "naic_number":
+            if "naic" in policy or value:
+                policy["naic"] = value
+            if is_blank_naic(value):
+                policy["_naic_explicitly_cleared"] = True
+            else:
+                policy.pop("_naic_explicitly_cleared", None)
     return merged
 
 
@@ -1095,6 +1101,7 @@ def build_extraction_review_read(
     allow_skip: bool = True,
     draft_version: int = 0,
     has_draft: bool = False,
+    review_state_token: str = "",
     policy_field_errors: Mapping[str, str] | None = None,
     override_vehicle_drafts: list[dict[str, str]] | None = None,
     override_driver_drafts: list[dict[str, str]] | None = None,
@@ -1156,6 +1163,7 @@ def build_extraction_review_read(
             skip_idempotency_key=skip_idempotency_key,
             draft_version=0,
             has_draft=False,
+            review_state_token=review_state_token,
         )
 
     cleaned = sanitize_extraction_payload(data)
@@ -1333,6 +1341,7 @@ def build_extraction_review_read(
         interest_editor=interest_editor,
         draft_version=int(draft_version or 0),
         has_draft=bool(has_draft),
+        review_state_token=review_state_token,
         has_source_document=has_source_document,
         document_href=document_href,
         is_endorsement=is_endorsement,

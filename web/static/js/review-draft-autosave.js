@@ -17,7 +17,7 @@
 
   const restoreValues = (form, values, saveOnly = false) => {
     for (const control of form.elements) {
-      if (!control.name || ['_csrf', 'expected_draft_version', 'idempotency_key'].includes(control.name)) continue;
+      if (!control.name || ['_csrf', 'expected_draft_version', 'expected_state_token', 'idempotency_key'].includes(control.name)) continue;
       if (saveOnly && !isReviewSaveOnlyControl(control)) continue;
       const saved = values.getAll(control.name);
       if (['checkbox', 'radio'].includes(control.type)) control.checked = saved.includes(control.value);
@@ -209,8 +209,16 @@
     cancelPendingReviewDraftAutosave();
     await inFlight;
     if (form.isConnected) {
+      const payload = new FormData();
+      for (const field of ['_csrf', 'expected_draft_version', 'expected_state_token']) {
+        const input = form.querySelector(`input[name="${field}"]`);
+        if (input instanceof HTMLInputElement) payload.append(field, input.value);
+      }
       await htmx.ajax('POST', discard.dataset.reviewDraftDiscardAction, {
-        source: form, target: '#process-policies-review', swap: 'outerHTML',
+        source: discard,
+        values: payload,
+        target: '#process-policies-review',
+        swap: 'outerHTML',
       });
     }
     reviewSaveInProgress = false;

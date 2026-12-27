@@ -148,6 +148,12 @@ def _csrf_and_idempotency(html: str) -> tuple[str, str | None]:
     return csrf.group(1), idem.group(1) if idem else None
 
 
+def _state_token_from_html(html: str) -> str:
+    match = re.search(r'name="expected_state_token" value="([^"]+)"', html)
+    assert match, "expected expected_state_token input in page"
+    return match.group(1)
+
+
 def _job_uuid_from_html(html: str) -> str:
     match = re.search(r"/policies/process/jobs/([a-f0-9\-]+)", html)
     assert match, "expected job href in page"
@@ -252,6 +258,7 @@ def test_vehicle_assignment_required_before_review_save(monkeypatch, tmp_path):
         base = {
             "_csrf": session.csrf_token,
             "expected_draft_version": "0",
+            "expected_state_token": _state_token_from_html(page.text),
             "coverages_present": "1",
             "vehicles_present": "1",
             "vehicles.0.vin": vins[0],
@@ -263,6 +270,7 @@ def test_vehicle_assignment_required_before_review_save(monkeypatch, tmp_path):
         draft = client.post(f"{path}/review/draft", data=base)
         assert draft.status_code == 200
         base["expected_draft_version"] = "1"
+        base["expected_state_token"] = _state_token_from_html(draft.text)
         blocked = client.post(f"{path}/save", data={**base, "idempotency_key": "missing-link"})
         assert blocked.status_code == 400
         assert "Choose the vehicle covered by this row" in blocked.text
@@ -323,6 +331,7 @@ def test_the_only_vehicle_is_chosen_for_the_reviewer(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "expected_state_token": _state_token_from_html(page.text),
                 "idempotency_key": "sole-vehicle",
                 "coverages_present": "1",
                 "coverages.0.coverage_code": "COMP",
@@ -380,6 +389,7 @@ def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, t
         base = {
             "_csrf": session.csrf_token,
             "expected_draft_version": "1",
+            "expected_state_token": _state_token_from_html(page.text),
             "coverages_present": "1",
             "coverages.0.coverage_code": "AUTO_LIAB_CSL",
             "coverages.0.combined_single_limit": "2000000",
@@ -836,11 +846,14 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert poll.headers["HX-Redirect"] == review_location
 
         _, direct_save_key = _csrf_and_idempotency(queued.text)
+        direct_state_token = _state_token_from_html(queued.text)
         direct_saved = client.post(
             f"{location}/save",
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": direct_save_key,
+                "expected_draft_version": "0",
+                "expected_state_token": direct_state_token,
                 "return_to": "queue",
             },
             headers={"X-CSRF-Token": session.csrf_token},
@@ -1802,12 +1815,14 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         assert review.status_code == 200
         assert "data-review-draft-autosave" in review.text
         assert 'name="expected_draft_version" value="0"' in review.text
+        v0_token = _state_token_from_html(review.text)
 
         bad_csrf = client.post(
             f"{job_path}/review/draft",
             data={
                 "_csrf": "bad",
                 "expected_draft_version": "0",
+                "expected_state_token": v0_token,
                 "insured_name": "Draft Ada",
                 "policy_number": "WEB-DRAFT-1",
             },
@@ -1820,6 +1835,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "expected_state_token": v0_token,
                 "0": "{}",
                 "htmx-internal-data": "{}",
                 "insured_name": "Draft Ada",
@@ -1845,12 +1861,14 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         assert "Draft saved." in draft.text
         assert 'name="expected_draft_version" value="1"' in draft.text
         assert 'value="Draft Ada"' in draft.text
+        v1_token = _state_token_from_html(draft.text)
 
         unknown_decimal = client.post(
             f"{job_path}/review/draft",
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "1",
+                "expected_state_token": v1_token,
                 "123": "unexpected",
                 "insured_name": "Draft Ada",
                 "policy_number": "WEB-DRAFT-1",
@@ -1868,6 +1886,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "expected_state_token": v0_token,
                 "insured_name": "Stale Ada",
                 "policy_number": "WEB-DRAFT-1",
             },
