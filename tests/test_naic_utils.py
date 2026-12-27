@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from policyextract._util.naic import normalize_naic, resolve_naic_number
+from policyextract._util.naic import is_blank_naic, normalize_naic, resolve_naic_number
 from utils.naic_utils import get_naic_for_carrier, normalize_policy_naic_fields, resolve_review_naic
 
 
@@ -27,15 +27,31 @@ def test_resolve_naic_prefers_valid_explicit_value():
     )
 
 
-def test_resolve_naic_falls_back_from_invalid_explicit_to_registry():
+@pytest.mark.parametrize("value", ["123", "1234", "123456", "ABCDE", "BAD", 0, 123])
+def test_resolve_naic_never_substitutes_carrier_for_malformed_explicit_naic(value):
     assert (
         resolve_naic_number(
-            explicit_naic="ABCDE",
+            explicit_naic=value,
+            carrier_name="Progressive",
+            underwriter_name="United Financial Casualty Co",
+        )
+        is None
+    )
+    assert resolve_naic_number(explicit_naic=value, carrier_name="Geico General") is None
+
+
+@pytest.mark.parametrize("blank_value", [None, "", "   ", "null", "NONE", "N/A", "na", "-"])
+def test_resolve_naic_falls_back_to_registry_only_when_explicit_is_blank(blank_value):
+    assert is_blank_naic(blank_value) is True
+    assert (
+        resolve_naic_number(
+            explicit_naic=blank_value,
             carrier_name="Progressive",
             underwriter_name="United Financial Casualty Co",
         )
         == "11770"
     )
+    assert resolve_naic_number(explicit_naic=blank_value, carrier_name="Geico General") == "35882"
 
 
 def test_resolve_naic_prefers_underwriter_before_brand_carrier():
@@ -66,11 +82,23 @@ def test_normalize_policy_naic_fields_preserves_valid_explicit_naic():
     assert policy_data["naic_number"] == "12345"
 
 
-def test_normalize_policy_naic_fields_resolves_invalid_explicit_from_registry():
+def test_normalize_policy_naic_fields_does_not_substitute_registry_for_malformed_explicit():
     policy_data = {
         "carrier_name": "Progressive",
         "underwriter_name": "United Financial Casualty Co",
-        "naic_number": "BAD",
+        "naic_number": "123",
+    }
+
+    normalize_policy_naic_fields(policy_data)
+
+    assert policy_data["naic_number"] is None
+
+
+def test_normalize_policy_naic_fields_resolves_blank_explicit_from_registry():
+    policy_data = {
+        "carrier_name": "Progressive",
+        "underwriter_name": "United Financial Casualty Co",
+        "naic_number": "",
     }
 
     normalize_policy_naic_fields(policy_data)
@@ -131,17 +159,30 @@ def test_resolve_review_naic_prefers_valid_explicit_value():
     assert warning is None
 
 
-def test_resolve_review_naic_replaces_invalid_extracted_value_from_registry():
+def test_resolve_review_naic_flags_invalid_explicit_without_registry_substitution():
     value, warning = resolve_review_naic(
         {
             "carrier_name": "Progressive",
             "underwriter_name": "United Financial Casualty Co",
-            "naic_number": "BAD",
+            "naic_number": "123",
+        }
+    )
+
+    assert value == ""
+    assert warning == "Invalid NAIC format. Enter a 5-digit NAIC code before issuing a COI."
+
+
+def test_resolve_review_naic_fills_blank_naic_from_registry():
+    value, warning = resolve_review_naic(
+        {
+            "carrier_name": "Progressive",
+            "underwriter_name": "United Financial Casualty Co",
+            "naic_number": "",
         }
     )
 
     assert value == "11770"
-    assert warning == "Invalid extracted NAIC was replaced from the carrier registry."
+    assert warning is None
 
 
 def test_resolve_review_naic_warns_when_missing_and_unresolved():

@@ -72,6 +72,101 @@ _UPLOAD_MAX_RETRIES = 2
 
 _SDK_TYPES_LOCK = threading.Lock()
 _sdk_types_built = False
+_INVALID_COUNT = object()
+
+
+def _optional_nonnegative_int(source: Any, attr: str) -> int | None | object:
+    """Return a non-negative integer count, None when absent, or ``_INVALID_COUNT``."""
+    raw = getattr(source, attr, None)
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return _INVALID_COUNT
+    return raw
+
+
+def _extract_usable_usage(usage_metadata: Any) -> TokenUsage | None:
+    """Return neutral usage only when ``generate_content`` billable counts are present.
+
+    ``google.genai.types.GenerateContentResponseUsageMetadata()`` is a truthy Pydantic
+    model even when every count field is ``None``. Coercing missing counts to 0 would
+    settle a billable call at ``$0`` and erase its budget reservation, so absent,
+    empty, partial, negative, or inconsistent metadata returns ``None`` and settles as
+    ``usage_unavailable``.
+    """
+    if usage_metadata is None:
+        return None
+
+    prompt = _optional_nonnegative_int(usage_metadata, "prompt_token_count")
+    cached = _optional_nonnegative_int(usage_metadata, "cached_content_token_count")
+    candidates = _optional_nonnegative_int(usage_metadata, "candidates_token_count")
+    thoughts = _optional_nonnegative_int(usage_metadata, "thoughts_token_count")
+    total = _optional_nonnegative_int(usage_metadata, "total_token_count")
+
+    if _INVALID_COUNT in (prompt, cached, candidates, thoughts, total):
+        return None
+
+    if prompt is None or (candidates is None and thoughts is None):
+        return None
+
+    input_tokens = int(prompt)
+    cached_input_tokens = 0 if cached is None else int(cached)
+    output_tokens = 0 if candidates is None else int(candidates)
+    thoughts_tokens = 0 if thoughts is None else int(thoughts)
+    component_sum = input_tokens + output_tokens + thoughts_tokens
+
+    # Reject zeroed metadata (including positive total_token_count with zero components).
+    if component_sum == 0:
+        return None
+
+    total_tokens = int(total) if total is not None and int(total) > 0 else component_sum
+    return TokenUsage(
+        input_tokens=input_tokens,
+        cached_input_tokens=cached_input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        thoughts_tokens=thoughts_tokens,
+    )
+
+
+def _extract_usable_decision_usage(usage_metadata: Any) -> TokenUsage | None:
+    """Return neutral usage only when ``decisions.create`` reports a usable input count.
+
+    Decision models bill on input tokens (0 output tokens) and return a truthy SDK
+    ``Usage`` model whose fields all default to ``None``. Absent, empty, zero,
+    negative, or inconsistent metadata returns ``None`` so the call settles as
+    ``usage_unavailable`` and retains its budget reservation.
+    """
+    if usage_metadata is None:
+        return None
+
+    input_count = _optional_nonnegative_int(usage_metadata, "total_input_tokens")
+    cached_count = _optional_nonnegative_int(usage_metadata, "total_cached_tokens")
+    output_count = _optional_nonnegative_int(usage_metadata, "total_output_tokens")
+    thoughts_count = _optional_nonnegative_int(usage_metadata, "total_thought_tokens")
+    total_count = _optional_nonnegative_int(usage_metadata, "total_tokens")
+
+    if _INVALID_COUNT in (input_count, cached_count, output_count, thoughts_count, total_count):
+        return None
+
+    if input_count is None or int(input_count) == 0:
+        return None
+
+    input_tokens = int(input_count)
+    cached_input_tokens = 0 if cached_count is None else int(cached_count)
+    output_tokens = 0 if output_count is None else int(output_count)
+    thoughts_tokens = 0 if thoughts_count is None else int(thoughts_count)
+    component_sum = input_tokens + output_tokens + thoughts_tokens
+    total_tokens = (
+        int(total_count) if total_count is not None and int(total_count) > 0 else component_sum
+    )
+    return TokenUsage(
+        input_tokens=input_tokens,
+        cached_input_tokens=cached_input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        thoughts_tokens=thoughts_tokens,
+    )
 
 
 def _build_sdk_types() -> None:
@@ -379,16 +474,16 @@ class GeminiProvider:
         return contents, config
 
     @staticmethod
+    def _extract_usable_usage(usage_metadata: Any) -> TokenUsage | None:
+        return _extract_usable_usage(usage_metadata)
+
+    @staticmethod
+    def _extract_usable_decision_usage(usage_metadata: Any) -> TokenUsage | None:
+        return _extract_usable_decision_usage(usage_metadata)
+
+    @staticmethod
     def _neutral_usage(usage_metadata: Any) -> TokenUsage | None:
-        if not usage_metadata:
-            return None
-        return TokenUsage(
-            input_tokens=getattr(usage_metadata, "prompt_token_count", 0) or 0,
-            cached_input_tokens=getattr(usage_metadata, "cached_content_token_count", 0) or 0,
-            output_tokens=getattr(usage_metadata, "candidates_token_count", 0) or 0,
-            total_tokens=getattr(usage_metadata, "total_token_count", 0) or 0,
-            thoughts_tokens=getattr(usage_metadata, "thoughts_token_count", 0) or 0,
-        )
+        return _extract_usable_usage(usage_metadata)
 
     @staticmethod
     def _reason_name(value: Any) -> str | None:
@@ -550,7 +645,7 @@ class GeminiProvider:
                 raise last_error
             raise GeminiTransportError(error_message)
 
-        usage = self._neutral_usage(getattr(response, "usage_metadata", None))
+        usage = self._extract_usable_usage(getattr(response, "usage_metadata", None))
         finish_reason, block_reason, model_version = self._extract_response_metadata(response)
         if usage is not None:
             log_event(
@@ -691,16 +786,8 @@ class GeminiProvider:
             )
             raise
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
-        counted = getattr(response, "usage", None)
-        if counted is not None:
-            input_tokens = getattr(counted, "total_input_tokens", 0) or 0
-            usage: TokenUsage | None = TokenUsage(
-                input_tokens=input_tokens, total_tokens=input_tokens
-            )
-            settle_status = "success"
-        else:
-            usage = None
-            settle_status = "usage_unavailable"
+        usage = self._extract_usable_decision_usage(getattr(response, "usage", None))
+        settle_status = "success" if usage is not None else "usage_unavailable"
         self._usage_meter.settle(
             reservation_id,
             model=request.model,
@@ -720,9 +807,9 @@ class GeminiProvider:
                 "model": request.model,
                 "request_type": request.request_type,
                 "input_tokens": usage.input_tokens if usage is not None else 0,
-                "cached_tokens": 0,
-                "output_tokens": 0,
-                "thoughts_tokens": 0,
+                "cached_tokens": usage.cached_input_tokens if usage is not None else 0,
+                "output_tokens": usage.output_tokens if usage is not None else 0,
+                "thoughts_tokens": usage.thoughts_tokens if usage is not None else 0,
                 "retries": 0,
             },
         )

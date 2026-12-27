@@ -50,9 +50,20 @@ NAIC_MAPPINGS = {
 }
 
 
+def _clean_naic_text(value) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def is_blank_naic(value) -> bool:
+    """Return True when a NAIC input is absent, blank, or a nullish placeholder."""
+    return _clean_naic_text(value).upper() in NULLISH_NAIC_VALUES
+
+
 def normalize_naic(value):
     """Return a canonical 5-digit NAIC code, or None when invalid/missing."""
-    text = str(value or "").strip()
+    text = _clean_naic_text(value)
     if text.upper() in NULLISH_NAIC_VALUES:
         return None
     return text if re.fullmatch(r"\d{5}", text) else None
@@ -96,8 +107,15 @@ def _lookup_naic_for_name(name):
 
 
 def resolve_naic_number(explicit_naic=None, carrier_name=None, underwriter_name=None):
-    """Resolve NAIC from explicit value, legal underwriter, then carrier brand."""
+    """Resolve NAIC from explicit value, or underwriter/carrier only when explicit is blank.
+
+    A non-empty malformed explicit NAIC (such as ``"123"``) is never silently replaced
+    by a fuzzy carrier-name lookup; callers receive ``None`` so validation can flag the
+    bad explicit identifier instead of substituting another carrier's NAIC.
+    """
     explicit = normalize_naic(explicit_naic)
     if explicit:
         return explicit
+    if not is_blank_naic(explicit_naic):
+        return None
     return _lookup_naic_for_name(underwriter_name) or _lookup_naic_for_name(carrier_name)

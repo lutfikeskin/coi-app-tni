@@ -80,6 +80,34 @@ def _private_golden_product(golden_path: Path) -> str | None:
     return golden_policy_type(golden)
 
 
+def _unavailable_reserved_cost(usage: dict) -> float:
+    """Return reserved spend for ``usage_unavailable`` calls recorded on ``usage``."""
+    from core.constants import GEMINI_RESERVED_COST_PER_CALL
+
+    raw_unavailable_cost = usage.get("usage_unavailable_cost")
+    if raw_unavailable_cost is not None:
+        explicit = max(0.0, float(raw_unavailable_cost))
+        if explicit > 0.0:
+            return explicit
+
+    raw_calls = usage.get("usage_unavailable_calls")
+    if raw_calls is None:
+        raw_calls = usage.get("usage_unavailable_count")
+    calls = max(0, int(raw_calls or 0))
+    if calls == 0 and (
+        usage.get("usage_unavailable") is True or usage.get("status") == "usage_unavailable"
+    ):
+        calls = 1
+    if calls <= 0:
+        return 0.0
+
+    per_call = usage.get("reserved_cost_per_call")
+    if per_call is None:
+        per_call = usage.get("reserved_cost")
+    unit = float(per_call) if per_call is not None else float(GEMINI_RESERVED_COST_PER_CALL)
+    return calls * max(0.0, unit)
+
+
 def _estimate_cost(usage: dict) -> float:
     from core.application.usage_service import UsageService
     from policyextract.contract import EXTRACTION_MODEL
@@ -91,11 +119,60 @@ def _estimate_cost(usage: dict) -> float:
     fresh = max(0, prompt_tokens - cached_tokens)
     cached = min(prompt_tokens, cached_tokens)
     output = int(usage.get("output_tokens") or 0) + int(usage.get("thoughts_tokens") or 0)
-    return (
+    token_cost = (
         fresh * pricing["input"]
         + cached * pricing.get("cached_input", pricing["input"])
         + output * pricing["output"]
     )
+    return token_cost + _unavailable_reserved_cost(usage)
+
+
+def _normalize_usage_accounting(usage: dict, *, from_durable_run: bool = False) -> dict:
+    """Normalize durable and fallback usage into one consistent accounting representation.
+
+    Durable ``ExtractionRun`` rows fold thinking tokens into ``output_tokens`` and
+    retain reserved spend for ``usage_unavailable`` calls. Fallback runner metadata
+    reports ``output_tokens`` and ``thoughts_tokens`` separately, so normalize it to
+    the same billable-output and unavailable-cost shape before totals or cost caps run.
+    """
+    normalized = dict(usage)
+    prompt_tokens = max(0, int(normalized.get("prompt_tokens") or 0))
+    cached_tokens = max(0, int(normalized.get("cached_content_tokens") or 0))
+    output_tokens = max(0, int(normalized.get("output_tokens") or 0))
+    thoughts_tokens = 0 if from_durable_run else max(0, int(normalized.get("thoughts_tokens") or 0))
+    billable_output = output_tokens + thoughts_tokens
+    raw_total = max(0, int(normalized.get("total_tokens") or 0))
+    total_tokens = raw_total if raw_total else prompt_tokens + billable_output
+
+    if (
+        from_durable_run
+        or "output_tokens" in normalized
+        or "thoughts_tokens" in normalized
+        or billable_output > 0
+    ):
+        normalized["output_tokens"] = billable_output
+    if "thoughts_tokens" in normalized:
+        normalized["thoughts_tokens"] = 0
+    if from_durable_run or "total_tokens" in normalized or total_tokens > 0:
+        normalized["total_tokens"] = total_tokens
+    if from_durable_run or "prompt_tokens" in normalized or prompt_tokens > 0:
+        normalized["prompt_tokens"] = prompt_tokens
+    if from_durable_run or "cached_content_tokens" in normalized or cached_tokens > 0:
+        normalized["cached_content_tokens"] = cached_tokens
+
+    unavailable_cost = _unavailable_reserved_cost(normalized)
+    if normalized.get("cost") is not None:
+        cost_value = max(0.0, float(normalized["cost"]))
+        if unavailable_cost > 0.0 and (
+            (not from_durable_run and cost_value < unavailable_cost)
+            or (from_durable_run and cost_value == 0.0)
+        ):
+            cost_value += unavailable_cost
+        normalized["cost"] = cost_value
+    elif unavailable_cost > 0.0:
+        normalized["cost"] = _estimate_cost(normalized)
+
+    return normalized
 
 
 DEFAULT_MAX_CASE_COST_USD = 0.05
@@ -132,7 +209,7 @@ def _durable_run_usage(
     """Use durable totals and contract identity so routing calls are included."""
     run_id = result.get("_extraction_run_id") if isinstance(result, dict) else None
     if not run_id:
-        return fallback_usage
+        return _normalize_usage_accounting(fallback_usage, from_durable_run=False)
     if lookup_run is None:
         from core.database import ExtractionRun, get_db_engine, get_session
 
@@ -144,7 +221,7 @@ def _durable_run_usage(
     else:
         run = lookup_run(int(run_id))
     if run is None:
-        return fallback_usage
+        return _normalize_usage_accounting(fallback_usage, from_durable_run=False)
     merged = {
         **fallback_usage,
         "source": run.source or fallback_usage.get("source"),
@@ -161,10 +238,7 @@ def _durable_run_usage(
         "document_type": run.document_type,
         "policy_type": run.resolved_policy_type,
     }
-    # Durable run.output_tokens already includes thinking tokens folded at settle time.
-    if "thoughts_tokens" in merged:
-        merged["thoughts_tokens"] = 0
-    return merged
+    return _normalize_usage_accounting(merged, from_durable_run=True)
 
 
 def _durable_run_steps(run_id: int) -> Any:
@@ -246,7 +320,9 @@ def _run_live_cases(
                 run_stage_aggregates.append(_m07_stage_aggregates(steps_lookup(int(run_id))))
         token_totals["input"] += int(usage.get("prompt_tokens") or 0)
         token_totals["cached_input"] += int(usage.get("cached_content_tokens") or 0)
-        token_totals["output"] += int(usage.get("output_tokens") or 0)
+        token_totals["output"] += int(usage.get("output_tokens") or 0) + int(
+            usage.get("thoughts_tokens") or 0
+        )
         token_totals["total"] += int(usage.get("total_tokens") or 0)
         durations.append(int(usage.get("duration_ms") or 0))
         costs.append(

@@ -2901,3 +2901,298 @@ def test_product_baseline_files_are_schema4_compatible_and_privacy_safe(path):
                 continue
             assert value not in serialized
             assert Path(value).name not in serialized
+
+
+def test_durable_and_fallback_usage_accounting_match_for_thoughts_and_unavailable():
+    from core.constants import GEMINI_RESERVED_COST_PER_CALL
+
+    # 1. Complete metadata with thoughts_tokens > 0 (gemini-3.1-flash-lite: $0.000070)
+    durable_complete = SimpleNamespace(
+        source="api",
+        duration_ms=250,
+        input_tokens=100,
+        cached_input_tokens=0,
+        output_tokens=30,
+        total_tokens=130,
+        cost=0.000070,
+        contract_version="v1",
+        routing_model="gemini-3.1-flash-lite",
+        extraction_model="gemini-3.1-flash-lite",
+        config_fingerprint="fp",
+        document_type="declarations_page",
+        resolved_policy_type="commercial_auto",
+    )
+    fallback_complete = {
+        "source": "api",
+        "duration_ms": 250,
+        "prompt_tokens": 100,
+        "cached_content_tokens": 0,
+        "output_tokens": 10,
+        "thoughts_tokens": 20,
+        "total_tokens": 130,
+        "extraction_model": "gemini-3.1-flash-lite",
+    }
+
+    from_durable = _durable_run_usage(
+        {"_extraction_run_id": 11},
+        fallback_complete,
+        lookup_run=lambda run_id: durable_complete if run_id == 11 else None,
+    )
+    from_fallback = _durable_run_usage(None, fallback_complete)
+    from_missing_run = _durable_run_usage(
+        {"_extraction_run_id": 999},
+        fallback_complete,
+        lookup_run=lambda _run_id: None,
+    )
+
+    for variant in (from_durable, from_fallback, from_missing_run):
+        assert variant["prompt_tokens"] == 100
+        assert variant["cached_content_tokens"] == 0
+        assert variant["output_tokens"] == 30
+        assert variant["thoughts_tokens"] == 0
+        assert variant["total_tokens"] == 130
+        cost = (
+            float(variant["cost"])
+            if variant.get("cost") is not None
+            else evaluation_live._estimate_cost(variant)
+        )
+        assert cost == pytest.approx(0.000070)
+
+    # 2. usage_unavailable call retains reserved cost identically on durable and fallback
+    durable_unavail = SimpleNamespace(
+        source="api",
+        duration_ms=180,
+        input_tokens=0,
+        cached_input_tokens=0,
+        output_tokens=0,
+        total_tokens=0,
+        cost=GEMINI_RESERVED_COST_PER_CALL,
+        contract_version="v1",
+        routing_model="gemini-3.1-flash-lite",
+        extraction_model="gemini-3.1-flash-lite",
+        config_fingerprint="fp",
+        document_type="declarations_page",
+        resolved_policy_type="commercial_auto",
+    )
+    unavail_variants = [
+        _durable_run_usage(
+            {"_extraction_run_id": 12},
+            {
+                "source": "api",
+                "usage_unavailable_calls": 1,
+                "usage_unavailable_cost": 0.10,
+                "cost": 0.10,
+            },
+            lookup_run=lambda run_id: durable_unavail if run_id == 12 else None,
+        ),
+        _durable_run_usage(
+            None,
+            {
+                "source": "api",
+                "usage_unavailable_calls": 1,
+                "usage_unavailable_cost": 0.10,
+                "cost": 0.10,
+            },
+        ),
+        _durable_run_usage(
+            None,
+            {"source": "api", "usage_unavailable_calls": 1},
+        ),
+        _durable_run_usage(
+            None,
+            {
+                "source": "api",
+                "usage_unavailable_calls": 1,
+                "usage_unavailable_cost": 0.0,
+                "cost": 0.0,
+            },
+        ),
+    ]
+    for variant in unavail_variants:
+        assert variant.get("prompt_tokens", 0) == 0
+        assert variant.get("output_tokens", 0) == 0
+        assert variant["cost"] == pytest.approx(GEMINI_RESERVED_COST_PER_CALL)
+
+
+def test_run_live_cases_durable_and_fallback_match_for_thoughts_and_usage_unavailable(
+    tmp_path, monkeypatch
+):
+    from core import extraction_canonical, extraction_compare
+    from modules import extraction
+    from policyextract.testing import demo_result
+
+    def _make_cases(count: int) -> list[dict]:
+        built = []
+        for idx in range(count):
+            golden_path = tmp_path / f"l1-golden-{idx}.json"
+            pdf_path = tmp_path / f"l1-doc-{idx}.pdf"
+            golden_path.write_text(
+                json.dumps({"_meta": {"carrier": "Default", "expected_disposition": "PASS"}}),
+                encoding="utf-8",
+            )
+            pdf_path.write_bytes(f"%PDF-1.4 case-{idx}".encode())
+            built.append(
+                {
+                    "id": f"case-{idx}",
+                    "tier": "sanitized",
+                    "golden_path": str(golden_path),
+                    "pdf_path": str(pdf_path),
+                    "carrier": "default",
+                    "document_type": "declarations_page",
+                    "policy_type": "commercial_auto",
+                }
+            )
+        return built
+
+    class _Comparison:
+        def safe_dict(self):
+            return {
+                "compare_mode": "exact",
+                "checks": [
+                    {"field": "policy.policy_number", "category": "policy", "status": "correct"}
+                ],
+            }
+
+    passing_payload = demo_result().payload
+    monkeypatch.setattr(extraction_canonical, "canonicalize_extraction_payload", lambda p: p)
+    monkeypatch.setattr(
+        extraction_compare, "compare_extraction_details", lambda *a, **k: _Comparison()
+    )
+
+    cases = _make_cases(2)
+    monkeypatch.setattr(evaluation_live, "_live_cases", lambda _tier: cases)
+
+    # Durable run path: case 0 has thinking tokens (output=10+20=30, cost=0.000070),
+    # case 1 had usage_unavailable (cost=0.10).
+    durable_runs = {
+        101: SimpleNamespace(
+            source="api",
+            duration_ms=100,
+            input_tokens=100,
+            cached_input_tokens=0,
+            output_tokens=30,
+            total_tokens=130,
+            cost=0.000070,
+            contract_version="v1",
+            routing_model="gemini-3.1-flash-lite",
+            extraction_model="gemini-3.1-flash-lite",
+            config_fingerprint="fp",
+            document_type="declarations_page",
+            resolved_policy_type="commercial_auto",
+        ),
+        102: SimpleNamespace(
+            source="api",
+            duration_ms=120,
+            input_tokens=0,
+            cached_input_tokens=0,
+            output_tokens=0,
+            total_tokens=0,
+            cost=0.10,
+            contract_version="v1",
+            routing_model="gemini-3.1-flash-lite",
+            extraction_model="gemini-3.1-flash-lite",
+            config_fingerprint="fp",
+            document_type="declarations_page",
+            resolved_policy_type="commercial_auto",
+        ),
+    }
+
+    def _durable_process_pdf(pdf_bytes, *, api_key, force_refresh):
+        if pdf_bytes.endswith(b"0"):
+            return (
+                {**passing_payload, "_extraction_run_id": 101},
+                {
+                    "source": "api",
+                    "duration_ms": 100,
+                    "prompt_tokens": 100,
+                    "output_tokens": 10,
+                    "thoughts_tokens": 20,
+                    "total_tokens": 130,
+                    "extraction_model": "gemini-3.1-flash-lite",
+                },
+                None,
+            )
+        return (
+            {**passing_payload, "_extraction_run_id": 102},
+            {
+                "source": "api",
+                "duration_ms": 120,
+                "usage_unavailable_calls": 1,
+                "usage_unavailable_cost": 0.10,
+                "cost": 0.10,
+            },
+            None,
+        )
+
+    real_durable_run_usage = evaluation_live._durable_run_usage
+    monkeypatch.setattr(extraction, "process_pdf", _durable_process_pdf)
+    monkeypatch.setattr(
+        evaluation_live,
+        "_durable_run_usage",
+        lambda result, fallback: real_durable_run_usage(
+            result, fallback, lookup_run=durable_runs.get
+        ),
+    )
+    durable_report = evaluation_live._run_live_cases("key", max_cases=2, max_provider_cost_usd=1.0)
+
+    # Fallback path (no _extraction_run_id on results): must produce identical totals & cost.
+    def _fallback_process_pdf(pdf_bytes, *, api_key, force_refresh):
+        if pdf_bytes.endswith(b"0"):
+            return (
+                dict(passing_payload),
+                {
+                    "source": "api",
+                    "duration_ms": 100,
+                    "prompt_tokens": 100,
+                    "output_tokens": 10,
+                    "thoughts_tokens": 20,
+                    "total_tokens": 130,
+                    "extraction_model": "gemini-3.1-flash-lite",
+                },
+                None,
+            )
+        return (
+            dict(passing_payload),
+            {
+                "source": "api",
+                "duration_ms": 120,
+                "usage_unavailable_calls": 1,
+                "usage_unavailable_cost": 0.10,
+                "cost": 0.10,
+            },
+            None,
+        )
+
+    monkeypatch.setattr(extraction, "process_pdf", _fallback_process_pdf)
+    monkeypatch.setattr(evaluation_live, "_durable_run_usage", real_durable_run_usage)
+    fallback_report = evaluation_live._run_live_cases("key", max_cases=2, max_provider_cost_usd=1.0)
+
+    assert durable_report["token_totals"] == {
+        "input": 100,
+        "cached_input": 0,
+        "output": 30,
+        "total": 130,
+    }
+    assert fallback_report["token_totals"] == durable_report["token_totals"]
+    assert durable_report["estimated_cost"] == pytest.approx(0.10007)
+    assert fallback_report["estimated_cost"] == durable_report["estimated_cost"]
+
+    # Budget cap enforcement on fallback when usage_unavailable exhausts remaining budget.
+    monkeypatch.setenv("ACCURACY_MAX_CASE_COST_USD", "0.05")
+    capped_cases = _make_cases(3)
+    monkeypatch.setattr(evaluation_live, "_live_cases", lambda _tier: capped_cases)
+    calls = []
+
+    def _unavail_process_pdf(pdf_bytes, *, api_key, force_refresh):
+        calls.append(pdf_bytes)
+        return (
+            dict(passing_payload),
+            {"source": "api", "duration_ms": 50, "usage_unavailable_calls": 1},
+            None,
+        )
+
+    monkeypatch.setattr(extraction, "process_pdf", _unavail_process_pdf)
+    capped_report = evaluation_live._run_live_cases("key", max_cases=3, max_provider_cost_usd=0.10)
+    assert len(calls) == 1
+    assert capped_report["cost_cap_reached"] is True
+    assert capped_report["estimated_cost"] == pytest.approx(0.10)
