@@ -128,3 +128,31 @@ def test_runtime_bitrix_client_uses_session_override_when_unconfigured(mock_db_s
     )
     client = runtime.bitrix_client(session_override="https://session.example/rest/1/token/")
     assert client.webhook_url == "https://session.example/rest/1/token"
+
+
+def test_runtime_bitrix_client_returns_fresh_clients_sharing_rate_limiter_with_agent(
+    mock_db_session,
+):
+    settings = RuntimeSettings.from_env(
+        {"BITRIX_WEBHOOK_URL": "https://configured.example/rest/1/token/"}
+    )
+    runtime = AppRuntime(engine=mock_db_session.get_bind(), settings=settings)
+    first = runtime.bitrix_client()
+    second = runtime.bitrix_client()
+    try:
+        assert first is not second
+        assert first._rate_limiter is second._rate_limiter
+        assert first._profile_cache is second._profile_cache
+        if runtime.agent is not None:
+            crm = runtime.agent.crm_client()
+            try:
+                assert crm is not first
+                assert crm._rate_limiter is first._rate_limiter
+                assert crm._profile_cache is first._profile_cache
+                assert crm.timeout == 10
+                assert crm.retry_delays == (1.0,)
+            finally:
+                crm.close()
+    finally:
+        first.close()
+        second.close()

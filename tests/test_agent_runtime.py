@@ -696,16 +696,79 @@ def test_gemini_timeouts_are_reported_as_timeouts(monkeypatch):
         sent.append(request.url.path)
         raise httpx2.ReadTimeout("timed out", request=request)
 
-    with pytest.raises(AgentRuntimeError) as caught:
-        _collect(_gemini_runtime(monkeypatch, handler))
-    assert caught.value.code == "agent.provider_timeout"
-    # A request that reached the provider may have been processed: not retried.
-    assert len(sent) == 1
+    gen_outcome = RuntimeOutcome()
 
-    for timeout_exc in (httpx.ReadTimeout("timed out"), httpx2.ReadTimeout("timed out")):
+    async def run_generation_timeout():
+        async for _ in _gemini_runtime(monkeypatch, handler).run(
+            instructions="You are a test.",
+            history=[],
+            message="hi",
+            tools=[TOOL],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=gen_outcome,
+        ):
+            pass
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        asyncio.run(run_generation_timeout())
+    assert caught.value.code == "agent.provider_timeout"
+    # A request that reached the provider may have been processed: not retried and marked attempted.
+    assert len(sent) == 1
+    assert gen_outcome.usage.attempted is True
+
+    for timeout_exc in (
+        httpx.ReadTimeout("timed out"),
+        httpx2.ReadTimeout("timed out"),
+        httpx.ConnectTimeout("timed out"),
+        httpx2.ConnectTimeout("timed out"),
+    ):
+        assert _runtime_code(timeout_exc) == "agent.provider_timeout"
         wrapped = ModelAPIError("gemini-3.5-flash-lite", "timed out")
         wrapped.__cause__ = timeout_exc
         assert _runtime_code(wrapped) == "agent.provider_timeout"
+
+
+def test_gemini_count_tokens_timeout_maps_to_provider_timeout_and_preserves_accounting(monkeypatch):
+    """M4: raw httpx2.ReadTimeout from GoogleModel.count_tokens maps to agent.provider_timeout."""
+    import httpx2
+
+    generated: list[str] = []
+    counted: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith(":countTokens"):
+            counted.append(request.url.path)
+            raise httpx2.ReadTimeout("countTokens timed out", request=request)
+        generated.append(request.url.path)
+        return httpx2.Response(
+            200,
+            content=_gemini_sse("should not run"),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    outcome = RuntimeOutcome()
+
+    async def main():
+        async for _ in _gemini_runtime(monkeypatch, handler).run(
+            instructions="You are a test.",
+            history=[],
+            message="hi",
+            tools=[TOOL],
+            invoke_tool=None,
+            limits=LIMITS,
+            outcome=outcome,
+        ):
+            pass
+
+    with pytest.raises(AgentRuntimeError) as caught:
+        asyncio.run(main())
+    assert caught.value.code == "agent.provider_timeout"
+    assert len(counted) == 1
+    assert generated == []
+    # Failed before generation was sent: no billable request should be charged.
+    assert outcome.usage.requests == 0
+    assert outcome.usage.attempted is False
 
 
 def test_an_anthropic_refusal_after_partial_text_is_not_an_answer(monkeypatch):
@@ -813,8 +876,8 @@ def test_the_gemini_model_keeps_v1beta_and_the_provider_timeouts():
     assert model.system == "google"
 
 
-def test_app_runtime_and_agent_host_reuse_throttled_bitrix_client_per_url(tmp_path):
-    """Audit L7: reuse a shared throttled BitrixClient per normalized webhook URL."""
+def test_app_runtime_and_agent_host_share_per_webhook_limiter_across_fresh_clients(tmp_path):
+    """H4: AppRuntime and AgentHost return fresh clients backed by a shared per-webhook limiter."""
     from dataclasses import replace
 
     from core.application.artifact_storage import InMemoryArtifactStore
@@ -830,7 +893,10 @@ def test_app_runtime_and_agent_host_reuse_throttled_bitrix_client_per_url(tmp_pa
         app = AppRuntime(engine=engine, settings=settings, artifact_store=InMemoryArtifactStore())
         first = app.bitrix_client()
         second = app.bitrix_client()
-        assert first is second
+        assert first is not second
+        assert first.http is not second.http
+        assert first._rate_limiter is second._rate_limiter
+        assert first._profile_cache is second._profile_cache
 
         unconfigured = AppRuntime(
             engine=engine, settings=RuntimeSettings(), artifact_store=InMemoryArtifactStore()
@@ -844,17 +910,32 @@ def test_app_runtime_and_agent_host_reuse_throttled_bitrix_client_per_url(tmp_pa
         override_other = unconfigured.bitrix_client(
             session_override="https://other.example/rest/2/tok/"
         )
-        assert override_a is override_b
-        assert override_a is not override_other
+        assert override_a is not override_b
+        assert override_a._rate_limiter is override_b._rate_limiter
+        assert override_a._rate_limiter is not override_other._rate_limiter
 
         crm_first = app.agent.crm_client()
         crm_second = app.agent.crm_client()
-        assert crm_first is crm_second
+        assert crm_first is not crm_second
+        assert crm_first._rate_limiter is first._rate_limiter
+        assert crm_second._rate_limiter is first._rate_limiter
+        assert crm_first._profile_cache is first._profile_cache
         app.settings = replace(
             app.settings, bitrix_webhook_url="https://portal.example/rest/1/rotated/"
         )
         crm_rotated = app.agent.crm_client()
-        assert crm_rotated is not crm_first
+        assert crm_rotated._rate_limiter is not crm_first._rate_limiter
+        for client in (
+            first,
+            second,
+            override_a,
+            override_b,
+            override_other,
+            crm_first,
+            crm_second,
+            crm_rotated,
+        ):
+            client.close()
     finally:
         engine.dispose()
 

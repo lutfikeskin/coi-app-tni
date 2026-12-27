@@ -227,8 +227,13 @@
         continue;
       }
       // Internal paths only: resolve against the page origin to reject protocol-relative,
-      // backslash-host (/\evil.com) and scheme URLs.
-      if (!source.href || !source.href.startsWith('/') || source.href.startsWith('//')) continue;
+      // backslash-host (/\evil.com) and scheme URLs, then assign the validated absolute href.
+      if (
+        typeof source.href !== 'string'
+        || !source.href.startsWith('/')
+        || source.href.startsWith('//')
+        || source.href.startsWith('/\\')
+      ) continue;
       let resolved;
       try {
         resolved = new URL(source.href, location.origin);
@@ -237,7 +242,7 @@
       }
       if (resolved.origin !== location.origin) continue;
       const link = el('a', 'agent-source', source.label);
-      link.href = resolved.pathname + resolved.search + resolved.hash;
+      link.href = resolved.href;
       // Plain navigation: a boosted request would try to swap a PDF or an
       // external redirect into the page.
       link.setAttribute('hx-boost', 'false');

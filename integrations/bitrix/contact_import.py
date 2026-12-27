@@ -243,8 +243,7 @@ class BitrixContactImportService:
         contacts: dict[str, BitrixContact] = {}
         links_ok = contacts_ok = True
         try:
-            links = client.deal_contact_links(deal_ids)
-            links_ok = client.last_links_complete
+            links, links_ok = client.fetch_deal_contact_links(deal_ids)
         except BitrixApiError:
             links_ok = False
         primary_ids = sorted(

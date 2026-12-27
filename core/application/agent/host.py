@@ -7,7 +7,6 @@ lives here, so the core runtime imports none of it (see core/platform/plugins.py
 from __future__ import annotations
 
 import os
-import threading
 from dataclasses import replace
 from typing import Any
 
@@ -31,8 +30,6 @@ class AgentHost:
         self._actions = None
         self._model = None
         self._fmcsa: tuple[str, Any] | None = None
-        self._crm_client: tuple[str, BitrixClient] | None = None
-        self._crm_client_lock = threading.Lock()
 
     def current_settings(self) -> AgentSettings:
         """Re-read the flag so ``AGENT_ENABLED=false`` stops work without a deploy."""
@@ -72,7 +69,8 @@ class AgentHost:
         """Bitrix client for interactive assistant calls: short timeout, one retry.
 
         Chat must answer within the reply deadline, so it does not reuse the sync
-        client's long retry schedule.
+        client's long retry schedule, while sharing the per-webhook rate limiter
+        and bounded profile cache owned by ``AppRuntime``.
         """
 
         url = resolve_bitrix_webhook_url(self._runtime.settings)
@@ -80,11 +78,7 @@ class AgentHost:
             from core.application.errors import ResourceNotFoundError
 
             raise ResourceNotFoundError("Bitrix is not connected.", error_code="crm.not_configured")
-        normalized = url.strip().rstrip("/")
-        with self._crm_client_lock:
-            if self._crm_client is None or self._crm_client[0] != normalized:
-                self._crm_client = (normalized, BitrixClient(url, timeout=10, retry_delays=(1.0,)))
-            return self._crm_client[1]
+        return self._runtime.bitrix_client(timeout=10, retry_delays=(1.0,))
 
     def fmcsa_client(self):
         """Shared FMCSA open-data client (reused for its in-process query cache).

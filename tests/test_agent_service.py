@@ -1509,3 +1509,109 @@ def test_disconnect_finalization_task_stays_referenced_and_completes_under_gc(wo
     status = asyncio.run(world.service().run_status(session_id, run_id))
     assert status["status"] == "cancelled"
     assert status["error_code"] == "agent.cancelled"
+
+
+def test_immediate_close_after_run_started_finalizes_and_releases_admission(world):
+    """M3: closing the stream right after run.started still finalizes the run and releases budget."""
+    runtime_entered: list[bool] = []
+
+    class _NeverReachedRuntime:
+        codec = CODEC
+
+        async def run(self, *, outcome, **kwargs):
+            runtime_entered.append(True)
+            yield {"type": "assistant.delta", "text": "never"}
+
+    service = world.service()
+    service.runtime_factory = lambda settings: _NeverReachedRuntime()
+    session = asyncio.run(service.create_session())
+
+    async def scenario():
+        cmd = command("Disconnect immediately")
+        admission = await service.admit(session["id"], cmd)
+        stream = service.stream(admission, cmd)
+        first = await anext(stream)
+        assert first["type"] == "run.started"
+        await stream.aclose()
+        await service_module.drain_background_tasks(timeout=2.0)
+        return admission.run_id
+
+    run_id = asyncio.run(scenario())
+    assert runtime_entered == []
+    assert not service_module._BACKGROUND_TASKS
+    assert _budget_and_run(world, run_id) == (0, "cancelled", 0)
+    # Admission is released so a subsequent turn succeeds immediately.
+    next_adm = asyncio.run(
+        service.admit(session["id"], command("Next turn", version=2, key="n" * 20))
+    )
+    assert next_adm.status == "running"
+
+
+def test_normal_finalization_is_shielded_if_cancelled_mid_commit(world, monkeypatch):
+    """M3: cancellation during normal finalization lets the shielded DB write complete."""
+
+    async def quick_answer(messages, info):
+        yield "All good."
+
+    service = world.service(stream=quick_answer)
+    original_finalize = service._finalize_run
+    finalize_entered = asyncio.Event()
+    release_finalize = asyncio.Event()
+
+    async def paused_finalize(*args, **kwargs):
+        finalize_entered.set()
+        await release_finalize.wait()
+        return await original_finalize(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_finalize_run", paused_finalize)
+
+    async def scenario():
+        session = await service.create_session()
+        cmd = command("Finish then cancel during commit")
+        admission = await service.admit(session["id"], cmd)
+
+        async def consume():
+            async for _ in service.stream(admission, cmd):
+                pass
+
+        consumer = asyncio.create_task(consume())
+        await finalize_entered.wait()
+        consumer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await consumer
+        assert len(service_module._BACKGROUND_TASKS) == 1
+        release_finalize.set()
+        await service_module.drain_background_tasks(timeout=2.0)
+        assert not service_module._BACKGROUND_TASKS
+        return session["id"], admission.run_id
+
+    session_id, run_id = asyncio.run(scenario())
+    status = asyncio.run(world.service().run_status(session_id, run_id))
+    assert status["status"] == "completed"
+
+
+def test_background_task_exception_is_observed_and_logged_without_pii(caplog):
+    """M3: detached background tasks observe exceptions and log class/frames only (no PII)."""
+    import logging
+
+    async def failing():
+        raise RuntimeError("sensitive policy 9300217157 Jane Doe")
+
+    async def scenario():
+        task = service_module._track_background_task(failing())
+        await asyncio.wait({task})
+        await asyncio.sleep(0)
+
+    with caplog.at_level(logging.ERROR, logger="core.application.agent.service"):
+        asyncio.run(scenario())
+
+    assert not service_module._BACKGROUND_TASKS
+    assert any(
+        "agent background finalization failed" in rec.getMessage()
+        and "RuntimeError" in rec.getMessage()
+        for rec in caplog.records
+    )
+    assert all(
+        "9300217157" not in rec.getMessage() and "Jane Doe" not in rec.getMessage()
+        for rec in caplog.records
+    )

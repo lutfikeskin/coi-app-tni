@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -344,15 +345,16 @@ def _bitrix_events(client: BitrixClient, start: date, last: date) -> dict[str, A
         f">={bxc.QUOTED_AT_FIELD}": pmid(start),
         f"<{bxc.QUOTED_AT_FIELD}": pmid(last + d1),
     }
-    for item in client.iter_deal_items(
+    quote_items, quotes_truncated = client.collect_deal_items(
         select=["id", bxc.QUOTED_AT_FIELD], filter_=qf, max_records=HISTORY_LIMIT
-    ):
+    )
+    for item in quote_items:
         if (did := str(item["id"])) not in quote_days:
             try:
                 quote_days[did].add(date.fromisoformat(str(item.get(bxc.QUOTED_AT_FIELD))[:10]))
             except ValueError:
                 pass
-    cut |= client.last_list_truncated
+    cut |= quotes_truncated
 
     def within(f):
         return {d: ds for d, days in f.items() if (ds := {x for x in days if start <= x <= last})}
@@ -851,12 +853,14 @@ def _build_summary(
         )
     )
     rt, scfg, shared_client = call.runtime, SheetsSettings.from_env(), None
+    client_lock = threading.Lock()
 
     def crm_client() -> BitrixClient:
         nonlocal shared_client
-        if shared_client is None:
-            shared_client = rt.agent.crm_client()
-        return shared_client
+        with client_lock:
+            if shared_client is None:
+                shared_client = rt.agent.crm_client()
+            return shared_client
 
     scall = replace(call, runtime=_Proxy(rt, agent=_Proxy(rt.agent, crm_client=crm_client)))
     needs = _PART_NEEDS[part]
@@ -914,44 +918,57 @@ def _build_summary(
 
     def run() -> contracts.ToolResult:
         p, d = scfg.project, scfg.dataset
-        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="daily-summary") as pool:
+        try:
+            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="daily-summary") as pool:
 
-            def bq(lbl, fn, lo):
-                return pool.submit(_attempt, lbl, lambda: fn(funnel_client(scfg), p, d, lo, last))
+                def bq(lbl, fn, lo):
+                    return pool.submit(
+                        _attempt, lbl, lambda: fn(funnel_client(scfg), p, d, lo, last)
+                    )
 
-            f_sh = bq("sheets", _sheets, first) if "sheets" in needs else None
-            f_crm = pool.submit(crm_bundle) if use_crm else None
-            f_tr = (
-                bq("sheets_trend", _sheets_trend, window)
-                if with_trend and "sheets" in needs
-                else None
-            )
-            f_cs = bq("ccm_sheets", ccm.ccm_sheets, first) if "ccm" in needs else None
-
-            def ccm_fn():
-                return {
-                    "pipeline": _attempt(
-                        "ccm_pipeline", lambda: ccm.ccm_pipeline(crm_client(), bt.today())
-                    ),
-                    "follow_ups": _attempt(
-                        "ccm_follow_ups", lambda: ccm.ccm_overdue(ccm_counts[1])
-                    ),
-                    "quoted_not_moved": _attempt(
-                        "ccm_quoted", lambda: ccm.ccm_quoted(ccm_counts[0])
-                    ),
-                }
-
-            f_cc = pool.submit(ccm_fn) if "ccm" in needs else None
-            sh = f_sh.result() if f_sh else {}
-            crm_p, made = f_crm.result() if f_crm else ({}, {})
-            opened_trunc = made.pop("_truncated", None)
-            trend = (
-                _trend(
-                    f_tr.result() if f_tr else {}, crm_p.get("trend") or crm_p, window, last, part
+                f_sh = bq("sheets", _sheets, first) if "sheets" in needs else None
+                f_crm = pool.submit(crm_bundle) if use_crm else None
+                f_tr = (
+                    bq("sheets_trend", _sheets_trend, window)
+                    if with_trend and "sheets" in needs
+                    else None
                 )
-                if with_trend
-                else None
-            )
+                f_cs = bq("ccm_sheets", ccm.ccm_sheets, first) if "ccm" in needs else None
+
+                def ccm_fn():
+                    return {
+                        "pipeline": _attempt(
+                            "ccm_pipeline", lambda: ccm.ccm_pipeline(crm_client(), bt.today())
+                        ),
+                        "follow_ups": _attempt(
+                            "ccm_follow_ups", lambda: ccm.ccm_overdue(ccm_counts[1])
+                        ),
+                        "quoted_not_moved": _attempt(
+                            "ccm_quoted", lambda: ccm.ccm_quoted(ccm_counts[0])
+                        ),
+                    }
+
+                f_cc = pool.submit(ccm_fn) if "ccm" in needs else None
+                sh = f_sh.result() if f_sh else {}
+                crm_p, made = f_crm.result() if f_crm else ({}, {})
+                opened_trunc = made.pop("_truncated", None)
+                trend = (
+                    _trend(
+                        f_tr.result() if f_tr else {},
+                        crm_p.get("trend") or crm_p,
+                        window,
+                        last,
+                        part,
+                    )
+                    if with_trend
+                    else None
+                )
+                ccm_result = {"sheets": f_cs.result(), **f_cc.result()} if "ccm" in needs else None
+        finally:
+            if shared_client is not None:
+                close = getattr(shared_client, "close", None)
+                if callable(close):
+                    close()
         data: dict[str, Any] = {
             "part": part,
             "day_from": first.isoformat(),
@@ -980,8 +997,8 @@ def _build_summary(
         for k, v in (("renewals", renewals), ("certificates_issued", certs), ("trend", trend)):
             if v is not None:
                 data[k] = v
-        if "ccm" in needs:
-            data["ccm"] = {"sheets": f_cs.result(), **f_cc.result()}
+        if ccm_result is not None:
+            data["ccm"] = ccm_result
         shape(data, profile)
         folded = _compact_for_model(data) if compact else False
         if not compact:

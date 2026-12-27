@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
+import weakref
+from collections import OrderedDict
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urlparse
 
 import requests
@@ -97,6 +101,9 @@ MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 DEAL_LIST_MAX_PAGES = 2000
 DEAL_LIST_MAX_RECORDS = 50_000
 _RESPONSE_CHUNK_BYTES = 64 * 1024
+USER_PROFILE_CACHE_MAX_ENTRIES = 512
+USER_PROFILE_CACHE_TTL_SECONDS = 300.0
+USER_PROFILE_NEGATIVE_TTL_SECONDS = 60.0
 
 
 def portal_base_url(webhook_url: str) -> str:
@@ -202,6 +209,109 @@ class BitrixUserProfile:
     email: str
 
 
+class BitrixRateLimiter:
+    """Thread-safe per-webhook rate limiter that reserves strictly spaced slots."""
+
+    def __init__(
+        self,
+        min_interval: float = MIN_REQUEST_INTERVAL_SECONDS,
+        *,
+        clock=time.monotonic,
+        sleep=time.sleep,
+    ) -> None:
+        self.min_interval = float(min_interval)
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._next_slot: float | None = None
+
+    def wait(self, *, min_interval: float | None = None, sleep=None) -> float:
+        """Reserve the next request slot atomically, then sleep outside the lock."""
+        interval = self.min_interval if min_interval is None else float(min_interval)
+        sleep_fn = self._sleep if sleep is None else sleep
+        with self._lock:
+            now = self._clock()
+            if interval <= 0:
+                return now
+            if self._next_slot is None or now >= self._next_slot:
+                slot = now
+                wait_seconds = 0.0
+            else:
+                slot = self._next_slot
+                wait_seconds = slot - now
+            self._next_slot = slot + interval
+        if wait_seconds > 0:
+            sleep_fn(wait_seconds)
+        return slot
+
+
+class BitrixUserProfileCache:
+    """Bounded, thread-safe, TTL-expiring cache for Bitrix user profiles."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = USER_PROFILE_CACHE_MAX_ENTRIES,
+        ttl_seconds: float = USER_PROFILE_CACHE_TTL_SECONDS,
+        negative_ttl_seconds: float = USER_PROFILE_NEGATIVE_TTL_SECONDS,
+        clock=time.monotonic,
+    ) -> None:
+        self.max_entries = int(max_entries)
+        self.ttl_seconds = float(ttl_seconds)
+        self.negative_ttl_seconds = float(negative_ttl_seconds)
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, tuple[BitrixUserProfile, float]] = OrderedDict()
+
+    def get(self, user_id: str) -> BitrixUserProfile | None:
+        with self._lock:
+            entry = self._entries.get(user_id)
+            if entry is None:
+                return None
+            profile, expires_at = entry
+            if self._clock() >= expires_at:
+                self._entries.pop(user_id, None)
+                return None
+            self._entries.move_to_end(user_id)
+            return profile
+
+    def set(self, user_id: str, profile: BitrixUserProfile) -> None:
+        ttl = (
+            self.negative_ttl_seconds
+            if not profile.name and not profile.email
+            else self.ttl_seconds
+        )
+        if self.max_entries <= 0 or ttl <= 0:
+            return
+        with self._lock:
+            now = self._clock()
+            self._entries[user_id] = (profile, now + ttl)
+            self._entries.move_to_end(user_id)
+            if len(self._entries) > self.max_entries:
+                expired = [k for k, (_, exp) in self._entries.items() if now >= exp]
+                for key in expired:
+                    self._entries.pop(key, None)
+            while len(self._entries) > self.max_entries:
+                self._entries.popitem(last=False)
+
+    def __len__(self) -> int:
+        with self._lock:
+            now = self._clock()
+            expired = [k for k, (_, exp) in self._entries.items() if now >= exp]
+            for key in expired:
+                self._entries.pop(key, None)
+            return len(self._entries)
+
+
+def _close_http_sessions(sessions: list[requests.Session], lock: threading.Lock) -> None:
+    with lock:
+        owned = list(sessions)
+        sessions.clear()
+    for session in owned:
+        with suppress(Exception):
+            session.close()
+
+
 class BitrixClient:
     """Small wrapper around Bitrix inbound webhook REST calls."""
 
@@ -211,10 +321,12 @@ class BitrixClient:
         *,
         http_session: requests.Session | None = None,
         timeout: int = 30,
-        min_interval: float = MIN_REQUEST_INTERVAL_SECONDS,
+        min_interval: float | None = None,
         retry_delays: tuple[float, ...] = RETRY_DELAYS_SECONDS,
-        sleep=time.sleep,
+        sleep=None,
         clock=time.monotonic,
+        rate_limiter: BitrixRateLimiter | None = None,
+        profile_cache: BitrixUserProfileCache | None = None,
     ) -> None:
         clean_url = (webhook_url or "").strip().rstrip("/")
         if not clean_url:
@@ -222,18 +334,84 @@ class BitrixClient:
         if not clean_url.startswith("https://"):
             raise ValueError("Bitrix webhook URL must use https.")
         self.webhook_url = clean_url
-        self.http = http_session or requests.Session()
         self.timeout = timeout
-        self.min_interval = min_interval
+        effective_interval = (
+            float(min_interval)
+            if min_interval is not None
+            else (
+                rate_limiter.min_interval
+                if rate_limiter is not None
+                else MIN_REQUEST_INTERVAL_SECONDS
+            )
+        )
+        effective_sleep = (
+            sleep
+            if sleep is not None
+            else (rate_limiter._sleep if rate_limiter is not None else time.sleep)
+        )
+        self.min_interval = effective_interval
         self.retry_delays = tuple(retry_delays)
-        self._sleep = sleep
+        self._sleep = effective_sleep
         self._clock = clock
-        self._last_request_at: float | None = None
-        # Set by iter_deal_items: True when max_records stopped the listing early.
-        self.last_list_truncated = False
-        # Set by deal_contact_links: False when any chunk was read incompletely.
-        self.last_links_complete = True
-        self._user_profiles: dict[str, BitrixUserProfile] = {}
+        self._rate_limiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else BitrixRateLimiter(effective_interval, clock=clock, sleep=effective_sleep)
+        )
+        self._profile_cache = (
+            profile_cache if profile_cache is not None else BitrixUserProfileCache(clock=clock)
+        )
+        self._state = threading.local()
+        self._external_http_session = http_session
+        self._owned_sessions: list[requests.Session] = []
+        self._owned_sessions_lock = threading.Lock()
+        self._http_finalizer = (
+            weakref.finalize(
+                self, _close_http_sessions, self._owned_sessions, self._owned_sessions_lock
+            )
+            if http_session is None
+            else None
+        )
+
+    @property
+    def http(self) -> requests.Session:
+        if self._external_http_session is not None:
+            return self._external_http_session
+        session = getattr(self._state, "http_session", None)
+        if session is None:
+            session = requests.Session()
+            self._state.http_session = session
+            with self._owned_sessions_lock:
+                self._owned_sessions.append(session)
+        return session
+
+    @property
+    def last_list_truncated(self) -> bool:
+        return bool(getattr(self._state, "last_list_truncated", False))
+
+    @last_list_truncated.setter
+    def last_list_truncated(self, value: bool) -> None:
+        self._state.last_list_truncated = bool(value)
+
+    @property
+    def last_links_complete(self) -> bool:
+        return bool(getattr(self._state, "last_links_complete", True))
+
+    @last_links_complete.setter
+    def last_links_complete(self, value: bool) -> None:
+        self._state.last_links_complete = bool(value)
+
+    def close(self) -> None:
+        if hasattr(self._state, "http_session"):
+            delattr(self._state, "http_session")
+        if self._external_http_session is None:
+            _close_http_sessions(self._owned_sessions, self._owned_sessions_lock)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     def call(
         self,
@@ -261,12 +439,8 @@ class BitrixClient:
                 self._sleep(delay)
         raise AssertionError("unreachable")
 
-    def _throttle(self) -> None:
-        if self._last_request_at is not None:
-            wait = self.min_interval - (self._clock() - self._last_request_at)
-            if wait > 0:
-                self._sleep(wait)
-        self._last_request_at = self._clock()
+    def _throttle(self) -> float:
+        return self._rate_limiter.wait(min_interval=self.min_interval, sleep=self._sleep)
 
     def _call_once(self, method: str, payload: dict[str, Any] | None) -> dict[str, Any]:
         # The request URL carries the webhook token; never put it in a message.
@@ -499,6 +673,29 @@ class BitrixClient:
                 return
             start = next_value
 
+    def collect_deal_items(
+        self,
+        *,
+        select: list[str],
+        filter_: dict[str, Any] | None = None,
+        order: dict[str, str] | None = None,
+        page_size: int = 50,
+        max_records: int | None = None,
+        max_pages: int = DEAL_LIST_MAX_PAGES,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Collect deal items and return ``(items, truncated)`` as operation-local state."""
+        items = list(
+            self.iter_deal_items(
+                select=select,
+                filter_=filter_,
+                order=order,
+                page_size=page_size,
+                max_records=max_records,
+                max_pages=max_pages,
+            )
+        )
+        return items, self.last_list_truncated
+
     def fetch_premium_deals(
         self,
         *,
@@ -570,27 +767,35 @@ class BitrixClient:
                         break
         return emails
 
+    def fetch_deal_contact_links(
+        self, deal_ids: Iterable[Any]
+    ) -> tuple[dict[str, BitrixDealContacts], bool]:
+        """Map deal ID to contacts and company, returning ``(links, complete)``."""
+        ids = _unique_ids(deal_ids)
+        links: dict[str, BitrixDealContacts] = {}
+        complete = True
+        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
+            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
+            chunk_items, truncated = self.collect_deal_items(
+                select=["id", "contactId", "contactIds", "companyId"],
+                filter_={"@id": [int(deal_id) for deal_id in chunk]},
+                max_records=len(chunk),
+            )
+            for item in chunk_items:
+                parsed = parse_deal_contacts(item)
+                if parsed is not None and parsed.deal_id in chunk:
+                    links[parsed.deal_id] = parsed
+            complete = complete and not truncated
+        self.last_links_complete = complete
+        return links, complete
+
     def deal_contact_links(self, deal_ids: Iterable[Any]) -> dict[str, BitrixDealContacts]:
         """Map deal ID to its primary contact, all contacts, and company.
 
         Sets ``last_links_complete`` to False when any chunk could not be read
         in full; deals missing from the result were then not proven absent.
         """
-        ids = _unique_ids(deal_ids)
-        links: dict[str, BitrixDealContacts] = {}
-        complete = True
-        for index in range(0, len(ids), CONTACT_LOOKUP_CHUNK):
-            chunk = ids[index : index + CONTACT_LOOKUP_CHUNK]
-            for item in self.iter_deal_items(
-                select=["id", "contactId", "contactIds", "companyId"],
-                filter_={"@id": [int(deal_id) for deal_id in chunk]},
-                max_records=len(chunk),
-            ):
-                parsed = parse_deal_contacts(item)
-                if parsed is not None and parsed.deal_id in chunk:
-                    links[parsed.deal_id] = parsed
-            complete = complete and not self.last_list_truncated
-        self.last_links_complete = complete
+        links, _ = self.fetch_deal_contact_links(deal_ids)
         return links
 
     def contact_details(self, contact_ids: Iterable[Any]) -> dict[str, BitrixContact]:
@@ -615,20 +820,28 @@ class BitrixClient:
     def user_profiles(self, user_ids: Iterable[Any]) -> dict[str, BitrixUserProfile]:
         """Map Bitrix user ID to name and email. Needs the user_basic webhook scope.
 
-        Profiles are cached on this client, so names and emails for the same
-        users cost one ``user.get`` call each per sync.
+        Profiles are cached in a bounded TTL cache, so repeated lookups for the
+        same users share one ``user.get`` call while missing lookups still expire.
         """
         profiles: dict[str, BitrixUserProfile] = {}
         for user_id in _unique_ids(user_ids):
-            if user_id not in self._user_profiles:
+            cached = self._profile_cache.get(user_id)
+            if cached is None:
                 data = self.call("user.get", {"ID": user_id})
+                found: BitrixUserProfile | None = None
                 for row in data.get("result") or []:
+                    row_id = str(row.get("ID") or "").strip()
                     email = str(row.get("EMAIL") or "").strip().lower()
-                    self._user_profiles[str(row.get("ID"))] = BitrixUserProfile(
-                        user_display_name(row), email
-                    )
-                self._user_profiles.setdefault(user_id, BitrixUserProfile("", ""))
-            profiles[user_id] = self._user_profiles[user_id]
+                    profile = BitrixUserProfile(user_display_name(row), email)
+                    if row_id:
+                        self._profile_cache.set(row_id, profile)
+                        if row_id == user_id:
+                            found = profile
+                if found is None:
+                    found = BitrixUserProfile("", "")
+                    self._profile_cache.set(user_id, found)
+                cached = found
+            profiles[user_id] = cached
         return profiles
 
     def user_names(self, user_ids: Iterable[Any]) -> dict[str, str]:
