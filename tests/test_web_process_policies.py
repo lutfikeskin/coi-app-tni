@@ -2993,6 +2993,10 @@ def test_reason_code_label_map_covers_all_registered_and_contract_codes():
         "VERIFICATION_INCOMPLETE",
         "MALFORMED_EXTRACTION_ROW",
         "VEHICLE_ASSIGNMENT_REQUIRED",
+        "CONFLICTING_LIABILITY_LIMITS",
+        "CLASSIFIER_DISAGREEMENT",
+        "MULTIPLE_POLICIES_DETECTED",
+        "UNMAPPED_REJECTION_REASON",
     )
     all_required_codes = tuple(dict.fromkeys((*review_reason_code_order(), *contract_codes)))
     for code in all_required_codes:
@@ -3131,7 +3135,8 @@ def test_queue_and_review_render_human_readable_reasons_for_review_and_block_plu
         assert SYSTEM_REASON_LABELS["INVALID_COVERAGE_CODE"] in block_page.text
         assert SYSTEM_REASON_LABELS["DISALLOWED_COVERAGE_CODE"] in block_page.text
         assert "Dropped coverages excluded during extraction" in block_page.text
-        assert "UNKNOWN_X" in block_page.text
+        assert "UNKNOWN_X" not in block_page.text
+        assert "Unrecognized coverage" in block_page.text
         assert "CARGO_LEGAL_LIAB" in block_page.text
         assert "not_allowed_for_policy_type:personal_auto" not in block_page.text
 

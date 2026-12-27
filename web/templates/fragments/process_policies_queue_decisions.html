@@ -44,6 +44,9 @@
             <form hx-boost="false" method="post" action="{{ row.decision.save_action }}">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               <input type="hidden" name="idempotency_key" value="{{ row.decision.save_idempotency_key }}">
+              <input type="hidden" name="save_mode" value="fast_save">
+              <input type="hidden" name="expected_draft_version" value="{{ row.decision.draft_version }}">
+              <input type="hidden" name="expected_state_token" value="{{ row.decision.fast_save_state_token }}">
               <input type="hidden" name="return_to" value="queue">
               {% if row.decision.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
               <button type="submit" class="queue-action queue-action-save">Save</button>

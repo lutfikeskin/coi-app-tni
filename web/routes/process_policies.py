@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from core.application.authorization import Capability
+from core.application.coi_summary_save import MALFORMED_COI_DATA_ERROR_CODE
 from core.application.context import RequestContext
 from core.application.errors import (
     ApplicationError,
@@ -24,6 +25,10 @@ from core.application.errors import (
     UnsupportedMediaError,
 )
 from core.application.extraction_jobs import (
+    FAST_SAVE_OVERRIDES_ERROR_CODE,
+    FAST_SAVE_VERSION_REQUIRED_ERROR_CODE,
+    INVALID_NAIC_ERROR_CODE,
+    REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE,
     SUPPORTED_POLICY_TYPE_OVERRIDES,
     JobReviewSaveCommand,
 )
@@ -35,7 +40,7 @@ from core.application.extraction_review import (
 )
 from core.application.identity_service import ReviewIdentityDecision
 from core.application.job_operations import JobIdempotencyConflictError
-from core.application.pdf_upload import validate_pdf_magic_and_type
+from core.application.pdf_upload import store_quarantine_pdf, validate_pdf_magic_and_type
 from core.application.policy_collection_edits import form_items
 from core.platform.bitrix_scheduler import queue_changed_sync_after_save
 from web.errors import _application_status
@@ -82,7 +87,9 @@ _FORM_RESERVED = frozenset(
     {
         "_csrf",
         "idempotency_key",
+        "save_mode",
         "expected_draft_version",
+        "expected_state_token",
         "replace_legacy_limit_edits",
         "duplicate_action",
         "confirm_existing_update",
@@ -97,6 +104,15 @@ _FORM_RESERVED = frozenset(
         "create_documents",
         "return_to",
         *_COLLECTION_MARKERS,
+    }
+)
+_HTTP_422_ERROR_CODES = frozenset(
+    {
+        "validation.required_fields",
+        MALFORMED_COI_DATA_ERROR_CODE,
+        INVALID_NAIC_ERROR_CODE,
+        FAST_SAVE_OVERRIDES_ERROR_CODE,
+        FAST_SAVE_VERSION_REQUIRED_ERROR_CODE,
     }
 )
 
@@ -303,21 +319,25 @@ def _queue_view(request: Request, context: RequestContext):
     with request.app.state.runtime.unit_of_work() as uow:
         service = request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor)
         details = service.list_recent_jobs(limit=EXTRACTION_QUEUE_LIMIT)
-        reviews = {}
-        for detail in details:
-            disposition = str(detail.snapshot.result_summary.get("review_disposition") or "")
-            if (
-                detail.has_review_payload
-                and detail.snapshot.status.value == "succeeded"
-                and not disposition
-            ):
-                job_uuid = str(detail.snapshot.job_id)
-                try:
-                    reviews[job_uuid] = service.get_review_for_job(job_uuid)
-                except ApplicationError:
-                    # Keep the queue available even when one review artifact is stale
-                    # or unavailable. The job page renders the scoped safe error.
-                    continue
+    reviews = {}
+    for detail in details:
+        disposition = str(detail.snapshot.result_summary.get("review_disposition") or "")
+        if (
+            detail.has_review_payload
+            and detail.snapshot.status.value == "succeeded"
+            and not disposition
+        ):
+            job_uuid = str(detail.snapshot.job_id)
+            try:
+                # Each review opens its own short UoW so artifact reads run outside DB transactions.
+                with request.app.state.runtime.unit_of_work() as uow:
+                    reviews[job_uuid] = request.app.state.runtime.extraction_jobs(
+                        uow.session, actor=context.actor
+                    ).get_review_for_job(job_uuid)
+            except ApplicationError:
+                # Keep the queue available even when one review artifact is stale
+                # or unavailable. The job page renders the scoped safe error.
+                continue
     return present_process_policies_queue(
         details,
         reviews=reviews,
@@ -536,25 +556,62 @@ async def process_policies_upload(
             continue
 
         per_file_key = _per_file_idempotency_key(idempotency_key, sha256)
+        quarantined = None
         try:
+            # Phase 1: short read-only admission/idempotency check.
             with request.app.state.runtime.unit_of_work() as uow:
-                created = request.app.state.runtime.extraction_jobs(
+                existing = request.app.state.runtime.extraction_jobs(
                     uow.session, actor=context.actor
-                ).create_process_pdf_job(
-                    content=content,
-                    filename=upload.filename,
-                    content_type=upload.content_type,
+                ).precheck_process_pdf_upload(
                     sha256=sha256,
                     idempotency_key=per_file_key,
                     requested_policy_type=policy_type,
                     force_refresh=force_refresh_flag,
+                )
+            if existing is not None:
+                created = existing
+            else:
+                # Phase 2: quarantine upload to artifact store outside any DB transaction (M5).
+                quarantined = store_quarantine_pdf(
+                    request.app.state.runtime.artifact_store(),
+                    content=content,
+                    sha256=sha256,
+                    filename=upload.filename,
+                    content_type=upload.content_type,
                     max_bytes=settings.extraction_upload_max_bytes,
                 )
-                uow.commit()
+                # Phase 3: short fenced DB write (FOR UPDATE cap check + job/artifact insert).
+                with request.app.state.runtime.unit_of_work() as uow:
+                    created = request.app.state.runtime.extraction_jobs(
+                        uow.session, actor=context.actor
+                    ).create_process_pdf_job(
+                        content=content,
+                        filename=upload.filename,
+                        content_type=upload.content_type,
+                        sha256=sha256,
+                        idempotency_key=per_file_key,
+                        requested_policy_type=policy_type,
+                        force_refresh=force_refresh_flag,
+                        max_bytes=settings.extraction_upload_max_bytes,
+                        quarantined_upload=quarantined,
+                    )
+                    uow.commit()
+                if not created.created:
+                    with contextlib.suppress(Exception):
+                        request.app.state.runtime.artifact_store().delete(quarantined.storage_key)
+                quarantined = None
         except (ApplicationError, ValueError) as exc:
+            if quarantined is not None:
+                with contextlib.suppress(Exception):
+                    request.app.state.runtime.artifact_store().delete(quarantined.storage_key)
             message = exc.detail if isinstance(exc, ApplicationError) else str(exc)
             error_messages.append(f"{label}: {message}")
             continue
+        except Exception:
+            if quarantined is not None:
+                with contextlib.suppress(Exception):
+                    request.app.state.runtime.artifact_store().delete(quarantined.storage_key)
+            raise
 
         job_uuid = str(created.snapshot.job_id)
         if settings.extraction_jobs_inline_enabled:
@@ -892,6 +949,26 @@ async def process_policies_job_save(
         "on",
     }
     return_to = str(form.get("return_to") or "").strip().lower()
+    save_mode = str(form.get("save_mode") or "").strip().lower()
+    if save_mode not in {"", "review", "fast_save"}:
+        raise ApplicationValidationError(
+            "Unsupported save mode.",
+            error_code=FAST_SAVE_OVERRIDES_ERROR_CODE,
+            field_errors=(FieldError("save_mode", "Unsupported save mode."),),
+        )
+    raw_expected_version = form.get("expected_draft_version")
+    expected_draft_version = (
+        _parse_expected_draft_version(raw_expected_version)
+        if raw_expected_version is not None and str(raw_expected_version).strip() != ""
+        else None
+    )
+    raw_state_token = form.get("expected_state_token")
+    expected_state_token = (
+        str(raw_state_token).strip()
+        if raw_state_token is not None and str(raw_state_token).strip() != ""
+        else None
+    )
+    is_fast_save = save_mode == "fast_save" or return_to == "queue"
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             result = request.app.state.runtime.extraction_jobs(
@@ -914,7 +991,10 @@ async def process_policies_job_save(
                     commercial_owner_name=commercial_owner_name,
                     related_policy_id=related_policy_id,
                     relationship_type=relationship_type,
-                    require_pass=return_to == "queue",
+                    require_pass=is_fast_save,
+                    expected_draft_version=expected_draft_version,
+                    expected_state_token=expected_state_token,
+                    require_state_token=save_mode == "fast_save",
                 )
             )
             uow.commit()
@@ -931,7 +1011,9 @@ async def process_policies_job_save(
         status_code = (
             422
             if isinstance(exc, ApplicationValidationError)
-            and exc.error_code == "validation.required_fields"
+            and exc.error_code in _HTTP_422_ERROR_CODES
+            else 503
+            if exc.error_code == REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE
             else _application_status(exc)
         )
         return _review_page(

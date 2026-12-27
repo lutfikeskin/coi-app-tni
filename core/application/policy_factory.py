@@ -23,8 +23,33 @@ from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
 from core.duplicate_detection import is_geico_zero_suffix_variant
 from core.policy_limits import derive_coverage_flags
 from core.premium_metadata import apply_extraction_premium_metadata
+from policyextract._util.naic import NULLISH_NAIC_VALUES, normalize_naic
 from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
+
+
+def is_malformed_explicit_naic(value: Any) -> bool:
+    """Return True when a non-empty explicit NAIC fails 5-digit validation."""
+    if value is None:
+        return False
+    text = str(value).strip()
+    if not text or text.upper() in NULLISH_NAIC_VALUES:
+        return False
+    return normalize_naic(text) is None
+
+
+def _raw_explicit_naic(policy: dict[str, Any] | None) -> str:
+    if not isinstance(policy, dict):
+        return ""
+    if "naic_number" in policy:
+        raw = policy.get("naic_number")
+        if raw is None and "naic" in policy:
+            raw = policy.get("naic")
+    else:
+        raw = policy.get("naic")
+    if raw is None:
+        return ""
+    return str(raw).strip()
 
 
 def normalize_policy_data(
@@ -106,7 +131,10 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     from policyextract.pipeline.canonical import assign_sole_vehicle
 
     source = copy.deepcopy(extraction_result)
-    normalize_ingestion_dates(source.setdefault("policy", {}))
+    source_policy = source.setdefault("policy", {})
+    raw_explicit_naic = _raw_explicit_naic(source_policy)
+    has_malformed_explicit_naic = is_malformed_explicit_naic(raw_explicit_naic)
+    normalize_ingestion_dates(source_policy)
     adapt_extraction_coverages(source)
     assign_sole_vehicle(source.get("coverages"), source.get("vehicles"))
     normalized = normalize_policy_data(source, skip_nhtsa=True, reconcile_limits=False)
@@ -116,9 +144,14 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
             {"name": row.name, "address": row.address, "interest_type": row.interest_type}
             for row in existing.additional_interests
         ]
-    normalize_policy_naic_fields(normalized["policy"], existing)
+    if not has_malformed_explicit_naic:
+        normalize_policy_naic_fields(normalized["policy"], existing)
     projection = content_to_policy_projection(content_from_normalized_payload(normalized))
     normalized["policy"].update(projection.pop("policy"))
+    if has_malformed_explicit_naic:
+        # Preserve malformed explicit NAIC so fresh validation flags INVALID_NAIC
+        # instead of silently dropping it to NULL or substituting a carrier NAIC.
+        normalized["policy"]["naic_number"] = raw_explicit_naic
     # Preserve the established policy-number display exception.
     policy_number = source["policy"].get("policy_number")
     if existing is not None and is_geico_zero_suffix_variant(

@@ -211,6 +211,8 @@ class ProcessPoliciesJobView:
     can_save_extracted: bool = False
     save_action: str = ""
     save_idempotency_key: str = ""
+    draft_version: int = 0
+    fast_save_state_token: str = ""
     has_existing_policy: bool = False
     requires_update_confirmation: bool = False
     is_noop_match: bool = False
@@ -735,6 +737,8 @@ def present_process_policies_job(
         can_save_extracted=decision.can_save_extracted,
         save_action=decision.save_action,
         save_idempotency_key=decision.save_idempotency_key,
+        draft_version=decision.draft_version,
+        fast_save_state_token=decision.fast_save_state_token,
         has_existing_policy=decision.has_existing_policy,
         requires_update_confirmation=decision.requires_update_confirmation,
         is_noop_match=decision.is_noop_match,
@@ -805,7 +809,7 @@ def _rejected_coverage_view(
         display_name = str(COVERAGE_REGISTRY[code].get("display_name") or "").strip()
         label = f"{display_name} ({code})" if display_name and display_name != code else code
     elif code:
-        label = code
+        label = "Unrecognized coverage"
     else:
         label = "Unspecified coverage"
     reason_code = str(item.reason_code or "").strip()
