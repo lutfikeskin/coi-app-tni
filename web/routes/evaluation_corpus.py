@@ -338,8 +338,9 @@ async def evaluation_corpus_compare(
                 items=form_items(form),
                 expected_version=form.get("golden_version"),
             )
-            carrier = str((service.corpus_detail(job_uuid).corpus or {}).get("carrier") or "")
             uow.commit()
+            detail = service.corpus_detail(job_uuid)
+            carrier = str((detail.corpus or {}).get("carrier") or "") if detail is not None else ""
     except (ApplicationValidationError, StaleVersionError) as exc:
         return _corpus_error(request, exc)
     return templates.TemplateResponse(

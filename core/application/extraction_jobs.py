@@ -1081,57 +1081,94 @@ class ExtractionJobService:
         return job
 
     def corpus_detail(self, job_uuid: str) -> ExtractionJobDetail | None:
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
-        return self._job_detail(job)
+        staged = self._stage_job_detail(job)
+        if not caller_in_tx:
+            self.session.rollback()
+        return self._finalize_job_detail(staged)
 
-    def _corpus_case(self, job: Job, *, env=None) -> tuple[dict, dict | None]:
-        """Return (pipeline result, saved golden or None). Raises when files are gone."""
-        summary = job.result_summary_json or {}
-        if summary.get("corpus_saved"):
-            return saved_corpus_payloads(job.request_json, summary, env=env)
-        loaded = self._load_result_payload(job)
-        if loaded is None:
+    def _stage_corpus_case(self, job: Job) -> dict[str, object]:
+        summary = dict(job.result_summary_json or {})
+        request_json = dict(job.request_json or {})
+        corpus_saved = bool(summary.get("corpus_saved"))
+        result_storage_key: str | None = None
+        if not corpus_saved:
+            result = self.operations.result_artifact_for_job(job)
+            if result is not None and result.status == ArtifactStatus.READY.value:
+                result_storage_key = str(result.storage_key)
+        return {
+            "corpus_saved": corpus_saved,
+            "summary": summary,
+            "request_json": request_json,
+            "result_storage_key": result_storage_key,
+        }
+
+    def _load_staged_corpus_case(
+        self, staged: Mapping[str, object], *, env=None
+    ) -> tuple[dict, dict | None]:
+        """Load corpus payloads outside any open DB transaction."""
+        if staged["corpus_saved"]:
+            return saved_corpus_payloads(
+                staged["request_json"],  # type: ignore[arg-type]
+                staged["summary"],  # type: ignore[arg-type]
+                env=env,
+            )
+        result_storage_key = staged["result_storage_key"]
+        if not isinstance(result_storage_key, str) or not result_storage_key:
             raise ApplicationValidationError(
                 "This job has no durable review snapshot. Re-upload the PDF to "
                 "generate a reviewable extraction result."
             )
-        payload, load_error = loaded
+        payload, load_error = self._load_result_payload_from_key(result_storage_key)
         if payload is None:
             raise ApplicationValidationError(
                 load_error or "The review snapshot could not be loaded. Re-upload the PDF to retry."
             )
         return dict(payload), None
 
+    def _corpus_case(self, job: Job, *, env=None) -> tuple[dict, dict | None]:
+        """Return (pipeline result, saved golden or None). Raises when files are gone."""
+        return self._load_staged_corpus_case(self._stage_corpus_case(job), env=env)
+
     def get_corpus_review_for_job(self, job_uuid: str) -> ExtractionReviewRead | None:
         """The labelling form: the saved golden or an empty one, never the pipeline's answer."""
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
         if job is None:
             return None
         source = self.operations.source_artifact_for_job(job)
-        summary = job.result_summary_json or {}
+        canonical_job_uuid = str(job.job_uuid)
+        staged_case = self._stage_corpus_case(job)
+        summary = staged_case["summary"]
+        request_json = staged_case["request_json"]
+        assert isinstance(summary, dict) and isinstance(request_json, dict)
+        display_filename = str(
+            request_json.get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
         has_source_document = bool(summary.get("corpus_saved")) or (
             source is not None and source.status == ArtifactStatus.READY.value
         )
+        if not caller_in_tx:
+            self.session.rollback()
         golden, problem = None, None
         try:
-            _extracted, golden = self._corpus_case(job)
+            _extracted, golden = self._load_staged_corpus_case(staged_case)
         except ApplicationValidationError as exc:
             problem = str(exc)
         return build_extraction_review_read(
-            job_uuid=str(job.job_uuid),
-            display_filename=str(
-                (job.request_json or {}).get("display_filename")
-                or (source.filename if source is not None else "document.pdf")
-            ),
+            job_uuid=canonical_job_uuid,
+            display_filename=display_filename,
             extraction_run_id=None,
             data=golden if golden and is_labelled_golden(golden) else {"policy": {}},
             preview=None,
             available=problem is None,
             unavailable_reason=problem,
             has_source_document=has_source_document,
-            document_href=f"/admin/evaluation-corpus/jobs/{job.job_uuid}/document"
+            document_href=f"/admin/evaluation-corpus/jobs/{canonical_job_uuid}/document"
             if has_source_document
             else None,
             allow_skip=False,
@@ -1139,8 +1176,16 @@ class ExtractionJobService:
 
     def saved_corpus_label(self, job_uuid: str) -> dict | None:
         """The saved golden's ``_meta`` when a person labelled it, else None."""
+        caller_in_tx = self.session.in_transaction()
         job = self._visible_corpus_job(job_uuid)
-        _extracted, golden = self._corpus_case(job) if job is not None else (None, None)
+        if job is None:
+            if not caller_in_tx:
+                self.session.rollback()
+            return None
+        staged_case = self._stage_corpus_case(job)
+        if not caller_in_tx:
+            self.session.rollback()
+        _extracted, golden = self._load_staged_corpus_case(staged_case)
         return golden["_meta"] if golden and is_labelled_golden(golden) else None
 
     def _locked_corpus_job(self, job_uuid: str, expected_version: str | None) -> Job:
@@ -1166,9 +1211,25 @@ class ExtractionJobService:
         env: Mapping[str, str] | None = None,
     ) -> tuple[dict, dict]:
         """Show the pipeline's answer next to the label so far, and remember it was shown."""
-        job = self._locked_corpus_job(job_uuid, expected_version)
+        caller_in_tx = self.session.in_transaction()
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Corpus files can only be saved after extraction succeeds.",
+            )
+        saved_version = str((job.result_summary_json or {}).get("corpus_golden_sha256") or "")
+        if expected_version is not None and expected_version != saved_version:
+            raise StaleVersionError("This case changed. Reopen it before saving another version.")
+        staged_case = self._stage_corpus_case(job)
+        if not caller_in_tx:
+            self.session.rollback()
+
         label = label_from_form(items, complete=False)
-        extracted, _golden = self._corpus_case(job, env=env)
+        extracted, _golden = self._load_staged_corpus_case(staged_case, env=env)
+
+        job = self._locked_corpus_job(job_uuid, expected_version)
         summary = dict(job.result_summary_json or {})
         if not summary.get("corpus_saved"):
             summary["corpus_pipeline_shown"] = True
@@ -1187,6 +1248,54 @@ class ExtractionJobService:
         env: Mapping[str, str] | None = None,
     ):
         """Write PDF + extracted JSON + golden JSON + stub. Never creates a Policy."""
+        caller_in_tx = self.session.in_transaction()
+        job = self._visible_corpus_job(job_uuid)
+        if job is None:
+            raise ResourceNotFoundError("Evaluation corpus job was not found.")
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Corpus files can only be saved after extraction succeeds.",
+            )
+        precheck_summary = dict(job.result_summary_json or {})
+        saved_version = str(precheck_summary.get("corpus_golden_sha256") or "")
+        if expected_version is not None and expected_version != saved_version:
+            raise StaleVersionError("This case changed. Reopen it before saving another version.")
+        if bool(precheck_summary.get("corpus_saved")) and not replace:
+            raise ApplicationValidationError(
+                "This document is already saved to the corpus. Enable replace to overwrite.",
+                field_errors=(FieldError("replace", "Already saved."),),
+            )
+        staged_case = self._stage_corpus_case(job)
+        source = self.operations.source_artifact_for_job(job)
+        source_storage_key = (
+            str(source.storage_key)
+            if source is not None and source.status == ArtifactStatus.READY.value
+            else None
+        )
+        if not caller_in_tx:
+            self.session.rollback()
+
+        golden = label_from_form(items)
+        extracted, previous = self._load_staged_corpus_case(staged_case, env=env)
+        if staged_case["corpus_saved"]:
+            pdf_bytes = saved_corpus_file(
+                staged_case["request_json"],  # type: ignore[arg-type]
+                staged_case["summary"],  # type: ignore[arg-type]
+                "pdf",
+                env=env,
+            )
+        else:
+            if not source_storage_key:
+                raise ApplicationValidationError(
+                    "The source PDF is no longer available.",
+                )
+            try:
+                pdf_bytes = self.artifact_store.get(source_storage_key)
+            except Exception:
+                raise ApplicationValidationError(
+                    "The source PDF is no longer available.",
+                ) from None
+
         job = self._locked_corpus_job(job_uuid, expected_version)
         summary = dict(job.result_summary_json or {})
         saved = bool(summary.get("corpus_saved"))
@@ -1195,14 +1304,6 @@ class ExtractionJobService:
                 "This document is already saved to the corpus. Enable replace to overwrite.",
                 field_errors=(FieldError("replace", "Already saved."),),
             )
-        golden = label_from_form(items)
-        extracted, previous = self._corpus_case(job, env=env)
-        document = self.get_corpus_document(job_uuid, env=env)
-        if document is None:
-            raise ApplicationValidationError(
-                "The source PDF is no longer available.",
-            )
-        pdf_bytes, _filename, _content_type = document
         request = dict(job.request_json or {})
         intake = intake_from_corpus_metadata(
             dict(request.get("corpus") or {}),
@@ -2062,17 +2163,91 @@ class ExtractionJobService:
             raise
 
     def _execute_discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
+        caller_in_tx = self.session.in_transaction()
         job = self._require_succeeded_job(job_uuid)
         summary = dict(job.result_summary_json or {})
         if summary.get("review_disposition"):
             raise ApplicationValidationError(
                 "Review drafts cannot be discarded after the review is completed.",
             )
+        canonical_job_uuid = str(job.job_uuid)
+        source = self.operations.source_artifact_for_job(job)
+        result_artifact = self.operations.result_artifact_for_job(job)
+        display_filename = str(
+            (job.request_json or {}).get("display_filename")
+            or (source.filename if source is not None else "document.pdf")
+        )
+        has_source_document = source is not None and source.status == ArtifactStatus.READY.value
+        document_href = (
+            f"/policies/process/jobs/{canonical_job_uuid}/document" if has_source_document else None
+        )
+        run_id_raw = summary.get("extraction_run_id")
+        extraction_run_id = int(run_id_raw) if run_id_raw is not None else None
+        result_storage_key = (
+            str(result_artifact.storage_key)
+            if result_artifact is not None and result_artifact.status == ArtifactStatus.READY.value
+            else None
+        )
+        if not caller_in_tx:
+            # Close read-only DB transaction before artifact_store network I/O.
+            self.session.rollback()
+
+        result_payload: dict | None = None
+        load_error: str | None = None
+        if result_storage_key is not None:
+            result_payload, load_error = self._load_result_payload_from_key(result_storage_key)
+
+        job = self._require_succeeded_job(job_uuid)
+        self.session.refresh(job, with_for_update=True)
+        if job.status != JobStatus.SUCCEEDED.value:
+            raise ApplicationValidationError(
+                "Review actions are only available after extraction succeeds.",
+            )
+        locked_summary = dict(job.result_summary_json or {})
+        if locked_summary.get("review_disposition"):
+            raise ApplicationValidationError(
+                "Review drafts cannot be discarded after the review is completed.",
+            )
         self._clear_review_draft(job)
-        review = self.get_review_for_job(job_uuid)
-        if review is None:
-            raise ResourceNotFoundError("Extraction job was not found.")
-        return review
+        cleared_summary = dict(job.result_summary_json or {})
+        save_key = str(uuid4())
+        skip_key = str(uuid4())
+        if result_payload is None:
+            return build_extraction_review_read(
+                job_uuid=canonical_job_uuid,
+                display_filename=display_filename,
+                extraction_run_id=extraction_run_id,
+                data=None,
+                preview=None,
+                available=False,
+                unavailable_reason=(
+                    load_error
+                    or "This job has no durable review snapshot. Re-upload the PDF to "
+                    "generate a reviewable extraction result."
+                ),
+                review_disposition=None,
+                review_policy_id=None,
+                system_review=self._system_review_for(cleared_summary),
+                save_idempotency_key=save_key,
+                skip_idempotency_key=skip_key,
+                allow_skip=True,
+            )
+        system_review = self._system_review_for(cleared_summary, result_payload)
+        return self._build_hydrated_review(
+            job,
+            payload=result_payload,
+            display_filename=display_filename,
+            extraction_run_id=extraction_run_id,
+            disposition_str=None,
+            review_policy_id_int=None,
+            system_review=system_review,
+            save_key=save_key,
+            skip_key=skip_key,
+            has_source_document=has_source_document,
+            document_href=document_href,
+            preloaded_draft=None,
+            preloaded_draft_provided=True,
+        )
 
     def discard_review_draft(self, job_uuid: str) -> ExtractionReviewRead:
         """Discard a job-owned review draft inside the caller's transaction."""
@@ -2332,15 +2507,11 @@ class ExtractionJobService:
                     "This extraction requires review before it can be saved from the queue.",
                     field_errors=(FieldError("save_mode", "Open review before saving."),),
                 )
-            if (
-                require_state_token
-                and expected_draft_version is None
-                and expected_state_token is None
-            ):
+            if require_state_token and not (expected_state_token or "").strip():
                 raise ApplicationValidationError(
                     "Reload the page before fast-saving this extraction.",
                     error_code=FAST_SAVE_VERSION_REQUIRED_ERROR_CODE,
-                    field_errors=(FieldError("expected_draft_version", "Required for fast-save."),),
+                    field_errors=(FieldError("expected_state_token", "Required for fast-save."),),
                 )
 
         _validate_raw_naic_before_save(reviewed, explicit_override_naic=explicit_override_naic)

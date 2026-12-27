@@ -78,11 +78,13 @@ def _settings(**overrides) -> WebSettings:
     return WebSettings(**values)
 
 
-def _seed_user(engine, *, email: str = "op@example.com") -> tuple[AuditActor, object]:
+def _seed_user(
+    engine, *, email: str = "op@example.com", role: str = "user"
+) -> tuple[AuditActor, object]:
     with UnitOfWork(engine) as uow:
         user = uow.session.query(AppUser).filter_by(email=email).one_or_none()
         if user is None:
-            user = AppUser(email=email, role="user", status="approved")
+            user = AppUser(email=email, role=role, status="approved")
             uow.session.add(user)
             uow.session.flush()
         session = WebSessionService(uow.session).create(int(user.id))
@@ -1469,3 +1471,360 @@ def test_m5_worker_lease_lost_during_result_upload_cleans_orphan(tmp_path):
         job = JobOperationsService(uow.session).get(job_uuid)
         assert job.status == JobStatus.RUNNING.value
         assert job.lease_token == "stolen-by-other-worker"
+
+
+def test_b1_aba_draft_bypass_rejected_when_state_token_omitted(monkeypatch, tmp_path):
+    """ABA draft replacement (v1 A -> discard -> v1 B) cannot bypass state token on fast-save."""
+    db_path = tmp_path / "b1-aba.db"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    engine = init_db(str(db_path))
+    actor, session = _seed_user(engine)
+    store = InMemoryArtifactStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+
+    job_uuid = _create_and_execute_job(
+        engine,
+        store,
+        actor,
+        _pass_commercial_auto_payload(policy_number="B1-ABA-1"),
+        idempotency_key="b1-aba-init",
+    )
+
+    # Save Draft A at v1 -> capture tok_a -> discard to v0 -> save Draft B at v1 (tok_b != tok_a).
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Draft A Insured LLC"},
+        )
+        job = JobOperationsService(uow.session).get(job_uuid)
+        tok_a = compute_review_state_token(job.result_summary_json, draft_version=1)
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        ExtractionJobService(uow.session, store, actor=actor).discard_review_draft(job_uuid)
+        uow.commit()
+
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        svc.upsert_review_draft(
+            job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Draft B Insured LLC"},
+        )
+        job = JobOperationsService(uow.session).get(job_uuid)
+        tok_b = compute_review_state_token(job.result_summary_json, draft_version=1)
+        uow.commit()
+    assert tok_a != tok_b
+
+    # Service-level ABA bypass with expected_draft_version=1 and expected_state_token=None fails.
+    with UnitOfWork(engine) as uow:
+        svc = ExtractionJobService(uow.session, store, actor=actor)
+        with pytest.raises(ApplicationValidationError) as exc_info:
+            svc.save_review(
+                JobReviewSaveCommand(
+                    job_uuid=job_uuid,
+                    idempotency_key="b1-aba-svc-no-token",
+                    require_pass=True,
+                    expected_draft_version=1,
+                    expected_state_token=None,
+                    require_state_token=True,
+                )
+            )
+        assert exc_info.value.error_code == FAST_SAVE_VERSION_REQUIRED_ERROR_CODE
+        assert uow.session.query(Policy).count() == 0
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        client.cookies.set("coi_session", session.raw_token)
+        # HTTP fast-save omitting expected_state_token (even with expected_draft_version="1") -> 422.
+        no_tok = client.post(
+            f"/policies/process/jobs/{job_uuid}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "b1-aba-http-no-token",
+                "save_mode": "fast_save",
+                "expected_draft_version": "1",
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert no_tok.status_code == 422
+
+        # HTTP fast-save with stale tok_a -> 409.
+        stale_tok = client.post(
+            f"/policies/process/jobs/{job_uuid}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "b1-aba-http-stale-token",
+                "save_mode": "fast_save",
+                "expected_draft_version": "1",
+                "expected_state_token": tok_a,
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert stale_tok.status_code == 409
+
+        # Only current tok_b succeeds and persists Draft B.
+        ok = client.post(
+            f"/policies/process/jobs/{job_uuid}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "b1-aba-http-ok",
+                "save_mode": "fast_save",
+                "expected_draft_version": "1",
+                "expected_state_token": tok_b,
+            },
+            headers={"X-CSRF-Token": session.csrf_token},
+            follow_redirects=False,
+        )
+        assert ok.status_code == 303
+
+    with UnitOfWork(engine) as uow:
+        saved = uow.session.query(Policy).filter_by(policy_number="B1-ABA-1").one()
+        assert saved.insured_name == "Draft B Insured LLC"
+
+
+def test_m5_discard_review_draft_and_corpus_methods_run_store_io_outside_db_transactions(
+    monkeypatch, tmp_path
+):
+    """discard_review_draft and all corpus service/route methods keep artifact_store I/O outside DB tx."""
+    from core.application.evaluation_corpus import validate_corpus_intake
+
+    db_path = tmp_path / "m5-discard-corpus.db"
+    private_root = tmp_path / "private-corpus"
+    monkeypatch.setenv("SQLITE_DB_PATH", str(db_path))
+    monkeypatch.setenv("EXTRACTION_PRIVATE_ACCURACY_ROOT", str(private_root))
+    engine = init_db(str(db_path))
+    actor, session = _seed_user(engine, role="admin", email="m5-admin@example.com")
+    base_store = InMemoryArtifactStore()
+    active_session_ref: list = [None]
+    observed_tx_states: list[tuple[str, str, bool]] = []
+
+    class _TxCheckingStore:
+        backend_name = "memory"
+
+        def _record(self, op: str, key: str) -> None:
+            sess = active_session_ref[0]
+            if sess is not None:
+                observed_tx_states.append((op, key, bool(sess.in_transaction())))
+
+        def put(self, key, data, *, content_type=None):
+            self._record("put", key)
+            return base_store.put(key, data, content_type=content_type)
+
+        def get(self, key):
+            self._record("get", key)
+            return base_store.get(key)
+
+        def delete(self, key):
+            self._record("delete", key)
+            return base_store.delete(key)
+
+        def stat(self, key):
+            self._record("stat", key)
+            return base_store.stat(key)
+
+    store = _TxCheckingStore()
+    monkeypatch.setattr("web.app._build_artifact_store", lambda settings: store)
+
+    # 1) discard_review_draft: both result get() and post-commit draft delete() run outside tx.
+    review_job_uuid = _create_and_execute_job(
+        engine,
+        base_store,
+        actor,
+        _pass_commercial_auto_payload(policy_number="M5-DISC-1"),
+        idempotency_key="m5-discard-job",
+    )
+    with UnitOfWork(engine) as uow:
+        ExtractionJobService(uow.session, base_store, actor=actor).upsert_review_draft(
+            review_job_uuid,
+            expected_draft_version=0,
+            policy_overrides={"insured_name": "Temporary Draft LLC"},
+        )
+        uow.commit()
+
+    observed_tx_states.clear()
+    with UnitOfWork(engine) as uow:
+        active_session_ref[0] = uow.session
+        discarded = ExtractionJobService(uow.session, store, actor=actor).discard_review_draft(
+            review_job_uuid
+        )
+        assert discarded.available is True
+        assert discarded.has_draft is False
+        uow.commit()
+        active_session_ref[0] = None
+    assert any(op == "get" for op, _key, _in_tx in observed_tx_states)
+    assert any(op == "delete" for op, _key, _in_tx in observed_tx_states)
+    assert all(not in_tx for _op, _key, in_tx in observed_tx_states), observed_tx_states
+
+    # 2) Evaluation corpus methods: detail, review, saved_label, compare, save, and compare route.
+    pdf = _minimal_pdf()
+    sha = hashlib.sha256(pdf).hexdigest()
+    intake = validate_corpus_intake(
+        policy_type="commercial_auto",
+        document_type="declarations_page",
+        carrier="progressive",
+        tier="private",
+        scanned=False,
+        compare_mode="structured",
+        source_filename="corpus-m5.pdf",
+    )
+    with UnitOfWork(engine) as uow:
+        created = ExtractionJobService(uow.session, base_store, actor=actor).create_corpus_pdf_job(
+            content=pdf,
+            filename="corpus-m5.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="m5-corpus-upload",
+            intake=intake,
+        )
+        uow.commit()
+        corpus_job_uuid = str(created.snapshot.job_id)
+
+    executor = ExtractionJobExecutor(
+        engine,
+        base_store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=lambda content, api_key, **kwargs: (
+            _pass_commercial_auto_payload(policy_number="M5-CORPUS-1"),
+            {"source": "test"},
+            None,
+        ),
+    )
+    assert executor.execute(corpus_job_uuid) is True
+
+    label_items = [
+        ("insured_name", "M5 Corpus Insured LLC"),
+        ("policy_number", "M5-CORPUS-1"),
+        ("section_policy", "listed"),
+        ("section_vehicles", "none"),
+        ("section_coverages", "none"),
+        ("expected_disposition", "PASS"),
+    ]
+
+    for step_name, fn in (
+        ("corpus_detail", lambda svc: svc.corpus_detail(corpus_job_uuid)),
+        ("get_corpus_review_for_job", lambda svc: svc.get_corpus_review_for_job(corpus_job_uuid)),
+        ("saved_corpus_label", lambda svc: svc.saved_corpus_label(corpus_job_uuid)),
+        (
+            "compare_corpus_label",
+            lambda svc: svc.compare_corpus_label(corpus_job_uuid, items=label_items),
+        ),
+        (
+            "save_corpus_case_for_job",
+            lambda svc: svc.save_corpus_case_for_job(
+                corpus_job_uuid,
+                items=label_items,
+                env={"EXTRACTION_PRIVATE_ACCURACY_ROOT": str(private_root)},
+            ),
+        ),
+    ):
+        observed_tx_states.clear()
+        with UnitOfWork(engine) as uow:
+            active_session_ref[0] = uow.session
+            svc = ExtractionJobService(uow.session, store, actor=actor)
+            fn(svc)
+            if step_name in {"compare_corpus_label", "save_corpus_case_for_job"}:
+                uow.commit()
+            active_session_ref[0] = None
+        assert all(not in_tx for _op, _key, in_tx in observed_tx_states), (
+            step_name,
+            observed_tx_states,
+        )
+
+    # Also prove corpus_detail runs artifact_store.stat() outside DB tx on a FAILED corpus job.
+    with UnitOfWork(engine) as uow:
+        failed_created = ExtractionJobService(
+            uow.session, base_store, actor=actor
+        ).create_corpus_pdf_job(
+            content=pdf,
+            filename="corpus-m5-failed.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="m5-corpus-upload-failed",
+            intake=intake,
+        )
+        uow.commit()
+        failed_corpus_uuid = str(failed_created.snapshot.job_id)
+    with UnitOfWork(engine) as uow:
+        failed_job = JobOperationsService(uow.session).get(failed_corpus_uuid)
+        failed_job.status = JobStatus.FAILED.value
+        uow.commit()
+    observed_tx_states.clear()
+    with UnitOfWork(engine) as uow:
+        active_session_ref[0] = uow.session
+        failed_detail = ExtractionJobService(uow.session, store, actor=actor).corpus_detail(
+            failed_corpus_uuid
+        )
+        assert failed_detail is not None and failed_detail.can_retry is True
+        active_session_ref[0] = None
+    assert any(op == "stat" for op, _key, _in_tx in observed_tx_states), observed_tx_states
+    assert all(not in_tx for _op, _key, in_tx in observed_tx_states), observed_tx_states
+
+    # Verify HTTP POST /admin/evaluation-corpus/jobs/{uuid}/compare commits before corpus_detail.
+    # Use a fresh unsaved corpus job so compare_corpus_label writes corpus_pipeline_shown=True
+    # and corpus_detail still exercises artifact_store.stat().
+    with UnitOfWork(engine) as uow:
+        created_2 = ExtractionJobService(
+            uow.session, base_store, actor=actor
+        ).create_corpus_pdf_job(
+            content=pdf,
+            filename="corpus-m5-compare.pdf",
+            content_type="application/pdf",
+            sha256=sha,
+            idempotency_key="m5-corpus-upload-compare",
+            intake=intake,
+        )
+        uow.commit()
+        compare_job_uuid = str(created_2.snapshot.job_id)
+    assert executor.execute(compare_job_uuid) is True
+
+    route_tx_states: list[tuple[str, str, bool]] = []
+
+    with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
+        app = client.app
+
+        class _TxInspectingStore:
+            backend_name = "memory"
+
+            def _record(self, op: str, key: str) -> None:
+                sess = active_session_ref[0]
+                route_tx_states.append((op, key, bool(sess.in_transaction()) if sess else False))
+
+            def put(self, key, data, *, content_type=None):
+                self._record("put", key)
+                return base_store.put(key, data, content_type=content_type)
+
+            def get(self, key):
+                self._record("get", key)
+                return base_store.get(key)
+
+            def delete(self, key):
+                self._record("delete", key)
+                return base_store.delete(key)
+
+            def stat(self, key):
+                self._record("stat", key)
+                return base_store.stat(key)
+
+        tracked_store = _TxInspectingStore()
+        orig_jobs = app.state.runtime.extraction_jobs
+
+        def _tracked_jobs(db_session, *, actor=None):
+            svc = orig_jobs(db_session, actor=actor)
+            svc.artifact_store = tracked_store
+            active_session_ref[0] = db_session
+            return svc
+
+        monkeypatch.setattr(app.state.runtime, "extraction_jobs", _tracked_jobs)
+        client.cookies.set("coi_session", session.raw_token)
+        resp = client.post(
+            f"/admin/evaluation-corpus/jobs/{compare_job_uuid}/compare",
+            data={"_csrf": session.csrf_token, **dict(label_items)},
+            headers={"X-CSRF-Token": session.csrf_token},
+        )
+        assert resp.status_code == 200
+
+    assert any(op == "get" for op, _key, _in_tx in route_tx_states), route_tx_states
+    assert all(not in_tx for _op, _key, in_tx in route_tx_states), route_tx_states

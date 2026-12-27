@@ -1230,3 +1230,103 @@ def test_l5_cache_version_includes_providers_base_and_rotates_on_change(monkeypa
     )
     monkeypatch.setattr(cache_version, "_ASSEMBLY_HASH_FILES", replaced_files)
     assert cache_version._compute_cache_version() != before
+
+
+def test_b4_auto_detect_application_hint_overwritten_by_model_declarations_stays_review_fresh_and_cached(
+    tmp_path,
+):
+    """Auto-detect application text hint cannot be silently upgraded to declarations_page PASS."""
+    app_pdf = build_text_pdf(
+        [
+            "COMMERCIAL AUTO APPLICATION FOR INSURANCE",
+            "Applicant Signature",
+            "Example Mutual Insurance Company",
+            "Policy Number CA-APP-001",
+            "Named Insured Example Trucking LLC",
+            "Policy Period 2026-01-01 to 2027-01-01",
+            "Combined Single Limit 1,000,000",
+            f"VIN {VALID_VIN}",
+        ]
+    )
+    payload = _clean_ca_dec_payload()
+    payload["classification"] = {
+        "document_type": "declarations_page",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    provider = _ScriptedProvider(
+        [StructuredGenerationResult(text=json.dumps(payload), finish_reason="STOP")]
+    )
+    cache = FileResultCache(tmp_path / "cache-b4-app")
+    pipeline = ExtractionPipeline(provider, cache=cache)
+
+    fresh, _usage, err = pipeline.run(app_pdf)
+    assert err is None and fresh is not None
+    fresh_review = derive_system_review_from_payload(fresh)
+    assert fresh_review.disposition == "REVIEW"
+    assert "AMBIGUOUS_DOCUMENT_TYPE" in fresh_review.reason_codes
+    assert "CLASSIFIER_DISAGREEMENT" in fresh_review.reason_codes
+    assert fresh["classification"].get("routing_document_type") == "application"
+    assert "document_type_disagreement:application" in fresh["classification"].get("signals", [])
+
+    cached_pipeline = ExtractionPipeline(_ScriptedProvider([]), cache=cache)
+    cached, cached_usage, cached_err = cached_pipeline.run(app_pdf)
+    assert cached_err is None and cached is not None
+    assert cached_usage["source"] == "cache"
+    cached_review = derive_system_review_from_payload(cached)
+    assert cached_review.disposition == "REVIEW"
+    assert "AMBIGUOUS_DOCUMENT_TYPE" in cached_review.reason_codes
+    assert "CLASSIFIER_DISAGREEMENT" in cached_review.reason_codes
+
+
+def test_b4_auto_detect_classifier_unknown_overwritten_by_model_declarations_stays_review_fresh_and_cached(
+    tmp_path,
+):
+    """Auto-detect LLM classifier 'unknown' document_type cannot silently become PASS."""
+    neutral_pdf = build_text_pdf(
+        [
+            "Example Mutual Insurance Company",
+            "Policy Number CA-UNK-001",
+            "Named Insured Example Trucking LLC",
+            "Policy Period 2026-01-01 to 2027-01-01",
+            "Combined Single Limit 1,000,000",
+            f"VIN {VALID_VIN}",
+        ]
+    )
+    classifier_json = {
+        "document_type": "unknown",
+        "policy_type": "commercial_auto",
+        "confidence": "medium",
+    }
+    payload = _clean_ca_dec_payload()
+    payload["classification"] = {
+        "document_type": "declarations_page",
+        "policy_type": "commercial_auto",
+        "confidence": "high",
+    }
+    provider = _ScriptedProvider(
+        [
+            StructuredGenerationResult(text=json.dumps(classifier_json), finish_reason="STOP"),
+            StructuredGenerationResult(text=json.dumps(payload), finish_reason="STOP"),
+        ]
+    )
+    cache = FileResultCache(tmp_path / "cache-b4-unk")
+    pipeline = ExtractionPipeline(provider, cache=cache)
+
+    fresh, _usage, err = pipeline.run(neutral_pdf)
+    assert err is None and fresh is not None
+    fresh_review = derive_system_review_from_payload(fresh)
+    assert fresh_review.disposition == "REVIEW"
+    assert "AMBIGUOUS_DOCUMENT_TYPE" in fresh_review.reason_codes
+    assert "CLASSIFIER_DISAGREEMENT" in fresh_review.reason_codes
+    assert fresh["classification"].get("routing_document_type") == "unknown"
+    assert "document_type_disagreement:unknown" in fresh["classification"].get("signals", [])
+
+    cached_pipeline = ExtractionPipeline(_ScriptedProvider([]), cache=cache)
+    cached, cached_usage, cached_err = cached_pipeline.run(neutral_pdf)
+    assert cached_err is None and cached is not None
+    assert cached_usage["source"] == "cache"
+    cached_review = derive_system_review_from_payload(cached)
+    assert cached_review.disposition == "REVIEW"
+    assert "AMBIGUOUS_DOCUMENT_TYPE" in cached_review.reason_codes
+    assert "CLASSIFIER_DISAGREEMENT" in cached_review.reason_codes

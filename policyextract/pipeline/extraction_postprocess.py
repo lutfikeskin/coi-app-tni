@@ -476,19 +476,37 @@ def apply_parsed_extraction(
     elif extracted_classification and extracted_classification.get("policy_type"):
         incoming = extracted_classification.get("policy_type")
         routing_type = routed_classification.get("policy_type")
+        routed_doc_type = routed_classification.get("document_type")
         if is_unset_policy_type(incoming) and not is_unset_policy_type(routing_type):
             incoming_dt = extracted_classification.get("document_type")
             if incoming_dt in _AMBIGUOUS_DOCUMENT_TYPES:
                 ctx.classification = {**routed_classification, "document_type": incoming_dt}
         else:
             merged_cls = dict(extracted_classification)
+            merged_signals = list(merged_cls.get("signals") or [])
             if routed_finish_reason or "classifier_finish_reason_unexpected" in routed_signals:
-                merged_signals = list(merged_cls.get("signals") or [])
                 if "classifier_finish_reason_unexpected" not in merged_signals:
                     merged_signals.append("classifier_finish_reason_unexpected")
-                merged_cls["signals"] = merged_signals
                 if routed_finish_reason:
                     merged_cls["classifier_finish_reason"] = routed_finish_reason
+            if (
+                isinstance(routed_doc_type, str)
+                and routed_doc_type in _AMBIGUOUS_DOCUMENT_TYPES
+                and merged_cls.get("document_type") != routed_doc_type
+            ):
+                merged_cls["routing_document_type"] = routed_doc_type
+                marker = f"document_type_disagreement:{routed_doc_type}"
+                if marker not in merged_signals:
+                    merged_signals.append(marker)
+                _append_disagreement(
+                    disagreements,
+                    field="document_type",
+                    source="routing",
+                    observed=routed_doc_type,
+                    selected=str(merged_cls.get("document_type") or ""),
+                )
+            if merged_signals or "signals" in merged_cls:
+                merged_cls["signals"] = merged_signals
             ctx.classification = merged_cls
 
     if disagreements:
