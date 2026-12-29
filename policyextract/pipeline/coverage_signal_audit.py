@@ -49,32 +49,45 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
     seen: set[tuple[str, int]] = set()
     for page_index, text in _page_texts(processor):
         for code, entry in vocabulary.items():
+            key = (code, page_index)
+            if key in seen:
+                continue
+            chosen_match: re.Match[str] | None = None
+            chosen_declined = True
             for pattern in entry.get("audit_patterns") or []:
-                match = re.search(pattern, text, flags=re.IGNORECASE)
-                if not match:
-                    continue
-                key = (code, page_index)
-                if key in seen:
-                    continue
-                seen.add(key)
-                signals.append(
-                    {
-                        "signal_id": f"{code.lower()}:{page_index}:{len(signals)}",
-                        "expected_codes": [code],
-                        "label": code,
-                        "matched_text": _compact_match_text(text, match.start(), match.end()),
-                        "declined_in_source": _line_indicates_declined(
-                            text,
-                            match.start(),
-                            match.end(),
-                            boundary_patterns=all_audit_patterns,
-                        ),
-                        "page_index": page_index,
-                        "confidence": "medium",
-                        "requires_limit": bool(entry.get("requires_limit")),
-                    }
-                )
-                break
+                for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+                    declined = _line_indicates_declined(
+                        text,
+                        match.start(),
+                        match.end(),
+                        boundary_patterns=all_audit_patterns,
+                    )
+                    if chosen_match is None:
+                        chosen_match = match
+                        chosen_declined = declined
+                    if not declined:
+                        chosen_match = match
+                        chosen_declined = False
+                        break
+                if chosen_match is not None and not chosen_declined:
+                    break
+            if chosen_match is None:
+                continue
+            seen.add(key)
+            signals.append(
+                {
+                    "signal_id": f"{code.lower()}:{page_index}:{len(signals)}",
+                    "expected_codes": [code],
+                    "label": code,
+                    "matched_text": _compact_match_text(
+                        text, chosen_match.start(), chosen_match.end()
+                    ),
+                    "declined_in_source": chosen_declined,
+                    "page_index": page_index,
+                    "confidence": "medium",
+                    "requires_limit": bool(entry.get("requires_limit")),
+                }
+            )
     return signals
 
 

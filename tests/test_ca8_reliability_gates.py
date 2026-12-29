@@ -1062,6 +1062,28 @@ def test_same_line_later_coverage_rejection_does_not_suppress_earlier_coverage()
     assert "UM_CSL" not in codes
 
 
+def test_declined_first_vehicle_does_not_suppress_purchased_later_vehicle_coverage():
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    class _MultiVehicleProcessor:
+        def get_page_count(self):
+            return 1
+
+        def extract_text(self, indices):
+            return (
+                "Vehicle 1 Comprehensive rejected\n"
+                "Vehicle 2 Comprehensive $500 deductible\n"
+                "Vehicle 1 Collision rejected\n"
+                "Vehicle 2 Collision not covered"
+            )
+
+    signals = collect_coverage_text_signals(_MultiVehicleProcessor(), "commercial_auto")
+    warnings = audit_coverage_signal_gaps(signals, coverages=[])
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert "COMP" in codes
+    assert "COLL" not in codes
+
+
 def test_repaired_statutory_coverage_clears_stale_coverage_signal_omission():
     # Pre-verification audit recorded a missing statutory UM_CSL signal when the
     # original extraction had guessed numeric limits; after targeted verification
