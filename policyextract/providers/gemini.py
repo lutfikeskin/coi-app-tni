@@ -280,9 +280,14 @@ class GeminiProvider:
         with self._retries_lock:
             retries = self._retries_by_correlation
             retries[correlation_id] = retries.get(correlation_id, 0) + attempt
-            retries.move_to_end(correlation_id)
-            while len(retries) > _MAX_RETRIES_BY_CORRELATION:
-                retries.popitem(last=False)
+            # Preserve dict-subclass compatibility for concurrency test doubles.
+            if isinstance(retries, OrderedDict):
+                retries.move_to_end(correlation_id)
+                while len(retries) > _MAX_RETRIES_BY_CORRELATION:
+                    retries.popitem(last=False)
+            else:
+                while len(retries) > _MAX_RETRIES_BY_CORRELATION:
+                    retries.pop(next(iter(retries)), None)
 
     def retries_for(self, correlation_id: str) -> int:
         """Return retries across every provider call belonging to one run."""
