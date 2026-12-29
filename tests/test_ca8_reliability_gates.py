@@ -1113,6 +1113,64 @@ def test_um_bi_before_later_primary_bi_does_not_suppress_auto_liab_bi_signal():
     assert "UM_CSL" not in codes
 
 
+def test_deductible_waiver_is_not_treated_as_declined_coverage():
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    class _GlassWaiverProcessor:
+        def get_page_count(self):
+            return 1
+
+        def extract_text(self, indices):
+            return (
+                "Comprehensive $500 deductible (deductible waived for glass repair)\n"
+                "Collision waived"
+            )
+
+    signals = collect_coverage_text_signals(_GlassWaiverProcessor(), "commercial_auto")
+    warnings = audit_coverage_signal_gaps(signals, coverages=[])
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert "COMP" in codes
+    assert "COLL" not in codes
+
+
+def test_abbreviated_um_and_uim_csl_signals_are_not_satisfied_by_split_bi_rows():
+    signals = [
+        {
+            "signal_id": "um_csl:0:0",
+            "expected_codes": ["UM_CSL"],
+            "label": "UM_CSL",
+            "matched_text": "UM CSL $1,000,000",
+            "page_index": 0,
+            "confidence": "medium",
+            "requires_limit": True,
+        },
+        {
+            "signal_id": "uim_csl:0:1",
+            "expected_codes": ["UIM_CSL"],
+            "label": "UIM_CSL",
+            "matched_text": "UIM Combined Single Limit $1,000,000",
+            "page_index": 0,
+            "confidence": "medium",
+            "requires_limit": True,
+        },
+    ]
+    coverages = [
+        {
+            "coverage_code": "UM_BI",
+            "limits": {"per_person": 100000, "per_accident": 300000},
+            "deductible": None,
+        },
+        {
+            "coverage_code": "UIM_BI",
+            "limits": {"per_person": 100000, "per_accident": 300000},
+            "deductible": None,
+        },
+    ]
+    warnings = audit_coverage_signal_gaps(signals, coverages)
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert codes == {"UM_CSL", "UIM_CSL"}
+
+
 def test_repaired_statutory_coverage_clears_stale_coverage_signal_omission():
     # Pre-verification audit recorded a missing statutory UM_CSL signal when the
     # original extraction had guessed numeric limits; after targeted verification

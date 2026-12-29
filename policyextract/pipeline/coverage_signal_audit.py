@@ -110,6 +110,12 @@ def _has_any_limit(row: dict) -> bool:
     return bool(descriptor and str(descriptor).strip().lower() not in {"null", "none"})
 
 
+_NON_DECLINE_WAIVER_RE = re.compile(
+    r"\b(?:(?:glass|collision|comprehensive)\s+)?deductible(?:\s+(?:is|may\s+be|will\s+be))?\s+waived\b"
+    r"|\bwaived\s+(?:for|on|if)\s+[a-z0-9\s-]{1,40}\b"
+    r"|\b(?:subrogation|waiting\s+period)\s+waived\b",
+    flags=re.IGNORECASE,
+)
 _DECLINED_SIGNAL_RE = re.compile(
     r"(?<!\bnot\s)\b(?:rejected|declined|waived|excluded)\b"
     r"|\b(?:not\s+covered|no\s+cov(?:erage)?|not\s+selected|not\s+purchased)\b",
@@ -122,7 +128,7 @@ _UM_UIM_BI_PHRASE_RE = re.compile(
 )
 _STANDALONE_BI_RE = re.compile(r"\b(?:bodily\s+injury|bi\s+liability)\b", flags=re.IGNORECASE)
 _UM_EXPLICIT_CSL_RE = re.compile(
-    r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim)\b(?:\s+[a-z0-9/$,.-]+){0,4}\s+(?:combined\s+single\s+limit|csl)\b",
+    r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim|um|uim)\b(?:\s+[a-z0-9/$,.-]+){0,4}\s+(?:combined\s+single\s+limit|csl)\b",
     flags=re.IGNORECASE,
 )
 
@@ -160,7 +166,8 @@ def _line_indicates_declined(
                 earliest_next = next_match.start()
         clause = clause[: match_end + earliest_next]
     normalized = re.sub(r"\s+", " ", clause).strip()
-    return bool(normalized and _DECLINED_SIGNAL_RE.search(normalized))
+    cleaned = _NON_DECLINE_WAIVER_RE.sub(" ", normalized)
+    return bool(cleaned and _DECLINED_SIGNAL_RE.search(cleaned))
 
 
 def signal_omission_still_unresolved(
@@ -195,7 +202,8 @@ def _is_declined_signal(signal: dict[str, Any]) -> bool:
     matched_text = str(signal.get("matched_text") or "")
     clause = _CLAUSE_SPLIT_RE.split(matched_text, maxsplit=1)[0]
     normalized = re.sub(r"\s+", " ", clause).strip()
-    return bool(normalized and _DECLINED_SIGNAL_RE.search(normalized))
+    cleaned = _NON_DECLINE_WAIVER_RE.sub(" ", normalized)
+    return bool(cleaned and _DECLINED_SIGNAL_RE.search(cleaned))
 
 
 def _match_is_um_uim_bodily_injury(text: str, start: int, end: int) -> bool:
