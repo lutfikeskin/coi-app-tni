@@ -81,6 +81,8 @@ docstring-parser==0.18.0
     # via anthropic
 et-xmlfile==2.0.0
     # via openpyxl
+execnet==2.1.2
+    # via pytest-xdist
 fastapi==0.141.1
     # via -r requirements.txt
 filelock==4.3.3
@@ -134,13 +136,12 @@ httplib2==0.32.0
 httptools==0.8.0
     # via uvicorn
 httpx==0.28.1
-    # via
-    #   -r requirements.txt
-    #   google-genai
+    # via -r requirements.txt
 httpx2==2.13.1
     # via
     #   anthropic
     #   genai-prices
+    #   google-genai
     #   pydantic-ai-slim
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
@@ -208,7 +209,9 @@ playwright==1.62.0
     #   axe-playwright-python
     #   pytest-playwright
 pluggy==1.6.0
-    # via pytest
+    # via
+    #   pytest
+    #   pytest-xdist
 pre-commit==4.6.2
     # via -r requirements-dev.txt
 prompt-toolkit==3.0.53
@@ -260,11 +263,14 @@ pytest==9.1.1
     #   pytest-base-url
     #   pytest-mock
     #   pytest-playwright
+    #   pytest-xdist
 pytest-base-url==2.1.0
     # via pytest-playwright
 pytest-mock==3.15.1
     # via -r requirements-dev.txt
 pytest-playwright==0.9.0
+    # via -r requirements-dev.txt
+pytest-xdist==3.9.0
     # via -r requirements-dev.txt
 python-dateutil==2.9.0.post0
     # via
