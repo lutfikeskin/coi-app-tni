@@ -1506,7 +1506,7 @@ class ExtractionJobService:
             summary = dict(job.result_summary_json or {})
             if summary.get("review_disposition"):
                 raise OperationNotRetryableError("This extraction was already handled.")
-            _check_review_state(summary, expected_state_token)
+            _check_review_state(summary, expected_state_token, required=True)
         elif status not in {JobStatus.FAILED, JobStatus.CANCELLED}:
             raise OperationNotRetryableError(
                 "Only failed or cancelled extraction jobs can be discarded."

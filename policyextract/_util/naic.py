@@ -70,12 +70,15 @@ def normalize_naic(value):
 
 
 _TRAILING_CARRIER_SUFFIX_RE = re.compile(r"(?:\s+\b(?:INS|CO|INC|LLC|LTD|ASSURANCE)\b)+$")
+_DOTTED_INITIALISM_RE = re.compile(r"\b(?:[A-Z]\.){2,}")
 _INSURANCE_WORD_RE = re.compile(r"\bINSURANCE\b")
 _COMPANY_WORD_RE = re.compile(r"\b(?:COMPANY|CORPORATION|CORP)\b")
 
 
 def _normalize_carrier_name(name):
-    text = str(name or "").upper().replace(".", " ").replace(",", " ")
+    text = str(name or "").upper()
+    text = _DOTTED_INITIALISM_RE.sub(lambda match: match.group(0).replace(".", ""), text)
+    text = text.replace(".", " ").replace(",", " ")
     text = _INSURANCE_WORD_RE.sub("INS", text)
     text = _COMPANY_WORD_RE.sub("CO", text)
     return " ".join(text.split())

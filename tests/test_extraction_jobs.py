@@ -914,6 +914,46 @@ def test_discard_failed_job_deletes_transient_artifacts_and_is_idempotent(tmp_pa
                 store.get(artifact.storage_key)
 
 
+def test_discard_succeeded_job_requires_review_state_token(tmp_path):
+    engine = init_db(str(tmp_path / "extract-discard-succeeded-token.db"))
+    store = InMemoryArtifactStore()
+    job_uuid, _ = _seed_user_and_job(engine, store, idempotency_key="discard-succeeded-token")
+    payload = {
+        "extractable": True,
+        "document_type": "declarations_page",
+        "classification": {
+            "policy_type": "commercial_auto",
+            "document_type": "declarations_page",
+        },
+        "policy": {
+            "policy_number": "POL-DISCARD-1",
+            "insured_name": "Discard Fleet LLC",
+            "carrier_name": "Northwind Mutual",
+            "effective_date": "2026-01-01",
+            "expiration_date": "2027-01-01",
+        },
+        "coverages": [
+            {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1000000}}
+        ],
+    }
+
+    executor = ExtractionJobExecutor(
+        engine,
+        store,
+        malware_scanner=AllowAllMalwareScanner(),
+        api_key="test-key",
+        process_pdf=lambda *a, **k: (payload, {"model": "gemini-test", "cost": 0.0}, None),
+    )
+    assert executor.execute(job_uuid) is True
+
+    with UnitOfWork(engine) as uow:
+        service = ExtractionJobService(uow.session, store, actor=_actor())
+        with pytest.raises(StaleVersionError):
+            service.discard_failed_job(job_uuid)
+        with pytest.raises(StaleVersionError):
+            service.discard_failed_job(job_uuid, expected_state_token="")
+
+
 def test_routed_executor_sends_extraction_jobs_to_extraction_executor(tmp_path):
     engine = init_db(str(tmp_path / "extract-routed.db"))
     calls: list[str] = []

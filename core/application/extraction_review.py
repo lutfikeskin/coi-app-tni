@@ -179,7 +179,7 @@ def apply_policy_overrides(
             else raw
         )
     policy.update(overrides)
-    if "naic" in policy:
+    if "naic" in policy or ("naic_number" in overrides and overrides.get("naic_number")):
         policy["naic"] = policy.get("naic_number")
     return merged
 

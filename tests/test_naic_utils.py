@@ -242,3 +242,17 @@ def test_review_suggests_missing_naic_once_and_honors_an_explicit_clear():
     cleared = apply_policy_overrides(source, {"naic_number": ""})
     assert prepare_extraction_candidate(cleared)["policy"]["naic_number"] is None
     assert source["policy"]["naic_number"] is None
+
+
+def test_dotted_initialism_carrier_name_still_resolves():
+    assert get_naic_for_carrier("G.E.I.C.O.") == "37923"
+    assert resolve_naic_number(carrier_name="G.E.I.C.O.") == "37923"
+
+
+def test_apply_policy_overrides_populates_naic_alias_when_operator_enters_value():
+    from core.application.extraction_review import apply_policy_overrides
+
+    source = {"policy": {"carrier_name": "Unknown Carrier", "naic_number": None}}
+    edited = apply_policy_overrides(source, {"naic_number": "12345"})
+    assert edited["policy"]["naic_number"] == "12345"
+    assert edited["policy"]["naic"] == "12345"
