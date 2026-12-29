@@ -177,7 +177,7 @@ _PENDING_COLUMNS = (
     ("policy", "Policy", "policy_number", "left"),
     ("insured", "Insured", "insured_name", "left"),
     ("servicing", "Servicing", None, "left"),
-    ("letter", "Letter sent", "letter", "left"),
+    ("letter", "Letter prepared", "letter", "left"),
     ("expires", "Expires", "expiration", "left"),
 )
 

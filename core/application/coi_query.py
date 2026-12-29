@@ -176,18 +176,18 @@ def _resolve_selected_vehicle_objs(policy, selected_ids) -> list:
 
 
 def _liability_defaults(policy, payload, *, scheduled: bool) -> tuple[bool, bool]:
-    # Legacy policy flags default to true even on physical-damage-only policies.
-    # When a schedule is present, require evidence for each liability line.
-    if scheduled:
-        return (
-            bool(payload.get("has_general_liability") and payload.get("gl_occurrence_limit")),
-            bool(payload.get("has_auto_liability") and payload.get("liability_limit")),
-        )
-    gl = coverage_include_default(
-        getattr(policy, "has_general_liability", None), payload.get("general_liability_limit")
+    # Legacy ORM flags (Policy.has_general_liability / has_auto_liability)
+    # default to True even on auto-only or empty policies. Always require
+    # extracted coverage evidence (family flag + meaningful limit) for defaults.
+    del policy, scheduled
+    gl_limit = (
+        payload.get("gl_occurrence_limit")
+        or payload.get("general_liability_limit")
+        or payload.get("gl_general_aggregate")
     )
+    gl = coverage_include_default(payload.get("has_general_liability"), gl_limit)
     auto = coverage_include_default(
-        getattr(policy, "has_auto_liability", None), payload.get("liability_limit")
+        payload.get("has_auto_liability"), payload.get("liability_limit")
     )
     if payload.get("has_non_trucking_liability") and not payload.get("has_auto_liability"):
         auto = False

@@ -622,3 +622,21 @@ def test_verify_document_page_checks_issued_and_edited_copies(
     )
     expect(page.locator("[data-verify-stepper] .is-active")).to_contain_text("Review")
     expect(page.locator(".global-errors")).to_have_text("")
+
+
+def test_auto_only_policy_leaves_general_liability_unchecked_on_create_coi(
+    admin_page, base_url, e2e_seed
+):
+    """CA-10 (B01): Auto-only policy must not pre-check GL or bleed Auto limits into GL."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(
+        f"{base_url}/coi/create?policy_id={e2e_seed.policy_id}&holder=Baseline%20Holder%20Co"
+    )
+    gl_checkbox = admin_page.locator('input[name="has_general_liability"]')
+    auto_checkbox = admin_page.locator('input[name="has_auto_liability"]')
+    expect(gl_checkbox).to_be_visible()
+    expect(gl_checkbox).not_to_be_checked()
+    expect(auto_checkbox).to_be_checked()
+    expect(admin_page.locator("#gl-limits-preset")).to_have_count(0)
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)

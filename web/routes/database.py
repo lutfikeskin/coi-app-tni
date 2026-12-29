@@ -933,6 +933,8 @@ def _present_detail(request: Request, context: RequestContext, detail, **kwargs)
         detail,
         bitrix_portal_url=bitrix_portal_url(request.app.state.runtime.settings),
         can_edit=context.has_capability(Capability.POLICY_WRITE),
+        can_compose_no_loss=context.has_capability(Capability.NO_LOSS_COMPOSE),
+        can_compose_cancellation=context.has_capability(Capability.CANCELLATION_COMPOSE),
         **kwargs,
     )
 

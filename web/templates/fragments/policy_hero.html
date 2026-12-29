@@ -16,6 +16,12 @@
       {% if detail.bitrix and detail.bitrix.deal_href %}
       <a class="policy-action" href="{{ detail.bitrix.deal_href }}" target="_blank" rel="noopener">Go to Deal on Bitrix <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
       {% endif %}
+      {% if detail.no_loss_href %}
+      <a class="policy-action" href="{{ detail.no_loss_href }}">No Loss</a>
+      {% endif %}
+      {% if detail.cancellation_href %}
+      <a class="policy-action" href="{{ detail.cancellation_href }}">Cancellation request</a>
+      {% endif %}
       <a class="policy-action is-primary" href="/coi/create?policy_id={{ policy.id }}">Create COI</a>
     </div>
   </div>

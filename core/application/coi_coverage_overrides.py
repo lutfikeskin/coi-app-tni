@@ -42,9 +42,7 @@ def has_meaningful_limit(value: Any) -> bool:
 
 
 def coverage_include_default(policy_flag: Any, limit_value: Any) -> bool:
-    """Default checkbox state: policy flag or a meaningful limit."""
-    if policy_flag is True:
-        return True
+    """Default checkbox state: require an actual extracted limit."""
     if policy_flag is False:
         return False
     return has_meaningful_limit(limit_value)
@@ -59,11 +57,12 @@ def _money_display(value: Any, default: str = "") -> str:
 
 
 def default_gl_limits_choice(policy) -> str:
-    """Pick default Limits preset from resolved coverage limits."""
+    """Pick default Limits preset from resolved GL coverage limits only."""
     limits = format_policy_limits(resolve_policy_limits(policy))
     parts = [
+        limits.get("gl_general_aggregate") or "",
         limits.get("general_liability_limit") or "",
-        limits.get("liability_limit") or "",
+        limits.get("gl_occurrence_limit") or "",
     ]
     blob = " ".join(parts).lower()
     compact = re.sub(r"[\s,$]", "", blob)

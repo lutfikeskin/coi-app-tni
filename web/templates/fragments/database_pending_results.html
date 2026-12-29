@@ -29,7 +29,7 @@
         <span class="ledger-insured"><b>{{ row.insured_name }}</b><small>{{ row.policy_type }}{% if row.carrier %} · {{ row.carrier }}{% endif %}</small></span>
         <span class="ledger-muted">{{ row.servicing_name }}</span>
         <span class="ledger-expires ledger-letter">
-          <span class="ledger-cell-label">Letter</span>
+          <span class="ledger-cell-label">Letter prepared</span>
           <b>{{ row.letter_date }}</b><span class="ledger-rel ledger-rel-{{ row.waiting_tone }}">{{ row.waiting_label }}</span>
           {% if row.letter_count > 1 %}<small class="ledger-letter-count">{{ row.letter_count }} letters</small>{% endif %}
         </span>
@@ -46,7 +46,7 @@
             <div><dt>Status</dt><dd><span class="status-badge status-{{ row.status_key }}">{{ row.status_label }}</span></dd></div>
             <div><dt>Term</dt><dd>{{ row.term }}</dd></div>
             <div><dt>Carrier</dt><dd>{{ row.carrier or "Not recorded" }}</dd></div>
-            <div><dt>Latest letter</dt><dd>{{ row.letter_label }}</dd></div>
+            <div><dt>Latest letter prepared</dt><dd>{{ row.letter_label }}</dd></div>
           </dl>
 
           <div class="ledger-preview-grid ledger-preview-grid-pending">

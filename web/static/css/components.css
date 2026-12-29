@@ -519,9 +519,27 @@
   transform: none;
 }
 
-/* Phones: shell.css hides the topbar, and the bell with it. Show just the
-   bell, over the sticky mobile bar beside the logo, below the open menu. */
+/* Phones: shell.css sets body overflow:auto which breaks sticky on .mobile-bar,
+   so pin .mobile-bar as an opaque fixed bar at top:0, offset .workspace by its
+   52px height, and keep the bell neatly inside the bar instead of floating over
+   scrolled page content. */
 @media (max-width: 820px) {
+  html {
+    scroll-padding-top: 60px;
+  }
+
+  .mobile-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 40;
+  }
+
+  .workspace {
+    padding-top: 52px;
+  }
+
   .topbar {
     position: fixed;
     top: 9px;

@@ -111,6 +111,42 @@ def test_notification_popover_is_full_screen_on_a_phone(admin_page, base_url):
     expect(panel).to_be_hidden()
 
 
+def test_mobile_notification_bell_stays_inside_fixed_mobile_bar_when_scrolled(
+    admin_page, base_url, e2e_seed
+):
+    """CA-10 (B06): scrolling a tall form on 390x844 must not leave the bell floating over content."""
+    page = admin_page
+    errors = attach_console_collector(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{base_url}/coi/create?policy_id={e2e_seed.policy_id}")
+
+    bar = page.locator(".mobile-bar")
+    bell = page.locator("#notification-bell button.topbar-bell-link")
+    expect(bar).to_be_visible()
+    expect(bell).to_be_visible()
+
+    # Before scrolling, page content starts at or below the 52px mobile header bar.
+    bar_top = bar.bounding_box()
+    assert bar_top is not None and abs(bar_top["y"]) <= 1 and bar_top["height"] >= 50
+    content_top = page.locator("#main-content").bounding_box()
+    assert content_top is not None and content_top["y"] >= bar_top["y"] + bar_top["height"] - 1
+
+    # Scroll down a tall form page and confirm the opaque mobile bar stays pinned behind the bell.
+    page.evaluate("window.scrollTo(0, 600)")
+    page.wait_for_timeout(150)
+    assert page.evaluate("window.scrollY") > 200
+    bar_scrolled = bar.bounding_box()
+    bell_scrolled = bell.bounding_box()
+    assert bar_scrolled is not None and bell_scrolled is not None
+    assert abs(bar_scrolled["y"]) <= 1
+    assert bell_scrolled["y"] >= bar_scrolled["y"]
+    assert (
+        bell_scrolled["y"] + bell_scrolled["height"] <= bar_scrolled["y"] + bar_scrolled["height"]
+    )
+    assert bar.evaluate("el => getComputedStyle(el).position") == "fixed"
+    assert not errors
+
+
 def test_notification_popover_loads_without_the_popover_api(admin_page, base_url):
     """Browsers without the Popover API use app.js's fallback; the list still loads."""
     page = admin_page

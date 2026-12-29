@@ -109,3 +109,23 @@ def test_removal_checkbox_enables_cancellation_date(admin_page, base_url, e2e_se
     expect(date_input).to_have_attribute("aria-disabled", "true")
     assert_no_console_errors(errors)
     assert_no_csrf_json_error(admin_page)
+
+
+@pytest.mark.parametrize("path", ("/cancellation/create", "/no-loss/create"))
+def test_letter_forms_leave_missing_policy_fields_blank_not_none(
+    admin_page, base_url, e2e_seed, path
+):
+    """CA-10 (B02): null address/NAIC fields must never render literal 'None'."""
+    errors = attach_console_collector(admin_page)
+    admin_page.goto(f"{base_url}{path}?policy_id={e2e_seed.cancellation_policy_id}")
+    for name in (
+        "insured_state_code",
+        "insured_address",
+        "insured_zip",
+        "insured_city",
+        "naic_number",
+    ):
+        value = admin_page.locator(f'input[name="{name}"]').input_value()
+        assert value != "None", f"{path} rendered literal 'None' in {name}"
+    assert_no_console_errors(errors)
+    assert_no_csrf_json_error(admin_page)

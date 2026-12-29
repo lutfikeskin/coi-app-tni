@@ -176,6 +176,8 @@ class PolicyDetailView:
     assignment_href: str = ""
     # Section Edit links render only for people who may save the edit.
     can_edit: bool = False
+    no_loss_href: str = ""
+    cancellation_href: str = ""
     initial: str = "?"
     effective_label: str = "—"
     expiration_label: str = "—"
@@ -1415,6 +1417,8 @@ def present_policy_detail(
     notice_tone: str = "success",
     bitrix_portal_url: str = "",
     can_edit: bool = False,
+    can_compose_no_loss: bool = False,
+    can_compose_cancellation: bool = False,
     today: date | None = None,
 ) -> PolicyDetailView:
     if back_href.startswith("/policies/process/jobs/") and back_href.endswith("/review"):
@@ -1443,6 +1447,10 @@ def present_policy_detail(
         servicing_contact=_present_servicing_contact(policy),
         assignment_href=f"/database/needs-customer-assignment/{policy.id}",
         can_edit=can_edit,
+        no_loss_href=f"/no-loss/create?policy_id={policy.id}" if can_compose_no_loss else "",
+        cancellation_href=(
+            f"/cancellation/create?policy_id={policy.id}" if can_compose_cancellation else ""
+        ),
         initial=(policy.insured_name or "?").strip()[:1].upper() or "?",
         effective_label=_slash_date(policy.effective_date),
         expiration_label=_slash_date(policy.expiration_date),
