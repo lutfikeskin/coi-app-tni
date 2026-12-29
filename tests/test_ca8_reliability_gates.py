@@ -1084,6 +1084,35 @@ def test_declined_first_vehicle_does_not_suppress_purchased_later_vehicle_covera
     assert "COLL" not in codes
 
 
+def test_um_bi_before_later_primary_bi_does_not_suppress_auto_liab_bi_signal():
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    class _UmBeforeBiProcessor:
+        def get_page_count(self):
+            return 1
+
+        def extract_text(self, indices):
+            filler = " " * 120
+            return (
+                "Uninsured Motorist Bodily Injury 100,000 / 300,000\n"
+                f"Policy Notes:{filler}\n"
+                "Bodily Injury Liability 1,000,000"
+            )
+
+    signals = collect_coverage_text_signals(_UmBeforeBiProcessor(), "commercial_auto")
+    coverages = [
+        {
+            "coverage_code": "UM_BI",
+            "limits": {"per_person": 100000, "per_accident": 300000},
+            "deductible": None,
+        }
+    ]
+    warnings = audit_coverage_signal_gaps(signals, coverages)
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert "AUTO_LIAB_BI" in codes
+    assert "UM_CSL" not in codes
+
+
 def test_repaired_statutory_coverage_clears_stale_coverage_signal_omission():
     # Pre-verification audit recorded a missing statutory UM_CSL signal when the
     # original extraction had guessed numeric limits; after targeted verification

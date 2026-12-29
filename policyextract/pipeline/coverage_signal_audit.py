@@ -54,22 +54,29 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
                 continue
             chosen_match: re.Match[str] | None = None
             chosen_declined = True
+            chosen_actionable = False
             for pattern in entry.get("audit_patterns") or []:
                 for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+                    um_bi_only = code == "AUTO_LIAB_BI" and _match_is_um_uim_bodily_injury(
+                        text, match.start(), match.end()
+                    )
                     declined = _line_indicates_declined(
                         text,
                         match.start(),
                         match.end(),
                         boundary_patterns=all_audit_patterns,
                     )
+                    actionable = not declined and not um_bi_only
                     if chosen_match is None:
                         chosen_match = match
                         chosen_declined = declined
-                    if not declined:
+                        chosen_actionable = actionable
+                    if actionable:
                         chosen_match = match
                         chosen_declined = False
+                        chosen_actionable = True
                         break
-                if chosen_match is not None and not chosen_declined:
+                if chosen_actionable:
                     break
             if chosen_match is None:
                 continue
@@ -189,6 +196,18 @@ def _is_declined_signal(signal: dict[str, Any]) -> bool:
     clause = _CLAUSE_SPLIT_RE.split(matched_text, maxsplit=1)[0]
     normalized = re.sub(r"\s+", " ", clause).strip()
     return bool(normalized and _DECLINED_SIGNAL_RE.search(normalized))
+
+
+def _match_is_um_uim_bodily_injury(text: str, start: int, end: int) -> bool:
+    """Return True when a Bodily Injury match sits inside a UM/UIM Bodily Injury phrase."""
+    window_start = max(0, start - 36)
+    window = text[window_start:end]
+    rel_start = start - window_start
+    rel_end = end - window_start
+    return any(
+        um.start() <= rel_start and um.end() >= rel_end
+        for um in _UM_UIM_BI_PHRASE_RE.finditer(window)
+    )
 
 
 def _is_um_uim_bodily_injury_only(signal: dict[str, Any], expected_codes: list[str]) -> bool:
