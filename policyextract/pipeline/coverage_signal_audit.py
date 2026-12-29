@@ -42,6 +42,9 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
     if not vocabulary:
         return []
 
+    all_audit_patterns = tuple(
+        pattern for entry in vocabulary.values() for pattern in (entry.get("audit_patterns") or [])
+    )
     signals: list[dict[str, Any]] = []
     seen: set[tuple[str, int]] = set()
     for page_index, text in _page_texts(processor):
@@ -61,7 +64,10 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
                         "label": code,
                         "matched_text": _compact_match_text(text, match.start(), match.end()),
                         "declined_in_source": _line_indicates_declined(
-                            text, match.start(), match.end()
+                            text,
+                            match.start(),
+                            match.end(),
+                            boundary_patterns=all_audit_patterns,
                         ),
                         "page_index": page_index,
                         "confidence": "medium",
@@ -101,15 +107,66 @@ _UM_EXPLICIT_CSL_RE = re.compile(
 )
 
 
-def _line_indicates_declined(text: str, start: int, end: int) -> bool:
-    """Return True only when the matched coverage's own line/clause marks it declined."""
+def _line_indicates_declined(
+    text: str,
+    start: int,
+    end: int,
+    *,
+    boundary_patterns: tuple[str, ...] = (),
+) -> bool:
+    """Return True only when the matched coverage's own line/clause marks it declined.
+
+    Stops before any subsequent coverage label on the same line so multi-column
+    rows like ``Comprehensive $500 deductible Collision rejected`` do not let a
+    later coverage's rejection suppress an earlier coverage's omission audit.
+    """
     line_end = text.find("\n", end)
     if line_end == -1:
         line_end = len(text)
     tail = text[start:line_end]
     clause = _CLAUSE_SPLIT_RE.split(tail, maxsplit=1)[0]
+    match_end = end - start
+    # Keep "Uninsured/Underinsured Motorist Bodily Injury" intact before looking
+    # for the next coverage column on the same line.
+    um_bi_match = _UM_UIM_BI_PHRASE_RE.match(clause)
+    if um_bi_match and um_bi_match.end() > match_end:
+        match_end = um_bi_match.end()
+    after_match = clause[match_end:]
+    if boundary_patterns and after_match:
+        earliest_next = len(after_match)
+        for pattern in boundary_patterns:
+            next_match = re.search(pattern, after_match, flags=re.IGNORECASE)
+            if next_match and next_match.start() < earliest_next:
+                earliest_next = next_match.start()
+        clause = clause[: match_end + earliest_next]
     normalized = re.sub(r"\s+", " ", clause).strip()
     return bool(normalized and _DECLINED_SIGNAL_RE.search(normalized))
+
+
+def signal_omission_still_unresolved(
+    entry: dict[str, Any],
+    coverages: list[dict[str, Any]],
+) -> bool:
+    """Re-check a recorded coverage_signal_audit omission against current coverages.
+
+    Prevents stale pre-verification omissions from forcing REVIEW after targeted
+    verification repairs the missing coverage or limit.
+    """
+    reason = entry.get("reason")
+    if reason not in {"missing_coverage", "missing_limit"}:
+        return False
+    expected_codes = [code for code in entry.get("expected_codes") or [] if isinstance(code, str)]
+    if not expected_codes:
+        return True
+    coverage_rows = [row for row in (coverages or []) if isinstance(row, dict)]
+    matching_rows = [
+        row
+        for row in coverage_rows
+        if any(_row_satisfies_expected_code(row, code, entry) for code in expected_codes)
+    ]
+    if reason == "missing_coverage":
+        return not matching_rows
+    return not matching_rows or not any(_has_any_limit(row) for row in matching_rows)
 
 
 def _is_declined_signal(signal: dict[str, Any]) -> bool:

@@ -40,6 +40,7 @@ from policyextract.ontology.registry import (
     is_coverage_allowed_for_policy_type,
 )
 from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
+from policyextract.pipeline.coverage_signal_audit import signal_omission_still_unresolved
 from policyextract.providers.base import (
     PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
     VERIFICATION_INCOMPLETE_CODE,
@@ -1135,11 +1136,17 @@ def validate_coverage_signal_omissions(
     grounding = as_dict(audit.get("field_grounding"))
     if grounding.get("text_available") is False:
         return
+    coverages = [row for row in as_list(result.get("coverages")) if isinstance(row, dict)]
     for index, entry in enumerate(as_list(audit.get("coverage_signal_audit"))):
-        if isinstance(entry, Mapping) and entry.get("reason") in {
-            "missing_coverage",
-            "missing_limit",
-        }:
+        if (
+            isinstance(entry, Mapping)
+            and entry.get("reason")
+            in {
+                "missing_coverage",
+                "missing_limit",
+            }
+            and signal_omission_still_unresolved(dict(entry), coverages)
+        ):
             findings.append(
                 finding(
                     "COVERAGE_SIGNAL_OMISSION",

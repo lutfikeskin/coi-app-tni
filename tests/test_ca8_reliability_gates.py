@@ -1039,3 +1039,90 @@ def test_singular_underlying_policy_excess_document_is_blocked_from_business_aut
         "Note: Underlying policy for Umbrella"
     )
     assert infer_policy_type_hint(ba_doc) == "commercial_auto"
+
+
+def test_same_line_later_coverage_rejection_does_not_suppress_earlier_coverage():
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    class _SameLineMultiColumnProcessor:
+        def get_page_count(self):
+            return 1
+
+        def extract_text(self, indices):
+            return (
+                "Comprehensive $500 deductible Collision rejected\n"
+                "Uninsured Motorist Bodily Injury: Rejected"
+            )
+
+    signals = collect_coverage_text_signals(_SameLineMultiColumnProcessor(), "commercial_auto")
+    warnings = audit_coverage_signal_gaps(signals, coverages=[])
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert "COMP" in codes
+    assert "COLL" not in codes
+    assert "UM_CSL" not in codes
+
+
+def test_repaired_statutory_coverage_clears_stale_coverage_signal_omission():
+    # Pre-verification audit recorded a missing statutory UM_CSL signal when the
+    # original extraction had guessed numeric limits; after targeted verification
+    # replaces it with an amountless statutory UM_BI row, validation must clear
+    # COVERAGE_SIGNAL_OMISSION instead of keeping a stale REVIEW finding.
+    payload = _base_ca_payload(
+        coverages=[
+            {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1000000}},
+            {
+                "coverage_code": "UM_BI",
+                "limits": {},
+                "deductible": None,
+                "limit_descriptor": "Statutory",
+            },
+        ]
+    )
+    payload["extraction_audit"] = {
+        "field_grounding": {"text_available": True, "fields": []},
+        "coverage_signal_audit": [
+            {
+                "severity": "warning",
+                "reason": "missing_coverage",
+                "signal_id": "um_csl:0:0",
+                "label": "UM_CSL",
+                "expected_codes": ["UM_CSL"],
+                "matched_text": "Uninsured Motorist Statutory",
+                "page_index": 0,
+                "confidence": "medium",
+            }
+        ],
+    }
+    validated = validate_commercial_auto(payload)
+    assert "COVERAGE_SIGNAL_OMISSION" not in _finding_codes(validated)
+
+    # An unrepaired missing_limit omission still triggers COVERAGE_SIGNAL_OMISSION.
+    payload["extraction_audit"]["coverage_signal_audit"].append(
+        {
+            "severity": "warning",
+            "reason": "missing_limit",
+            "signal_id": "auto_liab_csl:0:1",
+            "label": "AUTO_LIAB_CSL",
+            "expected_codes": ["AUTO_LIAB_CSL"],
+            "matched_text": "Auto Liability $1,000,000",
+            "page_index": 0,
+            "confidence": "medium",
+        }
+    )
+    # AUTO_LIAB_CSL already has a limit -> still resolved; COMP missing -> still flagged.
+    payload["extraction_audit"]["coverage_signal_audit"].append(
+        {
+            "severity": "warning",
+            "reason": "missing_coverage",
+            "signal_id": "comp:0:2",
+            "label": "COMP",
+            "expected_codes": ["COMP"],
+            "matched_text": "Comprehensive $500 deductible",
+            "page_index": 0,
+            "confidence": "medium",
+        }
+    )
+    revalidated = validate_commercial_auto(payload)
+    omission_findings = [f for f in revalidated.findings if f.code == "COVERAGE_SIGNAL_OMISSION"]
+    assert len(omission_findings) == 1
+    assert omission_findings[0].field_path == "extraction_audit.coverage_signal_audit[2]"
