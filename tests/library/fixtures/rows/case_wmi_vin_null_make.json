@@ -80,7 +80,6 @@
       "uncheckable": 0
      },
      "observed_flags": [
-      "vin_check_digit_mismatch",
       "grounding_not_found:vehicles[0].vin"
      ],
      "rejected_coverages": 0,
@@ -91,7 +90,7 @@
       "provider": "replay",
       "retry_count": 0
      },
-     "signal_warnings": 1,
+     "signal_warnings": 0,
      "strategy": {
       "document_kind_hint": "native",
       "extraction_strategy": "ONE_SHOT",
@@ -170,15 +169,6 @@
         "total_tokens": 0
        }
       }
-     },
-     "vin_quality": {
-      "check_digit_mismatch_count": 1,
-      "check_digit_mismatch_entities": [
-       "vehicle[0]"
-      ],
-      "checked_count": 1,
-      "synthetic_repeating_count": 0,
-      "synthetic_repeating_entities": []
      }
     },
     "requested_policy_type": "commercial_auto",

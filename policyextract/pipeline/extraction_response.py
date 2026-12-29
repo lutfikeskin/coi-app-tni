@@ -121,7 +121,11 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
     raw_policies = raw_data.get("policies")
     policies = raw_policies if isinstance(raw_policies, list) else []
     policy_rows = [p for p in policies if isinstance(p, dict)]
-    aggregated_limits = _aggregate_coi_limits(policy_rows)
+    # Isolate the flattened policy summary to the primary (first) policy row so
+    # fields and limits from sibling policies in a multi-policy COI are never
+    # scrambled together. All policy rows remain intact under coi_summary.policies.
+    primary_rows = policy_rows[:1]
+    aggregated_limits = _aggregate_coi_limits(primary_rows)
     # Empty ACORD section headings are not selected benefits. Keep malformed
     # rows with an amount, descriptor, or invalid limits container so validation
     # can explain the problem.
@@ -162,7 +166,7 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
         or has_capability(classified_policy_type, COI_GENERAL_LIABILITY_LINE)
         or any(
             isinstance(row.get("policy_type"), str) and "general" in row["policy_type"].lower()
-            for row in policy_rows
+            for row in primary_rows
         )
     )
     has_auto = bool(
@@ -170,17 +174,17 @@ def normalize_coi_result(raw_data: dict, fallback_classification: dict) -> dict:
         or has_capability(classified_policy_type, COI_AUTO_LINE)
         or any(
             isinstance(row.get("policy_type"), str) and "auto" in row["policy_type"].lower()
-            for row in policy_rows
+            for row in primary_rows
         )
     )
 
     normalized_policy = {
-        "carrier_name": _pick_first_nonempty(policy_rows, "carrier_name"),
-        "underwriter_name": _pick_first_nonempty(policy_rows, "underwriter_name"),
-        "naic_number": _pick_first_nonempty(policy_rows, "naic_number"),
-        "policy_number": _pick_first_nonempty(policy_rows, "policy_number"),
-        "effective_date": _pick_first_nonempty(policy_rows, "effective_date"),
-        "expiration_date": _pick_first_nonempty(policy_rows, "expiration_date"),
+        "carrier_name": _pick_first_nonempty(primary_rows, "carrier_name"),
+        "underwriter_name": _pick_first_nonempty(primary_rows, "underwriter_name"),
+        "naic_number": _pick_first_nonempty(primary_rows, "naic_number"),
+        "policy_number": _pick_first_nonempty(primary_rows, "policy_number"),
+        "effective_date": _pick_first_nonempty(primary_rows, "effective_date"),
+        "expiration_date": _pick_first_nonempty(primary_rows, "expiration_date"),
         "insured_name": _clean_text(insured_section.get("name")),
         "insured_address": parsed_insured_address["address"],
         "insured_city": insured_city,

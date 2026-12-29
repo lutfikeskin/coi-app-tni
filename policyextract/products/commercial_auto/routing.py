@@ -46,7 +46,7 @@ _BUSINESS_AUTO_CO_SIGNAL = "covered autos"
 _BUSINESS_AUTO_FALLBACK_BLOCKERS = (
     "schedule of underlying",
     "underlying insurance",
-    "underlying polic",
+    "underlying policies",
     "excess liability",
     "follow form",
 )

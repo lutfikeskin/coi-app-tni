@@ -52,10 +52,14 @@ from policyextract.validation.rules import (
     AMBIGUOUS_DOCUMENT_TYPES,
     MULTIPLE_POLICIES_DETECTED,
     validate_classifier_disagreement,
+    validate_coverage_signal_omissions,
     validate_liability_conflicts,
     validate_malformed_rows,
     validate_pipeline_audit_findings,
+    validate_premium_anomaly,
     validate_product_disagreement,
+    validate_scanned_document_ungrounded,
+    validate_ungrounded_critical_fields,
 )
 
 from .cache_version import (
@@ -266,13 +270,16 @@ class ExtractionPipeline:
             duration_ms=_elapsed_ms(lookup_started),
         )
         if cache_hit:
+            validation_profile = self._validation_profile_for_cached_result(
+                cached_result, ctx, cached_profile
+            )
             if isinstance(cached_result, dict):
                 self._apply_cached_classification(cached_result, ctx)
-                self._mark_cached_verification(cached_result, cached_profile)
+                self._mark_cached_verification(cached_result, validation_profile)
             self._apply_deterministic_validation(
                 cached_result,
                 ctx,
-                cached_profile,
+                validation_profile,
             )
             outcome = cache_hit_outcome(self._observer, cached_result, ctx, page_count, started_at)
             self._finish_run(
@@ -480,6 +487,15 @@ class ExtractionPipeline:
                 if malformed_rows:
                     endorsement_audit["malformed_rows"] = malformed_rows
                 schema_flags = list(ctx.usage_metadata.get("schema_quality_flags") or [])
+                if (
+                    strategy_decision.signals.file_valid
+                    and strategy_decision.signals.document_kind_hint == "scanned"
+                ):
+                    early_text = processor.early_page_text_lower()
+                    if (
+                        not isinstance(early_text, str) or not early_text.strip()
+                    ) and "grounding_uncheckable_no_text" not in schema_flags:
+                        schema_flags.append("grounding_uncheckable_no_text")
                 if schema_flags:
                     endorsement_audit["quality_flags"] = schema_flags
                 final_result = {
@@ -546,6 +562,8 @@ class ExtractionPipeline:
 
             # Validation must use the profile selected by routing.  The
             # provider payload is evidence, not a new routing decision.
+            if profile is None and isinstance(final_result, dict):
+                final_result.setdefault("extraction_audit", {})["validation_unscoped"] = True
             initial_validation = self._apply_deterministic_validation(final_result, ctx, profile)
             self._run_targeted_verification(
                 final_result,
@@ -912,6 +930,31 @@ class ExtractionPipeline:
             profile = get_product_profile(policy_type)
         return profile
 
+    def _validation_profile_for_cached_result(
+        self,
+        cached_result: dict | None,
+        ctx: ExtractionContext,
+        cached_profile,
+    ):
+        """Resolve the validator profile so cache hits match the live run's validation scope."""
+        if ctx.user_selected_policy_type or not isinstance(cached_result, dict):
+            return cached_profile
+        audit = cached_result.get("extraction_audit")
+        if isinstance(audit, Mapping) and audit.get("validation_unscoped") is True:
+            return None
+        recorded = cached_result.get(PRODUCT_MODULE_KEY)
+        if isinstance(recorded, Mapping) and isinstance(recorded.get(PRODUCED_BY_KEY), Mapping):
+            producer_product = recorded[PRODUCED_BY_KEY].get("product")
+            if isinstance(producer_product, str) and producer_product:
+                cls = cached_result.get("classification")
+                doc_type = cls.get("document_type") if isinstance(cls, Mapping) else None
+                producer_profile = get_product_profile(
+                    producer_product, doc_type
+                ) or get_product_profile(producer_product)
+                if producer_profile is not None:
+                    return producer_profile
+        return cached_profile
+
     @staticmethod
     def _pipeline_validation_findings(
         final_result: dict,
@@ -927,6 +970,10 @@ class ExtractionPipeline:
         if include_shared_rules:
             validate_product_disagreement(final_result, ctx, findings)
             validate_malformed_rows(final_result, findings)
+            validate_ungrounded_critical_fields(final_result, findings)
+            validate_coverage_signal_omissions(final_result, findings)
+            validate_premium_anomaly(final_result, findings)
+            validate_scanned_document_ungrounded(final_result, findings)
             cls = final_result.get("classification")
             cls_map = cls if isinstance(cls, dict) else {}
             doc = str(cls_map.get("document_type") or "").strip().lower()
@@ -958,9 +1005,24 @@ class ExtractionPipeline:
                         message=AMBIGUOUS_DOCUMENT_TYPE,
                     )
                 )
-            if (
-                source not in {"coi_summary", "endorsement_summary"}
-                and doc not in {"certificate_of_insurance", "memorandum", "endorsement"}
+            if source == "coi_summary" or doc in {"certificate_of_insurance", "memorandum"}:
+                coi_summary = final_result.get("coi_summary")
+                coi_policies = (
+                    coi_summary.get("policies") if isinstance(coi_summary, Mapping) else None
+                )
+                if isinstance(coi_policies, list) and len(coi_policies) > 1:
+                    findings.append(
+                        ValidationFinding(
+                            severity="WARNING",
+                            code="MULTIPLE_POLICIES_DETECTED",
+                            field_path="coi_summary.policies",
+                            entity_key="coi_summary[0]",
+                            message=MULTIPLE_POLICIES_DETECTED,
+                        )
+                    )
+            elif (
+                source != "endorsement_summary"
+                and doc != "endorsement"
                 and (
                     bool(audit_map.get("multiple_policies_detected"))
                     or "multiple_policies" in (audit_map.get("quality_flags") or [])

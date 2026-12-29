@@ -20,6 +20,7 @@ import random
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Any
 
@@ -69,6 +70,7 @@ _DECISION_TIMEOUT_SECONDS = 10.0
 _API_VERSION = "v1beta"
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 _UPLOAD_MAX_RETRIES = 2
+_MAX_RETRIES_BY_CORRELATION = 10_000
 
 _SDK_TYPES_LOCK = threading.Lock()
 _sdk_types_built = False
@@ -272,7 +274,19 @@ class GeminiProvider:
         self._documents: dict[str, Any] = {}
         self._call_state = threading.local()
         self._retries_lock = threading.Lock()
-        self._retries_by_correlation: dict[str, int] = {}
+        self._retries_by_correlation: OrderedDict[str, int] = OrderedDict()
+
+    def _record_correlation_retries(self, correlation_id: str, attempt: int) -> None:
+        with self._retries_lock:
+            retries = self._retries_by_correlation
+            retries[correlation_id] = retries.get(correlation_id, 0) + attempt
+            if isinstance(retries, OrderedDict):
+                retries.move_to_end(correlation_id)
+                while len(retries) > _MAX_RETRIES_BY_CORRELATION:
+                    retries.popitem(last=False)
+            else:
+                while len(retries) > _MAX_RETRIES_BY_CORRELATION:
+                    retries.pop(next(iter(retries)), None)
 
     def retries_for(self, correlation_id: str) -> int:
         """Return retries across every provider call belonging to one run."""
@@ -610,10 +624,7 @@ class GeminiProvider:
                 attempt += 1
 
         elapsed_ms = int((time.perf_counter() - started_at) * 1000)
-        with self._retries_lock:
-            self._retries_by_correlation[correlation_id] = (
-                self._retries_by_correlation.get(correlation_id, 0) + attempt
-            )
+        self._record_correlation_retries(correlation_id, attempt)
 
         if response is None:
             error_message = self._error_summary(last_error) if last_error else "LLM call failed"

@@ -81,20 +81,58 @@ def _has_any_limit(row: dict) -> bool:
     return bool(descriptor and str(descriptor).strip().lower() not in {"null", "none"})
 
 
-def _row_satisfies_expected_code(row: dict, expected_code: str) -> bool:
+_DECLINED_SIGNAL_RE = re.compile(
+    r"\b(?:not\s+covered|no\s+cov(?:erage)?|rejected|declined|waived|not\s+selected|not\s+purchased|excluded)\b",
+    flags=re.IGNORECASE,
+)
+_UM_UIM_BI_PHRASE_RE = re.compile(
+    r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim)\s+bodily\s+injury\b",
+    flags=re.IGNORECASE,
+)
+_STANDALONE_BI_RE = re.compile(r"\b(?:bodily\s+injury|bi\s+liability)\b", flags=re.IGNORECASE)
+_UM_EXPLICIT_CSL_RE = re.compile(
+    r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim)\b(?:\s+[a-z0-9/$,.-]+){0,4}\s+(?:combined\s+single\s+limit|csl)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_declined_signal(signal: dict[str, Any]) -> bool:
+    matched_text = str(signal.get("matched_text") or "")
+    return bool(matched_text and _DECLINED_SIGNAL_RE.search(matched_text))
+
+
+def _is_um_uim_bodily_injury_only(signal: dict[str, Any], expected_codes: list[str]) -> bool:
+    """True when an AUTO_LIAB_BI match only came from 'Uninsured/Underinsured Motorist Bodily Injury'."""
+    if expected_codes != ["AUTO_LIAB_BI"]:
+        return False
+    matched_text = str(signal.get("matched_text") or "")
+    if not _UM_UIM_BI_PHRASE_RE.search(matched_text):
+        return False
+    remainder = _UM_UIM_BI_PHRASE_RE.sub(" ", matched_text)
+    return not _STANDALONE_BI_RE.search(remainder)
+
+
+def _row_satisfies_expected_code(
+    row: dict,
+    expected_code: str,
+    signal: dict[str, Any] | None = None,
+) -> bool:
     code = row.get("coverage_code")
     if code == expected_code:
         return True
     if expected_code == "AUTO_LIAB_BI" and code == "AUTO_LIAB_CSL":
         return True
-    # A statutory UM/UIM row without amounts carries the benefit the text names. A
-    # UM_BI/UIM_BI row with amounts still raises the gap, so amounts taken from law
-    # instead of the page keep reaching the statutory verifier check.
-    return (
-        expected_code in {"UM_CSL", "UIM_CSL"}
-        and code == expected_code.replace("_CSL", "_BI")
-        and is_amountless_statutory_row(row)
-    )
+    if expected_code in {"UM_CSL", "UIM_CSL"} and code == expected_code.replace("_CSL", "_BI"):
+        matched = str((signal or {}).get("matched_text") or "").lower()
+        # A statutory UM/UIM row without amounts carries the benefit the text names. A
+        # UM_BI/UIM_BI row with amounts still raises the gap when the text says statutory,
+        # so amounts taken from law instead of the page keep reaching the statutory verifier check.
+        if "statutory" in matched or "state minimum" in matched:
+            return is_amountless_statutory_row(row)
+        # Explicit CSL wording tied to the UM/UIM phrase requires UM_CSL/UIM_CSL;
+        # general UM/UIM Bodily Injury text is legitimately satisfied by UM_BI/UIM_BI.
+        return not _UM_EXPLICIT_CSL_RE.search(matched)
+    return False
 
 
 def audit_coverage_signal_gaps(
@@ -111,10 +149,12 @@ def audit_coverage_signal_gaps(
         expected_codes = [
             code for code in signal.get("expected_codes") or [] if isinstance(code, str)
         ]
+        if _is_declined_signal(signal) or _is_um_uim_bodily_injury_only(signal, expected_codes):
+            continue
         matching_rows = [
             row
             for row in coverage_rows
-            if any(_row_satisfies_expected_code(row, code) for code in expected_codes)
+            if any(_row_satisfies_expected_code(row, code, signal) for code in expected_codes)
         ]
         if not matching_rows:
             warnings.append(

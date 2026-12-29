@@ -53,11 +53,12 @@ VIN_B = "2T1BURHE5JC000001"
 SHORT_VIN = "AB12345"
 LIMIT_KEYS = ("per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate")
 
-# Re-frozen after M1: unmapped rejection reasons in rejected_coverages emit
-# UNMAPPED_REJECTION_REASON (WARNING) instead of being silently ignored.
+# Re-frozen after CA-8: Commercial Auto MISSING_CARRIER_NAME, full-policy
+# EMPTY_COVERAGES, VIN_CHECK_DIGIT_MISMATCH, SYNTHETIC_VIN, INVALID_LIMIT_ORDER,
+# multi-policy COI MULTIPLE_POLICIES_DETECTED, and grounding/signal/premium/scanned gates.
 FROZEN_MATRIX_DIGESTS = {
-    "commercial_auto": "da246303b08ffda8c93359f1e7f9eac2a8916eb9b7413fdd1a996a9deb5499fc",
-    "personal_auto": "d9d33377f2b83d64dc611a205826d0c9cf2d5eddd04b1606c5effe09d8b7d69e",
+    "commercial_auto": "9e0100f701692bb6e6787e3b4c889a9d660ee73cf90f4911a6c847ec23faba06",
+    "personal_auto": "7397aee0a61ea55a0d57d1882c429706901157c6ab627fcb98c8b3ffa4557f63",
 }
 
 

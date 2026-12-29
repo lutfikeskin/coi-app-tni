@@ -261,6 +261,23 @@ DRIVER_SCHEMA = {
     },
 }
 
+ADDITIONAL_POLICIES_SCHEMA = {
+    "type": "ARRAY",
+    "nullable": True,
+    "description": (
+        "Populate only when the document contains additional distinct policies "
+        "(different policy numbers) beyond the primary policy; otherwise null."
+    ),
+    "items": {
+        "type": "OBJECT",
+        "properties": {
+            "policy_number": _nstr(),
+            "policy_type": _nstr(),
+            "carrier_name": _nstr(),
+        },
+    },
+}
+
 
 def build_complete_policy_schema(policy_type: str | None) -> dict:
     """Return the response schema scoped to the given policy type.

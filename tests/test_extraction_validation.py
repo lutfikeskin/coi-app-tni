@@ -363,7 +363,14 @@ def test_personal_auto_validation_catches_missing_and_unparseable_dates():
             "expiration_date": "",
         },
         "vehicles": [],
-        "coverages": [],
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_BI",
+                "family": "auto_liability",
+                "limit_structure": "split",
+                "limits": {"per_person": 100000, "per_accident": 300000},
+            }
+        ],
     }
     missing_result = profile.validate_result(missing_dates)
     assert {f.code for f in missing_result} == {
@@ -449,7 +456,14 @@ def _personal_auto_declarations_payload(**policy_overrides):
         },
         "policy": policy,
         "vehicles": [],
-        "coverages": [],
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_BI",
+                "family": "auto_liability",
+                "limit_structure": "split",
+                "limits": {"per_person": 100000, "per_accident": 300000},
+            }
+        ],
     }
 
 
@@ -582,7 +596,14 @@ def _commercial_auto_declarations_payload(**policy_overrides):
         },
         "policy": policy,
         "vehicles": [],
-        "coverages": [],
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 1000000},
+            }
+        ],
         "extraction_audit": {"rejected_coverages": []},
     }
 
@@ -733,10 +754,14 @@ def test_observe_vin_quality_flags_is_observe_only_and_never_blocks():
     ]
     before = deepcopy(payload)
 
-    # Validation itself never blocks or warns on ISO 3779 mismatch / synthetic repeating VINs.
+    # Validation flags ISO 3779 check-digit mismatches and synthetic repeating VINs
+    # as WARNING (REVIEW), never silently PASSing and never hard-BLOCKing.
     val_result = validate_commercial_auto(payload)
-    assert list(val_result) == []
-    assert derive_system_review_disposition(True, val_result).disposition == "PASS"
+    assert {(f.code, f.severity) for f in val_result} == {
+        ("VIN_CHECK_DIGIT_MISMATCH", "WARNING"),
+        ("SYNTHETIC_VIN", "WARNING"),
+    }
+    assert derive_system_review_disposition(True, val_result).disposition == "REVIEW"
 
     observed = observe_vin_quality_flags(payload)
     assert payload == before

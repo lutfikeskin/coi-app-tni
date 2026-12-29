@@ -155,10 +155,17 @@ def _parse_grounding_date(value: Any) -> date | None:
     return None
 
 
+def _day_ordinal_suffix(day: int) -> str:
+    if 11 <= (day % 100) <= 13:
+        return "th"
+    return {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+
+
 def _date_search_variants(value: date) -> tuple[str, ...]:
     """Generate common printed date representations for a calendar date."""
     y, m, d = value.year, value.month, value.day
     yy = y % 100
+    d_ord = f"{d}{_day_ordinal_suffix(d)}"
     variants: list[str] = [
         f"{y:04d}-{m:02d}-{d:02d}",
         f"{y:04d}/{m:02d}/{d:02d}",
@@ -189,12 +196,16 @@ def _date_search_variants(value: date) -> tuple[str, ...]:
             (
                 f"{month_name} {d}, {y:04d}",
                 f"{month_name} {d:02d}, {y:04d}",
+                f"{month_name} {d_ord}, {y:04d}",
                 f"{month_name}. {d}, {y:04d}",
                 f"{month_name}. {d:02d}, {y:04d}",
+                f"{month_name}. {d_ord}, {y:04d}",
                 f"{month_name} {d} {y:04d}",
                 f"{month_name} {d:02d} {y:04d}",
+                f"{month_name} {d_ord} {y:04d}",
                 f"{d} {month_name} {y:04d}",
                 f"{d:02d} {month_name} {y:04d}",
+                f"{d_ord} {month_name} {y:04d}",
                 f"{d:02d}-{month_name}-{y:04d}",
                 f"{d}-{month_name}-{y:04d}",
                 f"{d:02d}-{month_name}-{yy:02d}",

@@ -938,8 +938,11 @@ def test_assembly_records_observe_only_vin_quality_without_blocking():
     assert "1HGCM82693A004352" not in str(result["extraction_audit"]["vin_quality"])
 
     validation = validate_commercial_auto(result)
-    assert list(validation) == []
-    assert derive_system_review_disposition(True, validation).disposition == "PASS"
+    assert {(f.code, f.severity) for f in validation} == {
+        ("SYNTHETIC_VIN", "WARNING"),
+        ("VIN_CHECK_DIGIT_MISMATCH", "WARNING"),
+    }
+    assert derive_system_review_disposition(True, validation).disposition == "REVIEW"
 
 
 def test_custom_product_profile_preserves_product_data_through_postprocess_and_assembly():

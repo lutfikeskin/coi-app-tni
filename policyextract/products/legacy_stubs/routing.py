@@ -42,5 +42,15 @@ BOP_HINT = PolicyTextHint(
 
 UMBRELLA_HINT = PolicyTextHint(
     policy_type="umbrella",
-    phrase_groups=(("umbrella",),),
+    phrase_groups=(
+        (
+            "umbrella policy",
+            "umbrella liability",
+            "commercial umbrella",
+            "personal umbrella",
+            "umbrella declarations",
+            "umbrella coverage",
+            "excess umbrella",
+        ),
+    ),
 )

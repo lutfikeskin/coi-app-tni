@@ -44,7 +44,14 @@ def _base_result(**policy_overrides):
         },
         "policy": policy,
         "vehicles": [{"vin": "1HGCM82633A004352", "year": 2022}],
-        "coverages": [],
+        "coverages": [
+            {
+                "coverage_code": "AUTO_LIAB_CSL",
+                "family": "auto_liability",
+                "limit_structure": "csl",
+                "limits": {"combined_single_limit": 1000000},
+            }
+        ],
         "extraction_audit": {"rejected_coverages": []},
     }
 
@@ -177,10 +184,13 @@ def test_grounding_flags_missing_values_in_native_text_observe_only():
     assert "grounding_not_found:expiration_date" in flags
     assert "grounding_not_found:insured_name" in flags
     assert "grounding_not_found:vehicles[0].vin" in flags
-    # Observe-only: never blocks deterministic validation.
+    # High-precision critical fields missing in native text route to REVIEW, never BLOCK.
     validation = validate_commercial_auto(result)
-    assert list(validation) == []
-    assert derive_system_review_disposition(True, validation).disposition == "PASS"
+    assert {(f.code, f.severity, f.field_path) for f in validation} == {
+        ("UNGROUNDED_CRITICAL_FIELD", "WARNING", "policy.policy_number"),
+        ("UNGROUNDED_CRITICAL_FIELD", "WARNING", "policy.insured_name"),
+    }
+    assert derive_system_review_disposition(True, validation).disposition == "REVIEW"
 
 
 def test_scanned_pdf_marks_grounding_uncheckable_and_never_blocks():
@@ -198,10 +208,12 @@ def test_scanned_pdf_marks_grounding_uncheckable_and_never_blocks():
     )
     assert result["extraction_audit"]["quality_flags"] == ["grounding_uncheckable_no_text"]
 
-    # Scanned docs remain PASS-eligible (never BLOCKed by grounding!).
+    # Scanned docs require operator REVIEW (SCANNED_DOCUMENT_UNGROUNDED) and never BLOCK.
     validation = validate_commercial_auto(result)
-    assert list(validation) == []
-    assert derive_system_review_disposition(True, validation).disposition == "PASS"
+    assert [(f.code, f.severity) for f in validation] == [
+        ("SCANNED_DOCUMENT_UNGROUNDED", "WARNING")
+    ]
+    assert derive_system_review_disposition(True, validation).disposition == "REVIEW"
 
 
 def test_field_evidence_dataclass_rejects_invalid_status():

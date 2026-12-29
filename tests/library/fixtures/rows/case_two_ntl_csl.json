@@ -87,7 +87,7 @@
       "provider": "replay",
       "retry_count": 0
      },
-     "signal_warnings": 2,
+     "signal_warnings": 0,
      "strategy": {
       "document_kind_hint": "native",
       "extraction_strategy": "ONE_SHOT",

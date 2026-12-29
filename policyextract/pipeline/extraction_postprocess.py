@@ -412,11 +412,29 @@ def apply_parsed_extraction(
     raw_cls = working_data.get("classification")
     extracted_classification = dict(raw_cls) if isinstance(raw_cls, Mapping) else {}
     if user_policy_type or user_document_type:
-        model_pt = model_cls.get("policy_type") or extracted_classification.get("policy_type")
+        routed_model_pt = routed_classification.get("model_policy_type")
+        model_pt = (
+            model_cls.get("policy_type")
+            or extracted_classification.get("policy_type")
+            or routed_model_pt
+        )
         if user_policy_type and model_pt and model_pt != user_policy_type and model_pt != "unknown":
             warning = f"Model classification ({model_pt}) differs from user-selected ({user_policy_type})."
             if warning not in ctx.classification_warnings:
                 ctx.classification_warnings.append(warning)
+        if (
+            user_policy_type
+            and isinstance(routed_model_pt, str)
+            and routed_model_pt
+            and routed_model_pt != user_policy_type
+            and routed_model_pt != "unknown"
+        ):
+            routed_warning = (
+                f"Model classification ({routed_model_pt}) differs from "
+                f"user-selected ({user_policy_type})."
+            )
+            if routed_warning not in ctx.classification_warnings:
+                ctx.classification_warnings.append(routed_warning)
 
         explicit_model_dt = model_cls.get("document_type")
         signals = list(routed_signals) if routed_signals else ["user_selected"]
@@ -464,6 +482,14 @@ def apply_parsed_extraction(
             "confidence": "high",
             "signals": signals,
         }
+        if (
+            user_policy_type
+            and isinstance(routed_model_pt, str)
+            and routed_model_pt
+            and routed_model_pt != user_policy_type
+            and routed_model_pt != "unknown"
+        ):
+            merged_classification["model_policy_type"] = routed_model_pt
         if model_document_type is not None:
             merged_classification["model_document_type"] = model_document_type
         if isinstance(routed_classification.get("routing_document_type"), str):

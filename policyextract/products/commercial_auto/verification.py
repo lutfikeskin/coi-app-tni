@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from policyextract._util.naic import normalize_naic
-from policyextract._util.vehicle import normalize_vin
+from policyextract._util.vehicle import is_valid_vin_check_digit, normalize_vin
 from policyextract.contract import EXTRACTION_MODEL, THINKING_LEVEL
 from policyextract.ontology.limits import derive_policy_limit_display
 from policyextract.ontology.normalization import (
@@ -67,7 +67,7 @@ TARGETED_VERIFICATION_RESPONSE_SCHEMA = {
 _VIN_PATH = re.compile(r"^vehicles\[(?P<index>\d+)\]\.vin$")
 _POLICY_NAIC_PATH = re.compile(r"^policy\.naic_number$")
 _COI_NAIC_PATH = re.compile(r"^coi_summary\.policies\[(?P<index>\d+)\]\.naic_number$")
-_ALLOWED_CODES = frozenset({"INVALID_VIN", "INVALID_NAIC"})
+_ALLOWED_CODES = frozenset({"INVALID_VIN", "VIN_CHECK_DIGIT_MISMATCH", "INVALID_NAIC"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +128,7 @@ def _value_at_path(payload: Mapping[str, Any], field_path: str) -> Any:
 
 
 def _target_path(code: str, field_path: str) -> bool:
-    if code == "INVALID_VIN":
+    if code in {"INVALID_VIN", "VIN_CHECK_DIGIT_MISMATCH"}:
         return _VIN_PATH.fullmatch(field_path) is not None
     if code == "INVALID_NAIC":
         return (
@@ -153,7 +153,12 @@ def eligible_verification_targets(
     targets: list[VerificationTarget] = []
     seen_paths: set[str] = set()
     for finding in findings:
-        if finding.severity != "ERROR" or finding.code not in _ALLOWED_CODES:
+        if finding.code not in _ALLOWED_CODES:
+            continue
+        if finding.code == "VIN_CHECK_DIGIT_MISMATCH":
+            if finding.severity not in {"ERROR", "WARNING"}:
+                continue
+        elif finding.severity != "ERROR":
             continue
         if not _target_path(finding.code, finding.field_path):
             continue
@@ -353,7 +358,29 @@ def build_targeted_verification_request(
 def _set_value(payload: dict, field_path: str, value: str) -> None:
     vin_match = _VIN_PATH.fullmatch(field_path)
     if vin_match:
-        payload["vehicles"][int(vin_match.group("index"))]["vin"] = value
+        vehicles = payload["vehicles"]
+        index = int(vin_match.group("index"))
+        old_vin = vehicles[index].get("vin")
+        old_norm = normalize_vin(old_vin)
+        new_norm = normalize_vin(value)
+        vehicles[index]["vin"] = value
+        if (
+            old_norm is not None
+            and new_norm is not None
+            and old_norm != new_norm
+            and sum(
+                1
+                for row in vehicles
+                if isinstance(row, Mapping) and normalize_vin(row.get("vin")) == old_norm
+            )
+            == 0
+        ):
+            for coverage in payload.get("coverages") or ():
+                if (
+                    isinstance(coverage, dict)
+                    and normalize_vin(coverage.get("vehicle_vin")) == old_norm
+                ):
+                    coverage["vehicle_vin"] = new_norm
         return
     if field_path == "policy.naic_number":
         payload["policy"]["naic_number"] = value
@@ -370,6 +397,8 @@ def _valid_document_value(target: VerificationTarget, value: Any) -> bool:
         return False
     if target.code == "INVALID_VIN":
         return normalize_vin(value) is not None
+    if target.code == "VIN_CHECK_DIGIT_MISMATCH":
+        return normalize_vin(value) is not None and is_valid_vin_check_digit(value)
     if target.code == "INVALID_NAIC":
         return normalize_naic(value) is not None
     return False

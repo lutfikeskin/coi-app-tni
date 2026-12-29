@@ -31,6 +31,8 @@ class TestNormalizeCoiResult:
         assert result["coverages"] == rows
 
     def test_aggregates_limits_across_policies(self):
+        # Multi-policy COI must isolate the flattened policy summary to row 0 without
+        # mixing sibling policy limits or underwriters, while preserving all rows in coi_summary.
         raw = {
             "policies": [
                 {
@@ -38,6 +40,7 @@ class TestNormalizeCoiResult:
                     "limits": {"liability_limit": "$1,000,000"},
                 },
                 {
+                    "carrier_name": "Carrier B",
                     "limits": {"general_liability_limit": "$2,000,000"},
                 },
             ],
@@ -45,8 +48,13 @@ class TestNormalizeCoiResult:
         }
         result = normalize_coi_result(raw, {"policy_type": "commercial_auto"})
         assert result["policy"]["liability_limit"] == "$1,000,000"
-        assert result["policy"]["general_liability_limit"] == "$2,000,000"
+        assert result["policy"]["general_liability_limit"] is None
         assert result["policy"]["carrier_name"] == "Carrier A"
+        assert len(result["coi_summary"]["policies"]) == 2
+        assert (
+            result["coi_summary"]["policies"][1]["limits"]["general_liability_limit"]
+            == "$2,000,000"
+        )
 
     def test_med_pay_included_from_row_evidence(self):
         raw = {
