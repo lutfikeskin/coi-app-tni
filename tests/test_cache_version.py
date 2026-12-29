@@ -65,7 +65,7 @@ def test_m4_fingerprint_names_the_classifier_document_types():
     assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert CACHE_VERSION != "v_auto_786a1127"
     # v_f6a8956e before PR #171 reached this branch (the last test in this file).
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_b934482c"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_a3d4db3b"
     assert product_module_identity("personal_auto")["cache_version"] == "v_4b2705e0"
 
 
@@ -376,7 +376,7 @@ def test_commercial_auto_coverage_rules_rotate_only_derived_cache_identity():
 
     assert extraction_contract_fingerprint() == "a6c68b5659849efb"
     assert CACHE_VERSION != "v_auto_b8d93257"
-    assert product_module_identity("commercial_auto")["cache_version"] == "v_b934482c"
+    assert product_module_identity("commercial_auto")["cache_version"] == "v_a3d4db3b"
     assert product_module_identity("personal_auto")["cache_version"] == "v_4b2705e0"
 
 

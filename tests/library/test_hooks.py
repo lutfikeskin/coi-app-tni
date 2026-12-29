@@ -248,7 +248,11 @@ def test_file_cache_purges_stale_results_and_temp_files_only(tmp_path) -> None:
         _age(path, hours=2)
 
     assert cache.purge_expired() == 2
-    assert sorted(p.name for p in root.iterdir()) == ["fresh.json", "index.json", "notes.txt"]
+    assert sorted(p.name for p in root.iterdir() if p.name != "index.json.lock") == [
+        "fresh.json",
+        "index.json",
+        "notes.txt",
+    ]
     assert cache.purge_expired() == 0
 
 
@@ -272,7 +276,9 @@ def test_file_cache_failed_put_leaves_no_temp_file(tmp_path) -> None:
     directory = tmp_path / "cache"
     cache = FileResultCache(directory)
     cache.put("key-4", {"bad": object()})
-    assert sorted(os.listdir(directory)) == ["index.json"]
+    assert sorted(name for name in os.listdir(directory) if name != "index.json.lock") == [
+        "index.json"
+    ]
     assert not any(name.startswith(".tmp_extract_") for name in os.listdir(directory))
 
 

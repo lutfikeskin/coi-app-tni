@@ -363,11 +363,18 @@ def _set_value(payload: dict, field_path: str, value: str) -> None:
         old_vin = vehicles[index].get("vin")
         old_norm = normalize_vin(old_vin)
         new_norm = normalize_vin(value)
-        vehicles[index]["vin"] = value
+        new_vin_already_present = new_norm is not None and any(
+            row_idx != index
+            and isinstance(row, Mapping)
+            and normalize_vin(row.get("vin")) == new_norm
+            for row_idx, row in enumerate(vehicles)
+        )
+        vehicles[index]["vin"] = new_norm if new_norm is not None else value
         if (
             old_norm is not None
             and new_norm is not None
             and old_norm != new_norm
+            and not new_vin_already_present
             and sum(
                 1
                 for row in vehicles
@@ -398,7 +405,8 @@ def _valid_document_value(target: VerificationTarget, value: Any) -> bool:
     if target.code == "INVALID_VIN":
         return normalize_vin(value) is not None
     if target.code == "VIN_CHECK_DIGIT_MISMATCH":
-        return normalize_vin(value) is not None and is_valid_vin_check_digit(value)
+        norm = normalize_vin(value)
+        return norm is not None and is_valid_vin_check_digit(norm)
     if target.code == "INVALID_NAIC":
         return normalize_naic(value) is not None
     return False

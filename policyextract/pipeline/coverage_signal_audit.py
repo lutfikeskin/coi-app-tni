@@ -60,6 +60,9 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
                         "expected_codes": [code],
                         "label": code,
                         "matched_text": _compact_match_text(text, match.start(), match.end()),
+                        "declined_in_source": _line_indicates_declined(
+                            text, match.start(), match.end()
+                        ),
                         "page_index": page_index,
                         "confidence": "medium",
                         "requires_limit": bool(entry.get("requires_limit")),
@@ -82,9 +85,11 @@ def _has_any_limit(row: dict) -> bool:
 
 
 _DECLINED_SIGNAL_RE = re.compile(
-    r"\b(?:not\s+covered|no\s+cov(?:erage)?|rejected|declined|waived|not\s+selected|not\s+purchased|excluded)\b",
+    r"(?<!\bnot\s)\b(?:rejected|declined|waived|excluded)\b"
+    r"|\b(?:not\s+covered|no\s+cov(?:erage)?|not\s+selected|not\s+purchased)\b",
     flags=re.IGNORECASE,
 )
+_CLAUSE_SPLIT_RE = re.compile(r"[|;\r\n]")
 _UM_UIM_BI_PHRASE_RE = re.compile(
     r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim)\s+bodily\s+injury\b",
     flags=re.IGNORECASE,
@@ -96,9 +101,24 @@ _UM_EXPLICIT_CSL_RE = re.compile(
 )
 
 
+def _line_indicates_declined(text: str, start: int, end: int) -> bool:
+    """Return True only when the matched coverage's own line/clause marks it declined."""
+    line_end = text.find("\n", end)
+    if line_end == -1:
+        line_end = len(text)
+    tail = text[start:line_end]
+    clause = _CLAUSE_SPLIT_RE.split(tail, maxsplit=1)[0]
+    normalized = re.sub(r"\s+", " ", clause).strip()
+    return bool(normalized and _DECLINED_SIGNAL_RE.search(normalized))
+
+
 def _is_declined_signal(signal: dict[str, Any]) -> bool:
+    if "declined_in_source" in signal:
+        return bool(signal.get("declined_in_source"))
     matched_text = str(signal.get("matched_text") or "")
-    return bool(matched_text and _DECLINED_SIGNAL_RE.search(matched_text))
+    clause = _CLAUSE_SPLIT_RE.split(matched_text, maxsplit=1)[0]
+    normalized = re.sub(r"\s+", " ", clause).strip()
+    return bool(normalized and _DECLINED_SIGNAL_RE.search(normalized))
 
 
 def _is_um_uim_bodily_injury_only(signal: dict[str, Any], expected_codes: list[str]) -> bool:

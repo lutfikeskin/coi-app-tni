@@ -937,3 +937,105 @@ def test_quality_gate_fails_on_silent_critical_errors_and_missed_reviews():
         "quality:silent_critical_error_count",
         "quality:expected_dispositions.missed_review_count",
     ]
+
+
+def test_coverage_signal_audit_preserves_missing_coverage_when_neighbor_line_is_rejected():
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    class _MultiLineProcessor:
+        def get_page_count(self):
+            return 1
+
+        def extract_text(self, indices):
+            return (
+                "Bodily Injury Liability $1,000,000 (not excluded)\n"
+                "Uninsured Motorist: Rejected\n"
+                "Collision - Not Covered"
+            )
+
+    signals = collect_coverage_text_signals(_MultiLineProcessor(), "commercial_auto")
+    warnings = audit_coverage_signal_gaps(signals, coverages=[])
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert "AUTO_LIAB_BI" in codes
+    assert "UM_CSL" not in codes
+    assert "COLL" not in codes
+
+
+def test_targeted_verification_normalizes_vin_and_never_remaps_onto_duplicate_vehicle():
+    other_vin = "1HGCM82633A004352"
+    payload = _base_ca_payload(
+        vehicles=[
+            {"vin": _BAD_CHECK_DIGIT_VIN, "year": 2022, "make": "Ford", "model": "F-150"},
+            {"vin": other_vin, "year": 2021, "make": "Honda", "model": "Accord"},
+        ],
+        coverages=[
+            {"coverage_code": "AUTO_LIAB_CSL", "limits": {"combined_single_limit": 1000000}},
+            {
+                "coverage_code": "COMP",
+                "limits": {},
+                "deductible": 1000,
+                "vehicle_vin": _BAD_CHECK_DIGIT_VIN,
+            },
+        ],
+    )
+    initial = validate_commercial_auto(payload)
+    vin_targets = tuple(
+        target
+        for target in eligible_verification_targets(payload, initial)
+        if target.code == "VIN_CHECK_DIGIT_MISMATCH"
+    )
+    assert len(vin_targets) == 1
+
+    # Lowercase valid correction must be stored in canonical uppercase on both vehicle & coverage.
+    lower_apply = parse_and_apply_targeted_verification(
+        json.dumps(
+            [
+                {
+                    "target_id": vin_targets[0].target_id,
+                    "resolution": "CORRECTED",
+                    "document_value": f" {_VALID_VIN.lower()} ",
+                    "page_number": 1,
+                }
+            ]
+        ),
+        payload,
+        vin_targets,
+        page_count=1,
+    )
+    assert lower_apply.accepted is True
+    assert lower_apply.payload["vehicles"][0]["vin"] == _VALID_VIN
+    assert lower_apply.payload["coverages"][1]["vehicle_vin"] == _VALID_VIN
+
+    # Correction matching another existing vehicle's VIN must NOT reassign vehicle[0]'s coverages.
+    dup_apply = parse_and_apply_targeted_verification(
+        json.dumps(
+            [
+                {
+                    "target_id": vin_targets[0].target_id,
+                    "resolution": "CORRECTED",
+                    "document_value": other_vin,
+                    "page_number": 1,
+                }
+            ]
+        ),
+        payload,
+        vin_targets,
+        page_count=1,
+    )
+    assert dup_apply.accepted is True
+    assert dup_apply.payload["vehicles"][0]["vin"] == other_vin
+    assert dup_apply.payload["coverages"][1]["vehicle_vin"] == _BAD_CHECK_DIGIT_VIN
+
+
+def test_singular_underlying_policy_excess_document_is_blocked_from_business_auto():
+    excess_doc = _StubProcessor(
+        "Excess Policy Schedule\nUnderlying Policy: Business Auto Declarations\n"
+        "Limit of Liability $5,000,000"
+    )
+    assert infer_policy_type_hint(excess_doc) is None
+
+    ba_doc = _StubProcessor(
+        "Business Auto Declarations\nCovered Autos Liability $1,000,000\n"
+        "Note: Underlying policy for Umbrella"
+    )
+    assert infer_policy_type_hint(ba_doc) == "commercial_auto"
