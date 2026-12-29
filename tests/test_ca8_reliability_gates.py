@@ -1171,6 +1171,30 @@ def test_abbreviated_um_and_uim_csl_signals_are_not_satisfied_by_split_bi_rows()
     assert codes == {"UM_CSL", "UIM_CSL"}
 
 
+def test_later_explicit_um_csl_on_same_page_beats_earlier_generic_um_heading():
+    from policyextract.pipeline.coverage_signal_audit import collect_coverage_text_signals
+
+    class _GenericHeaderThenCslProcessor:
+        def get_page_count(self):
+            return 1
+
+        def extract_text(self, indices):
+            filler = "Schedule details " * 10
+            return f"Uninsured Motorist Coverage\n{filler}\nUninsured Motorist CSL $1,000,000"
+
+    signals = collect_coverage_text_signals(_GenericHeaderThenCslProcessor(), "commercial_auto")
+    coverages = [
+        {
+            "coverage_code": "UM_BI",
+            "limits": {"per_person": 100000, "per_accident": 300000},
+            "deductible": None,
+        }
+    ]
+    warnings = audit_coverage_signal_gaps(signals, coverages)
+    codes = {code for item in warnings for code in item.get("expected_codes") or []}
+    assert "UM_CSL" in codes
+
+
 def test_repaired_statutory_coverage_clears_stale_coverage_signal_omission():
     # Pre-verification audit recorded a missing statutory UM_CSL signal when the
     # original extraction had guessed numeric limits; after targeted verification

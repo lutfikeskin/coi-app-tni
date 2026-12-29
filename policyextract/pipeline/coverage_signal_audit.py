@@ -54,29 +54,33 @@ def collect_coverage_text_signals(processor, policy_type: str) -> list[dict[str,
                 continue
             chosen_match: re.Match[str] | None = None
             chosen_declined = True
-            chosen_actionable = False
+            chosen_rank = -1
+            max_rank = 3 if code in {"UM_CSL", "UIM_CSL"} else 1
             for pattern in entry.get("audit_patterns") or []:
                 for match in re.finditer(pattern, text, flags=re.IGNORECASE):
                     um_bi_only = code == "AUTO_LIAB_BI" and _match_is_um_uim_bodily_injury(
                         text, match.start(), match.end()
                     )
-                    declined = _line_indicates_declined(
+                    clause = _extract_signal_clause(
                         text,
                         match.start(),
                         match.end(),
                         boundary_patterns=all_audit_patterns,
                     )
-                    actionable = not declined and not um_bi_only
-                    if chosen_match is None:
+                    declined = _clause_indicates_declined(clause)
+                    rank = _signal_match_rank(
+                        code,
+                        clause,
+                        declined=declined,
+                        um_bi_only=um_bi_only,
+                    )
+                    if chosen_match is None or rank > chosen_rank:
                         chosen_match = match
                         chosen_declined = declined
-                        chosen_actionable = actionable
-                    if actionable:
-                        chosen_match = match
-                        chosen_declined = False
-                        chosen_actionable = True
-                        break
-                if chosen_actionable:
+                        chosen_rank = rank
+                        if chosen_rank >= max_rank:
+                            break
+                if chosen_rank >= max_rank:
                     break
             if chosen_match is None:
                 continue
@@ -128,23 +132,23 @@ _UM_UIM_BI_PHRASE_RE = re.compile(
 )
 _STANDALONE_BI_RE = re.compile(r"\b(?:bodily\s+injury|bi\s+liability)\b", flags=re.IGNORECASE)
 _UM_EXPLICIT_CSL_RE = re.compile(
-    r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim|um|uim)\b(?:\s+[a-z0-9/$,.-]+){0,4}\s+(?:combined\s+single\s+limit|csl)\b",
+    r"\b(?:(?:uninsured|underinsured)\s+motorists?|um/uim|um|uim)\b(?:\s*[:—–-]\s*|\s+)(?:[a-z0-9/$,.:—–-]+\s+){0,4}(?:combined\s+single\s+limit|csl)\b",
     flags=re.IGNORECASE,
 )
 
 
-def _line_indicates_declined(
+def _extract_signal_clause(
     text: str,
     start: int,
     end: int,
     *,
     boundary_patterns: tuple[str, ...] = (),
-) -> bool:
-    """Return True only when the matched coverage's own line/clause marks it declined.
+) -> str:
+    """Return the normalized single-line clause belonging to one coverage match.
 
     Stops before any subsequent coverage label on the same line so multi-column
     rows like ``Comprehensive $500 deductible Collision rejected`` do not let a
-    later coverage's rejection suppress an earlier coverage's omission audit.
+    later coverage's status or limit text bleed into an earlier coverage.
     """
     line_end = text.find("\n", end)
     if line_end == -1:
@@ -165,9 +169,31 @@ def _line_indicates_declined(
             if next_match and next_match.start() < earliest_next:
                 earliest_next = next_match.start()
         clause = clause[: match_end + earliest_next]
-    normalized = re.sub(r"\s+", " ", clause).strip()
-    cleaned = _NON_DECLINE_WAIVER_RE.sub(" ", normalized)
+    return re.sub(r"\s+", " ", clause).strip()
+
+
+def _clause_indicates_declined(clause: str) -> bool:
+    cleaned = _NON_DECLINE_WAIVER_RE.sub(" ", clause)
     return bool(cleaned and _DECLINED_SIGNAL_RE.search(cleaned))
+
+
+def _signal_match_rank(
+    code: str,
+    clause: str,
+    *,
+    declined: bool,
+    um_bi_only: bool,
+) -> int:
+    """Rank occurrences on a page so stricter obligations beat generic headers."""
+    if declined or um_bi_only:
+        return 0
+    if code in {"UM_CSL", "UIM_CSL"}:
+        if _UM_EXPLICIT_CSL_RE.search(clause):
+            return 3
+        lowered = clause.lower()
+        if "statutory" in lowered or "state minimum" in lowered:
+            return 2
+    return 1
 
 
 def signal_omission_still_unresolved(
