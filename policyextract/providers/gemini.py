@@ -93,6 +93,11 @@ def _extract_usable_usage(usage_metadata: Any) -> TokenUsage | None:
     settle a billable call at ``$0`` and erase its budget reservation, so absent,
     empty, partial, negative, or inconsistent metadata returns ``None`` and settles as
     ``usage_unavailable``.
+
+    Per ``GenerateContentResponseUsageMetadata``, ``prompt_token_count`` includes
+    ``cached_content_token_count`` and ``total_token_count`` is the sum of
+    ``prompt_token_count``, ``candidates_token_count``, ``tool_use_prompt_token_count``,
+    and ``thoughts_token_count``.
     """
     if usage_metadata is None:
         return None
@@ -101,30 +106,45 @@ def _extract_usable_usage(usage_metadata: Any) -> TokenUsage | None:
     cached = _optional_nonnegative_int(usage_metadata, "cached_content_token_count")
     candidates = _optional_nonnegative_int(usage_metadata, "candidates_token_count")
     thoughts = _optional_nonnegative_int(usage_metadata, "thoughts_token_count")
+    tool_use = _optional_nonnegative_int(usage_metadata, "tool_use_prompt_token_count")
     total = _optional_nonnegative_int(usage_metadata, "total_token_count")
 
-    if _INVALID_COUNT in (prompt, cached, candidates, thoughts, total):
+    if _INVALID_COUNT in (prompt, cached, candidates, thoughts, tool_use, total):
         return None
 
-    if prompt is None or (candidates is None and thoughts is None):
+    if not prompt or (candidates is None and thoughts is None):
         return None
 
     input_tokens = int(prompt)
     cached_input_tokens = 0 if cached is None else int(cached)
     output_tokens = 0 if candidates is None else int(candidates)
     thoughts_tokens = 0 if thoughts is None else int(thoughts)
+    tool_use_tokens = 0 if tool_use is None else int(tool_use)
+
+    # Cached tokens are a subset of prompt tokens; never settle impossible counts.
+    if cached_input_tokens > input_tokens:
+        return None
+
+    # Neutral TokenUsage does not bill tool_use_prompt_token_count separately;
+    # fail closed to usage_unavailable rather than under-billing it.
+    if tool_use_tokens > 0:
+        return None
+
     component_sum = input_tokens + output_tokens + thoughts_tokens
 
     # Reject zeroed metadata (including positive total_token_count with zero components).
     if component_sum == 0:
         return None
 
-    total_tokens = int(total) if total is not None and int(total) > 0 else component_sum
+    # Reconcile reported total_token_count against accounted billable components.
+    if total is not None and int(total) != component_sum:
+        return None
+
     return TokenUsage(
         input_tokens=input_tokens,
         cached_input_tokens=cached_input_tokens,
         output_tokens=output_tokens,
-        total_tokens=total_tokens,
+        total_tokens=component_sum,
         thoughts_tokens=thoughts_tokens,
     )
 
@@ -144,9 +164,17 @@ def _extract_usable_decision_usage(usage_metadata: Any) -> TokenUsage | None:
     cached_count = _optional_nonnegative_int(usage_metadata, "total_cached_tokens")
     output_count = _optional_nonnegative_int(usage_metadata, "total_output_tokens")
     thoughts_count = _optional_nonnegative_int(usage_metadata, "total_thought_tokens")
+    tool_use_count = _optional_nonnegative_int(usage_metadata, "total_tool_use_tokens")
     total_count = _optional_nonnegative_int(usage_metadata, "total_tokens")
 
-    if _INVALID_COUNT in (input_count, cached_count, output_count, thoughts_count, total_count):
+    if _INVALID_COUNT in (
+        input_count,
+        cached_count,
+        output_count,
+        thoughts_count,
+        tool_use_count,
+        total_count,
+    ):
         return None
 
     if input_count is None or int(input_count) == 0:
@@ -156,15 +184,22 @@ def _extract_usable_decision_usage(usage_metadata: Any) -> TokenUsage | None:
     cached_input_tokens = 0 if cached_count is None else int(cached_count)
     output_tokens = 0 if output_count is None else int(output_count)
     thoughts_tokens = 0 if thoughts_count is None else int(thoughts_count)
+    tool_use_tokens = 0 if tool_use_count is None else int(tool_use_count)
+
+    if cached_input_tokens > input_tokens:
+        return None
+    if tool_use_tokens > 0:
+        return None
+
     component_sum = input_tokens + output_tokens + thoughts_tokens
-    total_tokens = (
-        int(total_count) if total_count is not None and int(total_count) > 0 else component_sum
-    )
+    if total_count is not None and int(total_count) != component_sum:
+        return None
+
     return TokenUsage(
         input_tokens=input_tokens,
         cached_input_tokens=cached_input_tokens,
         output_tokens=output_tokens,
-        total_tokens=total_tokens,
+        total_tokens=component_sum,
         thoughts_tokens=thoughts_tokens,
     )
 
@@ -646,6 +681,10 @@ class GeminiProvider:
             raise GeminiTransportError(error_message)
 
         usage = self._extract_usable_usage(getattr(response, "usage_metadata", None))
+        response_text = getattr(response, "text", "") or ""
+        if response_text and usage is not None and usage.output_tokens == 0:
+            # A nonempty structured answer cannot have zero billed output.
+            usage = None
         finish_reason, block_reason, model_version = self._extract_response_metadata(response)
         if usage is not None:
             log_event(
@@ -702,7 +741,7 @@ class GeminiProvider:
         if not isinstance(provider_request_id, str):
             provider_request_id = None
         return StructuredGenerationResult(
-            text=getattr(response, "text", "") or "",
+            text=response_text,
             usage=usage,
             provider_request_id=provider_request_id,
             model=request.model,

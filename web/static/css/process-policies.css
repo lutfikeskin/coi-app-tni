@@ -867,6 +867,8 @@
 @media (max-width: 640px) {
   .review-diff-pair { grid-template-columns: 1fr; }
 }
+.review-workspace button[hidden] { display: none; }
+.review-workspace button:disabled { opacity: .5; cursor: not-allowed; }
 .review-save-form { display: grid; gap: 12px; }
 .review-save-form > .review-data-section { margin: 0; }
 .review-data-section .section-heading { margin-bottom: 8px; }

@@ -139,6 +139,7 @@ class ExtractionReviewRead:
     interest_editor: ExtractionReviewCollectionEditor | None = None
     draft_version: int = 0
     has_draft: bool = False
+    review_state_token: str = ""
     has_source_document: bool = False
     document_href: str | None = None
     is_endorsement: bool = False

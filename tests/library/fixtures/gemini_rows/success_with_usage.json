@@ -17,7 +17,7 @@
       "request_type": "extraction",
       "status": "success",
       "timestamp": "<datetime>",
-      "total_tokens": 1650
+      "total_tokens": 1350
     }
   ],
   "app_events": [],
@@ -34,7 +34,7 @@
           "input_tokens": 1200,
           "output_tokens": 150,
           "thoughts_tokens": 0,
-          "total_tokens": 1650
+          "total_tokens": 1350
         }
       }
     },

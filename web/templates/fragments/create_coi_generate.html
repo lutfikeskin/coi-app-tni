@@ -75,6 +75,17 @@
         >
         <span>Lienholder</span>
       </label>
+      {% if coi.own_name_href and not coi.own_name %}
+      <a
+        class="coi-own-name-trigger"
+        href="{{ coi.own_name_href }}"
+        hx-get="{{ coi.own_name_href }}"
+        hx-target="#create-coi-workspace"
+        hx-swap="outerHTML"
+        hx-push-url="true"
+        title="Make the insured on this policy the certificate holder, with the mailing address on the policy"
+      >Use Insured's name</a>
+      {% endif %}
     </div>
     {% if coi.own_name %}
     <p class="section-empty">A certificate in the insured's own name uses the Certificate Holder type.</p>

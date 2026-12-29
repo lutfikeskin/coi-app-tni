@@ -95,6 +95,7 @@
       {% if job.can_remove %}
       <form hx-boost="false" method="post" action="{{ job.discard_href }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="expected_state_token" value="{{ job.fast_save_state_token }}">
         <input type="hidden" name="abandon" value="1">
         <button type="submit" class="primary-button">Remove from queue</button>
       </form>

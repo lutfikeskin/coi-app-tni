@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date, datetime
 from typing import Any
 
 from policyextract._logging import logger
+from policyextract._util.naic import normalize_naic
 
 from .extraction_response import (
     normalize_coi_result,
@@ -32,6 +34,15 @@ _SCALAR_COI_POLICY_FIELDS = (
 )
 _AMBIGUOUS_DOCUMENT_TYPES = frozenset({"unknown", "application", "quote"})
 _NULLISH_POLICY_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
+_IDENTITY_DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%m/%d/%y")
+_POLICY_IDENTITY_FIELDS = (
+    "carrier_name",
+    "underwriter_name",
+    "naic_number",
+    "effective_date",
+    "expiration_date",
+    "policy_type",
+)
 
 
 def _append_unique(target: list[str], flag: str) -> None:
@@ -78,6 +89,87 @@ def _normalized_policy_number(value: Any) -> str | None:
     return cleaned
 
 
+def _normalized_identity_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split()).upper()
+    if not cleaned or cleaned in _NULLISH_POLICY_TEXT:
+        return None
+    return cleaned
+
+
+def _normalized_identity_naic(mapping: Mapping[str, Any]) -> str | None:
+    raw = mapping.get("naic_number")
+    if raw is None or (isinstance(raw, str) and raw.strip().upper() in _NULLISH_POLICY_TEXT):
+        raw = mapping.get("naic")
+    if raw is None or isinstance(raw, (bool, dict, list)):
+        return None
+    text = str(raw).strip().upper()
+    if not text or text in _NULLISH_POLICY_TEXT:
+        return None
+    return normalize_naic(text) or text
+
+
+def _normalized_identity_date(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or text.upper() in _NULLISH_POLICY_TEXT:
+        return None
+    for fmt in _IDENTITY_DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(text).date().isoformat()
+    except ValueError:
+        return " ".join(text.split()).upper()
+
+
+def _normalized_identity_policy_type(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    if not cleaned or cleaned.upper() in _NULLISH_POLICY_TEXT or is_unset_policy_type(cleaned):
+        return None
+    return cleaned
+
+
+def _policy_identity_signature(
+    mapping: Mapping[str, Any], *, fallback_policy_type: Any = None
+) -> dict[str, str | None]:
+    policy_type = _normalized_identity_policy_type(mapping.get("policy_type"))
+    if policy_type is None and fallback_policy_type is not None:
+        policy_type = _normalized_identity_policy_type(fallback_policy_type)
+    return {
+        "carrier_name": _normalized_identity_text(mapping.get("carrier_name")),
+        "underwriter_name": _normalized_identity_text(mapping.get("underwriter_name")),
+        "naic_number": _normalized_identity_naic(mapping),
+        "effective_date": _normalized_identity_date(mapping.get("effective_date")),
+        "expiration_date": _normalized_identity_date(mapping.get("expiration_date")),
+        "policy_type": policy_type,
+    }
+
+
+def _is_nonconflicting_policy_echo(
+    existing: Mapping[str, str | None], candidate: Mapping[str, str | None]
+) -> bool:
+    """Return True only when every populated identity field in candidate matches existing."""
+    for field in _POLICY_IDENTITY_FIELDS:
+        cand_val = candidate.get(field)
+        if cand_val is None:
+            continue
+        exist_val = existing.get(field)
+        if exist_val is None or cand_val != exist_val:
+            return False
+    return True
+
+
 def _has_non_nullish_field(mapping: Mapping[str, Any]) -> bool:
     for value in mapping.values():
         if value is None:
@@ -101,12 +193,20 @@ def detect_additional_policies(raw_data: Any) -> dict[str, Any] | None:
     if not isinstance(raw_data, Mapping):
         return None
     primary_policy = raw_data.get("policy")
+    classification = raw_data.get("classification")
+    fallback_policy_type = (
+        classification.get("policy_type") if isinstance(classification, Mapping) else None
+    )
     primary_pn = (
         _normalized_policy_number(primary_policy.get("policy_number"))
         if isinstance(primary_policy, Mapping)
         else None
     )
-    seen_numbers: set[str] = {primary_pn} if primary_pn else set()
+    seen_by_number: dict[str, list[dict[str, str | None]]] = {}
+    if primary_pn and isinstance(primary_policy, Mapping):
+        seen_by_number[primary_pn] = [
+            _policy_identity_signature(primary_policy, fallback_policy_type=fallback_policy_type)
+        ]
     sources: list[str] = []
     additional_count = 0
 
@@ -115,17 +215,24 @@ def detect_additional_policies(raw_data: Any) -> dict[str, Any] | None:
             if not _has_non_nullish_field(entry):
                 return False
             pn = _normalized_policy_number(entry.get("policy_number"))
+            signature = _policy_identity_signature(entry)
             if pn is not None:
-                if pn in seen_numbers:
-                    return False
-                seen_numbers.add(pn)
+                prior = seen_by_number.get(pn)
+                if prior:
+                    if any(
+                        _is_nonconflicting_policy_echo(existing, signature) for existing in prior
+                    ):
+                        return False
+                    prior.append(signature)
+                    return True
+                seen_by_number[pn] = [signature]
                 return True
             return True
         if isinstance(entry, str):
             pn = _normalized_policy_number(entry)
-            if pn is None or pn in seen_numbers:
+            if pn is None or pn in seen_by_number:
                 return False
-            seen_numbers.add(pn)
+            seen_by_number[pn] = [_policy_identity_signature({})]
             return True
         return False
 

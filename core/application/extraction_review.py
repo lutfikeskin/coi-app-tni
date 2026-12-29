@@ -33,6 +33,7 @@ from core.application.policy_collection_edits import (
     parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
+from policyextract._util.naic import is_blank_naic, resolve_naic_number
 from policyextract.ontology.registry import COVERAGE_REGISTRY
 from policyextract.validation import (
     SystemReviewResult,
@@ -158,17 +159,28 @@ def apply_policy_overrides(
 ) -> dict[str, Any]:
     """Return a deep copy of payload with overview scalars merged into policy{}."""
     merged = copy.deepcopy(dict(payload))
-    if not overrides:
-        return merged
     policy = merged.get("policy")
     if not isinstance(policy, dict):
         policy = {}
         merged["policy"] = policy
-    for key, value in overrides.items():
-        policy[key] = value
-        # Keep legacy alias in sync when present in extraction payloads.
-        if key == "naic_number" and ("naic" in policy or value):
-            policy["naic"] = value
+    # Resolve missing source data once, before applying operator edits. A blank
+    # submitted value is intentional and survives every subsequent projection.
+    raw = policy.get("naic_number")
+    if is_blank_naic(raw):
+        raw = policy.get("naic")
+    if "naic_number" not in overrides:
+        policy["naic_number"] = (
+            resolve_naic_number(
+                carrier_name=policy.get("carrier_name"),
+                underwriter_name=policy.get("underwriter_name"),
+            )
+            or ""
+            if is_blank_naic(raw)
+            else raw
+        )
+    policy.update(overrides)
+    if "naic" in policy or ("naic_number" in overrides and overrides.get("naic_number")):
+        policy["naic"] = policy.get("naic_number")
     return merged
 
 
@@ -1095,6 +1107,7 @@ def build_extraction_review_read(
     allow_skip: bool = True,
     draft_version: int = 0,
     has_draft: bool = False,
+    review_state_token: str = "",
     policy_field_errors: Mapping[str, str] | None = None,
     override_vehicle_drafts: list[dict[str, str]] | None = None,
     override_driver_drafts: list[dict[str, str]] | None = None,
@@ -1156,6 +1169,7 @@ def build_extraction_review_read(
             skip_idempotency_key=skip_idempotency_key,
             draft_version=0,
             has_draft=False,
+            review_state_token=review_state_token,
         )
 
     cleaned = sanitize_extraction_payload(data)
@@ -1333,6 +1347,7 @@ def build_extraction_review_read(
         interest_editor=interest_editor,
         draft_version=int(draft_version or 0),
         has_draft=bool(has_draft),
+        review_state_token=review_state_token,
         has_source_document=has_source_document,
         document_href=document_href,
         is_endorsement=is_endorsement,

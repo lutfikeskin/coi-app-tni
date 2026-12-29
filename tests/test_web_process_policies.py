@@ -148,6 +148,12 @@ def _csrf_and_idempotency(html: str) -> tuple[str, str | None]:
     return csrf.group(1), idem.group(1) if idem else None
 
 
+def _state_token_from_html(html: str) -> str:
+    match = re.search(r'name="expected_state_token" value="([^"]+)"', html)
+    assert match, "expected expected_state_token input in page"
+    return match.group(1)
+
+
 def _job_uuid_from_html(html: str) -> str:
     match = re.search(r"/policies/process/jobs/([a-f0-9\-]+)", html)
     assert match, "expected job href in page"
@@ -201,7 +207,12 @@ def test_coi_review_selection_and_final_validation_http(monkeypatch, tmp_path):
         assert 'name="selected_coi_policy_key"' not in page.text
         assert "multiple policies" in page.text
         response = client.post(
-            f"{path}/save", data={"_csrf": session.csrf_token, "idempotency_key": "coi-http-save"}
+            f"{path}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "expected_state_token": _state_token_from_html(page.text),
+                "idempotency_key": "coi-http-save",
+            },
         )
         assert response.status_code == 400
         assert response.headers["content-type"].startswith("text/html")
@@ -252,6 +263,7 @@ def test_vehicle_assignment_required_before_review_save(monkeypatch, tmp_path):
         base = {
             "_csrf": session.csrf_token,
             "expected_draft_version": "0",
+            "expected_state_token": _state_token_from_html(page.text),
             "coverages_present": "1",
             "vehicles_present": "1",
             "vehicles.0.vin": vins[0],
@@ -263,6 +275,7 @@ def test_vehicle_assignment_required_before_review_save(monkeypatch, tmp_path):
         draft = client.post(f"{path}/review/draft", data=base)
         assert draft.status_code == 200
         base["expected_draft_version"] = "1"
+        base["expected_state_token"] = _state_token_from_html(draft.text)
         blocked = client.post(f"{path}/save", data={**base, "idempotency_key": "missing-link"})
         assert blocked.status_code == 400
         assert "Choose the vehicle covered by this row" in blocked.text
@@ -323,6 +336,7 @@ def test_the_only_vehicle_is_chosen_for_the_reviewer(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "expected_state_token": _state_token_from_html(page.text),
                 "idempotency_key": "sole-vehicle",
                 "coverages_present": "1",
                 "coverages.0.coverage_code": "COMP",
@@ -380,6 +394,7 @@ def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, t
         base = {
             "_csrf": session.csrf_token,
             "expected_draft_version": "1",
+            "expected_state_token": _state_token_from_html(page.text),
             "coverages_present": "1",
             "coverages.0.coverage_code": "AUTO_LIAB_CSL",
             "coverages.0.combined_single_limit": "2000000",
@@ -436,7 +451,11 @@ def test_old_limit_draft_requires_explicit_structured_replacement(monkeypatch, t
             assert draft["match_meta"] == old_draft["match_meta"]
         saved = client.post(
             f"{path}/save",
-            data={"_csrf": session.csrf_token, "idempotency_key": "revised-save"},
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "revised-save",
+                "expected_state_token": _state_token_from_html(revised.text),
+            },
             follow_redirects=False,
         )
         assert saved.status_code == 303
@@ -653,7 +672,11 @@ def test_endorsement_review_save_creates_parent_linked_transaction(monkeypatch, 
 
         saved = client.post(
             f"{job_path}/save",
-            data={"_csrf": session.csrf_token, "idempotency_key": save_idem},
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": save_idem,
+                "expected_state_token": _state_token_from_html(review.text),
+            },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
@@ -836,11 +859,14 @@ def test_upload_and_job_status_with_inline_executor(monkeypatch, tmp_path):
         assert poll.headers["HX-Redirect"] == review_location
 
         _, direct_save_key = _csrf_and_idempotency(queued.text)
+        direct_state_token = _state_token_from_html(queued.text)
         direct_saved = client.post(
             f"{location}/save",
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": direct_save_key,
+                "expected_draft_version": "0",
+                "expected_state_token": direct_state_token,
                 "return_to": "queue",
             },
             headers={"X-CSRF-Token": session.csrf_token},
@@ -1114,6 +1140,7 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": save_idem,
+                "expected_state_token": _state_token_from_html(review.text),
                 "insured_name": "Ada Lovelace",
                 "policy_number": "WEB-SAVE-1",
                 "carrier_name": "Example Mutual",
@@ -1163,12 +1190,16 @@ def test_save_and_skip_review_actions(monkeypatch, tmp_path):
         else:
             job2 = _loc_j2
         review2 = client.get(f"{job2}/review")
-        # Prefer skip form's idempotency key (second form)
+        # The removal form precedes the review inputs.
         skip_keys = re.findall(r'name="idempotency_key" value="([^"]+)"', review2.text)
         assert skip_keys
         skipped = client.post(
             f"{job2}/skip",
-            data={"_csrf": session.csrf_token, "idempotency_key": skip_keys[-1]},
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": skip_keys[0],
+                "expected_state_token": _state_token_from_html(review2.text),
+            },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
@@ -1244,11 +1275,15 @@ def test_non_extractable_cannot_save(monkeypatch, tmp_path):
             job_path = _loc
         review = client.get(f"{job_path}/review")
         assert 'primary-button">Confirm &amp; Save' not in review.text
-        assert "Discard" in review.text
+        assert "Remove entire review" in review.text
         assert "No usable policy information" in review.text
         rejected = client.post(
             f"{job_path}/save",
-            data={"_csrf": session.csrf_token, "idempotency_key": "force-save"},
+            data={
+                "_csrf": session.csrf_token,
+                "expected_state_token": _state_token_from_html(review.text),
+                "idempotency_key": "force-save",
+            },
             headers={"X-CSRF-Token": session.csrf_token},
             follow_redirects=False,
         )
@@ -1371,6 +1406,7 @@ def test_missing_result_bytes_can_be_removed_from_queue(monkeypatch, tmp_path):
             f"/policies/process/jobs/{job_uuid}/discard",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": _state_token_from_html(queue.text),
                 "abandon": "1",
             },
             headers={"X-CSRF-Token": session.csrf_token},
@@ -1549,6 +1585,7 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": save_idem,
+                "expected_state_token": _state_token_from_html(review.text),
                 "insured_name": "Edited Web Name",
                 "policy_number": "WEB-EDIT-1",
                 "carrier_name": "Edited Web Carrier",
@@ -1564,6 +1601,7 @@ def test_save_with_edited_scalars_persists_overrides(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": save_idem,
+                "expected_state_token": _state_token_from_html(review.text),
                 "insured_name": "Edited Web Name",
                 "business_name": "",
                 "policy_number": "WEB-EDIT-1",
@@ -1681,6 +1719,7 @@ def test_review_shows_inventory_editors_and_saves_vehicle(monkeypatch, tmp_path)
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": save_idem,
+                "expected_state_token": _state_token_from_html(review.text),
                 "insured_name": "Coll Insured",
                 "business_name": "",
                 "policy_number": "WEB-COLL-1",
@@ -1801,13 +1840,15 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         review = client.get(f"{job_path}/review")
         assert review.status_code == 200
         assert "data-review-draft-autosave" in review.text
-        assert 'name="expected_draft_version" value="0"' in review.text
+        assert 'name="expected_draft_version"' not in review.text
+        v0_token = _state_token_from_html(review.text)
 
         bad_csrf = client.post(
             f"{job_path}/review/draft",
             data={
                 "_csrf": "bad",
                 "expected_draft_version": "0",
+                "expected_state_token": v0_token,
                 "insured_name": "Draft Ada",
                 "policy_number": "WEB-DRAFT-1",
             },
@@ -1820,6 +1861,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "expected_state_token": v0_token,
                 "0": "{}",
                 "htmx-internal-data": "{}",
                 "insured_name": "Draft Ada",
@@ -1843,14 +1885,16 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         )
         assert draft.status_code == 200
         assert "Draft saved." in draft.text
-        assert 'name="expected_draft_version" value="1"' in draft.text
+        assert _state_token_from_html(draft.text) != v0_token
         assert 'value="Draft Ada"' in draft.text
+        v1_token = _state_token_from_html(draft.text)
 
         unknown_decimal = client.post(
             f"{job_path}/review/draft",
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "1",
+                "expected_state_token": v1_token,
                 "123": "unexpected",
                 "insured_name": "Draft Ada",
                 "policy_number": "WEB-DRAFT-1",
@@ -1868,6 +1912,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "expected_draft_version": "0",
+                "expected_state_token": v0_token,
                 "insured_name": "Stale Ada",
                 "policy_number": "WEB-DRAFT-1",
             },
@@ -1883,7 +1928,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
         refreshed = client.get(f"{job_path}/review")
         assert refreshed.status_code == 200
         assert 'value="Draft Ada"' in refreshed.text
-        assert 'name="expected_draft_version" value="1"' in refreshed.text
+        assert _state_token_from_html(refreshed.text) == v1_token
         assert "SECRET_MODEL_TEXT" not in refreshed.text
 
         _, save_idem = _csrf_and_idempotency(refreshed.text)
@@ -1892,6 +1937,7 @@ def test_review_draft_refresh_survival_and_csrf(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": save_idem,
+                "expected_state_token": v1_token,
                 "insured_name": "Draft Ada",
                 "policy_number": "WEB-DRAFT-1",
                 "carrier_name": "Example Mutual",
@@ -2071,6 +2117,7 @@ def test_review_save_advances_to_next_review(monkeypatch, tmp_path):
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": save_idem,
+                "expected_state_token": _state_token_from_html(review.text),
                 "insured_name": "Ada Lovelace",
                 "duplicate_action": "create_new",
             },
@@ -2708,6 +2755,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             f"{job_path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": _state_token_from_html(review_text),
                 "idempotency_key": "match-create-new",
                 "duplicate_action": "create_new",
                 "insured_name": "Ada Lovelace",
@@ -2723,6 +2771,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             f"{job_path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": _state_token_from_html(review_text),
                 "idempotency_key": "match-update-unconfirmed",
                 "duplicate_action": "update_existing",
             },
@@ -2735,6 +2784,7 @@ def test_review_match_panel_and_create_new_blocked(monkeypatch, tmp_path):
             f"{job_path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": _state_token_from_html(review_text),
                 "idempotency_key": "match-update-confirmed",
                 "duplicate_action": "update_existing",
                 "confirm_existing_update": "1",
@@ -3104,12 +3154,14 @@ def test_queue_and_review_render_human_readable_reasons_for_review_and_block_plu
         assert "RAW INTERNAL PRODUCT MSG" not in queue_page.text
         assert 'name="return_to" value="queue"' not in queue_page.text
 
+        block_page = client.get(f"/policies/process/jobs/{block_job_uuid}/review")
         # Queue fast-save refuses the BLOCK job with rejected coverages.
         blocked_queue_save = client.post(
             f"/policies/process/jobs/{block_job_uuid}/save",
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "block-queue-save",
+                "expected_state_token": _state_token_from_html(block_page.text),
                 "return_to": "queue",
             },
             headers={"X-CSRF-Token": session.csrf_token},
@@ -3129,7 +3181,6 @@ def test_queue_and_review_render_human_readable_reasons_for_review_and_block_plu
         assert "RAW INTERNAL PRODUCT MSG" not in review_page.text
 
         # BLOCK screen renders the BLOCK notice, reason labels, and Dropped Coverages section.
-        block_page = client.get(f"/policies/process/jobs/{block_job_uuid}/review")
         assert block_page.status_code == 200
         assert "Correct the highlighted information before saving." in block_page.text
         assert SYSTEM_REASON_LABELS["INVALID_COVERAGE_CODE"] in block_page.text
@@ -3204,11 +3255,13 @@ def test_review_save_missing_required_fields_returns_422_not_500(monkeypatch, tm
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
 
+        token = _state_token_from_html(client.get(f"{path}/review").text)
         # Missing both policy_number and insured_name -> HTTP 422 with field errors (not 500).
         both_missing = client.post(
             f"{path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": token,
                 "idempotency_key": "missing-both",
                 "policy_number": "",
                 "insured_name": "",
@@ -3225,6 +3278,7 @@ def test_review_save_missing_required_fields_returns_422_not_500(monkeypatch, tm
             f"{path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": token,
                 "idempotency_key": "missing-insured",
                 "policy_number": "POL-422-OK",
                 "insured_name": "",
@@ -3240,6 +3294,7 @@ def test_review_save_missing_required_fields_returns_422_not_500(monkeypatch, tm
             f"{path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": token,
                 "idempotency_key": "missing-number",
                 "policy_number": "",
                 "insured_name": "Valid Insured LLC",
@@ -3258,6 +3313,7 @@ def test_review_save_missing_required_fields_returns_422_not_500(monkeypatch, tm
             f"{path}/save",
             data={
                 "_csrf": session.csrf_token,
+                "expected_state_token": token,
                 "idempotency_key": "both-present-ok",
                 "policy_number": "POL-422-OK",
                 "insured_name": "Valid Insured LLC",

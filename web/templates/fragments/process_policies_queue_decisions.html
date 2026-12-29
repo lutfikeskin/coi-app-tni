@@ -45,7 +45,6 @@
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
               <input type="hidden" name="idempotency_key" value="{{ row.decision.save_idempotency_key }}">
               <input type="hidden" name="save_mode" value="fast_save">
-              <input type="hidden" name="expected_draft_version" value="{{ row.decision.draft_version }}">
               <input type="hidden" name="expected_state_token" value="{{ row.decision.fast_save_state_token }}">
               <input type="hidden" name="return_to" value="queue">
               {% if row.decision.has_existing_policy %}<input type="hidden" name="duplicate_action" value="update_existing">{% endif %}
@@ -61,6 +60,7 @@
               hx-swap="outerHTML"
             >
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="expected_state_token" value="{{ row.decision.fast_save_state_token }}">
               <input type="hidden" name="abandon" value="1">
               <button type="submit" class="queue-action queue-action-review">Remove</button>
             </form>
@@ -68,7 +68,7 @@
             <a
               class="queue-action queue-action-review"
               href="{{ row.decision.review_href }}"
-            >{% if row.decision.requires_update_confirmation %}Review &amp; save{% else %}Review{% endif %}</a>
+            >{% if row.decision.draft_version %}Continue review{% elif row.decision.requires_update_confirmation %}Review &amp; save{% else %}Review{% endif %}</a>
             {% endif %}
           {% else %}
             <a class="queue-action queue-action-review" href="{{ row.open_href }}">Open</a>

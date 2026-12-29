@@ -355,6 +355,7 @@ class ProcessPoliciesReviewView:
     interest_editor: ProcessPoliciesReviewCollectionEditorView | None = None
     draft_version: int = 0
     has_draft: bool = False
+    review_state_token: str = ""
     draft_action: str = ""
     draft_discard_action: str = ""
     draft_notice: str = ""
@@ -1040,6 +1041,7 @@ def present_process_policies_review(
         interest_editor=_collection_editor_view(review.interest_editor),
         draft_version=int(review.draft_version or 0),
         has_draft=bool(review.has_draft),
+        review_state_token=review.review_state_token,
         draft_action=f"/policies/process/jobs/{review.job_uuid}/review/draft",
         draft_discard_action=f"/policies/process/jobs/{review.job_uuid}/review/draft/discard",
         draft_notice=draft_notice,

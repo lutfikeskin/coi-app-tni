@@ -125,7 +125,7 @@ def _response(usage=True):
             prompt_token_count=1100,
             cached_content_token_count=700,
             candidates_token_count=500,
-            total_token_count=2300,
+            total_token_count=1600,
         )
         if usage
         else None
@@ -180,7 +180,7 @@ def test_database_meter_settles_a_success_like_the_transport(two_sessions) -> No
         reservation,
         model=EXTRACTION_MODEL,
         usage=TokenUsage(
-            input_tokens=1100, output_tokens=500, cached_input_tokens=700, total_tokens=2300
+            input_tokens=1100, output_tokens=500, cached_input_tokens=700, total_tokens=1600
         ),
         request_type="extraction",
         correlation_id="extract_meter",

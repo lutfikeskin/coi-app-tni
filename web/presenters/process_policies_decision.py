@@ -202,9 +202,10 @@ def present_process_policies_decision(
             draft_version = max(0, int(snapshot.result_summary.get("review_draft_version") or 0))
         except (TypeError, ValueError):
             draft_version = 0
-    fast_save_state_token = compute_review_state_token(
-        snapshot.result_summary,
-        draft_version=draft_version,
+    fast_save_state_token = (
+        review.review_state_token
+        if review is not None and review.review_state_token
+        else compute_review_state_token(snapshot.result_summary)
     )
     return ProcessPoliciesDecisionView(
         job_uuid=str(snapshot.job_id),
@@ -217,6 +218,7 @@ def present_process_policies_decision(
         can_save_extracted=bool(
             review is not None
             and review.can_save
+            and not review.has_draft
             and system_review_disposition == "PASS"
             and not review.rejected_coverages
         ),
@@ -233,7 +235,12 @@ def present_process_policies_decision(
         is_noop_match=is_noop_match,
         completion_message=(
             "Extraction passed deterministic checks. Save the extracted policy now or review it first."
-            if review is not None and review.can_save and system_review_disposition == "PASS"
+            if review is not None
+            and review.can_save
+            and not review.has_draft
+            and system_review_disposition == "PASS"
+            else "Continue reviewing your saved draft."
+            if review is not None and review.has_draft
             else "Extraction requires review before saving."
         ),
         completion_warning=completion_warning,

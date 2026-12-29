@@ -144,7 +144,10 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
             {"name": row.name, "address": row.address, "interest_type": row.interest_type}
             for row in existing.additional_interests
         ]
-    if not has_malformed_explicit_naic:
+    # Raw extraction can omit the code or return null. An operator-cleared
+    # review carries the submitted empty string until canonical projection.
+    if source_policy.get("naic_number") is None:
+        normalized["policy"]["naic_number"] = raw_explicit_naic
         normalize_policy_naic_fields(normalized["policy"], existing)
     projection = content_to_policy_projection(content_from_normalized_payload(normalized))
     normalized["policy"].update(projection.pop("policy"))
@@ -183,7 +186,8 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
     policy_status_val = data.get("policy_status") or str(status_val).strip().lower()
 
     data = dict(data)
-    normalize_policy_naic_fields(data)
+    if not canonical:
+        normalize_policy_naic_fields(data)
 
     signals = data.get("classification_signals", [])
     if isinstance(signals, list):
