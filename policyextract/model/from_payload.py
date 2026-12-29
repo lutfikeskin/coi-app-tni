@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from policyextract._util.naic import is_blank_naic, resolve_naic_number
+from policyextract._util.naic import normalize_naic, resolve_naic_number
 
 from ._support import (
     _attr,
@@ -37,8 +37,8 @@ from .content import (
 def content_from_normalized_payload(data: Mapping[str, Any]) -> CanonicalPolicyContent:
     """Materialize full replacement content without inventing tenant/provenance."""
     policy = dict(_mapping(data.get("policy"), name="policy"))
-    if policy.get("_naic_explicitly_cleared") and is_blank_naic(policy.get("naic_number")):
-        policy["naic_number"] = None
+    if "naic_number" in policy:
+        policy["naic_number"] = normalize_naic(policy["naic_number"])
     elif policy.get("carrier_name"):
         policy["naic_number"] = resolve_naic_number(
             explicit_naic=policy.get("naic_number"),

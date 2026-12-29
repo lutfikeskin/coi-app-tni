@@ -112,7 +112,7 @@ def _extract_usable_usage(usage_metadata: Any) -> TokenUsage | None:
     if _INVALID_COUNT in (prompt, cached, candidates, thoughts, tool_use, total):
         return None
 
-    if prompt is None or (candidates is None and thoughts is None):
+    if not prompt or (candidates is None and thoughts is None):
         return None
 
     input_tokens = int(prompt)
@@ -681,6 +681,10 @@ class GeminiProvider:
             raise GeminiTransportError(error_message)
 
         usage = self._extract_usable_usage(getattr(response, "usage_metadata", None))
+        response_text = getattr(response, "text", "") or ""
+        if response_text and usage is not None and usage.output_tokens == 0:
+            # A nonempty structured answer cannot have zero billed output.
+            usage = None
         finish_reason, block_reason, model_version = self._extract_response_metadata(response)
         if usage is not None:
             log_event(
@@ -737,7 +741,7 @@ class GeminiProvider:
         if not isinstance(provider_request_id, str):
             provider_request_id = None
         return StructuredGenerationResult(
-            text=getattr(response, "text", "") or "",
+            text=response_text,
             usage=usage,
             provider_request_id=provider_request_id,
             model=request.model,

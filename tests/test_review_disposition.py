@@ -368,11 +368,19 @@ def test_http_review_presents_safe_disposition_and_preserves_authorization(monke
         assert "PRIVATE PROVIDER RESPONSE" not in response.text
         assert "vehicles[1].vin" not in response.text
         assert ">validation<" not in response.text
+        from core.application.extraction_jobs import compute_review_state_token
+        from core.application.job_operations import JobOperationsService
+
+        with UnitOfWork(engine) as uow:
+            token = compute_review_state_token(
+                JobOperationsService(uow.session).get(job_uuid).result_summary_json
+            )
         direct_save = client.post(
             f"/policies/process/jobs/{job_uuid}/save",
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "m10-direct-review",
+                "expected_state_token": token,
                 "return_to": "queue",
             },
             headers={"X-CSRF-Token": session.csrf_token},

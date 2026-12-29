@@ -15,43 +15,48 @@
     timer = null;
   };
 
-  const restoreValues = (form, values, saveOnly = false) => {
+  const freezeReview = (form) => {
+    form.dataset.conflict = 'true';
+    cancelPendingReviewDraftAutosave();
     for (const control of form.elements) {
-      if (!control.name || ['_csrf', 'expected_draft_version', 'expected_state_token', 'idempotency_key'].includes(control.name)) continue;
-      if (saveOnly && !isReviewSaveOnlyControl(control)) continue;
-      const saved = values.getAll(control.name);
-      if (['checkbox', 'radio'].includes(control.type)) control.checked = saved.includes(control.value);
-      else if (control.multiple && control.options) {
-        for (const option of control.options) option.selected = saved.includes(option.value);
-      } else if (saved.length && 'value' in control) control.value = saved[0];
+      if (control.type === 'submit' || control.matches('[data-review-draft-discard]')) {
+        control.disabled = true;
+      }
     }
+    const skip = document.getElementById('process-policies-skip-form');
+    if (skip) skip.querySelector('button').disabled = true;
   };
 
+  // Autosave replaces only the notice. The operator owns the inputs and focus.
   document.addEventListener('htmx:before:swap', (event) => {
     const ctx = event.detail.ctx;
-    if (!ctx.reviewAutosave) return;
-    const form = ctx.sourceElement;
-    if (!form.isConnected || activeForm !== form) {
+    if (ctx.reviewAutosave && (!ctx.sourceElement.isConnected || activeForm !== ctx.sourceElement)) {
       event.preventDefault();
-      return;
     }
-    ctx.latestValues = new FormData(form);
-    ctx.hasNewEdits = serializeForm(form) !== ctx.sentSnapshot;
   });
   document.addEventListener('htmx:after:swap', (event) => {
     const ctx = event.detail.ctx;
     if (!ctx.reviewAutosave || !ctx.sourceElement.isConnected) return;
     const form = ctx.sourceElement;
-    if (ctx.latestValues) {
-      restoreValues(form, ctx.latestValues, ctx.response.status < 400 && !ctx.hasNewEdits);
+    if (ctx.response.status === 409) {
+      freezeReview(form);
+      document.getElementById('process-policies-draft-notice')?.scrollIntoView({block: 'nearest'});
+      return;
     }
-    if (ctx.response.status >= 200 && ctx.response.status < 300) {
-      window.TNIDirtyLeave.markSaved(form, ctx.sentSnapshot);
-    }
+    if (!ctx.response.raw.ok) return;
+    const notice = document.getElementById('process-policies-draft-notice');
+    if (!notice?.dataset.stateToken) return;
+    form.elements.expected_state_token.value = notice.dataset.stateToken;
+    const skip = document.getElementById('process-policies-skip-form');
+    if (skip) skip.elements.expected_state_token.value = notice.dataset.stateToken;
+    form.querySelector('[data-review-draft-discard]').hidden = false;
+    window.TNIDirtyLeave.markSaved(form, ctx.sentSnapshot);
+    ctx.hasNewEdits = serializeForm(form) !== ctx.sentSnapshot;
+    if (ctx.hasNewEdits) notice.textContent = 'Saving changes...';
   });
 
   const sendReviewDraftAutosave = (form) => {
-    if (!reviewDraftForm(form) || !form.isConnected || reviewSaveInProgress || inFlight) return;
+    if (!reviewDraftForm(form) || form.dataset.conflict || !form.isConnected || reviewSaveInProgress || inFlight) return;
     if (!isDirtyLeaveForm(form)) return;
     if (activeForm !== form) retryCount = 0;
     activeForm = form;
@@ -67,9 +72,8 @@
     form.addEventListener('htmx:finally:request', finished);
     inFlight = htmx.ajax('POST', form.dataset.reviewDraftAction, {
       source: form,
-      target: '#process-policies-review-form',
-      swap: 'outerMorph',
-      select: '#process-policies-review-form',
+      target: '#process-policies-draft-notice',
+      swap: 'outerHTML',
       reviewAutosave: true,
       sentSnapshot,
     }).finally(() => {
@@ -104,7 +108,7 @@
           if (status) { status.textContent = ''; delete status.dataset.statusSource; }
         }
       }
-      // 409/422 remain visible and dirty. Retry only after another user edit.
+      // A validation error can be corrected locally. A conflict requires a fresh read.
     });
     return inFlight;
   };
@@ -118,7 +122,13 @@
       return;
     }
     const form = event.target.closest('form[data-review-draft-autosave]');
-    if (!form || reviewSaveInProgress) return;
+    if (!form || reviewSaveInProgress || form.dataset.conflict) return;
+    const field = event.target.closest('[data-review-field]');
+    const restore = field?.querySelector('[data-restore-field]');
+    if (restore) {
+      restore.hidden = event.target.value === restore.dataset.restoreValue;
+      field.classList.toggle('is-edited', !restore.hidden);
+    }
     retryCount = 0;
     scheduleReviewDraftAutosave(form);
   };
@@ -128,10 +138,6 @@
     if (isReviewSaveOnlyControl(event.target)) return;
     const form = event.target.closest('form[data-review-draft-autosave]');
     if (!form?.isConnected || !isDirtyLeaveForm(form) || reviewSaveInProgress) return;
-    // Do not autosave-morph while the user is still moving across fields inside
-    // a newly cloned, empty collection row (the server strips empty rows).
-    const next = event.relatedTarget;
-    if (next instanceof Element && next.closest('[data-new-row]')) return;
     cancelPendingReviewDraftAutosave();
     sendReviewDraftAutosave(form);
   });
@@ -207,29 +213,33 @@
     const form = discard.closest('form');
     reviewSaveInProgress = true;
     cancelPendingReviewDraftAutosave();
-    await inFlight;
-    if (form.isConnected) {
+    try {
+      await inFlight;
+      if (!form.isConnected || form.dataset.conflict) return;
       const payload = new FormData();
-      for (const field of ['_csrf', 'expected_draft_version', 'expected_state_token']) {
-        const input = form.querySelector(`input[name="${field}"]`);
-        if (input instanceof HTMLInputElement) payload.append(field, input.value);
-      }
+      payload.append('_csrf', form.elements._csrf.value);
+      payload.append('expected_state_token', form.elements.expected_state_token.value);
       await htmx.ajax('POST', discard.dataset.reviewDraftDiscardAction, {
         source: discard,
         values: payload,
         target: '#process-policies-review',
         swap: 'outerHTML',
       });
+    } finally {
+      reviewSaveInProgress = false;
     }
-    reviewSaveInProgress = false;
   });
 
   document.body.addEventListener('submit', async (event) => {
     const form = event.target;
-    if (!reviewDraftForm(form) && form.id !== 'process-policies-skip-form') return;
+    if (form.id !== 'process-policies-review-form' && form.id !== 'process-policies-skip-form') return;
+    if (!form.elements.expected_state_token?.value) {
+      event.preventDefault();
+      return;
+    }
     if (event.defaultPrevented) return;
     cancelPendingReviewDraftAutosave();
-    if (reviewSaveInProgress) {
+    if (reviewSaveInProgress || document.querySelector('#process-policies-review-form[data-conflict]')) {
       event.preventDefault();
       return;
     }
@@ -237,9 +247,15 @@
     if (inFlight) {
       event.preventDefault();
       const submitter = event.submitter;
-      await inFlight;
-      reviewSaveInProgress = false;
-      if (form.isConnected) form.requestSubmit(submitter?.isConnected ? submitter : undefined);
+      try {
+        await inFlight;
+      } finally {
+        reviewSaveInProgress = false;
+      }
+      if (form.isConnected && !document.querySelector('#process-policies-review-form[data-conflict]')) {
+        form.requestSubmit(submitter?.isConnected ? submitter : undefined);
+      }
+      return;
     }
     // If native validation or another listener prevents submission, allow edits.
     setTimeout(() => { reviewSaveInProgress = false; }, 0);

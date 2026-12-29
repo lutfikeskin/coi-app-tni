@@ -268,7 +268,7 @@ def test_b1_transient_draft_read_error_fails_closed_never_saves_null_date(monkey
         assert exc_info.value.error_code == REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE
         assert uow.session.query(Policy).count() == 0
 
-    # Route-level fast-save also fails closed (HTTP 503, never 500, never persists NULL date).
+    # Route-level review save also fails closed (HTTP 503, never 500, never persists NULL date).
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
         response = client.post(
@@ -276,7 +276,7 @@ def test_b1_transient_draft_read_error_fails_closed_never_saves_null_date(monkey
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "b1-fail-closed-http",
-                "save_mode": "fast_save",
+                "save_mode": "review",
                 "expected_draft_version": "1",
                 "expected_state_token": state_token,
             },
@@ -351,6 +351,7 @@ def test_b1_fast_save_rejects_blank_date_override_and_stale_version_and_completi
         assert pass_detail is not None and pass_review is not None
         assert pass_review.system_review_disposition == "PASS"
         token_v0 = compute_review_state_token(pass_detail.snapshot.result_summary, draft_version=0)
+        review_token = service.get_review_for_job(review_job_uuid).review_state_token
 
     # Verify completion fragment renders explicit fast_save inputs WITHOUT needing return_to.
     job_view = present_process_policies_job(pass_detail, review=pass_review)
@@ -360,7 +361,7 @@ def test_b1_fast_save_rejects_blank_date_override_and_stale_version_and_completi
         .render(job=job_view, csrf_token="tok", compact=False)
     )
     assert 'name="save_mode" value="fast_save"' in completion_html
-    assert 'name="expected_draft_version" value="0"' in completion_html
+    assert 'name="expected_draft_version"' not in completion_html
     assert f'name="expected_state_token" value="{token_v0}"' in completion_html
     assert 'name="return_to"' not in completion_html
 
@@ -395,6 +396,7 @@ def test_b1_fast_save_rejects_blank_date_override_and_stale_version_and_completi
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "b1-completion-review-blocked",
+                "expected_state_token": review_token,
                 "save_mode": "fast_save",
                 "expected_draft_version": "0",
             },
@@ -457,13 +459,25 @@ def test_b1_fast_save_rejects_blank_date_override_and_stale_version_and_completi
         with UnitOfWork(engine) as uow:
             assert uow.session.query(Policy).count() == 0
 
-        # Fresh v1 completion fast-save WITHOUT return_to succeeds and persists v1 draft.
+        # Even a current queue button cannot approve a draft without review.
+        blocked = client.post(
+            f"/policies/process/jobs/{pass_job_uuid}/save",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": "b1-no-quick-draft",
+                "save_mode": "fast_save",
+                "expected_state_token": token_v1,
+            },
+            follow_redirects=False,
+        )
+        assert blocked.status_code == 409
+        # Explicit review of this same draft succeeds.
         ok = client.post(
             f"/policies/process/jobs/{pass_job_uuid}/save",
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "b1-fresh-v1-ok",
-                "save_mode": "fast_save",
+                "save_mode": "review",
                 "expected_draft_version": "1",
                 "expected_state_token": token_v1,
             },
@@ -602,10 +616,18 @@ def test_h1_malformed_coi_and_nested_containers_return_422_never_500(
         queue_page = client.get("/policies/process")
         assert queue_page.status_code == 200
 
+        with UnitOfWork(engine) as uow:
+            token = compute_review_state_token(
+                JobOperationsService(uow.session).get(job_uuid).result_summary_json
+            )
         # Save endpoint returns controlled HTTP 422 (never HTTP 500).
         save_resp = client.post(
             f"/policies/process/jobs/{job_uuid}/save",
-            data={"_csrf": session.csrf_token, "idempotency_key": f"h1-save-{case_name}"},
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": f"h1-save-{case_name}",
+                "expected_state_token": token,
+            },
             headers={"X-CSRF-Token": session.csrf_token},
         )
         assert save_resp.status_code == 422
@@ -686,6 +708,7 @@ def test_h2_malformed_naic_edit_blocks_pass_and_never_saves_null_or_fuzzy_carrie
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "h2-bad-save",
+                "expected_state_token": bad_draft.review_state_token,
                 "naic_number": "123",
             },
             headers={"X-CSRF-Token": session.csrf_token},
@@ -699,13 +722,13 @@ def test_h2_malformed_naic_edit_blocks_pass_and_never_saves_null_or_fuzzy_carrie
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "h2-bad-fast-save",
+                "expected_state_token": bad_draft.review_state_token,
                 "save_mode": "fast_save",
                 "expected_draft_version": "1",
             },
             headers={"X-CSRF-Token": session.csrf_token},
         )
-        assert bad_fast_save.status_code == 400
-        assert "requires review" in bad_fast_save.text.lower()
+        assert bad_fast_save.status_code == 409
 
     with UnitOfWork(engine) as uow:
         with pytest.raises(ApplicationValidationError) as exc_info:
@@ -871,6 +894,7 @@ def test_m1_40_resolved_plus_1_unresolved_malformed_coverage_blocks_pass_and_fas
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "m1-http-fast-save",
+                "expected_state_token": review.review_state_token,
                 "save_mode": "fast_save",
                 "expected_draft_version": "0",
             },
@@ -1571,7 +1595,7 @@ def test_b1_aba_draft_bypass_rejected_when_state_token_omitted(monkeypatch, tmp_
             data={
                 "_csrf": session.csrf_token,
                 "idempotency_key": "b1-aba-http-ok",
-                "save_mode": "fast_save",
+                "save_mode": "review",
                 "expected_draft_version": "1",
                 "expected_state_token": tok_b,
             },
@@ -1870,6 +1894,27 @@ def test_ca1_stale_http_discard_returns_409_and_preserves_newer_draft(monkeypatc
 
     with TestClient(create_app(_settings(), rate_limiter=MemoryRateLimiter())) as client:
         client.cookies.set("coi_session", session.raw_token)
+        # Removing the entire review is subject to the same snapshot check.
+        skipped = client.post(
+            f"/policies/process/jobs/{job_uuid}/skip",
+            data={
+                "_csrf": session.csrf_token,
+                "idempotency_key": v1.skip_idempotency_key,
+                "expected_state_token": v1_token,
+            },
+            follow_redirects=False,
+        )
+        assert skipped.status_code == 409
+        assert 'value="Tab Two Newer Edit"' in skipped.text
+        removed = client.post(
+            f"/policies/process/jobs/{job_uuid}/discard",
+            data={"_csrf": session.csrf_token, "expected_state_token": v1_token},
+            headers={"HX-Request": "true", "HX-Target": "section#process-policies-queue"},
+        )
+        assert removed.status_code == 409
+        assert "The latest version is still in the queue." in removed.text
+        assert "Continue review" in removed.text
+        assert 'name="save_mode" value="fast_save"' not in removed.text
         # 1) Stale v1 discard from Tab 1 returns 409 with clear warning and fresh v2 data.
         stale = client.post(
             f"/policies/process/jobs/{job_uuid}/review/draft/discard",
@@ -1881,9 +1926,9 @@ def test_ca1_stale_http_discard_returns_409_and_preserves_newer_draft(monkeypatc
             headers={"X-CSRF-Token": session.csrf_token, "HX-Request": "true"},
         )
         assert stale.status_code == 409
-        assert "The latest saved draft is now shown; review it before discarding." in stale.text
+        assert "The latest saved draft is now shown. Review it before discarding." in stale.text
         assert 'value="Tab Two Newer Edit"' in stale.text
-        assert 'name="expected_draft_version" value="2"' in stale.text
+        assert f'name="expected_state_token" value="{v2.review_state_token}"' in stale.text
 
         # 2) Missing freshness fields also fail closed with 409 and preserve v2.
         missing = client.post(
@@ -1901,8 +1946,9 @@ def test_ca1_stale_http_discard_returns_409_and_preserves_newer_draft(monkeypatc
         assert fields["insured_name"] == "Tab Two Newer Edit"
 
 
-def test_ca1_discard_storage_read_race_raises_stale_and_preserves_newer_draft(tmp_path):
-    """A newer draft saved while discard reads storage must not be wiped by Phase 3."""
+@pytest.mark.parametrize("action", ["discard", "open_then_edit"])
+def test_ca1_storage_read_race_preserves_newer_draft(tmp_path, action):
+    """A slow read must not attach the new token to the old draft's content."""
     engine = init_db(str(tmp_path / "ca1-discard-race.db"))
     actor, _ = _seed_user(engine)
     base_store = InMemoryArtifactStore()
@@ -1914,7 +1960,7 @@ def test_ca1_discard_storage_read_race_raises_stale_and_preserves_newer_draft(tm
         idempotency_key="ca1-discard-race",
     )
     with UnitOfWork(engine) as uow:
-        ExtractionJobService(uow.session, base_store, actor=actor).upsert_review_draft(
+        initial = ExtractionJobService(uow.session, base_store, actor=actor).upsert_review_draft(
             job_uuid,
             expected_draft_version=0,
             policy_overrides={"insured_name": "Initial Draft"},
@@ -1928,7 +1974,7 @@ def test_ca1_discard_storage_read_race_raises_stale_and_preserves_newer_draft(tm
 
         def get(self, key):
             data = base_store.get(key)
-            if not raced:
+            if not raced and (action == "discard" or "review_draft" in key):
                 raced.append(key)
                 with UnitOfWork(engine) as race_uow:
                     ExtractionJobService(
@@ -1951,10 +1997,20 @@ def test_ca1_discard_storage_read_race_raises_stale_and_preserves_newer_draft(tm
             return base_store.stat(key)
 
     with UnitOfWork(engine) as uow:
-        with pytest.raises(StaleVersionError):
-            ExtractionJobService(uow.session, _RaceStore(), actor=actor).discard_review_draft(
-                job_uuid
-            )
+        service = ExtractionJobService(uow.session, _RaceStore(), actor=actor)
+        if action == "discard":
+            with pytest.raises(StaleVersionError):
+                service.discard_review_draft(job_uuid)
+        else:
+            opened = service.get_review_for_job(job_uuid)
+            assert opened.review_state_token == initial.review_state_token
+            assert opened.draft_version == initial.draft_version
+            with pytest.raises(StaleVersionError):
+                service.upsert_review_draft(
+                    job_uuid,
+                    expected_state_token=opened.review_state_token,
+                    policy_overrides={"insured_name": "Stale edits"},
+                )
 
     assert raced
     with UnitOfWork(engine) as uow:
@@ -2023,6 +2079,11 @@ def test_ca1_aba_replaced_draft_blocked_across_all_http_paths_and_fresh_replay_w
                 "save_mode": "review",
                 "expected_draft_version": "1",
                 "expected_state_token": token_a,
+                "effective_date": "2026-02-01",
+            },
+            {
+                "_csrf": session.csrf_token,
+                "idempotency_key": "aba-no-form-metadata",
                 "effective_date": "2026-02-01",
             },
             {
@@ -2124,6 +2185,15 @@ def test_ca1_aba_replaced_draft_blocked_across_all_http_paths_and_fresh_replay_w
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).one()
         assert str(policy.effective_date)[:10] == "2026-03-01"
+
+
+def test_ca1_missing_collection_is_not_an_intentional_deletion():
+    edited = {"collection_flags": {"drivers": True}}
+    with pytest.raises(ApplicationError) as exc:
+        extraction_jobs_module._validate_review_draft_payload(edited)
+    assert exc.value.error_code == REVIEW_DRAFT_UNAVAILABLE_ERROR_CODE
+    cleared = {**edited, "driver_drafts": []}
+    assert extraction_jobs_module._validate_review_draft_payload(cleared) == cleared
 
 
 def test_ca1_draft_byte_integrity_and_legacy_fallback(tmp_path):
@@ -2315,6 +2385,11 @@ def test_ca1_explicit_naic_clear_preserved_through_save_and_canonical_update(
     with UnitOfWork(engine) as uow:
         policy = uow.session.query(Policy).one()
         assert policy.naic_number is None
+        from core.application.coi_query import CoiQueryService
+        from core.coi_payload import COIService
+
+        assert COIService.build_generation_payload(policy)["naic_number"] == ""
+        assert CoiQueryService(uow.session, actor=actor).compose_defaults(policy).naic_number == ""
 
     # Also verify updating an existing policy that canonically HAS a NAIC with an explicit clear.
     job_uuid_restore = _create_and_execute_job(

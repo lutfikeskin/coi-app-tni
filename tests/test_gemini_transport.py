@@ -672,6 +672,30 @@ def test_overlapping_calls_cannot_both_pass_the_budget_check(mock_db_session):
             ),
         ),
         (
+            "zero-input",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=0,
+                candidates_token_count=10,
+                total_token_count=10,
+            ),
+        ),
+        (
+            "text-without-output-tokens",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=0,
+                total_token_count=100,
+            ),
+        ),
+        (
+            "text-with-thoughts-only",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                thoughts_token_count=20,
+                total_token_count=120,
+            ),
+        ),
+        (
             "cached-exceeds-prompt",
             lambda types: types.GenerateContentResponseUsageMetadata(
                 prompt_token_count=100,

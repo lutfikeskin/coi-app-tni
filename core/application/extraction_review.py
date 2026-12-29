@@ -33,7 +33,7 @@ from core.application.policy_collection_edits import (
     parse_named_collections,
 )
 from core.application.policy_review import PolicyReviewPreview
-from policyextract._util.naic import is_blank_naic
+from policyextract._util.naic import is_blank_naic, resolve_naic_number
 from policyextract.ontology.registry import COVERAGE_REGISTRY
 from policyextract.validation import (
     SystemReviewResult,
@@ -159,22 +159,28 @@ def apply_policy_overrides(
 ) -> dict[str, Any]:
     """Return a deep copy of payload with overview scalars merged into policy{}."""
     merged = copy.deepcopy(dict(payload))
-    if not overrides:
-        return merged
     policy = merged.get("policy")
     if not isinstance(policy, dict):
         policy = {}
         merged["policy"] = policy
-    for key, value in overrides.items():
-        policy[key] = value
-        # Keep legacy alias in sync when present in extraction payloads.
-        if key == "naic_number":
-            if "naic" in policy or value:
-                policy["naic"] = value
-            if is_blank_naic(value):
-                policy["_naic_explicitly_cleared"] = True
-            else:
-                policy.pop("_naic_explicitly_cleared", None)
+    # Resolve missing source data once, before applying operator edits. A blank
+    # submitted value is intentional and survives every subsequent projection.
+    raw = policy.get("naic_number")
+    if is_blank_naic(raw):
+        raw = policy.get("naic")
+    if "naic_number" not in overrides:
+        policy["naic_number"] = (
+            resolve_naic_number(
+                carrier_name=policy.get("carrier_name"),
+                underwriter_name=policy.get("underwriter_name"),
+            )
+            or ""
+            if is_blank_naic(raw)
+            else raw
+        )
+    policy.update(overrides)
+    if "naic" in policy:
+        policy["naic"] = policy.get("naic_number")
     return merged
 
 

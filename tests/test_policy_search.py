@@ -482,29 +482,28 @@ def test_create_policy_from_dict_drops_invalid_naic_without_mapping(mock_db_sess
     assert pol.naic_number is None
 
 
-def test_update_policy_resolves_naic_when_carrier_or_naic_changes(mock_db_session):
+def test_update_policy_rejects_malformed_naic_and_preserves_explicit_clear(mock_db_session):
     policy = Policy(
         policy_number="NAIC-4",
         insured_name="Test",
-        carrier_name="Unknown Carrier",
-        naic_number=None,
+        carrier_name="Progressive",
+        naic_number="24260",
     )
     mock_db_session.add(policy)
     mock_db_session.commit()
     seed_policy_master_term_and_baseline(mock_db_session, policy)
     mock_db_session.commit()
 
-    success, _ = PolicyService(mock_db_session).update_policy(
-        policy,
-        {
-            "carrier_name": "Progressive",
-            "underwriter_name": "United Financial Casualty Co",
-            "naic_number": "BAD",
-        },
-    )
-
+    service = PolicyService(mock_db_session)
+    with pytest.raises(ApplicationValidationError) as exc:
+        service.update_policy(policy, {"naic_number": "BAD"})
+    assert exc.value.field_errors[0].code == "INVALID_NAIC"
+    mock_db_session.refresh(policy)
+    assert policy.naic_number == "24260"
+    success, _ = service.update_policy(policy, {"naic_number": ""})
     assert success is True
-    assert policy.naic_number == "11770"
+    mock_db_session.refresh(policy)
+    assert policy.naic_number is None
 
 
 def test_update_policy_re_resolves_naic_when_insurer_changes_without_naic_payload(

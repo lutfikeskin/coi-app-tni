@@ -201,6 +201,7 @@ def test_resolve_review_naic_warns_when_missing_and_unresolved():
 @pytest.mark.parametrize(
     "generic_name",
     [
+        "GEICO General Insurance Company / United Financial Casualty Company",
         "Insurance Company",
         "Ins Co",
         "Mutual",
@@ -220,19 +221,24 @@ def test_generic_or_ambiguous_carrier_names_never_guess_naic(generic_name):
     assert resolve_naic_number(carrier_name=generic_name) is None
 
 
-def test_explicitly_cleared_naic_flag_suppresses_registry_fallback():
-    policy_data = {
-        "carrier_name": "Progressive",
-        "underwriter_name": "United Financial Casualty Co",
-        "naic_number": "",
-        "_naic_explicitly_cleared": True,
-    }
+def test_ambiguous_underwriters_do_not_fall_back_to_the_brand():
+    assert (
+        resolve_naic_number(
+            carrier_name="GEICO",
+            underwriter_name="GEICO General Insurance Company / GEICO Indemnity Company",
+        )
+        is None
+    )
 
-    normalize_policy_naic_fields(policy_data)
 
-    assert policy_data["naic_number"] is None
+def test_review_suggests_missing_naic_once_and_honors_an_explicit_clear():
+    from core.application.extraction_review import apply_policy_overrides
+    from core.application.policy_factory import prepare_extraction_candidate
 
-    # Supplying a valid explicit NAIC later takes precedence over the cleared marker.
-    policy_data["naic_number"] = "12345"
-    normalize_policy_naic_fields(policy_data)
-    assert policy_data["naic_number"] == "12345"
+    source = {"policy": {"carrier_name": "GEICO General Insurance Company", "naic_number": None}}
+    untouched = apply_policy_overrides(source, {})
+    assert untouched["policy"]["naic_number"] == "35882"
+    assert prepare_extraction_candidate(untouched)["policy"]["naic_number"] == "35882"
+    cleared = apply_policy_overrides(source, {"naic_number": ""})
+    assert prepare_extraction_candidate(cleared)["policy"]["naic_number"] is None
+    assert source["policy"]["naic_number"] is None

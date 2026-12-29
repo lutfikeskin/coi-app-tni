@@ -23,7 +23,7 @@ from core.database import AdditionalInterest, Coverage, Driver, Policy, Vehicle
 from core.duplicate_detection import is_geico_zero_suffix_variant
 from core.policy_limits import derive_coverage_flags
 from core.premium_metadata import apply_extraction_premium_metadata
-from policyextract._util.naic import NULLISH_NAIC_VALUES, is_blank_naic, normalize_naic
+from policyextract._util.naic import NULLISH_NAIC_VALUES, normalize_naic
 from utils.naic_utils import normalize_policy_naic_fields
 from utils.vehicle_display import normalize_vehicle_record
 
@@ -134,9 +134,6 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
     source_policy = source.setdefault("policy", {})
     raw_explicit_naic = _raw_explicit_naic(source_policy)
     has_malformed_explicit_naic = is_malformed_explicit_naic(raw_explicit_naic)
-    naic_explicitly_cleared = bool(source_policy.get("_naic_explicitly_cleared")) and is_blank_naic(
-        raw_explicit_naic
-    )
     normalize_ingestion_dates(source_policy)
     adapt_extraction_coverages(source)
     assign_sole_vehicle(source.get("coverages"), source.get("vehicles"))
@@ -147,16 +144,13 @@ def prepare_extraction_candidate(extraction_result: dict, existing: Policy | Non
             {"name": row.name, "address": row.address, "interest_type": row.interest_type}
             for row in existing.additional_interests
         ]
-    if naic_explicitly_cleared:
-        normalized["policy"]["_naic_explicitly_cleared"] = True
-        normalized["policy"]["naic_number"] = None
-    elif not has_malformed_explicit_naic:
+    # Raw extraction can omit the code or return null. An operator-cleared
+    # review carries the submitted empty string until canonical projection.
+    if source_policy.get("naic_number") is None:
+        normalized["policy"]["naic_number"] = raw_explicit_naic
         normalize_policy_naic_fields(normalized["policy"], existing)
     projection = content_to_policy_projection(content_from_normalized_payload(normalized))
     normalized["policy"].update(projection.pop("policy"))
-    if naic_explicitly_cleared:
-        normalized["policy"]["naic_number"] = None
-        normalized["policy"]["_naic_explicitly_cleared"] = True
     if has_malformed_explicit_naic:
         # Preserve malformed explicit NAIC so fresh validation flags INVALID_NAIC
         # instead of silently dropping it to NULL or substituting a carrier NAIC.
@@ -194,7 +188,6 @@ def create_policy_from_dict(data: dict, *, canonical: bool = False) -> Policy:
     data = dict(data)
     if not canonical:
         normalize_policy_naic_fields(data)
-    data.pop("_naic_explicitly_cleared", None)
 
     signals = data.get("classification_signals", [])
     if isinstance(signals, list):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from core.database import Policy
-from policyextract._util.naic import resolve_naic_number
+from policyextract._util.naic import normalize_naic
 from policyextract.ontology.limits import format_policy_limits, resolve_policy_limits
 from utils.vehicle_utils import get_vehicle_model_for_display
 
@@ -42,15 +42,7 @@ class COIService:
         insurer_name = (
             clean_text(attr("underwriter_name")) or clean_text(attr("carrier_name")) or ""
         )
-        naic_number = (
-            resolve_naic_number(
-                explicit_naic=clean_text(attr("naic_number")),
-                carrier_name=clean_text(attr("carrier_name")),
-                underwriter_name=clean_text(attr("underwriter_name")),
-            )
-            or ""
-        )
-
+        naic_number = normalize_naic(attr("naic_number")) or ""
         limit_view = resolve_policy_limits(p)
         limit_fields = format_policy_limits(limit_view)
 

@@ -6,7 +6,6 @@ and are used here.
 
 from policyextract._util.naic import (
     _lookup_naic_for_name,
-    is_blank_naic,
     normalize_naic,
     resolve_naic_number,
 )
@@ -29,9 +28,6 @@ def normalize_policy_naic_fields(policy_data: dict, existing_policy=None) -> Non
         return
 
     explicit_naic = policy_data.get("naic_number")
-    if policy_data.get("_naic_explicitly_cleared") and is_blank_naic(explicit_naic):
-        policy_data["naic_number"] = None
-        return
     policy_data["naic_number"] = resolve_naic_number(
         explicit_naic=explicit_naic,
         carrier_name=policy_data.get(

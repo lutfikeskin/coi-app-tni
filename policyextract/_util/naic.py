@@ -106,54 +106,36 @@ def _build_unique_stem_mappings() -> dict[str, str]:
 
 
 _UNIQUE_STEM_NAIC_MAPPINGS = _build_unique_stem_mappings()
-_MULTIWORD_NAIC_PATTERNS = tuple(
-    (
-        len(k_norm),
-        re.compile(rf"(?<!\w){re.escape(k_norm)}(?!\w)"),
-        naic,
-    )
-    for k_norm, naic in sorted(
-        _NORMALIZED_NAIC_MAPPINGS, key=lambda item: len(item[0]), reverse=True
-    )
-    if " " in k_norm
+
+
+_REGISTERED_NAMES = tuple(
+    (re.compile(rf"(?<!\w){re.escape(name)}(?!\w)"), code)
+    for name, code in _NORMALIZED_NAIC_MAPPINGS
+    if " " in name
 )
 
 
-def _lookup_naic_for_name(name):
-    """Resolve an unambiguous carrier/underwriter name from the local NAIC registry.
-
-    Generic terms (such as ``"Insurance Company"`` or ``"Mutual"``) and arbitrary
-    substrings of longer registry names never match. Matching is limited to:
-    1. Exact normalized registry key match.
-    2. Unique match after stripping trailing corporate/insurance suffixes.
-    3. Word-boundary containment of a multi-word legal-entity registry key inside
-       a longer name (for example ``"GEICO General Insurance Company of Example"``).
-    """
+def _naic_codes_for_name(name) -> set[str]:
+    """Find all codes supported by a company stem or complete registered names."""
     c_norm = _normalize_carrier_name(name)
     if not c_norm:
-        return None
+        return set()
 
     exact = _EXACT_NAIC_MAPPINGS.get(c_norm)
     if exact is not None:
-        return exact
+        return {exact}
 
-    c_stem = _strip_carrier_suffixes(c_norm)
-    if c_stem:
-        stem_match = _UNIQUE_STEM_NAIC_MAPPINGS.get(c_stem)
-        if stem_match is not None:
-            return stem_match
+    stem = _UNIQUE_STEM_NAIC_MAPPINGS.get(_strip_carrier_suffixes(c_norm))
+    if stem is not None:
+        return {stem}
 
-    best_len: int | None = None
-    best_codes: set[str] = set()
-    for key_len, pattern, naic in _MULTIWORD_NAIC_PATTERNS:
-        if best_len is not None and key_len < best_len:
-            break
-        if pattern.search(c_norm):
-            best_len = key_len
-            best_codes.add(naic)
-    if len(best_codes) == 1:
-        return next(iter(best_codes))
-    return None
+    # A longer legal name does not take precedence over another named company.
+    return {code for pattern, code in _REGISTERED_NAMES if pattern.search(c_norm)}
+
+
+def _lookup_naic_for_name(name):
+    codes = _naic_codes_for_name(name)
+    return codes.pop() if len(codes) == 1 else None
 
 
 def resolve_naic_number(explicit_naic=None, carrier_name=None, underwriter_name=None):
@@ -168,4 +150,6 @@ def resolve_naic_number(explicit_naic=None, carrier_name=None, underwriter_name=
         return explicit
     if not is_blank_naic(explicit_naic):
         return None
-    return _lookup_naic_for_name(underwriter_name) or _lookup_naic_for_name(carrier_name)
+    # A carrier brand cannot settle a conflict between two legal underwriters.
+    codes = _naic_codes_for_name(underwriter_name) or _naic_codes_for_name(carrier_name)
+    return codes.pop() if len(codes) == 1 else None
