@@ -79,7 +79,7 @@ run_ruff() {
 }
 
 run_provider_free() {
-  env -u DATABASE_URL "$PY" -m pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
+  env -u DATABASE_URL "$PY" -m pytest -n auto tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
 }
 
 run_chromium_e2e() {

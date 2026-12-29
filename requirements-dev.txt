@@ -2,6 +2,7 @@
 -r requirements.txt
 pytest
 pytest-mock
+pytest-xdist>=3.6,<4
 pytest-playwright>=0.6
 axe-playwright-python>=0.1
 ruff>=0.16,<1

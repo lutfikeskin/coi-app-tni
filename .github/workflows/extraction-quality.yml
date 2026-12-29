@@ -38,7 +38,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.lock
       - run: pip install -c requirements.lock -r requirements-dev.txt
-      - run: pytest tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
+      - run: pytest -n auto tests/ -q --ignore=tests/test_accuracy.py --ignore=tests/e2e
 
   chromium-e2e:
     if: github.event_name != 'schedule'
