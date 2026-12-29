@@ -62,7 +62,7 @@ class FakeClient:
                 prompt_token_count=11,
                 cached_content_token_count=7,
                 candidates_token_count=5,
-                total_token_count=23,
+                total_token_count=16,
             ),
         )
 
@@ -189,7 +189,7 @@ def test_generate_translates_uploaded_document_and_returns_neutral_usage(monkeyp
         input_tokens=11,
         cached_input_tokens=7,
         output_tokens=5,
-        total_tokens=23,
+        total_tokens=16,
         thoughts_tokens=0,
     )
     assert result.latency_ms is not None
@@ -374,7 +374,7 @@ def test_provider_invocation_has_no_open_accounting_transaction(mock_db_session)
                 prompt_token_count=11,
                 cached_content_token_count=7,
                 candidates_token_count=5,
-                total_token_count=23,
+                total_token_count=16,
             ),
         )
 
@@ -466,7 +466,7 @@ def test_post_call_usage_is_committed_by_an_independent_session(mock_db_session)
     assert rows[0].input_tokens == 11
     assert rows[0].cached_input_tokens == 7
     assert rows[0].output_tokens == 5
-    assert rows[0].total_tokens == 23
+    assert rows[0].total_tokens == 16
     assert len(scoped_sessions) == 2
     assert all(not session.in_transaction() for session in scoped_sessions)
 
@@ -655,6 +655,74 @@ def test_overlapping_calls_cannot_both_pass_the_budget_check(mock_db_session):
                 total_token_count=9,
             ),
         ),
+        (
+            "missing-thoughts-unexplained-total",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                total_token_count=130,
+            ),
+        ),
+        (
+            "missing-candidates-unexplained-total",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                thoughts_token_count=20,
+                total_token_count=130,
+            ),
+        ),
+        (
+            "zero-input",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=0,
+                candidates_token_count=10,
+                total_token_count=10,
+            ),
+        ),
+        (
+            "text-without-output-tokens",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=0,
+                total_token_count=100,
+            ),
+        ),
+        (
+            "text-with-thoughts-only",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                thoughts_token_count=20,
+                total_token_count=120,
+            ),
+        ),
+        (
+            "cached-exceeds-prompt",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                cached_content_token_count=101,
+                candidates_token_count=10,
+                thoughts_token_count=20,
+                total_token_count=130,
+            ),
+        ),
+        (
+            "tool-use-prompt-unbilled",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                tool_use_prompt_token_count=15,
+                total_token_count=125,
+            ),
+        ),
+        (
+            "total-less-than-components",
+            lambda types: types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                thoughts_token_count=20,
+                total_token_count=120,
+            ),
+        ),
     ],
 )
 def test_real_sdk_incomplete_usage_metadata_retains_reserved_spend_in_sqlite(
@@ -725,6 +793,32 @@ def test_real_sdk_complete_usage_metadata_settles_exact_cost_without_double_coun
         (
             "zero-input-positive-total",
             lambda usage_cls: usage_cls(total_input_tokens=0, total_tokens=500),
+        ),
+        (
+            "cached-exceeds-input",
+            lambda usage_cls: usage_cls(
+                total_input_tokens=100,
+                total_cached_tokens=101,
+                total_output_tokens=10,
+                total_tokens=110,
+            ),
+        ),
+        (
+            "missing-thought-unexplained-total",
+            lambda usage_cls: usage_cls(
+                total_input_tokens=100,
+                total_output_tokens=10,
+                total_tokens=150,
+            ),
+        ),
+        (
+            "tool-use-tokens-unbilled",
+            lambda usage_cls: usage_cls(
+                total_input_tokens=100,
+                total_output_tokens=10,
+                total_tool_use_tokens=15,
+                total_tokens=125,
+            ),
         ),
     ],
 )

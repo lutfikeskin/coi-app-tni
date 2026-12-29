@@ -698,7 +698,7 @@ def test_generation_payload_uses_underwriter_before_carrier():
     assert payload["has_cargo"] is False
 
 
-def test_generation_payload_resolves_naic_from_underwriter_before_carrier():
+def test_generation_payload_preserves_approved_naic_even_when_underwriter_is_known():
     policy = SimpleNamespace(
         carrier_name="Progressive",
         underwriter_name="United Financial Casualty Co",
@@ -722,7 +722,9 @@ def test_generation_payload_resolves_naic_from_underwriter_before_carrier():
 
     assert payload["carrier_name"] == "United Financial Casualty Co"
     assert payload["display_carrier_name"] == "Progressive"
-    assert payload["naic_number"] == "11770"
+    assert payload["naic_number"] == ""
+    policy.naic_number = "12345"
+    assert COIService.build_generation_payload(policy)["naic_number"] == "12345"
 
 
 def test_nullish_limits_and_slash_emails_are_normalized():

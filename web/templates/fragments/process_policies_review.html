@@ -8,15 +8,9 @@
   </div>
 
   {% if review.notice %}<p class="form-notice notice-success" role="status">{{ review.notice }}</p>{% endif %}
-  {# Always rendered (hidden when empty) so draft autosave can sync it without
-     swapping the whole section. Never remove this id. #}
-  {% if request is defined and request.url.path.endswith('/review/draft') and request.headers.get('HX-Request') == 'true' %}
-  <hx-partial hx-target="#process-policies-draft-notice" hx-swap="outerHTML">
-  <p id="process-policies-draft-notice" class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status"{% if not review.draft_notice %} hidden{% endif %}>{{ review.draft_notice }}</p>
-  </hx-partial>
-  {% else %}
-  <p id="process-policies-draft-notice" class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status"{% if not review.draft_notice %} hidden{% endif %}>{{ review.draft_notice }}</p>
-  {% endif %}
+  <p id="process-policies-draft-notice" class="form-notice {% if review.draft_notice_tone == 'error' %}notice-warning{% elif review.draft_notice_tone == 'success' %}notice-success{% endif %}" role="status"{% if not review.draft_notice %} hidden{% endif %}>{{ review.draft_notice }}
+    {% if review.available and not review.review_state_token and review.draft_notice %}<a href="/policies/process/jobs/{{ review.job_uuid }}/review">Open latest review</a>{% endif %}
+  </p>
   {% if review.available and review.unavailable_reason %}
   <p class="form-notice notice-warning" role="alert">{{ review.unavailable_reason }}</p>
   {% endif %}
@@ -42,6 +36,7 @@
   {% if review.can_skip %}
   <form hx-boost="false" method="post" action="/policies/process/jobs/{{ review.job_uuid }}/discard" class="review-unavailable-actions">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="expected_state_token" value="{{ review.review_state_token }}">
     <input type="hidden" name="abandon" value="1">
     <button type="submit" class="primary-button">Remove from queue</button>
   </form>
@@ -58,6 +53,8 @@
   <form hx-boost="false" id="process-policies-skip-form" method="post" action="{{ review.skip_action }}" data-dirty-leave-guard>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="idempotency_key" value="{{ review.skip_idempotency_key }}">
+    <input type="hidden" name="expected_state_token" value="{{ review.review_state_token }}">
+    <button type="submit" class="quiet-button" {% if not review.review_state_token %}disabled{% endif %}>Remove entire review</button>
   </form>
   {% endif %}
 
@@ -182,7 +179,7 @@
           <ul class="lookup-results">
           {% for item in review.related_policies %}
             <li><div><strong>{{ item.relationship_label }}</strong><span>{{ item.policy_number }} · {{ item.insured_name }} · {{ item.carrier_name }}</span></div>
-              <button type="submit" class="secondary-button" form="process-policies-review-form" name="relationship_type" value="{{ item.relationship_type }}" formaction="{{ review.save_action }}" data-set-related-policy="{{ item.policy_id }}">Save as {{ item.relationship_label }}</button></li>
+              <button type="submit" class="secondary-button" form="process-policies-review-form" name="relationship_type" value="{{ item.relationship_type }}" formaction="{{ review.save_action }}" data-set-related-policy="{{ item.policy_id }}" {% if not review.review_state_token %}disabled{% endif %}>Save as {{ item.relationship_label }}</button></li>
           {% endfor %}
           </ul>
           <input form="process-policies-review-form" type="hidden" name="related_policy_id" value="">
@@ -202,13 +199,13 @@
       {% endif %}
 
       {% if review.can_save or review.legacy_limit_edits %}
-      <form hx-boost="false" method="post" action="{{ review.save_action }}" data-error-message="The policy could not be saved. Your review edits remain on this page." hx-status:409="swap:outerMorph push:false" hx-status:422="swap:outerMorph push:false" class="review-save-form" id="process-policies-review-form"
+      <form hx-boost="false" method="post" action="{{ review.save_action }}" data-error-message="The policy could not be saved. Your review edits remain on this page." hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false" class="review-save-form" id="process-policies-review-form"
         data-dirty-leave data-dirty-leave-message="You have unsaved review edits. Leave without saving?"
-        hx-validate="false" {% if not review.legacy_limit_edits %}data-review-draft-autosave{% endif %} data-review-draft-action="{{ review.draft_action }}">
+        hx-target="#process-policies-draft-notice" hx-validate="false" {% if review.review_state_token and not review.legacy_limit_edits %}data-review-draft-autosave{% endif %} data-review-draft-action="{{ review.draft_action }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <input type="hidden" name="idempotency_key" value="{{ review.save_idempotency_key }}">
         <input type="hidden" name="save_mode" value="review">
-        <input type="hidden" name="expected_draft_version" value="{{ review.draft_version }}">
+        <input type="hidden" name="expected_state_token" value="{{ review.review_state_token }}">
 
         {% if review.has_draft %}<p class="review-draft-status" role="status">Saved draft loaded</p>{% endif %}
         {% set has_policy_errors = (review.editable_policy_fields | selectattr('error') | list | length) > 0 %}
@@ -264,14 +261,12 @@
                     title="{{ field.evidence_snippet }}"
                   >p.{{ field.evidence_page }}<span class="visually-hidden"> ({{ field.label }})</span></button>
                   {% endif %}
-                  {% if field.edited %}
-                  <button
+                  <button {% if not field.edited %}hidden{% endif %}
                     type="button"
                     class="field-restore-button"
                     data-restore-field="{{ field.name }}"
                     data-restore-value="{{ field.extracted_value }}"
                   >Restore<span class="visually-hidden"> {{ field.label }}</span></button>
-                  {% endif %}
                 </div>
               </div>
               <input
@@ -333,12 +328,14 @@
           </label>
           {% endif %}
           <div class="review-action-buttons">
-            {% if review.legacy_limit_edits %}
+            {% if not review.review_state_token %}
+            <a class="primary-button" href="/policies/process/jobs/{{ review.job_uuid }}/review">Open latest review</a>
+            {% elif review.legacy_limit_edits %}
             <button type="submit" class="primary-button" name="replace_legacy_limit_edits" value="1"
               formaction="{{ review.draft_action }}">Save revised draft</button>
             {% else %}<button type="submit" class="primary-button">Save to the Database</button>{% endif %}
-            {% if review.can_skip %}<button type="submit" class="secondary-button" form="process-policies-skip-form">Discard</button>{% endif %}
-            {% if review.has_draft %}<button type="button" class="quiet-button" data-review-draft-discard data-review-draft-discard-action="{{ review.draft_discard_action }}">Discard draft</button>{% endif %}
+            <a class="secondary-button" href="/policies/process">Back to queue</a>
+            <button type="button" class="quiet-button" {% if not review.has_draft or not review.review_state_token %}hidden{% endif %} data-review-draft-discard data-review-draft-discard-action="{{ review.draft_discard_action }}" hx-status:409="swap:outerHTML push:false" hx-status:422="swap:outerHTML push:false">Discard draft</button>
           </div>
         </section>
       </form>
@@ -358,7 +355,7 @@
         {% if review.policy_fields %}<dl class="record-grid">{% for field in review.policy_fields %}<div><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>{% endfor %}</dl>
         {% else %}<p class="section-empty">No policy fields were extracted.</p>{% endif %}
       </section>
-      {% if review.can_skip %}<div class="review-action-bar"><button type="submit" class="secondary-button" form="process-policies-skip-form">Discard</button></div>{% endif %}
+      <div class="review-action-bar"><a class="secondary-button" href="/policies/process">Back to queue</a></div>
       {% endif %}
 
       {% if not review.can_save or (review.coverage_editor and review.coverage_editor.blocked_reason) %}{% set table = review.coverage_table %}{% include "fragments/process_policies_review_table.html" %}{% endif %}

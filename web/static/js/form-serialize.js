@@ -13,6 +13,7 @@
     _csrf: true,
     idempotency_key: true,
     expected_draft_version: true,
+    expected_state_token: true,
     version: true,
   };
 

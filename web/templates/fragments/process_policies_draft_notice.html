@@ -1,0 +1,6 @@
+<p id="process-policies-draft-notice" role="status"
+   class="form-notice {{ 'notice-success' if saved else 'notice-warning' }}"
+   {% if saved %}data-state-token="{{ saved.review_state_token }}"{% endif %}>
+  {% if conflict %}A newer draft is available. Your edits are still on this page. Copy them before opening the latest review.
+  <a href="/policies/process/jobs/{{ job_uuid }}/review">Open latest review</a>{% else %}{{ message }}{% endif %}
+</p>

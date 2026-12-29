@@ -4,7 +4,11 @@ NAIC normalization and the carrier-name registry live in policyextract._util.nai
 and are used here.
 """
 
-from policyextract._util.naic import _lookup_naic_for_name, normalize_naic, resolve_naic_number
+from policyextract._util.naic import (
+    _lookup_naic_for_name,
+    normalize_naic,
+    resolve_naic_number,
+)
 
 __all__ = ["get_naic_for_carrier", "normalize_policy_naic_fields", "resolve_review_naic"]
 

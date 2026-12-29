@@ -53,7 +53,7 @@ from modules.coi.holders import (
     holder_file_name_keys,
     load_coi_holders,
 )
-from policyextract._util.naic import resolve_naic_number
+from policyextract._util.naic import normalize_naic
 from policyextract.ontology.display import format_limit_for_pdf
 from utils.vehicle_utils import get_vehicle_model_for_display
 
@@ -427,14 +427,7 @@ class CoiQueryService:
         )
         comp_ded = damage.comp if cargo_disabled else ""
         coll_ded = damage.coll if cargo_disabled else ""
-        naic_number = (
-            resolve_naic_number(
-                explicit_naic=getattr(policy, "naic_number", None),
-                carrier_name=getattr(policy, "carrier_name", None),
-                underwriter_name=getattr(policy, "underwriter_name", None),
-            )
-            or ""
-        )
+        naic_number = normalize_naic(getattr(policy, "naic_number", None)) or ""
         holder_record = holder_record or {}
         return CoiComposeDefaults(
             has_general_liability=has_gl,

@@ -1331,3 +1331,73 @@ def test_b4_auto_detect_classifier_unknown_overwritten_by_model_declarations_sta
     assert cached_review.disposition == "REVIEW"
     assert "AMBIGUOUS_DOCUMENT_TYPE" in cached_review.reason_codes
     assert "CLASSIFIER_DISAGREEMENT" in cached_review.reason_codes
+
+
+# --- CA-1: Same-number additional policy conflict detection ----------------------
+
+
+@pytest.mark.parametrize(
+    ("case_id", "overrides"),
+    [
+        ("diff_carrier", {"carrier_name": "Other Mutual Insurance"}),
+        ("diff_naic", {"naic_number": "99999"}),
+        ("diff_underwriter", {"underwriter_name": "Different Underwriter Corp"}),
+        ("diff_dates", {"effective_date": "2027-01-01", "expiration_date": "2028-01-01"}),
+        ("diff_policy_type", {"policy_type": "general_liability"}),
+    ],
+)
+def test_ca1_same_number_additional_policy_conflict_flags_review_fresh_and_cached(
+    tmp_path, case_id, overrides
+):
+    """Same policy_number with conflicting insurer/NAIC/period/type must REVIEW fresh & cached."""
+    raw = _clean_ca_dec_payload()
+    alt = dict(raw["policy"])
+    alt.update(overrides)
+    raw["additional_policies"] = [alt]
+
+    provider = _ScriptedProvider(
+        [StructuredGenerationResult(text=json.dumps(raw), finish_reason="STOP")]
+    )
+    cache = FileResultCache(tmp_path / f"cache-ca1-multi-{case_id}")
+    pipeline = ExtractionPipeline(provider, cache=cache)
+    pdf_bytes = _ca_dec_pdf()
+
+    fresh, _, fresh_err = pipeline.run(pdf_bytes)
+    assert fresh_err is None and fresh is not None
+    audit_multi = fresh["extraction_audit"]["multiple_policies_detected"]
+    assert audit_multi == {"sources": ["additional_policies"], "additional_count": 1}
+    # Ensure no PII / policy values leaked into the audit marker.
+    assert "Other Mutual Insurance" not in str(audit_multi)
+    assert "CA-ADV-1001" not in str(audit_multi)
+    fresh_review = derive_system_review_from_payload(fresh)
+    assert fresh_review.disposition == "REVIEW"
+    assert "MULTIPLE_POLICIES_DETECTED" in fresh_review.reason_codes
+
+    cached, cached_usage, cached_err = pipeline.run(pdf_bytes)
+    assert cached_err is None and cached is not None
+    assert cached_usage["source"] == "cache"
+    cached_review = derive_system_review_from_payload(cached)
+    assert cached_review.disposition == "REVIEW"
+    assert "MULTIPLE_POLICIES_DETECTED" in cached_review.reason_codes
+
+
+def test_ca1_same_number_exact_and_date_format_echoes_remain_pass(tmp_path):
+    """Exact echo and equivalent date-format echo of primary policy stay PASS."""
+    for idx, echo_overrides in enumerate(
+        (
+            {},
+            {"effective_date": "01/01/2026", "expiration_date": "01/01/2027"},
+        )
+    ):
+        raw = _clean_ca_dec_payload()
+        alt = dict(raw["policy"])
+        alt.update(echo_overrides)
+        raw["additional_policies"] = [alt]
+        provider = _ScriptedProvider(
+            [StructuredGenerationResult(text=json.dumps(raw), finish_reason="STOP")]
+        )
+        pipeline = ExtractionPipeline(provider, cache=FileResultCache(tmp_path / f"echo-{idx}"))
+        fresh, _, err = pipeline.run(_ca_dec_pdf())
+        assert err is None and fresh is not None
+        assert "multiple_policies_detected" not in fresh["extraction_audit"]
+        assert derive_system_review_from_payload(fresh).disposition == "PASS"

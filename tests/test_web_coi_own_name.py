@@ -111,12 +111,13 @@ def test_create_page_offers_the_insured_as_holder_in_single_mode_only(world):
         bulk = client.get(f"/coi/create?policy_id={world.policy_id}&mode=bulk")
         no_policy = client.get("/coi/create?query=nothing-matches")
 
-    assert "Use the insured's own name" in single.text
+    type_group = single.text.split('class="coi-radio-row">', 1)[1].split("</div>", 1)[0]
+    assert "Use Insured's name" in type_group
     assert (
         f'href="/coi/create?policy_id={world.policy_id}&amp;holder_source=insured"' in single.text
     )
-    assert "Use the insured's own name" not in bulk.text
-    assert "Use the insured's own name" not in no_policy.text
+    assert "coi-own-name-trigger" not in bulk.text
+    assert "coi-own-name-trigger" not in no_policy.text
 
 
 def test_own_name_page_fills_the_holder_from_the_insured_and_locks_the_type(world):

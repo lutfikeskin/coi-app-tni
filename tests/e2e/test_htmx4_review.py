@@ -51,7 +51,7 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
     admin_page.evaluate(
         "document.querySelector('#review-pdf-viewer iframe').dataset.identity = 'htmx4-proof'"
     )
-    initial_version = int(form.locator('input[name="expected_draft_version"]').input_value())
+    initial_token = form.locator('input[name="expected_state_token"]').input_value()
     requests: list[dict[str, str]] = []
     held = []
 
@@ -79,7 +79,9 @@ def test_delayed_autosave_keeps_newer_unfocused_field_version_caret_and_pdf(
     assert len(requests) > 1
     expect(admin_page.locator('input[name="insured_name"]')).to_have_value("Delayed first value")
     expect(admin_page.locator('input[name="carrier_name"]')).to_have_value("Newer carrier value")
-    assert int(requests[1]["expected_draft_version"]) > initial_version
+    assert requests[0]["expected_state_token"] == initial_token
+    assert requests[1]["expected_state_token"] != initial_token
+    assert "expected_draft_version" not in requests[1]
     expect(admin_page.get_by_text("Draft saved.")).to_be_visible(timeout=10_000)
     assert (
         admin_page.locator("#review-pdf-viewer iframe").get_attribute("data-identity")
@@ -294,21 +296,115 @@ def test_unchecked_save_only_requirement_allows_autosave_but_blocks_final_save(
     assert saved.value.status == 200
     expect(field).to_have_value("Autosave ignores final confirmation")
 
-    # The autosave morph renders authoritative server controls, so add the
-    # synthetic save-only requirement again before exercising native submit.
-    admin_page.locator("#process-policies-review-form").evaluate(
-        """form => {
-          const confirmation = document.createElement('input');
-          confirmation.type = 'checkbox';
-          confirmation.name = 'confirm_existing_update';
-          confirmation.required = true;
-          confirmation.setAttribute('data-review-save-only', '');
-          confirmation.id = 'synthetic-save-confirmation';
-          form.append(confirmation);
-        }"""
-    )
+    # The original save-only controls survive autosave.
+    expect(admin_page.locator("#synthetic-save-confirmation")).to_have_count(1)
     admin_page.get_by_role("button", name="Save to the Database", exact=True).click()
     admin_page.wait_for_timeout(500)
     assert not final_saves
     confirmation = admin_page.locator("#synthetic-save-confirmation")
     assert confirmation.evaluate("element => element.validity.valueMissing") is True
+
+
+def test_two_tab_stale_discard_returns_409_shows_warning_and_keeps_newer_draft(
+    admin_page, base_url, e2e_seed
+):
+    url = _review_url(base_url, e2e_seed)
+    admin_page.goto(url)
+
+    # Tab 1 creates draft v1.
+    field_1 = admin_page.locator('input[name="insured_name"]')
+    with admin_page.expect_response(re.compile(r".*/review/draft$"), timeout=10_000) as resp_1:
+        field_1.fill("Synthetic First Edit")
+        field_1.press("Tab")
+    assert resp_1.value.status == 200
+    token = '#process-policies-review-form input[name="expected_state_token"]'
+    expect(admin_page.get_by_text("Draft saved.")).to_be_visible()
+    first_token = admin_page.locator(token).input_value()
+    discard_1 = admin_page.locator("[data-review-draft-discard]")
+    expect(discard_1).to_be_visible()
+
+    # Tab 2 opens the same review and advances the draft to v2.
+    tab_2 = admin_page.context.new_page()
+    try:
+        tab_2.goto(url)
+        expect(tab_2.locator(token)).to_have_value(first_token)
+        field_2 = tab_2.locator('input[name="insured_name"]')
+        with tab_2.expect_response(re.compile(r".*/review/draft$"), timeout=10_000) as resp_2:
+            field_2.fill("Synthetic Second Edit")
+            field_2.press("Tab")
+        assert resp_2.value.status == 200
+        expect(tab_2.locator(token)).not_to_have_value(first_token)
+        second_token = tab_2.locator(token).input_value()
+
+        # Tab 1 still holds stale v1 and clicks "Discard draft".
+        with admin_page.expect_response(
+            re.compile(r".*/review/draft/discard$"), timeout=10_000
+        ) as discard_resp:
+            discard_1.click()
+        assert discard_resp.value.status == 409
+
+        notice = admin_page.locator("#process-policies-draft-notice")
+        expect(notice).to_be_visible(timeout=10_000)
+        expect(notice).to_contain_text(
+            "The latest saved draft is now shown. Review it before discarding."
+        )
+        expect(admin_page.locator(token)).to_have_value(second_token)
+        expect(admin_page.locator('input[name="insured_name"]')).to_have_value(
+            "Synthetic Second Edit"
+        )
+
+        # Reloading Tab 2 confirms the newer draft was never lost.
+        tab_2.reload()
+        expect(tab_2.locator(token)).to_have_value(second_token)
+        expect(tab_2.locator('input[name="insured_name"]')).to_have_value("Synthetic Second Edit")
+    finally:
+        tab_2.close()
+
+
+def test_two_tabs_conflict_preserves_local_edits_until_explicit_reload(
+    admin_page, base_url, e2e_seed, tmp_path
+):
+    page = admin_page
+    url = _review_url(base_url, e2e_seed)
+    draft = re.compile(r"/review/draft$")
+    page.goto(url)
+    form = page.locator("#process-policies-review-form")
+    token = form.locator('input[name="expected_state_token"]')
+    with page.expect_response(draft) as first:
+        form.locator('[name="insured_name"]').fill("Synthetic original")
+    assert first.value.status == 200
+    expect(page.get_by_text("Draft saved.")).to_be_visible()
+    original_token = token.input_value()
+    other = page.context.new_page()
+    try:
+        other.goto(url)
+        with other.expect_response(draft) as latest:
+            other.locator('input[name="insured_name"]').fill("Synthetic newer edit")
+        assert latest.value.status == 200
+        local = form.locator('[name="business_name"]')
+        with page.expect_response(draft) as conflict:
+            local.fill("Unsaved local edit")
+        assert conflict.value.status == 409
+        notice = page.locator("#process-policies-draft-notice")
+        expect(notice).to_contain_text("Your edits are still on this page")
+        expect(local).to_have_value("Unsaved local edit")
+        expect(token).to_have_value(original_token)
+        expect(form.locator("[data-review-draft-discard]")).to_be_disabled()
+        expect(page.get_by_role("button", name="Save to the Database", exact=True)).to_be_disabled()
+        expect(page.get_by_role("button", name="Remove entire review")).to_be_disabled()
+        page.screenshot(path=str(tmp_path / "review-conflict.png"))
+        posts = []
+        page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+        local.press("Tab")
+        local.fill("Still local")
+        local.press("Enter")
+        page.wait_for_timeout(1100)
+        assert not posts
+        other.reload()
+        expect(other.locator('input[name="insured_name"]')).to_have_value("Synthetic newer edit")
+        page.on("dialog", lambda dialog: dialog.accept())
+        notice.get_by_role("link", name="Open latest review").click()
+        expect(page.locator('input[name="insured_name"]')).to_have_value("Synthetic newer edit")
+        expect(form.locator("[data-review-draft-discard]")).to_be_enabled()
+    finally:
+        other.close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
@@ -208,9 +209,12 @@ def _collection_overrides_from_form(form):
     return parse_review_collection_overrides(form_items(form), flags=flags)
 
 
-def _parse_expected_draft_version(raw) -> int:
+def _parse_expected_draft_version(raw) -> int | None:
+    # Older clients also supplied a numeric version. New forms use the snapshot token.
+    if raw is None or not str(raw).strip():
+        return None
     try:
-        value = int(str(raw if raw is not None else "0"))
+        value = int(str(raw))
     except (TypeError, ValueError):
         raise ApplicationValidationError(
             "A valid draft version is required.",
@@ -235,6 +239,7 @@ def _review_page(
     confidence_filter: str = "",
     review=None,
     status_code: int = 200,
+    submitted_token: str | None = None,
 ):
     if review is None:
         with request.app.state.runtime.unit_of_work() as uow:
@@ -243,6 +248,11 @@ def _review_page(
             ).get_review_for_job(job_uuid, confidence_filter=confidence_filter)
     if review is None:
         raise ResourceNotFoundError("Extraction job was not found.")
+    # Error pages may contain local edits. Never give them a more recent write token.
+    if submitted_token is not None and (
+        status_code == 409 or submitted_token != review.review_state_token
+    ):
+        review = replace(review, review_state_token="")
     view = present_process_policies_review(
         review,
         notice=notice,
@@ -357,6 +367,7 @@ def _queue_status_response(
     context: RequestContext,
     *,
     poll_partial: bool = False,
+    conflict: str = "",
 ):
     queue = _queue_view(request, context)
     if is_htmx_request(request):
@@ -368,7 +379,12 @@ def _queue_status_response(
         return templates.TemplateResponse(
             request=request,
             name=template_name,
-            context={"queue": queue, "csrf_token": request.state.web_session.csrf_token},
+            context={
+                "queue": queue,
+                "csrf_token": request.state.web_session.csrf_token,
+                "conflict": conflict,
+            },
+            status_code=409 if conflict else 200,
             headers={"Vary": HTMX_VARY_HEADERS},
         )
     return RedirectResponse("/policies/process", status_code=303)
@@ -676,14 +692,27 @@ def process_policies_job_cancel(
 def process_policies_job_discard_failed(
     job_uuid: str,
     request: Request,
+    expected_state_token: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             request.app.state.runtime.extraction_jobs(
                 uow.session, actor=context.actor
-            ).discard_failed_job(job_uuid)
+            ).discard_failed_job(job_uuid, expected_state_token=expected_state_token)
             uow.commit()
+    except StaleVersionError:
+        message = "This review changed. The latest version is still in the queue."
+        if is_htmx_request(request):
+            return _queue_status_response(request, context, conflict=message)
+        return _review_page(
+            request,
+            context,
+            job_uuid,
+            draft_notice=message,
+            draft_notice_tone="error",
+            status_code=409,
+        )
     except OperationNotRetryableError as exc:
         with request.app.state.runtime.unit_of_work() as uow:
             detail = request.app.state.runtime.extraction_jobs(
@@ -789,6 +818,21 @@ def process_policies_job_document(
     )
 
 
+def _draft_notice(request, job_uuid, status, message, review=None):
+    return templates.TemplateResponse(
+        request=request,
+        name="fragments/process_policies_draft_notice.html",
+        context={
+            "job_uuid": job_uuid,
+            "message": message,
+            "saved": review,
+            "conflict": status == 409,
+        },
+        status_code=status,
+        headers={"Vary": HTMX_VARY_HEADERS},
+    )
+
+
 @router.post("/policies/process/jobs/{job_uuid}/review/draft", response_class=HTMLResponse)
 async def process_policies_job_review_draft(
     job_uuid: str,
@@ -798,7 +842,8 @@ async def process_policies_job_review_draft(
     form = await request.form()
     overrides = None
     collections = None
-    expected_version = 0
+    expected_state_token = str(form.get("expected_state_token") or "").strip()
+    autosave = is_htmx_request(request) and hx_target_id(request) == "process-policies-draft-notice"
     try:
         expected_version = _parse_expected_draft_version(form.get("expected_draft_version"))
         overrides = _policy_overrides_from_form(form, ignore_htmx_autosave_internal_keys=True)
@@ -810,13 +855,19 @@ async def process_policies_job_review_draft(
             ).upsert_review_draft(
                 job_uuid,
                 expected_draft_version=expected_version,
+                expected_state_token=expected_state_token,
+                require_state_token=True,
+                include_preview=not autosave,
                 replace_legacy_limit_edits=str(form.get("replace_legacy_limit_edits") or "") == "1",
                 policy_overrides=overrides or None,
                 collection_overrides=collections,
                 match_meta=match_meta or None,
             )
             uow.commit()
-    except StaleVersionError as exc:
+    except (StaleVersionError, ApplicationValidationError) as exc:
+        status = 409 if isinstance(exc, StaleVersionError) else 422
+        if autosave:
+            return _draft_notice(request, job_uuid, status, exc.detail)
         with request.app.state.runtime.unit_of_work() as uow:
             review = request.app.state.runtime.extraction_jobs(
                 uow.session, actor=context.actor
@@ -824,29 +875,7 @@ async def process_policies_job_review_draft(
                 job_uuid,
                 policy_overrides=overrides,
                 collection_overrides=collections,
-                policy_field_errors={
-                    "expected_draft_version": str(exc.detail),
-                },
-            )
-        return _review_page(
-            request,
-            context,
-            job_uuid,
-            review=review,
-            draft_notice=str(exc.detail),
-            draft_notice_tone="error",
-            status_code=409,
-        )
-    except ApplicationValidationError as exc:
-        field_errors = {item.field: item.message for item in exc.field_errors}
-        with request.app.state.runtime.unit_of_work() as uow:
-            review = request.app.state.runtime.extraction_jobs(
-                uow.session, actor=context.actor
-            ).build_review_with_submitted_values(
-                job_uuid,
-                policy_overrides=overrides,
-                collection_overrides=collections,
-                policy_field_errors=field_errors,
+                policy_field_errors={item.field: item.message for item in exc.field_errors},
             )
         return _review_page(
             request,
@@ -855,8 +884,11 @@ async def process_policies_job_review_draft(
             review=review,
             draft_notice=exc.detail,
             draft_notice_tone="error",
-            status_code=422,
+            status_code=status,
+            submitted_token=expected_state_token,
         )
+    if autosave:
+        return _draft_notice(request, job_uuid, 200, "Draft saved.", review)
     return _review_page(
         request,
         context,
@@ -871,16 +903,39 @@ async def process_policies_job_review_draft(
     "/policies/process/jobs/{job_uuid}/review/draft/discard",
     response_class=HTMLResponse,
 )
-def process_policies_job_review_draft_discard(
+async def process_policies_job_review_draft_discard(
     job_uuid: str,
     request: Request,
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    with request.app.state.runtime.unit_of_work() as uow:
-        review = request.app.state.runtime.extraction_jobs(
-            uow.session, actor=context.actor
-        ).discard_review_draft(job_uuid)
-        uow.commit()
+    form = await request.form()
+    try:
+        expected_draft_version = _parse_expected_draft_version(form.get("expected_draft_version"))
+        expected_state_token = str(form.get("expected_state_token") or "").strip()
+        with request.app.state.runtime.unit_of_work() as uow:
+            review = request.app.state.runtime.extraction_jobs(
+                uow.session, actor=context.actor
+            ).discard_review_draft(
+                job_uuid,
+                expected_draft_version=expected_draft_version,
+                expected_state_token=expected_state_token,
+                require_freshness=True,
+            )
+            uow.commit()
+    except (StaleVersionError, ApplicationValidationError) as exc:
+        conflict = isinstance(exc, StaleVersionError)
+        return _review_page(
+            request,
+            context,
+            job_uuid,
+            draft_notice=(
+                "This draft changed. The latest saved draft is now shown. Review it before discarding."
+                if conflict
+                else exc.detail
+            ),
+            draft_notice_tone="error",
+            status_code=409 if conflict else 422,
+        )
     return _review_page(
         request,
         context,
@@ -920,7 +975,12 @@ async def process_policies_job_save(
 ):
     form = await request.form()
     if str(form.get("abandon") or "").strip().lower() in {"1", "true", "yes", "on"}:
-        return process_policies_job_discard_failed(job_uuid, request, context)
+        return process_policies_job_discard_failed(
+            job_uuid,
+            request,
+            expected_state_token=str(form.get("expected_state_token") or ""),
+            context=context,
+        )
     idempotency_key = str(form.get("idempotency_key") or "").strip()
     if not idempotency_key:
         raise ApplicationValidationError(
@@ -956,19 +1016,12 @@ async def process_policies_job_save(
             error_code=FAST_SAVE_OVERRIDES_ERROR_CODE,
             field_errors=(FieldError("save_mode", "Unsupported save mode."),),
         )
-    raw_expected_version = form.get("expected_draft_version")
-    expected_draft_version = (
-        _parse_expected_draft_version(raw_expected_version)
-        if raw_expected_version is not None and str(raw_expected_version).strip() != ""
-        else None
-    )
-    raw_state_token = form.get("expected_state_token")
-    expected_state_token = (
-        str(raw_state_token).strip()
-        if raw_state_token is not None and str(raw_state_token).strip() != ""
-        else None
-    )
+    expected_draft_version = _parse_expected_draft_version(form.get("expected_draft_version"))
+    expected_state_token = str(form.get("expected_state_token") or "").strip() or None
     is_fast_save = save_mode == "fast_save" or return_to == "queue"
+    # Fast-save approves the untouched extraction only.
+    if is_fast_save:
+        expected_draft_version = 0
     try:
         with request.app.state.runtime.unit_of_work() as uow:
             result = request.app.state.runtime.extraction_jobs(
@@ -994,7 +1047,7 @@ async def process_policies_job_save(
                     require_pass=is_fast_save,
                     expected_draft_version=expected_draft_version,
                     expected_state_token=expected_state_token,
-                    require_state_token=save_mode == "fast_save",
+                    require_state_token=True,
                 )
             )
             uow.commit()
@@ -1024,6 +1077,7 @@ async def process_policies_job_save(
             draft_notice=exc.detail,
             draft_notice_tone="error",
             status_code=status_code,
+            submitted_token=expected_state_token or "",
         )
     if result.disposition == "saved":
         # Bring the new policy's Bitrix deal, premium, and people in soon.
@@ -1058,14 +1112,25 @@ def process_policies_job_skip(
     job_uuid: str,
     request: Request,
     idempotency_key: str = Form(...),
+    expected_state_token: str = Form(""),
     return_to: str = Form(""),
     context: RequestContext = Depends(require_http_capability(Capability.POLICY_WRITE)),
 ):
-    with request.app.state.runtime.unit_of_work() as uow:
-        request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor).skip_review(
-            job_uuid, idempotency_key=idempotency_key
+    try:
+        with request.app.state.runtime.unit_of_work() as uow:
+            request.app.state.runtime.extraction_jobs(uow.session, actor=context.actor).skip_review(
+                job_uuid, idempotency_key=idempotency_key, expected_state_token=expected_state_token
+            )
+            uow.commit()
+    except StaleVersionError as exc:
+        return _review_page(
+            request,
+            context,
+            job_uuid,
+            draft_notice=exc.detail,
+            draft_notice_tone="error",
+            status_code=409,
         )
-        uow.commit()
     if request.headers.get("HX-Request", "").lower() == "true":
         return _queue_status_response(request, context)
     is_queue = return_to == "queue"

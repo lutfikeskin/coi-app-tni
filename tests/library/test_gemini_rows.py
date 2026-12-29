@@ -412,7 +412,7 @@ def _observe(env, transport, calls: list[dict], correlation_ids: list[str]) -> d
 def _success_with_usage(env) -> dict:
     transport = _transport(
         env,
-        [_response('{"policy_number": "SYN-0001"}', _usage_metadata(1200, 300, 150, 1650), "r-1")],
+        [_response('{"policy_number": "SYN-0001"}', _usage_metadata(1200, 300, 150, 1350), "r-1")],
     )
     document = transport.upload_document(b"%PDF-1.4 synthetic document")
     calls = [

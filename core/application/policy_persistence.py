@@ -29,6 +29,7 @@ from core.application.document_provenance import DocumentProvenanceService
 from core.application.errors import (
     ApplicationValidationError,
     ConflictError,
+    FieldError,
     StaleVersionError,
 )
 from core.application.extraction_runs import ExtractionRunService
@@ -42,6 +43,7 @@ from core.application.policy_drafts import (
 )
 from core.application.policy_factory import (
     create_policy_from_dict,
+    is_malformed_explicit_naic,
     normalize_policy_data,
     prepare_extraction_candidate,
 )
@@ -90,6 +92,7 @@ from core.insured_entity import is_organization_name
 from core.logger import logger
 from core.premium_metadata import PREMIUM_SOURCE_BITRIX, PREMIUM_SOURCE_MANUAL
 from core.telemetry import TelemetryService, private_hash
+from policyextract._util.naic import normalize_naic
 from policyextract._util.policy_number import normalize_policy_number_for_matching
 from policyextract._util.premium import parse_premium_parts
 from policyextract.pipeline.canonical import assign_sole_vehicle
@@ -908,7 +911,15 @@ class PolicyPersistenceService:
             final_payload = {"policy": dict(updated_data)}
 
         policy_block = final_payload.setdefault("policy", {})
-        normalize_policy_naic_fields(policy_block, policy)
+        if "naic_number" in policy_block:
+            if is_malformed_explicit_naic(policy_block["naic_number"]):
+                message = "NAIC number must be a five-digit code."
+                raise ApplicationValidationError(
+                    message, field_errors=(FieldError("naic_number", message, "INVALID_NAIC"),)
+                )
+            policy_block["naic_number"] = normalize_naic(policy_block["naic_number"])
+        elif {"carrier_name", "underwriter_name"}.intersection(policy_block):
+            normalize_policy_naic_fields(policy_block, policy)
         if "premium" in policy_block:
             policy_block["premium_amount"], policy_block["premium_currency"] = parse_premium_parts(
                 policy_block["premium"]
@@ -1406,7 +1417,6 @@ class PolicyPersistenceService:
     ) -> CanonicalProjectionResult:
         current_version = cast(int, policy.version)
         policy_block = dict(payload.get("policy") or {})
-        normalize_policy_naic_fields(policy_block, policy)
         _, preview_changes, preview_collection_changes = HistoryService(
             self.session
         ).preview_changes(policy, dict(payload))

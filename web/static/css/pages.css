@@ -216,28 +216,26 @@
 
 /* Desktop navigation can contract to an icon rail without removing destinations. */
 @media (min-width: 821px) {
+  /* Keep the logo on the icon rail's centerline in both states. */
+  .rail-brand {
+    padding-inline-start: 0;
+  }
+
   .nav-collapsed .shell {
     grid-template-columns: var(--rail-collapsed) minmax(0, 1fr);
   }
 
   .nav-collapsed .rail {
     z-index: 45;
-    padding: 10px 8px 8px;
+    padding-inline: 8px;
+    padding-bottom: 8px;
     overflow: visible;
   }
 
   .nav-collapsed .rail-brand {
-    justify-content: center;
-    min-height: 44px;
-    gap: 0;
-    padding: 2px 0 10px;
-  }
-
-  .nav-collapsed .rail-brand-mark {
-    flex: 0 0 40px;
-    width: 40px;
-    min-width: 40px;
-    margin-inline: auto;
+    min-height: 0;
+    padding-inline: 0;
+    padding-bottom: 4px;
   }
 
   .nav-collapsed .rail-mark {
@@ -252,9 +250,7 @@
   .nav-collapsed .primary-nav > a .nav-link-label,
   .nav-collapsed .primary-nav .nav-group > summary .nav-link-label,
   .nav-collapsed .utility-label {
-    max-width: 0;
-    overflow: hidden;
-    opacity: 0;
+    position: absolute;
     visibility: hidden;
   }
 
