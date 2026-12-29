@@ -82,6 +82,30 @@ SYSTEM_REASON_LABELS: dict[str, str] = {
     "UNMAPPED_REJECTION_REASON": (
         "An extracted coverage row was dropped for an unrecognized reason; verify coverages against the PDF."
     ),
+    "EMPTY_COVERAGES": (
+        "No coverages were extracted from the declarations document; verify coverages against the PDF."
+    ),
+    "VIN_CHECK_DIGIT_MISMATCH": (
+        "One or more 17-character vehicle VINs failed the ISO 3779 check-digit check; verify against the PDF."
+    ),
+    "SYNTHETIC_VIN": (
+        "One or more vehicle VINs appear to be synthetic placeholder values; verify against the PDF."
+    ),
+    "INVALID_LIMIT_ORDER": (
+        "Extracted coverage limits are inverted (e.g., per-person exceeds per-accident or aggregate is below occurrence); verify against the PDF."
+    ),
+    "UNGROUNDED_CRITICAL_FIELD": (
+        "One or more critical policy fields could not be matched in the PDF text; verify against the PDF."
+    ),
+    "COVERAGE_SIGNAL_OMISSION": (
+        "Document text mentions a coverage or limit that was not captured in the extracted coverages; verify against the PDF."
+    ),
+    "PREMIUM_ANOMALY": (
+        "Extracted policy premium is outside the expected per-vehicle range; verify against the PDF."
+    ),
+    "SCANNED_DOCUMENT_UNGROUNDED": (
+        "Document has no usable native text layer for automatic grounding; review all extracted fields against the PDF."
+    ),
 }
 
 

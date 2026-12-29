@@ -363,6 +363,20 @@ def _quality_gate(
         regressions.append("complete_case_set")
     if semantic_contract_changed:
         regressions.append("semantic_contract_changed")
+    silent_critical = current_metrics.get("silent_critical_error_count")
+    if (
+        isinstance(silent_critical, (int, float))
+        and not isinstance(silent_critical, bool)
+        and silent_critical > 0
+    ):
+        regressions.append("silent_critical_error_count")
+    missed_review = _nested_metric(current_metrics, "expected_dispositions.missed_review_count")
+    if (
+        isinstance(missed_review, (int, float))
+        and not isinstance(missed_review, bool)
+        and missed_review > 0
+    ):
+        regressions.append("expected_dispositions.missed_review_count")
 
     exact_quality_parity = all(
         _nested_metric(current_metrics, path) == _nested_metric(baseline_metrics, path)

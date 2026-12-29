@@ -120,9 +120,19 @@ def _safe_repeat_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "available_case_count",
         "complete_case_set",
         "coverage_error_count",
+        "silent_critical_error_count",
     ):
         if key in metrics:
             safe[key] = metrics[key]
+    expected_disp = metrics.get("expected_dispositions")
+    if isinstance(expected_disp, dict):
+        safe_expected = {
+            k: expected_disp[k]
+            for k in ("labelled_count", "match_count", "missed_review_count")
+            if isinstance(expected_disp.get(k), int) and not isinstance(expected_disp.get(k), bool)
+        }
+        if safe_expected:
+            safe["expected_dispositions"] = safe_expected
     return safe
 
 

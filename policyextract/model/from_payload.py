@@ -65,7 +65,9 @@ def _vehicle_from_record(record: Any) -> CanonicalVehicle:
         model=_normalize_text(_attr(record, "model")),
         vin=_normalize_vin(_attr(record, "vin")),
         gvw=_normalize_int(_attr(record, "gvw")),
-        vehicle_type=_normalize_text(_attr(record, "vehicle_type")),
+        vehicle_type=_normalize_text(
+            _first_present(_attr(record, "vehicle_type"), _attr(record, "type"))
+        ),
         chassis=_normalize_text(_attr(record, "chassis")),
         body=_normalize_text(_attr(record, "body")),
     )

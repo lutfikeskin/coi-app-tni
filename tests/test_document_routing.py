@@ -312,7 +312,11 @@ class TestInferPolicyTypeHint:
 
 class TestRoutingNeedsLlmClassifier:
     def test_skips_when_user_pinned(self):
-        assert not routing_needs_llm_classifier("commercial_auto", None, None)
+        # Pinned product skips classifier when document type is hinted or pinned,
+        # but invokes classifier when no document type signal exists (e.g., scanned PDF).
+        assert routing_needs_llm_classifier("commercial_auto", None, None)
+        assert not routing_needs_llm_classifier("commercial_auto", "declarations_page", None)
+        assert not routing_needs_llm_classifier("commercial_auto", None, None, "declarations_page")
 
     def test_skips_when_both_hints_present(self):
         assert not routing_needs_llm_classifier(None, "declarations_page", "commercial_auto")
@@ -541,9 +545,11 @@ class TestCommercialAutoModuleRouting:
         self, stub_pdf_processor
     ):
         decision = resolve_routing(
-            processor=stub_pdf_processor("personal auto policy your car automobile insurance"),
+            processor=stub_pdf_processor(
+                "personal auto policy declarations your car automobile insurance"
+            ),
             user_policy_type="commercial_auto",
-            classify_fn=lambda: pytest.fail("user pin must skip classifier"),
+            classify_fn=lambda: pytest.fail("user pin with declarations hint must skip classifier"),
         )
         assert decision.scoped_policy_type == "commercial_auto"
         assert decision.classification["policy_type"] == "commercial_auto"

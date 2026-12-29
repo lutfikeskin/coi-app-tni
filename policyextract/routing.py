@@ -48,7 +48,7 @@ def routing_needs_llm_classifier(
     user_document_type: str | None = None,
 ) -> bool:
     if user_policy_type:
-        return False
+        return not (user_document_type or doc_type_hint)
     if user_document_type and policy_type_hint:
         return False
     return not (doc_type_hint and policy_type_hint)
@@ -98,8 +98,14 @@ def infer_document_type_hint(processor: PdfProcessor) -> str | None:
         matches.append("quote")
     if (
         "application for insurance" in text
+        or "insurance application" in text
+        or "policy application" in text
+        or "commercial auto application" in text
+        or "personal auto application" in text
         or "applicant signature" in text
-        or re.search(r"\bapplication\b", text)
+        or "applicant's signature" in text
+        or "signature of applicant" in text
+        or re.search(r"(?:^|\n)\s*application\s*(?:\n|$)", text)
     ):
         matches.append("application")
 
@@ -108,6 +114,12 @@ def infer_document_type_hint(processor: PdfProcessor) -> str | None:
         or "policy declarations" in text
         or "automobile policy declarations" in text
         or "auto policy declarations" in text
+        or "commercial general liability declarations" in text
+        or "general liability declarations" in text
+        or "cgl declarations" in text
+        or "business auto declarations" in text
+        or "commercial auto declarations" in text
+        or "coverage part declarations" in text
     )
     has_renewal_marker = "renewal" in text and has_dec_marker
     has_endorsement_marker = bool("endorsement" in text and ENDORSEMENT_FORM_RE.search(text))
@@ -274,21 +286,50 @@ def resolve_routing(
     policy_type_hint = infer_policy_type_hint(processor)
 
     if user_policy_type:
-        detected_doc = doc_type_hint or user_document_type or "declarations_page"
-        classification = {
-            "document_type": detected_doc,
-            "policy_type": user_policy_type,
-            "confidence": "high",
-            "signals": ["user_selected"]
-            + ([f"text_hint:{doc_type_hint}"] if doc_type_hint else []),
-        }
-        scoped_policy_type = user_policy_type
-        skip_reason = "user_pinned"
-        logger.info(
-            "User-selected policy type: "
-            f"{user_policy_type}; classifier skipped "
-            f"(document_type={detected_doc}, source={'text_hint' if doc_type_hint else 'default'})"
-        )
+        if user_document_type or doc_type_hint:
+            detected_doc = doc_type_hint or user_document_type
+            classification = {
+                "document_type": detected_doc,
+                "policy_type": user_policy_type,
+                "confidence": "high",
+                "signals": ["user_selected"]
+                + ([f"text_hint:{doc_type_hint}"] if doc_type_hint else []),
+            }
+            scoped_policy_type = user_policy_type
+            skip_reason = "user_pinned"
+            logger.info(
+                "User-selected policy type: "
+                f"{user_policy_type}; classifier skipped "
+                f"(document_type={detected_doc}, source={'text_hint' if doc_type_hint else 'user_document_type'})"
+            )
+        else:
+            classified = classify_fn()
+            detected_doc = classified.get("document_type") or "unknown"
+            signals = ["user_selected"] + [
+                sig for sig in (classified.get("signals") or []) if sig != "user_selected"
+            ]
+            classification = {
+                "document_type": detected_doc,
+                "policy_type": user_policy_type,
+                "confidence": "high",
+                "signals": signals,
+            }
+            classified_pt = classified.get("policy_type")
+            if (
+                isinstance(classified_pt, str)
+                and classified_pt
+                and classified_pt not in {user_policy_type, "unknown"}
+            ):
+                classification["model_policy_type"] = classified_pt
+            if classified.get("classifier_finish_reason"):
+                classification["classifier_finish_reason"] = classified["classifier_finish_reason"]
+            scoped_policy_type = user_policy_type
+            decided = DECISION_SIGNAL in (classified.get("signals") or [])
+            skip_reason = "decision" if decided else "llm"
+            logger.info(
+                "User-selected policy type without document hint: "
+                f"{user_policy_type}; classifier resolved document_type={detected_doc}"
+            )
     elif user_document_type and policy_type_hint:
         detected_doc = doc_type_hint or user_document_type
         classification = {

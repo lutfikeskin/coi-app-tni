@@ -7,11 +7,14 @@ contract. ``policyextract.prompting.schemas`` re-exports these names lazily, as
 the same objects.
 """
 
+import copy
+
 from policyextract.prompting.schemas import (
     _BASE_COVERAGE_ITEM_PROPS,
     _BASE_DECLARATIONS_FIELDS,
     _BASE_DECLARATIONS_REQUIRED,
     _BASE_VEHICLE_ITEM_PROPS,
+    ADDITIONAL_POLICIES_SCHEMA,
     CLASSIFICATION_SCHEMA,
     DRIVER_SCHEMA,
 )
@@ -56,6 +59,7 @@ PERSONAL_AUTO_POLICY_SCHEMA = {
         "coverages": PERSONAL_AUTO_COVERAGE_SCHEMA["properties"]["coverages"],
         "vehicles": PERSONAL_AUTO_VEHICLE_SCHEMA["properties"]["vehicles"],
         "drivers": DRIVER_SCHEMA["properties"]["drivers"],
+        "additional_policies": copy.deepcopy(ADDITIONAL_POLICIES_SCHEMA),
     },
     "required": ["classification", "policy", "coverages", "vehicles", "drivers"],
 }

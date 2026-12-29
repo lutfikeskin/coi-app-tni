@@ -39,7 +39,7 @@ EXPECTED_PARITY_HASHES = {
     "full_prompt_pinned_with_hint": "c4811a0329c8af957d29a5a192944668a27fec627ba2a772d6cdfc7a718f72ce",
     "coi_prompt_pinned_with_hint": "5f58dbccdd6ffa2d0e0459e239a85253effe2e157acf4d9c3fe379d61d43a34b",
     "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
-    "full_policy_schema": "69f037c746fc1b049a1bc6e2c1f16e89bc9c182efaf6d18dd3299984d56d3dcd",
+    "full_policy_schema": "1f55a063017e8f772e8bb77948285631016dd74befad0ad45c1757542f7bfaa1",
     "coi_schema": "8613e89050f926e52aafb1f9de9cf58778043d13d15a354dca22c7b98afb8390",
     "endorsement_schema": "ef5134fe4d313885e944282ac438073ceee498dc666c7eeabf0512b8e240ac84",
     "compact_registry": "0af72c7590480811b3dd98205647739b26840067a202c2e51f35bd534463b8f4",
@@ -54,7 +54,7 @@ EXPECTED_PERSONAL_AUTO_PARITY_HASHES = {
     "full_prompt_pinned_with_hint": "21c8851d964d9a4048a1ef4a2ea48486c11ddcb200fe69feb481329ebb7ac3ff",
     "coi_prompt_pinned_with_hint": "4e77a55f4cd9bad83c46de7b2bebfe04ff051defadac2e45fa6511f2426ba5e2",
     "endorsement_prompt_pinned_with_hint": "d77b74f2436432581c52a6516dd2af3695537db71cc0a7dace992f063f8c5187",
-    "full_policy_schema": "43f9c318c36593e08f04b148763b495e02db2e9d22a970f6b14012e2251238fb",
+    "full_policy_schema": "ff1a1937bfceb09d684c325053a360d09265a02c3c83266f0c8bd404351b13f9",
     "compact_registry": "b5306c93ae435149d3f8ec722fce070b787b1fea1b93e0afe5095bcdd0692882",
 }
 

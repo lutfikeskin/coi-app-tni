@@ -87,7 +87,7 @@
       "provider": "replay",
       "retry_count": 0
      },
-     "signal_warnings": 2,
+     "signal_warnings": 1,
      "strategy": {
       "document_kind_hint": "native",
       "extraction_strategy": "ONE_SHOT",
@@ -101,26 +101,30 @@
       "strategy_reason_code": "DEFAULT_ONE_SHOT"
      },
      "system_reason_codes": [
-      "DUPLICATE_VIN"
+      "DUPLICATE_VIN",
+      "COVERAGE_SIGNAL_OMISSION"
      ],
      "system_review_disposition": "REVIEW",
      "validation": {
       "entity_keys": [
-       "vehicle[1]"
+       "vehicle[1]",
+       "coverage_signal[0]"
       ],
       "entity_keys_truncated": false,
       "field_paths": [
-       "vehicles[1].vin"
+       "vehicles[1].vin",
+       "extraction_audit.coverage_signal_audit[0]"
       ],
       "field_paths_truncated": false,
       "reason_code_counts": {
+       "COVERAGE_SIGNAL_OMISSION": 1,
        "DUPLICATE_VIN": 1
       },
       "severity_counts": {
        "ERROR": 0,
-       "WARNING": 1
+       "WARNING": 2
       },
-      "total_count": 1
+      "total_count": 2
      },
      "verification": {
       "call_count": 0,
@@ -253,7 +257,7 @@
      },
      {
       "metadata": {
-       "count": 1
+       "count": 2
       },
       "name": "deterministic_validation",
       "status": "success"

@@ -1,5 +1,7 @@
 """Commercial Auto document routing metadata and policy-text hints."""
 
+import re
+
 from policyextract.taxonomy import DOCUMENT_TYPES
 
 # Extractable taxonomy goals currently served by Commercial Auto.
@@ -46,10 +48,27 @@ _BUSINESS_AUTO_CO_SIGNAL = "covered autos"
 _BUSINESS_AUTO_FALLBACK_BLOCKERS = (
     "schedule of underlying",
     "underlying insurance",
-    "underlying polic",
+    "underlying policies",
     "excess liability",
     "follow form",
 )
+_UNDERLYING_POLICY_OUTBOUND_RE = r"underlying policy\s+(?:for|to)\s+"
+
+
+def _has_business_auto_underlying_blocker(text: str) -> bool:
+    if any(phrase in text for phrase in _BUSINESS_AUTO_FALLBACK_BLOCKERS):
+        return True
+    if "underlying policy" not in text:
+        return False
+    # Allow a Business Auto Declarations page that notes itself as an
+    # "underlying policy for umbrella/excess", while still blocking excess
+    # documents that list a singular "underlying policy" schedule.
+    has_dec_header = any(phrase in text for phrase in _BUSINESS_AUTO_DECLARATION_PHRASES)
+    if not has_dec_header:
+        return True
+    remainder = re.sub(_UNDERLYING_POLICY_OUTBOUND_RE, "", text)
+    return "underlying policy" in remainder
+
 
 _AUTO_COVERAGE_CO_SIGNALS = (
     "auto coverage part",
@@ -101,7 +120,7 @@ def matches_commercial_auto_fallback_policy_text(text: str) -> bool:
     """
     if not text or _BUSINESS_AUTO_PHRASE not in text:
         return False
-    if any(phrase in text for phrase in _BUSINESS_AUTO_FALLBACK_BLOCKERS):
+    if _has_business_auto_underlying_blocker(text):
         return False
     return _BUSINESS_AUTO_CO_SIGNAL in text or any(
         phrase in text for phrase in _BUSINESS_AUTO_DECLARATION_PHRASES

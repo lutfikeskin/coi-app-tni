@@ -624,16 +624,23 @@ _UNSCOPED_CLASSIFIED_CA = ReplayCase(
 
 
 def test_an_unscoped_result_of_a_classified_product_is_served_again(mock_db_session, replay_env):
+    from policyextract.validation import derive_system_review_from_payload
+
     data = _extract(mock_db_session, _UNSCOPED_CLASSIFIED_CA)
     assert data["classification"]["policy_type"] == "commercial_auto"
     assert data[PRODUCT_MODULE_KEY] == product_module_identity("commercial_auto")
+    live_review = derive_system_review_from_payload(data)
+    assert live_review.disposition == "REVIEW"
+    assert live_review.reason_codes == ("VALIDATION_METADATA_UNAVAILABLE",)
 
     provider = ReplayProvider({})
     cached, usage, error = _run(mock_db_session, _UNSCOPED_CLASSIFIED_CA, provider=provider)
     assert error is None and usage["source"] == "cache"
     assert provider.uploaded == [] and provider.requests == []
-    # The hit is validated with the Commercial Auto validators, as before.
-    assert set(cached["validation"]) >= {"findings", "summary"}
+    # The cache hit preserves the live run's unscoped disposition (never flips REVIEW -> PASS).
+    cached_review = derive_system_review_from_payload(cached)
+    assert cached_review == live_review
+    assert "validation" not in cached
 
 
 def _edit_commercial_auto_prompt(monkeypatch) -> None:

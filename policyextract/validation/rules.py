@@ -40,6 +40,7 @@ from policyextract.ontology.registry import (
     is_coverage_allowed_for_policy_type,
 )
 from policyextract.pipeline.canonical import VEHICLE_REQUIRED_CODES
+from policyextract.pipeline.coverage_signal_audit import signal_omission_still_unresolved
 from policyextract.providers.base import (
     PROVIDER_FINISH_REASON_UNEXPECTED_CODE,
     VERIFICATION_INCOMPLETE_CODE,
@@ -92,8 +93,31 @@ PROVIDER_FINISH_REASON_UNEXPECTED = (
 VERIFICATION_INCOMPLETE = (
     "Targeted verification did not complete for all eligible fields; review required."
 )
+EMPTY_COVERAGES = (
+    "Declarations extraction produced no coverages; verify coverages against the document."
+)
+VIN_CHECK_DIGIT_MISMATCH = (
+    "Vehicle VIN failed the ISO 3779 check-digit check; verify against the document."
+)
+SYNTHETIC_VIN = (
+    "Vehicle VIN appears to be a synthetic repeating placeholder; verify against the document."
+)
+INVALID_LIMIT_ORDER = "Coverage limits are inverted (per-person exceeds per-accident or aggregate is below occurrence)."
+UNGROUNDED_CRITICAL_FIELD = "A critical extracted policy field could not be matched in the document text; verify against the document."
+COVERAGE_SIGNAL_OMISSION = (
+    "Document text indicates a coverage or limit that is missing from extracted coverages."
+)
+PREMIUM_ANOMALY = "Extracted policy premium falls outside expected per-vehicle bounds; verify against the document."
+SCANNED_DOCUMENT_UNGROUNDED = "Document lacks usable native text for automatic field grounding; review extracted values against the PDF."
 
 NULLISH_TEXT = frozenset({"", "NULL", "NONE", "N/A", "NA", "NAN", "-"})
+_DECLARATIONS_DOCUMENT_TYPES = frozenset({"declarations_page", "renewal_declarations"})
+_GROUNDED_CRITICAL_FIELD_PATHS = {
+    "policy_number": ("policy.policy_number", "policy[0]"),
+    "insured_name": ("policy.insured_name", "policy[0]"),
+    "endorsement.parent_policy_number": ("endorsement.parent_policy_number", "endorsement[0]"),
+}
+_PREMIUM_ANOMALY_FLAGS = frozenset({"POSSIBLE_INSTALLMENT", "UNUSUALLY_HIGH"})
 _HNOA_AUTO_LIABILITY_CODES = frozenset({"HIRED_AUTO", "NON_OWNED_AUTO"})
 LIMIT_KEYS = frozenset(
     {"per_person", "per_accident", "per_occurrence", "combined_single_limit", "aggregate"}
@@ -494,6 +518,26 @@ def validate_vehicles(
                 valid_vins.add(legacy_vin_key(raw_vin))
         if normalized is not None:
             valid_vins.add(normalized)
+            if is_synthetic_repeating_vin(normalized):
+                findings.append(
+                    finding(
+                        "SYNTHETIC_VIN",
+                        f"vehicles[{index}].vin",
+                        f"vehicle[{index}]",
+                        SYNTHETIC_VIN,
+                        severity="WARNING",
+                    )
+                )
+            if not is_pre_standard_vin_vehicle(row) and not is_valid_vin_check_digit(normalized):
+                findings.append(
+                    finding(
+                        "VIN_CHECK_DIGIT_MISMATCH",
+                        f"vehicles[{index}].vin",
+                        f"vehicle[{index}]",
+                        VIN_CHECK_DIGIT_MISMATCH,
+                        severity="WARNING",
+                    )
+                )
     return valid_vins
 
 
@@ -656,6 +700,13 @@ def _shape_mismatches(
     )
 
 
+def _non_negative_int_limit(limits: Mapping[str, Any], key: str) -> int | None:
+    value = limits.get(key)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
 def validate_coverages(
     result: Mapping[str, Any], rules: ProductRules, findings: list[ValidationFinding]
 ) -> None:
@@ -663,6 +714,8 @@ def validate_coverages(
     for index, entry in enumerate(as_list(audit.get("rejected_coverages"))):
         rejected_coverage_findings(index, entry, rules, findings)
 
+    gl_occurrence_values: list[int] = []
+    gl_aggregate_rows: list[tuple[int, int]] = []
     for index, coverage in enumerate(as_list(result.get("coverages"))):
         row = coverage if isinstance(coverage, dict) else {}
         base_path = f"coverages[{index}]"
@@ -739,6 +792,35 @@ def validate_coverages(
                     findings,
                 )
 
+        per_person = _non_negative_int_limit(limits, "per_person")
+        per_accident = _non_negative_int_limit(limits, "per_accident")
+        per_occurrence = _non_negative_int_limit(limits, "per_occurrence")
+        aggregate = _non_negative_int_limit(limits, "aggregate")
+        if per_person is not None and per_accident is not None and per_person > per_accident:
+            findings.append(
+                finding(
+                    "INVALID_LIMIT_ORDER",
+                    f"{base_path}.limits",
+                    entity_key,
+                    INVALID_LIMIT_ORDER,
+                    severity="WARNING",
+                )
+            )
+        if per_occurrence is not None and aggregate is not None and aggregate < per_occurrence:
+            findings.append(
+                finding(
+                    "INVALID_LIMIT_ORDER",
+                    f"{base_path}.limits",
+                    entity_key,
+                    INVALID_LIMIT_ORDER,
+                    severity="WARNING",
+                )
+            )
+        if code == "GL_OCCURRENCE" and per_occurrence is not None:
+            gl_occurrence_values.append(per_occurrence)
+        elif code == "GL_AGGREGATE" and aggregate is not None:
+            gl_aggregate_rows.append((index, aggregate))
+
         deductible = row.get("deductible")
         if registry.get("limit_structure") == "deductible_only" and not is_present(deductible):
             findings.append(
@@ -756,6 +838,20 @@ def validate_coverages(
             findings,
             deductible=True,
         )
+
+    if gl_occurrence_values and gl_aggregate_rows:
+        max_gl_occurrence = max(gl_occurrence_values)
+        for agg_index, agg_value in gl_aggregate_rows:
+            if agg_value < max_gl_occurrence:
+                findings.append(
+                    finding(
+                        "INVALID_LIMIT_ORDER",
+                        f"coverages[{agg_index}].limits.aggregate",
+                        f"coverage[{agg_index}]",
+                        INVALID_LIMIT_ORDER,
+                        severity="WARNING",
+                    )
+                )
 
 
 def validate_vehicle_references(
@@ -982,15 +1078,142 @@ def validate_liability_conflicts(
         )
 
 
+def validate_empty_coverages(
+    result: Mapping[str, Any],
+    context: Any,
+    rules: ProductRules,
+    findings: list[ValidationFinding],
+) -> None:
+    """Flag full-policy declarations extractions that returned no coverages."""
+    document = document_type(result, context, rules)
+    if (
+        document not in _DECLARATIONS_DOCUMENT_TYPES
+        or is_coi(result, document)
+        or _is_endorsement(result, document)
+    ):
+        return
+    if not as_list(result.get("coverages")):
+        findings.append(
+            finding(
+                "EMPTY_COVERAGES",
+                "coverages",
+                "policy[0]",
+                EMPTY_COVERAGES,
+                severity="WARNING",
+            )
+        )
+
+
+def validate_ungrounded_critical_fields(
+    result: Mapping[str, Any], findings: list[ValidationFinding]
+) -> None:
+    """Flag high-precision critical fields not found in available native PDF text."""
+    grounding = as_dict(as_dict(result.get("extraction_audit")).get("field_grounding"))
+    if grounding.get("text_available") is not True:
+        return
+    for entry in as_list(grounding.get("fields")):
+        if not isinstance(entry, Mapping) or entry.get("status") != "not_found":
+            continue
+        field = entry.get("field")
+        if field in _GROUNDED_CRITICAL_FIELD_PATHS:
+            field_path, entity_key = _GROUNDED_CRITICAL_FIELD_PATHS[field]
+            findings.append(
+                finding(
+                    "UNGROUNDED_CRITICAL_FIELD",
+                    field_path,
+                    entity_key,
+                    UNGROUNDED_CRITICAL_FIELD,
+                    severity="WARNING",
+                )
+            )
+
+
+def validate_coverage_signal_omissions(
+    result: Mapping[str, Any], findings: list[ValidationFinding]
+) -> None:
+    """Flag coverage or limit signals present in native text but omitted from coverages."""
+    audit = as_dict(result.get("extraction_audit"))
+    grounding = as_dict(audit.get("field_grounding"))
+    if grounding.get("text_available") is False:
+        return
+    coverages = [row for row in as_list(result.get("coverages")) if isinstance(row, dict)]
+    for index, entry in enumerate(as_list(audit.get("coverage_signal_audit"))):
+        if (
+            isinstance(entry, Mapping)
+            and entry.get("reason")
+            in {
+                "missing_coverage",
+                "missing_limit",
+            }
+            and signal_omission_still_unresolved(dict(entry), coverages)
+        ):
+            findings.append(
+                finding(
+                    "COVERAGE_SIGNAL_OMISSION",
+                    f"extraction_audit.coverage_signal_audit[{index}]",
+                    f"coverage_signal[{index}]",
+                    COVERAGE_SIGNAL_OMISSION,
+                    severity="WARNING",
+                )
+            )
+
+
+def validate_premium_anomaly(result: Mapping[str, Any], findings: list[ValidationFinding]) -> None:
+    """Flag deterministic fleet-normalized premium anomalies for review."""
+    premium_audit = as_dict(as_dict(result.get("audits")).get("premium"))
+    if premium_audit.get("flag") in _PREMIUM_ANOMALY_FLAGS:
+        findings.append(
+            finding(
+                "PREMIUM_ANOMALY",
+                "policy.premium",
+                "policy[0]",
+                PREMIUM_ANOMALY,
+                severity="WARNING",
+            )
+        )
+
+
+def validate_scanned_document_ungrounded(
+    result: Mapping[str, Any], findings: list[ValidationFinding]
+) -> None:
+    """Flag documents lacking native text so scanned PDFs cannot silently PASS."""
+    audit = as_dict(result.get("extraction_audit"))
+    grounding = as_dict(audit.get("field_grounding"))
+    quality_flags = as_list(audit.get("quality_flags"))
+    if grounding.get("text_available") is False or "grounding_uncheckable_no_text" in quality_flags:
+        findings.append(
+            finding(
+                "SCANNED_DOCUMENT_UNGROUNDED",
+                "extraction_audit.field_grounding",
+                "document[0]",
+                SCANNED_DOCUMENT_UNGROUNDED,
+                severity="WARNING",
+            )
+        )
+
+
 def validate_multiple_policies(
     result: Mapping[str, Any],
     context: Any,
     rules: ProductRules,
     findings: list[ValidationFinding],
 ) -> None:
-    """Flag evidence of multiple distinct policies in a full-policy extraction."""
+    """Flag evidence of multiple distinct policies in a full-policy or COI extraction."""
     document = document_type(result, context, rules)
-    if is_coi(result, document) or _is_endorsement(result, document):
+    if _is_endorsement(result, document):
+        return
+    if is_coi(result, document):
+        coi_policies = as_list(as_dict(result.get("coi_summary")).get("policies"))
+        if len(coi_policies) > 1:
+            findings.append(
+                finding(
+                    "MULTIPLE_POLICIES_DETECTED",
+                    "coi_summary.policies",
+                    "coi_summary[0]",
+                    MULTIPLE_POLICIES_DETECTED,
+                    severity="WARNING",
+                )
+            )
         return
     audit = as_dict(result.get("extraction_audit"))
     detected = audit.get("multiple_policies_detected")
@@ -1135,6 +1358,7 @@ def validate_with_rules(
     validate_date_ranges(result, context, rules, findings)
     valid_vins = validate_vehicles(result, rules, findings)
     validate_naic(result, context, rules, findings)
+    validate_empty_coverages(result, context, rules, findings)
     validate_coverages(result, rules, findings)
     validate_vehicle_references(result, valid_vins, rules, findings)
     validate_duplicate_vins(result, findings)
@@ -1143,6 +1367,10 @@ def validate_with_rules(
     validate_product_disagreement(result, context, findings)
     validate_classifier_disagreement(result, context, findings)
     validate_multiple_policies(result, context, rules, findings)
+    validate_ungrounded_critical_fields(result, findings)
+    validate_coverage_signal_omissions(result, findings)
+    validate_premium_anomaly(result, findings)
+    validate_scanned_document_ungrounded(result, findings)
     validate_pipeline_audit_findings(result, context, findings)
     validate_malformed_rows(result, findings)
     return ValidationResult(tuple(findings))
@@ -1154,16 +1382,24 @@ __all__ = [
     "CLASSIFIER_DISAGREEMENT",
     "COI_DOCUMENT_TYPES",
     "CONFLICTING_LIABILITY_LIMITS",
+    "COVERAGE_SIGNAL_OMISSION",
     "DATE_FORMATS",
+    "EMPTY_COVERAGES",
     "FIRST_STANDARD_VIN_MODEL_YEAR",
+    "INVALID_LIMIT_ORDER",
     "LIMIT_KEYS",
     "MALFORMED_EXTRACTION_ROW",
     "MULTIPLE_POLICIES_DETECTED",
     "NULLISH_TEXT",
+    "PREMIUM_ANOMALY",
     "PROVIDER_FINISH_REASON_UNEXPECTED",
     "REQUIRED_POLICY_DOCUMENTS",
+    "SCANNED_DOCUMENT_UNGROUNDED",
+    "SYNTHETIC_VIN",
+    "UNGROUNDED_CRITICAL_FIELD",
     "UNMAPPED_REJECTION_REASON",
     "VERIFICATION_INCOMPLETE",
+    "VIN_CHECK_DIGIT_MISMATCH",
     "ProductRules",
     "RequiredField",
     "coi_fallback_insured_name",
@@ -1172,18 +1408,23 @@ __all__ = [
     "parse_supported_date",
     "policy_views",
     "validate_classifier_disagreement",
+    "validate_coverage_signal_omissions",
     "validate_coverages",
     "validate_date_ranges",
     "validate_document_type",
     "validate_duplicate_coverages",
     "validate_duplicate_vins",
+    "validate_empty_coverages",
     "validate_liability_conflicts",
     "validate_malformed_rows",
     "validate_multiple_policies",
     "validate_naic",
     "validate_pipeline_audit_findings",
+    "validate_premium_anomaly",
     "validate_product_disagreement",
     "validate_required_fields",
+    "validate_scanned_document_ungrounded",
+    "validate_ungrounded_critical_fields",
     "validate_vehicle_references",
     "validate_vehicles",
     "validate_with_rules",

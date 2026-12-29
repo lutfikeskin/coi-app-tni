@@ -165,9 +165,9 @@ _SHARED_CONSTANT_PREFIXES = ("REQ_", "RESULT_", "USAGE_")
 SYNTHETIC_VIN = "1HGCM82633A004352"
 # Seventeen characters, but O is never valid in a VIN.
 SYNTHETIC_VIN_WITH_O = SYNTHETIC_VIN[:-1] + "O"
-# A valid VIN pattern whose world manufacturer identifier "1FT" maps to Ford in
-# the local WMI table; the rest is synthetic.
-SYNTHETIC_WMI_VIN = "1FTSYNTH2EXAMPLE1"
+# A valid VIN pattern (with valid ISO 3779 check digit) whose world manufacturer
+# identifier "1FT" maps to Ford in the local WMI table; the rest is synthetic.
+SYNTHETIC_WMI_VIN = "1FTSYNTH0EXAMPLE1"
 
 # Keys removed at any depth before hashing. Extend only with a key proven to
 # vary between two runs of identical input, give the reason beside the key,
@@ -702,13 +702,13 @@ CASES: dict[str, ReplayCase] = {
 # Per-request digests. Cases that share a digest sent identical requests: the
 # extraction prompt depends on the route and on a carrier hint matched in the
 # early-page text, not on any other PDF text or on the response.
-REQ_CA_DEC_PINNED = "3c74d20368ca5eb820301120bf5d2a38869ce1703727c83112e2a65d56707e61"
-REQ_CA_DEC_PINNED_CARRIER_HINT = "fe36f9e7e7af728df024838317be23a096a721c5b47d7e03c2d0844e8bd6530c"
+REQ_CA_DEC_PINNED = "a07f0669818cd888ea39e97430cd26610b9764f9eff18ea5c36335d764fb5ed0"
+REQ_CA_DEC_PINNED_CARRIER_HINT = "fcde71d0deea768d9b4356e2ad073c49844cb4ef4106e99626f82f3b6df75960"
 REQ_CA_COI_PINNED = "50a8236039d3b156589b102988413d282602249ba649471b062082d6b58ce888"
-REQ_PA_DEC_PINNED = "8bd291ced372f4f682e85682c58f0fe1a37667f3cc88f2d4e5ac4de48f7c4c76"
-REQ_CA_DEC_UNPINNED = "bbab39d9b6fd24ef3f15b1bce11a6264e39022ef77b2b27ae9a7532448e2d932"
+REQ_PA_DEC_PINNED = "6319944f6fcd7ac9958548fabc43e0b621009b37eb2e05b614e01ba66c272e5b"
+REQ_CA_DEC_UNPINNED = "ef8542dd18a1c1277b16dcdbb26f5594ea4d2c7bc60dfc995fea7965f77836d9"
 REQ_CA_COI_UNPINNED = "904acd4a629f252824ba1019eefa6775544c05fc7b5de35479ca18cff877cead"
-REQ_PA_DEC_UNPINNED = "e0d83637774798c842c09713d5090e87aec53466c6cbda1348c45918bc8bb23f"
+REQ_PA_DEC_UNPINNED = "7a09ca5bdc71e591fb1af9e0998f1e6fae1c7ed8f346d58541bf6d1d84c6fc44"
 REQ_CLASSIFICATION = "6f85381fee7ed8413661f107ac432ac41a9b365392f8a4eb492d072613798685"
 REQ_VERIFY_INVALIDVIN = "c8850d1afaa111e9094723ca57d799d2df707d192209789d4442fdfabfb1651d"
 REQ_VERIFY_VIN_WITH_O = "1c07d3e7fe425c1ff687dd7d8514e39e829095aab4dcfdf82348c1f0d27e9c80"
@@ -779,12 +779,11 @@ USAGE_CA_DEC_VERIFIED = {
     "total_tokens": 2400,
 }
 
-# Milestone 3d (Phase 2, step 4) refroze every result hash, this shared one included,
-# for one added payload key only: ``product_module``, the product module identity
-# ({product, version, cache_version}) the runner now records with each result of a
-# registered product. Its ``cache_version`` digest is volatile; ``product`` and
-# ``version`` ("1.0.0") are hashed. Request digests and usage did not move.
-RESULT_CA_DEC = "feddd7a54c3da4c0eee630af1871b3662bf37c5d0457179b9b1eeefb3e175f10"
+# CA-8 refroze full-policy request digests (optional `additional_policies` schema
+# key) and CA declaration result hashes (eliminating false-positive UM_CSL/AUTO_LIAB_BI
+# coverage signal warnings on clean UM_BI fixtures; `duplicate_vin` now surfaces its
+# genuine COMP signal omission; `wmi_vin_null_make` uses valid check-digit WMI VIN).
+RESULT_CA_DEC = "a8037918913f03b4e987c1aff43d19097823c1bab747a8f08d589330ebdbeea3"
 _PINNED_DEC_REQUESTS = ((ONE_SHOT, REQ_CA_DEC_PINNED),)
 
 
@@ -805,12 +804,12 @@ FROZEN: dict[str, Frozen] = {
         USAGE_PA_DEC,
     ),
     "invalid_vin": Frozen(
-        "c0ce54f3b81aa34159524ab3401ba9cace1db6a7f8c9bbdda8499329c61a8249",
+        "d1ee5030ab0465298e83d075cbd8ee12e0933cdd3aa13b36d0e1383ebbcb5c71",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_INVALIDVIN)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "hinted_commercial_auto_dec": Frozen(
-        "32ee5309c1bea2ece577c86194a6bf4db93a3a158b7a2e529b8ab9a7820ddb3c",
+        "3d38161a032169dcd65491475fec09028fa4652d1a4ddba5f6d0cf5ed4681f04",
         ((ONE_SHOT, REQ_CA_DEC_UNPINNED),),
         {**USAGE_CA_DEC, "extraction_mode": "auto"},
     ),
@@ -826,7 +825,7 @@ FROZEN: dict[str, Frozen] = {
     ),
     # Usage counts both calls; ReplayProvider reports the same usage for each.
     "classifier_commercial_auto_dec": Frozen(
-        "d643e04f738e2dea311201bf544f26fe768c48b7c7bb805290bf9c76959831a1",
+        "d0bc51bd9f134a39509f037d87cf0c50ca38a47594ba9388c94f1082b65f302d",
         (("classification", REQ_CLASSIFICATION), (ONE_SHOT, REQ_CA_DEC_UNPINNED)),
         {
             **USAGE_CA_DEC,
@@ -840,16 +839,16 @@ FROZEN: dict[str, Frozen] = {
         },
     ),
     "product_mismatch": _pinned_dec(
-        "28b76f9ff7b8f2bb20ab6d534e4ea59c6eddd95f8d7aadf74b6bea246415ca92"
+        "482ac9f24fc8a2c6b0703786519f3d232ff95ab9d19a7e20993b52a078880582"
     ),
     "duplicate_vin": _pinned_dec(
-        "47f372430c88a9bd6b68a1aeefbf7bd62011fdf94f65c0fb7fa81a10ac671ffa"
+        "e9e31efbc86452d9883c118022c07b6e98db8bd333fbca25c735daec480f263a"
     ),
     "same_day_term": _pinned_dec(
-        "b4523160332438934d3e11c68aa83b19a9a1f1a7152fed77e46acf667f182e74"
+        "5b64c02edc15403d9d9931514c0a1fc40d28ba8df7f0c1bf566e22415e24b335"
     ),
     "descriptor_only_csl": _pinned_dec(
-        "eae921af0a6c99948248429175635d133d80b51f3d8e3173dee4812b90ff9748"
+        "56d11ae3582d561eb77fb48d6dbb72eb7fac7568bfe43b14b251ed510ad0bd6d"
     ),
     "um_bi_csl_only": _pinned_dec(
         "d350ca492e4c5b0798bf03fdc01064187380f2a25617cbd78105b15690ec0b94"
@@ -861,12 +860,12 @@ FROZEN: dict[str, Frozen] = {
     # clean declarations case.
     "lower_case_vin": _pinned_dec(RESULT_CA_DEC),
     "vin_with_o": Frozen(
-        "b4cc752d6008cdb726ab57ac5634f12405f1440e87d29edd4e071c257a65e202",
+        "0b4284278f6b76b7399775979be540a21f0da53cf7f0264bac7e335bd4b17754",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_VIN_WITH_O)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "passenger_vehicle_type": _pinned_dec(
-        "10b021bce1c0173788449f8bd9e1c0b3af7d08a18d0b0eea02a4a3d4cf250a98"
+        "bd451f1cc9a99313a0363fb0e74f74b4a85d093c33a947d775efd00c9b2bdf40"
     ),
     "text_candidate_um_csl": _pinned_dec(
         "6456f06d87b888dba4adac6eaa7badf0d5959f04db3a9e7713796d37560e167c",
@@ -881,62 +880,61 @@ FROZEN: dict[str, Frozen] = {
         native_text_char_count=211,
     ),
     "field_evidence": _pinned_dec(
-        "6624a5e5145128ca00bb0d8628f5973403d4c6e1def75e8fe285d1a21e35964b",
+        "0b31ff4330e70ff581314033a068e1864670e5183730d70699e990ec3d811cac",
         file_size_bytes=1325,
         native_text_char_count=380,
     ),
     "carrier_hint_dec": Frozen(
-        "edb5db78d08865869dea4c166b8b26758a632971daea169da9e71eb9a744827e",
+        "0557b1038015374f3f5f407652506c2531f98f23655988126599a401c85557fb",
         ((ONE_SHOT, REQ_CA_DEC_PINNED_CARRIER_HINT),),
         {**USAGE_CA_DEC, "file_size_bytes": 1207, "native_text_char_count": 324},
     ),
     # A forbidden limit key rejects the provider row; flat-field backfill then
     # restores AUTO_LIAB_CSL, and the rejected row is sent to the one verifier pass.
     "forbidden_limit_key": Frozen(
-        "162bc38254222456a8feda75f268539aadea00bc1f718c7cef780a04371fa567",
+        "e2418b6c7daf8f8d32e524c7029cb34984e0f777978ca8bafe94deb7b747307b",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_COVERAGE_AUTO_LIAB_CSL)),
         USAGE_CA_DEC_VERIFIED,
     ),
     "um_bi_descriptor_only": _pinned_dec(
-        "321beb203256ff0b97f543b28b0e63035fa0e946ef2c3615bf69f95de158b4d0"
+        "db34136d757894f26d1a4aef52519451ed4c94c1bd4c06241571ca17cc6914ee"
     ),
     # Normalization drops the VIN from the policy-wide UM_BI row, so the payload
     # equals the clean declarations case.
     "um_bi_vehicle_vin": _pinned_dec(RESULT_CA_DEC),
     "alias_and_unknown_codes": _pinned_dec(
-        "a7210a6c8364998d7ea4aa9b13b2552298eeb75c0b87a54d8d509dd42e80d159"
+        "0fb016467a4d8c6a40632e3a5f54a9c76124086b4f9a58d27be7ec8e5ff35058"
     ),
     "two_gl_aggregates": _pinned_dec(
-        "dd3f1916f80dcbdfe053f5d770dcee2a5e5084be618e8795827692f189788804"
+        "1240bdae906fdae1cd3115f549ce70e791fe636f1424e80ea15da356dd33aba5"
     ),
     "wmi_vin_null_make": _pinned_dec(
-        "24e9af457305f6100d699947745d1111c862fd88c265e19b6fa3af2b2fb945d1",
-        quality_flags=["vin_check_digit_mismatch"],
+        "bfd48c6ad9755c7568bc536a7e824db93032481731b14763572460f5f16a5403"
     ),
     "gvw_with_comma": _pinned_dec(
-        "5ebe309ce8cd259449d6146223218f502d1e83a8205347305e19bb6fa4449edf"
+        "7e9edb75c1124a037b418bd34a2c109c8ea7337a7061ed75d344584d149b19c3"
     ),
     "dump_vehicle_type": _pinned_dec(
-        "094efbfa2a660bccdec47513f6164a7289ef4308546773db814fae4ef3000e3e"
+        "0228066e0fb23e7060ea1bdfd290df69c07bdd1eeb35cc094d72f6c289b2b10a"
     ),
     "short_naic": Frozen(
-        "b7a50706782583f1946e99deaa51426170221c4e64280c750874275071fbb4c4",
+        "cf29908223af9c1b0c0173d13db9824ee37489d3cccf3f67f1507511bc166c6d",
         (*_PINNED_DEC_REQUESTS, (VERIFY, REQ_VERIFY_SHORT_NAIC)),
         USAGE_CA_DEC_VERIFIED,
     ),
-    "ntl_only": _pinned_dec("7abb718f965430cff727b8acb6f11049674dd9dbb7422159d19d6c0b9cc57096"),
+    "ntl_only": _pinned_dec("5ad5b23a84c9064fb64035c08e720b1857a67233b10c94815001245fce5b0b2f"),
     "deadhead_alias": _pinned_dec(
-        "1022c12ac5ef064598b2f08ca30e68d4ee2ad5d69c277ebf50b2aa09f54012bd"
+        "6a6709f4e3481a6aa3f01dbf1c2a051c57ce1a5f040474629240bbe454cdb588"
     ),
     "bobtail_legacy_family": _pinned_dec(
-        "2c00dc38ac727ff598b4c01c19d07e9522158a34af63187a259bec30ee88c0f2"
+        "ae20f447aba8898fd889a8400471a0846d5ea1a8e1a12ff5305357b1a829f442"
     ),
     # The bare alias resolves to the same code as "Deadhead Liability", and the
     # payload keeps the resolved code, so the result equals deadhead_alias.
     "bare_deadhead_alias": _pinned_dec(
-        "1022c12ac5ef064598b2f08ca30e68d4ee2ad5d69c277ebf50b2aa09f54012bd"
+        "6a6709f4e3481a6aa3f01dbf1c2a051c57ce1a5f040474629240bbe454cdb588"
     ),
-    "two_ntl_csl": _pinned_dec("8ba344ef5ea8a6ba73f83a4393f7819fbacd19f94338a7ad5a4a39d960554924"),
+    "two_ntl_csl": _pinned_dec("c8f7bc7631ae1a11d2f22a31f5f2fb0fb40021a9b4db98c2c11f7e437d674110"),
 }
 
 
@@ -1716,7 +1714,7 @@ def test_product_mismatch_replay_reviews(mock_db_session, replay_env):
 def test_duplicate_vin_replay_reviews(mock_db_session, replay_env):
     run = _replay(mock_db_session, "duplicate_vin")
     data = run.data
-    assert _review(data) == ("REVIEW", ("DUPLICATE_VIN",))
+    assert _review(data) == ("REVIEW", ("DUPLICATE_VIN", "COVERAGE_SIGNAL_OMISSION"))
     assert [vehicle["vin"] for vehicle in data["vehicles"]] == [SYNTHETIC_VIN, SYNTHETIC_VIN]
     # Only policy-wide coverages, so nothing is eligible for verification.
     assert _codes(data) == ["AUTO_LIAB_CSL", "UM_BI"]

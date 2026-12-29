@@ -905,6 +905,7 @@ def _coi_pdf() -> bytes:
         [
             "ACORD 25 CERTIFICATE OF LIABILITY INSURANCE",
             "THIS CERTIFICATE IS ISSUED AS A MATTER OF INFORMATION",
+            "Insured Synthetic Carrier LLC",
             "Commercial Auto Policy CA-COI-100",
             "Certificate Holder Brokerage LLC",
         ]

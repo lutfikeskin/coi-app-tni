@@ -3,6 +3,7 @@
 import copy
 
 from policyextract.prompting.schemas import (
+    ADDITIONAL_POLICIES_SCHEMA,
     CLASSIFICATION_SCHEMA,
     COMPLIANCE_SCHEMA,
     COVERAGE_SCHEMA,
@@ -30,6 +31,7 @@ COMMERCIAL_AUTO_FULL_POLICY_SCHEMA = {
         "coverages": _COVERAGES,
         "vehicles": VEHICLE_SCHEMA["properties"]["vehicles"],
         "drivers": DRIVER_SCHEMA["properties"]["drivers"],
+        "additional_policies": copy.deepcopy(ADDITIONAL_POLICIES_SCHEMA),
     },
     "required": ["classification", "policy", "compliance", "coverages", "vehicles", "drivers"],
 }

@@ -12,6 +12,7 @@ from typing import Any
 from policyextract.validation import ValidationResult
 from policyextract.validation.rules import (
     DATE_FORMATS,
+    MISSING_CARRIER_NAME,
     MISSING_EFFECTIVE_DATE,
     MISSING_EXPIRATION_DATE,
     MISSING_INSURED_NAME,
@@ -51,6 +52,12 @@ _COMMERCIAL_AUTO_RULES = ProductRules(
             MISSING_INSURED_NAME,
             severity="WARNING",
             coi_fallback=coi_fallback_insured_name,
+        ),
+        RequiredField(
+            "carrier_name",
+            "MISSING_CARRIER_NAME",
+            MISSING_CARRIER_NAME,
+            severity="WARNING",
         ),
     ),
     endorsement_required_fields=(

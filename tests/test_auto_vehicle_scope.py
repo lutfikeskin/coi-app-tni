@@ -12,6 +12,10 @@ from core.application.errors import ApplicationValidationError
 from policyextract import Extractor
 from policyextract.testing import ReplayProvider, build_text_pdf, replay_fixture
 
+_VIN_1 = "1HGCM8267JA004352"
+_VIN_2 = "2T1BURHEXJA004352"
+_VIN_3 = "3FA6P0H79JA004352"
+
 
 def _fixture(name):
     f = replay_fixture(name)
@@ -25,10 +29,10 @@ def test_unassigned_damage_goes_to_the_only_vehicle_or_the_operator(name, count)
     fixture, request, reply = _fixture(name)
     reply["coverages"][-1]["vehicle_vin"] = None
     if count == 2:
-        reply["vehicles"].append({**reply["vehicles"][0], "vin": "2" * 17})
+        reply["vehicles"].append({**reply["vehicles"][0], "vin": _VIN_2})
     provider = ReplayProvider({request: [json.dumps(reply)]})
     result = Extractor(provider).extract(
-        build_text_pdf(["Policy summary"]),
+        build_text_pdf(list(fixture.pdf_lines)),
         product=fixture.product,
         document_type=fixture.document_type,
     )
@@ -50,7 +54,7 @@ def test_memo_general_amounts_need_an_operator_only_for_several_vehicles(product
     _, request, reply = _fixture("commercial_auto_coi")
     reply["classification"]["document_type"] = "memorandum"
     reply["classification"]["policy_type"] = product
-    vins = ["1" * 17, "2" * 17][:count]
+    vins = [_VIN_1, _VIN_2][:count]
     reply["vehicles"] = [
         {"vin": vin, "make": "Test", "model": "Demo", "year": 2024} for vin in vins
     ]
@@ -70,7 +74,9 @@ def test_memo_general_amounts_need_an_operator_only_for_several_vehicles(product
     provider = ReplayProvider({request: [json.dumps(reply)]})
     pdf = build_text_pdf(
         [
-            "MEMORANDUM",
+            "MEMORANDUM OF INSURANCE",
+            "Policy Number CA-0000001",
+            "Insured Example Trucking LLC",
             "Active vehicles",
             *vins,
             "Comprehensive Deductible $1000 Collision Deductible $2500",
@@ -95,13 +101,20 @@ def test_memo_general_amounts_need_an_operator_only_for_several_vehicles(product
 def _memo_rows(*lines, vehicles=2):
     _, request, reply = _fixture("commercial_auto_coi")
     reply["classification"]["document_type"] = "memorandum"
+    vins = (_VIN_1, _VIN_2, _VIN_3)[:vehicles]
     reply["vehicles"] = [
-        {"vin": str(i) * 17, "make": "Test", "model": "Demo", "year": 2024}
-        for i in range(1, vehicles + 1)
+        {"vin": vin, "make": "Test", "model": "Demo", "year": 2024} for vin in vins
     ]
     provider = ReplayProvider({request: [json.dumps(reply)]})
     result = Extractor(provider).extract(
-        build_text_pdf(["MEMORANDUM", *lines]),
+        build_text_pdf(
+            [
+                "MEMORANDUM OF INSURANCE",
+                "Policy Number CA-0000001",
+                "Insured Example Trucking LLC",
+                *lines,
+            ]
+        ),
         product="commercial_auto",
         document_type="memorandum",
     )
@@ -116,8 +129,8 @@ def _memo_rows(*lines, vehicles=2):
 def test_memo_takes_the_vehicle_printed_on_the_deductible_row():
     """Other amounts may stand between the VIN and the label."""
     result, rows = _memo_rows(
-        f"{'1' * 17} $85,000 Comprehensive Deductible $500 Collision Deductible $1000",
-        f"{'2' * 17} Comprehensive Deductible $2500 Collision Deductible $5000",
+        f"{_VIN_1} $85,000 Comprehensive Deductible $500 Collision Deductible $1000",
+        f"{_VIN_2} Comprehensive Deductible $2500 Collision Deductible $5000",
     )
     assert rows == {
         ("COMP", 500, "1"),
@@ -132,9 +145,9 @@ def test_memo_takes_the_vehicle_printed_on_the_deductible_row():
     "lines",
     [
         # The amount is on a line of its own, below the list.
-        (f"1 {'1' * 17}", f"2 {'2' * 17}", "Comprehensive Deductible $500"),
+        (f"1 {_VIN_1}", f"2 {_VIN_2}", "Comprehensive Deductible $500"),
         # The row also prints a vehicle the extraction did not list.
-        (f"{'1' * 17} {'3' * 17} Comprehensive Deductible $500",),
+        (f"{_VIN_1} {_VIN_3} Comprehensive Deductible $500",),
     ],
 )
 def test_memo_does_not_choose_between_vehicles(lines):
@@ -146,7 +159,7 @@ def test_memo_does_not_choose_between_vehicles(lines):
 @pytest.mark.parametrize("vehicles", [1, 2])
 def test_memo_collision_on_the_next_line_needs_an_operator_for_several_vehicles(vehicles):
     _, rows = _memo_rows(
-        f"{'1' * 17} Comprehensive Deductible $500",
+        f"{_VIN_1} Comprehensive Deductible $500",
         "Collision Deductible $1000 applies to all vehicles",
         vehicles=vehicles,
     )
@@ -172,9 +185,9 @@ def test_conflicting_deductibles_for_the_only_vehicle_are_reviewed():
 def test_memo_checks_provider_vehicle_link_against_document(direct_row):
     fixture, request, reply = _fixture("commercial_auto_coi")
     reply["classification"]["document_type"] = "memorandum"
-    vin = "1" * 17
+    vin = _VIN_1
     reply["vehicles"] = [
-        {"vin": v, "make": "Test", "model": "Demo", "year": 2024} for v in (vin, "2" * 17)
+        {"vin": v, "make": "Test", "model": "Demo", "year": 2024} for v in (vin, _VIN_2)
     ]
     reply["coverages"].append(
         {
@@ -204,7 +217,16 @@ def test_memo_checks_provider_vehicle_link_against_document(direct_row):
     provider = ReplayProvider(responses)
     line = f"{vin} Comprehensive Deductible $500" if direct_row else "Memo summary"
     result = Extractor(provider).extract(
-        build_text_pdf(["MEMORANDUM", line]), product=fixture.product, document_type="memorandum"
+        build_text_pdf(
+            [
+                "MEMORANDUM OF INSURANCE",
+                "Policy Number CA-0000001",
+                "Insured Example Trucking LLC",
+                line,
+            ]
+        ),
+        product=fixture.product,
+        document_type="memorandum",
     )
     rows = [c for c in result.payload["coverages"] if c["coverage_code"] == "COMP"]
     assert len(rows) == 1 and rows[0]["deductible"] == 500
@@ -233,7 +255,7 @@ def test_the_only_vehicle_never_needs_a_choice_even_with_a_pre_1981_vin():
         row["vehicle_vin"] = None
     provider = ReplayProvider({request: [json.dumps(reply)]})
     result = Extractor(provider).extract(
-        build_text_pdf(["Policy summary"]),
+        build_text_pdf(list(fixture.pdf_lines)),
         product=fixture.product,
         document_type=fixture.document_type,
     )

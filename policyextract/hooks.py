@@ -414,6 +414,7 @@ class FileResultCache:
         self.cache_dir = os.fspath(directory)
         self.index_file = os.path.join(self.cache_dir, "index.json")
         self._lock_file = f"{self.index_file}.lock"
+        self._thread_lock = threading.Lock()
         self.ttl_seconds = ttl_hours * 3600.0
         self._ensure_cache_exists()
 
@@ -437,22 +438,23 @@ class FileResultCache:
         removed = 0
         now = time.time()
         try:
-            entries = list(os.scandir(self.cache_dir))
+            with self._thread_lock, self._lock():
+                entries = list(os.scandir(self.cache_dir))
+                for entry in entries:
+                    name = entry.name
+                    is_result = name.endswith(".json") and name != "index.json"
+                    is_temp = name.startswith(_TMP_PREFIX)
+                    if not (is_result or is_temp) or not entry.is_file():
+                        continue
+                    try:
+                        if self._is_expired(entry.path, now=now):
+                            os.unlink(entry.path)
+                            removed += 1
+                    except OSError as exc:
+                        logger.warning("Cache purge skipped one file: %s", type(exc).__name__)
         except OSError as exc:
             logger.warning("Cache purge skipped: %s", type(exc).__name__)
             return 0
-        for entry in entries:
-            name = entry.name
-            is_result = name.endswith(".json") and name != "index.json"
-            is_temp = name.startswith(_TMP_PREFIX)
-            if not (is_result or is_temp) or not entry.is_file():
-                continue
-            try:
-                if self._is_expired(entry.path, now=now):
-                    os.unlink(entry.path)
-                    removed += 1
-            except OSError as exc:
-                logger.warning("Cache purge skipped one file: %s", type(exc).__name__)
         if removed:
             logger.info("CACHE PURGED: %s expired files", removed)
         return removed
@@ -485,23 +487,25 @@ class FileResultCache:
 
     def get(self, key: str) -> dict | None:
         try:
-            cache_path = os.path.join(self.cache_dir, f"{key}.json")
-            if os.path.exists(cache_path):
-                if self._is_expired(cache_path):
-                    os.unlink(cache_path)
-                    logger.info("CACHE EXPIRED: %s", key)
-                    return None
-                with open(cache_path, "r", encoding="utf-8") as f:
-                    logger.info("CACHE HIT: %s", key)
-                    return json.load(f)
+            with self._thread_lock, self._lock():
+                cache_path = os.path.join(self.cache_dir, f"{key}.json")
+                if os.path.exists(cache_path):
+                    if self._is_expired(cache_path):
+                        os.unlink(cache_path)
+                        logger.info("CACHE EXPIRED: %s", key)
+                        return None
+                    with open(cache_path, "r", encoding="utf-8") as f:
+                        logger.info("CACHE HIT: %s", key)
+                        return json.load(f)
         except Exception as e:
             logger.error("Cache Read Error: %s", e)
         return None
 
     def put(self, key: str, value: dict) -> None:
         try:
-            cache_path = os.path.join(self.cache_dir, f"{key}.json")
-            self._atomic_write(cache_path, value)
-            logger.debug("CACHE SAVED: %s", key)
+            with self._thread_lock, self._lock():
+                cache_path = os.path.join(self.cache_dir, f"{key}.json")
+                self._atomic_write(cache_path, value)
+                logger.debug("CACHE SAVED: %s", key)
         except Exception as e:
             logger.error("Cache Write Error: %s", e)
