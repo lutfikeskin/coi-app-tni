@@ -154,13 +154,17 @@
 
 /* ── COI type radios → segmented control (mirrors .coi-radio-pill) ─ */
 .coi-alt .coi-type-radios {
+  min-width: 0;
+  container-type: inline-size;
   margin-bottom: 12px;
 }
 .coi-alt .coi-type-legend-row {
   margin-bottom: 6px;
 }
 .coi-alt .coi-radio-row {
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  max-width: 100%;
   gap: 0;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -179,14 +183,28 @@
   opacity: 0;
   cursor: pointer;
 }
-.coi-alt .coi-radio-option span {
+.coi-alt .coi-radio-option span,
+.coi-alt .coi-own-name-trigger {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  flex: 1;
   min-height: 30px;
   padding: 0 12px;
   border-left: 1px solid var(--border);
   color: var(--ink-secondary);
   font-size: .78rem;
+  font-weight: 600;
+  text-align: center;
+}
+.coi-alt .coi-own-name-trigger {
+  background: #fff5c7;
+  color: #654e00;
+  text-decoration: none;
+}
+.coi-alt .coi-own-name-trigger:hover {
+  background: #ffeb99;
 }
 .coi-alt .coi-radio-option:first-child span {
   border-left: 0;
@@ -195,9 +213,30 @@
   background: var(--brand);
   color: #fff;
 }
-.coi-alt .coi-radio-option input:focus-visible + span {
+.coi-alt .coi-radio-option input:focus-visible + span,
+.coi-alt .coi-own-name-trigger:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
+}
+@container (max-width: 475px) {
+  .coi-alt .coi-radio-option span,
+  .coi-alt .coi-own-name-trigger {
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 400px) {
+  .coi-alt .coi-radio-row {
+    display: grid;
+    grid-auto-flow: row;
+  }
+  .coi-alt .coi-radio-option span,
+  .coi-alt .coi-own-name-trigger {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .coi-alt .coi-radio-option:first-child span {
+    border-top: 0;
+  }
 }
 
 /* ── Field grids: six columns so short fields share rows ─────────── */
@@ -291,8 +330,7 @@
   border-radius: 6px;
 }
 .coi-alt .coi-add-holder-trigger,
-.coi-alt .coi-edit-holder-trigger,
-.coi-alt .coi-own-name-trigger {
+.coi-alt .coi-edit-holder-trigger {
   margin-top: 10px;
 }
 
@@ -517,16 +555,5 @@
   }
   .coi-alt .coi-field-grid {
     grid-template-columns: 1fr;
-  }
-  .coi-alt .coi-radio-row {
-    display: flex;
-    flex-direction: column;
-  }
-  .coi-alt .coi-radio-option span {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-  }
-  .coi-alt .coi-radio-option:first-child span {
-    border-top: 0;
   }
 }
